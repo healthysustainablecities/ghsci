@@ -1,0 +1,857 @@
+"""Postgres ``IndicatorResultRepository`` — result-set lifecycle + bulk rows.
+
+The duplicate-run guard the baseline enforces with a repository read is a
+partial unique index here (``ux_result_set_live_identity``). The read-first
+check STAYS — it is what produces the typed ``DuplicateRunError`` with its
+context payload — and the index is the backstop that closes the race two
+writers still have between the read and the insert. A backstop hit maps to
+the same error, so callers see one behavior.
+
+``feature_id`` carries a real foreign key in this schema, so unlike the
+baseline the database already refuses a result row for a nonexistent
+feature. The pre-insert validation query is kept anyway: an FK violation
+surfaces as an untyped ``IntegrityError`` naming a constraint, and the
+worker's error handling is written against ``NotFoundError`` naming the ids.
+The check buys the error surface, the FK guarantees the invariant.
+
+NaN/Infinity: Postgres float8 stores them, and — unlike IEEE — orders them
+(``NaN`` above ``Infinity``). There is no ``isfinite()``; the aggregation
+predicates use the pair of strict comparisons against the two infinities,
+which excludes NaN precisely because NaN sorts above ``'Infinity'``.
+"""
+
+from __future__ import annotations
+
+import json
+from collections import Counter
+from collections.abc import Iterable
+from datetime import UTC, datetime
+from typing import Any, Literal
+
+import psycopg
+from psycopg.types.json import Jsonb
+
+from ghsci.performance import task_performance_phase
+from ghsci.storage._fk import unknown_feature_ids_error
+from ghsci.storage.errors import (
+    DuplicateRunError,
+    NotFoundError,
+    PreconditionFailedError,
+)
+from ghsci.storage.ids import (
+    ConfigSnapshotId,
+    FeatureId,
+    IndicatorResultSetId,
+    IngestionRunId,
+    ProjectId,
+    ScenarioId,
+    TaskRunId,
+    new_row_id,
+)
+from ghsci.storage.interfaces.indicator_result import (
+    IndicatorResultBatch,
+    IndicatorResultRow,
+    IndicatorResultSetRow,
+)
+from ghsci_server.storage_postgres._connection import PostgresConnections
+from ghsci_server.storage_postgres._rows import dict_cursor, json_or
+
+_SET_COLUMNS = (
+    "id, indicator_slug, task_run_id, scenario_id, source_ingestion_run_id, "
+    "config_snapshot_id, parameters_hash, parameters_json, "
+    "input_fingerprint, code_version, status, lineage_json, "
+    "created_at, completed_at, network_mode"
+)
+
+_RESULT_COLUMNS = (
+    "id, result_set_id, feature_id, value_type, value_numeric, "
+    "value_text, value_json, unit, quality_flag, confidence, "
+    "status, lineage_json, computed_at"
+)
+
+_RESULT_WRITE_CHUNK_SIZE = 10_000
+
+# NaN sorts above 'Infinity' in Postgres, so both strict comparisons together
+# are exactly "finite". Spelled once; the aggregate queries interpolate it.
+_FINITE = (
+    "(ir.value_numeric > '-Infinity'::float8 AND ir.value_numeric < 'Infinity'::float8)"
+)
+
+
+def _scenario_predicate(scenario_id: ScenarioId | None) -> tuple[str, list[Any]]:
+    """WHERE-fragment + bind params for the nullable ``scenario_id`` dimension,
+    shared by the result-set finders (paired with
+    ``network_mode IS NOT DISTINCT FROM %s``)."""
+    if scenario_id is None:
+        return "scenario_id IS NULL", []
+    return "scenario_id = %s", [str(scenario_id)]
+
+
+def _set_row(d: dict[str, Any]) -> IndicatorResultSetRow:
+    return IndicatorResultSetRow(
+        id=IndicatorResultSetId(d["id"]),
+        indicator_slug=d["indicator_slug"],
+        task_run_id=TaskRunId(d["task_run_id"]),
+        scenario_id=ScenarioId(d["scenario_id"])
+        if d["scenario_id"] is not None
+        else None,
+        source_ingestion_run_id=IngestionRunId(d["source_ingestion_run_id"])
+        if d["source_ingestion_run_id"] is not None
+        else None,
+        config_snapshot_id=ConfigSnapshotId(d["config_snapshot_id"]),
+        parameters_hash=d["parameters_hash"],
+        parameters_json=json_or(d["parameters_json"], {}),
+        input_fingerprint=d["input_fingerprint"],
+        code_version=d["code_version"],
+        status=d["status"],
+        lineage_json=json_or(d["lineage_json"], {}),
+        created_at=d["created_at"],
+        completed_at=d["completed_at"],
+        network_mode=d["network_mode"],
+    )
+
+
+def _result_row(d: dict[str, Any]) -> IndicatorResultRow:
+    return IndicatorResultRow(
+        result_set_id=IndicatorResultSetId(d["result_set_id"]),
+        feature_id=FeatureId(d["feature_id"]),
+        value_type=d["value_type"],
+        value_numeric=d["value_numeric"],
+        value_text=d["value_text"],
+        value_json=d["value_json"],
+        unit=d["unit"],
+        quality_flag=d["quality_flag"],
+        confidence=d["confidence"],
+        status=d["status"],
+        lineage_json=json_or(d["lineage_json"], {}),
+        computed_at=d["computed_at"],
+    )
+
+
+class PostgresIndicatorResultRepository:
+    def __init__(self, connections: PostgresConnections, project_id: ProjectId) -> None:
+        self._connections = connections
+        self._project_id = project_id
+
+    # -- result-set lifecycle ----------------------------------------
+
+    def open_result_set(
+        self,
+        *,
+        indicator_slug: str,
+        task_run_id: TaskRunId,
+        scenario_id: ScenarioId | None,
+        config_snapshot_id: ConfigSnapshotId,
+        parameters_hash: str,
+        parameters_json: dict[str, Any],
+        input_fingerprint: str,
+        code_version: str,
+        network_mode: str | None = None,
+        source_ingestion_run_id: IngestionRunId | None = None,
+        lineage_json: dict[str, Any] | None = None,
+    ) -> IndicatorResultSetRow:
+        with self._connections.connection() as conn, conn.transaction():
+            existing = self.find_active_result_set(
+                indicator_slug=indicator_slug,
+                input_fingerprint=input_fingerprint,
+                scenario_id=scenario_id,
+                network_mode=network_mode,
+            )
+            if existing is not None:
+                raise self._duplicate_error(
+                    indicator_slug=indicator_slug,
+                    input_fingerprint=input_fingerprint,
+                    scenario_id=scenario_id,
+                    network_mode=network_mode,
+                    existing_id=str(existing.id),
+                )
+            try:
+                with dict_cursor(conn) as cur:
+                    cur.execute(
+                        "INSERT INTO indicator_result_set (id, project_id, "
+                        "indicator_slug, task_run_id, scenario_id, "
+                        "source_ingestion_run_id, config_snapshot_id, "
+                        "parameters_hash, parameters_json, input_fingerprint, "
+                        "code_version, status, lineage_json, created_at, "
+                        "completed_at, network_mode) "
+                        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, "
+                        "'running', %s, %s, NULL, %s) "
+                        f"RETURNING {_SET_COLUMNS}",
+                        (
+                            str(new_row_id()),
+                            self._project_id,
+                            indicator_slug,
+                            str(task_run_id),
+                            str(scenario_id) if scenario_id is not None else None,
+                            str(source_ingestion_run_id)
+                            if source_ingestion_run_id is not None
+                            else None,
+                            str(config_snapshot_id),
+                            parameters_hash,
+                            Jsonb(parameters_json or {}),
+                            input_fingerprint,
+                            code_version,
+                            Jsonb(lineage_json or {}),
+                            datetime.now(UTC),
+                            network_mode,
+                        ),
+                    )
+                    inserted = cur.fetchone()
+            except psycopg.errors.UniqueViolation as exc:
+                if exc.diag.constraint_name != "ux_result_set_live_identity":
+                    raise
+                # The race the read-first check cannot close: a concurrent
+                # writer landed between the SELECT and this INSERT.
+                raise self._duplicate_error(
+                    indicator_slug=indicator_slug,
+                    input_fingerprint=input_fingerprint,
+                    scenario_id=scenario_id,
+                    network_mode=network_mode,
+                    existing_id=None,
+                ) from exc
+        assert inserted is not None
+        return _set_row(inserted)
+
+    def _duplicate_error(
+        self,
+        *,
+        indicator_slug: str,
+        input_fingerprint: str,
+        scenario_id: ScenarioId | None,
+        network_mode: str | None,
+        existing_id: str | None,
+    ) -> DuplicateRunError:
+        return DuplicateRunError(
+            f"indicator_result_set already exists for slug={indicator_slug!r} "
+            f"fingerprint={input_fingerprint!r} scenario={scenario_id} "
+            f"mode={network_mode}",
+            context={
+                "indicator_slug": indicator_slug,
+                "input_fingerprint": input_fingerprint,
+                "scenario_id": str(scenario_id) if scenario_id else None,
+                "network_mode": network_mode,
+                "existing_id": existing_id,
+            },
+        )
+
+    def complete_result_set(
+        self,
+        result_set_id: IndicatorResultSetId,
+        *,
+        status: Literal["succeeded", "failed", "cancelled"],
+        completed_at: datetime,
+        lineage_json: dict[str, Any] | None = None,
+    ) -> IndicatorResultSetRow:
+        with self._connections.connection() as conn:
+            return self._complete_on(
+                conn,
+                result_set_id,
+                status=status,
+                completed_at=completed_at,
+                lineage_json=lineage_json,
+            )
+
+    def _complete_on(
+        self,
+        conn: Any,
+        result_set_id: IndicatorResultSetId,
+        *,
+        status: str,
+        completed_at: datetime,
+        lineage_json: dict[str, Any] | None,
+    ) -> IndicatorResultSetRow:
+        """The UPDATE on a caller-held connection, so the write-and-complete
+        paths keep rows and status transition in ONE transaction — the
+        interface's whole point — instead of a second pooled connection."""
+        lineage_sql = "" if lineage_json is None else ", lineage_json = %s"
+        lineage_params: list[Any] = (
+            [] if lineage_json is None else [Jsonb(lineage_json)]
+        )
+        with dict_cursor(conn) as cur:
+            cur.execute(
+                "UPDATE indicator_result_set "
+                f"SET status = %s::result_set_status, completed_at = %s{lineage_sql} "
+                "WHERE project_id = %s AND id = %s "
+                f"RETURNING {_SET_COLUMNS}",
+                (
+                    status,
+                    completed_at,
+                    *lineage_params,
+                    self._project_id,
+                    str(result_set_id),
+                ),
+            )
+            updated = cur.fetchone()
+        if updated is None:
+            raise NotFoundError(str(result_set_id))
+        return _set_row(updated)
+
+    def get_result_set(
+        self, result_set_id: IndicatorResultSetId
+    ) -> IndicatorResultSetRow:
+        with self._connections.connection() as conn, dict_cursor(conn) as cur:
+            cur.execute(
+                f"SELECT {_SET_COLUMNS} FROM indicator_result_set "
+                "WHERE project_id = %s AND id = %s",
+                (self._project_id, str(result_set_id)),
+            )
+            row = cur.fetchone()
+        if row is None:
+            raise NotFoundError(str(result_set_id))
+        return _set_row(row)
+
+    def find_active_result_set(
+        self,
+        *,
+        indicator_slug: str,
+        input_fingerprint: str,
+        scenario_id: ScenarioId | None,
+        network_mode: str | None = None,
+    ) -> IndicatorResultSetRow | None:
+        scen_clause, scen_params = _scenario_predicate(scenario_id)
+        with self._connections.connection() as conn, dict_cursor(conn) as cur:
+            cur.execute(
+                f"SELECT {_SET_COLUMNS} FROM indicator_result_set "
+                "WHERE project_id = %s AND indicator_slug = %s "
+                f"AND input_fingerprint = %s AND {scen_clause} "
+                "AND network_mode IS NOT DISTINCT FROM %s "
+                "AND status IN ('running', 'succeeded') LIMIT 1",
+                (
+                    self._project_id,
+                    indicator_slug,
+                    input_fingerprint,
+                    *scen_params,
+                    network_mode,
+                ),
+            )
+            row = cur.fetchone()
+        return _set_row(row) if row is not None else None
+
+    def find_current_succeeded_result_set(
+        self,
+        *,
+        indicator_slug: str,
+        scenario_id: ScenarioId | None,
+        network_mode: str | None = None,
+    ) -> IndicatorResultSetRow | None:
+        scen_clause, scen_params = _scenario_predicate(scenario_id)
+        with self._connections.connection() as conn, dict_cursor(conn) as cur:
+            cur.execute(
+                f"SELECT {_SET_COLUMNS} FROM indicator_result_set "
+                f"WHERE project_id = %s AND indicator_slug = %s AND {scen_clause} "
+                "AND network_mode IS NOT DISTINCT FROM %s "
+                "AND status = 'succeeded' "
+                "ORDER BY completed_at DESC NULLS LAST, created_at DESC, id DESC "
+                "LIMIT 1",
+                (self._project_id, indicator_slug, *scen_params, network_mode),
+            )
+            row = cur.fetchone()
+        return _set_row(row) if row is not None else None
+
+    def current_succeeded_sets_by_slug(
+        self,
+        *,
+        network_mode: str,
+        scenario_id: ScenarioId | None = None,
+    ) -> dict[str, IndicatorResultSetRow]:
+        # One query over the deduped serving view (≤1 current row per
+        # slug/scenario/mode) — no per-slug loop, as on DuckDB.
+        scen_clause, scen_params = _scenario_predicate(scenario_id)
+        with self._connections.connection() as conn, dict_cursor(conn) as cur:
+            cur.execute(
+                f"SELECT {_SET_COLUMNS} FROM indicator_result_set_v "
+                f"WHERE project_id = %s AND {scen_clause} "
+                "AND network_mode IS NOT DISTINCT FROM %s",
+                (self._project_id, *scen_params, network_mode),
+            )
+            rows = cur.fetchall()
+        return {d["indicator_slug"]: _set_row(d) for d in rows}
+
+    def reconcile_orphaned(self) -> int:
+        with self._connections.connection() as conn:
+            cur = conn.execute(
+                "UPDATE indicator_result_set "
+                "SET status = 'failed', completed_at = %s, "
+                'lineage_json = \'{"reason":"orphaned"}\' '
+                "WHERE project_id = %s AND status = 'running'",
+                (datetime.now(UTC), self._project_id),
+            )
+            return cur.rowcount
+
+    def delete_all(self) -> int:
+        # Children first — the FK is real here, not merely "semantically
+        # correct" ordering as on the baseline.
+        with self._connections.connection() as conn, conn.transaction():
+            conn.execute(
+                "DELETE FROM indicator_result WHERE project_id = %s",
+                (self._project_id,),
+            )
+            cur = conn.execute(
+                "DELETE FROM indicator_result_set WHERE project_id = %s",
+                (self._project_id,),
+            )
+            return cur.rowcount
+
+    # -- result-row writes -------------------------------------------
+
+    def write_indicator_results(
+        self,
+        result_set_id: IndicatorResultSetId,
+        rows: Iterable[IndicatorResultRow],
+    ) -> int:
+        with self._connections.connection() as conn, conn.transaction():
+            self._ensure_result_set_exists(conn, result_set_id)
+            return self._write_results_iter(conn, result_set_id, rows)
+
+    def write_results_and_complete(
+        self,
+        result_set_id: IndicatorResultSetId,
+        rows: Iterable[IndicatorResultRow],
+        *,
+        completed_at: datetime,
+        lineage_json: dict[str, Any] | None = None,
+    ) -> IndicatorResultSetRow:
+        with self._connections.connection() as conn, conn.transaction():
+            self._ensure_result_set_exists(conn, result_set_id)
+            self._write_results_iter(conn, result_set_id, rows)
+            return self._complete_on(
+                conn,
+                result_set_id,
+                status="succeeded",
+                completed_at=completed_at,
+                lineage_json=lineage_json,
+            )
+
+    def write_batch_and_complete(
+        self,
+        result_set_id: IndicatorResultSetId,
+        batch: IndicatorResultBatch,
+        *,
+        completed_at: datetime,
+        lineage_json: dict[str, Any] | None = None,
+    ) -> IndicatorResultSetRow:
+        with self._connections.connection() as conn, conn.transaction():
+            self._ensure_result_set_exists(conn, result_set_id)
+            self._write_batch(conn, result_set_id, batch)
+            return self._complete_on(
+                conn,
+                result_set_id,
+                status="succeeded",
+                completed_at=completed_at,
+                lineage_json=lineage_json,
+            )
+
+    def _ensure_result_set_exists(
+        self, conn: Any, result_set_id: IndicatorResultSetId
+    ) -> None:
+        row = conn.execute(
+            "SELECT 1 FROM indicator_result_set WHERE project_id = %s AND id = %s",
+            (self._project_id, str(result_set_id)),
+        ).fetchone()
+        if row is None:
+            raise NotFoundError(str(result_set_id))
+
+    def _write_results_iter(
+        self,
+        conn: Any,
+        result_set_id: IndicatorResultSetId,
+        rows: Iterable[IndicatorResultRow],
+    ) -> int:
+        seen_feature_ids: set[str] = set()
+        chunk: list[IndicatorResultRow] = []
+        written = 0
+        for row in rows:
+            chunk.append(row)
+            if len(chunk) >= _RESULT_WRITE_CHUNK_SIZE:
+                written += self._write_chunk(
+                    conn, result_set_id, chunk, seen_feature_ids
+                )
+                chunk = []
+        if chunk:
+            written += self._write_chunk(conn, result_set_id, chunk, seen_feature_ids)
+        return written
+
+    def _write_chunk(
+        self,
+        conn: Any,
+        result_set_id: IndicatorResultSetId,
+        materialized: list[IndicatorResultRow],
+        seen_feature_ids: set[str],
+    ) -> int:
+        duplicate_feature_ids: set[str] = set()
+        for r in materialized:
+            fid = str(r.feature_id)
+            if fid in seen_feature_ids:
+                duplicate_feature_ids.add(fid)
+            else:
+                seen_feature_ids.add(fid)
+        if duplicate_feature_ids:
+            examples = sorted(duplicate_feature_ids)[:5]
+            raise PreconditionFailedError(
+                "indicator_result rows must be unique per "
+                f"(result_set_id, feature_id); duplicate feature_id(s): {examples}",
+                context={
+                    "result_set_id": str(result_set_id),
+                    "duplicate_feature_ids": examples,
+                    "duplicate_count": len(duplicate_feature_ids),
+                },
+            )
+        with task_performance_phase("persist_results.validate_features"):
+            self._validate_features_exist(
+                conn, {str(r.feature_id) for r in materialized}
+            )
+
+        n = len(materialized)
+        with task_performance_phase("persist_results.insert"):
+            conn.execute(
+                f"INSERT INTO indicator_result ({_RESULT_COLUMNS}, project_id) "
+                "SELECT u.id, %s, u.feature_id, u.value_type, u.value_numeric, "
+                "u.value_text, u.value_json, u.unit, u.quality_flag, u.confidence, "
+                "u.status, u.lineage_json, u.computed_at, %s "
+                "FROM unnest(%s::uuid[], %s::uuid[], %s::value_type[], "
+                "%s::double precision[], %s::text[], %s::jsonb[], %s::text[], "
+                "%s::quality_flag[], %s::double precision[], "
+                "%s::indicator_result_status[], %s::jsonb[], %s::timestamptz[]) "
+                "AS u(id, feature_id, value_type, value_numeric, value_text, "
+                "value_json, unit, quality_flag, confidence, status, lineage_json, "
+                "computed_at)",
+                (
+                    str(result_set_id),
+                    self._project_id,
+                    [str(new_row_id()) for _ in materialized],
+                    [str(r.feature_id) for r in materialized],
+                    [r.value_type for r in materialized],
+                    [r.value_numeric for r in materialized],
+                    [r.value_text for r in materialized],
+                    [
+                        None if r.value_json is None else Jsonb(r.value_json)
+                        for r in materialized
+                    ],
+                    [r.unit for r in materialized],
+                    [r.quality_flag for r in materialized],
+                    [r.confidence for r in materialized],
+                    [r.status for r in materialized],
+                    [Jsonb(r.lineage_json or {}) for r in materialized],
+                    [r.computed_at for r in materialized],
+                ),
+            )
+        return n
+
+    def _write_batch(
+        self,
+        conn: Any,
+        result_set_id: IndicatorResultSetId,
+        batch: IndicatorResultBatch,
+    ) -> int:
+        """One uniform columnar batch, without row models.
+
+        The baseline registers Arrow tables so DuckDB can validate as set
+        operations; here the arrays bind directly. ``values`` arrives as a
+        numpy float64 array from the result writer — ``.tolist()`` is the
+        cheap path to bindable Python floats, with the comprehension as the
+        fallback for plain sequences.
+        """
+        feature_ids = [str(fid) for fid in batch.feature_ids]
+        with task_performance_phase("persist_results.validate_batch"):
+            if len(set(feature_ids)) != len(feature_ids):
+                dupes = [f for f, c in Counter(feature_ids).items() if c > 1]
+                examples = sorted(dupes)[:5]
+                raise PreconditionFailedError(
+                    "indicator_result batch feature_ids must be unique; "
+                    f"examples: {examples}",
+                    context={"duplicate_feature_ids": examples},
+                )
+            self._validate_features_exist(conn, set(feature_ids))
+
+        values = (
+            batch.values.tolist()
+            if hasattr(batch.values, "tolist")
+            else [None if v is None else float(v) for v in batch.values]
+        )
+        quality_is_scalar = isinstance(batch.quality_flags, str)
+        if quality_is_scalar:
+            quality_sql = "%s::quality_flag"
+            quality_param: Any = batch.quality_flags
+        else:
+            quality_sql = "q.quality_flag"
+            flags: Any = batch.quality_flags
+            quality_param = flags.tolist() if hasattr(flags, "tolist") else list(flags)
+
+        # Server-side v4 ids, as in the curated columnar apply: no id is
+        # needed before insertion here, so no city-sized uuid list is built
+        # in Python. The UUIDv7 locality argument (storage/ids.py) loses to
+        # not materialising the list at all.
+        with task_performance_phase("persist_results.insert_batch"):
+            conn.execute(
+                f"INSERT INTO indicator_result ({_RESULT_COLUMNS}, project_id) "
+                "SELECT gen_random_uuid(), %s, u.feature_id, %s::value_type, "
+                f"u.value_numeric, NULL, NULL, %s, {quality_sql}, %s, "
+                "'ok', %s::jsonb, %s, %s "
+                "FROM unnest(%s::uuid[], %s::double precision[]"
+                + ("" if quality_is_scalar else ", %s::quality_flag[]")
+                + ") AS u(feature_id, value_numeric"
+                + ("" if quality_is_scalar else ", quality_flag")
+                + ")",
+                (
+                    str(result_set_id),
+                    batch.value_type,
+                    batch.unit,
+                    quality_param,
+                    batch.confidence,
+                    json.dumps(batch.lineage_json),
+                    batch.computed_at,
+                    self._project_id,
+                    feature_ids,
+                    values,
+                )
+                if quality_is_scalar
+                else (
+                    str(result_set_id),
+                    batch.value_type,
+                    batch.unit,
+                    batch.confidence,
+                    json.dumps(batch.lineage_json),
+                    batch.computed_at,
+                    self._project_id,
+                    feature_ids,
+                    values,
+                    quality_param,
+                ),
+            )
+        return len(feature_ids)
+
+    def _validate_features_exist(self, conn: Any, ids: set[str]) -> None:
+        """Typed ``NotFoundError`` before the FK can produce an untyped
+        ``IntegrityError`` (see module docstring)."""
+        if not ids:
+            return
+        rows = conn.execute(
+            "SELECT id FROM feature WHERE project_id = %s AND id = ANY(%s)",
+            (self._project_id, sorted(ids)),
+        ).fetchall()
+        missing = ids - {str(r[0]) for r in rows}
+        if missing:
+            raise unknown_feature_ids_error("indicator_result", missing)
+
+    # -- result-row reads --------------------------------------------
+
+    def list_results(
+        self,
+        result_set_id: IndicatorResultSetId,
+        *,
+        limit: int | None = None,
+        cursor: str | None = None,
+    ) -> list[IndicatorResultRow]:
+        params: list[Any] = [self._project_id, str(result_set_id)]
+        sql = (
+            f"SELECT {_RESULT_COLUMNS} FROM indicator_result "
+            "WHERE project_id = %s AND result_set_id = %s"
+        )
+        if cursor is not None:
+            # Subquery, not a bare comparison: an unknown cursor yields NULL
+            # and therefore no rows, matching the baseline.
+            sql += (
+                " AND feature_id > (SELECT feature_id FROM indicator_result "
+                "WHERE project_id = %s AND result_set_id = %s AND feature_id = %s "
+                "LIMIT 1)"
+            )
+            params.extend([self._project_id, str(result_set_id), cursor])
+        sql += " ORDER BY feature_id"
+        if limit is not None:
+            sql += " LIMIT %s"
+            params.append(int(limit))
+        with self._connections.connection() as conn:
+            self._ensure_result_set_exists(conn, result_set_id)
+            with dict_cursor(conn) as cur:
+                cur.execute(sql, params)
+                return [_result_row(d) for d in cur.fetchall()]
+
+    def list_values_for_set(
+        self,
+        result_set_id: Any,
+        *,
+        include_nulls: bool = False,
+    ) -> dict[Any, float | None]:
+        null_filter = "" if include_nulls else " AND value_numeric IS NOT NULL"
+        with self._connections.connection() as conn:
+            rows = conn.execute(
+                "SELECT feature_id, value_numeric FROM indicator_result "
+                f"WHERE project_id = %s AND result_set_id = %s{null_filter}",
+                (self._project_id, str(result_set_id)),
+            ).fetchall()
+        return {
+            FeatureId(r[0]): (float(r[1]) if r[1] is not None else None) for r in rows
+        }
+
+    # -- SQL-pushdown aggregation ------------------------------------
+
+    def aggregate_by_parent(
+        self,
+        result_set_id: Any,
+        *,
+        parent_type_slug: str,
+        relationship_kind: str = "spatial_containment",
+        agg: str = "mean",
+        scenario_id: Any = None,
+    ) -> dict[Any, float]:
+        """Per-parent ``AVG(value_numeric)`` through current containment
+        edges, in one hash-aggregate query. Same v1 scope as the baseline:
+        ``mean`` only, baseline only."""
+        if agg != "mean":
+            raise PreconditionFailedError(
+                f"aggregate_by_parent: agg={agg!r} not implemented; "
+                "v1 supports 'mean' only"
+            )
+        if scenario_id is not None:
+            raise PreconditionFailedError(
+                "aggregate_by_parent: scenario_id != None not supported in v1; "
+                "the worker falls back to the row-materialisation path under "
+                "scenarios."
+            )
+        with self._connections.connection() as conn:
+            self._ensure_result_set_exists(conn, result_set_id)
+            rows = conn.execute(
+                "SELECT fr.parent_feature_id, AVG(ir.value_numeric) "
+                "FROM indicator_result ir "
+                "JOIN feature_relationship fr "
+                "  ON fr.child_feature_id = ir.feature_id "
+                "JOIN feature parent "
+                "  ON parent.id = fr.parent_feature_id "
+                "WHERE ir.project_id = %s AND ir.result_set_id = %s "
+                "  AND ir.value_numeric IS NOT NULL "
+                f"  AND {_FINITE} "
+                "  AND fr.is_current AND fr.scenario_id IS NULL "
+                "  AND fr.relationship_kind = %s "
+                "  AND parent.is_current AND parent.type_slug = %s "
+                "GROUP BY fr.parent_feature_id",
+                (
+                    self._project_id,
+                    str(result_set_id),
+                    relationship_kind,
+                    parent_type_slug,
+                ),
+            ).fetchall()
+        return {FeatureId(r[0]): float(r[1]) for r in rows if r[1] is not None}
+
+    def aggregate_weighted_by_parent(
+        self,
+        result_set_id: Any,
+        *,
+        parent_type_slug: str,
+        weight_attribute_key: str,
+        weight_feature_type_slug: str,
+        weight_multiplier_feature_attribute: str | None = None,
+        relationship_kind: str = "spatial_containment",
+        scenario_id: Any = None,
+    ) -> dict[Any, float]:
+        """Per-parent ``SUM(v·w·m) / SUM(w·m)`` in one fused statement.
+
+        Exactly two statements — the existence guard and the fused
+        validate-and-aggregate — the same count the contract pins on the
+        baseline, because the participating join is city-scale and must not
+        run twice. The LEFT JOIN to observation is what makes a *missing*
+        weight visible at all; the invalid-row witness rides along as the
+        first element of an ordered, filtered ``array_agg`` (Postgres has no
+        ``first()`` aggregate), all three witness columns ordered by
+        ``child_id`` so they describe the same row.
+
+        The multiplier reads the child's ``attributes_json`` only when the
+        key holds a JSON number — the ``jsonb_typeof`` guard is the stand-in
+        for DuckDB's ``TRY_CAST``, mapping absent or non-numeric to NULL for
+        the shared validators to reject.
+        """
+        from ghsci.indicators._weights import (
+            validated_multiplier,
+            validated_population_weight,
+        )
+
+        if scenario_id is not None:
+            raise PreconditionFailedError(
+                "aggregate_weighted_by_parent: scenario_id != None not supported in v1"
+            )
+        multiplier_expr = (
+            "CASE WHEN jsonb_typeof(child.attributes_json -> %s) = 'number' "
+            "THEN (child.attributes_json ->> %s)::double precision END"
+            if weight_multiplier_feature_attribute is not None
+            else "1.0"
+        )
+        multiplier_params: list[Any] = (
+            [weight_multiplier_feature_attribute, weight_multiplier_feature_attribute]
+            if weight_multiplier_feature_attribute is not None
+            else []
+        )
+        invalid = (
+            "weight IS NULL "
+            "OR NOT (weight > '-Infinity'::float8 AND weight < 'Infinity'::float8) "
+            "OR weight < 0 "
+            "OR multiplier IS NULL "
+            "OR NOT (multiplier > '-Infinity'::float8 "
+            "        AND multiplier < 'Infinity'::float8) "
+            "OR multiplier < 0 OR multiplier > 1"
+        )
+        with self._connections.connection() as conn:
+            self._ensure_result_set_exists(conn, result_set_id)
+            rows = conn.execute(
+                "WITH participating AS ("
+                "  SELECT ir.feature_id AS child_id, "
+                "         fr.parent_feature_id AS parent_id, "
+                "         ir.value_numeric AS value, "
+                "         obs.value_numeric AS weight, "
+                f"        {multiplier_expr} AS multiplier "
+                "  FROM indicator_result ir "
+                "  JOIN feature child "
+                "    ON child.id = ir.feature_id "
+                "   AND child.type_slug = %s AND child.is_current "
+                "  JOIN feature_relationship fr "
+                "    ON fr.child_feature_id = ir.feature_id "
+                "  JOIN feature parent "
+                "    ON parent.id = fr.parent_feature_id "
+                "  LEFT JOIN observation obs "
+                "    ON obs.feature_id = ir.feature_id "
+                "   AND obs.attribute_key = %s AND obs.is_current "
+                "  WHERE ir.project_id = %s AND ir.result_set_id = %s "
+                "    AND ir.value_numeric IS NOT NULL "
+                f"    AND {_FINITE} "
+                "    AND fr.is_current AND fr.scenario_id IS NULL "
+                "    AND fr.relationship_kind = %s "
+                "    AND parent.is_current AND parent.type_slug = %s "
+                ") "
+                "SELECT parent_id, "
+                "       SUM(value * weight * multiplier) "
+                "       / NULLIF(SUM(weight * multiplier), 0) AS weighted_mean, "
+                "       (array_agg(child_id ORDER BY child_id) "
+                f"        FILTER (WHERE {invalid}))[1] AS invalid_child_id, "
+                "       (array_agg(weight ORDER BY child_id) "
+                f"        FILTER (WHERE {invalid}))[1] AS invalid_weight, "
+                "       (array_agg(multiplier ORDER BY child_id) "
+                f"        FILTER (WHERE {invalid}))[1] AS invalid_multiplier "
+                "FROM participating GROUP BY parent_id",
+                (
+                    *multiplier_params,
+                    weight_feature_type_slug,
+                    weight_attribute_key,
+                    self._project_id,
+                    str(result_set_id),
+                    relationship_kind,
+                    parent_type_slug,
+                ),
+            ).fetchall()
+        context = (
+            f"aggregate_weighted_by_parent (baseline path), "
+            f"result_set_id={result_set_id!r}"
+        )
+        for _, _, child_id, weight, multiplier in rows:
+            if child_id is None:
+                continue
+            validated_population_weight(weight, feature_id=child_id, context=context)
+            validated_multiplier(
+                multiplier,
+                feature_id=child_id,
+                attribute_key=weight_multiplier_feature_attribute
+                or "weight multiplier",
+                context=context,
+            )
+        return {FeatureId(r[0]): float(r[1]) for r in rows if r[1] is not None}
+
+
+__all__ = ["PostgresIndicatorResultRepository"]
