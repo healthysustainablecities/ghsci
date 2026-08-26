@@ -443,8 +443,8 @@ def test_an_unbuilt_slice_names_itself(backend: Any) -> None:
     the work item, so it has to name the slice.
 
     `project_config`, `open_project_backend`, `feature`, `observation`,
-    `feature_relationship` and `indicator_catalog` were each asserted here and
-    removed when they landed. That is the point: this test
+    `feature_relationship`, `indicator_catalog` and the curated write batch were
+    each asserted here and removed when they landed. That is the point: this test
     tracks the frontier and reaches zero at the last slice.
     """
     from ghsci_server.storage_postgres import NotImplementedTier

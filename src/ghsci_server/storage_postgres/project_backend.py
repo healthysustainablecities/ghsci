@@ -104,9 +104,53 @@ class PostgresProjectBackend:
     loader_manifest = _unbuilt("loader_manifest")
 
     def apply_curated_write_batch(self, batch: Any) -> dict[str, list[Any]]:
-        from ghsci_server.storage_postgres.backend import NotImplementedTier
+        """Features, observations and relationships from one loader step, applied
+        as one unit.
 
-        raise NotImplementedTier("the curated write batch")
+        The composition is identical to the DuckDB backend's, and deliberately
+        so: the ordering is domain logic, not engine tuning. Features first, then
+        the two retire-orphans sweeps, then the dependent rows — because an
+        observation or edge whose feature was just retired must not outlive it,
+        and the sweeps can only see which features survived after they are
+        written. The resolver maps a batch's PROVISIONAL feature ids to the ids
+        actually persisted, so dependent rows point at the right rows even when
+        a feature was replaced under a fresh id.
+
+        `unit_of_work` is what makes it one transaction, and each repository
+        keeps its own `conn.transaction()` inside it as a savepoint.
+        """
+        from ghsci.loaders.columnar import ColumnarCuratedBatch
+
+        if isinstance(batch, ColumnarCuratedBatch):
+            from ghsci_server.storage_postgres.columnar_apply import (
+                apply_columnar_batch,
+            )
+
+            return apply_columnar_batch(self, batch)
+
+        from ghsci.storage._batch_resolver import (
+            build_feature_reference_map,
+            resolve_observation_writes,
+            resolve_relationship_writes,
+        )
+
+        with self.unit_of_work():
+            feature_writes = list(batch.features)
+            features = self.feature.bulk_insert_features(feature_writes)
+            ref_map = build_feature_reference_map(feature_writes, features)
+            self.observation.retire_current_for_retired_features()
+            self.feature_relationship.retire_current_for_retired_features()
+            observations = self.observation.bulk_upsert_current_observations(
+                resolve_observation_writes(batch.observations, ref_map)
+            )
+            relationships = self.feature_relationship.bulk_upsert_current_relationships(
+                resolve_relationship_writes(batch.relationships, ref_map)
+            )
+        return {
+            "features": features,
+            "observations": observations,
+            "relationships": relationships,
+        }
 
     def unit_of_work(self) -> AbstractContextManager[None]:
         """The transactional boundary for one loader step — features,

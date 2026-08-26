@@ -27,11 +27,10 @@ Metro-scale differences from the row path, deliberate:
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-from ghsci.loaders.columnar import ColumnarCuratedBatch
+from ghsci.loaders.columnar import ColumnarCuratedBatch, LiteRow
 from ghsci.storage.duckdb._shared import bulk_insert_arrow, retire_current_by_ids
 from ghsci.storage.duckdb.input_generation import (
     bump_generations,
@@ -43,37 +42,6 @@ from ghsci.storage.duckdb.transactions import atomic
 from ghsci.storage.ids import new_row_id
 
 _ARROW_WRITE_BATCH_ROWS = 100_000
-
-
-@dataclass(slots=True)
-class LiteRow:
-    """Duck-typed applied row (feature/observation/relationship shapes share
-    it; unused fields stay ``None``)."""
-
-    id: Any
-    feature_type_id: Any = None
-    type_slug: str | None = None
-    source_id: Any = None
-    ingestion_run_id: Any = None
-    geometry_wkb_hex: str | None = None
-    name: str | None = None
-    source_record_ref: str | None = None
-    attributes_json: dict[str, Any] | None = None
-    valid_from: Any = None
-    valid_to: Any = None
-    is_current: bool = True
-    created_at: Any = None
-    # observation extras
-    feature_id: Any = None
-    attribute_key: str | None = None
-    value_numeric: float | None = None
-    quality_flag: str | None = None
-    unit: str | None = None
-    # relationship extras
-    parent_feature_id: Any = None
-    child_feature_id: Any = None
-    relationship_kind: str | None = None
-    derived_from_ingestion_run_id: Any = None
 
 
 def _register_ids(con: Any, name: str, ids: list[str]) -> None:
