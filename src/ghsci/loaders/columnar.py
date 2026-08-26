@@ -317,3 +317,41 @@ __all__ = [
     "apply_filters_columnar",
     "batch_counts",
 ]
+
+
+@dataclass(slots=True)
+class LiteRow:
+    """Duck-typed applied row (feature/observation/relationship shapes share it;
+    unused fields stay ``None``).
+
+    Lives beside ``ColumnarCuratedBatch`` because it is what applying one
+    RETURNS, and every storage adapter that applies a columnar batch has to
+    build it. It was defined inside the DuckDB adapter until the Postgres one
+    needed it too — an adapter is the wrong place for a shape both adapters
+    produce.
+    """
+
+    id: Any
+    feature_type_id: Any = None
+    type_slug: str | None = None
+    source_id: Any = None
+    ingestion_run_id: Any = None
+    geometry_wkb_hex: str | None = None
+    name: str | None = None
+    source_record_ref: str | None = None
+    attributes_json: dict[str, Any] | None = None
+    valid_from: Any = None
+    valid_to: Any = None
+    is_current: bool = True
+    created_at: Any = None
+    # observation extras
+    feature_id: Any = None
+    attribute_key: str | None = None
+    value_numeric: float | None = None
+    quality_flag: str | None = None
+    unit: str | None = None
+    # relationship extras
+    parent_feature_id: Any = None
+    child_feature_id: Any = None
+    relationship_kind: str | None = None
+    derived_from_ingestion_run_id: Any = None

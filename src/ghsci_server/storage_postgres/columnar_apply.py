@@ -1,0 +1,460 @@
+"""Columnar curated-batch apply.
+
+The columnar batch carries parallel typed arrays rather than a list of Pydantic
+objects, and it exists because building millions of Python objects to write
+millions of rows is the cost that dominates a metro-scale apply.
+
+The DuckDB adapter honours that by registering Arrow tables as relations and
+doing the identity work as set operations. Postgres reaches the same place
+through `unnest` over array parameters — which is what every insert in this
+adapter already uses, so the columnar path here is not a separate mechanism, it
+is the ordinary one applied to arrays the caller already had.
+
+The DECISIONS are the row path's, restated only where the columnar shape changes
+how they are expressed. Where this file guards an assumption the columnar loaders
+make — children are this batch's fresh features and never parents — it raises
+rather than silently mis-handling the general case, exactly as the baseline does.
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from typing import Any
+
+from psycopg.types.json import Jsonb
+
+from ghsci.loaders.columnar import ColumnarCuratedBatch, LiteRow
+from ghsci.storage.errors import CycleDetectedError, PreconditionFailedError
+from ghsci.storage.ids import new_row_id
+from ghsci_server.storage_postgres.input_generation import (
+    bump_generations,
+    feature_term,
+    observation_term,
+    relationship_term,
+)
+
+# Rows per bind. The baseline windows its Arrow buffers at the same size, for
+# the same reason: peak memory for the conversion-and-insert boundary should not
+# scale with the city.
+_WRITE_WINDOW = 100_000
+
+
+def apply_columnar_batch(
+    project_backend: Any, batch: ColumnarCuratedBatch
+) -> dict[str, list[Any]]:
+    now = datetime.now(UTC)
+    connections = project_backend._connections  # noqa: SLF001 - same package
+    project_id = project_backend.project_id
+
+    with connections.unit_of_work(), connections.connection() as conn:
+        applied_ids, applied_features, features_changed = _apply_features(
+            conn, project_id, batch, now
+        )
+        # The same inter-repo hygiene ordering as the row path: an observation
+        # or edge whose feature was just retired must not outlive it, and the
+        # sweeps can only see which features survived after they are written.
+        project_backend.observation.retire_current_for_retired_features()
+        project_backend.feature_relationship.retire_current_for_retired_features()
+        applied_obs = _apply_observations(conn, project_id, batch, applied_ids, now)
+        applied_rels = _apply_relationships(
+            project_backend, conn, project_id, batch, applied_ids, now
+        )
+
+        terms = []
+        if features_changed:
+            terms.append(feature_term(batch.features.type_slug))
+        if batch.observations is not None and len(batch.observations) > 0:
+            terms.append(
+                observation_term(
+                    batch.features.type_slug, batch.observations.attribute_key
+                )
+            )
+        if batch.relationships is not None and len(batch.relationships) > 0:
+            terms.append(
+                relationship_term(
+                    batch.features.type_slug, batch.relationships.relationship_kind
+                )
+            )
+        bump_generations(conn, project_id, terms)
+
+    return {
+        "features": applied_features,
+        "observations": applied_obs,
+        "relationships": applied_rels,
+    }
+
+
+def _apply_features(
+    conn: Any, project_id: Any, batch: ColumnarCuratedBatch, now: datetime
+) -> tuple[list[str], list[LiteRow], bool]:
+    f = batch.features
+    n = len(f)
+    ftype, src, run_id = (
+        str(f.feature_type_id),
+        str(f.source_id),
+        str(f.ingestion_run_id),
+    )
+    refs = list(f.source_record_ref)
+
+    # Duplicate identity tuples, found as a set operation rather than a Python
+    # dict over every ref. Reported by the two write indices, as the row path
+    # reports them, because it is the caller's own data that is wrong.
+    duplicate = conn.execute(
+        "SELECT ref, min(idx), max(idx) FROM unnest(%s::text[]) "
+        "WITH ORDINALITY AS t(ref, idx) GROUP BY ref HAVING count(*) > 1 "
+        "ORDER BY min(idx) LIMIT 1",
+        (refs,),
+    ).fetchone()
+    if duplicate is not None:
+        raise PreconditionFailedError(
+            "FeatureWrite batch has duplicate identity tuples: "
+            f"writes #{duplicate[1] - 1} and #{duplicate[2] - 1} share "
+            f"(feature_type_id={ftype!r}, source_id={src!r}, "
+            f"source_record_ref={duplicate[0]!r})",
+        )
+
+    # One scan of `feature` joined against the batch's refs, deciding existence
+    # and unchangedness together.
+    existing_ids: list[str | None] = [None] * n
+    unchanged: list[bool] = [False] * n
+    rows = conn.execute(
+        "SELECT t.idx, f.id, f.type_slug, f.name, f.attributes_json, "
+        "ST_AsBinary(f.geometry) FROM feature f "
+        "JOIN unnest(%s::text[]) WITH ORDINALITY AS t(ref, idx) "
+        "  ON t.ref = f.source_record_ref "
+        "WHERE f.project_id = %s AND f.is_current "
+        "AND f.feature_type_id = %s AND f.source_id = %s",
+        (refs, project_id, ftype, src),
+    ).fetchall()
+    for idx, existing_id, type_slug, name, attrs, geometry in rows:
+        i = int(idx) - 1
+        existing_ids[i] = str(existing_id)
+        unchanged[i] = (
+            type_slug == f.type_slug
+            and name == f.name
+            and (attrs or {}) == (f.attributes_json[i] or {})
+            and bytes(geometry) == f.geometry_wkb[i]
+        )
+
+    # Run-scoped orphan retirement over the same array.
+    orphan = conn.execute(
+        "UPDATE feature SET valid_to = %s, is_current = false "
+        "WHERE project_id = %s AND is_current AND feature_type_id = %s "
+        "AND source_id = %s AND source_record_ref <> ALL(%s) "
+        "AND ingestion_run_id <> %s",
+        (now, project_id, ftype, src, refs, run_id),
+    )
+    orphan_changed = bool(orphan.rowcount)
+
+    applied_ids: list[str] = []
+    insert_pos: list[int] = []
+    insert_ids: list[str] = []
+    retire_refs: list[str] = []
+    deterministic: list[int] = []
+
+    for i in range(n):
+        prior = existing_ids[i]
+        if prior is not None and unchanged[i]:
+            applied_ids.append(prior)  # branch 1: no-op
+            continue
+        if prior is not None:
+            retire_refs.append(refs[i])  # branch 3: retire, fresh id
+            new_id = str(new_row_id())
+        else:
+            new_id = str(f.ids[i])  # branch 2: first insert by IDENTITY
+            deterministic.append(len(insert_ids))
+        applied_ids.append(new_id)
+        insert_pos.append(i)
+        insert_ids.append(new_id)
+
+    # A first insert by identity does not make its deterministic id free: a
+    # RETIRED row may still own it, and reusing it puts two rows under one id.
+    # The primary key would now refuse that outright, which is a better failure
+    # than the baseline's — but a refusal is still a failed apply, so the check
+    # stays and mints a fresh id instead.
+    if deterministic:
+        taken = {
+            str(r[0])
+            for r in conn.execute(
+                "SELECT id FROM feature WHERE project_id = %s AND id = ANY(%s)",
+                (project_id, [insert_ids[s] for s in deterministic]),
+            ).fetchall()
+        }
+        for slot in deterministic:
+            if insert_ids[slot] in taken:
+                fresh = str(new_row_id())
+                applied_ids[insert_pos[slot]] = fresh
+                insert_ids[slot] = fresh
+
+    if retire_refs:
+        conn.execute(
+            "UPDATE feature SET valid_to = %s, is_current = false "
+            "WHERE project_id = %s AND is_current AND feature_type_id = %s "
+            "AND source_id = %s AND source_record_ref = ANY(%s)",
+            (now, project_id, ftype, src, retire_refs),
+        )
+
+    for start in range(0, len(insert_pos), _WRITE_WINDOW):
+        window = insert_pos[start : start + _WRITE_WINDOW]
+        # Batch-uniform values stay SQL scalars rather than becoming repeated
+        # array columns — the same economy the baseline makes.
+        conn.execute(
+            "INSERT INTO feature (id, project_id, feature_type_id, type_slug, "
+            "source_id, ingestion_run_id, geometry, name, source_record_ref, "
+            "attributes_json, valid_from, valid_to, is_current, created_at) "
+            "SELECT u.id, %s, %s, %s, %s, %s, ST_GeomFromWKB(u.geometry), %s, "
+            "u.ref, u.attributes, %s, NULL, true, %s "
+            "FROM unnest(%s::uuid[], %s::bytea[], %s::text[], %s::jsonb[]) "
+            "AS u(id, geometry, ref, attributes)",
+            (
+                project_id,
+                ftype,
+                f.type_slug,
+                src,
+                run_id,
+                f.name,
+                f.valid_from,
+                now,
+                insert_ids[start : start + _WRITE_WINDOW],
+                [f.geometry_wkb[i] for i in window],
+                [refs[i] for i in window],
+                [Jsonb(f.attributes_json[i] or {}) for i in window],
+            ),
+        )
+
+    applied_rows: list[LiteRow] = []
+    if batch.materialize_applied_rows:
+        applied_rows = [
+            LiteRow(
+                id=applied_ids[i],
+                feature_type_id=f.feature_type_id,
+                type_slug=f.type_slug,
+                source_id=f.source_id,
+                ingestion_run_id=f.ingestion_run_id,
+                geometry_wkb_hex=f.geometry_wkb[i].hex().upper(),
+                name=f.name,
+                source_record_ref=refs[i],
+                attributes_json=f.attributes_json[i],
+                valid_from=f.valid_from,
+                created_at=now,
+            )
+            for i in range(n)
+        ]
+    return applied_ids, applied_rows, bool(insert_pos) or orphan_changed
+
+
+def _apply_observations(
+    conn: Any,
+    project_id: Any,
+    batch: ColumnarCuratedBatch,
+    applied_ids: list[str],
+    now: datetime,
+) -> list[LiteRow]:
+    o = batch.observations
+    if o is None or len(o) == 0:
+        return []
+    feature_ids = [applied_ids[int(i)] for i in o.feature_idx]
+    _validate_features_current(conn, project_id, feature_ids, entity="observation")
+
+    # Retire the same-key current observations for these features in ONE
+    # statement. The row path chunks a 1000-id IN list; `= ANY` needs no chunk.
+    conn.execute(
+        "UPDATE observation SET valid_to = %s, is_current = false "
+        "WHERE project_id = %s AND is_current AND attribute_key = %s "
+        "AND feature_id = ANY(%s)",
+        (now, project_id, o.attribute_key, sorted(set(feature_ids))),
+    )
+
+    m = len(o)
+    new_ids = [str(new_row_id()) for _ in range(m)]
+    for start in range(0, m, _WRITE_WINDOW):
+        stop = min(start + _WRITE_WINDOW, m)
+        conn.execute(
+            "INSERT INTO observation (id, project_id, feature_id, source_id, "
+            "ingestion_run_id, attribute_key, value_type, value_numeric, "
+            "value_text, value_json, unit, quality_flag, confidence, "
+            "lineage_json, valid_from, valid_to, is_current, created_at) "
+            "SELECT u.id, %s, u.feature_id, %s, %s, %s, %s, u.value_numeric, "
+            "NULL, NULL, %s, u.quality_flag, NULL, u.lineage, %s, NULL, true, %s "
+            "FROM unnest(%s::uuid[], %s::uuid[], %s::double precision[], "
+            "%s::quality_flag[], %s::jsonb[]) "
+            "AS u(id, feature_id, value_numeric, quality_flag, lineage)",
+            (
+                project_id,
+                str(o.source_id),
+                str(o.ingestion_run_id),
+                o.attribute_key,
+                o.value_type,
+                o.unit,
+                o.valid_from,
+                now,
+                new_ids[start:stop],
+                feature_ids[start:stop],
+                list(o.value_numeric[start:stop]),
+                list(o.quality_flag[start:stop]),
+                [Jsonb(d or {}) for d in o.lineage_json[start:stop]],
+            ),
+        )
+    return [
+        LiteRow(
+            id=new_ids[i],
+            feature_id=feature_ids[i],
+            source_id=o.source_id,
+            ingestion_run_id=o.ingestion_run_id,
+            attribute_key=o.attribute_key,
+            value_numeric=o.value_numeric[i],
+            quality_flag=o.quality_flag[i],
+            unit=o.unit,
+            valid_from=o.valid_from,
+            created_at=now,
+        )
+        for i in range(m)
+    ]
+
+
+def _apply_relationships(
+    project_backend: Any,
+    conn: Any,
+    project_id: Any,
+    batch: ColumnarCuratedBatch,
+    applied_ids: list[str],
+    now: datetime,
+) -> list[LiteRow]:
+    r = batch.relationships
+    if r is None or len(r) == 0:
+        return []
+    kind = r.relationship_kind
+    parents = [str(p) for p in r.parent_ids]
+    children = [applied_ids[int(i)] for i in r.child_idx]
+
+    _validate_features_current(
+        conn, project_id, parents + children, entity="feature_relationship"
+    )
+
+    # The columnar loaders emit the containment FAST case: children are this
+    # batch's fresh features and never parents. Guarded rather than silently
+    # mis-handled, exactly as the baseline guards it.
+    if set(children) & set(parents):
+        raise ValueError(
+            "columnar relationship apply supports the containment fast case "
+            "only (no intra-batch parent/child chains); use the row path."
+        )
+
+    # A cycle is impossible when none of the proposed children is currently a
+    # parent — the normal grid→sample-point shape — so the expensive walk only
+    # runs when that is not true.
+    child_is_parent = conn.execute(
+        "SELECT EXISTS (SELECT 1 FROM feature_relationship "
+        "WHERE project_id = %s AND is_current AND scenario_id IS NULL "
+        "AND relationship_kind = %s AND parent_feature_id = ANY(%s))",
+        (project_id, kind, children),
+    ).fetchone()[0]
+    if child_is_parent:
+        # Walk the existing descendants in the database rather than loading the
+        # containment forest into a Python dict. UNION rather than UNION ALL
+        # also guarantees termination if legacy data already holds a cycle.
+        cycle = conn.execute(
+            "WITH RECURSIVE input(edge_idx, parent_id, child_id) AS ("
+            "  SELECT idx, p, c FROM unnest(%s::uuid[], %s::uuid[]) "
+            "  WITH ORDINALITY AS t(p, c, idx)"
+            "), walk(edge_idx, node_id) AS ("
+            "  SELECT edge_idx, child_id FROM input "
+            "  UNION "
+            "  SELECT w.edge_idx, rel.child_feature_id FROM walk w "
+            "  JOIN feature_relationship rel ON rel.parent_feature_id = w.node_id "
+            "  WHERE rel.project_id = %s AND rel.is_current "
+            "  AND rel.scenario_id IS NULL AND rel.relationship_kind = %s"
+            ") SELECT i.parent_id, i.child_id FROM walk w "
+            "JOIN input i USING (edge_idx) WHERE w.node_id = i.parent_id LIMIT 1",
+            (parents, children, project_id, kind),
+        ).fetchone()
+        if cycle is not None:
+            raise CycleDetectedError(
+                "containment cycle would be created",
+                context={"parent": str(cycle[0]), "child": str(cycle[1])},
+            )
+
+    # One-parent-per-child retire.
+    conn.execute(
+        "UPDATE feature_relationship SET valid_to = %s, is_current = false "
+        "WHERE project_id = %s AND is_current AND scenario_id IS NULL "
+        "AND relationship_kind = %s AND child_feature_id = ANY(%s)",
+        (now, project_id, kind, children),
+    )
+
+    m = len(children)
+    run_id = str(r.derived_from_ingestion_run_id)
+    materialize = batch.materialize_applied_rows
+    # When the caller has opted out of applied rows, the ids are never seen, so
+    # the database mints them and no list of m uuids is built in Python. That
+    # opt-out exists for terminal layers like sample_point, where rebuilding
+    # millions of objects right after a bulk insert is the cost being avoided.
+    new_ids = [str(new_row_id()) for _ in range(m)] if materialize else []
+
+    for start in range(0, m, _WRITE_WINDOW):
+        stop = min(start + _WRITE_WINDOW, m)
+        id_expr = "u.id" if materialize else "gen_random_uuid()"
+        id_array = "%s::uuid[]" if materialize else "%s::uuid[]"
+        conn.execute(
+            "INSERT INTO feature_relationship (id, project_id, parent_feature_id, "
+            "child_feature_id, relationship_kind, relationship_metric, distance_m, "
+            "derived_from_ingestion_run_id, scenario_id, is_removal, metadata_json, "
+            "valid_from, valid_to, is_current, created_at) "
+            f"SELECT {id_expr}, %s, u.parent, u.child, %s, NULL, NULL, %s, NULL, "
+            "false, '{}'::jsonb, %s, NULL, true, %s "
+            f"FROM unnest({id_array}, %s::uuid[], %s::uuid[]) AS u(id, parent, child)",
+            (
+                project_id,
+                kind,
+                run_id,
+                r.valid_from,
+                now,
+                new_ids[start:stop] if materialize else [None] * (stop - start),
+                parents[start:stop],
+                children[start:stop],
+            ),
+        )
+    if not materialize:
+        project_backend.feature_relationship.retire_current_for_retired_features()
+        return []
+    return [
+        LiteRow(
+            id=new_ids[i],
+            parent_feature_id=parents[i],
+            child_feature_id=children[i],
+            relationship_kind=kind,
+            derived_from_ingestion_run_id=r.derived_from_ingestion_run_id,
+            valid_from=r.valid_from,
+            created_at=now,
+        )
+        for i in range(m)
+    ]
+
+
+def _validate_features_current(
+    conn: Any, project_id: Any, ids: list[str], *, entity: str
+) -> None:
+    """Both counts in one scan, without concatenating the endpoint columns into
+    a third multi-million-element Python list on the caller's side."""
+    if not ids:
+        return
+    missing, inactive = conn.execute(
+        "WITH endpoints AS (SELECT DISTINCT unnest(%s::uuid[]) AS id) "
+        "SELECT count(*) FILTER (WHERE f.id IS NULL), "
+        "       count(*) FILTER (WHERE f.id IS NOT NULL AND NOT f.is_current) "
+        "FROM endpoints e LEFT JOIN feature f "
+        "  ON f.id = e.id AND f.project_id = %s",
+        (ids, project_id),
+    ).fetchone()
+    if missing:
+        raise ValueError(
+            f"{entity}: {missing} referenced feature id(s) do not exist in "
+            "curated.feature"
+        )
+    if inactive:
+        raise ValueError(
+            f"{entity}: {inactive} referenced feature id(s) are not current"
+        )
+
+
+__all__ = ["apply_columnar_batch"]
