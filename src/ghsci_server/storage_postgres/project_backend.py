@@ -27,6 +27,9 @@ from ghsci_server.storage_postgres.file_asset import PostgresFileAssetRepository
 from ghsci_server.storage_postgres.indicator_catalog import (
     PostgresIndicatorCatalogRepository,
 )
+from ghsci_server.storage_postgres.indicator_result import (
+    PostgresIndicatorResultRepository,
+)
 from ghsci_server.storage_postgres.ingestion_run import (
     PostgresIngestionRunRepository,
 )
@@ -83,6 +86,9 @@ class PostgresProjectBackend:
         self.phase_output_marker = PostgresPhaseOutputMarkerRepository(
             connections, project_id
         )
+        self.indicator_result = PostgresIndicatorResultRepository(
+            connections, project_id
+        )
 
     @property
     def is_database_invalidated(self) -> bool:
@@ -97,7 +103,6 @@ class PostgresProjectBackend:
     # -- not yet built ------------------------------------------------
 
     ingestion_quarantine = _unbuilt("ingestion_quarantine")
-    indicator_result = _unbuilt("indicator_result")
     report_catalog = _unbuilt("report_catalog")
     report_run = _unbuilt("report_run")
     serving = _unbuilt("serving")

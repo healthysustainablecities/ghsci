@@ -10,6 +10,7 @@ multi-tenancy. It is removing the single-writer ceiling").
 from __future__ import annotations
 
 import re
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -21,9 +22,34 @@ from psycopg import sql
 from psycopg.types.string import TextBinaryLoader, TextLoader
 from psycopg_pool import ConnectionPool
 
+from ghsci.performance import current_task_performance
 from ghsci.principal import current_principal
 
 _MIGRATIONS = ("0001_orchestration.sql", "0002_project.sql")
+
+
+class _RecordingCursor(psycopg.Cursor[Any]):
+    """Counts statements into the bound ``TaskPerformanceRecorder``, mirroring
+    what the DuckDB threadsafe wrapper records. Installed as the connection's
+    ``cursor_factory`` so both ``conn.execute`` and explicit cursors go through
+    it. ``wait_seconds`` stays 0: there is no in-process connection lock to
+    queue on here — waiting happens inside the server, inside execute."""
+
+    def execute(self, *args: Any, **kwargs: Any) -> _RecordingCursor:
+        recorder = current_task_performance()
+        if recorder is None:
+            super().execute(*args, **kwargs)
+            return self
+        started = time.perf_counter()
+        try:
+            super().execute(*args, **kwargs)
+            return self
+        finally:
+            recorder.record_db(
+                wait_seconds=0.0,
+                execute_seconds=time.perf_counter() - started,
+            )
+
 
 # A schema name reaches SQL by interpolation in a few places that cannot take a
 # parameter (CREATE SCHEMA, search_path). psycopg.sql.Identifier quotes them, but
@@ -134,6 +160,7 @@ class PostgresConnections:
     # -- per-connection setup ----------------------------------------
 
     def _configure(self, conn: psycopg.Connection[Any]) -> None:
+        conn.cursor_factory = _RecordingCursor
         conn.execute(self._set_search_path())
         for oid in self._enum_oids:
             # Every status port is typed `Literal[...]`, i.e. `str`. Text-format
