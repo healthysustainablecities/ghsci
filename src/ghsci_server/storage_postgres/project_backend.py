@@ -40,6 +40,7 @@ from ghsci_server.storage_postgres.phase_output_marker import (
     PostgresPhaseOutputMarkerRepository,
 )
 from ghsci_server.storage_postgres.scenario import PostgresScenarioRepository
+from ghsci_server.storage_postgres.serving import PostgresServingRepository
 from ghsci_server.storage_postgres.source_catalog import (
     PostgresSourceCatalogRepository,
 )
@@ -89,6 +90,9 @@ class PostgresProjectBackend:
         self.indicator_result = PostgresIndicatorResultRepository(
             connections, project_id
         )
+        self.serving = PostgresServingRepository(
+            connections, project_id, feature_repo=self.feature
+        )
 
     @property
     def is_database_invalidated(self) -> bool:
@@ -105,7 +109,6 @@ class PostgresProjectBackend:
     ingestion_quarantine = _unbuilt("ingestion_quarantine")
     report_catalog = _unbuilt("report_catalog")
     report_run = _unbuilt("report_run")
-    serving = _unbuilt("serving")
     loader_manifest = _unbuilt("loader_manifest")
 
     def apply_curated_write_batch(self, batch: Any) -> dict[str, list[Any]]:
