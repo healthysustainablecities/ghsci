@@ -27,21 +27,47 @@ def test_the_server_edition_loads_from_the_installed_package() -> None:
     _load_edition_overlay("server")  # raises if missing, or if the entry is absent
 
 
-def test_the_overlay_registers_nothing_yet_and_that_is_deliberate() -> None:
-    """The property to preserve, not an omission to fix later: an overlay must
-    never change behaviour it has not explicitly registered, or the editions drift
-    by accident rather than by decision (ADR 0007, invariant 1).
+def test_the_overlay_registers_postgres_and_nothing_else_yet() -> None:
+    """What the overlay adds, stated exactly.
 
-    Concretely — selecting this edition today must still resolve the community
-    adapters, because nothing has replaced them.
+    The run launcher is still the community one — an overlay must never change
+    behaviour it has not explicitly registered, or the editions drift by
+    accident rather than by decision (ADR 0007, invariant 1). Asserting the
+    full tuple rather than membership is what keeps that honest: a launcher
+    registered by accident fails here instead of shipping.
     """
     from ghsci.api.run_launcher import registered_run_launchers
     from ghsci.storage.manager import registered_backends
 
     _load_edition_overlay("server")
 
-    assert registered_backends() == ("duckdb",)
+    assert registered_backends() == ("duckdb", "postgres")
     assert registered_run_launchers() == ("local",)
+
+
+def test_registering_postgres_does_not_select_it() -> None:
+    """The other half of invariant 1, and the half that is easy to lose: making
+    an adapter available must not make it active. A deployment that loads this
+    overlay and leaves `storage.backend` alone still runs on DuckDB."""
+    _load_edition_overlay("server")
+
+    assert DeploymentConfig.model_validate({"edition": "server"}).storage.backend == (
+        "duckdb"
+    )
+
+
+def test_selecting_postgres_without_a_dsn_fails_with_a_usable_message() -> None:
+    """`storage.dsn` is the one thing the factory cannot default. Failing here
+    names the setting; failing inside psycopg would name a connection string
+    nobody wrote."""
+    import ghsci_server
+
+    deployment = DeploymentConfig.model_validate(
+        {"edition": "server", "storage": {"backend": "postgres", "dsn": None}}
+    )
+
+    with pytest.raises(ValueError, match="requires storage.dsn"):
+        ghsci_server.open_postgres_backend(deployment)
 
 
 def test_the_edition_is_selectable_by_configuration() -> None:
