@@ -36,6 +36,99 @@ _log = logging.getLogger(__name__)
 _IDENT_RE = re.compile(r"^[a-z_][a-z0-9_]*$")
 
 
+def scratch_spatial_connection() -> duckdb.DuckDBPyConnection:
+    """An in-memory DuckDB connection with the spatial extension loaded.
+
+    For callers OUTSIDE this adapter that still need DuckDB's file-format
+    reach — the Postgres tile reader serves network tiles from the sentinel's
+    GeoParquet through ``network_tile_from_parquet``, and ``import duckdb``
+    is (rightly) banned outside this package."""
+    con = duckdb.connect(":memory:")
+    con.execute("INSTALL spatial;")
+    con.execute("LOAD spatial;")
+    return con
+
+
+def parquet_geometry_expr(
+    con: duckdb.DuckDBPyConnection, edges_path: Path
+) -> str | None:
+    """SQL rebuilding a network edge geometry from either GeoParquet encoding:
+    GeoArrow LineString reads as ``STRUCT(x,y)[]``, the WKB fallback as a
+    native ``GEOMETRY``. ``None`` when the file is empty."""
+    coltype_row = con.execute(
+        "SELECT typeof(geometry) FROM read_parquet(?) LIMIT 1",
+        [str(edges_path)],
+    ).fetchone()
+    if coltype_row is None:
+        return None
+    coltype = str(coltype_row[0])
+    if coltype.startswith("GEOMETRY"):
+        return "geometry"
+    if coltype.startswith("STRUCT"):
+        return "ST_MakeLine(list_transform(geometry, p -> ST_Point(p.x, p.y)))"
+    raise NotImplementedError(f"unsupported network edge geometry encoding: {coltype}")
+
+
+def network_tile_from_parquet(
+    con: duckdb.DuckDBPyConnection,
+    *,
+    edges_path: Path,
+    target_crs: str,
+    geom_expr: str,
+    z: int,
+    x: int,
+    y: int,
+    extent: int,
+    buffer: int,
+    simplify_tolerance_m: float | None,
+) -> bytes | None:
+    """MVT for network edges read straight from the sentinel's GeoParquet.
+
+    Module-level and connection-agnostic on purpose: the Postgres adapter has
+    the same on-disk artifact and no way to read Parquet in the database, so
+    it calls this with a scratch DuckDB connection — one tiling implementation,
+    not two dialects of it.
+    """
+    transformed_geom = f"ST_Transform({geom_expr}, ?, 'EPSG:3857', always_xy := true)"
+    geom_params: list[Any] = [target_crs]
+    if simplify_tolerance_m is not None and simplify_tolerance_m > 0:
+        transformed_geom = f"ST_SimplifyPreserveTopology({transformed_geom}, ?)"
+        geom_params.append(float(simplify_tolerance_m))
+
+    sql = (
+        "WITH tile AS (SELECT ST_TileEnvelope(?, ?, ?) AS g3857), "
+        "bounds AS (SELECT ST_Extent(g3857) AS b FROM tile), "
+        "edges AS ("
+        f"  SELECT {transformed_geom} AS g,"
+        "         (u::VARCHAR || '-' || v::VARCHAR || '-' || key::VARCHAR) AS id "
+        "  FROM read_parquet(?)"
+        "), "
+        "src AS ("
+        "  SELECT ST_AsMVTGeom(g, (SELECT b FROM bounds), ?, ?, true) AS mvtgeom,"
+        "         id FROM edges WHERE ST_Intersects(g, (SELECT g3857 FROM tile))"
+        ") "
+        "SELECT ST_AsMVT({geom: mvtgeom, id: id}, 'network', ?, 'geom') AS tile, "
+        "COUNT(*) AS nfeat FROM src WHERE mvtgeom IS NOT NULL"
+    )
+    row = con.execute(
+        sql,
+        [
+            z,
+            x,
+            y,
+            *geom_params,
+            str(edges_path),
+            extent,
+            buffer,
+            extent,
+        ],
+    ).fetchone()
+    if row is None or not row[1]:
+        return None
+    blob = row[0]
+    return bytes(blob) if blob is not None else None
+
+
 class DuckdbTileReader:
     """Vector-tile reads over ``curated.feature`` (+ the network sentinel's
     on-disk GeoParquet). Holds only the tiling SQL; the connection is the same
@@ -461,21 +554,9 @@ class DuckdbTileReader:
                 context={"edges_path": str(edges_path)},
             )
         target_crs = str(attrs.get("target_crs") or "EPSG:3857")
-        coltype_row = self._con.execute(
-            "SELECT typeof(geometry) FROM read_parquet(?) LIMIT 1",
-            [str(edges_path)],
-        ).fetchone()
-        if coltype_row is None:
+        geom_expr = parquet_geometry_expr(self._con, edges_path)
+        if geom_expr is None:
             return None
-        coltype = str(coltype_row[0])
-        if coltype.startswith("GEOMETRY"):
-            geom_expr = "geometry"
-        elif coltype.startswith("STRUCT"):
-            geom_expr = "ST_MakeLine(list_transform(geometry, p -> ST_Point(p.x, p.y)))"
-        else:
-            raise NotImplementedError(
-                f"unsupported network edge geometry encoding: {coltype}"
-            )
         return edges_path, target_crs, geom_expr
 
     def _network_layer_tile(
@@ -502,47 +583,23 @@ class DuckdbTileReader:
         if source is None:
             return None
         edges_path, target_crs, geom_expr = source
-
-        transformed_geom = (
-            f"ST_Transform({geom_expr}, ?, 'EPSG:3857', always_xy := true)"
+        return network_tile_from_parquet(
+            self._con,
+            edges_path=edges_path,
+            target_crs=target_crs,
+            geom_expr=geom_expr,
+            z=z,
+            x=x,
+            y=y,
+            extent=extent,
+            buffer=buffer,
+            simplify_tolerance_m=simplify_tolerance_m,
         )
-        geom_params: list[Any] = [target_crs]
-        if simplify_tolerance_m is not None and simplify_tolerance_m > 0:
-            transformed_geom = f"ST_SimplifyPreserveTopology({transformed_geom}, ?)"
-            geom_params.append(float(simplify_tolerance_m))
-
-        sql = (
-            "WITH tile AS (SELECT ST_TileEnvelope(?, ?, ?) AS g3857), "
-            "bounds AS (SELECT ST_Extent(g3857) AS b FROM tile), "
-            "edges AS ("
-            f"  SELECT {transformed_geom} AS g,"
-            "         (u::VARCHAR || '-' || v::VARCHAR || '-' || key::VARCHAR) AS id "
-            "  FROM read_parquet(?)"
-            "), "
-            "src AS ("
-            "  SELECT ST_AsMVTGeom(g, (SELECT b FROM bounds), ?, ?, true) AS mvtgeom,"
-            "         id FROM edges WHERE ST_Intersects(g, (SELECT g3857 FROM tile))"
-            ") "
-            "SELECT ST_AsMVT({geom: mvtgeom, id: id}, 'network', ?, 'geom') AS tile, "
-            "COUNT(*) AS nfeat FROM src WHERE mvtgeom IS NOT NULL"
-        )
-        row = self._con.execute(
-            sql,
-            [
-                z,
-                x,
-                y,
-                *geom_params,
-                str(edges_path),
-                extent,
-                buffer,
-                extent,
-            ],
-        ).fetchone()
-        if row is None or not row[1]:
-            return None
-        blob = row[0]
-        return bytes(blob) if blob is not None else None
 
 
-__all__ = ["DuckdbTileReader"]
+__all__ = [
+    "DuckdbTileReader",
+    "scratch_spatial_connection",
+    "network_tile_from_parquet",
+    "parquet_geometry_expr",
+]
