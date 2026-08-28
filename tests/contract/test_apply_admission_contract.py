@@ -325,3 +325,83 @@ def test_a_reason_provider_that_raises_still_leaves_a_message(
     [deferral] = _deferrals(plane, workflow_id)
     assert "reason unavailable" in str(deferral["reason"])
     assert plane.workflow.get_phase(phase_id).status == "pending"
+
+
+def _engine_with(
+    plane: SqliteControlPlane,
+    capacity: _Capacity,
+    launcher: _Launcher,
+    reason: object = None,
+) -> WorkflowExecutionEngine:
+    return WorkflowExecutionEngine(
+        workflows=plane.workflow,
+        events=plane.workflow_event,
+        registry=build_default_registry(
+            data_preparation=_impl(), indicator_computation=_impl()
+        ),
+        launch=launcher,
+        boot_id="boot-1",
+        outputs=plane.phase_output,
+        admit=capacity,
+        admit_reason=reason,  # type: ignore[arg-type]
+        now=lambda: NOW,
+    )
+
+
+def test_capacity_block_reason_is_none_while_a_worker_would_fit(
+    plane: SqliteControlPlane, capacity: _Capacity, launcher: _Launcher
+) -> None:
+    """No block, no message. A client asks this on every poll, so answering
+    with a reason when nothing is actually waiting would park a permanent
+    'waiting for capacity' notice on a perfectly healthy run."""
+    engine = _engine_with(plane, capacity, launcher, lambda: "should not be asked")
+
+    assert engine.capacity_block_reason() is None
+
+
+def test_capacity_block_reason_reports_the_live_condition(
+    plane: SqliteControlPlane, capacity: _Capacity, launcher: _Launcher
+) -> None:
+    """The same sentence the deferral event and the server log carry.
+
+    Recomputed rather than replayed from the last event: the event says why a
+    phase was refused when the sweep last ran, and a user looking at a spinner
+    needs to know whether it is still true.
+    """
+    engine = _engine_with(
+        plane,
+        capacity,
+        launcher,
+        lambda: "not enough free disk: 23.1 GB free, worker needs 40.0 GB",
+    )
+    capacity.live = capacity.limit
+
+    assert engine.capacity_block_reason() == (
+        "not enough free disk: 23.1 GB free, worker needs 40.0 GB"
+    )
+
+
+def test_capacity_block_reason_survives_a_broken_reason_provider(
+    plane: SqliteControlPlane, capacity: _Capacity, launcher: _Launcher
+) -> None:
+    """Same contract as the deferral log: a diagnostic that raises must not
+    become the failure. The caller still learns that something is blocking."""
+
+    def boom() -> str:
+        raise OSError("cannot stat scratch")
+
+    engine = _engine_with(plane, capacity, launcher, boom)
+    capacity.live = capacity.limit
+
+    assert engine.capacity_block_reason() == "capacity unavailable (reason unavailable)"
+
+
+def test_capacity_block_reason_without_a_provider_still_names_the_ceiling(
+    plane: SqliteControlPlane, capacity: _Capacity, launcher: _Launcher
+) -> None:
+    """An engine built without ``admit_reason`` — every in-process deployment —
+    must still say something a user can act on rather than nothing."""
+    engine = _engine_with(plane, capacity, launcher, None)
+    capacity.live = capacity.limit
+
+    assert engine.capacity_block_reason() == "the apply concurrency ceiling is reached"

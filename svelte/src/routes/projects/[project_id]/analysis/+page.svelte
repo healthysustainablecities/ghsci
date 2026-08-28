@@ -207,6 +207,11 @@
 	let dismissedFailure = $state<string | null>(null);
 	const failureKey = $derived(failedRunId ?? 'no-run-id');
 	const showFailureBanner = $derived(analysisFailed && dismissedFailure !== failureKey);
+	// A run the host cannot start yet. The server sets this only while a phase is
+	// queued for capacity, so it clears itself the moment the run is admitted —
+	// there is nothing to dismiss and no key to remember. Not an error: nothing
+	// has failed, and the run resumes on its own once the box has room.
+	const capacityWait = $derived(projectWorkflow.data?.waiting_reason ?? null);
 	let rebuilding = $state(false);
 	async function rebuildProjectData() {
 		if (!projectStore.id) return;
@@ -1014,7 +1019,16 @@
 					 diagnostics in the inspector. InlineMessage sets role/aria-live itself,
 					 which is what replaces the `role="alert"` that RunFailure used to carry
 					 when it owned the page. -->
-				{#if showFailureBanner}
+				{#if capacityWait}
+					<!-- Sits where the failure banner sits, but reads as a wait rather
+						 than a fault: `info` keeps `role="status"`/`aria-live="polite"`, so
+						 a screen reader is told once, calmly, instead of being interrupted
+						 by an alert for something that is not broken. No dismiss — the
+						 condition is the server's to clear, not the reader's. -->
+					<div class="bg-card absolute inset-x-3 top-3 z-10 rounded-lg shadow-lg">
+						<InlineMessage variant="info" title="Waiting for capacity" description={capacityWait} />
+					</div>
+				{:else if showFailureBanner}
 					<!-- bg-card under the message is load-bearing: InlineMessage's own fill is
 						 a 10% tint, which is legible on a card and unreadable over a basemap.
 						 The opaque layer gives the tint something to composite against. -->
