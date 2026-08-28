@@ -74,6 +74,7 @@ REPORT_SCHEMA_VERSION = 1
 REFERENCE_COMMIT = "e99c30e1eefb9ab7a2fb63bc99f3e44eab033cf5"
 FIXTURE_GENERATOR_VERSION = 1
 Scale = Literal["small", "medium", "melbourne", "stress"]
+Backend = Literal["duckdb", "postgres"]
 CertifiedIndicator = Literal["local_walkability", "pop_walkability"]
 
 _SCALES: dict[Scale, tuple[int, int]] = {
@@ -191,7 +192,7 @@ def compare_reports(
         else _thresholds_for_execution_class(candidate.get("execution_class"))
     )
     failures: list[str] = []
-    for key in ("fixture_identity", "indicator_slug", "execution_class"):
+    for key in ("backend", "fixture_identity", "indicator_slug", "execution_class"):
         if baseline.get(key) != candidate.get(key):
             failures.append(
                 f"{key} mismatch: baseline={baseline.get(key)!r} "
@@ -441,6 +442,7 @@ def _seed_fixture(db_path: Path, *, scale: Scale) -> dict[str, Any]:
     digest = _sha256_file(db_path)
     manifest = {
         "schema_version": REPORT_SCHEMA_VERSION,
+        "backend": "duckdb",
         "scale": scale,
         "grid_cells": n_cells,
         "sample_points": n_points,
@@ -454,6 +456,32 @@ def _seed_fixture(db_path: Path, *, scale: Scale) -> dict[str, Any]:
     return manifest
 
 
+def _seed_postgres_fixture(fixture: Path, *, scale: Scale) -> dict[str, Any]:
+    """The server edition's `prepare`. The fixture is a SCHEMA in the cluster
+    named by GHSCI_TEST_POSTGRES_DSN; the --fixture path anchors only the
+    manifest file."""
+    from tests.perf import _certify_postgres as pg
+
+    n_cells, n_points = _SCALES[scale]
+    seeded = pg.seed_fixture(
+        scale=scale,
+        n_cells=n_cells,
+        n_points=n_points,
+        generator_version=FIXTURE_GENERATOR_VERSION,
+    )
+    manifest = {
+        "schema_version": REPORT_SCHEMA_VERSION,
+        "scale": scale,
+        "grid_cells": n_cells,
+        "sample_points": n_points,
+        "reference_commit": REFERENCE_COMMIT,
+        "execution_inventory": catalog_execution_inventory(),
+        **seeded,
+    }
+    _manifest_path(fixture).write_text(json.dumps(manifest, indent=2, sort_keys=True))
+    return manifest
+
+
 def _canonical_result_snapshot(
     con: Any, result_set_id: UUID
 ) -> tuple[str, list[list[Any]]]:
@@ -464,6 +492,12 @@ def _canonical_result_snapshot(
         "ORDER BY feature_id",
         [str(result_set_id)],
     ).fetchall()
+    return _snapshot_from_rows(rows)
+
+
+def _snapshot_from_rows(rows: list[Any]) -> tuple[str, list[list[Any]]]:
+    """Structure digest + canonical snapshot from already-ordered raw rows —
+    shared by both backends so the two editions hash identically."""
     structure_hasher = hashlib.sha256()
     snapshot: list[list[Any]] = []
     for row in rows:
@@ -667,6 +701,8 @@ def _worker(
 ) -> int:
     manifest = json.loads(manifest_path.read_text())
     project_id = ProjectId(UUID(manifest["project_id"]))
+    if manifest.get("backend", "duckdb") == "postgres":
+        return _worker_postgres(db_path, manifest, output, indicator_slug)
     con, pb = _open_project(db_path, project_id)
     # Clear any result set for the slug under test: the fixture ships a seeded
     # upstream, and the duplicate guard would otherwise hand back a stored
@@ -716,6 +752,58 @@ def _worker(
         pb.close()
 
 
+def _worker_postgres(
+    db_path: Path,
+    manifest: dict[str, Any],
+    output: Path,
+    indicator_slug: CertifiedIndicator,
+) -> int:
+    """The measured body, server edition. Same shape as the DuckDB worker:
+    clear the certified slug, run the production IndicatorWorker, assert
+    parity against an independent SQL aggregate, snapshot canonically."""
+    from tests.perf import _certify_postgres as pg
+
+    project_id = ProjectId(UUID(manifest["project_id"]))
+    backend = pg.open_backend(manifest["schema"])
+    try:
+        pb = backend.open_project_backend(project_id)
+        pg.clear_slug_results(backend, project_id, indicator_slug)
+        recorder = TaskPerformanceRecorder()
+        process = psutil.Process()
+        rss_before = int(process.memory_info().rss)
+        started = time.perf_counter()
+        worker = IndicatorWorker(
+            project_backend=pb,
+            project_id=project_id,
+            config_snapshot_id=ConfigSnapshotId(uuid4()),
+            registry=indicator_registry,
+            scratch_dir=db_path.parent / "scratch",
+        )
+        with bind_task_performance(recorder):
+            result_set = worker.run_indicator(indicator_slug, task_id=TaskId(uuid4()))
+        elapsed = time.perf_counter() - started
+        if indicator_slug == "local_walkability":
+            pg.assert_mean_parity(backend, project_id, result_set.id)
+        else:
+            pg.assert_weighted_parity(backend, project_id, result_set.id)
+        rows = pg.canonical_result_snapshot(backend, project_id, result_set.id)
+        structure_digest, results = _snapshot_from_rows(rows)
+        metrics = recorder.snapshot().model_dump(mode="json")
+        payload = {
+            "wall_seconds": elapsed,
+            "rss_before_compute_bytes": rss_before,
+            "rss_after_compute_bytes": int(process.memory_info().rss),
+            "canonical_structure_sha256": structure_digest,
+            "canonical_results": results,
+            "result_rows": len(results),
+            "performance": metrics,
+        }
+        output.write_text(json.dumps(payload, indent=2, sort_keys=True))
+        return 0
+    finally:
+        backend.close()
+
+
 def _process_tree_rss(root: psutil.Process) -> int:
     processes = [root]
     try:
@@ -738,9 +826,16 @@ def _run_trial(
 ) -> dict[str, Any]:
     with tempfile.TemporaryDirectory(prefix="ghsci-cert-") as tmp:
         root = Path(tmp)
-        trial_db = root / "trial.duckdb"
         worker_output = root / "worker.json"
-        shutil.copy2(fixture, trial_db)
+        manifest = json.loads(manifest_path.read_text())
+        if manifest.get("backend", "duckdb") == "postgres":
+            # No file to clone: the trial reuses the fixture schema, and the
+            # worker's slug-scoped delete restores the same logical start
+            # state. The token path only anchors the worker's scratch dir.
+            trial_db = root / "pg-trial"
+        else:
+            trial_db = root / "trial.duckdb"
+            shutil.copy2(fixture, trial_db)
         command = [
             sys.executable,
             "-m",
@@ -831,11 +926,27 @@ def _run_certification(
 ) -> dict[str, Any]:
     manifest_path = _manifest_path(fixture)
     manifest = json.loads(manifest_path.read_text())
-    actual_fixture_digest = _sha256_file(fixture)
-    if actual_fixture_digest != manifest["fixture_file_sha256"]:
-        raise ValueError(
-            "fixture changed after preparation; refusing invalid comparison"
-        )
+    backend = manifest.get("backend", "duckdb")
+    if backend == "postgres":
+        from tests.perf import _certify_postgres as pg
+
+        handle = pg.open_backend(manifest["schema"])
+        try:
+            actual_fixture_digest = pg.fixture_digest(
+                handle, UUID(manifest["project_id"])
+            )
+        finally:
+            handle.close()
+        if actual_fixture_digest != manifest["fixture_content_digest"]:
+            raise ValueError(
+                "fixture schema changed after preparation; refusing invalid comparison"
+            )
+    else:
+        actual_fixture_digest = _sha256_file(fixture)
+        if actual_fixture_digest != manifest["fixture_file_sha256"]:
+            raise ValueError(
+                "fixture changed after preparation; refusing invalid comparison"
+            )
     for _ in range(warmups):
         _run_trial(fixture, manifest_path, indicator_slug)
     measured = [
@@ -853,6 +964,7 @@ def _run_certification(
         raise AssertionError("trials produced non-deterministic results")
     report = {
         "schema_version": REPORT_SCHEMA_VERSION,
+        "backend": backend,
         "reference_commit": REFERENCE_COMMIT,
         "git_commit": _git_commit(),
         "fixture_identity": manifest["fixture_identity"],
@@ -902,6 +1014,17 @@ def _parser() -> argparse.ArgumentParser:
     prepare = sub.add_parser("prepare")
     prepare.add_argument("--scale", choices=tuple(_SCALES), default="melbourne")
     prepare.add_argument("--fixture", type=Path, required=True)
+    prepare.add_argument(
+        "--backend",
+        choices=("duckdb", "postgres"),
+        default="duckdb",
+        help=(
+            "duckdb: seed a fixture file. postgres: seed a fixture SCHEMA in "
+            "the cluster named by GHSCI_TEST_POSTGRES_DSN; --fixture then only "
+            "anchors the manifest file. run/compare read the backend from the "
+            "manifest/report, so only prepare takes the flag."
+        ),
+    )
     run = sub.add_parser("run")
     run.add_argument("--fixture", type=Path, required=True)
     run.add_argument("--output", type=Path, required=True)
@@ -942,9 +1065,16 @@ def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     if args.command == "prepare":
         args.fixture.parent.mkdir(parents=True, exist_ok=True)
-        if args.fixture.exists():
-            raise FileExistsError(f"fixture already exists: {args.fixture}")
-        manifest = _seed_fixture(args.fixture, scale=args.scale)
+        if args.backend == "postgres":
+            if _manifest_path(args.fixture).exists():
+                raise FileExistsError(
+                    f"fixture manifest already exists: {_manifest_path(args.fixture)}"
+                )
+            manifest = _seed_postgres_fixture(args.fixture, scale=args.scale)
+        else:
+            if args.fixture.exists():
+                raise FileExistsError(f"fixture already exists: {args.fixture}")
+            manifest = _seed_fixture(args.fixture, scale=args.scale)
         print(json.dumps(manifest, indent=2, sort_keys=True))
         return 0
     if args.command == "run":
