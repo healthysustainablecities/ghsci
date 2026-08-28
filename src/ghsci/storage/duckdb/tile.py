@@ -20,10 +20,11 @@ import json
 import logging
 import re
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 import duckdb
 
+from ghsci.spatial.geoparquet import PARQUET_ROW_GROUP_SIZE, geo_metadata_json
 from ghsci.storage.duckdb._layer_crs import layer_geometry_crs
 from ghsci.storage.errors import NotFoundError
 from ghsci.storage.ids import ScenarioId
@@ -34,6 +35,20 @@ _log = logging.getLogger(__name__)
 # into MVT struct field names / column aliases (DuckDB can't bind identifiers).
 # The keys are trusted registry constants; this is defence-in-depth.
 _IDENT_RE = re.compile(r"^[a-z_][a-z0-9_]*$")
+
+
+class _LayerProjection(NamedTuple):
+    """SQL fragments and bind parameters shared by the two layer exports."""
+
+    obs_join: str
+    obs_field: str
+    obs_params: tuple[str, ...]
+    ind_cte: str
+    ind_join: str
+    ind_native: str
+    ind_member: str
+    ind_agg: str
+    src_crs: str
 
 
 def scratch_spatial_connection() -> duckdb.DuckDBPyConnection:
@@ -379,6 +394,135 @@ class DuckdbTileReader:
             slugs = slugs[: self.MAX_BAKED_INDICATORS]
         return tuple(slugs)
 
+    def _layer_projection(
+        self,
+        type_slug: str,
+        include_observation: str | None,
+        include_indicators: tuple[str, ...],
+    ) -> _LayerProjection:
+        """The SELECT scaffolding both layer exports share.
+
+        Identifier validation lives here rather than at each call site because
+        both the observation attribute and the indicator slugs reach SQL by
+        interpolation — they name columns, which cannot be parameters.
+        """
+        for slug in include_indicators:
+            if not _IDENT_RE.match(slug):
+                raise ValueError(f"invalid indicator slug: {slug!r}")
+
+        # Indicator values come from the results plane, not `curated.observation`
+        # — different table, different lifecycle. `scenario_id IS NULL` pins the
+        # baseline; the serving view already filters to `status = 'ok'`.
+        ind_cte = ind_join = ind_native = ind_member = ind_agg = ""
+        if include_indicators:
+            pivot = "".join(
+                f", max(CASE WHEN v.indicator_slug = '{slug}' "
+                f"THEN v.value_numeric END) AS {slug}"
+                for slug in include_indicators
+            )
+            slug_list = ", ".join(f"'{slug}'" for slug in include_indicators)
+            # Grouped by feature_id ALONE and filtered to the requested slugs:
+            # grouping by geometry makes DuckDB hash every polygon, and an
+            # unfiltered join drags in every result row to build one column.
+            ind_cte = (
+                "WITH ind AS (SELECT v.feature_id AS ind_feature_id"
+                + pivot
+                + " FROM serving.indicator_result_current_v v"
+                f" WHERE v.scenario_id IS NULL AND v.indicator_slug IN ({slug_list})"
+                " GROUP BY v.feature_id) "
+            )
+            ind_join = " LEFT JOIN ind ON ind.ind_feature_id = f.id"
+            ind_native = "".join(f", ind.{slug}" for slug in include_indicators)
+            ind_member = "".join(
+                f", ind.{slug} AS {slug}" for slug in include_indicators
+            )
+            # avg(), like the observation below: block values must stay on the
+            # native per-feature scale the manifest's percentiles came from.
+            ind_agg = "".join(f", avg({slug}) AS {slug}" for slug in include_indicators)
+
+        obs_join = obs_field = ""
+        obs_params: list[Any] = []
+        if include_observation is not None:
+            if not _IDENT_RE.match(include_observation):
+                raise ValueError(
+                    f"invalid observation attribute: {include_observation!r}"
+                )
+            obs_join = (
+                " LEFT JOIN curated.observation o "
+                "ON o.feature_id = f.id AND o.is_current = TRUE "
+                "AND o.quality_flag != 'null' AND o.attribute_key = ?"
+            )
+            obs_field = f", o.value_numeric AS {include_observation}"
+            obs_params.append(include_observation)
+
+        return _LayerProjection(
+            obs_join=obs_join,
+            obs_field=obs_field,
+            obs_params=tuple(obs_params),
+            ind_cte=ind_cte,
+            ind_join=ind_join,
+            ind_native=ind_native,
+            ind_member=ind_member,
+            ind_agg=ind_agg,
+            src_crs=layer_geometry_crs(self._con, type_slug),
+        )
+
+    def export_layer_geoparquet(
+        self,
+        *,
+        type_slug: str,
+        output_path: Path,
+        include_observation: str | None = None,
+        include_indicators: tuple[str, ...] = (),
+    ) -> None:
+        """Stream a layer to EPSG:4326 WKB GeoParquet. See the port docstring.
+
+        The `geo` metadata is written explicitly through COPY's `KV_METADATA`
+        rather than left to duckdb-spatial's own parquet writer, so the file
+        is valid GeoParquet by construction and stays valid across engine
+        upgrades. The geometry column lands as physical WKB binary either way;
+        the metadata is what makes a reader type it as geometry.
+        """
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        if output_path.exists():
+            raise FileExistsError(output_path)
+        if type_slug == "network":
+            raise ValueError(
+                "network is not exported to GeoParquet: its geometry already "
+                "lives in an immutable GeoParquet artifact, which a snapshot "
+                "references rather than copies"
+            )
+
+        p = self._layer_projection(type_slug, include_observation, include_indicators)
+        sql = (
+            "COPY ("
+            + p.ind_cte
+            + 'SELECT f.id::VARCHAR AS id, f.name AS "name"'
+            + p.obs_field
+            + p.ind_native
+            + ", ST_Transform(f.geometry, ?, 'EPSG:4326', "
+            "always_xy := true) AS geometry "
+            "FROM curated.feature f"
+            + p.obs_join
+            + p.ind_join
+            + " WHERE f.is_current = TRUE AND f.type_slug = ?"
+            " ORDER BY id"
+            ") TO ? WITH (FORMAT PARQUET, COMPRESSION zstd, "
+            f"ROW_GROUP_SIZE {PARQUET_ROW_GROUP_SIZE}, KV_METADATA {{geo: ?}})"
+        )
+        # Destination binds FIRST, before the SELECT body's own parameters —
+        # the same COPY quirk `network_flatgeobuf_from_parquet` documents.
+        self._con.execute(
+            sql,
+            [
+                str(output_path),
+                p.src_crs,
+                *p.obs_params,
+                type_slug,
+                geo_metadata_json(),
+            ],
+        )
+
     def export_layer_flatgeobuf(
         self,
         *,
@@ -423,60 +567,11 @@ class DuckdbTileReader:
             )
             return
 
-        obs_join = ""
-        obs_field = ""
-        params: list[Any] = []
-
-        # Indicator values come from the results plane, not `curated.observation`
-        # — different table, different lifecycle. `scenario_id IS NULL` pins the
-        # baseline; the serving view already filters to `status = 'ok'`.
-        for slug in include_indicators:
-            if not _IDENT_RE.match(slug):
-                raise ValueError(f"invalid indicator slug: {slug!r}")
-        ind_cte = ""
-        ind_join = ""
-        ind_native = ""
-        ind_member = ""
-        ind_agg = ""
-        if include_indicators:
-            pivot = "".join(
-                f", max(CASE WHEN v.indicator_slug = '{slug}' "
-                f"THEN v.value_numeric END) AS {slug}"
-                for slug in include_indicators
-            )
-            slug_list = ", ".join(f"'{slug}'" for slug in include_indicators)
-            # Grouped by feature_id ALONE and filtered to the requested slugs:
-            # grouping by geometry makes DuckDB hash every polygon, and an
-            # unfiltered join drags in every result row to build one column.
-            ind_cte = (
-                "WITH ind AS (SELECT v.feature_id AS ind_feature_id"
-                + pivot
-                + " FROM serving.indicator_result_current_v v"
-                f" WHERE v.scenario_id IS NULL AND v.indicator_slug IN ({slug_list})"
-                " GROUP BY v.feature_id) "
-            )
-            ind_join = " LEFT JOIN ind ON ind.ind_feature_id = f.id"
-            ind_native = "".join(f", ind.{slug}" for slug in include_indicators)
-            ind_member = "".join(
-                f", ind.{slug} AS {slug}" for slug in include_indicators
-            )
-            # avg(), like the observation above: block values must stay on the
-            # native per-feature scale the manifest's percentiles came from.
-            ind_agg = "".join(f", avg({slug}) AS {slug}" for slug in include_indicators)
-        if include_observation is not None:
-            if not _IDENT_RE.match(include_observation):
-                raise ValueError(
-                    f"invalid observation attribute: {include_observation!r}"
-                )
-            obs_join = (
-                " LEFT JOIN curated.observation o "
-                "ON o.feature_id = f.id AND o.is_current = TRUE "
-                "AND o.quality_flag != 'null' AND o.attribute_key = ?"
-            )
-            obs_field = f", o.value_numeric AS {include_observation}"
-            params.append(include_observation)
-
-        src_crs = layer_geometry_crs(self._con, type_slug)
+        p = self._layer_projection(type_slug, include_observation, include_indicators)
+        obs_join, obs_field, params = p.obs_join, p.obs_field, list(p.obs_params)
+        ind_cte, ind_join, ind_native = p.ind_cte, p.ind_join, p.ind_native
+        ind_member, ind_agg = p.ind_member, p.ind_agg
+        src_crs = p.src_crs
         if aggregate_block_m is None:
             sql = (
                 "COPY ("

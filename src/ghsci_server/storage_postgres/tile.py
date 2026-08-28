@@ -31,8 +31,15 @@ from typing import Any
 
 import numpy as np
 import psycopg
+import pyarrow as pa
+import pyarrow.parquet as pq
 from pyogrio.raw import write as ogr_write
 
+from ghsci.spatial.geoparquet import (
+    GEOMETRY_COLUMN,
+    PARQUET_ROW_GROUP_SIZE,
+    geo_metadata_json,
+)
 from ghsci.storage.errors import NotFoundError
 from ghsci.storage.ids import ProjectId, ScenarioId
 from ghsci_server.storage_postgres._connection import PostgresConnections
@@ -382,6 +389,86 @@ class PostgresTileReader:
             geometry_type="Unknown",
         )
 
+    def export_layer_geoparquet(
+        self,
+        *,
+        type_slug: str,
+        output_path: Path,
+        include_observation: str | None = None,
+        include_indicators: tuple[str, ...] = (),
+    ) -> None:
+        """Stream a layer to EPSG:4326 WKB GeoParquet. See the port docstring.
+
+        The same split as the FlatGeobuf export — Postgres does all the
+        relational and spatial work and returns raw EPSG:4326 WKB — but the
+        writer is pyarrow rather than GDAL, because neither pyogrio's bundled
+        GDAL nor duckdb-spatial's has a Parquet driver. Handing pyarrow the
+        WKB as a `binary` column is also stricter about the port's contract
+        than the FlatGeobuf path manages: no geometry object is constructed
+        anywhere, in any library.
+        """
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        if output_path.exists():
+            raise FileExistsError(output_path)
+        if type_slug == "network":
+            raise ValueError(
+                "network is not exported to GeoParquet: its geometry already "
+                "lives in an immutable GeoParquet artifact, which a snapshot "
+                "references rather than copies"
+            )
+        for slug in include_indicators:
+            if not _IDENT_RE.match(slug):
+                raise ValueError(f"invalid indicator slug: {slug!r}")
+        if include_observation is not None and not _IDENT_RE.match(include_observation):
+            raise ValueError(f"invalid observation attribute: {include_observation!r}")
+
+        columns, rows = self._export_rows(
+            type_slug=type_slug,
+            src_srid=_srid(self._layer_crs(type_slug)),
+            include_observation=include_observation,
+            include_indicators=include_indicators,
+            aggregate_block_m=None,
+        )
+        wkb_index = columns.index("wkb")
+        arrays: list[pa.Array] = []
+        names: list[str] = []
+        for index, column in enumerate(columns):
+            values = [r[index] for r in rows]
+            if index == wkb_index:
+                # The geometry column carries the name the `geo` metadata
+                # declares as primary, not the SQL alias.
+                names.append(GEOMETRY_COLUMN)
+                arrays.append(
+                    pa.array(
+                        [None if v is None else bytes(v) for v in values],
+                        type=pa.binary(),
+                    )
+                )
+                continue
+            names.append(column)
+            if column in ("id", "name"):
+                arrays.append(pa.array(values, type=pa.string()))
+            else:
+                arrays.append(
+                    pa.array(
+                        [None if v is None else float(v) for v in values],
+                        type=pa.float64(),
+                    )
+                )
+        table = pa.Table.from_arrays(
+            arrays,
+            schema=pa.schema(
+                [pa.field(n, a.type) for n, a in zip(names, arrays, strict=True)],
+                metadata={b"geo": geo_metadata_json().encode()},
+            ),
+        )
+        pq.write_table(
+            table,
+            output_path,
+            compression="zstd",
+            row_group_size=PARQUET_ROW_GROUP_SIZE,
+        )
+
     def _export_rows(
         self,
         *,
@@ -456,6 +543,10 @@ class PostgresTileReader:
                 + obs_join
                 + ind_join
                 + " WHERE f.project_id = %s AND f.is_current AND f.type_slug = %s"
+                # Ordered by the id's TEXT form, matching the DuckDB export's
+                # `f.id::VARCHAR` — the two engines must emit the same row
+                # sequence for the snapshot parity check to mean anything.
+                + " ORDER BY id"
             )
             params.extend([self._project_id, type_slug])
         else:
