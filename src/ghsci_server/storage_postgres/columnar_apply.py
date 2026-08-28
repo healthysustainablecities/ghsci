@@ -84,6 +84,24 @@ def apply_columnar_batch(
     }
 
 
+def _layer_srid(conn: Any, project_id: Any, type_slug: str) -> int:
+    """The layer's storage SRID, for stamping at insert — canonical 4326,
+    except `sample_point`, which lives in the network sentinel's metric CRS
+    (same resolution as `PostgresFeatureRepository._layer_crs`)."""
+    from ghsci_server.storage_postgres.tile import _srid
+
+    if type_slug != "sample_point":
+        return 4326
+    row = conn.execute(
+        "SELECT attributes_json ->> 'target_crs' FROM feature "
+        "WHERE project_id = %s AND is_current AND type_slug = 'network' LIMIT 1",
+        (project_id,),
+    ).fetchone()
+    if row is None or not row[0]:
+        return 4326
+    return _srid(str(row[0]))
+
+
 def _apply_features(
     conn: Any, project_id: Any, batch: ColumnarCuratedBatch, now: datetime
 ) -> tuple[list[str], list[LiteRow], bool]:
@@ -202,7 +220,8 @@ def _apply_features(
             "INSERT INTO feature (id, project_id, feature_type_id, type_slug, "
             "source_id, ingestion_run_id, geometry, name, source_record_ref, "
             "attributes_json, valid_from, valid_to, is_current, created_at) "
-            "SELECT u.id, %s, %s, %s, %s, %s, ST_GeomFromWKB(u.geometry), %s, "
+            "SELECT u.id, %s, %s, %s, %s, %s, "
+            "ST_SetSRID(ST_GeomFromWKB(u.geometry), %s), %s, "
             "u.ref, u.attributes, %s, NULL, true, %s "
             "FROM unnest(%s::uuid[], %s::bytea[], %s::text[], %s::jsonb[]) "
             "AS u(id, geometry, ref, attributes)",
@@ -212,6 +231,7 @@ def _apply_features(
                 f.type_slug,
                 src,
                 run_id,
+                _layer_srid(conn, project_id, f.type_slug),
                 f.name,
                 f.valid_from,
                 now,

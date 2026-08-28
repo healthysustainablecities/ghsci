@@ -440,34 +440,28 @@ class PostgresFeatureRepository:
             ]
 
         # Stored CRS is EPSG:4326 for every layer except sample_point, which
-        # holds the network's metric CRS. The geometry column carries no SRID
-        # (see the migration), so the transform has to name BOTH sides — which
-        # is also what keeps the 4326 path free of a wrapper, so the partial
-        # GiST index still serves the bbox intersect.
-        src_crs = self._layer_crs(feature_type_slug)
-        is_4326 = src_crs == "EPSG:4326"
+        # holds the network's metric CRS — and every value carries its SRID,
+        # so both the transform and the bbox intersect are the plain PostGIS
+        # forms. The intersect runs in the layer's own CRS either way, so the
+        # partial GiST index serves it.
+        src_srid = self._layer_srid(feature_type_slug)
+        is_4326 = src_srid == 4326
         params: list[Any] = [self._project_id, feature_type_slug]
-        geom_out = (
-            "geometry"
-            if is_4326
-            else "ST_Transform(ST_SetSRID(geometry, 0), %s, 'EPSG:4326')"
-        )
+        geom_out = "geometry" if is_4326 else "ST_Transform(geometry, 4326)"
         clauses = ["project_id = %s", "is_current", "type_slug = %s"]
-        if not is_4326:
-            params.insert(0, src_crs)
         if bbox is not None:
             if is_4326:
                 clauses.append(
-                    "ST_Intersects(geometry, ST_MakeEnvelope(%s, %s, %s, %s, 0))"
+                    "ST_Intersects(geometry, ST_MakeEnvelope(%s, %s, %s, %s, 4326))"
                 )
                 params.extend(float(b) for b in bbox)
             else:
                 clauses.append(
                     "ST_Intersects(geometry, ST_Transform("
-                    "ST_MakeEnvelope(%s, %s, %s, %s, 0), 'EPSG:4326', %s))"
+                    "ST_MakeEnvelope(%s, %s, %s, %s, 4326), %s))"
                 )
                 params.extend(float(b) for b in bbox)
-                params.append(src_crs)
+                params.append(src_srid)
         sql = (
             f"SELECT id, type_slug, ST_AsGeoJSON({geom_out}) AS geom_json, name, "
             f"attributes_json FROM feature WHERE {' AND '.join(clauses)} "
@@ -653,19 +647,25 @@ class PostgresFeatureRepository:
         which is exactly why a plain multi-row VALUES list is not enough — the
         geometry needs a function per row.
         """
+        # Each value is stamped with its layer's true SRID at the door (the
+        # migration CHECK refuses SRID 0), resolved once per distinct slug.
+        srid_of = {
+            slug: self._layer_srid(slug) for slug in {w.type_slug for _, w in inserts}
+        }
         conn.execute(
             "INSERT INTO feature (id, project_id, feature_type_id, type_slug, "
             "source_id, ingestion_run_id, geometry, name, source_record_ref, "
             "attributes_json, valid_from, valid_to, is_current, created_at) "
             "SELECT u.id, %s, u.feature_type_id, u.type_slug, u.source_id, "
-            "u.ingestion_run_id, ST_GeomFromWKB(decode(u.geometry_hex, 'hex')), "
+            "u.ingestion_run_id, "
+            "ST_SetSRID(ST_GeomFromWKB(decode(u.geometry_hex, 'hex')), u.srid), "
             "u.name, u.source_record_ref, u.attributes_json, u.valid_from, "
             "NULL, true, now() "
             "FROM unnest(%s::uuid[], %s::uuid[], %s::text[], %s::uuid[], "
-            "%s::uuid[], %s::text[], %s::text[], %s::text[], %s::jsonb[], "
-            "%s::timestamptz[]) AS u(id, feature_type_id, type_slug, source_id, "
-            "ingestion_run_id, geometry_hex, name, source_record_ref, "
-            "attributes_json, valid_from)",
+            "%s::uuid[], %s::text[], %s::int[], %s::text[], %s::text[], "
+            "%s::jsonb[], %s::timestamptz[]) AS u(id, feature_type_id, "
+            "type_slug, source_id, ingestion_run_id, geometry_hex, srid, name, "
+            "source_record_ref, attributes_json, valid_from)",
             (
                 self._project_id,
                 [i for i, _ in inserts],
@@ -674,6 +674,7 @@ class PostgresFeatureRepository:
                 [str(w.source_id) for _, w in inserts],
                 [str(w.ingestion_run_id) for _, w in inserts],
                 [w.geometry_wkb_hex for _, w in inserts],
+                [srid_of[w.type_slug] for _, w in inserts],
                 [w.name for _, w in inserts],
                 [w.source_record_ref for _, w in inserts],
                 [Jsonb(w.attributes_json or {}) for _, w in inserts],
@@ -721,6 +722,11 @@ class PostgresFeatureRepository:
             return "EPSG:4326"
         crs = (row[0] or {}).get("target_crs")
         return str(crs) if crs else "EPSG:4326"
+
+    def _layer_srid(self, type_slug: str) -> int:
+        from ghsci_server.storage_postgres.tile import _srid
+
+        return _srid(self._layer_crs(type_slug))
 
     def _geojson_of(self, wkb_hex: str) -> dict[str, Any]:
         with self._connections.connection() as conn:

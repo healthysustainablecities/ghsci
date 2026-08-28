@@ -252,21 +252,22 @@ def test_project_data_is_keyed_by_project_and_registries_are_not(conn: Any) -> N
 # ---- Geometry ------------------------------------------------------
 
 
-def test_the_geometry_column_accepts_any_crs(conn: Any) -> None:
-    """[TYPE] PostGIS's `geometry` type, with NO SRID constraint — and that is
-    the assertion, not an omission.
+def test_the_geometry_column_takes_per_value_srids_and_refuses_srid_0(
+    conn: Any,
+) -> None:
+    """[TYPE] PostGIS's `geometry` type with the SRID carried PER VALUE —
+    the standard PostGIS representation of a legitimately mixed-CRS column.
 
-    An earlier version of this schema declared `geometry(Geometry, 4326)`,
-    reasoning that "geometries are EPSG:4326" makes the SRID enforceable. Two
-    facts kill it. DuckDB's geometry carries no SRID and the port moves plain
-    WKB, so every insert arrives as SRID 0 and a 4326 typmod rejects all of
-    them. And `sample_point` is genuinely stored in the network's metric CRS —
-    `storage/duckdb/_layer_crs.py` exists because both readers must transform
-    FROM it — so for that layer the declaration would have been false.
-
-    Both SRIDs below must be accepted, or the adapter cannot write a layer the
-    DuckDB edition writes.
+    No typmod SRID, because one declaration cannot be true for every layer:
+    `sample_point` is genuinely stored in the network's metric CRS
+    (`storage/duckdb/_layer_crs.py` exists because both readers transform
+    FROM it). But unlike the earlier SRID-0-everywhere form, the CRS is no
+    longer application bookkeeping: the write path stamps each value's true
+    SRID, reads run plain `ST_Transform(geometry, target)`, and the CHECK
+    refuses the unlabeled form outright.
     """
+    import psycopg
+
     declared = conn.execute(
         "SELECT format_type(atttypid, atttypmod) FROM pg_attribute "
         "WHERE attrelid='curated.feature'::regclass AND attname='geometry'"
@@ -276,12 +277,16 @@ def test_the_geometry_column_accepts_any_crs(conn: Any) -> None:
 
     ids = _seed(conn)
     _insert_feature(conn, ids, _P.format(30), "metric-crs", srid=32629)
-    _insert_feature(conn, ids, _P.format(33), "no-srid", srid=0)
 
     srids = conn.execute(
         "SELECT DISTINCT ST_SRID(geometry) FROM curated.feature ORDER BY 1"
     ).fetchall()
-    assert {r[0] for r in srids} == {0, 4326, 32629}
+    assert {r[0] for r in srids} == {4326, 32629}
+
+    with conn.transaction():
+        with pytest.raises(psycopg.errors.CheckViolation):
+            with conn.transaction():
+                _insert_feature(conn, ids, _P.format(33), "no-srid", srid=0)
 
 
 def test_the_spatial_index_covers_only_current_geometries(conn: Any) -> None:
