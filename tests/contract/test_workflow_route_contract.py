@@ -546,3 +546,66 @@ def test_an_incomplete_draft_does_not_break_the_workflow_polls(
     assert all(
         phase["freshness"] == "unavailable" for phase in summary.json()["phases"]
     )
+
+
+def test_workflow_state_reports_no_wait_when_capacity_is_available(
+    client: TestClient, project: str
+) -> None:
+    """The healthy path must stay silent. This field rides the app's most
+    frequent poll, so a non-null value on a run that is simply executing would
+    put a permanent 'waiting for capacity' notice on every healthy project."""
+    _post(client, project)
+
+    state = client.get(f"/api/v1/projects/{project}/workflow-state").json()
+
+    assert state["waiting_reason"] is None
+
+
+def test_workflow_state_says_why_a_queued_phase_cannot_start(
+    app: FastAPI, client: TestClient, project: str
+) -> None:
+    """A capacity deferral changes no status by design, so without this the
+    client sees `pending` and nothing else — the same shape as a phase nobody
+    has started — and the run reads as hung.
+
+    The reason travels to the browser rather than only to the server log,
+    because the person who can free the disk is usually the person looking at
+    the spinner, not the one tailing journald.
+    """
+    _post(client, project)
+    app.state.workflow_engine = SimpleNamespace(
+        capacity_block_reason=lambda: (
+            "not enough free disk for an apply worker: 23.1 GB free"
+        )
+    )
+
+    state = client.get(f"/api/v1/projects/{project}/workflow-state").json()
+
+    assert state["waiting_reason"] == (
+        "not enough free disk for an apply worker: 23.1 GB free"
+    )
+    # The deferral is still invisible in the phase rows themselves — the whole
+    # point is that it never touched them.
+    assert any(phase["status"] in ("pending", "blocked") for phase in state["phases"])
+
+
+def test_a_terminal_workflow_never_reports_waiting(
+    app: FastAPI, client: TestClient, project: str
+) -> None:
+    """A cancelled workflow can keep `pending` phase rows it will never run.
+    Asking the host about capacity there would tell a user that finished work
+    is waiting on disk they do not need to free."""
+    created = _post(client, project).json()
+    workflow_id = created["workflow_run_id"]
+    plane = app.state.control_plane
+    plane.workflow.set_workflow_status(
+        workflow_id, status="cancelled", completed_at=datetime.now(UTC)
+    )
+    app.state.workflow_engine = SimpleNamespace(
+        capacity_block_reason=lambda: "should not be asked"
+    )
+
+    state = client.get(f"/api/v1/projects/{project}/workflow-state").json()
+
+    assert state["status"] == "cancelled"
+    assert state["waiting_reason"] is None

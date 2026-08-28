@@ -28,6 +28,7 @@ function layer(partial: Partial<VisibleLayer>): VisibleLayer {
 		},
 		geojson_url: '/grid',
 		tile_url_template: null,
+		baked_indicators: [],
 		visible: true,
 		...partial
 	};

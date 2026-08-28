@@ -508,6 +508,37 @@ class WorkflowExecutionEngine:
                 return phase
         return None
 
+    def _resolve_admit_reason(self) -> str:
+        """The configured admission reason, or a usable stand-in.
+
+        Shared by the deferral log and by ``capacity_block_reason`` so an
+        operator reading the server log and a user reading the browser see the
+        same sentence — two wordings of the same condition is how they end up
+        disagreeing about whether anything is wrong.
+        """
+        try:
+            return (
+                self._admit_reason()
+                if self._admit_reason is not None
+                else "the apply concurrency ceiling is reached"
+            )
+        except Exception:  # noqa: BLE001 - a broken reason must not break waiting
+            return "capacity unavailable (reason unavailable)"
+
+    def capacity_block_reason(self) -> str | None:
+        """Why a phase cannot start right now, or ``None`` if one could.
+
+        Recomputed rather than replayed from the last ``phase_deferred``
+        event: the event records why a phase was refused when the sweep last
+        ran, and a client showing "waiting" needs to know whether that is
+        still true. A phase deferred at 99% disk and a phase deferred because
+        another apply is running are the same row in the timeline, and only
+        the first is the user's to fix.
+        """
+        if self._admit():
+            return None
+        return self._resolve_admit_reason()
+
     def _report_deferral(self, workflow: WorkflowRunRow, phase: PhaseRunRow) -> None:
         """Announce a capacity deferral once per (phase, reason) per boot.
 
@@ -516,14 +547,7 @@ class WorkflowExecutionEngine:
         reading the server log sees. Never fatal — a phase that could not
         describe why it is waiting is still a phase that is waiting.
         """
-        try:
-            reason = (
-                self._admit_reason()
-                if self._admit_reason is not None
-                else "the apply concurrency ceiling is reached"
-            )
-        except Exception:  # noqa: BLE001 - a broken reason must not break waiting
-            reason = "capacity unavailable (reason unavailable)"
+        reason = self._resolve_admit_reason()
         key = (phase.id, reason)
         if key in self._deferrals_reported:
             return

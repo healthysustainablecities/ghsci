@@ -6638,6 +6638,14 @@
             ],
             "title": "Choropleth Attribute"
           },
+          "baked_indicators": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Baked Indicators",
+            "default": []
+          },
           "choropleth_stats": {
             "anyOf": [
               {
@@ -8951,6 +8959,17 @@
               }
             ],
             "title": "Error"
+          },
+          "waiting_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Waiting Reason"
           },
           "phases": {
             "items": {
