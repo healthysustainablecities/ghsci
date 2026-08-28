@@ -130,6 +130,19 @@ def test_regression_mode_certifies_an_unchanged_commit() -> None:
     assert compare_reports(report, deepcopy(report), mode="improvement") != []
 
 
+def test_an_edition_cannot_certify_against_the_other_editions_baseline() -> None:
+    """ADR 0007 invariant 5: each edition carries its OWN certification. A
+    Postgres candidate compared against a DuckDB baseline (or vice versa) must
+    be refused outright — the editions have different cost models, and a
+    cross-edition ratio would gate one edition on the other's clock."""
+    baseline = _report()
+    baseline["backend"] = "duckdb"
+    candidate = deepcopy(baseline)
+    candidate["backend"] = "postgres"
+    failures = compare_reports(baseline, candidate, mode="regression")
+    assert any("backend mismatch" in f for f in failures)
+
+
 def test_regression_mode_rejects_a_material_slowdown() -> None:
     """A 30% slowdown fails; noise-level drift does not."""
     baseline = _report()
