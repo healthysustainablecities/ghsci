@@ -5,9 +5,11 @@ no file and no lock. It is a `project_id` plus the repositories that carry it,
 which is why opening one is free and closing one has nothing to release — both
 are meaningfully different from the DuckDB handle, which owns a file lease.
 
-Built in slices. The repositories that exist are attributes; the rest are
-properties that raise `NotImplementedTier`, and the contract harness turns that
-into a skip naming the missing slice.
+Built in slices, and the slices are done: every port the DuckDB handle
+exposes is a real repository here. While that was in progress the missing ones
+were properties raising `NotImplementedTier`, which the contract harness turned
+into skips naming the slice; the mechanism stays available in `backend` for the
+next port the interface grows.
 """
 
 from __future__ import annotations
@@ -56,6 +58,9 @@ from ghsci_server.storage_postgres.ingestion_quarantine import (
 from ghsci_server.storage_postgres.ingestion_run import (
     PostgresIngestionRunRepository,
 )
+from ghsci_server.storage_postgres.loader_manifest import (
+    PostgresLoaderManifestRepository,
+)
 from ghsci_server.storage_postgres.observation import (
     PostgresObservationRepository,
 )
@@ -71,18 +76,6 @@ from ghsci_server.storage_postgres.serving import PostgresServingRepository
 from ghsci_server.storage_postgres.source_catalog import (
     PostgresSourceCatalogRepository,
 )
-
-
-def _unbuilt(name: str) -> property:
-    """A port slice that does not exist yet, as a property rather than a missing
-    attribute — so asking for it says which slice, instead of AttributeError."""
-
-    def fail(self: PostgresProjectBackend) -> Any:
-        from ghsci_server.storage_postgres.backend import NotImplementedTier
-
-        raise NotImplementedTier(f"the {name} repository")
-
-    return property(fail)
 
 
 class PostgresProjectBackend:
@@ -110,6 +103,9 @@ class PostgresProjectBackend:
             connections, project_id
         )
         self.ingestion_run: IngestionRunRepository = PostgresIngestionRunRepository(
+            connections, project_id
+        )
+        self.loader_manifest = PostgresLoaderManifestRepository(
             connections, project_id
         )
         self.scenario: ScenarioRepository = PostgresScenarioRepository(
@@ -155,10 +151,6 @@ class PostgresProjectBackend:
     def close(self) -> None:
         """Nothing to close. The connections belong to the pool, which belongs
         to the global backend."""
-
-    # -- not yet built ------------------------------------------------
-
-    loader_manifest = _unbuilt("loader_manifest")
 
     def apply_curated_write_batch(self, batch: Any) -> dict[str, list[Any]]:
         """Features, observations and relationships from one loader step, applied
