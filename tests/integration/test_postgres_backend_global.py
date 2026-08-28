@@ -457,3 +457,65 @@ def test_an_unbuilt_slice_names_itself(backend: Any) -> None:
     project = open_project(backend).backend
     with pytest.raises(NotImplementedTier, match="loader_manifest"):
         _ = project.loader_manifest
+
+
+# ---- session guards ---------------------------------------------------
+
+
+def _guarded_backend(tmp_path: Any, **kwargs: Any) -> Any:
+    """A backend with explicit session settings, named like the `backend`
+    fixture so parallel workers do not collide on one schema."""
+    dsn = os.environ.get(POSTGRES_DSN_ENV)
+    if not dsn:
+        pytest.skip(f"{POSTGRES_DSN_ENV} is not set")
+    from ghsci_server.storage_postgres import PostgresBackend
+
+    worker = os.environ.get("PYTEST_XDIST_WORKER", "main")
+    schema = f"ghsci_guard_{worker}_{abs(hash(str(tmp_path))) % 10**8}"
+    return PostgresBackend(dsn=dsn, schema=schema, **kwargs)
+
+
+def test_every_pooled_connection_carries_the_session_guards(tmp_path: Any) -> None:
+    """Set once per physical connection in `configure`, not per checkout.
+
+    `application_name` is what makes a connection attributable in
+    `pg_stat_activity` — without it every session in a shared cluster reads as
+    an anonymous client. `idle_in_transaction_session_timeout` is the one that
+    prevents an abandoned transaction from pinning the oldest xmin and quietly
+    stopping autovacuum database-wide; a pool would otherwise keep that
+    connection alive indefinitely.
+    """
+    handle = _guarded_backend(
+        tmp_path,
+        application_name="ghsci-test",
+        idle_in_transaction_timeout_s=120,
+        statement_timeout_s=7,
+    )
+    try:
+        with handle._connections.connection() as conn:
+            settings = dict(
+                conn.execute(
+                    "SELECT name, setting FROM pg_settings WHERE name IN "
+                    "('application_name', 'idle_in_transaction_session_timeout', "
+                    "'statement_timeout')"
+                ).fetchall()
+            )
+        assert settings["application_name"] == "ghsci-test"
+        assert settings["idle_in_transaction_session_timeout"] == "120000"
+        assert settings["statement_timeout"] == "7000"
+    finally:
+        handle.drop_schemas()
+        handle.close()
+
+
+def test_statement_timeout_defaults_to_off(tmp_path: Any) -> None:
+    """A curated apply legitimately runs for minutes on a metro-scale city, so
+    the default must not be a limit that would kill one."""
+    handle = _guarded_backend(tmp_path)
+    try:
+        with handle._connections.connection() as conn:
+            (value,) = conn.execute("SHOW statement_timeout").fetchone()
+        assert value == "0"
+    finally:
+        handle.drop_schemas()
+        handle.close()

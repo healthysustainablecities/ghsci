@@ -122,9 +122,22 @@ def _search_path(names: dict[str, str]) -> str:
 class PostgresConnections:
     """Owns the pool and everything that must be true of every connection."""
 
-    def __init__(self, dsn: str, schema: str, *, min_size: int, max_size: int) -> None:
+    def __init__(
+        self,
+        dsn: str,
+        schema: str,
+        *,
+        min_size: int,
+        max_size: int,
+        application_name: str = "ghsci",
+        idle_in_transaction_timeout_s: int = 300,
+        statement_timeout_s: int = 0,
+    ) -> None:
         self._dsn = dsn
         self._names = schema_names(schema)
+        self._application_name = application_name
+        self._idle_in_transaction_timeout_s = idle_in_transaction_timeout_s
+        self._statement_timeout_s = statement_timeout_s
         self._enum_oids: tuple[int, ...] = ()
         # Resolved from the server in open(): PostGIS puts `geometry` in whatever
         # schema it was installed into, and a search_path holding only this
@@ -135,6 +148,11 @@ class PostgresConnections:
             dsn,
             min_size=min_size,
             max_size=max_size,
+            # Set at connect rather than in `configure`, so a connection is
+            # attributable in `pg_stat_activity` from the moment it exists —
+            # including one that dies during setup, which is exactly the one
+            # worth identifying.
+            kwargs={"application_name": application_name},
             # Every connection in the pool must agree on where the tables are and
             # on how enum columns decode. Doing it in `configure` rather than at
             # each checkout means it happens once per physical connection, and a
@@ -167,6 +185,21 @@ class PostgresConnections:
     def _configure(self, conn: psycopg.Connection[Any]) -> None:
         conn.cursor_factory = _RecordingCursor
         conn.execute(self._set_search_path())
+        # Session guards, once per physical connection rather than per
+        # checkout. Both are expressed in milliseconds and both take 0 as
+        # "no limit", which is what a 0 setting means here too.
+        for guc, seconds in (
+            (
+                "idle_in_transaction_session_timeout",
+                self._idle_in_transaction_timeout_s,
+            ),
+            ("statement_timeout", self._statement_timeout_s),
+        ):
+            conn.execute(
+                sql.SQL("SET {} TO {}").format(
+                    sql.Identifier(guc), sql.Literal(f"{int(seconds) * 1000}ms")
+                )
+            )
         for oid in self._enum_oids:
             # Every status port is typed `Literal[...]`, i.e. `str`. Text-format
             # reads give that for free, but psycopg has no BINARY loader for an
