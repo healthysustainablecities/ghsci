@@ -1,6 +1,8 @@
 # 7. Two shipped editions from one repository: DuckDB individual, Postgres/PostGIS server
 
-- **Status:** Proposed — 2026-08-24
+- **Status:** Accepted — 2026-08-28 (implemented: the Postgres/PostGIS
+  adapter is contract-complete, selectable via `storage.backend`, and both
+  editions carry their own performance certification)
 - **Date:** 2026-08-24
 - **Deciders:** Rossano (owner)
 - **Design reference:** [`docs/architecture/v2/README.md`](../architecture/v2/README.md)
