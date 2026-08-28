@@ -129,6 +129,32 @@ def network_tile_from_parquet(
     return bytes(blob) if blob is not None else None
 
 
+def network_flatgeobuf_from_parquet(
+    con: duckdb.DuckDBPyConnection,
+    *,
+    edges_path: Path,
+    target_crs: str,
+    geom_expr: str,
+    output_path: Path,
+) -> None:
+    """Stream network edges from the sentinel's GeoParquet to EPSG:4326
+    FlatGeobuf. Connection-agnostic for the same reason as
+    ``network_tile_from_parquet``: the Postgres adapter serves the same
+    on-disk artifact through a scratch DuckDB connection."""
+    sql = (
+        "COPY ("
+        "SELECT "
+        "(u::VARCHAR || '-' || v::VARCHAR || '-' || key::VARCHAR) AS id, "
+        f"ST_Transform({geom_expr}, ?, 'EPSG:4326', "
+        "always_xy := true) AS geometry "
+        "FROM read_parquet(?)"
+        ") TO ? WITH (FORMAT GDAL, DRIVER 'FlatGeobuf', SRS 'EPSG:4326')"
+    )
+    # DuckDB binds COPY's destination parameter before parameters in
+    # the SELECT body, irrespective of textual order.
+    con.execute(sql, [str(output_path), target_crs, str(edges_path)])
+
+
 class DuckdbTileReader:
     """Vector-tile reads over ``curated.feature`` (+ the network sentinel's
     on-disk GeoParquet). Holds only the tiling SQL; the connection is the same
@@ -388,18 +414,13 @@ class DuckdbTileReader:
             if source is None:
                 raise NotFoundError("network source artifact is not available")
             edges_path, target_crs, geom_expr = source
-            sql = (
-                "COPY ("
-                "SELECT "
-                "(u::VARCHAR || '-' || v::VARCHAR || '-' || key::VARCHAR) AS id, "
-                f"ST_Transform({geom_expr}, ?, 'EPSG:4326', "
-                "always_xy := true) AS geometry "
-                "FROM read_parquet(?)"
-                ") TO ? WITH (FORMAT GDAL, DRIVER 'FlatGeobuf', SRS 'EPSG:4326')"
+            network_flatgeobuf_from_parquet(
+                self._con,
+                edges_path=edges_path,
+                target_crs=target_crs,
+                geom_expr=geom_expr,
+                output_path=output_path,
             )
-            # DuckDB binds COPY's destination parameter before parameters in
-            # the SELECT body, irrespective of textual order.
-            self._con.execute(sql, [str(output_path), target_crs, str(edges_path)])
             return
 
         obs_join = ""
@@ -599,6 +620,7 @@ class DuckdbTileReader:
 
 __all__ = [
     "DuckdbTileReader",
+    "network_flatgeobuf_from_parquet",
     "scratch_spatial_connection",
     "network_tile_from_parquet",
     "parquet_geometry_expr",

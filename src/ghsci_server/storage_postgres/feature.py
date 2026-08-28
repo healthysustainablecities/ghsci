@@ -498,9 +498,7 @@ class PostgresFeatureRepository:
         return self._tiles.baked_indicator_slugs(type_slug)
 
     def export_layer_flatgeobuf(self, **kwargs: Any) -> None:
-        from ghsci_server.storage_postgres.backend import NotImplementedTier
-
-        raise NotImplementedTier("FlatGeobuf export")
+        self._tiles.export_layer_flatgeobuf(**kwargs)
 
     # -- internals ---------------------------------------------------
 
