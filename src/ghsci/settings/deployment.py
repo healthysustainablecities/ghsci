@@ -93,6 +93,24 @@ class ConnectionPoolSettings(BaseModel):
     exhaustion into a hang that looks like a slow database, which is the harder
     of the two to diagnose."""
 
+    idle_in_transaction_timeout_s: int = Field(default=300, ge=0)
+    """Server-side ceiling on a session sitting IDLE IN TRANSACTION.
+
+    The failure this prevents is specific and nasty: a transaction abandoned
+    mid-flight holds its locks and pins the oldest xmin, so autovacuum stops
+    reclaiming dead tuples across the whole database — the table bloats and
+    nothing in the application looks wrong. A pool makes it worse by keeping
+    the connection alive indefinitely. ``0`` disables it (Postgres's own
+    default)."""
+
+    statement_timeout_s: int = Field(default=0, ge=0)
+    """Server-side ceiling on a single statement. ``0`` (the default) is off.
+
+    Off deliberately, not by oversight. A curated apply legitimately runs for
+    minutes on a metro-scale city, and a timeout short enough to catch a
+    runaway read would kill those writes — so this is an operator's knob for a
+    deployment that has separated those workloads, not a default to inherit."""
+
 
 class QueueSettings(BaseModel):
     """Where analysis runs are executed.
