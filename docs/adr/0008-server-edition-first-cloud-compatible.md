@@ -1,6 +1,8 @@
 # 8. Server edition first, cloud-compatible by construction
 
-- **Status:** Proposed — 2026-08-24
+- **Status:** Accepted — 2026-08-28 (implemented: the server edition overlay
+  registers the adapter, D1 single-schema layout shipped in migrations
+  0001–0004; the deferred queue backend keeps its port, per this decision)
 - **Date:** 2026-08-24
 - **Deciders:** Rossano (owner)
 - **Design reference:** [`docs/architecture/v2/README.md`](../architecture/v2/README.md)
