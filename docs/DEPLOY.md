@@ -681,3 +681,118 @@ settings above; **2–3 simultaneous applies** is the ceiling and it is
 memory-bound. On a smaller host the API automatically admits fewer (possibly
 zero) workers; inspect `/api/v1/system/capacity` before go-live. A user mid-apply loses Explore for *that* project for roughly
 fifteen minutes — the UI shows a "building" state for exactly this.
+
+## Server edition: Postgres/PostGIS storage
+
+The same application with the storage adapter swapped (ADR 0007, ADR 0008).
+Selecting it is two settings, and the second is the one that matters:
+
+```bash
+GHSCI_EDITION=server                  # loads the ghsci_server overlay, which REGISTERS "postgres"
+GHSCI_STORAGE__BACKEND=postgres       # SELECTS it
+GHSCI_STORAGE__DSN=postgresql://ghsci_app@db.internal:5432/ghsci
+```
+
+Registering is not selecting. A deployment that sets `GHSCI_EDITION=server`
+and leaves `storage.backend` alone still runs on DuckDB, byte for byte — the
+overlay must never change behaviour it has not been asked for. The reverse
+also fails loudly: `backend=postgres` without the overlay is an unknown name,
+refused at startup with the registered names listed. There is no way to be
+half-switched.
+
+The DSN carries the password and is therefore never logged. Keep it in the
+same 0600 `.env` (or systemd credential) as the auth secrets above.
+
+### What the server must already have
+
+- **PostgreSQL 15 or newer.** Not a preference: migration 0002 creates a
+  `NULLS NOT DISTINCT` unique index, which does not parse on 14. A 14 cluster
+  fails on first bootstrap, not at some later moment.
+- **PostGIS 3.x, already created.** `CREATE EXTENSION postgis` needs
+  privileges the application role should not have, so it is the operator's
+  one-time act, not a migration's:
+
+  ```bash
+  sudo -u postgres psql -d ghsci -c "CREATE EXTENSION IF NOT EXISTS postgis"
+  ```
+
+- **A database and an ordinary role.** The role needs to create schemas and
+  tables in its database and nothing beyond that — no superuser, no
+  `CREATEDB`. Everything schema-shaped the application needs, it makes itself.
+
+### What startup does with them
+
+On first open the adapter creates its schemas and applies its migrations
+(`0001`…, tracked in a `_migration` ledger), under an advisory lock keyed on
+the schema name — two workers starting together do not race, and a second
+process opening the same deployment reapplies nothing. There is no separate
+migrate step to run or forget: a new release applies what is new at startup,
+the same contract the DuckDB edition has.
+
+`GHSCI_STORAGE__SCHEMA_NAME` (default `ghsci`) names the deployment inside
+the cluster. Two deployments can share one server precisely because they
+cannot both be `ghsci`; everything this deployment owns carries that prefix.
+It is a namespace per *deployment*, never per project — every project of one
+deployment lives in the same schema set (ADR 0008 D1).
+
+Postgres holds the rows; the filesystem keeps everything else. `data_dir`,
+uploads, PMTiles artifacts, worker scratch and the whole executor envelope
+above apply unchanged, so the scratch/memory table in the previous section is
+still the one to tune. `queue.backend` stays `local`: runs are subprocesses
+of this API process, same as the community edition.
+
+### Session and pool guards
+
+Set per physical connection at the adapter's own initiative; the defaults are
+the deployed values unless overridden.
+
+| Setting | Default | What it protects |
+|---|---|---|
+| `GHSCI_STORAGE__POOL__MIN_SIZE` | `1` | Connections kept warm; the first request after idle pays no setup. |
+| `GHSCI_STORAGE__POOL__MAX_SIZE` | `10` | Ceiling on this process's concurrent connections. Deliberately small: the failure it prevents is exhausting the server's `max_connections`, which is worse than queueing briefly. Raise it against a known server limit, not speculatively. |
+| `GHSCI_STORAGE__POOL__TIMEOUT_S` | `30` | Bounded wait for a free connection. Unbounded would turn pool exhaustion into a hang that looks like a slow database. |
+| `GHSCI_STORAGE__POOL__IDLE_IN_TRANSACTION_TIMEOUT_S` | `300` | Kills sessions parked IDLE IN TRANSACTION. An abandoned transaction pins xmin and stops autovacuum across the whole database while nothing in the application looks wrong. `0` disables. |
+| `GHSCI_STORAGE__POOL__STATEMENT_TIMEOUT_S` | `0` (off) | Off deliberately: a metro-scale apply legitimately runs statements for minutes, and a timeout short enough to catch a runaway read would kill those writes. An operator's knob for a deployment that has separated the workloads. |
+
+Every session identifies itself as `application_name=ghsci-server` (the
+edition name) from the moment it exists, so on a shared cluster
+`pg_stat_activity` attributes load, lock waits and runaway queries to this
+deployment instead of to an anonymous client.
+
+### Switching is not migrating
+
+Selecting `postgres` points the application at an empty deployment. Nothing
+moves: a project applied under DuckDB does not exist under Postgres, and
+switching back finds the DuckDB data exactly where it was. There is no
+cross-engine data migration tooling; the supported path for content is to
+re-apply projects from their configuration. Rollback is therefore the two
+settings reverted and a restart — safe at any moment, because neither store
+was ever written by the other engine.
+
+### Verifying a deployment
+
+- The contract suite runs against a real cluster when
+  `GHSCI_TEST_POSTGRES_DSN` is set — point it at a scratch database, never at
+  the deployment: it creates and drops per-test schemas.
+- The performance certification has a server half: the `prepare` step of
+  `tests/perf/certify_indicator_execution.py` takes `--backend postgres`
+  (ADR 0007 invariant 5; same seeded data as the DuckDB half, comparable row
+  for row).
+- End to end, the cheap check is the same as every deploy above —
+  `curl -fsS localhost:8000/api/v1/health` — and proof the right backend is
+  serving it is one query away:
+
+  ```bash
+  psql -d ghsci -c "SELECT DISTINCT application_name FROM pg_stat_activity WHERE application_name LIKE 'ghsci%'"
+  ```
+
+  Rows appear here only if this application opened them.
+
+### Known limits of the adapter
+
+- `loader_manifest` is the one unimplemented repository slice. It serves the
+  columnar-network canary comparison, so
+  `GHSCI_EXECUTOR__NETWORK_BACKEND_ROLLOUT_MODE=canary` is not available on
+  this backend yet; `configured` (the default) and the emergency modes are.
+- `aggregate_by_parent` supports `mean` only — identical to the DuckDB
+  baseline's v1 scope, kept identical on purpose.
