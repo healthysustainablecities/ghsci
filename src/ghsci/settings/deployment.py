@@ -760,12 +760,14 @@ class SpatialServingSettings(BaseModel):
     tippecanoe_path: str = "tippecanoe"
     materialization_timeout_s: int = Field(default=600, ge=1)
 
-    snapshots_enabled: bool = False
+    snapshots_enabled: bool = True
     """Write per-generation GeoParquet snapshots for the analytics lane.
 
-    Off until a deployment has measured what the extra export pass costs it.
-    Nothing in the request path reads a snapshot, so enabling it changes build
-    time and disk, never serving."""
+    On by default now that the cost is measured: ~0.5 s and ~8 MB per
+    generation for a 200k-cell city (`bench/bench_snapshots.py`), against
+    batch reads that stop touching the transactional store entirely. Nothing
+    in the request path reads a snapshot, so turning it off changes build time
+    and disk, never serving."""
 
     snapshot_retention: int = Field(default=2, ge=0)
     """How many superseded generations' snapshots to keep. ``0`` disables

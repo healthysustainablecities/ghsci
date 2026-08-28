@@ -166,6 +166,26 @@ Rules:
 
 `serving` is a logical read contract. In DuckDB it may be implemented as views in the project database. In PostgreSQL it may be views, materialized views, or functions. Application code should access serving data through repositories or documented API read services rather than relying on backend-specific query text.
 
+## Reading outside the store
+
+Not every read belongs on the repository ports. Batch analysis — benchmarks,
+cross-engine parity, city comparison, the report phase when it lands — reads
+published GeoParquet **generation snapshots** with DuckDB instead, so that work
+never competes with request serving for the transactional database. See
+`25_ANALYTICS_SNAPSHOTS.md`.
+
+Two rules keep that lane from becoming a second source of truth:
+
+- a snapshot is derived and disposable, reproducible from the store; the store
+  is never reproducible from a snapshot, and every write still goes through
+  `apply_curated_write_batch`;
+- no live API read is served from a snapshot. Snapshots are per-generation and
+  therefore lag by construction.
+
+The export itself stays on the ports (`export_layer_geoparquet`,
+`export_current_observations_parquet`, `export_current_results_parquet`), so
+both adapters own their own SQL and the artifact is engine-independent.
+
 ## Migration implication
 
 The first implementation must create DuckDB repositories, but it should place interfaces and backend adapters in a structure that can later add:
