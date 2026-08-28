@@ -12,10 +12,12 @@ from __future__ import annotations
 import json
 from collections.abc import Iterable
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 import duckdb
 
+from ghsci.spatial.geoparquet import PARQUET_ROW_GROUP_SIZE
 from ghsci.storage.duckdb._shared import aware as _aware
 from ghsci.storage.duckdb._shared import (
     bulk_insert_arrow,
@@ -457,6 +459,23 @@ class DuckdbObservationRepository:
                 feature_id=feature_id,
             )
         return sorted(rows, key=lambda r: r.attribute_key)
+
+    def export_current_observations_parquet(self, *, output_path: Path) -> None:
+        """See the port. One COPY, no Python rows."""
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        if output_path.exists():
+            raise FileExistsError(output_path)
+        self._con.execute(
+            "COPY (SELECT o.feature_id::VARCHAR AS feature_id, o.attribute_key,"
+            " o.value_type, o.value_numeric, o.value_text,"
+            " CAST(o.value_json AS VARCHAR) AS value_json, o.unit,"
+            " o.quality_flag FROM curated.observation o"
+            " WHERE o.is_current = TRUE"
+            " ORDER BY o.attribute_key, feature_id"
+            ") TO ? WITH (FORMAT PARQUET, COMPRESSION zstd, "
+            f"ROW_GROUP_SIZE {PARQUET_ROW_GROUP_SIZE})",
+            [str(output_path)],
+        )
 
 
 __all__ = ["DuckdbObservationRepository"]

@@ -15,8 +15,10 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
+import pyarrow as pa
 from psycopg.types.json import Jsonb
 
 from ghsci.storage._fk import (
@@ -40,6 +42,7 @@ from ghsci.storage.interfaces.observation import (
 from ghsci.storage.interfaces.scenario import ScenarioRepository
 from ghsci.storage.scenario_overlay import apply_observation_overlay
 from ghsci_server.storage_postgres._connection import PostgresConnections
+from ghsci_server.storage_postgres._parquet_stream import stream_query_to_parquet
 from ghsci_server.storage_postgres._rows import dict_cursor, json_or
 from ghsci_server.storage_postgres.input_generation import (
     bump_generations,
@@ -412,6 +415,40 @@ class PostgresObservationRepository:
                 [w.valid_from for w in writes],
             ),
         )
+
+    def export_current_observations_parquet(self, *, output_path: Path) -> None:
+        """See the port. One server-side cursor streamed into parquet."""
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        if output_path.exists():
+            raise FileExistsError(output_path)
+        schema = pa.schema(
+            [
+                pa.field("feature_id", pa.string()),
+                pa.field("attribute_key", pa.string()),
+                pa.field("value_type", pa.string()),
+                pa.field("value_numeric", pa.float64()),
+                pa.field("value_text", pa.string()),
+                pa.field("value_json", pa.string()),
+                pa.field("unit", pa.string()),
+                pa.field("quality_flag", pa.string()),
+            ]
+        )
+        with self._connections.connection() as conn:
+            stream_query_to_parquet(
+                conn,
+                sql=(
+                    "SELECT o.feature_id::text, o.attribute_key,"
+                    " o.value_type::text, o.value_numeric, o.value_text,"
+                    " o.value_json::text, o.unit, o.quality_flag::text"
+                    " FROM observation o"
+                    " WHERE o.project_id = %s AND o.is_current"
+                    " ORDER BY o.attribute_key, o.feature_id::text"
+                ),
+                params=(self._project_id,),
+                schema=schema,
+                output_path=output_path,
+                cursor_name="ghsci_export_observations",
+            )
 
 
 __all__ = ["PostgresObservationRepository"]

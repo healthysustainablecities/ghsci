@@ -141,6 +141,8 @@ class Orchestrator:
         tippecanoe_path: str = "tippecanoe",
         pmtiles_timeout_s: int = 600,
         pmtiles_data_generation: str | None = None,
+        snapshots_enabled: bool = False,
+        snapshot_retention: int = 2,
         envelope_factory: FailureEnvelopeFactory | None = None,
         on_project_database_invalidated: Callable[[], None] | None = None,
         completed_task_keys: set[str] | None = None,
@@ -200,6 +202,8 @@ class Orchestrator:
         self._tippecanoe_path = tippecanoe_path
         self._pmtiles_timeout_s = pmtiles_timeout_s
         self._pmtiles_data_generation = pmtiles_data_generation
+        self._snapshots_enabled = snapshots_enabled
+        self._snapshot_retention = snapshot_retention
         """Serving-tiles directory key for an indicator-phase build.
 
         The workflow path splits loaders and indicators into separate
@@ -698,6 +702,17 @@ class Orchestrator:
                 pmtiles_thread = self._start_pmtiles_materialization(
                     tiles_generation, artifact_root, geometry_specs
                 )
+        # The snapshot's geometry pass overlaps the indicator phase for the same
+        # reason the tile geometry pass does, and accepts the same exposure: an
+        # indicator-phase feature write can land between two layer exports. Each
+        # file is internally consistent (one statement, one MVCC snapshot), and
+        # the values files are written after the join below, where results are
+        # committed — so no snapshot file can carry the previous run's numbers.
+        snapshot_thread: threading.Thread | None = None
+        if self._snapshots_enabled and artifact_root and tiles_generation:
+            snapshot_thread = self._start_snapshot_materialization(
+                tiles_generation, artifact_root, "geometry"
+            )
 
         # One shared read-cache for the whole indicator phase: sibling
         # indicators resolve the same canonical projections (sample points
@@ -730,6 +745,7 @@ class Orchestrator:
             input_cache.clear()
             artifact_cache.clear()
             self._join_pmtiles(pmtiles_thread)
+            self._join_pmtiles(snapshot_thread)
 
         # Baked layers, now that indicator results are committed and current. Joined
         # before the run reports terminal status, same as the geometry pass. Skipped
@@ -746,6 +762,19 @@ class Orchestrator:
             self._join_pmtiles(
                 self._start_pmtiles_materialization(
                     tiles_generation, artifact_root, baked_specs
+                )
+            )
+        # Values, now that results are committed and current — the same
+        # ordering constraint the baked tile specs have, for the same reason.
+        if (
+            self._snapshots_enabled
+            and tiles_generation is not None
+            and artifact_root
+            and not cancelled
+        ):
+            self._join_pmtiles(
+                self._start_snapshot_materialization(
+                    tiles_generation, artifact_root, "results"
                 )
             )
         if indicators_failed:
@@ -892,6 +921,55 @@ class Orchestrator:
 
         thread = threading.Thread(
             target=_materialize, name="pmtiles-materialize", daemon=True
+        )
+        thread.start()
+        return thread
+
+    def _start_snapshot_materialization(
+        self,
+        data_generation: str,
+        artifact_root: Path,
+        phase: str,
+    ) -> threading.Thread:
+        """Run one snapshot phase on a background thread.
+
+        Optional-task semantics, like the tile build: a snapshot is derived
+        data with no request path depending on it, so a failure is logged and
+        the run proceeds. What a failure must NOT do is leave something a
+        reader mistakes for a snapshot — the materializer guarantees that by
+        publishing its manifest last, so an aborted pass is simply absent.
+        """
+        from ghsci.spatial.snapshots import materialize_generation_snapshots
+
+        def _materialize() -> None:
+            started = time.perf_counter()
+            try:
+                materialize_generation_snapshots(
+                    project_backend=self._project,
+                    artifact_root=artifact_root,
+                    data_generation=data_generation,
+                    phase=phase,  # type: ignore[arg-type]
+                    retention=self._snapshot_retention,
+                )
+            except Exception:
+                _log.exception(
+                    "generation snapshot (%s) failed; the store remains "
+                    "authoritative and serving is unaffected",
+                    phase,
+                )
+            finally:
+                _log.info(
+                    "generation snapshot finished",
+                    extra={
+                        "event": "generation_snapshot_materialization",
+                        "component": "orchestrator",
+                        "operation": phase,
+                        "duration_seconds": round(time.perf_counter() - started, 3),
+                    },
+                )
+
+        thread = threading.Thread(
+            target=_materialize, name=f"snapshot-{phase}", daemon=True
         )
         thread.start()
         return thread

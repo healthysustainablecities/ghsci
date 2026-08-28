@@ -1,0 +1,229 @@
+"""Generation-snapshot materialization: what a snapshot promises on disk.
+
+Runs against both backends via the shared contract fixtures, because the
+promises here are about the artifact, not about one adapter's SQL.
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from ghsci.spatial.snapshots import (
+    MANIFEST_NAME,
+    OBSERVATIONS_NAME,
+    RESULTS_NAME,
+    SnapshotLayerSpec,
+    materialize_generation_snapshots,
+    prune_old_generations,
+    snapshots_root,
+)
+from ghsci.storage.interfaces.feature import FeatureWrite
+from ghsci.storage.interfaces.observation import ObservationWrite
+from tests._support.backends import (
+    CONTRACT_BACKENDS,
+    ingestion_run,
+    open_backend,
+    open_project,
+)
+
+_POLY_WKB_HEX = (
+    "0103000000010000000500000000000000000000000000000000000000000000000000F03F"
+    "0000000000000000000000000000F03F000000000000F03F00000000000000000000000000"
+    "00F03F00000000000000000000000000000000"
+)
+_LAYERS = (SnapshotLayerSpec("grid_cell", include_observation="population_total"),)
+_GENERATION = "11111111-1111-1111-1111-111111111111"
+
+
+@pytest.fixture(params=CONTRACT_BACKENDS)
+def project_backend(request: Any, tmp_path: Path) -> Any:
+    with open_backend(request.param, tmp_path / "home") as backend:
+        yield open_project(backend).backend
+
+
+def _seed(backend: Any) -> None:
+    ftype = backend.feature_type.upsert_feature_type(
+        type_slug="grid_cell", name="Grid Cell", geometry_family="polygon"
+    )
+    source = backend.source_catalog.register_or_get_source(
+        slot_name="population",
+        provider="GHS-POP",
+        storage_type="raster",
+        integration_role="population",
+        loader="raster_grid_loader",
+        upstream_version="v1",
+        preset_id=None,
+        citation={
+            "title": "GHS-POP",
+            "attribution": "© JRC",
+            "license": "CC-BY-4.0",
+            "citations": ["x"],
+        },
+    )
+    run = ingestion_run(backend)
+    features = backend.feature.bulk_insert_features(
+        [
+            FeatureWrite(
+                feature_type_id=ftype.id,
+                type_slug="grid_cell",
+                source_id=source.id,
+                ingestion_run_id=run,
+                geometry_wkb_hex=_POLY_WKB_HEX,
+                source_record_ref=f"cell-{index}",
+                valid_from=datetime.now(UTC),
+            )
+            for index in range(3)
+        ]
+    )
+    backend.observation.bulk_upsert_current_observations(
+        [
+            ObservationWrite(
+                feature_id=feature.id,
+                source_id=source.id,
+                ingestion_run_id=run,
+                attribute_key="population_total",
+                value_type="numeric",
+                value_numeric=float(index),
+                unit="people",
+                valid_from=datetime.now(UTC),
+            )
+            for index, feature in enumerate(features)
+        ]
+    )
+
+
+def _build(backend: Any, root: Path, phase: str, **kwargs: Any) -> Any:
+    return materialize_generation_snapshots(
+        project_backend=backend,
+        artifact_root=root,
+        data_generation=_GENERATION,
+        phase=phase,
+        layers=_LAYERS,
+        **kwargs,
+    )
+
+
+@pytest.mark.integration
+def test_both_phases_publish_files_and_one_manifest_asset(
+    project_backend: Any, tmp_path: Path
+) -> None:
+    _seed(project_backend)
+    root = tmp_path / "artifacts"
+
+    _build(project_backend, root, "geometry")
+    assets = _build(project_backend, root, "results")
+
+    directory = snapshots_root(root) / _GENERATION
+    assert (directory / "grid_cell.parquet").is_file()
+    assert (directory / OBSERVATIONS_NAME).is_file()
+    assert (directory / RESULTS_NAME).is_file()
+    manifest = json.loads((directory / MANIFEST_NAME).read_text())
+    assert set(manifest["files"]) == {
+        "grid_cell.parquet",
+        OBSERVATIONS_NAME,
+        RESULTS_NAME,
+    }
+    assert manifest["data_generation"] == _GENERATION
+    # One discovery pointer per generation — the manifest — not one per file:
+    # per-file rows would dangle the moment a retention sweep removed them.
+    assert len(assets) == 1
+    assert assets[0].metadata_json["kind"] == "generation_snapshot_manifest"
+    assert assets[0].format == "json"
+    # No staged temps survive a successful build.
+    assert not list(directory.glob(".*"))
+
+
+@pytest.mark.integration
+def test_geometry_is_skipped_while_results_always_rebuild(
+    project_backend: Any, tmp_path: Path
+) -> None:
+    """Geometry is fixed within a generation; values are not. Re-running an
+    indicator phase must not pay to rewrite geometry, and must not leave the
+    previous run's values in place."""
+    _seed(project_backend)
+    root = tmp_path / "artifacts"
+    _build(project_backend, root, "geometry")
+    _build(project_backend, root, "results")
+    directory = snapshots_root(root) / _GENERATION
+    geometry = directory / "grid_cell.parquet"
+    before_geometry = geometry.stat().st_mtime_ns
+    before_results = json.loads((directory / MANIFEST_NAME).read_text())["files"][
+        RESULTS_NAME
+    ]["sha256"]
+
+    _build(project_backend, root, "geometry")
+    _build(project_backend, root, "results")
+
+    assert geometry.stat().st_mtime_ns == before_geometry
+    after = json.loads((directory / MANIFEST_NAME).read_text())["files"]
+    # Rewritten, and identical because the data did not change — which is the
+    # deterministic-ordering promise, not an accident of skipping the write.
+    assert after[RESULTS_NAME]["sha256"] == before_results
+    assert set(after) >= {"grid_cell.parquet", OBSERVATIONS_NAME, RESULTS_NAME}
+
+
+@pytest.mark.integration
+def test_a_failed_pass_leaves_no_manifest(
+    project_backend: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Absence of a manifest is the signal a reader relies on. A partial
+    directory must never be readable as a complete snapshot."""
+    _seed(project_backend)
+    root = tmp_path / "artifacts"
+
+    def boom(**_: Any) -> None:
+        raise RuntimeError("export failed")
+
+    monkeypatch.setattr(
+        project_backend.observation, "export_current_observations_parquet", boom
+    )
+    with pytest.raises(RuntimeError, match="export failed"):
+        _build(project_backend, root, "results")
+
+    directory = snapshots_root(root) / _GENERATION
+    assert not (directory / MANIFEST_NAME).exists()
+    # The staged temp is cleaned up rather than left to look like an artifact.
+    assert not list(directory.glob(".*"))
+
+
+@pytest.mark.integration
+def test_pruning_keeps_the_newest_and_never_the_current(tmp_path: Path) -> None:
+    """Ordered by the manifest's timestamp, not the directory name: generation
+    ids are UUIDs and do not sort by time. A directory with no readable
+    manifest is a crashed build and is pruned first."""
+    root = tmp_path / "artifacts"
+    base = snapshots_root(root)
+    for name, created in (
+        ("gen-old", "2026-01-01T00:00:00Z"),
+        ("gen-mid", "2026-02-01T00:00:00Z"),
+        ("gen-new", "2026-03-01T00:00:00Z"),
+        ("gen-current", "2026-04-01T00:00:00Z"),
+    ):
+        directory = base / name
+        directory.mkdir(parents=True)
+        (directory / MANIFEST_NAME).write_text(json.dumps({"created_at": created}))
+    crashed = base / "gen-partial"
+    crashed.mkdir()
+    (crashed / "grid_cell.parquet").write_bytes(b"")
+
+    removed = prune_old_generations(root, keep=2, protect=frozenset({"gen-current"}))
+
+    assert set(removed) == {"gen-partial", "gen-old"}
+    assert {d.name for d in base.iterdir()} == {"gen-mid", "gen-new", "gen-current"}
+
+
+@pytest.mark.integration
+def test_pruning_is_disabled_by_keep_zero(tmp_path: Path) -> None:
+    """A deployment doing longitudinal work keeps its history."""
+    root = tmp_path / "artifacts"
+    directory = snapshots_root(root) / "gen-old"
+    directory.mkdir(parents=True)
+    (directory / MANIFEST_NAME).write_text(json.dumps({"created_at": "2020-01-01"}))
+
+    assert prune_old_generations(root, keep=0, protect=frozenset()) == []
+    assert directory.is_dir()
