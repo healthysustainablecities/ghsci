@@ -64,8 +64,9 @@ class PostgresRunRepository:
             cur.execute(
                 f"INSERT INTO runs (id, project_id, config_snapshot_id, kind, "
                 f"intent_json, scenario_id, status, created_by, code_version, "
-                f"trace_context, created_at) VALUES (%s, %s, %s, %s, %s, %s, "
-                f"'pending', %s, %s, %s, %s) RETURNING {_COLUMNS}",
+                f"trace_context, created_at, launcher_lock_key) VALUES "
+                f"(%s, %s, %s, %s, %s, %s, "
+                f"'pending', %s, %s, %s, %s, %s) RETURNING {_COLUMNS}",
                 (
                     new_row_id(),
                     project_id,
@@ -77,6 +78,7 @@ class PostgresRunRepository:
                     code_version,
                     trace_context,
                     datetime.now(UTC),
+                    self._connections.launcher_lock_key,
                 ),
             )
             return _row(_one(cur))
@@ -137,10 +139,32 @@ class PostgresRunRepository:
         return _row(row) if row is not None else None
 
     def reconcile_orphaned(self) -> int:
+        """Fail the non-terminal runs whose launcher is provably gone.
+
+        The baseline sweeps every non-terminal row, and can: one process per
+        deployment by construction, so "this process is starting" implies
+        "every in-flight row is stale". Under a shared server that implication
+        is false — another replica's runs are not stale because this one
+        restarted — so the sweep demands evidence instead: a run is orphaned
+        when no live session holds its launcher's advisory lock. Postgres
+        releases session locks on disconnect (kill -9 included), which makes
+        `pg_locks` the same kind of witness the baseline's `flock` sidecars
+        are. A NULL key (a pre-0005 row) has no witness to consult and sweeps
+        as before.
+
+        The key is split classid/objid because that is how a 64-bit advisory
+        key is stored: high word in `classid`, low word in `objid`, both
+        int4. The bit arithmetic on the column mirrors that split exactly.
+        """
         with self._connections.connection() as conn:
             cur = conn.execute(
                 "UPDATE runs SET status = 'failed', completed_at = %s, "
-                "error = 'orphaned' WHERE status IN ('pending', 'running')",
+                "error = 'orphaned' WHERE status IN ('pending', 'running') "
+                "AND (launcher_lock_key IS NULL OR NOT EXISTS ("
+                "  SELECT 1 FROM pg_locks l WHERE l.locktype = 'advisory' "
+                "  AND l.granted AND l.objsubid = 1 "
+                "  AND l.classid = ((launcher_lock_key >> 32) & x'FFFFFFFF'::bigint)::oid "
+                "  AND l.objid = (launcher_lock_key & x'FFFFFFFF'::bigint)::oid))",
                 (datetime.now(UTC),),
             )
             return cur.rowcount

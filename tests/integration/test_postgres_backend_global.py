@@ -112,6 +112,7 @@ def test_opening_a_backend_twice_does_not_reapply_the_migrations(backend: Any) -
         "0002_project.sql",
         "0003_feature_pagination.sql",
         "0004_drop_unused_ingestion_run_indexes.sql",
+        "0005_run_launcher_lock.sql",
     ]
 
 
@@ -175,14 +176,23 @@ def test_latest_succeeded_accepts_partial_success_and_filters_by_kind(
     assert backend.run.latest_succeeded(pid, kind="data_preparation").id == partial.id
 
 
-def test_reconcile_orphaned_fails_live_runs_and_is_idempotent(backend: Any) -> None:
+def test_reconcile_orphaned_sweeps_the_dead_and_is_idempotent(backend: Any) -> None:
+    """Since 0005 this sweeps on EVIDENCE, not on restart: a run whose
+    launcher's advisory lock nobody holds. This process holds its own lock for
+    as long as the backend is open, so making a run sweepable means marking its
+    launcher dead — which is what the UPDATE below simulates. The launcher-
+    liveness cases live in the dedicated tests further down."""
     pid, sid = _project(backend)
-    live = _open_run(backend, pid, sid)
+    orphan = _open_run(backend, pid, sid)
     settled = _open_run(backend, pid, sid)
     backend.run.complete_run(settled.id, status="succeeded", completed_at=_T0)
+    with backend._connections.connection() as conn:
+        conn.execute(
+            "UPDATE runs SET launcher_lock_key = NULL WHERE id = %s", (orphan.id,)
+        )
 
     assert backend.run.reconcile_orphaned() == 1
-    assert backend.run.get(live.id).error == "orphaned"
+    assert backend.run.get(orphan.id).error == "orphaned"
     assert backend.run.get(settled.id).status == "succeeded"
     assert backend.run.reconcile_orphaned() == 0
 
@@ -498,3 +508,98 @@ def test_statement_timeout_defaults_to_off(tmp_path: Any) -> None:
     finally:
         handle.drop_schemas()
         handle.close()
+
+
+# ---- launcher-scoped reconciliation -----------------------------------
+
+
+def test_reconcile_spares_a_live_launcher_and_sweeps_the_dead(
+    backend: Any, tmp_path: Any
+) -> None:
+    """The property the baseline cannot need and a shared server cannot skip.
+
+    Three runs: one launched by THIS process (its advisory lock is held for as
+    long as the backend is open), one stamped with a key nobody holds (its
+    launcher died), one with no key at all (a pre-0005 row). Reconciliation
+    must sweep the second and third and leave the first alone — "I restarted"
+    is not evidence about someone else's work.
+    """
+    pid, sid = _project(backend)
+    live = _open_run(backend, pid, sid)
+    dead = _open_run(backend, pid, sid)
+    legacy = _open_run(backend, pid, sid)
+    with backend._connections.connection() as conn:
+        # A key with no session holding it: a launcher that crashed.
+        conn.execute(
+            "UPDATE runs SET launcher_lock_key = 4242424242424242 WHERE id = %s",
+            (dead.id,),
+        )
+        conn.execute(
+            "UPDATE runs SET launcher_lock_key = NULL WHERE id = %s",
+            (legacy.id,),
+        )
+
+    swept = backend.run.reconcile_orphaned()
+
+    assert swept == 2
+    assert backend.run.get(live.id).status == "pending"
+    assert backend.run.get(dead.id).status == "failed"
+    assert backend.run.get(dead.id).error == "orphaned"
+    assert backend.run.get(legacy.id).status == "failed"
+
+
+def test_reconcile_spares_another_replicas_live_runs(
+    backend: Any, tmp_path: Any
+) -> None:
+    """The second replica is simulated by what it actually is to Postgres: a
+    different session holding a different advisory lock. Its run must survive
+    this process's reconciliation, and must sweep the moment that session is
+    gone — the lock release IS the death notice, kill -9 included."""
+    import psycopg
+
+    dsn = os.environ.get(POSTGRES_DSN_ENV)
+    pid, sid = _project(backend)
+    other_key = 777000777000777
+    other_run = _open_run(backend, pid, sid)
+
+    other_session = psycopg.connect(dsn, autocommit=True)
+    try:
+        other_session.execute("SELECT pg_advisory_lock(%s)", (other_key,))
+        with backend._connections.connection() as conn:
+            conn.execute(
+                "UPDATE runs SET launcher_lock_key = %s WHERE id = %s",
+                (other_key, other_run.id),
+            )
+
+        assert backend.run.reconcile_orphaned() == 0
+        assert backend.run.get(other_run.id).status == "pending"
+    finally:
+        other_session.close()
+
+    # The session is gone; the same sweep now has its evidence.
+    assert backend.run.reconcile_orphaned() == 1
+    assert backend.run.get(other_run.id).status == "failed"
+
+
+def test_task_reconcile_follows_the_runs_scoping(backend: Any, tmp_path: Any) -> None:
+    """Tasks carry no key of their own — they are reached through their run,
+    so a live launcher's tasks survive and a dead one's sweep."""
+    pid, sid = _project(backend)
+    live_run = _open_run(backend, pid, sid)
+    dead_run = _open_run(backend, pid, sid)
+    live_id, dead_id = TaskId(new_row_id()), TaskId(new_row_id())
+    backend.task.bulk_insert_tasks(
+        [
+            TaskWrite(id=live_id, run_id=live_run.id, kind="loader_step", node_ref="a"),
+            TaskWrite(id=dead_id, run_id=dead_run.id, kind="loader_step", node_ref="a"),
+        ]
+    )
+    with backend._connections.connection() as conn:
+        conn.execute(
+            "UPDATE runs SET launcher_lock_key = 5151515151 WHERE id = %s",
+            (dead_run.id,),
+        )
+
+    assert backend.task.reconcile_orphaned() == 1
+    assert backend.task.get(live_id).status == "pending"
+    assert backend.task.get(dead_id).status == "failed"

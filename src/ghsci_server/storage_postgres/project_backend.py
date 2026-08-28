@@ -105,9 +105,7 @@ class PostgresProjectBackend:
         self.ingestion_run: IngestionRunRepository = PostgresIngestionRunRepository(
             connections, project_id
         )
-        self.loader_manifest = PostgresLoaderManifestRepository(
-            connections, project_id
-        )
+        self.loader_manifest = PostgresLoaderManifestRepository(connections, project_id)
         self.scenario: ScenarioRepository = PostgresScenarioRepository(
             connections, project_id
         )

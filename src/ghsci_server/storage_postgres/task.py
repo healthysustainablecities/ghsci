@@ -198,10 +198,24 @@ class PostgresTaskRepository:
             )
 
     def reconcile_orphaned(self) -> int:
+        """Fail the non-terminal tasks of provably-dead launchers.
+
+        Tasks carry no launcher key of their own — they are reached through
+        their run, so the scoping lives once, in the runs table, and this
+        query follows it. The predicate is the run repository's, verbatim;
+        see `PostgresRunRepository.reconcile_orphaned` for why evidence
+        replaces the baseline's every-row sweep.
+        """
         with self._connections.connection() as conn:
             cur = conn.execute(
                 "UPDATE tasks SET status = 'failed', completed_at = %s, "
-                "error = 'orphaned' WHERE status IN ('pending', 'ready', 'running')",
+                "error = 'orphaned' WHERE status IN ('pending', 'ready', 'running') "
+                "AND run_id IN (SELECT id FROM runs WHERE "
+                "launcher_lock_key IS NULL OR NOT EXISTS ("
+                "  SELECT 1 FROM pg_locks l WHERE l.locktype = 'advisory' "
+                "  AND l.granted AND l.objsubid = 1 "
+                "  AND l.classid = ((launcher_lock_key >> 32) & x'FFFFFFFF'::bigint)::oid "
+                "  AND l.objid = (launcher_lock_key & x'FFFFFFFF'::bigint)::oid))",
                 (datetime.now(UTC),),
             )
             return cur.rowcount
