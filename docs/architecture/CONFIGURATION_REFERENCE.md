@@ -363,7 +363,7 @@ environment variables prefixed `GHSCI_` with `__` for nested keys.
 | `geocoding` | `GeocodingSettings` | `GeocodingSettings()` | Nominatim client for `region.kind="place"`. §4.8 |
 | `cache` | `CacheSettings` | `CacheSettings()` | Server-side caching (cachelib; `file`/`memory`) — global kill-switch + per-namespace policy. `dir` derives from `storage.data_dir` unless set. §4.9, and see `CACHING.md`. |
 | `gtfs` | `GtfsSettings` | `GtfsSettings()` | Public-transport (GTFS) service-fetch keys. §4.10 |
-| `spatial_serving` | `SpatialServingSettings` | `SpatialServingSettings()` | Build-once PMTiles materialization. §4.11 |
+| `spatial_serving` | `SpatialServingSettings` | `SpatialServingSettings()` | Build-once PMTiles materialization and analytics snapshots. §4.11 |
 
 ### 4.2 `StorageSettings`
 
@@ -488,13 +488,16 @@ optimization and fails open: a fault degrades to the source. See `CACHING.md`.
 
 ### 4.11 `SpatialServingSettings`
 
-Build-once spatial serving artifacts (PMTiles), materialized after a successful apply.
+Build-once spatial serving artifacts, materialized after a successful apply:
+PMTiles archives for the map, and GeoParquet snapshots for the analytics lane.
 
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `pmtiles_enabled` | `bool` | `True` | Build versioned PMTiles for heavy vector layers. With it off — or with `tippecanoe` missing — applies stay correct but maps use the slower dynamic-MVT fallback. |
 | `tippecanoe_path` | `str` | `"tippecanoe"` | Resolved on `PATH` by default; override only for a non-standard install. |
 | `materialization_timeout_s` | `int` (≥1) | `600` | Ceiling on one materialization. |
+| `snapshots_enabled` | `bool` | `True` | Write per-generation GeoParquet snapshots for the analytics lane (`25_ANALYTICS_SNAPSHOTS.md`). Nothing in the request path reads one, so turning this off changes build time and disk, never serving. Measured cost at 200k cells: ~0.5 s and ~8 MB per generation. |
+| `snapshot_retention` | `int` (≥0) | `2` | Superseded generations' snapshots to keep. `0` disables pruning, for a deployment doing longitudinal work across generations. |
 
 ### 4.11 `auth` — multi-user authentication (`AuthSettings`)
 
@@ -880,6 +883,8 @@ startup failure rather than a default.
 | `GHSCI_CACHE__LOADER_MAX_BYTES` | `cache.loader_max_bytes` (catalog-managed Tier-1 budget) |
 | `GHSCI_GTFS__TRANSITLAND_API_KEY` | `gtfs.transitland_api_key` |
 | `GHSCI_SPATIAL_SERVING__TIPPECANOE_PATH` | `spatial_serving.tippecanoe_path` |
+| `GHSCI_SPATIAL_SERVING__SNAPSHOTS_ENABLED` | `spatial_serving.snapshots_enabled` |
+| `GHSCI_SPATIAL_SERVING__SNAPSHOT_RETENTION` | `spatial_serving.snapshot_retention` |
 
 `GHSCI_SERVER__HOST` and `GHSCI_SERVER__PORT` are accepted but **inert** — the
 bind address is uvicorn's `--host` / `--port` (§4.4).
