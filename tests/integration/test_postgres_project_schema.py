@@ -21,6 +21,9 @@ import pytest
 pytest.importorskip("psycopg", reason="the server extra is not installed")
 import psycopg  # noqa: E402
 
+from ghsci_server.storage_postgres._connection import (  # noqa: E402
+    _MIGRATIONS as MIGRATION_ORDER,
+)
 from tests._support.backends import POSTGRES_DSN_ENV  # noqa: E402
 
 _MIGRATIONS = (
@@ -28,6 +31,13 @@ _MIGRATIONS = (
 )
 _GLOBAL_DDL = _MIGRATIONS / "0001_orchestration.sql"
 _PROJECT_DDL = _MIGRATIONS / "0002_project.sql"
+
+# Every migration, in the adapter's own order — not just the two that create
+# the tiers. This file asserts what the schema IS, and the schema is the end
+# state of the whole ledger: a later migration that adds an index, drops one,
+# or changes a constraint has to be visible here, or these invariants quietly
+# describe a version nothing runs.
+_ALL_MIGRATIONS = tuple(_MIGRATIONS / name for name in MIGRATION_ORDER)
 
 # The DuckDB baseline's inventory, minus `_migration` which the runner owns.
 # Copied from tests/contract/duckdb/test_schema_invariants.py so that a table
@@ -116,8 +126,8 @@ def database() -> Iterator[str]:
                 conn.execute("CREATE EXTENSION IF NOT EXISTS postgis")
             except psycopg.Error as exc:  # pragma: no cover - environment gate
                 pytest.skip(f"PostGIS is not available on this cluster: {exc}")
-            conn.execute(_GLOBAL_DDL.read_text())
-            conn.execute(_render(_PROJECT_DDL.read_text()))
+            for migration in _ALL_MIGRATIONS:
+                conn.execute(_render(migration.read_text()))
         yield target
     finally:
         with psycopg.connect(dsn, autocommit=True) as admin:
@@ -752,3 +762,56 @@ def test_no_table_name_appears_in_two_schemas(conn: Any) -> None:
     ).fetchall()
 
     assert [r[0] for r in duplicated] == []
+
+
+# ---- ingestion_run_id indexing ---------------------------------------
+
+
+def test_only_the_foreign_key_ingestion_run_columns_stay_indexed(conn: Any) -> None:
+    """0002 indexed `ingestion_run_id` on every table carrying it; 0004 drops
+    the two that are not foreign keys.
+
+    Where the column IS a key the index is load-bearing — Postgres does not
+    index the referencing side, so an uncovered key turns every parent delete
+    into a sequential scan of the child. On `curated.feature` and
+    `curated.observation` the column is a lineage token with no `REFERENCES`
+    (0002 says so where it declares them), nothing reads either table by it,
+    and the one predicate that mentions it is a `<> ALL` anti-match no btree
+    can serve. Those two were pure write amplification on the two tables that
+    grow with city size.
+
+    Asserted by column rather than by index name, so the rule stays checked if
+    an index is ever renamed — and so it reads as the invariant it is.
+    """
+    indexed = {
+        (row[0], row[1])
+        for row in conn.execute(
+            "SELECT c.relname, n.nspname FROM pg_index i "
+            "JOIN pg_class c ON c.oid = i.indrelid "
+            "JOIN pg_namespace n ON n.oid = c.relnamespace "
+            "JOIN pg_attribute a ON a.attrelid = c.oid "
+            "  AND a.attnum = i.indkey[0] "
+            "WHERE a.attname = 'ingestion_run_id' AND i.indpred IS NULL"
+        ).fetchall()
+    }
+    keyed = {
+        (row[0], row[1])
+        for row in conn.execute(
+            "SELECT c.relname, n.nspname FROM pg_constraint k "
+            "JOIN pg_class c ON c.oid = k.conrelid "
+            "JOIN pg_namespace n ON n.oid = c.relnamespace "
+            "JOIN pg_attribute a ON a.attrelid = c.oid "
+            "  AND a.attnum = k.conkey[1] "
+            "WHERE k.contype = 'f' AND a.attname = 'ingestion_run_id'"
+        ).fetchall()
+    }
+
+    # Every foreign key on the column is covered...
+    assert keyed <= indexed, (
+        f"uncovered ingestion_run_id foreign key: {keyed - indexed}"
+    )
+    # ...and nothing else on the column is indexed for no one.
+    assert indexed == keyed, f"index with no key to serve: {indexed - keyed}"
+    # The two this migration removed, named explicitly so the intent is legible.
+    assert ("feature", "curated") not in indexed
+    assert ("observation", "curated") not in indexed
