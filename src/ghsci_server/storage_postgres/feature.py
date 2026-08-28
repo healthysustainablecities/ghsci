@@ -428,15 +428,21 @@ class PostgresFeatureRepository:
             )
             if limit is not None:
                 rows = rows[: int(limit)]
+            # One statement for the page, not one per feature. The overlay
+            # runs in Python and a scenario-added feature exists only after
+            # it, so the geometry cannot be converted in the main query the
+            # way the baseline branch below does it — but it can still be
+            # converted in ONE round trip instead of len(rows).
+            geometries = self._geojson_of_many([r.geometry_wkb_hex for r in rows])
             return [
                 FeatureGeoJSONRow(
                     id=r.id,
                     type_slug=r.type_slug,
-                    geometry=self._geojson_of(r.geometry_wkb_hex),
+                    geometry=geometry,
                     name=r.name,
                     properties=merged(r.id, r.attributes_json),
                 )
-                for r in rows
+                for r, geometry in zip(rows, geometries, strict=True)
             ]
 
         # Stored CRS is EPSG:4326 for every layer except sample_point, which
@@ -731,14 +737,26 @@ class PostgresFeatureRepository:
 
         return _srid(self._layer_crs(type_slug))
 
-    def _geojson_of(self, wkb_hex: str) -> dict[str, Any]:
+    def _geojson_of_many(self, wkb_hexes: list[str]) -> list[dict[str, Any]]:
+        """Convert a page of WKB hex geometries in one statement.
+
+        `WITH ORDINALITY` is what makes this a drop-in for the per-row loop it
+        replaces: `unnest` alone does not promise input order, so pairing the
+        results back to their features by position would be relying on an
+        implementation detail. Ordering by the ordinality column makes the
+        correspondence explicit, and the caller's `zip(..., strict=True)`
+        fails loudly rather than silently misaligning if it ever stops holding.
+        """
+        if not wkb_hexes:
+            return []
         with self._connections.connection() as conn:
-            row = conn.execute(
-                "SELECT ST_AsGeoJSON(ST_GeomFromWKB(decode(%s, 'hex')))", (wkb_hex,)
-            ).fetchone()
-        assert row is not None
-        parsed: dict[str, Any] = json.loads(row[0])
-        return parsed
+            rows = conn.execute(
+                "SELECT ST_AsGeoJSON(ST_GeomFromWKB(decode(h, 'hex'))) "
+                "FROM unnest(%s::text[]) WITH ORDINALITY AS t(h, ord) "
+                "ORDER BY ord",
+                (wkb_hexes,),
+            ).fetchall()
+        return [json.loads(row[0]) for row in rows]
 
 
 def _unchanged(prior: dict[str, Any], write: FeatureWrite) -> bool:
