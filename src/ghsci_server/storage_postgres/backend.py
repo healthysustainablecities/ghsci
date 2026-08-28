@@ -64,9 +64,18 @@ class PostgresBackend:
         schema: str = "ghsci",
         min_size: int = 1,
         max_size: int = 10,
+        application_name: str = "ghsci",
+        idle_in_transaction_timeout_s: int = 300,
+        statement_timeout_s: int = 0,
     ) -> None:
         self._connections = PostgresConnections(
-            dsn, schema, min_size=min_size, max_size=max_size
+            dsn,
+            schema,
+            min_size=min_size,
+            max_size=max_size,
+            application_name=application_name,
+            idle_in_transaction_timeout_s=idle_in_transaction_timeout_s,
+            statement_timeout_s=statement_timeout_s,
         )
         self._connections.open()
         self._connections.bootstrap()
