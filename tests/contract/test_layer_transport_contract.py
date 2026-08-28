@@ -21,6 +21,7 @@ from ghsci.api.layer_registry import MAX_TILE_ZOOM
 from ghsci.api.layers_service import build_layers_manifest
 from ghsci.api.map_generation import MapGeneration
 from ghsci.storage.ids import (
+    ConfigSnapshotId,
     DataSourceId,
     FeatureTypeId,
     ProjectId,
@@ -147,6 +148,44 @@ def test_list_current_features_geojson(project_backend: Any) -> None:
     # The geometry round-trips back to the unit square.
     coords = rows[0].geometry["coordinates"][0]
     assert [0.0, 0.0] in [list(c) for c in coords]
+
+
+@pytest.mark.contract
+def test_scenario_geojson_matches_the_baseline_geometries(
+    project_backend: Any,
+) -> None:
+    """A scenario read with no relevant deltas must return exactly what the
+    baseline read returns — same rows, same order, same geometry.
+
+    The two branches build geometry differently: the baseline converts inside
+    the main query, while a scenario read cannot, because the overlay runs in
+    Python and a scenario-added feature exists only after it. Pinning them
+    against each other is what keeps the second path honest — it previously
+    converted one geometry per round trip, and the batched replacement has to
+    pair results back to their features by ordinality rather than by luck.
+    """
+    backend = project_backend
+    _seed(backend)
+    scenario_id = backend.scenario.create_scenario(
+        project_id=backend.project_id,
+        name="empty-overlay",
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+    )
+
+    baseline = backend.feature.list_current_features_geojson(
+        feature_type_slug="grid_cell"
+    )
+    overlaid = backend.feature.list_current_features_geojson(
+        feature_type_slug="grid_cell", scenario_id=scenario_id
+    )
+
+    assert len(overlaid) == len(baseline) == 2
+    assert [r.id for r in overlaid] == [r.id for r in baseline]
+    # Compared as Python objects, not as JSON text: both paths must agree on
+    # container types as well as coordinates, so that a caller can use either
+    # read interchangeably.
+    assert [r.geometry for r in overlaid] == [r.geometry for r in baseline]
+    assert all(r.geometry["type"] == "Polygon" for r in overlaid)
 
 
 @pytest.mark.contract
