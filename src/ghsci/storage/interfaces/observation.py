@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from datetime import datetime
+from pathlib import Path
 from typing import Any, Literal, NamedTuple, Protocol
 
 from pydantic import BaseModel, ConfigDict, model_validator
@@ -191,6 +192,25 @@ class ObservationRepository(Protocol):
         scenario_id: ScenarioId | None = None,
     ) -> list[ObservationRow]:
         """All current observations attached to one feature."""
+
+    def export_current_observations_parquet(self, *, output_path: Path) -> None:
+        """Stream every current observation to a long-format parquet file.
+
+        The analytics-lane counterpart to the layer exports, and long rather
+        than pivoted because the shape is genuinely long: attribute keys are
+        open-ended, so a wide file would need a column per key discovered at
+        write time and would change shape between generations.
+
+        Database-native and unpaginated by design. The paginated reads next to
+        this one exist to bound an API response; an export has no reader
+        waiting on it, and going through them would mean one query per
+        (attribute_key, feature_type) pair plus Python row materialisation for
+        millions of rows. ``output_path`` must not already exist.
+
+        Ordered by ``(attribute_key, feature_id)``: a re-export of unchanged
+        data is byte-identical, and the file merges against an id-sorted layer
+        export without a sort.
+        """
 
 
 __all__ = [

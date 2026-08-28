@@ -1198,3 +1198,86 @@ def test_geoparquet_export_rejects_network_and_unsafe_slugs(
             output_path=tmp_path / "bad.parquet",
             include_indicators=('x"; DROP TABLE curated.feature; --',),
         )
+
+
+@pytest.mark.contract
+def test_long_table_exports_stream_current_rows(
+    project_backend: Any, tmp_path: Path
+) -> None:
+    """The snapshot's long tables. Long rather than pivoted because attribute
+    keys are open-ended: a wide file would change shape between generations.
+    Ordering is part of the contract — a re-export of unchanged data is
+    byte-identical, and the files merge against an id-sorted layer export."""
+    from ghsci.storage.duckdb.spatial_session import spatial_session
+
+    ftype, src, run = _seed(project_backend)
+    features = project_backend.feature.bulk_insert_features(
+        [
+            _feature_write(
+                ftype_id=ftype, src_id=src, run_id=run, record_ref=f"cell-{i}"
+            )
+            for i in range(3)
+        ]
+    )
+    project_backend.observation.bulk_upsert_current_observations(
+        [
+            _obs_write(
+                feature_id=feature.id, src_id=src, run_id=run, value_numeric=value
+            )
+            for feature, value in zip(features, (1.0, 2.0, 3.0), strict=True)
+        ]
+    )
+    _seed_indicator_value(
+        project_backend, feature_id=features[0].id, slug="walkability", value=9.0
+    )
+    obs_out = tmp_path / "observations.parquet"
+    res_out = tmp_path / "indicator_results.parquet"
+
+    project_backend.observation.export_current_observations_parquet(output_path=obs_out)
+    project_backend.indicator_result.export_current_results_parquet(output_path=res_out)
+
+    with spatial_session() as con:
+        obs = con.execute(
+            "SELECT feature_id, attribute_key, value_numeric FROM read_parquet(?)",
+            [str(obs_out)],
+        ).fetchall()
+        res = con.execute(
+            "SELECT feature_id, indicator_slug, network_mode, value_numeric "
+            "FROM read_parquet(?)",
+            [str(res_out)],
+        ).fetchall()
+
+    assert {r[0] for r in obs} == {str(f.id) for f in features}
+    assert {r[1] for r in obs} == {"population_total"}
+    assert sorted(r[2] for r in obs) == [1.0, 2.0, 3.0]
+    # Sorted as written, not re-sorted here.
+    assert obs == sorted(obs, key=lambda r: (r[1], r[0]))
+    assert {r[1] for r in res} == {"walkability"}
+    assert res == sorted(res, key=lambda r: (r[1], r[2], r[0]))
+    assert [r[3] for r in res] == [pytest.approx(9.0)]
+
+
+@pytest.mark.contract
+def test_long_table_exports_write_a_file_even_when_empty(
+    project_backend: Any, tmp_path: Path
+) -> None:
+    """ "No rows" and "not built" must not look alike: a reader that finds no
+    file concludes the snapshot is incomplete, so an empty result still writes
+    a schema-only file."""
+    from ghsci.storage.duckdb.spatial_session import spatial_session
+
+    _seed(project_backend)
+    obs_out = tmp_path / "observations.parquet"
+    res_out = tmp_path / "indicator_results.parquet"
+
+    project_backend.observation.export_current_observations_parquet(output_path=obs_out)
+    project_backend.indicator_result.export_current_results_parquet(output_path=res_out)
+
+    assert obs_out.is_file() and res_out.is_file()
+    with spatial_session() as con:
+        for path, column in ((obs_out, "attribute_key"), (res_out, "indicator_slug")):
+            rows = con.execute(
+                f"SELECT {column} FROM read_parquet(?)",  # noqa: S608 - literal
+                [str(path)],
+            ).fetchall()
+            assert rows == []

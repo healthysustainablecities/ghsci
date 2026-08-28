@@ -760,6 +760,18 @@ class SpatialServingSettings(BaseModel):
     tippecanoe_path: str = "tippecanoe"
     materialization_timeout_s: int = Field(default=600, ge=1)
 
+    snapshots_enabled: bool = False
+    """Write per-generation GeoParquet snapshots for the analytics lane.
+
+    Off until a deployment has measured what the extra export pass costs it.
+    Nothing in the request path reads a snapshot, so enabling it changes build
+    time and disk, never serving."""
+
+    snapshot_retention: int = Field(default=2, ge=0)
+    """How many superseded generations' snapshots to keep. ``0`` disables
+    pruning, for a deployment doing longitudinal work across generations —
+    which is a real use, so this is a knob rather than a constant."""
+
 
 def _named(*fields: tuple[str, object], keep: Callable[[object], bool]) -> list[str]:
     """The names of the fields matching ``keep``, sorted.

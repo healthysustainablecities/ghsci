@@ -7,9 +7,7 @@ instead of rescanning/reprojecting canonical tables for every viewport tile.
 
 from __future__ import annotations
 
-import hashlib
 import logging
-import os
 import re
 import shutil
 import subprocess
@@ -20,6 +18,8 @@ from pathlib import Path
 from typing import Literal
 from uuid import uuid4
 
+from ghsci.spatial._publish import durable_replace as _durable_replace
+from ghsci.spatial._publish import sha256_of as _sha256
 from ghsci.storage.interfaces.backend import ProjectBackend
 from ghsci.storage.interfaces.file_asset import FileAssetRow
 
@@ -206,26 +206,6 @@ def _require_pmtiles_support(executable: str) -> None:
             "falls back to dynamic MVT, which is unbounded in size and "
             "regenerated per viewport."
         )
-
-
-def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
-def _durable_replace(source: Path, destination: Path) -> None:
-    """Fsync archive, atomically publish it, then fsync its directory."""
-    with source.open("rb") as stream:
-        os.fsync(stream.fileno())
-    os.replace(source, destination)
-    directory_fd = os.open(destination.parent, os.O_RDONLY)
-    try:
-        os.fsync(directory_fd)
-    finally:
-        os.close(directory_fd)
 
 
 def _tippecanoe_command(

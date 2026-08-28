@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from pathlib import Path
 from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, model_validator
@@ -272,6 +273,21 @@ class IndicatorResultRepository(Protocol):
         4 upstream Family-1 inputs × 29.4k rows each) showed
         ``IndicatorResultRow`` Pydantic construction at 35% of
         wall-clock.
+        """
+
+    def export_current_results_parquet(self, *, output_path: Path) -> None:
+        """Stream every current baseline result to a long-format parquet file.
+
+        Covers every indicator slug and EVERY network mode in one pass — the
+        snapshot's results file is rebuilt wholesale, so exporting only the
+        mode a run happened to compute would silently drop the other mode's
+        results from the snapshot on every rebuild. Scenario results are
+        excluded: a snapshot is a baseline artifact.
+
+        Database-native and unpaginated, for the same reason as
+        ``ObservationRepository.export_current_observations_parquet``.
+        ``output_path`` must not already exist. Ordered by
+        ``(indicator_slug, network_mode, feature_id)``.
         """
 
     def aggregate_by_parent(
