@@ -1,0 +1,325 @@
+"""MVT vector-tile reads for curated feature layers, PostGIS edition.
+
+The same tiling the baseline does in DuckDB-spatial — ``ST_TileEnvelope`` /
+``ST_AsMVTGeom`` / ``ST_AsMVT`` all exist in PostGIS, with two dialect
+differences worth naming:
+
+* ``ST_AsMVT`` is an AGGREGATE over a row set here, not a scalar over a
+  struct, so the query shape is a subquery feeding ``ST_AsMVT(src.*, ...)``.
+* Stored geometry carries SRID 0 (DuckDB WKB crosses the port unlabeled), so
+  every transform is ``ST_Transform(ST_SetSRID(geom, src_srid), 3857)`` and
+  the tile envelope is set BACK to SRID 0 before the index-driven intersect —
+  PostGIS refuses mixed-SRID comparisons where DuckDB has no SRIDs at all.
+
+Network tiles are the genuinely different path: edges live in the sentinel's
+on-disk GeoParquet, which Postgres cannot read. The tiling for that artifact
+is DuckDB's, shared as ``network_tile_from_parquet`` — this reader resolves
+the sentinel from Postgres, then runs the same function over a lazily opened
+scratch DuckDB connection. One tiling implementation, not two dialects.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+import threading
+from pathlib import Path
+from typing import Any
+
+from ghsci.storage.errors import NotFoundError
+from ghsci.storage.ids import ProjectId, ScenarioId
+from ghsci_server.storage_postgres._connection import PostgresConnections
+
+_log = logging.getLogger(__name__)
+
+# Same identifier guard as the baseline: observation attribute_keys are trusted
+# registry constants, but they are interpolated as column aliases.
+_IDENT_RE = re.compile(r"^[a-z_][a-z0-9_]*$")
+
+
+def _srid(crs: str) -> int:
+    """``'EPSG:4326'`` → ``4326``. The CRS strings come from the network
+    sentinel's ``target_crs`` or the canonical default, both EPSG-authority."""
+    match = re.fullmatch(r"EPSG:(\d+)", crs.strip(), flags=re.IGNORECASE)
+    if match is None:
+        raise ValueError(f"unsupported CRS for tiling: {crs!r}")
+    return int(match.group(1))
+
+
+class PostgresTileReader:
+    """Vector-tile reads over ``feature`` (+ the network sentinel's on-disk
+    GeoParquet via a scratch DuckDB connection)."""
+
+    def __init__(self, connections: PostgresConnections, project_id: ProjectId) -> None:
+        self._connections = connections
+        self._project_id = project_id
+        self._duck: Any = None
+        # ponytail: one scratch DuckDB connection behind one lock; per-thread
+        # connections if concurrent network-tile reads ever measure as a
+        # bottleneck.
+        self._duck_lock = threading.Lock()
+
+    # -- curated layers ----------------------------------------------
+
+    def read_layer_tile(
+        self,
+        *,
+        type_slug: str,
+        z: int,
+        x: int,
+        y: int,
+        scenario_id: ScenarioId | None = None,
+        extent: int = 4096,
+        buffer: int = 64,
+        simplify_tolerance_m: float | None = None,
+        include_observation: str | None = None,
+    ) -> bytes | None:
+        if type_slug == "network":
+            return self._network_layer_tile(
+                z=z,
+                x=x,
+                y=y,
+                extent=extent,
+                buffer=buffer,
+                simplify_tolerance_m=simplify_tolerance_m,
+            )
+
+        obs_join = ""
+        obs_field = ""
+        obs_agg = ""
+        member_obs = ""
+        obs_params: list[Any] = []
+        if include_observation is not None:
+            if not _IDENT_RE.match(include_observation):
+                raise ValueError(
+                    f"invalid observation attribute: {include_observation!r}"
+                )
+            obs_join = (
+                " LEFT JOIN observation o "
+                "ON o.project_id = f.project_id AND o.feature_id = f.id "
+                "AND o.is_current AND o.quality_flag != 'null' "
+                "AND o.attribute_key = %s"
+            )
+            obs_field = f", o.value_numeric AS {include_observation}"
+            member_obs = ", o.value_numeric AS obs_value"
+            obs_agg = f", avg(obs_value) AS {include_observation}"
+            obs_params = [include_observation]
+
+        from ghsci.spatial.pmtiles import (
+            MAX_DYNAMIC_TILE_FEATURES,
+            PYRAMID_LAYERS,
+            PYRAMID_NATIVE_Z,
+            pyramid_block_m,
+        )
+
+        src_srid = _srid(self._layer_crs(type_slug))
+        aggregate = type_slug in PYRAMID_LAYERS and z < PYRAMID_NATIVE_Z
+
+        # The intersect runs in the stored geometry's own CRS (SRID 0), so the
+        # GiST index drives it; the envelope is transformed INTO that CRS and
+        # relabeled SRID 0 to match the column.
+        envelope_own_crs = (
+            "ST_SetSRID(ST_Transform(ST_SetSRID(ST_TileEnvelope(%s, %s, %s), 3857), "
+            "%s), 0)"
+        )
+        to_3857 = f"ST_Transform(ST_SetSRID(f.geometry, {src_srid}), 3857)"
+
+        if not aggregate:
+            src = (
+                "SELECT ST_AsMVTGeom("
+                f"         {to_3857},"
+                "          ST_TileEnvelope(%s, %s, %s), %s, %s, true) AS geom,"
+                "       f.id::text AS id, f.name AS name"
+                + obs_field
+                + " FROM feature f"
+                + obs_join
+                + " WHERE f.project_id = %s AND f.is_current AND f.type_slug = %s"
+                f"  AND f.geometry && {envelope_own_crs}"
+                # Deterministic, spatially unbiased sampling, as on the
+                # baseline: a hash of the id samples the tile evenly.
+                "  ORDER BY hashtextextended(f.id::text, 0) LIMIT %s"
+            )
+            params: list[Any] = [
+                z,
+                x,
+                y,
+                extent,
+                buffer,
+                *obs_params,
+                self._project_id,
+                type_slug,
+                z,
+                x,
+                y,
+                src_srid,
+                MAX_DYNAMIC_TILE_FEATURES,
+            ]
+        else:
+            block = pyramid_block_m(z)
+            # Same representation the archive builds: union the block's
+            # geometry, keep one member's REAL id so feature-state and hover
+            # still resolve, and average the observation so it stays on the
+            # per-feature scale the manifest's percentiles came from.
+            src = (
+                "WITH member AS ("
+                "  SELECT f.id::text AS id, f.name AS name"
+                + member_obs
+                + ",       f.geometry AS geometry,"
+                f"        ST_Centroid({to_3857}) AS ctr"
+                "  FROM feature f"
+                + obs_join
+                + "  WHERE f.project_id = %s AND f.is_current AND f.type_slug = %s"
+                f"   AND f.geometry && {envelope_own_crs}"
+                "), block AS ("
+                "  SELECT min(id) AS id, min(name) AS name"
+                + obs_agg
+                + ",       ST_Union(geometry) AS geometry"
+                "  FROM member"
+                f"  GROUP BY floor(ST_X(ctr) / {block!r}),"
+                f"           floor(ST_Y(ctr) / {block!r})"
+                "  LIMIT %s"
+                ") "
+                "SELECT ST_AsMVTGeom("
+                f"         ST_Transform(ST_SetSRID(geometry, {src_srid}), 3857),"
+                "          ST_TileEnvelope(%s, %s, %s), %s, %s, true) AS geom,"
+                "       id, name"
+                + (f", {include_observation}" if include_observation else "")
+                + " FROM block"
+            )
+            params = [
+                *obs_params,
+                self._project_id,
+                type_slug,
+                z,
+                x,
+                y,
+                src_srid,
+                MAX_DYNAMIC_TILE_FEATURES,
+                z,
+                x,
+                y,
+                extent,
+                buffer,
+            ]
+
+        sql = (
+            f"WITH src AS ({src}) "
+            "SELECT ST_AsMVT(src.*, %s, %s, 'geom') AS tile, COUNT(*) AS nfeat "
+            "FROM src WHERE geom IS NOT NULL"
+        )
+        params.extend([type_slug, extent])
+        with self._connections.connection() as conn:
+            row = conn.execute(sql, params).fetchone()
+        if row is None or not row[1]:
+            return None
+        blob = row[0]
+        return bytes(blob) if blob is not None else None
+
+    #: Same ceiling, same reason as the baseline (473 KB worst tile at 13
+    #: columns against the 500 KB budget).
+    MAX_BAKED_INDICATORS = 24
+
+    def baked_indicator_slugs(self, type_slug: str) -> tuple[str, ...]:
+        with self._connections.connection() as conn:
+            rows = conn.execute(
+                "SELECT DISTINCT v.indicator_slug "
+                "FROM indicator_result_current_v v "
+                "JOIN feature f ON f.id = v.feature_id "
+                "WHERE v.project_id = %s AND v.scenario_id IS NULL "
+                "AND f.is_current AND f.type_slug = %s "
+                "AND v.value_numeric IS NOT NULL ORDER BY 1",
+                (self._project_id, type_slug),
+            ).fetchall()
+        slugs = [str(r[0]) for r in rows if _IDENT_RE.match(str(r[0]))]
+        if len(slugs) > self.MAX_BAKED_INDICATORS:
+            _log.warning(
+                "layer %s has %d bakeable indicators; baking the first %d "
+                "(the rest keep the feature-state path)",
+                type_slug,
+                len(slugs),
+                self.MAX_BAKED_INDICATORS,
+            )
+            slugs = slugs[: self.MAX_BAKED_INDICATORS]
+        return tuple(slugs)
+
+    # -- layer CRS ----------------------------------------------------
+
+    def _layer_crs(self, type_slug: str) -> str:
+        """Postgres port of ``_layer_crs.layer_geometry_crs``: canonical
+        geometry is EPSG:4326; ``sample_point`` alone is stored in the
+        network's metric ``target_crs``, read from the sentinel."""
+        if type_slug != "sample_point":
+            return "EPSG:4326"
+        attrs = self._network_sentinel_attrs()
+        if attrs is None:
+            return "EPSG:4326"
+        return str(attrs.get("target_crs") or "EPSG:4326")
+
+    # -- network tiles ------------------------------------------------
+
+    def _network_sentinel_attrs(self) -> dict[str, Any] | None:
+        with self._connections.connection() as conn:
+            row = conn.execute(
+                "SELECT attributes_json FROM feature "
+                "WHERE project_id = %s AND is_current AND type_slug = 'network' "
+                "LIMIT 1",
+                (self._project_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        raw = row[0]
+        return json.loads(raw) if isinstance(raw, str) else (raw or {})
+
+    def _network_layer_tile(
+        self,
+        *,
+        z: int,
+        x: int,
+        y: int,
+        extent: int,
+        buffer: int,
+        simplify_tolerance_m: float | None,
+    ) -> bytes | None:
+        from ghsci.storage.duckdb.tile import (
+            network_tile_from_parquet,
+            parquet_geometry_expr,
+        )
+
+        attrs = self._network_sentinel_attrs()
+        if attrs is None:
+            return None
+        edges_path = Path(str(attrs.get("edges_path") or ""))
+        if not edges_path.is_file():
+            raise NotFoundError(
+                f"network edges artifact missing on disk: {edges_path}",
+                context={"edges_path": str(edges_path)},
+            )
+        target_crs = str(attrs.get("target_crs") or "EPSG:3857")
+        with self._duck_lock:
+            con = self._duckdb()
+            geom_expr = parquet_geometry_expr(con, edges_path)
+            if geom_expr is None:
+                return None
+            return network_tile_from_parquet(
+                con,
+                edges_path=edges_path,
+                target_crs=target_crs,
+                geom_expr=geom_expr,
+                z=z,
+                x=x,
+                y=y,
+                extent=extent,
+                buffer=buffer,
+                simplify_tolerance_m=simplify_tolerance_m,
+            )
+
+    def _duckdb(self) -> Any:
+        if self._duck is None:
+            from ghsci.storage.duckdb.tile import scratch_spatial_connection
+
+            self._duck = scratch_spatial_connection()
+        return self._duck
+
+
+__all__ = ["PostgresTileReader"]
