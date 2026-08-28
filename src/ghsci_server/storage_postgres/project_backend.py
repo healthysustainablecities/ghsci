@@ -30,6 +30,9 @@ from ghsci_server.storage_postgres.indicator_catalog import (
 from ghsci_server.storage_postgres.indicator_result import (
     PostgresIndicatorResultRepository,
 )
+from ghsci_server.storage_postgres.ingestion_quarantine import (
+    PostgresIngestionQuarantineRepository,
+)
 from ghsci_server.storage_postgres.ingestion_run import (
     PostgresIngestionRunRepository,
 )
@@ -99,6 +102,9 @@ class PostgresProjectBackend:
         )
         self.report_catalog = PostgresReportCatalogRepository(connections)
         self.report_run = PostgresReportRunRepository(connections, project_id)
+        self.ingestion_quarantine = PostgresIngestionQuarantineRepository(
+            connections, project_id
+        )
 
     @property
     def is_database_invalidated(self) -> bool:
@@ -112,7 +118,6 @@ class PostgresProjectBackend:
 
     # -- not yet built ------------------------------------------------
 
-    ingestion_quarantine = _unbuilt("ingestion_quarantine")
     loader_manifest = _unbuilt("loader_manifest")
 
     def apply_curated_write_batch(self, batch: Any) -> dict[str, list[Any]]:

@@ -240,3 +240,58 @@ def test_quarantine_list_empty(project_backend: Any) -> None:
         ingestion_run_id=run.id
     )
     assert rows == []
+
+
+@pytest.mark.contract
+def test_quarantine_rows_round_trip_and_summarize(project_backend: Any) -> None:
+    """The write surface the validation gate will use (M5+): rows recorded
+    under a run read back filtered by run and error_code, and the summary
+    groups them. Both value vocabularies (record_kind, error_code) cross the
+    storage boundary here — native enums on Postgres."""
+    from ghsci.storage.interfaces.ingestion_quarantine import QuarantineWrite
+
+    sid = _seed_source(project_backend)
+    run = _start(project_backend, source_id=sid, idempotency_key="key-Q3")
+    other = _start(project_backend, source_id=sid, idempotency_key="key-Q4")
+    repo = project_backend.ingestion_quarantine
+
+    n = repo.record_quarantine_rows(
+        [
+            QuarantineWrite(
+                ingestion_run_id=run.id,
+                record_kind="feature",
+                target_feature_type_slug="sample_point",
+                payload_json={"reason": "ring not closed"},
+                error_code="geometry_invalid",
+                error_detail="self-intersection at (0, 0)",
+            ),
+            QuarantineWrite(
+                ingestion_run_id=run.id,
+                record_kind="observation",
+                target_attribute_key="population_total",
+                error_code="value_out_of_range",
+            ),
+            QuarantineWrite(
+                ingestion_run_id=other.id,
+                record_kind="tabular_row",
+                error_code="parse_error",
+            ),
+        ]
+    )
+    assert n == 3
+
+    rows = repo.list_quarantine_records(ingestion_run_id=run.id)
+    assert [r.error_code for r in rows] == ["geometry_invalid", "value_out_of_range"]
+    assert rows[0].payload_json == {"reason": "ring not closed"}
+    assert rows[0].target_feature_type_slug == "sample_point"
+
+    only_geometry = repo.list_quarantine_records(
+        ingestion_run_id=run.id, error_code="geometry_invalid"
+    )
+    assert [r.record_kind for r in only_geometry] == ["feature"]
+
+    summary = repo.summary_for_run(run.id)
+    assert summary.total_records == 2
+    assert summary.by_error_code == {"geometry_invalid": 1, "value_out_of_range": 1}
+    # The other run's row stays in its own summary.
+    assert repo.summary_for_run(other.id).total_records == 1
