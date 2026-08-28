@@ -685,20 +685,21 @@ fifteen minutes — the UI shows a "building" state for exactly this.
 ## Server edition: Postgres/PostGIS storage
 
 The same application with the storage adapter swapped (ADR 0007, ADR 0008).
-Selecting it is two settings, and the second is the one that matters:
+Selecting it is two settings:
 
 ```bash
-GHSCI_EDITION=server                  # loads the ghsci_server overlay, which REGISTERS "postgres"
-GHSCI_STORAGE__BACKEND=postgres       # SELECTS it
+GHSCI_EDITION=server                  # loads the overlay AND defaults storage to Postgres
 GHSCI_STORAGE__DSN=postgresql://ghsci_app@db.internal:5432/ghsci
 ```
 
-Registering is not selecting. A deployment that sets `GHSCI_EDITION=server`
-and leaves `storage.backend` alone still runs on DuckDB, byte for byte — the
-overlay must never change behaviour it has not been asked for. The reverse
-also fails loudly: `backend=postgres` without the overlay is an unknown name,
-refused at startup with the registered names listed. There is no way to be
-half-switched.
+The server edition's storage default IS Postgres — that is what the edition is
+for, so it no longer takes a third variable to say the obvious. A
+server-edition install that wants the embedded engine says so explicitly
+(`GHSCI_STORAGE__BACKEND=duckdb`), and an explicit backend always wins over
+the default. Missing the DSN fails at startup with the setting named. The
+reverse misconfiguration also fails loudly: `backend=postgres` without the
+overlay is an unknown name, refused at startup with the registered names
+listed. There is no way to be half-switched.
 
 The DSN carries the password and is therefore never logged. Keep it in the
 same 0600 `.env` (or systemd credential) as the auth secrets above.
