@@ -27,6 +27,9 @@ import threading
 from pathlib import Path
 from typing import Any
 
+import numpy as np
+from pyogrio.raw import write as ogr_write
+
 from ghsci.storage.errors import NotFoundError
 from ghsci.storage.ids import ProjectId, ScenarioId
 from ghsci_server.storage_postgres._connection import PostgresConnections
@@ -242,6 +245,229 @@ class PostgresTileReader:
             )
             slugs = slugs[: self.MAX_BAKED_INDICATORS]
         return tuple(slugs)
+
+    # -- FlatGeobuf export --------------------------------------------
+
+    def export_layer_flatgeobuf(
+        self,
+        *,
+        type_slug: str,
+        output_path: Path,
+        include_observation: str | None = None,
+        include_indicators: tuple[str, ...] = (),
+        aggregate_block_m: float | None = None,
+    ) -> None:
+        """Stream a current baseline layer to EPSG:4326 FlatGeobuf.
+
+        PostGIS has no FlatGeobuf writer, so the work splits along what
+        each engine owns — the way the standard ogr2ogr-from-PostGIS
+        pipeline splits it: Postgres does ALL the relational and spatial
+        work (the indicator pivot, the observation join, the pyramid block
+        aggregation, the CRS transform) and returns pure columns with
+        EPSG:4326 WKB; GDAL — via pyogrio, the binding the project already
+        uses for vector I/O — writes the FlatGeobuf from those raw WKB
+        arrays. No domain rows and no Python geometry objects are
+        materialised, the same contract the interface demands of the
+        baseline. The network artifact alone still goes through the shared
+        DuckDB function, because its source of truth is a GeoParquet file —
+        DuckDB's native lane, not Postgres's.
+        """
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        if output_path.exists():
+            raise FileExistsError(output_path)
+        if aggregate_block_m is not None and type_slug == "network":
+            raise ValueError("aggregate_block_m is not supported for network")
+
+        if type_slug == "network":
+            from ghsci.storage.duckdb.tile import (
+                network_flatgeobuf_from_parquet,
+                parquet_geometry_expr,
+            )
+
+            attrs = self._network_sentinel_attrs()
+            if attrs is None:
+                raise NotFoundError("network source artifact is not available")
+            edges_path = Path(str(attrs.get("edges_path") or ""))
+            if not edges_path.is_file():
+                raise NotFoundError(
+                    f"network edges artifact missing on disk: {edges_path}",
+                    context={"edges_path": str(edges_path)},
+                )
+            target_crs = str(attrs.get("target_crs") or "EPSG:3857")
+            with self._duck_lock:
+                con = self._duckdb()
+                geom_expr = parquet_geometry_expr(con, edges_path)
+                if geom_expr is None:
+                    raise NotFoundError("network source artifact is not available")
+                network_flatgeobuf_from_parquet(
+                    con,
+                    edges_path=edges_path,
+                    target_crs=target_crs,
+                    geom_expr=geom_expr,
+                    output_path=output_path,
+                )
+            return
+
+        for slug in include_indicators:
+            if not _IDENT_RE.match(slug):
+                raise ValueError(f"invalid indicator slug: {slug!r}")
+        if include_observation is not None and not _IDENT_RE.match(include_observation):
+            raise ValueError(f"invalid observation attribute: {include_observation!r}")
+
+        src_srid = _srid(self._layer_crs(type_slug))
+        columns, rows = self._export_rows(
+            type_slug=type_slug,
+            src_srid=src_srid,
+            include_observation=include_observation,
+            include_indicators=include_indicators,
+            aggregate_block_m=aggregate_block_m,
+        )
+        # Columnar transpose: attribute arrays + one raw-WKB geometry array.
+        # A whole layer's WKB is held in memory once, exactly as a database's
+        # own COPY materialises internally.
+        wkb_index = columns.index("wkb")
+        geometry = np.empty(len(rows), dtype=object)
+        for i, r in enumerate(rows):
+            geometry[i] = bytes(r[wkb_index])
+        fields = [c for c in columns if c != "wkb"]
+        field_data = []
+        for index, column in enumerate(columns):
+            if index == wkb_index:
+                continue
+            values = [r[index] for r in rows]
+            if column in ("id", "name"):
+                field_data.append(np.array(values, dtype=object))
+            else:
+                field_data.append(
+                    np.array(
+                        [np.nan if v is None else float(v) for v in values],
+                        dtype=float,
+                    )
+                )
+        ogr_write(
+            str(output_path),
+            geometry=geometry,
+            field_data=field_data,
+            fields=fields,
+            driver="FlatGeobuf",
+            crs="EPSG:4326",
+            geometry_type="Unknown",
+        )
+
+    def _export_rows(
+        self,
+        *,
+        type_slug: str,
+        src_srid: int,
+        include_observation: str | None,
+        include_indicators: tuple[str, ...],
+        aggregate_block_m: float | None,
+    ) -> tuple[list[str], list[Any]]:
+        """One Postgres query returning the export's attribute columns plus
+        EPSG:4326 WKB. Identifiers are pre-validated by the caller."""
+        params: list[Any] = []
+        ind_cte = ""
+        ind_join = ""
+        ind_native = ""
+        ind_agg = ""
+        if include_indicators:
+            pivot = "".join(
+                f", max(CASE WHEN v.indicator_slug = '{slug}' "
+                f"THEN v.value_numeric END) AS {slug}"
+                for slug in include_indicators
+            )
+            slug_list = ", ".join(f"'{slug}'" for slug in include_indicators)
+            # Grouped by feature_id alone and filtered to the requested slugs,
+            # as on the baseline: an unfiltered join drags in every result row
+            # to build one column.
+            ind_cte = (
+                "ind AS (SELECT v.feature_id AS ind_feature_id"
+                + pivot
+                + " FROM indicator_result_current_v v"
+                " WHERE v.project_id = %s AND v.scenario_id IS NULL"
+                f" AND v.indicator_slug IN ({slug_list})"
+                " GROUP BY v.feature_id)"
+            )
+            ind_join = " LEFT JOIN ind ON ind.ind_feature_id = f.id"
+            ind_native = "".join(f", ind.{slug}" for slug in include_indicators)
+            ind_agg = "".join(f", avg({slug}) AS {slug}" for slug in include_indicators)
+            params.append(self._project_id)
+
+        obs_join = ""
+        obs_field = ""
+        member_obs = ""
+        obs_agg = ""
+        if include_observation is not None:
+            obs_join = (
+                " LEFT JOIN observation o "
+                "ON o.project_id = f.project_id AND o.feature_id = f.id "
+                "AND o.is_current AND o.quality_flag != 'null' "
+                "AND o.attribute_key = %s"
+            )
+            obs_field = f", o.value_numeric AS {include_observation}"
+            member_obs = ", o.value_numeric AS obs_value"
+            obs_agg = f", avg(obs_value) AS {include_observation}"
+            params.append(include_observation)
+
+        to_4326_wkb = (
+            f"ST_AsBinary(ST_Transform(ST_SetSRID({{g}}, {src_srid}), 4326)) AS wkb"
+        )
+        columns = ["id", "name"]
+        if include_observation is not None:
+            columns.append(include_observation)
+        columns.extend(include_indicators)
+        columns.append("wkb")
+
+        if aggregate_block_m is None:
+            sql = (
+                ("WITH " + ind_cte + " " if ind_cte else "")
+                + "SELECT f.id::text AS id, f.name AS name"
+                + obs_field
+                + ind_native
+                + ", "
+                + to_4326_wkb.format(g="f.geometry")
+                + " FROM feature f"
+                + obs_join
+                + ind_join
+                + " WHERE f.project_id = %s AND f.is_current AND f.type_slug = %s"
+            )
+            params.extend([self._project_id, type_slug])
+        else:
+            block = float(aggregate_block_m)
+            if not block > 0:
+                raise ValueError(f"aggregate_block_m must be positive: {block!r}")
+            # Same overview representation as the baseline and the dynamic
+            # pyramid tile: group members by the Web-Mercator block their
+            # centroid falls in, union the geometry, keep one member's REAL
+            # id, and average the values so they stay on the per-feature
+            # scale the manifest's percentiles came from.
+            sql = (
+                "WITH " + (ind_cte + ", " if ind_cte else "") + "member AS ("
+                "  SELECT f.id::text AS id, f.name AS name"
+                + member_obs
+                + ind_native
+                + ",  f.geometry AS geometry,"
+                f"  ST_Centroid(ST_Transform(ST_SetSRID(f.geometry, {src_srid}),"
+                "               3857)) AS ctr"
+                "  FROM feature f"
+                + obs_join
+                + ind_join
+                + "  WHERE f.project_id = %s AND f.is_current AND f.type_slug = %s"
+                ") "
+                "SELECT min(id) AS id, min(name) AS name"
+                + obs_agg
+                + ind_agg
+                + ", "
+                + to_4326_wkb.format(g="ST_Union(geometry)")
+                + " FROM member"
+                f" GROUP BY floor(ST_X(ctr) / {block!r}),"
+                f"          floor(ST_Y(ctr) / {block!r})"
+            )
+            params.extend([self._project_id, type_slug])
+
+        with self._connections.connection() as conn:
+            rows = conn.execute(sql, params).fetchall()
+        return columns, rows
 
     # -- layer CRS ----------------------------------------------------
 
