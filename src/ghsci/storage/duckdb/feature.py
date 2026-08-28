@@ -906,5 +906,21 @@ class DuckdbFeatureRepository:
             aggregate_block_m=aggregate_block_m,
         )
 
+    def export_layer_geoparquet(
+        self,
+        *,
+        type_slug: str,
+        output_path: Path,
+        include_observation: str | None = None,
+        include_indicators: tuple[str, ...] = (),
+    ) -> None:
+        """Database-native, streaming analytics-lane export."""
+        self._tiles.export_layer_geoparquet(
+            type_slug=type_slug,
+            output_path=output_path,
+            include_observation=include_observation,
+            include_indicators=include_indicators,
+        )
+
 
 __all__ = ["DuckdbFeatureRepository"]

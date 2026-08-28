@@ -305,6 +305,35 @@ class FeatureRepository(Protocol):
         region size. Not supported for the ``network`` layer.
         """
 
+    def export_layer_geoparquet(
+        self,
+        *,
+        type_slug: str,
+        output_path: Path,
+        include_observation: str | None = None,
+        include_indicators: tuple[str, ...] = (),
+    ) -> None:
+        """Stream a current baseline layer to EPSG:4326 WKB GeoParquet.
+
+        The analytics-lane counterpart to ``export_layer_flatgeobuf``: same
+        database-native contract (no domain rows, no Python geometry), same
+        "``output_path`` must not already exist", different destination
+        format and a different consumer. FlatGeobuf feeds tippecanoe and is
+        read once; this feeds DuckDB and is read repeatedly, so the file is
+        written ``ORDER BY id`` — which makes a re-export of unchanged data
+        byte-identical, and makes joins against the long-format snapshot
+        tables (also id-sorted) merge-friendly.
+
+        No ``aggregate_block_m``: overview blocks are a tiling concern, and an
+        analytical reader wants native resolution. ``network`` raises
+        ``ValueError`` — its geometry already lives in an immutable
+        GeoParquet artifact, which a snapshot references rather than copies.
+
+        The file carries GeoParquet 1.1.0 ``geo`` metadata naming ``geometry``
+        as the primary WKB column, so DuckDB types it as ``GEOMETRY`` and
+        GeoPandas reads it without help.
+        """
+
 
 __all__ = [
     "FeatureCountRow",
