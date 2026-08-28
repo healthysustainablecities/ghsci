@@ -108,7 +108,11 @@ def test_opening_a_backend_twice_does_not_reapply_the_migrations(backend: Any) -
             ).fetchall()
         ]
 
-    assert applied == ["0001_orchestration.sql", "0002_project.sql"]
+    assert applied == [
+        "0001_orchestration.sql",
+        "0002_project.sql",
+        "0003_feature_pagination.sql",
+    ]
 
 
 def test_unqualified_names_resolve_across_every_schema(backend: Any) -> None:
