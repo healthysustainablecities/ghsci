@@ -99,6 +99,9 @@ class PostgresFeatureRepository:
         self._connections = connections
         self._project_id = project_id
         self._scenarios = scenarios
+        from ghsci_server.storage_postgres.tile import PostgresTileReader
+
+        self._tiles = PostgresTileReader(connections, project_id)
 
     # -- write -------------------------------------------------------
 
@@ -486,17 +489,13 @@ class PostgresFeatureRepository:
             for r in projected
         ]
 
-    # -- serving concerns, not built yet ------------------------------
+    # -- MVT tiles (delegated, as on the baseline) --------------------
 
     def read_layer_tile(self, **kwargs: Any) -> bytes | None:
-        from ghsci_server.storage_postgres.backend import NotImplementedTier
-
-        raise NotImplementedTier("MVT tile reads")
+        return self._tiles.read_layer_tile(**kwargs)
 
     def baked_indicator_slugs(self, type_slug: str) -> tuple[str, ...]:
-        from ghsci_server.storage_postgres.backend import NotImplementedTier
-
-        raise NotImplementedTier("MVT tile reads")
+        return self._tiles.baked_indicator_slugs(type_slug)
 
     def export_layer_flatgeobuf(self, **kwargs: Any) -> None:
         from ghsci_server.storage_postgres.backend import NotImplementedTier
