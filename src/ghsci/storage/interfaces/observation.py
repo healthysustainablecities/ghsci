@@ -193,6 +193,27 @@ class ObservationRepository(Protocol):
     ) -> list[ObservationRow]:
         """All current observations attached to one feature."""
 
+    def digest_current_observations(
+        self, *, attribute_key: str, feature_type_slug: str
+    ) -> str:
+        """Order-independent identity of the current rows' lineage pairs.
+
+        Declared on the port for the same reason as
+        ``FeatureRepository.digest_current_features``: it is the value-level
+        agreement surface between backends.
+        """
+        ...
+
+    def digest_current_values(
+        self,
+        *,
+        attribute_key: str,
+        feature_type_slug: str,
+        include_nulls: bool = False,
+    ) -> str:
+        """Identity of the projected ``(feature_id, value_numeric)`` items."""
+        ...
+
     def export_current_observations_parquet(self, *, output_path: Path) -> None:
         """Stream every current observation to a long-format parquet file.
 
