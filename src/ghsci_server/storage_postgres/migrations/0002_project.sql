@@ -402,26 +402,27 @@ CREATE INDEX ix_quarantine_project ON @catalog@.ingestion_quarantine (project_id
 
 -- ---- curated.feature ----------------------------------------------
 --
--- [TYPE] `geometry`, PostGIS's type rather than the baseline's untyped `GEOMETRY`
--- — but deliberately WITHOUT an SRID constraint, which is a correction to an
--- earlier version of this file.
+-- [TYPE] `geometry`, PostGIS's type rather than the baseline's untyped `GEOMETRY`,
+-- with the SRID carried PER VALUE — the third form this declaration has taken,
+-- and the one that matches standard PostGIS practice.
 --
--- `geometry(Geometry, 4326)` looked right: geometries are EPSG:4326 "unless
--- explicitly otherwise", so pinning the SRID would reject a loader that forgot
--- to reproject. Two facts make it wrong, and both are in the baseline:
+-- `geometry(Geometry, 4326)` looked right and is wrong: `sample_point` geometry
+-- is stored in the NETWORK'S METRIC CRS (see `storage/duckdb/_layer_crs.py` —
+-- both the GeoJSON and MVT readers must transform FROM that CRS), so one typmod
+-- SRID cannot be true for every layer in this table. SRID 0 everywhere — the
+-- second form — matched the unlabeled WKB crossing the port from DuckDB, but it
+-- pushed the CRS entirely into application bookkeeping and forced every spatial
+-- read through `ST_SetSRID` relabeling, which no established PostGIS system
+-- does. The standard resolution for a legitimately mixed-CRS column is the one
+-- PostGIS is built around: each VALUE carries its true SRID, stamped by the
+-- write path (which resolves the layer CRS the same way the readers do), and
+-- the CHECK below refuses the unlabeled form outright. Reads then use plain
+-- `ST_Transform(geometry, target)` — the same SQL pg_tileserv or Martin would
+-- run — and per-layer queries stay SRID-uniform because they always filter on
+-- `type_slug`.
 --
---  1. DuckDB's geometry carries NO SRID, and the WKB crossing the port is plain
---     WKB rather than EWKB (`ST_AsHEXWKB` / `ST_GeomFromHEXWKB`). Every insert
---     therefore arrives as SRID 0, and a 4326 typmod rejects all of them.
---  2. The "unless explicitly otherwise" is not hypothetical. `sample_point`
---     geometry is stored in the NETWORK'S METRIC CRS — see
---     `storage/duckdb/_layer_crs.py`, which exists precisely because both the
---     GeoJSON and MVT readers must transform FROM that CRS. Declaring 4326
---     would not just reject those rows; for that layer it would be false.
---
--- So the CRS stays application-tracked, as it already is, and this column stays
--- a container. `Geometry` rather than a concrete subtype because
--- `geometry_family` spans point through graph in one table.
+-- `Geometry` rather than a concrete subtype because `geometry_family` spans
+-- point through graph in one table.
 --
 -- [UNMIRROR] THE PRIMARY KEY IS BACK, and so are the secondary indexes. The
 -- baseline drops both and is explicit that this is not a modelling decision:
@@ -460,7 +461,7 @@ CREATE TABLE @curated@.feature (
     -- cannot carry a key unless EVERY writer resolves it. `config_snapshot_id`
     -- and `scenario_delta.target_feature_id` were the first two.
     ingestion_run_id     UUID NOT NULL,
-    geometry             geometry NOT NULL,
+    geometry             geometry NOT NULL CHECK (ST_SRID(geometry) <> 0),
     name                 TEXT,
     source_record_ref    TEXT NOT NULL,
     attributes_json      JSONB NOT NULL DEFAULT '{}',
