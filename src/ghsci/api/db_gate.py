@@ -1,10 +1,19 @@
-"""Application-owned DuckDB execution gate.
+"""Application-owned database execution gate.
 
-DuckDB is serialized process-wide (``storage/duckdb/transactions.py`` — one
-``_GLOBAL_LOCK``). Synchronous DB calls must never run on the asyncio event loop, and
-the number of requests *waiting* for the DB — not only those executing — must be
-bounded so a burst can't accumulate unbounded work or exhaust Starlette's shared
-threadpool.
+Synchronous DB calls must never run on the asyncio event loop, and the number of
+requests *waiting* for the DB — not only those executing — must be bounded so a
+burst can't accumulate unbounded work or exhaust Starlette's shared threadpool.
+That much is engine-independent. What differs by engine is what the execution
+bound is FOR:
+
+- On DuckDB, statements serialize process-wide anyway
+  (``storage/duckdb/transactions.py`` — one ``_GLOBAL_LOCK``), so the limiter is
+  purely a worker-thread resource cap; the real serializer is underneath it.
+- On a server backend there is no global lock, and the pool's ``max_size`` is
+  the true concurrency ceiling: execution slots above it don't add parallelism,
+  they convert to opaque waits *inside* the pool, where the gate's admission
+  timeout cannot see them. ``create_app_from_deployment`` therefore clamps the
+  execution bound to the pool size for a non-embedded backend.
 
 The gate is a thin AnyIO integration (no custom queue/scheduler/thread management):
 
@@ -172,7 +181,7 @@ class DbExecutionGate:
                 )
             if exec_s > _SLOW_EXECUTION_S:
                 _log.info(
-                    "db gate slow execution %.3fs for %s (the DuckDB query itself)",
+                    "db gate slow execution %.3fs for %s (the query itself)",
                     exec_s,
                     label,
                 )

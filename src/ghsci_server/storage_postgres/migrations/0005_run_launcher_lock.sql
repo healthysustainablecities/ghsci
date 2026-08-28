@@ -1,0 +1,24 @@
+-- Which live process launched a run, as evidence rather than as a claim.
+--
+-- The DuckDB edition can reconcile bluntly: one process per deployment by
+-- construction, so a new process starting means every non-terminal row is
+-- stale. Under a shared server neither half of that holds — a second API
+-- replica's in-flight runs are not stale just because this replica restarted.
+--
+-- The column carries the 64-bit advisory-lock key of the process that opened
+-- the run. The process holds `pg_advisory_lock(key)` as a SESSION lock on a
+-- dedicated connection for its whole lifetime, and Postgres releases session
+-- locks on disconnect — including a kill -9 — which makes "is the launcher
+-- alive" a question `pg_locks` answers with evidence, the same way the
+-- baseline's `flock` sidecars do. Reconciliation then fails only the rows
+-- whose launcher's lock nobody holds.
+--
+-- Nullable: rows from before this migration have no known launcher, and an
+-- unknown launcher reconciles exactly as before — swept as orphaned. That is
+-- the old behaviour preserved for old rows, not a loophole.
+--
+-- No index. Reconciliation runs at startup over the handful of non-terminal
+-- rows; a per-launcher index would be maintained on every insert to serve a
+-- scan that reads a dozen rows a day.
+
+ALTER TABLE runs ADD COLUMN launcher_lock_key BIGINT;

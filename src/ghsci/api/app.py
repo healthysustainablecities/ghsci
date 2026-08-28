@@ -354,14 +354,16 @@ def create_app(
     # states by a previous process death as ``failed``+orphaned so
     # subsequent applies aren't blocked by stale in-flight rows.
     #
-    # **Single-process v1 assumption**: when this runs, no other
-    # writer should have non-terminal rows on the global tier.
-    # Multi-worker uvicorn or sharing one backend across N
-    # ``create_app`` calls in the same process would race —
-    # reconciliation cannot tell stale from in-flight without a
-    # heartbeat/lease. v1.x will add per-worker leases; until
-    # then, set ``reconcile_at_startup=False`` for any non-
-    # single-process deployment.
+    # What "orphaned" means is the adapter's to decide, and the two
+    # adapters decide it differently because their evidence differs.
+    # DuckDB is single-process by construction, so "this process is
+    # starting" IS the evidence: every non-terminal row is stale, and
+    # multi-worker uvicorn against it must set
+    # ``reconcile_at_startup=False`` (there is no lease to consult).
+    # Postgres holds a session advisory lock per live launcher and
+    # sweeps only rows whose launcher's lock nobody holds — so its
+    # reconcile is safe with concurrent replicas, and running it at
+    # startup everywhere is correct rather than merely conventional.
     if reconcile_at_startup:
         run_count = backend.run.reconcile_orphaned()
         task_count = backend.task.reconcile_orphaned()
@@ -980,7 +982,20 @@ def build_app(
         max_body_bytes=deployment.server.body_size_limit_mb * 1024 * 1024,
         db_max_pending_requests=deployment.server.db_max_pending_requests,
         db_admission_timeout_s=deployment.server.db_admission_timeout_s,
-        db_max_concurrent_execution=deployment.server.db_max_concurrent_execution,
+        # On a server backend the pool's max_size is the real concurrency
+        # ceiling: execution slots beyond it add no parallelism, they turn into
+        # waits inside the pool where the gate's admission timeout cannot see
+        # them. Clamping keeps every wait in the one place that reports it.
+        # Embedded DuckDB keeps the configured value — its serializer is the
+        # process-global lock underneath, not the pool it doesn't have.
+        db_max_concurrent_execution=(
+            deployment.server.db_max_concurrent_execution
+            if deployment.storage.backend == "duckdb"
+            else min(
+                deployment.server.db_max_concurrent_execution,
+                deployment.storage.pool.max_size,
+            )
+        ),
         admission_marker_path=deployment.executor.admission_marker_path,
         frontend_dir=frontend_dir,
         enable_docs=deployment.server.enable_docs,
