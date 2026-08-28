@@ -193,6 +193,16 @@ def indicator_thunks(
                     else 600
                 ),
                 pmtiles_data_generation=tiles_generation,
+                snapshots_enabled=(
+                    context.deployment.spatial_serving.snapshots_enabled
+                    if context.deployment is not None
+                    else False
+                ),
+                snapshot_retention=(
+                    context.deployment.spatial_serving.snapshot_retention
+                    if context.deployment is not None
+                    else 2
+                ),
             )
             # The phase run IS the execution record, so prepare() is given the
             # row the adapter projects rather than one opened here.

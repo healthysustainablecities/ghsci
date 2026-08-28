@@ -26,9 +26,11 @@ import json
 from collections import Counter
 from collections.abc import Iterable
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any, Literal
 
 import psycopg
+import pyarrow as pa
 from psycopg.types.json import Jsonb
 
 from ghsci.performance import task_performance_phase
@@ -54,6 +56,7 @@ from ghsci.storage.interfaces.indicator_result import (
     IndicatorResultSetRow,
 )
 from ghsci_server.storage_postgres._connection import PostgresConnections
+from ghsci_server.storage_postgres._parquet_stream import stream_query_to_parquet
 from ghsci_server.storage_postgres._rows import dict_cursor, json_or
 
 _SET_COLUMNS = (
@@ -864,6 +867,37 @@ class PostgresIndicatorResultRepository:
                 context=context,
             )
         return {FeatureId(r[0]): float(r[1]) for r in rows if r[1] is not None}
+
+    def export_current_results_parquet(self, *, output_path: Path) -> None:
+        """See the port. One server-side cursor streamed into parquet."""
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        if output_path.exists():
+            raise FileExistsError(output_path)
+        schema = pa.schema(
+            [
+                pa.field("feature_id", pa.string()),
+                pa.field("indicator_slug", pa.string()),
+                pa.field("network_mode", pa.string()),
+                pa.field("result_set_id", pa.string()),
+                pa.field("value_numeric", pa.float64()),
+            ]
+        )
+        with self._connections.connection() as conn:
+            stream_query_to_parquet(
+                conn,
+                sql=(
+                    "SELECT v.feature_id::text, v.indicator_slug,"
+                    " v.network_mode, v.result_set_id::text, v.value_numeric"
+                    " FROM indicator_result_current_v v"
+                    " WHERE v.project_id = %s AND v.scenario_id IS NULL"
+                    " ORDER BY v.indicator_slug, v.network_mode,"
+                    " v.feature_id::text"
+                ),
+                params=(self._project_id,),
+                schema=schema,
+                output_path=output_path,
+                cursor_name="ghsci_export_indicator_results",
+            )
 
 
 __all__ = ["PostgresIndicatorResultRepository"]

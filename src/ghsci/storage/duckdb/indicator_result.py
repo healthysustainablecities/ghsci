@@ -18,11 +18,13 @@ from __future__ import annotations
 import json
 from collections.abc import Iterable
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any, Literal
 
 import duckdb
 
 from ghsci.performance import task_performance_phase
+from ghsci.spatial.geoparquet import PARQUET_ROW_GROUP_SIZE
 from ghsci.storage.duckdb._shared import aware as _aware
 from ghsci.storage.duckdb._shared import (
     bulk_insert_arrow,
@@ -820,6 +822,22 @@ class DuckdbIndicatorResultRepository:
                 context=context,
             )
         return {FeatureId(r[0]): float(r[1]) for r in rows if r[1] is not None}
+
+    def export_current_results_parquet(self, *, output_path: Path) -> None:
+        """See the port. One COPY over the serving view, no Python rows."""
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        if output_path.exists():
+            raise FileExistsError(output_path)
+        self._con.execute(
+            "COPY (SELECT v.feature_id::VARCHAR AS feature_id, v.indicator_slug,"
+            " v.network_mode, v.result_set_id::VARCHAR AS result_set_id,"
+            " v.value_numeric FROM serving.indicator_result_current_v v"
+            " WHERE v.scenario_id IS NULL"
+            " ORDER BY v.indicator_slug, v.network_mode, feature_id"
+            ") TO ? WITH (FORMAT PARQUET, COMPRESSION zstd, "
+            f"ROW_GROUP_SIZE {PARQUET_ROW_GROUP_SIZE})",
+            [str(output_path)],
+        )
 
 
 __all__ = ["DuckdbIndicatorResultRepository"]

@@ -369,6 +369,16 @@ def main() -> int:
             tippecanoe_path=deployment.spatial_serving.tippecanoe_path,
             pmtiles_timeout_s=(deployment.spatial_serving.materialization_timeout_s),
             pmtiles_data_generation=job.pmtiles_data_generation,
+            # Snapshots ride the same generation and the same phase gate as the
+            # tile build: both derive from the indicator run's committed
+            # results, and neither belongs in data preparation. Read from the
+            # deployment here rather than carried on WorkerJob — the subprocess
+            # already has the config, so the IPC surface stays as it was.
+            snapshots_enabled=(
+                deployment.spatial_serving.snapshots_enabled
+                and job.run_kind == "indicator_computation"
+            ),
+            snapshot_retention=deployment.spatial_serving.snapshot_retention,
             created_by=job.created_by,
             trace_context=job.trace_context,
             # WorkerEventBus is a duck-typed stand-in (publish no-op; is_cancelled
