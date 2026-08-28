@@ -58,6 +58,33 @@ The wall gate covers both sides; the memory gate covers the side a code
 change here can regress. This asymmetry is by construction and recorded in
 `tests/perf/_certify_postgres.py`.
 
+## Tuning pass (same day)
+
+The first run's plan inspection found the mean-class query driven as a
+1.38M-iteration **nested loop** (874 ms of the 943 ms wall) because the
+planner estimates the `indicator_result ↔ feature_relationship` join at
+~4.1k rows — **334× under** the actual 1.38M — and prices the parallel hash
+join (measured 271 ms) above it. The standard fix, raising the join columns'
+statistics target to 1000 and re-ANALYZEing, does not flip the choice, so
+`aggregate_by_parent` now pins the plan for exactly its own transaction:
+`SET LOCAL enable_nestloop = off` + `SET LOCAL work_mem = '64MB'`, reverted
+at commit, with the measurement chain recorded at the call site. The
+weighted method is untouched — its plan was already good, and its
+two-statement contract pin stays intact.
+
+Re-certified (fresh fixture, medians of 5):
+
+| Execution class | before | after | DuckDB | ratio after |
+| --- | ---: | ---: | ---: | ---: |
+| `relational_rollup.mean` | 0.943 s | **0.539 s** | 0.136 s | 4.0× |
+| `relational_rollup.weighted_mean` | 0.104 s | 0.102 s | 0.057 s | 1.8× |
+
+Regression-mode compare against the first run passes (identical canonical
+values, faster clock); improvement mode still refuses it, correctly — a
+1.75× tuning gain is not the 5× class change that gate certifies. The
+remaining mean-class wall is ~0.27 s of pinned-plan query plus result
+persistence and worker overhead.
+
 ## Reproduce
 
 ```bash
