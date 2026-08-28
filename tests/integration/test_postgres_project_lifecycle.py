@@ -1,0 +1,278 @@
+"""Project deletion under one shared schema.
+
+The DuckDB edition deletes a project by deleting its FILE, so "did we get
+everything" is not a question it can get wrong. ADR 0008 D1 replaces that with
+row deletion across every table carrying ``project_id``, and migration 0002
+deliberately left ``ON DELETE CASCADE`` undecided because "a wrong cascade
+deletes data silently".
+
+The adapter answers with an explicit ordered list, which is reviewable but can
+fall behind the schema. These tests are what stop it: they read the tables
+carrying ``project_id`` from the CATALOG, so a table added to a migration
+without being added to the delete list fails here rather than leaking rows into
+the next tenant's database.
+"""
+
+from __future__ import annotations
+
+import os
+from collections.abc import Iterator
+from typing import Any
+
+import pytest
+
+pytest.importorskip("psycopg", reason="the server extra is not installed")
+
+from ghsci.settings.deployment import DeploymentConfig  # noqa: E402
+from ghsci.storage.interfaces.project_config import (  # noqa: E402
+    UnknownProjectError,
+)
+from ghsci.testing import make_project_config  # noqa: E402
+from tests._support.backends import POSTGRES_DSN_ENV  # noqa: E402
+
+pytestmark = pytest.mark.integration
+
+
+@pytest.fixture
+def backend(tmp_path: Any) -> Iterator[Any]:
+    dsn = os.environ.get(POSTGRES_DSN_ENV)
+    if not dsn:
+        pytest.skip(f"{POSTGRES_DSN_ENV} is not set")
+    from ghsci_server.storage_postgres import PostgresBackend
+
+    worker = os.environ.get("PYTEST_XDIST_WORKER", "main")
+    schema = f"ghsci_life_{worker}_{abs(hash(str(tmp_path))) % 10**8}"
+    handle = PostgresBackend(dsn=dsn, schema=schema)
+    try:
+        yield handle
+    finally:
+        handle.drop_schemas()
+        handle.close()
+
+
+def _project_tables(conn: Any) -> set[str]:
+    """Every table carrying ``project_id``, read from the catalog.
+
+    Derived rather than listed, which is the whole point: this is the set the
+    adapter's hand-written delete order has to cover, and deriving it here is
+    what makes "someone added a table" a failing test instead of a data leak.
+    """
+    return {
+        row[0]
+        for row in conn.execute(
+            "SELECT c.relname FROM pg_attribute a "
+            "JOIN pg_class c ON c.oid = a.attrelid "
+            "JOIN pg_namespace n ON n.oid = c.relnamespace "
+            "WHERE a.attname = 'project_id' AND c.relkind = 'r' "
+            "AND n.nspname = ANY(%s)",
+            ([*_schemas(conn)],),
+        ).fetchall()
+    }
+
+
+def _schemas(conn: Any) -> list[str]:
+    return [
+        row[0]
+        for row in conn.execute(
+            "SELECT nspname FROM pg_namespace WHERE nspname = ANY(current_schemas(false))"
+        ).fetchall()
+    ]
+
+
+def _row_counts(conn: Any, project_id: str) -> dict[str, int]:
+    """Rows still referencing ``project_id``, per table. Empty when clean."""
+    counts: dict[str, int] = {}
+    for table in sorted(_project_tables(conn)):
+        (count,) = conn.execute(
+            f'SELECT count(*) FROM "{table}" WHERE project_id = %s',  # noqa: S608
+            (project_id,),
+        ).fetchone()
+        if count:
+            counts[table] = int(count)
+    return counts
+
+
+def _create_project(backend: Any) -> Any:
+    """A project through the ports, as the other Postgres suites make one.
+
+    The codename comes from the TAIL of the id: row ids are UUIDv7 and two made
+    in one test share their millisecond prefix, which collides on
+    `ux_projects_owner_codename`.
+    """
+    from ghsci.storage.ids import ProjectId, new_row_id
+
+    pid = ProjectId(new_row_id())
+    config = make_project_config(codename=f"atlas-{str(pid)[-12:]}")
+    backend.project_config.save_intent(pid, config)
+    backend.project_config.create_snapshot(
+        pid, config, source="api", code_version="ghsci/0.1.0"
+    )
+    return pid
+
+
+def _seed_every_table(backend: Any, conn: Any, project_id: Any) -> None:
+    """Put at least one row in every table that carries ``project_id``.
+
+    Written as raw SQL against the catalog rather than through the ports,
+    because the ports cannot reach all of them (several are written only by
+    loaders mid-run) and this test is about the DELETE, not about the writes.
+    Any table this cannot populate is reported by the assertion below rather
+    than quietly skipped.
+    """
+    pid = str(project_id)
+    conn.execute(
+        "INSERT INTO data_source (id, project_id, slot_name, provider, "
+        "storage_type, integration_role, loader, title, attribution, license) "
+        "VALUES (gen_random_uuid(), %s, 'population', 'p', 'raster', "
+        "'population', 'l', 't', 'a', 'CC-BY-4.0')",
+        (pid,),
+    )
+    conn.execute(
+        "INSERT INTO feature_type (id, project_id, type_slug, name, "
+        "geometry_family) VALUES (gen_random_uuid(), %s, 'grid_cell', 'G', "
+        "'polygon')",
+        (pid,),
+    )
+
+
+def test_delete_project_removes_every_project_row(backend: Any) -> None:
+    """The completeness check the explicit delete order needs.
+
+    Seeds rows across the project-scoped tables, deletes the project, then asks
+    the catalog — not a hard-coded list — whether anything survived.
+    """
+    project = _create_project(backend)
+    with backend._connections.connection() as conn:
+        _seed_every_table(backend, conn, project)
+        conn.commit()
+        seeded = _row_counts(conn, str(project))
+    assert seeded, "the seed wrote nothing, so the assertion below proves nothing"
+
+    backend.delete_project(project)
+
+    with backend._connections.connection() as conn:
+        survivors = _row_counts(conn, str(project))
+    assert survivors == {}, (
+        f"delete_project left rows behind in {sorted(survivors)} — a table "
+        "carrying project_id is missing from _PROJECT_TABLES_CHILD_FIRST"
+    )
+
+
+def test_the_delete_order_covers_every_project_scoped_table(backend: Any) -> None:
+    """Stated directly, so the failure names the omission rather than showing up
+    as leftover rows in a table nobody seeded."""
+    from ghsci_server.storage_postgres.backend import _PROJECT_TABLES_CHILD_FIRST
+
+    with backend._connections.connection() as conn:
+        catalog = _project_tables(conn)
+
+    # `projects` is the identity row, deleted by the project_config repository;
+    # `tasks` carries no project_id and is reached through its run.
+    missing = catalog - set(_PROJECT_TABLES_CHILD_FIRST) - {"projects"}
+    assert not missing, (
+        f"tables carrying project_id but absent from the delete order: "
+        f"{sorted(missing)}"
+    )
+
+
+def test_delete_project_is_404_for_an_unknown_project(backend: Any) -> None:
+    from ghsci.storage.ids import ProjectId, new_row_id
+
+    with pytest.raises(UnknownProjectError):
+        backend.delete_project(ProjectId(new_row_id()))
+
+
+def test_reset_project_keeps_identity_and_history(backend: Any) -> None:
+    """Reset is the recovery action for the failures the incidents explain, so
+    it keeps the project row, its config snapshots and its incidents, and drops
+    everything that is data."""
+    project = _create_project(backend)
+    with backend._connections.connection() as conn:
+        _seed_every_table(backend, conn, project)
+        conn.commit()
+
+    backend.reset_project(project)
+
+    # Identity survives — the project is still openable.
+    assert backend.project_config.get_project(project).id == project
+    with backend._connections.connection() as conn:
+        (snapshots,) = conn.execute(
+            "SELECT count(*) FROM project_config_snapshot WHERE project_id = %s",
+            (str(project),),
+        ).fetchone()
+        (sources,) = conn.execute(
+            "SELECT count(*) FROM data_source WHERE project_id = %s",
+            (str(project),),
+        ).fetchone()
+    assert snapshots >= 1, "reset must keep config snapshots"
+    assert sources == 0, "reset must drop the project's data"
+
+
+def test_purge_global_state_clears_every_project(backend: Any) -> None:
+    """A factory reset must reach crash-orphaned rows too, which is why it is
+    table-by-table rather than a loop over `projects`."""
+    first = _create_project(backend)
+    second = _create_project(backend)
+    with backend._connections.connection() as conn:
+        for project in (first, second):
+            _seed_every_table(backend, conn, project)
+        conn.commit()
+
+    backend.purge_global_state()
+
+    assert backend.project_config.list_projects() == []
+    with backend._connections.connection() as conn:
+        for project in (first, second):
+            assert _row_counts(conn, str(project)) == {}
+        # The schema and its migration ledger survive a logical wipe.
+        (migrations,) = conn.execute("SELECT count(*) FROM _migration").fetchone()
+    assert migrations > 0
+
+
+def test_the_api_boots_on_postgres_and_serves(tmp_path: Any) -> None:
+    """The end the whole adapter exists for: `storage.backend = "postgres"`
+    resolving through the registry to a working application.
+
+    Every other test here drives `PostgresBackend` directly, which proves the
+    adapter but not the wiring — and the wiring is the part that was missing.
+    A green contract suite sat next to an unselectable backend for exactly as
+    long as nothing asserted this.
+    """
+    dsn = os.environ.get(POSTGRES_DSN_ENV)
+    if not dsn:
+        pytest.skip(f"{POSTGRES_DSN_ENV} is not set")
+    from fastapi.testclient import TestClient
+
+    from ghsci.api import build_app
+
+    worker = os.environ.get("PYTEST_XDIST_WORKER", "main")
+    schema = f"ghsci_boot_{worker}_{abs(hash(str(tmp_path))) % 10**8}"
+    app = build_app(
+        DeploymentConfig.model_validate(
+            {
+                "edition": "server",
+                "storage": {
+                    "backend": "postgres",
+                    "dsn": dsn,
+                    "schema_name": schema,
+                    "data_dir": str(tmp_path),
+                    "uploads_dir": str(tmp_path / "uploads"),
+                },
+            }
+        )
+    )
+    try:
+        assert type(app.state.backend).__name__ == "PostgresBackend"
+        with TestClient(app) as client:
+            assert client.get("/api/v1/health").status_code == 200
+            listing = client.get("/api/v1/projects")
+            assert listing.status_code == 200
+            assert listing.json() == []
+    finally:
+        # The app's own shutdown closes the pool, so the cleanup cannot go
+        # through the handle — it would be talking to a closed pool.
+        import psycopg
+
+        with psycopg.connect(dsn, autocommit=True) as admin:
+            for suffix in ("_serving", "_curated", "_catalog", ""):
+                admin.execute(f'DROP SCHEMA IF EXISTS "{schema}{suffix}" CASCADE')

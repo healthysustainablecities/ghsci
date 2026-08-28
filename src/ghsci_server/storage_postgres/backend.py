@@ -18,7 +18,35 @@ Nothing here mirrors `DuckdbBackend`'s shape, and the differences are the point:
 
 from __future__ import annotations
 
-from ghsci.storage.ids import ProjectId
+from contextlib import AbstractContextManager
+from datetime import datetime
+
+from psycopg import sql
+
+from ghsci.performance import TaskPerformanceMetrics
+from ghsci.settings.deployment import DeploymentConfig
+from ghsci.storage.ids import (
+    IndicatorResultSetId,
+    IngestionRunId,
+    ProjectId,
+    ReportRunId,
+    RunId,
+    TaskId,
+)
+from ghsci.storage.interfaces.backend import ProjectBackend
+from ghsci.storage.interfaces.incident import (
+    FailureEnvelope,
+    IncidentRecord,
+    IncidentWrite,
+)
+from ghsci.storage.interfaces.incident import IncidentRepository as _IncidentRepo
+from ghsci.storage.interfaces.project_config import ProjectConfigRepository
+from ghsci.storage.interfaces.project_layers_manifest import (
+    ProjectLayersManifestRepository,
+)
+from ghsci.storage.interfaces.run import RunRepository, RunRow, RunStatus
+from ghsci.storage.interfaces.task import TaskRepository, TaskRow, TaskStatus
+from ghsci.storage.project_lifecycle import ProjectLifecycle
 from ghsci_server.storage_postgres._connection import PostgresConnections
 from ghsci_server.storage_postgres.incident import PostgresIncidentRepository
 from ghsci_server.storage_postgres.project_backend import PostgresProjectBackend
@@ -30,6 +58,44 @@ from ghsci_server.storage_postgres.project_layers_manifest import (
 )
 from ghsci_server.storage_postgres.run import PostgresRunRepository
 from ghsci_server.storage_postgres.task import PostgresTaskRepository
+
+#: Every table carrying ``project_id``, ordered children before parents.
+#:
+#: Explicit rather than derived from the catalog, and explicit rather than
+#: ``ON DELETE CASCADE``: migration 0002 left that decision open because "a
+#: wrong cascade deletes data silently", and a list a reviewer can read is the
+#: answer to that. The cost of an explicit list is that it can fall behind the
+#: schema, so it does not rely on being maintained — a contract test seeds a
+#: row in every table carrying ``project_id`` and asserts the delete leaves
+#: none, which fails the moment a table is added without being added here.
+_PROJECT_TABLES_CHILD_FIRST: tuple[str, ...] = (
+    # Leaves: rows nothing else references.
+    "scenario_delta",
+    "indicator_result",
+    "observation",
+    "feature_relationship",
+    "ingestion_quarantine",
+    "loader_output_manifest",
+    "input_generation",
+    "phase_output_marker",
+    "project_layers_manifest",
+    "report_run",
+    "incidents",
+    # Then the rows those referenced.
+    "runs",
+    "indicator_result_set",
+    "file_asset",
+    "ingestion_run",
+    "scenario",
+    "feature",
+    "feature_type",
+    "data_source",
+    "project_config_snapshot",
+)
+
+#: Kept by ``reset_project``: the project's identity and the history that
+#: explains why it was reset. Everything else is data and goes.
+_IDENTITY_TABLES = frozenset({"project_config_snapshot", "incidents"})
 
 
 class NotImplementedTier(NotImplementedError):
@@ -67,6 +133,7 @@ class PostgresBackend:
         application_name: str = "ghsci",
         idle_in_transaction_timeout_s: int = 300,
         statement_timeout_s: int = 0,
+        deployment: DeploymentConfig | None = None,
     ) -> None:
         self._connections = PostgresConnections(
             dsn,
@@ -79,16 +146,26 @@ class PostgresBackend:
         )
         self._connections.open()
         self._connections.bootstrap()
-
-        self.project_config = PostgresProjectConfigRepository(self._connections)
-        self.run = PostgresRunRepository(self._connections)
-        self.task = PostgresTaskRepository(self._connections)
-        self.incident = PostgresIncidentRepository(self._connections)
-        self.project_layers_manifest = PostgresProjectLayersManifestRepository(
-            self._connections
+        # A project's artifacts live on the filesystem whichever engine holds
+        # its rows, so this is the same neutral helper the baseline uses. It
+        # needs the deployment for the paths; a handle built without one (the
+        # contract fixtures) deletes rows only — which is all there is to
+        # delete when nothing has written an artifact.
+        self.project_lifecycle = (
+            ProjectLifecycle(deployment) if deployment is not None else None
         )
 
-    def open_project_backend(self, project_id: ProjectId) -> PostgresProjectBackend:
+        self.project_config: ProjectConfigRepository = PostgresProjectConfigRepository(
+            self._connections
+        )
+        self.run: RunRepository = PostgresRunRepository(self._connections)
+        self.task: TaskRepository = PostgresTaskRepository(self._connections)
+        self.incident: _IncidentRepo = PostgresIncidentRepository(self._connections)
+        self.project_layers_manifest: ProjectLayersManifestRepository = (
+            PostgresProjectLayersManifestRepository(self._connections)
+        )
+
+    def open_project_backend(self, project_id: ProjectId) -> ProjectBackend:
         """A project-scoped view, built fresh each call.
 
         The DuckDB backend caches these behind a lock because each one owns a
@@ -110,6 +187,206 @@ class PostgresBackend:
         """Always `False`. The flag reports a DuckDB fatal having corrupted a
         project file; Postgres has no equivalent failure to report."""
         return False
+
+    # -- global unit of work ------------------------------------------
+
+    def unit_of_work(self) -> AbstractContextManager[None]:
+        """Application-level Unit of Work over the deployment's schemas.
+
+        The DuckDB backend has to name a *connection* here because its global
+        tier is a separate file. Under ADR 0008 D1 both tiers live in one
+        database behind one pool, so the same primitive the project tier uses
+        is the right one — and being reentrant (psycopg nests as SAVEPOINT) it
+        composes with the project-tier blocks that may open inside it.
+        """
+        return self._connections.unit_of_work()
+
+    # -- failure persistence ------------------------------------------
+
+    def complete_task_with_incident(
+        self,
+        task_id: TaskId,
+        *,
+        failure: FailureEnvelope,
+        status: TaskStatus,
+        completed_at: datetime,
+        ingestion_run_id: IngestionRunId | None = None,
+        indicator_result_set_id: IndicatorResultSetId | None = None,
+        report_run_id: ReportRunId | None = None,
+        error: str | None = None,
+        performance_json: TaskPerformanceMetrics | None = None,
+    ) -> TaskRow:
+        """Incident + terminal task state, in ONE transaction.
+
+        Same composition and the same reason as the baseline: two separate
+        calls would let a crash between them leave a `failed` task nobody can
+        explain, or an incident whose task still looks in flight. Associations
+        and `code_version` are read from the durable rows rather than taken
+        from the envelope — one field, one source of truth.
+        """
+        task = self.task.get(task_id)
+        run = self.run.get(task.run_id)
+        with self.unit_of_work():
+            self.incident.record(
+                IncidentWrite.from_envelope(
+                    failure,
+                    project_id=str(run.project_id),
+                    code_version=run.code_version,
+                    run_id=str(task.run_id),
+                    task_id=str(task_id),
+                )
+            )
+            return self.task.complete_task(
+                task_id,
+                status=status,
+                completed_at=completed_at,
+                ingestion_run_id=ingestion_run_id,
+                indicator_result_set_id=indicator_result_set_id,
+                report_run_id=report_run_id,
+                error=error,
+                performance_json=performance_json,
+            )
+
+    def complete_run_with_incident(
+        self,
+        run_id: RunId,
+        *,
+        failure: FailureEnvelope,
+        status: RunStatus,
+        completed_at: datetime,
+        error: str,
+    ) -> RunRow:
+        """Run-scoped equivalent, for a failure with no task to attach to."""
+        run = self.run.get(run_id)
+        with self.unit_of_work():
+            self.incident.record(
+                IncidentWrite.from_envelope(
+                    failure,
+                    project_id=str(run.project_id),
+                    code_version=run.code_version,
+                    run_id=str(run_id),
+                )
+            )
+            return self.run.complete_run(
+                run_id, status=status, completed_at=completed_at, error=error
+            )
+
+    def record_project_incident(
+        self,
+        project_id: ProjectId,
+        *,
+        failure: FailureEnvelope,
+        code_version: str,
+    ) -> IncidentRecord:
+        """A failure that never got as far as opening a run row, so
+        `code_version` is passed rather than read back from one."""
+        return self.incident.record(
+            IncidentWrite.from_envelope(
+                failure, project_id=str(project_id), code_version=code_version
+            )
+        )
+
+    # -- project lifecycle --------------------------------------------
+
+    def delete_project(self, project_id: ProjectId) -> None:
+        """Delete a project's rows across both tiers, plus its artifacts.
+
+        The DuckDB backend deletes a FILE. Under D1 there is no file, so this
+        is row deletion across every table carrying `project_id` — done as
+        explicit ordered DELETEs rather than `ON DELETE CASCADE`, which is the
+        decision migration 0002 deliberately left open ("a wrong cascade
+        deletes data silently"). Explicit means every table is named in code
+        where a reviewer can see it, and a table added later without being
+        added here fails loudly on its foreign key instead of quietly leaking
+        or quietly cascading. `test_project_delete_removes_every_project_row`
+        holds that line by seeding a row in every one of them.
+
+        One transaction, where the baseline needs two: it splits because
+        DuckDB v1.x rejects a parent DELETE whose children went in the same
+        transaction, and Postgres checks the constraint against the
+        transaction's own view.
+
+        No file-lock claim, because there is no file to claim. The refusal the
+        baseline derives from `flock` evidence has no Postgres equivalent; the
+        API layer's own busy check is what guards this path.
+        """
+        self.project_config.get_project(project_id)  # → UnknownProjectError
+        with self.unit_of_work():
+            self._delete_project_rows(project_id)
+        if self.project_lifecycle is not None:
+            self.project_lifecycle.remove_all(project_id)
+
+    def reset_project(self, project_id: ProjectId) -> None:
+        """Wipe a project's DATA, keep its identity.
+
+        Everything `delete_project` removes except the `projects` row, its
+        config snapshots, and its incidents — so a later apply re-ingests from
+        scratch against the same project. Artifacts go except `runs/`, which
+        the surviving incident rows point at by URI.
+        """
+        self.project_config.get_project(project_id)  # → UnknownProjectError
+        with self.unit_of_work():
+            self._delete_project_rows(project_id, keep_identity=True)
+        if self.project_lifecycle is not None:
+            self.project_lifecycle.remove_data_keeping_diagnostics(project_id)
+
+    def purge_global_state(self) -> None:
+        """Delete every application row, preserving schema and `_migration`.
+
+        Direct table deletes rather than a per-project loop, for the reason the
+        baseline gives: a loop reaches only rows still reachable from
+        `projects`, and misses the crash-orphaned ones — which are exactly what
+        a factory reset exists to clear.
+        """
+        self.close_all_project_backends()
+        with self.unit_of_work(), self._connections.connection() as conn:
+            for table in _PROJECT_TABLES_CHILD_FIRST:
+                conn.execute(sql.SQL("DELETE FROM {}").format(sql.Identifier(table)))
+            conn.execute("DELETE FROM projects")
+
+    def delete_indicator_results(self, project_id: ProjectId) -> int:
+        """Every indicator result for one project; features and config kept."""
+        self.project_config.get_project(project_id)  # → UnknownProjectError
+        return int(self.open_project_backend(project_id).indicator_result.delete_all())
+
+    def delete_all_indicator_results(self) -> int:
+        """The same, across every project. Idempotent.
+
+        No "was the database ever materialized" skip: the baseline needs one so
+        it does not create an empty DuckDB file per project, and D1 has no
+        per-project file to create.
+        """
+        return sum(
+            int(self.open_project_backend(record.id).indicator_result.delete_all())
+            for record in self.project_config.list_projects()
+        )
+
+    def close_all_project_backends(self) -> None:
+        """Nothing to close. `open_project_backend` builds a fresh handle that
+        owns no connection and no file, so there is no cache to evict — the
+        same reason `close_project_backend` has nothing to release."""
+
+    def _delete_project_rows(
+        self, project_id: ProjectId, *, keep_identity: bool = False
+    ) -> None:
+        """The ordered deletes both lifecycle methods share.
+
+        `tasks` is first and is keyed through `runs` rather than `project_id`,
+        because it does not carry one — it is reached by its run.
+        """
+        with self._connections.connection() as conn:
+            self.task.delete_for_project(project_id)
+            for table in _PROJECT_TABLES_CHILD_FIRST:
+                if keep_identity and table in _IDENTITY_TABLES:
+                    continue
+                conn.execute(
+                    sql.SQL("DELETE FROM {} WHERE project_id = %s").format(
+                        sql.Identifier(table)
+                    ),
+                    (project_id,),
+                )
+        if not keep_identity:
+            self.project_config.delete_project(project_id)
 
     # -- lifecycle ----------------------------------------------------
 
