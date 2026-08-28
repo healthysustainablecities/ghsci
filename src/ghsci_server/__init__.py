@@ -14,11 +14,14 @@ Still to come:
 - a run launcher, via ``ghsci.api.run_launcher.register_run_launcher``
   (selected by ``queue.backend``).
 
-Registering a name does not select it. A deployment that loads this overlay but
-leaves ``storage.backend`` at its default still runs on DuckDB, byte for byte —
-which is ADR 0007 invariant 1: the overlay must never change behaviour it has
-not been asked for, or the two editions drift by omission rather than by
-decision.
+Selecting the server edition selects Postgres: ``storage.backend`` defaults to
+``postgres`` when ``edition == "server"`` (a decided reversal of the earlier
+"registering is not selecting" default — the default lives in the core's
+edition field, so the OVERLAY still changes nothing by itself, which is what
+ADR 0007 invariant 1 actually constrains). An explicit
+``GHSCI_STORAGE__BACKEND=duckdb`` remains a supported opt-out; the community
+edition keeps DuckDB and needs no external services, which is why it is the
+default edition.
 """
 
 from __future__ import annotations
