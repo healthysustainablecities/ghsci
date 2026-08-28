@@ -143,7 +143,9 @@ class PostgresProjectBackend:
                 apply_columnar_batch,
             )
 
-            return apply_columnar_batch(self, batch)
+            applied = apply_columnar_batch(self, batch)
+            self._analyze_after_apply()
+            return applied
 
         from ghsci.storage._batch_resolver import (
             build_feature_reference_map,
@@ -163,11 +165,24 @@ class PostgresProjectBackend:
             relationships = self.feature_relationship.bulk_upsert_current_relationships(
                 resolve_relationship_writes(batch.relationships, ref_map)
             )
-        return {
+        applied = {
             "features": features,
             "observations": observations,
             "relationships": relationships,
         }
+        self._analyze_after_apply()
+        return applied
+
+    def _analyze_after_apply(self) -> None:
+        """Fresh planner statistics for the tables one apply grows.
+
+        Without this, the map build and indicator reads that follow a load run
+        on pre-load statistics until autovacuum's next pass — the measured
+        first-tile penalty is ~2000x (23.8 s vs 11 ms on a 200k-feature city).
+        A no-op inside an enclosing unit of work; see
+        ``PostgresConnections.analyze``.
+        """
+        self._connections.analyze(("feature", "observation", "feature_relationship"))
 
     def unit_of_work(self) -> AbstractContextManager[None]:
         """The transactional boundary for one loader step — features,

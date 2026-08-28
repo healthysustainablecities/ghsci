@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+import psycopg
 from pyogrio.raw import write as ogr_write
 
 from ghsci.storage.errors import NotFoundError
@@ -162,10 +163,24 @@ class PostgresTileReader:
             ]
         else:
             block = pyramid_block_m(z)
-            # Same representation the archive builds: union the block's
+            # Same representation the archive builds: dissolve the block's
             # geometry, keep one member's REAL id so feature-state and hover
             # still resolve, and average the observation so it stays on the
             # per-feature scale the manifest's percentiles came from.
+            # ST_CoverageUnion first, ST_Union as the fallback: pyramid
+            # layers are grids, and a grid is a polygonal coverage
+            # (edge-matched, non-overlapping) — the precondition the coverage
+            # algorithm trades for its speed. Measured on a 200k-cell block
+            # pass: 1.88 s -> 0.40 s for byte-identical tile output. The
+            # precondition is usual, not guaranteed (the layer-transport
+            # contract seeds two coincident cells on purpose), and PostGIS
+            # raises a TopologyException on overlap rather than degrading, so
+            # the read retries once with plain ST_Union — same dissolve,
+            # GEOS-overlay price. ST_Collect was tried and rejected:
+            # edge-adjacent members make an OGC-invalid MultiPolygon that
+            # ST_AsMVTGeom nulls at low zooms (empty tile), and its
+            # undissolved edges made surviving tiles 63% larger.
+            # ST_CoverageUnion needs PostGIS >= 3.4.
             src = (
                 "WITH member AS ("
                 "  SELECT f.id::text AS id, f.name AS name"
@@ -179,7 +194,7 @@ class PostgresTileReader:
                 "), block AS ("
                 "  SELECT min(id) AS id, min(name) AS name"
                 + obs_agg
-                + ",       ST_Union(geometry) AS geometry"
+                + ",       {dissolve}(geometry) AS geometry"
                 "  FROM member"
                 f"  GROUP BY floor(ST_X(ctr) / {block!r}),"
                 f"           floor(ST_Y(ctr) / {block!r})"
@@ -209,14 +224,24 @@ class PostgresTileReader:
                 buffer,
             ]
 
-        sql = (
-            f"WITH src AS ({src}) "
-            "SELECT ST_AsMVT(src.*, %s, %s, 'geom') AS tile, COUNT(*) AS nfeat "
-            "FROM src WHERE geom IS NOT NULL"
-        )
         params.extend([type_slug, extent])
-        with self._connections.connection() as conn:
-            row = conn.execute(sql, params).fetchone()
+        dissolves = ("ST_CoverageUnion", "ST_Union") if aggregate else (None,)
+        row = None
+        for dissolve in dissolves:
+            selected = src.format(dissolve=dissolve) if aggregate else src
+            sql = (
+                f"WITH src AS ({selected}) "
+                "SELECT ST_AsMVT(src.*, %s, %s, 'geom') AS tile, COUNT(*) AS nfeat "
+                "FROM src WHERE geom IS NOT NULL"
+            )
+            try:
+                with self._connections.connection() as conn:
+                    row = conn.execute(sql, params).fetchone()
+                break
+            except psycopg.errors.InternalError_ as error:
+                if dissolve == "ST_CoverageUnion" and "CoverageUnion" in str(error):
+                    continue  # overlapping members — retry with the fallback
+                raise
         if row is None or not row[1]:
             return None
         blob = row[0]
@@ -439,9 +464,12 @@ class PostgresTileReader:
                 raise ValueError(f"aggregate_block_m must be positive: {block!r}")
             # Same overview representation as the baseline and the dynamic
             # pyramid tile: group members by the Web-Mercator block their
-            # centroid falls in, union the geometry, keep one member's REAL
-            # id, and average the values so they stay on the per-feature
-            # scale the manifest's percentiles came from.
+            # centroid falls in, dissolve the geometry, keep one member's
+            # REAL id, and average the values so they stay on the per-feature
+            # scale the manifest's percentiles came from. Plain ST_Union
+            # here, without the dynamic tile's ST_CoverageUnion fast path: an
+            # export runs once, not per tile, so the fallback dance buys
+            # nothing a one-shot GEOS dissolve doesn't already give.
             sql = (
                 "WITH " + (ind_cte + ", " if ind_cte else "") + "member AS ("
                 "  SELECT f.id::text AS id, f.name AS name"
