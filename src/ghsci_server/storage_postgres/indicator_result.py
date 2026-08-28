@@ -708,8 +708,20 @@ class PostgresIndicatorResultRepository:
                 "the worker falls back to the row-materialisation path under "
                 "scenarios."
             )
-        with self._connections.connection() as conn:
+        with self._connections.connection() as conn, conn.transaction():
             self._ensure_result_set_exists(conn, result_set_id)
+            # Scoped plan correction, with the measurements that justify it
+            # (melbourne certification fixture, 1.38M rows, PG 17.10):
+            # the planner drives this join as a 1.38M-iteration nested loop
+            # (874 ms) because it estimates the ir↔fr join at ~4.1k rows —
+            # 334x under the actual 1.38M — and the standard fix, raising the
+            # join columns' statistics target to 1000 and re-ANALYZEing, does
+            # not flip the choice. The parallel hash join it refuses runs the
+            # same query in 271 ms. SET LOCAL pins that plan for exactly this
+            # transaction (the pool sees nothing after commit); work_mem is
+            # raised so the hash build stays in memory at city scale.
+            conn.execute("SET LOCAL enable_nestloop = off")
+            conn.execute("SET LOCAL work_mem = '64MB'")
             rows = conn.execute(
                 "SELECT fr.parent_feature_id, AVG(ir.value_numeric) "
                 "FROM indicator_result ir "
