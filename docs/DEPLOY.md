@@ -741,6 +741,37 @@ above apply unchanged, so the scratch/memory table in the previous section is
 still the one to tune. `queue.backend` stays `local`: runs are subprocesses
 of this API process, same as the community edition.
 
+### Bringing existing DuckDB projects along
+
+Switching does not have to mean starting over. With the API **stopped**:
+
+```bash
+python -m ghsci_server.migrate --data-dir /opt/ghsci/data \
+    --dsn "$GHSCI_STORAGE__DSN" --all        # or --project <id>, repeatable
+```
+
+It copies every project-scoped table plus the project's global rows, ids
+preserved so foreign keys survive, one transaction per project. The source is
+opened read-only — the tool cannot damage what it migrates from, and the open
+itself refuses to run while the API still holds the files. Artifacts do not
+move: both editions resolve them under the same `data_dir`.
+
+Verification is built in and is not a row count: after the copy, the tool
+computes the repositories' own content digests on BOTH engines — the same
+digests the cross-backend parity suite trusts — and fails loudly on any
+disagreement. A project that already exists on the target is refused, never
+overwritten; the fix for a partial failure is deleting it there (through the
+API's own project deletion) and re-running.
+
+Two translations happen in flight, both invisible when they work: every
+feature is stamped with its layer's SRID (the Postgres schema refuses SRID 0,
+and `sample_point` lives in the network's metric CRS, not 4326), and DuckDB's
+naive-UTC timestamps are made explicitly UTC so the server's `TimeZone`
+setting cannot shift them. Derived state is deliberately NOT copied: the
+registry-synced catalog tables re-sync from code at startup, and the layers
+manifest rebuilds lazily. Migrated in-flight runs sweep as orphaned on first
+startup — correctly, since the process that launched them is gone.
+
 ### Session and pool guards
 
 Set per physical connection at the adapter's own initiative; the defaults are

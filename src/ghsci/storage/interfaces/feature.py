@@ -305,6 +305,22 @@ class FeatureRepository(Protocol):
         region size. Not supported for the ``network`` layer.
         """
 
+    def digest_current_features(self, *, feature_type_slug: str) -> str:
+        """Order-independent identity of one layer's current rows.
+
+        Both adapters compute ``count | md5(sorted (id, ingestion_run_id))``
+        inside their own engine, which is what makes agreement across backends
+        a value-level claim — the cross-backend parity checks and the
+        migration tool's verification both rest on exactly this method.
+        """
+        ...
+
+    def digest_current_feature_attribute(
+        self, *, feature_type_slug: str, attribute_key: str
+    ) -> str:
+        """Identity of one feature attribute's current VALUES (not lineage)."""
+        ...
+
     def export_layer_geoparquet(
         self,
         *,

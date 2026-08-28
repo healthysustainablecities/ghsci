@@ -1,0 +1,212 @@
+"""The migration tool, end to end: a real DuckDB city into a real Postgres.
+
+The synthetic city is the same one the perf suite benchmarks — region, grid,
+sample points, containment relationships, population observations, a routable
+network sentinel and destination layers — so the copy is exercised by data
+shaped like production's, including the case that breaks naive copies:
+``sample_point`` geometry stored in the network's metric CRS while everything
+else is EPSG:4326.
+
+Verification is not re-implemented here. The tool's own gate — the repository
+digests both adapters compute in their own SQL — runs inside
+``migrate_project`` and raises on any mismatch, so these tests assert the
+things the gate cannot: the refusals, the read-only source, and that the
+migrated project actually serves through the Postgres API surface.
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+import pytest
+
+pytest.importorskip("psycopg", reason="the server extra is not installed")
+
+from ghsci.indicators.registry import indicator_registry  # noqa: E402
+from ghsci.settings.deployment import DeploymentConfig  # noqa: E402
+from ghsci.storage.duckdb import DuckdbBackend  # noqa: E402
+from ghsci.storage.ids import ConfigSnapshotId, ProjectId  # noqa: E402
+from ghsci.testing.synthetic import seed_synthetic_city  # noqa: E402
+from ghsci_server.migrate import MigrationError, migrate_project  # noqa: E402
+from tests._support.backends import POSTGRES_DSN_ENV  # noqa: E402
+
+pytestmark = pytest.mark.integration
+
+
+@pytest.fixture(scope="module")
+def duckdb_city(tmp_path_factory: pytest.TempPathFactory) -> Any:
+    """One seeded DuckDB project, shared by the module: seeding builds a real
+    routable network and is the expensive part."""
+    import ghsci.indicators.builtins  # noqa: F401 - registers the catalog
+
+    home = tmp_path_factory.mktemp("duck_city")
+    deployment = DeploymentConfig.model_validate(
+        {
+            "storage": {
+                "data_dir": str(home),
+                "global_db_path": str(home / "global.duckdb"),
+                "project_db_dir": str(home / "projects"),
+            }
+        }
+    )
+    backend = DuckdbBackend(deployment)
+    project_id = ProjectId(uuid4())
+    project = backend.open_project_backend(project_id)
+    project.indicator_catalog.sync(indicator_registry.to_manifest())
+    counts = seed_synthetic_city(
+        project, scale="small", config_snapshot_id=ConfigSnapshotId(uuid4())
+    )
+    # The global tier needs the project row itself for the copy to have a
+    # parent; the seeder works purely on the project tier.
+    from ghsci.testing import make_project_config
+
+    backend.project_config.save_intent(project_id, make_project_config())
+    backend.close_all_project_backends()
+    return deployment, project_id, counts
+
+
+@pytest.fixture
+def target(tmp_path: Path) -> Any:
+    dsn = os.environ.get(POSTGRES_DSN_ENV)
+    if not dsn:
+        pytest.skip(f"{POSTGRES_DSN_ENV} is not set")
+    from ghsci_server.storage_postgres import PostgresBackend
+
+    worker = os.environ.get("PYTEST_XDIST_WORKER", "main")
+    schema = f"ghsci_mig_{worker}_{abs(hash(str(tmp_path))) % 10**8}"
+    handle = PostgresBackend(dsn=dsn, schema=schema)
+    try:
+        yield handle
+    finally:
+        handle.drop_schemas()
+        handle.close()
+
+
+def test_a_seeded_city_migrates_and_its_digests_agree(
+    duckdb_city: Any, target: Any
+) -> None:
+    """The whole point, in one motion. ``migrate_project`` raises on any
+    digest disagreement, so success here IS the value-level parity claim —
+    including the sample_point layer, whose geometry must arrive stamped with
+    the network's metric SRID or the schema's CHECK refuses it."""
+    deployment, project_id, counts = duckdb_city
+
+    copied = migrate_project(deployment, target, project_id, report=lambda _: None)
+
+    assert copied["feature"] >= (
+        counts["grid_cells"] + counts["sample_points"] + 1  # + region
+    )
+    assert copied["observation"] > 0
+    assert copied["feature_relationship"] > 0
+    assert copied["projects"] == 1
+    # The migrated rows serve through the Postgres ports, not merely exist:
+    # the same reads the API's routes perform.
+    project = target.open_project_backend(project_id)
+    grid = project.feature.list_current_features(feature_type_slug="grid_cell")
+    assert len(grid) == counts["grid_cells"]
+    values = project.observation.list_current_values(
+        attribute_key="population_total", feature_type_slug="grid_cell"
+    )
+    assert len(values) == counts["grid_cells"]
+    # sample_point survived the SRID stamping with its metric CRS intact.
+    with target._connections.connection() as conn:
+        (srid,) = conn.execute(
+            "SELECT DISTINCT ST_SRID(geometry) FROM feature "
+            "WHERE project_id = %s AND type_slug = 'sample_point'",
+            (str(project_id),),
+        ).fetchone()
+    assert srid not in (0, None)
+
+
+def test_migration_refuses_an_existing_target_project(
+    duckdb_city: Any, target: Any
+) -> None:
+    """Re-running after success must not overwrite; the fix for a partial
+    failure is the API's own deletion, then a re-run."""
+    deployment, project_id, _ = duckdb_city
+    migrate_project(deployment, target, project_id, report=lambda _: None)
+
+    with pytest.raises(MigrationError, match="already exists"):
+        migrate_project(deployment, target, project_id, report=lambda _: None)
+
+
+def test_the_source_survives_migration_untouched(
+    duckdb_city: Any, target: Any, tmp_path: Path
+) -> None:
+    """Read-only is the contract, so prove it with bytes: the project file
+    must be identical before and after."""
+    deployment, project_id, _ = duckdb_city
+    from ghsci.storage.duckdb.backend import _resolve_project_path
+
+    source_file = _resolve_project_path(deployment, project_id)
+    before = source_file.read_bytes()
+
+    migrate_project(deployment, target, project_id, report=lambda _: None)
+
+    assert source_file.read_bytes() == before
+
+
+def test_an_unknown_project_fails_before_touching_the_target(
+    duckdb_city: Any, target: Any
+) -> None:
+    deployment, _, _ = duckdb_city
+    missing = ProjectId(uuid4())
+
+    with pytest.raises(MigrationError, match="no database file"):
+        migrate_project(deployment, target, missing, report=lambda _: None)
+    with target._connections.connection() as conn:
+        (projects,) = conn.execute("SELECT count(*) FROM projects").fetchone()
+    assert projects == 0
+
+
+def test_layer_srids_resolve_the_network_metric_crs(duckdb_city: Any) -> None:
+    """The synthetic network is EPSG:4326, so the migration above never
+    exercises the branch that matters for a real city: sample_point stored in
+    the network's METRIC CRS. Pin that resolution directly, on a copy of the
+    project file whose sentinel is doctored to a metric CRS — a copy, because
+    the fixture's source is shared and its read-only contract is load-bearing
+    in the other tests."""
+    import json
+    import shutil
+
+    import duckdb as _duckdb
+
+    from ghsci.storage.duckdb.backend import _resolve_project_path
+    from ghsci_server.migrate import _Source
+
+    deployment, project_id, _ = duckdb_city
+    original = _resolve_project_path(deployment, project_id)
+    doctored_id = ProjectId(uuid4())
+    doctored = _resolve_project_path(deployment, doctored_id)
+    doctored.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(original, doctored)
+    con = _duckdb.connect(str(doctored))
+    try:
+        # The feature table carries an RTREE index; modifying the table needs
+        # the extension that owns it, same as every real writer loads it.
+        con.execute("INSTALL spatial; LOAD spatial;")
+        (attrs_raw,) = con.execute(
+            "SELECT attributes_json FROM curated.feature "
+            "WHERE is_current = TRUE AND type_slug = 'network' LIMIT 1"
+        ).fetchone()
+        attrs = json.loads(attrs_raw) if isinstance(attrs_raw, str) else attrs_raw
+        attrs["target_crs"] = "EPSG:32633"
+        con.execute(
+            "UPDATE curated.feature SET attributes_json = ? "
+            "WHERE is_current = TRUE AND type_slug = 'network'",
+            [json.dumps(attrs)],
+        )
+    finally:
+        con.close()
+
+    source = _Source(deployment, doctored_id)
+    try:
+        srids = source.layer_srids()
+    finally:
+        source.close()
+
+    assert srids["sample_point"] == 32633
+    assert srids["__default__"] == 4326

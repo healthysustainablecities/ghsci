@@ -1,0 +1,492 @@
+"""Migrate projects from the DuckDB edition to a Postgres deployment.
+
+An operator command, run once per switch, with the API **stopped**:
+
+    python -m ghsci_server.migrate --data-dir data \\
+        --dsn postgresql://ghsci_app@db:5432/ghsci --all
+
+It copies rows, not behaviour: every table the Postgres edition scopes by
+``project_id`` plus the project's global-tier rows (the ``projects`` row, its
+config snapshots, runs, tasks, incidents), with row ids preserved so every
+foreign key survives. Artifacts do not move — both editions resolve them under
+the same ``data_dir``, so the files are already where the server edition will
+look for them.
+
+Why a table-level copy rather than replaying writes through the repositories:
+the ports are the API's surface, and an API deliberately does not expose
+everything a database holds. Retired feature/observation history, lineage
+tokens, quarantine rows and completed runs are exactly the things a port has
+no reason to accept — and exactly the things a migration must not drop.
+The repositories still get the last word twice over: the target schema is the
+one the adapter bootstrapped (every constraint the ports rely on is enforced
+on each copied row), and verification computes the **ports' own digests** on
+both sides — the same digests the cross-backend parity suite trusts — so
+"the copy is complete" is asserted by the code that will serve the data, not
+by the code that copied it.
+
+Differences between the editions, and how each is handled:
+
+* **[D1] shape.** The DuckDB edition's project tables live in a per-project
+  file and carry no ``project_id``; the Postgres edition keys one shared
+  schema by it. Every such column is stamped with the project's id.
+* **Geometry SRIDs.** DuckDB geometry carries none; the Postgres schema
+  refuses SRID 0 (``CHECK (ST_SRID(geometry) <> 0)``). Each feature is
+  stamped with its layer's CRS: EPSG:4326 for every layer except
+  ``sample_point``, which lives in the network's metric CRS — read from the
+  network sentinel, the same resolution the readers use.
+* **Naive timestamps.** DuckDB's are UTC by convention; they are made
+  explicit before Postgres sees them, not reinterpreted in a session zone.
+* **Registry-synced tables** (``dataset_preset``, ``indicator_definition``
+  and friends, ``report_definition``) are NOT copied: they are derived from
+  code and the server syncs them itself at startup. ``project_layers_manifest``
+  is not copied either — it is a cache the API rebuilds lazily, and copying it
+  would only preserve staleness. ``runs.launcher_lock_key`` stays NULL, which
+  the evidence-based reconcile treats as "launcher unknown": a migrated
+  in-flight run is swept as orphaned, which is true — its process is gone.
+
+Safety contract: the source is opened **read-only** (the tool cannot damage
+what it migrates from); the target refuses a project that already exists
+(re-running after a partial failure means deleting the target project first,
+through the API's own deletion, not overwriting); and each project is one
+transaction — there is no state in which half a project is visible.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any, cast
+
+import duckdb
+
+from ghsci.settings.deployment import DeploymentConfig
+from ghsci.storage.duckdb.backend import _resolve_project_path
+from ghsci.storage.duckdb.feature import DuckdbFeatureRepository
+from ghsci.storage.duckdb.observation import DuckdbObservationRepository
+from ghsci.storage.duckdb.scenario import DuckdbScenarioRepository
+from ghsci.storage.duckdb.threadsafe import ThreadSafeConnection
+from ghsci.storage.ids import ProjectId
+from ghsci_server.storage_postgres import PostgresBackend
+from ghsci_server.storage_postgres.backend import _PROJECT_TABLES_CHILD_FIRST
+
+#: Copied per project, parents before children — the delete order reversed,
+#: which is not a coincidence: both lists answer to the same foreign keys.
+#: ``tasks`` rides immediately after ``runs`` (it has no ``project_id`` of its
+#: own and is reached through them). The two derived tables the module
+#: docstring names are excluded on purpose.
+_SKIPPED = frozenset({"project_layers_manifest"})
+_COPY_ORDER: tuple[str, ...] = (
+    "projects",
+    *(
+        table
+        for table in reversed(_PROJECT_TABLES_CHILD_FIRST)
+        if table not in _SKIPPED
+    ),
+)
+_AFTER: dict[str, tuple[str, ...]] = {"runs": ("tasks",)}
+
+_PAGE_ROWS = 10_000
+
+
+class MigrationError(RuntimeError):
+    """A condition the operator must resolve; nothing was written."""
+
+
+# ---------------------------------------------------------------------------
+# source (DuckDB)
+# ---------------------------------------------------------------------------
+
+
+class _Source:
+    """Read-only view over one project's two DuckDB databases."""
+
+    def __init__(self, deployment: DeploymentConfig, project_id: ProjectId) -> None:
+        self.project_id = project_id
+        global_path = Path(deployment.storage.global_db_path)
+        project_path = _resolve_project_path(deployment, project_id)
+        if not global_path.is_file():
+            raise MigrationError(f"no global database at {global_path}")
+        if not project_path.is_file():
+            raise MigrationError(
+                f"project {project_id} has no database file at {project_path}"
+            )
+        # read_only is the safety contract, not an optimisation: whatever goes
+        # wrong from here, the source cannot be what it went wrong to. It also
+        # refuses to open while the API holds the file RW, which enforces the
+        # "API stopped" precondition instead of documenting it.
+        self._global = duckdb.connect(str(global_path), read_only=True)
+        self._project = duckdb.connect(str(project_path), read_only=True)
+        # Explicit rather than autoloaded: the feature read goes through
+        # ST_AsWKB, and autoload silently depends on the extension already
+        # being in the user's cache — an operator box that never ran the app
+        # would fail mid-copy with an unrelated-looking error. INSTALL is a
+        # no-op when cached and touches the extension directory, not the
+        # read-only database.
+        self._project.execute("INSTALL spatial; LOAD spatial;")
+        # The digest ports want the repository surface, and the repositories
+        # want the thread-safe wrapper every real caller hands them. Only the
+        # two repositories carrying digests are built — the full project
+        # backend cannot be, because one of its sibling repositories issues a
+        # CREATE TABLE IF NOT EXISTS in its constructor, and this connection
+        # is read-only as a matter of contract, not convenience.
+        wrapped = cast("duckdb.DuckDBPyConnection", ThreadSafeConnection(self._project))
+        scenarios = DuckdbScenarioRepository(wrapped)
+        self.feature = DuckdbFeatureRepository(wrapped, scenarios)
+        self.observation = DuckdbObservationRepository(wrapped, scenarios)
+
+    def close(self) -> None:
+        self._project.close()
+        self._global.close()
+
+    def qualified(self, table: str) -> tuple[Any, str]:
+        """The connection holding ``table`` and its schema-qualified name.
+
+        Resolved from each database's own catalog rather than a hand-kept
+        map: the project file namespaces its tables (``catalog.``/
+        ``curated.``), the global file does not, and a list here would be one
+        more thing to drift.
+        """
+        for con in (self._project, self._global):
+            row = con.execute(
+                "SELECT table_schema FROM information_schema.tables "
+                "WHERE table_name = ? AND table_schema NOT IN "
+                "('information_schema', 'pg_catalog') LIMIT 1",
+                [table],
+            ).fetchone()
+            if row is not None:
+                return con, f"{row[0]}.{table}"
+        raise MigrationError(f"table {table!r} exists in neither source database")
+
+    def columns(self, table: str) -> list[str]:
+        con, qualified = self.qualified(table)
+        schema, name = qualified.split(".")
+        rows = con.execute(
+            "SELECT column_name FROM information_schema.columns "
+            "WHERE table_schema = ? AND table_name = ? ORDER BY ordinal_position",
+            [schema, name],
+        ).fetchall()
+        return [str(r[0]) for r in rows]
+
+    def rows(
+        self, table: str, select: Sequence[str], where: str, params: list[Any]
+    ) -> Iterator[list[tuple[Any, ...]]]:
+        con, qualified = self.qualified(table)
+        cursor = con.execute(
+            f"SELECT {', '.join(select)} FROM {qualified} {where}",  # noqa: S608
+            params,
+        )
+        while page := cursor.fetchmany(_PAGE_ROWS):
+            yield page
+
+    def layer_srids(self) -> dict[str, int]:
+        """``type_slug -> SRID`` for the feature copy.
+
+        The same resolution ``storage/duckdb/_layer_crs.py`` performs:
+        everything is EPSG:4326 except ``sample_point``, which is stored in
+        the network's metric CRS, read from the network sentinel.
+        """
+        default = 4326
+        row = self._project.execute(
+            "SELECT attributes_json FROM curated.feature "
+            "WHERE is_current = TRUE AND type_slug = 'network' LIMIT 1"
+        ).fetchone()
+        srids = {"sample_point": default}
+        if row and row[0]:
+            attrs = json.loads(row[0]) if isinstance(row[0], str) else row[0]
+            crs = str(attrs.get("target_crs") or "")
+            if crs.upper().startswith("EPSG:"):
+                srids["sample_point"] = int(crs.split(":", 1)[1])
+        return {"__default__": default, **srids}
+
+
+# ---------------------------------------------------------------------------
+# target (Postgres)
+# ---------------------------------------------------------------------------
+
+
+class _Target:
+    def __init__(self, backend: PostgresBackend) -> None:
+        self.backend = backend
+        self._connections = backend._connections  # noqa: SLF001 - same edition
+        self._column_types: dict[str, dict[str, str]] = {}
+
+    def column_types(self, conn: Any, table: str) -> dict[str, str]:
+        """``column -> udt_name`` for every column Postgres has on ``table``."""
+        if table not in self._column_types:
+            rows = conn.execute(
+                "SELECT c.column_name, c.udt_name "
+                "FROM information_schema.columns c "
+                "WHERE c.table_name = %s "
+                "AND c.table_schema = ANY(current_schemas(false))",
+                (table,),
+            ).fetchall()
+            self._column_types[table] = {str(r[0]): str(r[1]) for r in rows}
+        return self._column_types[table]
+
+
+def _adapt(value: Any, udt: str) -> Any:
+    """One source value made acceptable to one Postgres column."""
+    if value is None:
+        return None
+    if udt == "jsonb":
+        from psycopg.types.json import Jsonb
+
+        return Jsonb(json.loads(value) if isinstance(value, str) else value)
+    if udt == "timestamptz" and isinstance(value, datetime) and value.tzinfo is None:
+        # DuckDB's convention is naive-UTC; saying so explicitly is what stops
+        # the server's TimeZone setting from quietly shifting every row.
+        return value.replace(tzinfo=UTC)
+    return value
+
+
+def _copy_table(
+    source: _Source,
+    target: _Target,
+    conn: Any,
+    table: str,
+    project_id: ProjectId,
+    srids: dict[str, int],
+) -> int:
+    pg_types = target.column_types(conn, table)
+    if not pg_types:
+        raise MigrationError(f"target has no table {table!r}")
+    duck_columns = source.columns(table)
+    shared = [c for c in duck_columns if c in pg_types]
+    stamp_project = "project_id" in pg_types and "project_id" not in duck_columns
+    is_feature = table == "feature"
+
+    select = [f"ST_AsWKB({c})" if is_feature and c == "geometry" else c for c in shared]
+    if table == "projects":
+        where, params = "WHERE id = ?", [str(project_id)]
+    elif table == "tasks":
+        where, params = (
+            "WHERE run_id IN (SELECT id FROM runs WHERE project_id = ?)",
+            [str(project_id)],
+        )
+    elif "project_id" in duck_columns:
+        where, params = "WHERE project_id = ?", [str(project_id)]
+    else:
+        where, params = "", []
+
+    insert_columns = list(shared) + (["project_id"] if stamp_project else [])
+    placeholders = ["%s"] * len(shared) + (["%s"] if stamp_project else [])
+    if is_feature:
+        geometry_at = shared.index("geometry")
+        # The one column that cannot be a bare placeholder: the schema refuses
+        # SRID 0, so the WKB is stamped with its layer's CRS as it lands.
+        placeholders[geometry_at] = "ST_SetSRID(ST_GeomFromWKB(%s), %s)"
+        type_slug_at = shared.index("type_slug")
+    sql = (
+        f"INSERT INTO {table} ({', '.join(insert_columns)}) "  # noqa: S608
+        f"VALUES ({', '.join(placeholders)})"
+    )
+
+    total = 0
+    with conn.cursor() as cursor:
+        for page in source.rows(table, select, where, params):
+            adapted = []
+            for row in page:
+                values: list[Any] = []
+                for index, column in enumerate(shared):
+                    value = _adapt(row[index], pg_types[column])
+                    values.append(value)
+                    if is_feature and index == geometry_at:
+                        slug = str(row[type_slug_at])
+                        values.append(srids.get(slug, srids["__default__"]))
+                if stamp_project:
+                    values.append(str(project_id))
+                adapted.append(tuple(values))
+            cursor.executemany(sql, adapted)
+            total += len(adapted)
+    return total
+
+
+# ---------------------------------------------------------------------------
+# verification — the ports' own digests, both sides
+# ---------------------------------------------------------------------------
+
+
+def _verify(source: _Source, target: PostgresBackend) -> list[str]:
+    """Value-level comparison through the repository ports.
+
+    These are the digests the cross-backend parity suite already trusts:
+    computed by each adapter's own SQL over its own store, so agreement means
+    "the code that will serve this data sees exactly what the source served" —
+    a materially stronger claim than matching row counts.
+    """
+    problems: list[str] = []
+    pg = target.open_project_backend(source.project_id)
+    duck = source
+
+    slugs = [
+        str(r[0])
+        for r in source._project.execute(  # noqa: SLF001
+            "SELECT DISTINCT type_slug FROM curated.feature ORDER BY 1"
+        ).fetchall()
+    ]
+    for slug in slugs:
+        mine = duck.feature.digest_current_features(feature_type_slug=slug)
+        theirs = pg.feature.digest_current_features(feature_type_slug=slug)
+        if mine != theirs:
+            problems.append(f"feature digest mismatch for {slug!r}: {mine} != {theirs}")
+
+    pairs = source._project.execute(  # noqa: SLF001
+        "SELECT DISTINCT o.attribute_key, f.type_slug FROM curated.observation o "
+        "JOIN curated.feature f ON f.id = o.feature_id ORDER BY 1, 2"
+    ).fetchall()
+    for attribute_key, slug in pairs:
+        mine = duck.observation.digest_current_values(
+            attribute_key=str(attribute_key),
+            feature_type_slug=str(slug),
+            include_nulls=True,
+        )
+        theirs = pg.observation.digest_current_values(
+            attribute_key=str(attribute_key),
+            feature_type_slug=str(slug),
+            include_nulls=True,
+        )
+        if mine != theirs:
+            problems.append(
+                f"value digest mismatch for ({attribute_key!r}, {slug!r}): "
+                f"{mine} != {theirs}"
+            )
+    return problems
+
+
+# ---------------------------------------------------------------------------
+# per-project driver
+# ---------------------------------------------------------------------------
+
+
+@contextmanager
+def _open_source(
+    deployment: DeploymentConfig, project_id: ProjectId
+) -> Iterator[_Source]:
+    source = _Source(deployment, project_id)
+    try:
+        yield source
+    finally:
+        source.close()
+
+
+def migrate_project(
+    deployment: DeploymentConfig,
+    target: PostgresBackend,
+    project_id: ProjectId,
+    *,
+    report: Any = print,
+) -> dict[str, int]:
+    """Copy one project and verify it. Returns per-table row counts."""
+    wrapper = _Target(target)
+    counts: dict[str, int] = {}
+    with _open_source(deployment, project_id) as source:
+        connections = target._connections  # noqa: SLF001 - same edition
+        with connections.connection() as probe:
+            exists = probe.execute(
+                "SELECT 1 FROM projects WHERE id = %s", (str(project_id),)
+            ).fetchone()
+        if exists:
+            raise MigrationError(
+                f"project {project_id} already exists on the target. Refusing to "
+                "overwrite: delete it there first (through the API's own project "
+                "deletion) and re-run."
+            )
+        srids = source.layer_srids()
+        with connections.unit_of_work(), connections.connection() as conn:
+            for table in _COPY_ORDER:
+                for name in (table, *_AFTER.get(table, ())):
+                    counts[name] = _copy_table(
+                        source, wrapper, conn, name, project_id, srids
+                    )
+        # Fresh statistics before the digests: the same post-bulk-write duty
+        # the apply path carries, for the same measured reason.
+        connections.analyze(("feature", "observation", "indicator_result"))
+        problems = _verify(source, target)
+    if problems:
+        raise MigrationError(
+            "verification failed AFTER commit — the copy is complete but "
+            "disagrees with the source; delete the target project and report "
+            "this:\n  " + "\n  ".join(problems)
+        )
+    copied = sum(counts.values())
+    report(f"  {copied} rows across {len(counts)} tables; digests match")
+    return counts
+
+
+def _project_ids(deployment: DeploymentConfig) -> list[ProjectId]:
+    """Every project the global database knows."""
+    from uuid import UUID
+
+    con = duckdb.connect(str(deployment.storage.global_db_path), read_only=True)
+    try:
+        rows = con.execute("SELECT id FROM projects ORDER BY created_at").fetchall()
+    finally:
+        con.close()
+    return [
+        ProjectId(row[0] if isinstance(row[0], UUID) else UUID(str(row[0])))
+        for row in rows
+    ]
+
+
+# ---------------------------------------------------------------------------
+# CLI
+# ---------------------------------------------------------------------------
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="python -m ghsci_server.migrate",
+        description="Copy projects from the DuckDB edition into a Postgres "
+        "deployment, then verify the copy with the repositories' own digests. "
+        "Run with the API stopped.",
+    )
+    parser.add_argument("--data-dir", required=True, type=Path)
+    parser.add_argument("--dsn", required=True)
+    parser.add_argument("--schema", default="ghsci")
+    parser.add_argument(
+        "--project",
+        action="append",
+        default=[],
+        help="project id to migrate (repeatable); default: none",
+    )
+    parser.add_argument("--all", action="store_true", help="migrate every project")
+    arguments = parser.parse_args(argv)
+    if not arguments.project and not arguments.all:
+        parser.error("nothing selected: pass --project <id> (repeatable) or --all")
+
+    deployment = DeploymentConfig.model_validate(
+        {"storage": {"data_dir": str(arguments.data_dir)}}
+    )
+    selected = (
+        _project_ids(deployment)
+        if arguments.all
+        else [ProjectId(__import__("uuid").UUID(p)) for p in arguments.project]
+    )
+    print(f"{len(selected)} project(s) to migrate")
+
+    target = PostgresBackend(dsn=arguments.dsn, schema=arguments.schema)
+    failures = 0
+    try:
+        for project_id in selected:
+            print(f"- {project_id}")
+            try:
+                migrate_project(deployment, target, project_id)
+            except MigrationError as error:
+                failures += 1
+                print(f"  FAILED: {error}", file=sys.stderr)
+    finally:
+        target.close()
+    if failures:
+        print(f"{failures} project(s) failed; the rest are complete", file=sys.stderr)
+        return 1
+    print("done")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
