@@ -1238,3 +1238,40 @@ test('an unreadable project state does not swallow the command silently', async 
 	await expect.poll(() => goto.mock.calls.length).toBeGreaterThan(0);
 	expect(runCalls().length).toBe(0);
 });
+
+test('a run the host cannot start yet says so, instead of spinning silently', async () => {
+	// A capacity deferral changes no phase status by design, so the timeline shows
+	// `pending` and nothing else — identical to a phase nobody has started. Without
+	// this banner the run simply reads as hung, which is exactly how a box sitting
+	// just under one worker's scratch budget burned hours of someone's afternoon.
+	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
+		indicators: [densityItem],
+		workflow: {
+			workflow_run_id: 'wf-waiting',
+			status: 'running',
+			scope: 'required',
+			target_phase: 'data_preparation',
+			waiting_reason:
+				'not enough free disk for an apply worker: 23.1 GB free, and each worker is budgeted 40.0 GB',
+			phases: [
+				{
+					id: 'ph-prepare',
+					phase_key: 'data_preparation',
+					position: 100,
+					status: 'pending',
+					tasks_total: 0,
+					tasks_succeeded: 0,
+					warning_count: 0,
+					freshness: 'stale'
+				}
+			]
+		}
+	});
+
+	const screen = render(Harness, { client: new QueryClient() });
+
+	await expect.element(screen.getByText('Waiting for capacity')).toBeInTheDocument();
+	// The number is the point: "waiting" alone is not actionable, and the person
+	// looking at this screen is usually the one who can free the disk.
+	await expect.element(screen.getByText(/23\.1 GB free/)).toBeInTheDocument();
+});

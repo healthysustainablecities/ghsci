@@ -207,6 +207,11 @@ class WorkflowStateResponse(BaseModel):
     scope: str
     target_phase: str
     error: str | None = None
+    # Set only while a phase is queued and the host cannot take it: an apply
+    # worker's full budget does not fit, or the concurrency ceiling is reached.
+    # Without it a deferred phase and a phase nobody has started look identical
+    # to the client — both are just `pending` — and the run reads as hung.
+    waiting_reason: str | None = None
     phases: list[PhaseSummary] = Field(default_factory=list)
 
 
@@ -262,6 +267,25 @@ def _control_plane(request: Request) -> Any:
     return plane
 
 
+def _capacity_wait_reason(
+    engine: Any, workflow_status: str, phases: list[PhaseSummary]
+) -> str | None:
+    """Why a queued phase cannot start, for a workflow that has one.
+
+    Guarded twice before asking the engine, because this rides the app's most
+    frequent poll and the answer costs a memory probe and a statvfs: a settled
+    workflow has nothing waiting, and neither does one whose phases are all
+    running or done. A cancelled workflow can still own `pending` rows, which
+    is why the status check is not just an optimisation.
+    """
+    if engine is None or workflow_status in TERMINAL_WORKFLOW_STATUSES:
+        return None
+    if not any(phase.status in ("pending", "blocked") for phase in phases):
+        return None
+    reason: str | None = engine.capacity_block_reason()
+    return reason
+
+
 def _workflow_state_response(
     *,
     workflow: Any,
@@ -269,6 +293,7 @@ def _workflow_state_response(
     registry: Any,
     backend: Any,
     include_tasks: bool,
+    engine: Any = None,
 ) -> WorkflowStateResponse:
     draft = backend.project_config.get_draft(ProjectId(UUID(workflow.project_id)))
     freshness: dict[str, Freshness] = {}
@@ -368,6 +393,7 @@ def _workflow_state_response(
         scope=workflow.scope,
         target_phase=workflow.target_phase,
         error=workflow.error,
+        waiting_reason=_capacity_wait_reason(engine, workflow.status, phases),
         phases=phases,
     )
 
@@ -401,6 +427,7 @@ async def get_project_workflow_state(
             plane=plane,
             registry=request.app.state.phase_registry,
             backend=backend,
+            engine=getattr(request.app.state, "workflow_engine", None),
             include_tasks=False,
         )
 
@@ -699,6 +726,7 @@ async def get_workflow_run(
             plane=plane,
             registry=request.app.state.phase_registry,
             backend=backend,
+            engine=getattr(request.app.state, "workflow_engine", None),
             include_tasks=True,
         )
 
