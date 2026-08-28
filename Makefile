@@ -117,11 +117,20 @@ test-perf-compare:
 # Start small locally; a scheduled runner sets CERT_SCALE=melbourne.
 CERT_SCALE ?= small
 CERT_DIR ?= reports/certification
+# duckdb (default) certifies the embedded edition against a fixture file;
+# postgres certifies the server edition against a fixture SCHEMA in the
+# cluster named by GHSCI_TEST_POSTGRES_DSN (ADR 0007 invariant 5: each
+# edition carries its own certification).
+CERT_BACKEND ?= duckdb
+ifeq ($(CERT_BACKEND),postgres)
+CERT_FIXTURE ?= $(CERT_DIR)/$(CERT_SCALE)_pg
+else
 CERT_FIXTURE ?= $(CERT_DIR)/$(CERT_SCALE).duckdb
+endif
 # The slug is part of the output name: the mean and weighted classes are
 # different certificates and collided on one filename without it.
 CERT_SLUG ?= local_walkability
-CERT_OUTPUT ?= $(CERT_DIR)/$(CERT_SCALE)-$(CERT_SLUG)-$(shell git rev-parse --short HEAD).json
+CERT_OUTPUT ?= $(CERT_DIR)/$(CERT_SCALE)-$(CERT_BACKEND)-$(CERT_SLUG)-$(shell git rev-parse --short HEAD).json
 CERT_TRIALS ?= 3
 # improvement: certify one optimization (demands the class speedup; the SAME
 # commit fails, by design).  regression: gate an unrelated change (parity
@@ -130,7 +139,7 @@ CERT_MODE ?= regression
 
 test-perf-certify:
 	@mkdir -p $(CERT_DIR)
-	@test -f $(CERT_FIXTURE) || $(PY) -m tests.perf.certify_indicator_execution prepare --scale $(CERT_SCALE) --fixture $(CERT_FIXTURE)
+	@test -f $(CERT_FIXTURE)$(if $(filter postgres,$(CERT_BACKEND)),.manifest.json) || $(PY) -m tests.perf.certify_indicator_execution prepare --backend $(CERT_BACKEND) --scale $(CERT_SCALE) --fixture $(CERT_FIXTURE)
 	$(PY) -m tests.perf.certify_indicator_execution run --fixture $(CERT_FIXTURE) --output $(CERT_OUTPUT) --trials $(CERT_TRIALS) --indicator-slug $(CERT_SLUG)
 
 test-perf-certify-compare:
