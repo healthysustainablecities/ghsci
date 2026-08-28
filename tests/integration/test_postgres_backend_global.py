@@ -37,7 +37,6 @@ from ghsci.storage.interfaces.task import TaskWrite  # noqa: E402
 from ghsci.testing import make_project_config  # noqa: E402
 from tests._support.backends import (  # noqa: E402
     POSTGRES_DSN_ENV,
-    open_project,
 )
 
 _T0 = datetime(2026, 8, 1, 12, 0, 0, tzinfo=UTC)
@@ -437,26 +436,6 @@ def test_the_manifest_upserts_per_version_and_reads_the_newest(backend: Any) -> 
 
     backend.project_layers_manifest.delete(pid)
     assert backend.project_layers_manifest.get(pid) is None
-
-
-# ---- the slices that do not exist yet -------------------------------
-
-
-def test_an_unbuilt_slice_names_itself(backend: Any) -> None:
-    """`NotImplementedTier` is what keeps ~370 contract tests as skips that say
-    what is missing rather than errors that say AttributeError. The message is
-    the work item, so it has to name the slice.
-
-    `project_config`, `open_project_backend`, `feature`, `observation`,
-    `feature_relationship`, `indicator_catalog` and the curated write batch were
-    each asserted here and removed when they landed. That is the point: this test
-    tracks the frontier and reaches zero at the last slice.
-    """
-    from ghsci_server.storage_postgres import NotImplementedTier
-
-    project = open_project(backend).backend
-    with pytest.raises(NotImplementedTier, match="loader_manifest"):
-        _ = project.loader_manifest
 
 
 # ---- session guards ---------------------------------------------------
