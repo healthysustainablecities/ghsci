@@ -309,6 +309,7 @@ module = [
     "rasterio.*",
     "gtfs_kit.*",
     "psutil.*",
+    "pyogrio.*",
     "pyrosm.*",
     "scipy.*",
     # fiona is an optional geopandas engine extra — absent in CI (import-not-found)

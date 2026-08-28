@@ -56,7 +56,7 @@ from ghsci.uploads import (
 _GEOD = Geod(ellps="WGS84")
 
 try:  # pragma: no cover - depends on geopandas engine extras present at runtime
-    from pyogrio.errors import (  # type: ignore[import-untyped]
+    from pyogrio.errors import (
         DataSourceError as _PyogrioDataSourceError,
     )
 except Exception:  # pragma: no cover

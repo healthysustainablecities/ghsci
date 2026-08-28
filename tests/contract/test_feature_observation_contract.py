@@ -992,6 +992,53 @@ def test_flatgeobuf_export_bakes_indicator_values_as_attributes(
 
 
 @pytest.mark.contract
+def test_flatgeobuf_export_aggregates_into_blocks(
+    project_backend: Any, tmp_path: Path
+) -> None:
+    """The overview representation the pyramid archive is built from — and
+    until now the one export path with NO coverage on either engine (its only
+    caller is the pmtiles builder). Two cells in one Web-Mercator block must
+    collapse to one feature keeping a REAL member id, the averaged observation
+    on the per-feature scale, and the unioned geometry."""
+    ftype, src, run = _seed(project_backend)
+    features = project_backend.feature.bulk_insert_features(
+        [
+            _feature_write(
+                ftype_id=ftype, src_id=src, run_id=run, record_ref=f"cell-{i}"
+            )
+            for i in range(2)
+        ]
+    )
+    project_backend.observation.bulk_upsert_current_observations(
+        [
+            _obs_write(
+                feature_id=feature.id, src_id=src, run_id=run, value_numeric=value
+            )
+            for feature, value in zip(features, (10.0, 30.0), strict=True)
+        ]
+    )
+    output = tmp_path / "grid_blocks.fgb"
+
+    project_backend.feature.export_layer_flatgeobuf(
+        type_slug="grid_cell",
+        output_path=output,
+        include_observation="population_total",
+        aggregate_block_m=1_000_000.0,  # one block swallows both unit squares
+    )
+
+    import duckdb as _duckdb
+
+    con = _duckdb.connect()
+    con.execute("INSTALL spatial; LOAD spatial")
+    rows = con.execute(
+        f"SELECT id, population_total FROM st_read('{output}')"  # noqa: S608
+    ).fetchall()
+    assert len(rows) == 1
+    assert rows[0][0] in {str(f.id) for f in features}
+    assert rows[0][1] == pytest.approx(20.0)
+
+
+@pytest.mark.contract
 def test_flatgeobuf_export_rejects_an_unsafe_indicator_slug(
     project_backend: Any, tmp_path: Path
 ) -> None:
