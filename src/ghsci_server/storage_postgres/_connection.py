@@ -30,6 +30,7 @@ _MIGRATIONS = (
     "0002_project.sql",
     "0003_feature_pagination.sql",
     "0004_drop_unused_ingestion_run_indexes.sql",
+    "0005_run_launcher_lock.sql",
 )
 
 
@@ -172,9 +173,37 @@ class PostgresConnections:
         if found is not None:
             self._extension_schema = str(found[0])
         self._pool.open(wait=True, timeout=30.0)
+        # The process's liveness token: a random 64-bit key locked as a SESSION
+        # advisory lock on a connection of its own, held for the process's
+        # whole lifetime. On a DEDICATED connection, never the pool — a pooled
+        # connection is recycled, and a session lock that outlives its checkout
+        # is exactly the kind of leak advisory locks are notorious for.
+        # Postgres releases session locks on disconnect, kill -9 included, so
+        # `pg_locks` holding this key IS the evidence this process is alive —
+        # the role the baseline's `flock` sidecars play. Runs opened by this
+        # process are stamped with the key; reconciliation sweeps only rows
+        # whose key nobody holds.
+        self._liveness_conn = psycopg.connect(
+            self._dsn, autocommit=True, application_name="ghsci-liveness"
+        )
+        key_row = self._liveness_conn.execute(
+            "SELECT key FROM (SELECT (random() * 9223372036854775807)::bigint "
+            "AS key) k WHERE pg_try_advisory_lock(k.key)"
+        ).fetchone()
+        if key_row is None:  # pragma: no cover - a random 64-bit collision
+            raise RuntimeError("could not acquire a launcher liveness lock")
+        self._launcher_lock_key = int(key_row[0])
+
+    @property
+    def launcher_lock_key(self) -> int:
+        """This process's liveness token, for stamping the rows it launches."""
+        return self._launcher_lock_key
 
     def close(self) -> None:
         self._pool.close()
+        liveness = getattr(self, "_liveness_conn", None)
+        if liveness is not None:
+            liveness.close()  # dropping the session releases the lock
 
     @property
     def names(self) -> dict[str, str]:
