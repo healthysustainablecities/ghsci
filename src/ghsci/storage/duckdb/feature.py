@@ -820,7 +820,15 @@ class DuckdbFeatureRepository:
                 FeatureGeoJSONRow(
                     id=row.id,
                     type_slug=row.type_slug,
-                    geometry=shapely.geometry.mapping(geom),
+                    # Round-tripped through JSON so this branch hands back
+                    # the same container types as the baseline branch above
+                    # (lists, not shapely's tuples). Identical once
+                    # serialised either way, but a caller that compares the
+                    # two reads in Python — or indexes into `coordinates` —
+                    # should not have to care which one produced the row.
+                    # `json.dumps` writes each float with `repr`, so the
+                    # values survive the trip exactly.
+                    geometry=json.loads(json.dumps(shapely.geometry.mapping(geom))),
                     name=row.name,
                     properties=_merge_obs(row.id, dict(row.attributes_json)),
                 )
