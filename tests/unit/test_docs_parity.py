@@ -183,14 +183,24 @@ def test_documented_env_vars_resolve_to_real_settings(doc: Path) -> None:
                 "pydantic-settings IGNORES this silently."
             )
             continue
+        # The FIELD half may itself be a nested path — pydantic-settings
+        # splits on every ``__`` (env_nested_delimiter), so
+        # ``GHSCI_STORAGE__POOL__MAX_SIZE`` resolves storage.pool.max_size.
+        # Walk it the same way; stopping at the first ``__`` rejected every
+        # documented pool setting as a field named 'pool__max_size'.
         annotation = sections[section_key].annotation
-        known = getattr(annotation, "model_fields", {})
-        if field.lower() not in known:
-            bad.append(
-                f"GHSCI_{section}__{field}: '{section_key}' has no "
-                f"'{field.lower()}' field. extra='forbid' makes this a "
-                "STARTUP FAILURE."
-            )
+        path = field.lower().split("__")
+        for depth, segment in enumerate(path):
+            known = getattr(annotation, "model_fields", {})
+            if segment not in known:
+                where = ".".join([section_key, *path[:depth]])
+                bad.append(
+                    f"GHSCI_{section}__{field}: '{where}' has no "
+                    f"'{segment}' field. extra='forbid' makes this a "
+                    "STARTUP FAILURE."
+                )
+                break
+            annotation = known[segment].annotation
 
     assert not bad, f"{doc.relative_to(REPO_ROOT)} documents unusable env vars:\n  " + (
         "\n  ".join(bad)
