@@ -147,6 +147,13 @@ class StorageSettings(BaseModel):
     server-backed one has a server and no path. Kept a plain string rather than a
     parsed URL type so a driver-specific DSN passes through untouched — and never
     logged, because it carries a password."""
+    schema_name: str = "ghsci"
+    """Namespace a server-backed adapter owns, for adapters that have one.
+
+    ADR 0008 D1 puts every project of one deployment in ONE shared namespace,
+    so this is per DEPLOYMENT and never per project. It exists as a setting
+    rather than a constant for a single reason: two deployments sharing one
+    server cannot both be `ghsci`. Inert for an embedded backend."""
     pool: ConnectionPoolSettings = Field(
         default_factory=lambda: ConnectionPoolSettings()
     )

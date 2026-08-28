@@ -17,6 +17,26 @@ from typing import Any
 
 from ghsci.storage.catalog_registry import RegistryDatasetPresetRepository
 from ghsci.storage.ids import ProjectId
+from ghsci.storage.interfaces.dataset_preset import DatasetPresetRepository
+from ghsci.storage.interfaces.feature import FeatureRepository
+from ghsci.storage.interfaces.feature_relationship import FeatureRelationshipRepository
+from ghsci.storage.interfaces.feature_type import FeatureTypeRepository
+from ghsci.storage.interfaces.file_asset import FileAssetRepository
+from ghsci.storage.interfaces.indicator_catalog import IndicatorCatalogRepository
+from ghsci.storage.interfaces.indicator_result import IndicatorResultRepository
+from ghsci.storage.interfaces.ingestion_quarantine import (
+    IngestionQuarantineRepository,
+)
+from ghsci.storage.interfaces.ingestion_run import IngestionRunRepository
+from ghsci.storage.interfaces.observation import ObservationRepository
+from ghsci.storage.interfaces.phase_output_marker import PhaseOutputMarkerRepository
+from ghsci.storage.interfaces.report import (
+    ReportCatalogRepository,
+    ReportRunRepository,
+)
+from ghsci.storage.interfaces.scenario import ScenarioRepository
+from ghsci.storage.interfaces.serving import ServingRepository
+from ghsci.storage.interfaces.source_catalog import SourceCatalogRepository
 from ghsci_server.storage_postgres._connection import PostgresConnections
 from ghsci_server.storage_postgres.feature import PostgresFeatureRepository
 from ghsci_server.storage_postgres.feature_relationship import (
@@ -76,34 +96,54 @@ class PostgresProjectBackend:
         # the future PostgreSQL backend" — it exists in the schema, and this
         # adapter still does not use it, because a table that duplicates the
         # registry would be a second source of truth for the same values.
-        self.dataset_preset = RegistryDatasetPresetRepository()
-        self.indicator_catalog = PostgresIndicatorCatalogRepository(connections)
-        self.source_catalog = PostgresSourceCatalogRepository(connections, project_id)
-        self.file_asset = PostgresFileAssetRepository(connections, project_id)
-        self.feature_type = PostgresFeatureTypeRepository(connections, project_id)
-        self.ingestion_run = PostgresIngestionRunRepository(connections, project_id)
-        self.scenario = PostgresScenarioRepository(connections, project_id)
+        self.dataset_preset: DatasetPresetRepository = RegistryDatasetPresetRepository()
+        self.indicator_catalog: IndicatorCatalogRepository = (
+            PostgresIndicatorCatalogRepository(connections)
+        )
+        self.source_catalog: SourceCatalogRepository = PostgresSourceCatalogRepository(
+            connections, project_id
+        )
+        self.file_asset: FileAssetRepository = PostgresFileAssetRepository(
+            connections, project_id
+        )
+        self.feature_type: FeatureTypeRepository = PostgresFeatureTypeRepository(
+            connections, project_id
+        )
+        self.ingestion_run: IngestionRunRepository = PostgresIngestionRunRepository(
+            connections, project_id
+        )
+        self.scenario: ScenarioRepository = PostgresScenarioRepository(
+            connections, project_id
+        )
         # Overlay reads need the scenario repository, as on DuckDB.
-        self.feature = PostgresFeatureRepository(connections, project_id, self.scenario)
-        self.observation = PostgresObservationRepository(
+        self.feature: FeatureRepository = PostgresFeatureRepository(
             connections, project_id, self.scenario
         )
-        self.feature_relationship = PostgresFeatureRelationshipRepository(
+        self.observation: ObservationRepository = PostgresObservationRepository(
             connections, project_id, self.scenario
         )
-        self.phase_output_marker = PostgresPhaseOutputMarkerRepository(
-            connections, project_id
+        self.feature_relationship: FeatureRelationshipRepository = (
+            PostgresFeatureRelationshipRepository(
+                connections, project_id, self.scenario
+            )
         )
-        self.indicator_result = PostgresIndicatorResultRepository(
-            connections, project_id
+        self.phase_output_marker: PhaseOutputMarkerRepository = (
+            PostgresPhaseOutputMarkerRepository(connections, project_id)
         )
-        self.serving = PostgresServingRepository(
+        self.indicator_result: IndicatorResultRepository = (
+            PostgresIndicatorResultRepository(connections, project_id)
+        )
+        self.serving: ServingRepository = PostgresServingRepository(
             connections, project_id, feature_repo=self.feature
         )
-        self.report_catalog = PostgresReportCatalogRepository(connections)
-        self.report_run = PostgresReportRunRepository(connections, project_id)
-        self.ingestion_quarantine = PostgresIngestionQuarantineRepository(
+        self.report_catalog: ReportCatalogRepository = PostgresReportCatalogRepository(
+            connections
+        )
+        self.report_run: ReportRunRepository = PostgresReportRunRepository(
             connections, project_id
+        )
+        self.ingestion_quarantine: IngestionQuarantineRepository = (
+            PostgresIngestionQuarantineRepository(connections, project_id)
         )
 
     @property
