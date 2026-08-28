@@ -6,10 +6,12 @@ differences worth naming:
 
 * ``ST_AsMVT`` is an AGGREGATE over a row set here, not a scalar over a
   struct, so the query shape is a subquery feeding ``ST_AsMVT(src.*, ...)``.
-* Stored geometry carries SRID 0 (DuckDB WKB crosses the port unlabeled), so
-  every transform is ``ST_Transform(ST_SetSRID(geom, src_srid), 3857)`` and
-  the tile envelope is set BACK to SRID 0 before the index-driven intersect —
-  PostGIS refuses mixed-SRID comparisons where DuckDB has no SRIDs at all.
+* Every stored geometry carries its true SRID (stamped by the write path;
+  the migration CHECK refuses SRID 0), so transforms are the plain
+  ``ST_Transform(geometry, 3857)`` and the intersect envelope is transformed
+  into the layer's own CRS — the same SQL a pg_tileserv or Martin function
+  layer runs. The envelope takes ``margin => buffer/extent``, the pg_tileserv
+  convention, so features entering only the buffer ring still render.
 
 Network tiles are the genuinely different path: edges live in the sentinel's
 on-disk GeoParquet, which Postgres cannot read. The tiling for that artifact
@@ -119,19 +121,18 @@ class PostgresTileReader:
         src_srid = _srid(self._layer_crs(type_slug))
         aggregate = type_slug in PYRAMID_LAYERS and z < PYRAMID_NATIVE_Z
 
-        # The intersect runs in the stored geometry's own CRS (SRID 0), so the
-        # GiST index drives it; the envelope is transformed INTO that CRS and
-        # relabeled SRID 0 to match the column.
-        envelope_own_crs = (
-            "ST_SetSRID(ST_Transform(ST_SetSRID(ST_TileEnvelope(%s, %s, %s), 3857), "
-            "%s), 0)"
-        )
-        to_3857 = f"ST_Transform(ST_SetSRID(f.geometry, {src_srid}), 3857)"
+        # The intersect runs in the stored geometry's own CRS, so the GiST
+        # index drives it; the envelope is transformed INTO that CRS. Its
+        # `margin` widens the intersect by the tile's buffer fraction — the
+        # pg_tileserv convention — so a feature entering only the buffer ring
+        # still renders instead of popping at the tile edge.
+        envelope_own_crs = "ST_Transform(ST_TileEnvelope(%s, %s, %s, margin => %s), %s)"
+        margin = float(buffer) / float(extent)
 
         if not aggregate:
             src = (
                 "SELECT ST_AsMVTGeom("
-                f"         {to_3857},"
+                "         ST_Transform(f.geometry, 3857),"
                 "          ST_TileEnvelope(%s, %s, %s), %s, %s, true) AS geom,"
                 "       f.id::text AS id, f.name AS name"
                 + obs_field
@@ -155,6 +156,7 @@ class PostgresTileReader:
                 z,
                 x,
                 y,
+                margin,
                 src_srid,
                 MAX_DYNAMIC_TILE_FEATURES,
             ]
@@ -169,7 +171,7 @@ class PostgresTileReader:
                 "  SELECT f.id::text AS id, f.name AS name"
                 + member_obs
                 + ",       f.geometry AS geometry,"
-                f"        ST_Centroid({to_3857}) AS ctr"
+                "        ST_Centroid(ST_Transform(f.geometry, 3857)) AS ctr"
                 "  FROM feature f"
                 + obs_join
                 + "  WHERE f.project_id = %s AND f.is_current AND f.type_slug = %s"
@@ -184,7 +186,7 @@ class PostgresTileReader:
                 "  LIMIT %s"
                 ") "
                 "SELECT ST_AsMVTGeom("
-                f"         ST_Transform(ST_SetSRID(geometry, {src_srid}), 3857),"
+                "          ST_Transform(geometry, 3857),"
                 "          ST_TileEnvelope(%s, %s, %s), %s, %s, true) AS geom,"
                 "       id, name"
                 + (f", {include_observation}" if include_observation else "")
@@ -197,6 +199,7 @@ class PostgresTileReader:
                 z,
                 x,
                 y,
+                margin,
                 src_srid,
                 MAX_DYNAMIC_TILE_FEATURES,
                 z,
@@ -409,9 +412,7 @@ class PostgresTileReader:
             obs_agg = f", avg(obs_value) AS {include_observation}"
             params.append(include_observation)
 
-        to_4326_wkb = (
-            f"ST_AsBinary(ST_Transform(ST_SetSRID({{g}}, {src_srid}), 4326)) AS wkb"
-        )
+        to_4326_wkb = "ST_AsBinary(ST_Transform({g}, 4326)) AS wkb"
         columns = ["id", "name"]
         if include_observation is not None:
             columns.append(include_observation)
@@ -447,8 +448,7 @@ class PostgresTileReader:
                 + member_obs
                 + ind_native
                 + ",  f.geometry AS geometry,"
-                f"  ST_Centroid(ST_Transform(ST_SetSRID(f.geometry, {src_srid}),"
-                "               3857)) AS ctr"
+                "  ST_Centroid(ST_Transform(f.geometry, 3857)) AS ctr"
                 "  FROM feature f"
                 + obs_join
                 + ind_join
