@@ -1051,3 +1051,150 @@ def test_flatgeobuf_export_rejects_an_unsafe_indicator_slug(
             output_path=tmp_path / "bad.fgb",
             include_indicators=('x"; DROP TABLE curated.feature; --',),
         )
+
+
+# ---- GeoParquet export (the analytics lane) -------------------------
+#
+# The FlatGeobuf export above feeds tippecanoe and is read once. This one
+# feeds DuckDB and is read repeatedly, so it promises two things the tile
+# export never had to: valid GeoParquet metadata (a reader must type the
+# column as geometry without being told), and a deterministic row order (so
+# a re-export of unchanged data is byte-identical, and the two engines can
+# be compared row for row).
+
+
+@pytest.mark.contract
+def test_geoparquet_export_streams_current_layer(
+    project_backend: Any, tmp_path: Path
+) -> None:
+    """The file is valid GeoParquet: DuckDB types the column as GEOMETRY off
+    the `geo` metadata alone, without an `ST_GeomFromWKB` hint from us."""
+    import duckdb as _duckdb
+
+    ftype, src, run = _seed(project_backend)
+    [feature] = project_backend.feature.bulk_insert_features(
+        [_feature_write(ftype_id=ftype, src_id=src, run_id=run)]
+    )
+    project_backend.observation.bulk_upsert_current_observations(
+        [_obs_write(feature_id=feature.id, src_id=src, run_id=run)]
+    )
+    output = tmp_path / "grid.parquet"
+
+    project_backend.feature.export_layer_geoparquet(
+        type_slug="grid_cell",
+        output_path=output,
+        include_observation="population_total",
+    )
+
+    assert output.read_bytes()[:4] == b"PAR1"
+    con = _duckdb.connect()
+    con.execute("INSTALL spatial; LOAD spatial")
+    coltype, fid, pop = con.execute(
+        "SELECT typeof(geometry), id, population_total FROM read_parquet(?)",
+        [str(output)],
+    ).fetchone()
+    assert coltype.startswith("GEOMETRY")
+    assert fid == str(feature.id)
+    assert pop == pytest.approx(100.0)
+
+
+@pytest.mark.contract
+def test_geoparquet_export_is_ordered_and_byte_stable(
+    project_backend: Any, tmp_path: Path
+) -> None:
+    """`ORDER BY id` is the contract, not an accident of scan order: a second
+    export of unchanged data must reproduce the first file exactly, which is
+    what lets a rebuilt snapshot be compared against its predecessor."""
+    ftype, src, run = _seed(project_backend)
+    features = project_backend.feature.bulk_insert_features(
+        [
+            _feature_write(
+                ftype_id=ftype, src_id=src, run_id=run, record_ref=f"cell-{i}"
+            )
+            for i in range(5)
+        ]
+    )
+    first = tmp_path / "a.parquet"
+    second = tmp_path / "b.parquet"
+
+    project_backend.feature.export_layer_geoparquet(
+        type_slug="grid_cell", output_path=first
+    )
+    project_backend.feature.export_layer_geoparquet(
+        type_slug="grid_cell", output_path=second
+    )
+
+    assert first.read_bytes() == second.read_bytes()
+    import duckdb as _duckdb
+
+    con = _duckdb.connect()
+    ids = [
+        r[0]
+        for r in con.execute("SELECT id FROM read_parquet(?)", [str(first)]).fetchall()
+    ]
+    assert ids == sorted(str(f.id) for f in features)
+
+
+@pytest.mark.contract
+def test_geoparquet_export_bakes_indicator_values(
+    project_backend: Any, tmp_path: Path
+) -> None:
+    ftype, src, run = _seed(project_backend)
+    [feature] = project_backend.feature.bulk_insert_features(
+        [_feature_write(ftype_id=ftype, src_id=src, run_id=run)]
+    )
+    _seed_indicator_value(
+        project_backend, feature_id=feature.id, slug="walkability", value=7.5
+    )
+    output = tmp_path / "grid_baked.parquet"
+
+    project_backend.feature.export_layer_geoparquet(
+        type_slug="grid_cell",
+        output_path=output,
+        include_indicators=("walkability",),
+    )
+
+    import duckdb as _duckdb
+
+    row = (
+        _duckdb.connect()
+        .execute("SELECT walkability FROM read_parquet(?)", [str(output)])
+        .fetchone()
+    )
+    assert row is not None
+    assert row[0] == pytest.approx(7.5)
+
+
+@pytest.mark.contract
+def test_geoparquet_export_refuses_to_overwrite(
+    project_backend: Any, tmp_path: Path
+) -> None:
+    _seed(project_backend)
+    output = tmp_path / "taken.parquet"
+    output.write_bytes(b"")
+
+    with pytest.raises(FileExistsError):
+        project_backend.feature.export_layer_geoparquet(
+            type_slug="grid_cell", output_path=output
+        )
+
+
+@pytest.mark.contract
+def test_geoparquet_export_rejects_network_and_unsafe_slugs(
+    project_backend: Any, tmp_path: Path
+) -> None:
+    """`network` is snapshot-by-reference — its geometry is already an
+    immutable GeoParquet artifact, so copying it per generation is refused
+    rather than silently duplicated. Slugs become column identifiers, so they
+    are validated rather than interpolated on trust."""
+    _seed(project_backend)
+    with pytest.raises(ValueError, match="network is not exported"):
+        project_backend.feature.export_layer_geoparquet(
+            type_slug="network", output_path=tmp_path / "net.parquet"
+        )
+    with pytest.raises(ValueError, match="invalid indicator slug"):
+        project_backend.feature.export_layer_geoparquet(
+            type_slug="grid_cell",
+            output_path=tmp_path / "bad.parquet",
+            include_indicators=('x"; DROP TABLE curated.feature; --',),
+        )
