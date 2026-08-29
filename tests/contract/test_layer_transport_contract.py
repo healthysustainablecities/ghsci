@@ -9,6 +9,7 @@ Covers the new ``FeatureRepository`` read methods that power the Explore view:
 
 from __future__ import annotations
 
+import struct
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -88,6 +89,43 @@ def _write(
         source_record_ref=ref,
         valid_from=datetime.now(UTC),
     )
+
+
+def _unit_square_wkb_hex(x0: float) -> str:
+    """A unit square with its lower-left corner at ``(x0, 0)`` — adjacent
+    squares share an edge without overlapping, which is what a real grid is
+    and what the coincident `_POLY_WKB_HEX` seeds deliberately are not."""
+    ring = [(x0, 0.0), (x0 + 1, 0.0), (x0 + 1, 1.0), (x0, 1.0), (x0, 0.0)]
+    body = struct.pack("<BII", 1, 3, 1) + struct.pack("<I", len(ring))
+    for px, py in ring:
+        body += struct.pack("<dd", px, py)
+    return body.hex()
+
+
+def _feature_write_at(
+    *,
+    ftype_id: FeatureTypeId,
+    src_id: DataSourceId,
+    run_id: Any,
+    record_ref: str,
+    x0: float,
+) -> FeatureWrite:
+    return FeatureWrite(
+        feature_type_id=ftype_id,
+        type_slug="grid_cell",
+        source_id=src_id,
+        ingestion_run_id=run_id,
+        geometry_wkb_hex=_unit_square_wkb_hex(x0),
+        source_record_ref=record_ref,
+        valid_from=datetime.now(UTC),
+    )
+
+
+def _seed_types_only(backend: Any) -> tuple[Any, Any, Any]:
+    """The FK ancestors without any features, for tests that place their own."""
+    grid_ft = _register_type(backend, slug="grid_cell")
+    grid_src = _source(backend, slot="population", role="population")
+    return grid_ft, grid_src, ingestion_run(backend)
 
 
 def _seed(backend: Any) -> None:
@@ -509,6 +547,40 @@ def test_a_dynamic_grid_tile_aggregates_below_its_native_zoom(
     # The native zoom is untouched by the pyramid — features stay individually
     # addressable exactly where a user can inspect them.
     assert native is None or isinstance(native, bytes)
+
+
+@pytest.mark.contract
+def test_an_aggregated_tile_of_disjoint_cells_uses_the_fast_dissolve(
+    project_backend: Any,
+) -> None:
+    """Adjacent-but-disjoint cells — the shape a real grid has.
+
+    Every other aggregate-tile test seeds COINCIDENT cells, which on Postgres
+    always trips ST_CoverageUnion's overlap error into the ST_Union fallback —
+    so the fast path's output had never met the ST_Transform that follows it,
+    and its dropped SRID (ST_CoverageUnion returns 0 where ST_Union preserves
+    the input's) shipped unseen and failed on the first real city. This seed
+    is a valid coverage, so the fast dissolve itself must produce the tile.
+    """
+    backend = project_backend
+    ftype, src, run = _seed_types_only(backend)
+    backend.feature.bulk_insert_features(
+        [
+            _feature_write_at(
+                ftype_id=ftype,
+                src_id=src,
+                run_id=run,
+                record_ref=f"cell-{index}",
+                x0=float(index),
+            )
+            for index in range(2)
+        ]
+    )
+
+    tile = backend.feature.read_layer_tile(type_slug="grid_cell", z=0, x=0, y=0)
+
+    assert isinstance(tile, bytes)
+    assert len(tile) > 0
 
 
 @pytest.mark.contract
