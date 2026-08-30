@@ -113,3 +113,40 @@ def pytest_runtest_makereport(item: pytest.Item, call: pytest.CallInfo[Any]) -> 
         report.outcome = "skipped"
         report.longrepr = (str(item.path), 0, f"Skipped: {excinfo.value}")
     return report
+
+
+# --- local Postgres auto-detection -------------------------------------------
+#
+# The Postgres legs of the contract and integration suites gate on
+# ``GHSCI_TEST_POSTGRES_DSN`` and skip without it — which, on a machine with a
+# perfectly good local cluster, means the server edition goes silently
+# untested. So when the variable is unset, probe the conventional local test
+# database once and adopt it if it answers. An explicit value always wins,
+# and an explicitly EMPTY value forces the skips, so nothing here removes the
+# operator's say.
+#
+# The probe connects to the DATABASE rather than checking the port: an
+# unrelated cluster on 5432 without a ``ghsci_test`` database would otherwise
+# turn every gated test into a fixture ERROR instead of a skip. Module level
+# rather than ``pytest_configure`` so each xdist worker resolves it the same
+# way for the price of one sub-millisecond loopback connect.
+
+_LOCAL_TEST_POSTGRES_DSN = "postgresql://127.0.0.1:5432/ghsci_test"
+
+
+def _adopt_local_postgres_if_present() -> None:
+    import os
+
+    if "GHSCI_TEST_POSTGRES_DSN" in os.environ:
+        return
+    try:
+        import psycopg
+
+        with psycopg.connect(_LOCAL_TEST_POSTGRES_DSN, connect_timeout=1):
+            pass
+    except Exception:  # no psycopg, no cluster, or no test database: keep skipping
+        return
+    os.environ["GHSCI_TEST_POSTGRES_DSN"] = _LOCAL_TEST_POSTGRES_DSN
+
+
+_adopt_local_postgres_if_present()
