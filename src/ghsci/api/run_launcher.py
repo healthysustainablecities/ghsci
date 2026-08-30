@@ -238,12 +238,20 @@ def _project_handoff(context: Any, project_id: ProjectId) -> ProjectDbHandoff | 
     ``None`` when the app carries no deployment — bare test apps assemble a
     launcher without one, and they have no real project files to protect.
 
+    ``None`` too on any backend but DuckDB. The claim is a file lock guarding
+    DuckDB's one-writer-per-file rule, and on Postgres there is no file: the
+    worker talks to the same server the API does, and duplicate-run refusal is
+    the run launcher lock's job. Before this guard, a Postgres deployment still
+    claimed the (unused) project file on every launch — and a relaunch died
+    with ``ProjectDbBusy`` against the API's own leftover claim, on a database
+    nothing was going to open.
+
     A ``ProjectDbBusy`` here means somebody already owns this project, which is a
     genuine refusal to start a second worker on it, so it propagates: the caller's
     handler records the run as failed to spawn, which is exactly what happened.
     """
     deployment = getattr(context, "deployment", None)
-    if deployment is None:
+    if deployment is None or deployment.storage.backend != "duckdb":
         return None
     from ghsci.storage.duckdb.backend import _resolve_project_path
 
