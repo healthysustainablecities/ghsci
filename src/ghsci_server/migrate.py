@@ -119,6 +119,15 @@ class _Source:
         # wrong from here, the source cannot be what it went wrong to. It also
         # refuses to open while the API holds the file RW, which enforces the
         # "API stopped" precondition instead of documenting it.
+        #
+        # One amendment, made explicitly rather than discovered: a project
+        # file created before the current schema (the first cities predate
+        # `catalog.input_generation`) is upgraded IN PLACE first — the same
+        # migration pass every normal RW open performs, run once here because
+        # a read-only connection cannot, and the digest ports (rightly) assume
+        # a migrated file. Data rows are untouched; a current-schema file gets
+        # no write at all, which the byte-identical test pins.
+        self._upgrade_schema_if_stale(project_path)
         self._global = duckdb.connect(str(global_path), read_only=True)
         self._project = duckdb.connect(str(project_path), read_only=True)
         # Explicit rather than autoloaded: the feature read goes through
@@ -138,6 +147,32 @@ class _Source:
         scenarios = DuckdbScenarioRepository(wrapped)
         self.feature = DuckdbFeatureRepository(wrapped, scenarios)
         self.observation = DuckdbObservationRepository(wrapped, scenarios)
+
+    @staticmethod
+    def _upgrade_schema_if_stale(project_path: Path) -> None:
+        probe = duckdb.connect(str(project_path), read_only=True)
+        try:
+            missing = (
+                probe.execute(
+                    "SELECT count(*) = 0 FROM information_schema.tables "
+                    "WHERE table_schema = 'catalog' "
+                    "AND table_name = 'input_generation'"
+                ).fetchone()
+                or (True,)
+            )[0]
+        finally:
+            probe.close()
+        if not missing:
+            return
+        from ghsci.storage.duckdb.backend import _PROJECT_MIGRATIONS
+        from ghsci.storage.duckdb.migrations import MigrationRunner
+
+        print("  upgrading a pre-current-schema project file in place")
+        writer = duckdb.connect(str(project_path))
+        try:
+            MigrationRunner(writer).apply_directory(_PROJECT_MIGRATIONS)
+        finally:
+            writer.close()
 
     def close(self) -> None:
         self._project.close()
@@ -251,18 +286,61 @@ def _copy_table(
     table: str,
     project_id: ProjectId,
     srids: dict[str, int],
+    known_slugs: list[str],
 ) -> int:
     pg_types = target.column_types(conn, table)
     if not pg_types:
         raise MigrationError(f"target has no table {table!r}")
-    duck_columns = source.columns(table)
+    try:
+        duck_columns = source.columns(table)
+    except MigrationError:
+        # Project files are created at different points in the schema's
+        # history, and an old project legitimately predates a newer table —
+        # `input_generation` did not exist for the first cities. Absent in the
+        # SOURCE means "this project has no such rows", which is zero to copy,
+        # not a failure. Absent in the TARGET stays fatal above: that is a
+        # deployment whose bootstrap did not run, and copying around it would
+        # hide real breakage.
+        return 0
     shared = [c for c in duck_columns if c in pg_types]
     stamp_project = "project_id" in pg_types and "project_id" not in duck_columns
     is_feature = table == "feature"
 
     select = [f"ST_AsWKB({c})" if is_feature and c == "geometry" else c for c in shared]
+    params: list[Any]
     if table == "projects":
         where, params = "WHERE id = ?", [str(project_id)]
+    elif table == "indicator_result_set":
+        where, params = (
+            "WHERE project_id = ? AND list_contains(?::VARCHAR[], indicator_slug)"
+            if "project_id" in duck_columns
+            else "WHERE list_contains(?::VARCHAR[], indicator_slug)",
+            (
+                [str(project_id), known_slugs]
+                if "project_id" in duck_columns
+                else [known_slugs]
+            ),
+        )
+    elif table == "indicator_result":
+        # Follows its set's filter through the foreign key, the same way the
+        # task copy follows runs.
+        where, params = (
+            "WHERE result_set_id IN (SELECT id FROM curated.indicator_result_set "
+            "WHERE list_contains(?::VARCHAR[], indicator_slug))",
+            [known_slugs],
+        )
+    elif table == "file_asset":
+        # The DuckDB repository appends a fresh row per registration, so a
+        # rebuilt artifact accumulates history under one storage_uri; the
+        # Postgres repository is idempotent per URI and its unique index says
+        # so. Migrating the duplicates would trip that index, so the copy
+        # keeps what Postgres itself would have kept: the most recent
+        # registration of each URI.
+        where, params = (
+            "QUALIFY row_number() OVER (PARTITION BY storage_uri "
+            "ORDER BY created_at DESC, id DESC) = 1",
+            [],
+        )
     elif table == "tasks":
         where, params = (
             "WHERE run_id IN (SELECT id FROM runs WHERE project_id = ?)",
@@ -397,11 +475,37 @@ def migrate_project(
                 "deletion) and re-run."
             )
         srids = source.layer_srids()
+        # The registry-synced tables are skipped by the copy because the app
+        # syncs them itself — at STARTUP, which by definition has not happened
+        # on a target being migrated into. indicator_result_set carries a real
+        # foreign key onto indicator_definition, so the sync happens here
+        # first, through the same repository call startup makes. Result sets
+        # naming a slug today's code no longer defines cannot land (nothing
+        # could serve them: /indicators reads the registry); they are skipped
+        # with their per-feature rows, and counted out loud rather than
+        # silently.
+        import ghsci.indicators.builtins  # noqa: F401 - registers the catalog
+        from ghsci.indicators.registry import indicator_registry
+
+        manifest = indicator_registry.to_manifest()
+        target.open_project_backend(project_id).indicator_catalog.sync(manifest)
+        known = sorted({definition.slug for definition in manifest.definitions})
+        retired_row = source._project.execute(  # noqa: SLF001
+            "SELECT count(*) FROM curated.indicator_result_set "
+            "WHERE NOT list_contains(?::VARCHAR[], indicator_slug)",
+            [known],
+        ).fetchone()
+        retired = int(retired_row[0]) if retired_row else 0
+        if retired:
+            report(
+                f"  skipping {retired} result set(s) whose indicator slug is "
+                "no longer in the registry (nothing could serve them)"
+            )
         with connections.unit_of_work(), connections.connection() as conn:
             for table in _COPY_ORDER:
                 for name in (table, *_AFTER.get(table, ())):
                     counts[name] = _copy_table(
-                        source, wrapper, conn, name, project_id, srids
+                        source, wrapper, conn, name, project_id, srids, known
                     )
         # Fresh statistics before the digests: the same post-bulk-write duty
         # the apply path carries, for the same measured reason.

@@ -201,7 +201,17 @@ class PostgresTileReader:
                 "), block AS ("
                 "  SELECT min(id) AS id, min(name) AS name"
                 + obs_agg
-                + ",       {dissolve}(geometry) AS geometry"
+                # ST_SetSRID around the dissolve because ST_CoverageUnion
+                # RETURNS SRID 0 where ST_Union preserves the input's — found
+                # in production serving, not review: the layer-transport
+                # contract seeds coincident cells, which always trip the
+                # overlap fallback, so the fast path's output had never met
+                # the ST_Transform that follows it. The fallback's ST_Union
+                # keeps its SRID and the wrapper is then a no-op, so one
+                # expression serves both.
+                + ",       ST_SetSRID({dissolve}(geometry), "
+                + str(int(src_srid))
+                + ") AS geometry"
                 "  FROM member"
                 f"  GROUP BY floor(ST_X(ctr) / {block!r}),"
                 f"           floor(ST_Y(ctr) / {block!r})"
