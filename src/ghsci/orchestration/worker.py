@@ -193,6 +193,37 @@ def _resolve_run_phases(
     }
 
 
+def _open_project_backend_for(deployment: Any, project_id: Any) -> ProjectBackend:
+    """The worker's project-tier handle, honouring ``storage.backend``.
+
+    DuckDB keeps its standalone open — exclusive file writer, no global
+    handle, lease riding on the backend. Every other backend resolves through
+    the same registry the composition root uses, which means loading the
+    edition overlay first: this subprocess never built an app, so nothing has
+    registered the adapter yet. Until this branch existed the worker hardcoded
+    the DuckDB open, and a Postgres deployment computed every run into a
+    project file the API no longer reads.
+    """
+    if deployment.storage.backend == "duckdb":
+        from ghsci.storage.duckdb.worker_storage import (
+            open_project_backend_standalone,
+        )
+
+        return open_project_backend_standalone(deployment, project_id)
+
+    from ghsci.editions import load_edition_overlay
+    from ghsci.storage.manager import StorageManager
+
+    load_edition_overlay(deployment.edition)
+    backend = StorageManager(deployment=deployment).open_project_backend(project_id)
+    # Same startup duty the DuckDB standalone performs inside its helper: a
+    # crashed predecessor's in-flight rows must not read as current.
+    if deployment.executor.reconcile_orphaned_at_startup:
+        backend.ingestion_run.reconcile_orphaned()
+        backend.indicator_result.reconcile_orphaned()
+    return backend
+
+
 def main() -> int:
     # Die with the API. A subprocess child outlives a parent killed without running
     # our lifespan cleanup (kill -9, a --reload restart, a crash), keeping the
@@ -297,11 +328,7 @@ def main() -> int:
             trace_id=trace_id_from_traceparent(job.trace_context),
         )
 
-        from ghsci.storage.duckdb.worker_storage import (
-            open_project_backend_standalone,
-        )
-
-        project_backend = open_project_backend_standalone(deployment, job.project_id)
+        project_backend = _open_project_backend_for(deployment, job.project_id)
 
         from ghsci.indicators import indicator_registry
 
