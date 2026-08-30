@@ -143,3 +143,10 @@ reports/sweep/
 CLAUDE.md
 prompts/
 bench/scratch/
+
+# Manual bench-campaign measurements: append-per-run JSONL, local-only.
+# Conclusions get promoted to reports/benchmarks/ like every other campaign.
+bench/results/
+
+# Stray root-level SvelteKit output (the real one lives under svelte/).
+/.svelte-kit/
