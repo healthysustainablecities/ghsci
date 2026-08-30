@@ -507,9 +507,15 @@ def migrate_project(
                     counts[name] = _copy_table(
                         source, wrapper, conn, name, project_id, srids, known
                     )
-        # Fresh statistics before the digests: the same post-bulk-write duty
-        # the apply path carries, for the same measured reason.
-        connections.analyze(("feature", "observation", "indicator_result"))
+        # Fresh statistics on EVERY copied table before the digests — the same
+        # post-bulk-write duty the apply path carries, and the list must be the
+        # copy list, not the "big three". The first cut analyzed only
+        # feature/observation/indicator_result, and the planner, still
+        # estimating one relationship row for a project that had 125k, ran the
+        # reporting-scope recursion as a per-level join-filter over the whole
+        # project's relationships: the values endpoint ran for minutes and the
+        # UI showed an empty map. One ANALYZE took it to 1.2 s.
+        connections.analyze(tuple(counts))
         problems = _verify(source, target)
     if problems:
         raise MigrationError(
