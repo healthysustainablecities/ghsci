@@ -15,3 +15,4 @@ src/lib/api/schema.d.ts
 /src/lib/paraglide/
 /project.inlang/.meta.json
 /project.inlang/README.md
+/project.inlang/cache/
