@@ -121,7 +121,11 @@ def indicator_thunks(
                 project_id=project_id,
                 config_snapshot_id=_snapshot_id(workflow),
                 config_json=config.model_dump_json(),
-                deployment_json=context.deployment.model_dump_json(),
+                deployment_json=context.deployment.model_dump_json(
+                    # The worker must receive real secrets (a masked
+                    # DSN crashes libpq); see settings.TransportableSecret.
+                    context={"reveal_secrets": True}
+                ),
                 indicator_slugs=list(args.indicator_slugs),
                 indicator_params_by_slug=args.params_by_slug,
                 disabled_indicator_slugs=list(args.disabled_slugs),
@@ -394,7 +398,11 @@ def data_preparation_thunks(
                 project_id=project_id,
                 config_snapshot_id=snapshot.id,
                 config_json=config.model_dump_json(),
-                deployment_json=context.deployment.model_dump_json(),
+                deployment_json=context.deployment.model_dump_json(
+                    # The worker must receive real secrets (a masked
+                    # DSN crashes libpq); see settings.TransportableSecret.
+                    context={"reveal_secrets": True}
+                ),
                 canonical_pop_params=static.canonical_pop_params,
                 canonical_osm_params=static.canonical_osm_params,
                 canonical_region_params=static.canonical_region_params,
