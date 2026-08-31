@@ -54,9 +54,17 @@ def _all_slugs() -> set[str]:
     import ghsci.indicators.builtins.access_scores as access_scores
     import ghsci.indicators.builtins.accessibility as accessibility
     import ghsci.indicators.builtins.composites as composites
+    import ghsci.indicators.builtins.grid_accessibility as grid_accessibility
     import ghsci.indicators.builtins.population_per_sqkm as population
 
-    for module in (accessibility, access_scores, composites, rollups, population):
+    for module in (
+        accessibility,
+        access_scores,
+        composites,
+        grid_accessibility,
+        rollups,
+        population,
+    ):
         importlib.reload(module)
     return {s.slug for s in indicator_registry.all_specs()}
 
@@ -106,13 +114,7 @@ def test_family_3_registers_three_composites() -> None:
 
 
 def test_total_v1_indicator_count_after_accessibility_producers() -> None:
-    """48 = population_per_sqkm (1) + accessibility producers (8 distance +
-    2 sample-point density = 10) + Family 1 access scores (8) + Family 3
-    composites (3) + every grid/region rollup (26). The former Family 2-gc/4/5
-    modules are now one generated ``_rollups`` table, so importing it brings all
-    26 rollups at once (the old 2-gc-only intermediate count is unreconstructable).
-    The 4 region covariates aren't reloaded here → 48; the full catalog is 52
-    (see ``test_indicator_covariates`` + ``test_rollup_catalog_snapshot``)."""
+    """Nine direct grid scores replace nine sample-to-grid access rollups."""
     slugs = _all_slugs()
     assert len(slugs) == 48
 

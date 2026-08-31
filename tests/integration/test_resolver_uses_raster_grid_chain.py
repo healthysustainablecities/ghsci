@@ -47,6 +47,7 @@ from ghsci.settings import (
     RegionFromBounds,
     SourceSelection,
 )
+from ghsci.settings.population import PopulationConfig
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId, RunId
 from ghsci.testing import (
     make_osm_source,
@@ -107,6 +108,10 @@ FULL_CHAIN = [
 def _project_config(raster_path: Path) -> ProjectConfig:
     return make_project_config(
         name="test-las-palmas-via-resolver",
+        # This integration fixture certifies the raster-native chain and uses
+        # intentionally coarse 0.05-degree pixels. Pin that strategy instead
+        # of inheriting the product's 100 m metric-grid default.
+        population_config=PopulationConfig(grid_method="raster_pixels"),
         population=make_population_source(
             params={
                 "source_path": str(raster_path),
@@ -247,15 +252,18 @@ def test_street_network_config_maps_to_network_params(
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("origin_model", ["street_sample_points", "grid"])
-def test_street_network_origin_model_reaches_sample_points_params(
+@pytest.mark.parametrize(
+    ("pedestrian_sample_model", "resolved_origin_model"),
+    [("network", "street_sample_points"), ("grid", "grid")],
+)
+def test_pedestrian_sample_model_reaches_sample_points_params(
     project_backend: tuple[Any, Any, ProjectId, ConfigSnapshotId],
     tmp_path: Path,
-    origin_model: str,
+    pedestrian_sample_model: str,
+    resolved_origin_model: str,
 ) -> None:
-    """``street_network.origin_model`` is Layer-B intent, so the resolver
-    forwards it (resolver-owned) into ``params_by_role["sample_points"]`` —
-    not via the overrides dict — driving SamplePointLoader's generation path."""
+    """Public pedestrian support resolves to the loader's internal parameter
+    without affecting generic grid accessibility."""
     from ghsci.settings import StreetNetworkConfig
 
     _backend, pb, _pid, _snap = project_backend
@@ -271,11 +279,13 @@ def test_street_network_origin_model_reaches_sample_points_params(
                 "validate_as_cog": False,
             },
         ),
-        street_network=StreetNetworkConfig(origin_model=origin_model),
+        street_network=StreetNetworkConfig(
+            pedestrian_sample_model=pedestrian_sample_model
+        ),
     )
 
     sp = resolve_apply_args(cfg, pb).params_by_role["sample_points"]
-    assert sp["origin_model"] == origin_model
+    assert sp["origin_model"] == resolved_origin_model
 
 
 @pytest.mark.integration

@@ -16,6 +16,7 @@ Where the kernels live:
 
 | Module (`src/ghsci/indicators/builtins/`) | Contains |
 |---|---|
+| [`grid_accessibility.py`](../../src/ghsci/indicators/builtins/grid_accessibility.py) | population-independent grid origins, distances and public grid accessibility scores |
 | [`accessibility.py`](../../src/ghsci/indicators/builtins/accessibility.py) | the `direct` distance + neighbourhood-density producers (the per-sample-point Dijkstra core that used to be `AccessibilityLoader`) |
 | [`access_scores.py`](../../src/ghsci/indicators/builtins/access_scores.py) | the sample-point access scores |
 | [`composites.py`](../../src/ghsci/indicators/builtins/composites.py) | `sp_access_pt_any_score`, `sp_daily_living_score`, `sp_walkability_index` |
@@ -23,8 +24,9 @@ Where the kernels live:
 | [`covariates.py`](../../src/ghsci/indicators/builtins/covariates.py) | region- and grid-grain reporting covariates |
 | [`population_per_sqkm.py`](../../src/ghsci/indicators/builtins/population_per_sqkm.py) | the population vertical slice's headline indicator |
 
-> **Accessibility metrics are indicators, not a loader.** The per-sample-point
-> network distances and neighbourhood densities (the multi-source Dijkstra) are
+> **Accessibility metrics are indicators, not a loader.** Generic accessibility
+> derives origins from every grid cell in memory and writes direct grid results.
+> The specialised per-sample-point network distances and neighbourhood densities are
 > scalar `direct` producer indicators in `accessibility.py`, not a loader's
 > observations. They read `FeatureInput("network"/"sample_point"/destination)` +
 > `ObservationInput("population_total")`, rebuild the routable graph from the
@@ -48,6 +50,15 @@ The registry list is the app-wide catalog; **what a given project computes is a 
 Every `IndicatorResultInput` names a slug in the same registry, and every `FeatureInput` / `ObservationInput` leaf is produced by a loader documented in [`05_DATA_PIPELINE.md`](05_DATA_PIPELINE.md). That closure is what makes the catalog schedulable, and the planner enforces it — this document asserting it would prove nothing.
 
 ## Method notes
+
+### Generic grid accessibility
+
+Each public `pct_access_*` indicator derives one origin from every AOI grid
+cell, connects it to the active mode-specific network, and computes and scores
+the nearest destination in one fused pass. It has no population or
+`sample_point` input; unreachable origins are explicit zeroes.
+Population appears only in the `pop_pct_access_*` regional rollup. See
+[`ACCESSIBILITY_ANALYSIS_PIPELINE.md`](ACCESSIBILITY_ANALYSIS_PIPELINE.md).
 
 ### Distance + density producers (`direct`, `sample_point`)
 
@@ -77,7 +88,7 @@ Under the default `reference="within_city"` the walkability kernel needs no benc
 
 A rollup **is** a derived indicator: the coarser grain is the finer grain aggregated up, changing only the grain and never the quantity. They are not hand-authored across parallel modules — they are generated from one declared table, [`_rollups.py`](../../src/ghsci/indicators/builtins/_rollups.py) (`ROLLUPS` → the `@indicator` registry), reusing the existing aggregation kernels and the declarative `IndicatorResultInput(grouped_by=…, aggregation=…)` the worker already executes. `tests/unit/test_rollup_catalog_snapshot.py` pins the resulting catalog contract byte-for-byte.
 
-- **`grid_cell` rollups** are the arithmetic mean of the sample-point base, grouped via `IndicatorResultInput(grouped_by="grid_cell")`. The `pct_access_*` ones carry `AggregationOutputParams.output`: **default `percent`** (mean ×100, `unit="percent_0_100"`, published); opt-in `fraction` ([0, 1]). The index rollups (`local_daily_living`, `local_walkability`) are not scaled.
+- **`grid_cell` rollups** are retained for pedestrian sample-point composites and densities (`local_daily_living`, `local_walkability`, neighbourhood densities). Generic `pct_access_*` values are authored directly at grid grain and are not rollups.
 - **`region` rollups** are **coverage-weighted population means** of the grid base: each cell's value is weighted by `population_total × analysis_region_overlap_fraction`, so a cell straddling the analysis-region boundary contributes only the people who live inside. The two factors are multiplied at compute time, never stored pre-multiplied — a coverage-adjusted population observation would go stale the moment a scenario overrode `population_total`. Every region-grain row is stamped with that boundary-allocation assumption in `lineage_json`. The `pop_pct_access_*` rollups weight the already-percent grid values (no re-scaling), so they inherit `unit="percent_0_100"`.
 
 `grouped_by` resolution here is a **direct** parent-relationship lookup (one closure level), not a transitive closure walk: `sample_point.parent_type_slug='grid_cell'` and `grid_cell.parent_type_slug='region'`. The worker reads current relationships from `curated.feature_relationship` for kind=`spatial_containment` and groups by `parent_feature_id`. The transitive closure-walk primitive in [`10_INDICATOR_EXECUTION.md`](10_INDICATOR_EXECUTION.md) §"`grouped_by` resolution" is implemented for spec completeness but no v1 indicator uses it.
@@ -96,12 +107,15 @@ The covariates are the region- and grid-grain reporting fields that accompany th
 Ingest loaders (apply run): Region, RasterGrid, Osm, Network, SamplePoint, Poi,
                             OpenSpace (+ Gtfs when transit configured) — produce
                             the curated features the producers consume.
-Producers (compute run) → sp_distance_*_m, sp_local_nh_avg_*: read network +
+Grid access producers   → pct_access_*: read network + every grid cell +
+                            destination features; route + score in one pass,
+                            with no population/sample points
+Pedestrian producers    → sp_distance_*_m, sp_local_nh_avg_*: read network +
                             sample_point + destination features + population_total
                             observations; run the Dijkstra/density.
 Access scores           → their sp_distance_*_m producer (IndicatorResultInput)
 Sample-point composites → access-score + density-producer results
-grid_cell rollups       → sample-point results grouped to grid_cell
+grid_cell rollups       → pedestrian sample-point results grouped to grid_cell
 region rollups          → grid_cell results grouped to region + population weights
 Covariates              → region + network/sample_point features + population_total
                             (direct, region-clipped; no new producers)

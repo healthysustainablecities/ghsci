@@ -197,7 +197,7 @@ this into `NetworkLoaderParams` (§5.4), supplying identity + `target_crs` itsel
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `profile` | `Literal["ghsci_pedestrian","walking","cycling","driving"]` | `"ghsci_pedestrian"` | Versioned travel-mode profile used to select OSM ways and set directionality. Changing it invalidates prepared data and downstream results. |
-| `origin_model` | `Literal["street_sample_points","grid"]` | `"street_sample_points"` | Where accessibility origins come from. `street_sample_points` (GHSCI method, Liu et al. 2022) interpolates points along the network every `interval_m`; `grid` (industry-standard — r5py / Conveyal / IPEA) places one origin per population grid-cell centroid. Both emit `sample_point` features into the **same** indicator graph — the selector never changes an indicator's definition; under `grid` each cell has exactly one origin so per-cell aggregation is an identity. |
+| `pedestrian_sample_model` | `Literal["network","grid"]` | `"network"` | Spatial support for pedestrian walkability metrics. Generic accessibility always derives origins from all analysis-grid cells. |
 | `simplify` | `bool` | `True` | Run `osmnx.simplify_graph` (collapse degree-2 chain nodes into edge geometry) — the standard routable graph. `False` for raw shape-vertex topology. |
 | `builder_backend` | `Literal["legacy_osmnx_xml","columnar_v1"]` | `"columnar_v1"` | Construction backend. The certified graph-free builder is the default; legacy remains an explicit rollback. |
 | `fallback_to_legacy_on_compatibility_error` | `bool` | `False` | If explicitly enabled, retry legacy only when the columnar runtime/dependency is unavailable. Scientific, source, projection, and resource failures never fall back. |
@@ -217,7 +217,7 @@ Three typed top-level sections configure the OSM-derived accessibility pipeline:
 `sample_points` and `poi` (below) plus `street_network` (§2.6). They replace the
 former `ProjectSources.*_overrides` dicts (same defaults, now validated). Each
 holds **only operator-facing** knobs; resolver-owned identity (`feature_type_id`,
-`region_record_ref`, CRS pins, `target_year`, `origin_model`) is wired by the
+`region_record_ref`, CRS pins, `target_year`, internal sample model) is wired by the
 resolver and structurally absent from these models (`extra="forbid"`).
 
 The accessibility *indicator* knobs (routing radius `accessibility_distance_m`,
@@ -228,7 +228,7 @@ are **not** here — they are per-indicator and live under
 indicator's parameter schema.
 
 **`sample_points: SamplePointsConfig`** — origin sampling (only when
-`street_network.origin_model="street_sample_points"`).
+`street_network.pedestrian_sample_model="network"`).
 
 | Field | Type | Default | Description |
 |---|---|---|---|
@@ -608,11 +608,11 @@ source modes".
 | `nodata_policy` | `Literal["zero","error","missing"]` | `error` | What the source product's NoData *means*: `zero` (unpopulated — ocean/outside the modelled extent; only where the product documents it, as the shipped population presets do), `error` (safe default — refuse to guess), `missing` (unknown; the cell is emitted with a null observation and the regional aggregate refuses). |
 | `threshold` | `Threshold` | `{enabled:false}` | Drop cells whose stamped value (after optional rounding) is below `value`, in the ingestion Filter phase. Off by default (grid built complete). Set `{enabled:true, value:1.0}` to drop sub-1-person cells. |
 | `round_value` | `bool` | `False` | Raster-pixel compatibility option. Allocated grids reject it because rounding breaks count conservation. |
-| `grid_method` | `Literal["raster_pixels","metric_regular","canonical"]` | `"raster_pixels"` | Grid construction strategy. See table below. |
+| `grid_method` | `Literal["raster_pixels","metric_regular","canonical"]` | `"metric_regular"` | Grid construction strategy. See table below. |
 | `active_grid_name` | `str \| None` | `None` | Required by canonical mode; immutable grid-registry name such as `g1_mollweide_100m`. |
 | `dataset_id` | `str \| None` | `None` | Required by canonical mode; certified dataset identity, or `custom:<lowercase SHA-256>` for an operator declaration bound to the source bytes. |
 | `value_semantics` | `Literal["count","density"] \| None` | `None` | Metric and canonical allocation accept only explicit `count`; never inferred from filename or unit. |
-| `grid_size_m` | `float \| None` | `None` | Fishnet cell size in metres. Required when `grid_method="metric_regular"` (common default `100.0`). |
+| `grid_size_m` | `float \| None` | `100.0` | Fishnet cell size in metres for `grid_method="metric_regular"`. |
 | `grid_crs` | `str \| None` | `None` | Projected, metre-based CRS for `metric_regular`; geographic and non-metre CRSs are rejected. When unset, the region selects its local UTM CRS. |
 | `validate_as_cog` | `bool` | `True` | Run `rio-cogeo` COG-validation before reading. Set `False` for dev workflows with plain GeoTIFFs. |
 | `stac_metadata` | `dict \| None` | `None` | Optional authoritative STAC asset metadata; canonical mode validates Projection/Raster extension fields against the opened raster and records absence as a provenance warning. |
@@ -1011,7 +1011,7 @@ sources:
 # and not configurable here.
 street_network:
   profile: "ghsci_pedestrian"  # ghsci_pedestrian | walking | cycling | driving
-  origin_model: "street_sample_points"   # or "grid"
+  pedestrian_sample_model: "network"   # or "grid"
   simplify: true            # standard routable graph (default)
   retain_all: false
 

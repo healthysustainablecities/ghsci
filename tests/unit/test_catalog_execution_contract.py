@@ -197,13 +197,15 @@ def test_catalog_pushdown_coverage_does_not_erode() -> None:
     for spec in indicator_registry.all_specs():
         for strategy in _strategies(spec).values():
             counts[strategy] = counts.get(strategy, 0) + 1
-    # 94 resolved aliases across 55 indicators (weight and coverage-multiplier
-    # aliases are consumed by the aggregation and never resolved on their own).
+    # Direct grid accessibility replaces nine relational mean rollups. Eight
+    # destination families each read network + grid + region + destination;
+    # pt_any reads the two already-pushed-down result maps. Weight and coverage
+    # multiplier aliases are consumed by aggregation and not resolved alone.
     assert counts == {
-        "rollup_pushdown": 26,
-        "feature_spatial_pushdown": 22,
-        "feature_rows_flat": 19,
-        "result_values_pushdown": 17,
+        "rollup_pushdown": 17,
+        "feature_spatial_pushdown": 46,
+        "feature_rows_flat": 27,
+        "result_values_pushdown": 19,
         "feature_attribute_grouped": 2,
         # The one remaining flat observation is ``sp_walkability_index``'s
         # benchmark reference — a handful of rows on a singleton feature, where

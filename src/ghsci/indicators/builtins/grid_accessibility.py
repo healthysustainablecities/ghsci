@@ -1,0 +1,376 @@
+"""Population-independent accessibility on the canonical analysis grid.
+
+The grid cell is the durable spatial support.  Origins are derived from cell
+geometry in memory for each mode-specific network run; they are not persisted
+as features and are never filtered by population.  Population enters only in
+the regional rollups declared in :mod:`ghsci.indicators.builtins._rollups`.
+
+Pedestrian street samples remain a separate support for the published
+walkability methodology.  Both supports reuse the same graph, edge index,
+destination preparation, and bounded multi-source shortest-path engine.
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Iterable
+from dataclasses import dataclass
+from typing import Any, Self
+
+import shapely
+from pydantic import PositiveFloat, model_validator
+
+from ghsci.indicators.builtins._accessibility_config import (
+    _CURATED_CRS,
+    DESTINATION_CATEGORIES,
+    _DestSpec,
+)
+from ghsci.indicators.builtins._accessibility_core import (
+    NetworkLocation,
+    _batch_nearest_distance,
+    connect_points_to_network,
+    distance_from_network_location,
+)
+from ghsci.indicators.builtins._factory import KernelBody, register_from_table
+from ghsci.indicators.builtins._kernels import (
+    binary_access_score,
+    element_wise_max,
+    soft_threshold_score,
+)
+from ghsci.indicators.builtins._params import AccessScoreParams
+from ghsci.indicators.builtins.accessibility import (
+    _filter_destinations,
+    shared_network_routing,
+)
+from ghsci.indicators.decorator import indicator
+from ghsci.indicators.idl import (
+    FeatureInput,
+    IndicatorContext,
+    IndicatorResultInput,
+    IndicatorResultRow,
+)
+from ghsci.spatial.geo import reproject_many
+
+
+@dataclass(frozen=True)
+class GridAccessibilitySpec:
+    key: str
+    destination: _DestSpec
+    result_slug: str
+    result_name: str
+
+
+class GridAccessibilityParams(AccessScoreParams):
+    """Routing and scoring parameters for one fused grid computation."""
+
+    accessibility_distance_m: PositiveFloat = 1500.0
+    """Bounded shortest-path radius. Must cover the scoring threshold.
+
+    Binary scores are exact at the threshold. A soft score's low-probability
+    tail beyond this explicit computational horizon is classified as no
+    access, so deployments should choose a horizon appropriate to the slope.
+    """
+
+    @model_validator(mode="after")
+    def _search_covers_threshold(self) -> Self:
+        if self.accessibility_distance_m < self.threshold_m:
+            raise ValueError(
+                "accessibility_distance_m must be greater than or equal to threshold_m"
+            )
+        return self
+
+
+_KEYS = (
+    "fresh_food_market",
+    "convenience",
+    "pt_osm_any",
+    "public_open_space_any",
+    "public_open_space_large",
+    "pt_gtfs_any",
+    "pt_gtfs_freq_30",
+    "pt_gtfs_freq_20",
+)
+
+GRID_ACCESSIBILITY: tuple[GridAccessibilitySpec, ...] = tuple(
+    GridAccessibilitySpec(
+        key=key,
+        destination=destination,
+        result_slug=f"pct_access_500m_{key}_score",
+        result_name=f"Grid-cell access to {destination.name.removeprefix('Distance to nearest ')}",
+    )
+    for key, destination in zip(_KEYS, DESTINATION_CATEGORIES, strict=True)
+)
+
+
+@dataclass(frozen=True)
+class _GridRoutingContext:
+    rx_graph: Any
+    edge_index: Any
+    origins: tuple[tuple[Any, NetworkLocation], ...]
+    network_crs: str
+
+
+def _derive_grid_origins(
+    grid_cells: list[Any],
+    region_rows: list[Any],
+    *,
+    network_crs: str,
+) -> tuple[tuple[Any, Any], ...]:
+    """Derive one deterministic, interior origin per grid cell in memory."""
+    cells = [cell for cell in grid_cells if cell.type_slug == "grid_cell"]
+    if not cells:
+        return ()
+    geometries = shapely.from_wkb(
+        [bytes.fromhex(cell.geometry_wkb_hex) for cell in cells]
+    )
+    region_geometries = shapely.from_wkb(
+        [
+            bytes.fromhex(feature.geometry_wkb_hex)
+            for feature in region_rows
+            if feature.type_slug == "region"
+            and not (feature.attributes_json or {}).get("buffered_from")
+        ]
+    )
+    if len(region_geometries) == 0:
+        return ()
+    analysis_region = shapely.union_all(region_geometries)
+    support = shapely.intersection(geometries, analysis_region)
+    valid = ~shapely.is_empty(support)
+    if not bool(valid.any()):
+        return ()
+    # ``point_on_surface`` is deterministic and stays inside clipped boundary
+    # cells, unlike the centroid of a concave AOI intersection.
+    origin_points = shapely.point_on_surface(support[valid])
+    projected = reproject_many(origin_points, src_crs=_CURATED_CRS, dst_crs=network_crs)
+    ids = (cell.id for cell, keep in zip(cells, valid, strict=True) if keep)
+    return tuple(zip(ids, projected, strict=True))
+
+
+def _prepare_grid_routing(
+    ctx: IndicatorContext,
+    inputs: dict[str, Any],
+) -> _GridRoutingContext | None:
+    from ghsci.spatial.network_io import load_network_tables_from_feature
+
+    sentinel = next(
+        (feature for feature in inputs["network"] if feature.type_slug == "network"),
+        None,
+    )
+    if sentinel is None:
+        return None
+    network = load_network_tables_from_feature(sentinel, ctx.shared_artifacts)
+    routing = shared_network_routing(sentinel, network, ctx.shared_artifacts)
+    if routing is None:
+        return None
+
+    def compute_origins() -> tuple[tuple[Any, NetworkLocation], ...]:
+        point_rows = _derive_grid_origins(
+            inputs["grid_cells"],
+            inputs["regions"],
+            network_crs=routing.net_crs,
+        )
+        if not point_rows:
+            return ()
+        locations = connect_points_to_network(
+            routing.edge_index,
+            [point for _feature_id, point in point_rows],
+        )
+        return tuple(
+            (feature_id, location)
+            for (feature_id, _point), location in zip(
+                point_rows, locations, strict=True
+            )
+        )
+
+    if ctx.shared_artifacts is None:
+        origins = compute_origins()
+    else:
+        origins = ctx.shared_artifacts.get_or_compute(
+            "grid_network_origins",
+            (
+                str(sentinel.attributes_json.get("artifact_sha256", "")),
+                id(inputs["grid_cells"]),
+                id(inputs["regions"]),
+            ),
+            compute_origins,
+        )
+    if not origins:
+        return None
+    return _GridRoutingContext(
+        rx_graph=routing.rx_template.copy(),
+        edge_index=routing.edge_index,
+        origins=origins,
+        network_crs=routing.net_crs,
+    )
+
+
+def _score(distance_m: float | None, params: GridAccessibilityParams) -> float:
+    if params.scoring == "binary":
+        return 100.0 * binary_access_score(distance_m, threshold_m=params.threshold_m)
+    return 100.0 * soft_threshold_score(
+        distance_m,
+        threshold_m=params.threshold_m,
+        slope=params.slope,
+    )
+
+
+def _accessibility_kernel(
+    ctx: IndicatorContext,
+    inputs: dict[str, Any],
+    params: GridAccessibilityParams,
+    spec: GridAccessibilitySpec,
+) -> Iterable[IndicatorResultRow]:
+    routing = _prepare_grid_routing(ctx, inputs)
+    if routing is None:
+        return
+    destinations = list(
+        _filter_destinations(
+            inputs["destinations"],
+            spec.destination,
+            _CURATED_CRS,
+            routing.network_crs,
+            edge_index=routing.edge_index,
+        )
+    )
+    if not destinations:
+        for feature_id, _location in routing.origins:
+            yield IndicatorResultRow(
+                feature_id=feature_id,
+                value=0.0,
+                quality_flag="ok",
+                lineage_json={"reason": "no_destination_in_aoi"},
+            )
+        return
+    node_distances = _batch_nearest_distance(
+        rx_graph=routing.rx_graph,
+        edge_index=routing.edge_index,
+        destinations=destinations,
+        max_distance_m=params.accessibility_distance_m,
+    )
+    for feature_id, location in routing.origins:
+        distance = distance_from_network_location(location, node_distances)
+        if distance is None or math.isinf(distance):
+            yield IndicatorResultRow(
+                feature_id=feature_id,
+                value=0.0,
+                quality_flag="ok",
+                lineage_json={"reason": "beyond_max_distance"},
+            )
+            continue
+        yield IndicatorResultRow(
+            feature_id=feature_id,
+            value=_score(float(distance), params),
+            quality_flag="ok",
+            lineage_json={
+                "destination": spec.key,
+                "origin_support": "grid_cell",
+                "origin_location": "aoi_clipped_cell_point_on_surface",
+                "connector": "nearest_routable_edge",
+                "connector_distance_m": location.connector_distance,
+                "max_distance_m": params.accessibility_distance_m,
+            },
+        )
+
+
+def _build_accessibility(
+    spec: GridAccessibilitySpec,
+) -> tuple[dict[str, Any], KernelBody]:
+    def body(
+        ctx: IndicatorContext, inputs: dict[str, Any], params: Any
+    ) -> Iterable[IndicatorResultRow]:
+        return _accessibility_kernel(ctx, inputs, params, spec)
+
+    return (
+        dict(
+            slug=spec.result_slug,
+            name=spec.result_name,
+            description=(
+                "Population-independent accessibility at every canonical grid-cell "
+                "origin. The mode-specific nearest-edge connector and bounded shortest "
+                "path are computed in one pass; unreachable cells are explicit zeroes."
+            ),
+            category="accessibility",
+            version="2",
+            computation_kind="direct",
+            result_grain="grid_cell",
+            value_type="numeric",
+            unit="percent_0_100",
+            valid_min=0.0,
+            valid_max=100.0,
+            aggregation_method="mean",
+            metric_family=f"sp_access_{spec.key}_score",
+            inputs={
+                "network": FeatureInput(feature_type_slug="network"),
+                "grid_cells": FeatureInput(
+                    feature_type_slug="grid_cell", projection="spatial"
+                ),
+                "regions": FeatureInput(
+                    feature_type_slug="region", projection="spatial"
+                ),
+                "destinations": FeatureInput(
+                    feature_type_slug=spec.destination.type_slug,
+                    required=spec.destination.dest_required,
+                    projection="spatial",
+                ),
+            },
+            parameters=GridAccessibilityParams,
+        ),
+        body,
+    )
+
+
+_REGISTERED = register_from_table(
+    GRID_ACCESSIBILITY, _build_accessibility, module=__name__
+)
+
+
+@indicator(
+    slug="pct_access_500m_pt_any_score",
+    name="Grid-cell access to public transport (any source)",
+    description=(
+        "Population-independent grid-cell maximum of OSM and GTFS public-"
+        "transport accessibility. Projects without GTFS use OSM alone."
+    ),
+    category="accessibility",
+    version="2",
+    computation_kind="composite",
+    result_grain="grid_cell",
+    value_type="numeric",
+    unit="percent_0_100",
+    valid_min=0.0,
+    valid_max=100.0,
+    aggregation_method="mean",
+    metric_family="sp_access_pt_any_score",
+    inputs={
+        "osm": IndicatorResultInput(
+            dependency_indicator_slug="pct_access_500m_pt_osm_any_score",
+            projection="values",
+        ),
+        "gtfs": IndicatorResultInput(
+            dependency_indicator_slug="pct_access_500m_pt_gtfs_any_score",
+            projection="values",
+            required=False,
+        ),
+    },
+)
+def grid_access_pt_any(
+    _ctx: IndicatorContext,
+    inputs: dict[str, Any],
+    _params: Any,
+) -> Iterable[IndicatorResultRow]:
+    present = {
+        alias: values
+        for alias in ("osm", "gtfs")
+        if (values := inputs.get(alias) or {})
+    }
+    if not present:
+        return
+    yield from element_wise_max(present)
+
+
+__all__ = [
+    "GRID_ACCESSIBILITY",
+    "GridAccessibilityParams",
+    "GridAccessibilitySpec",
+    "grid_access_pt_any",
+]

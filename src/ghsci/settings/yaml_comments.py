@@ -60,7 +60,7 @@ CONFIG_YAML_COMMENTS: dict[str, str] = {
     "sources.gtfs": "Optional GTFS transit feeds (list; empty = none).",
     "sources.custom_data": "Optional custom datasets (list).",
     # --- Accessibility pipeline (typed sections; were sources.*_overrides) ---
-    "sample_points": "Origin sampling along the network (interval_m, clip_to_grid_cells).",
+    "sample_points": "Pedestrian walkability sampling (interval_m, clip_to_grid_cells).",
     "poi": "Per-project POI (destination) taxonomy overlays.",
     "open_space": "Open-space area filter (the definition is fixed-legacy; only the threshold is configurable).",
     "population": "Population grid processing (grid_method, cell size, round, per-cell threshold).",

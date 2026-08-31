@@ -29,6 +29,8 @@ from ghsci.indicators._weights import (
 )
 from ghsci.indicators.idl import IndicatorContext, IndicatorResultRow
 
+type CompositeInput = list[Any] | dict[Any, float | None]
+
 # ---- Pattern A: binary access score (Family 1 default) -------------
 
 
@@ -110,7 +112,7 @@ def soft_threshold_score(
 
 
 def _index_by_feature(
-    input_rows_by_alias: dict[str, Any],
+    input_rows_by_alias: dict[str, CompositeInput],
 ) -> dict[Any, dict[str, float]]:
     """Build ``{feature_id: {alias: numeric_value}}`` across all
     inputs. Rows with ``value_numeric is None`` or non-finite
@@ -150,7 +152,7 @@ def _index_by_feature(
 
 
 def sum_components(
-    input_rows_by_alias: dict[str, list[Any]],
+    input_rows_by_alias: dict[str, CompositeInput],
 ) -> Iterable[IndicatorResultRow]:
     """Per ``feature_id`` present in EVERY input alias, emit
     ``sum(values)`` across aliases.
@@ -176,7 +178,7 @@ def sum_components(
 
 
 def element_wise_max(
-    input_rows_by_alias: dict[str, list[Any]],
+    input_rows_by_alias: dict[str, CompositeInput],
 ) -> Iterable[IndicatorResultRow]:
     """Per ``feature_id`` present in EVERY input alias, emit
     ``max(values)``.
@@ -199,7 +201,7 @@ def element_wise_max(
 
 
 def element_wise_weighted_mean(
-    input_rows_by_alias: dict[str, list[Any]],
+    input_rows_by_alias: dict[str, CompositeInput],
     *,
     weights: dict[str, float],
 ) -> Iterable[IndicatorResultRow]:
@@ -396,7 +398,7 @@ def within_city_z_sum(
 
 
 def z_score_sum_against_benchmark(
-    input_rows_by_alias: dict[str, list[Any]],
+    input_rows_by_alias: dict[str, CompositeInput],
     *,
     benchmark_obs: list[Any],
     component_aliases: dict[str, str],

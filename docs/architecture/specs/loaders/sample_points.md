@@ -21,7 +21,7 @@ expectation_fields:
 
 ## 1. Purpose
 
-`SamplePointLoader` generates accessibility **origin points** and writes
+`SamplePointLoader` generates specialised pedestrian/walkability **sample points** and writes
 `spatial_containment` relationships from grid cells to those points. It
 is the foundation loader for the indicator subsystem: every sample-point
 indicator (Family 1-3) reads observations attached to the features this
@@ -31,17 +31,16 @@ walks the `region → grid_cell → sample_point` containment chain written here
 the plural integration role and filename (`sample_points`) against the
 singular class name (`SamplePointLoader`) and module (`sample_point`).
 
-The `origin_model` parameter selects how origin points are placed, while
-keeping the produced feature type (`sample_point`) and the whole
-downstream indicator graph identical — the indicators stay input-agnostic:
+The internal `origin_model` parameter selects how specialised pedestrian
+samples are placed. The resolver maps it from
+`street_network.pedestrian_sample_model`; generic accessibility does not use
+these features:
 
 - `street_sample_points` (default; GHSCI method, Liu et al. 2022) —
   points interpolated every `interval_m` along the network, then
   point-in-polygon assigned to a containing grid cell.
-- `grid` (industry-standard method — r5py / Conveyal / IPEA) — exactly
-  one origin at each grid-cell centroid, with a 1:1 containment edge to
-  that cell. Per-cell aggregation (Family 4) becomes an identity rather
-  than a mean over many points.
+- `grid` — exactly one pedestrian sample at each grid-cell point, with a
+  1:1 containment edge to that cell.
 
 ## 2. Identity
 
@@ -64,14 +63,14 @@ downstream indicator graph identical — the indicators stay input-agnostic:
 | `feature_type_id` | `str` | — | always | The pre-registered `feature_type.id` for `sample_point` (`geometry_family="point"`), stamped on every emitted feature row. |
 | `region_record_ref` | `str` | `project_region` | — | Source-record-ref of the upstream region feature (the resolver sets it to the buffered acquisition region when `region.buffer_m > 0`). |
 | `analysis_region_record_ref` | `str \| None` | `None` | — | Source-record-ref of the **unbuffered analysis region** to clip origins to (the resolver sets it to `project_region`). When set, only origins whose geometry falls inside this polygon are emitted — legacy v0 `urban_sample_points` (`ST_Intersects(point, urban_study_region)`). This is the correct edge-effect clip: the network/destinations/density cells span the buffered region (so border origins route fairly into the buffer), but origins must stay in the analysis region or buffer points pollute the reported grid/city indicators. NOT the same as `clip_to_grid_cells` (grid cells span the buffered region). `None` = no clip (test/no-buffer paths). |
-| `origin_model` | `Literal["street_sample_points","grid"]` | `street_sample_points` | — | Where origins come from (set by the resolver from `street_network.origin_model`). `street_sample_points` interpolates along the network; `grid` emits one origin per grid-cell centroid (1:1 containment). Under `grid` the per-edge knobs (`interval_m`, `clip_to_grid_cells`, `source_record_ref_prefix`) do not apply. |
+| `origin_model` | `Literal["street_sample_points","grid"]` | `street_sample_points` | — | Internal sample-generation strategy, mapped from `street_network.pedestrian_sample_model`. Under `grid` the per-edge knobs do not apply. |
 | `interval_m` | `float` | `30.0` | `origin_model="street_sample_points"` | Spacing between consecutive sample points along each network edge, in metres. Default 30 m matches GHSCI v0 + Higgs et al. 2019. Must be `> 0`; values `<10` start producing coincident points within OSMnx's edge-resolution noise floor. |
 | `grid_crs` | `str` | — | always | The CRS the upstream grid loader writes its grid_cell polygons in. No default — making it explicit keeps the contract visible and drift detectable. For v1 `RasterGridLoader` set `"EPSG:4326"`. The loader reprojects grid cells into the network CRS before the containment test. |
 | `source_record_ref_prefix` | `str` | `sp` | — | Prefix for synthesized `source_record_ref` values — a zero-padded point index is appended (`sp_00000123`). |
 | `clip_to_grid_cells` | `bool` | `False` | — | When `True`, emit only sample points that fall inside at least one grid cell. When `False` (default), emit every point along every edge regardless of grid_cell coverage. |
 | `dedup_coincident` | `bool` | `False` | — | When `True`, drop geometrically-coincident sample points (the duplicate points emitted where several edges share a start node). GHSCI v0 behaviour (`_07`'s `DELETE … st_equals`); opt-in so the modern default keeps every interpolated point. |
 | `exclude_open_space` | `bool` | `False` | — | When `True`, drop sample points whose geometry intersects an upstream `open_space` feature (points along paths *through* parks are not residential origins). GHSCI v0 behaviour (`_07`'s `DELETE … USING open_space_areas … ST_Intersects`), evaluated against v2's **public** open-space surface (legacy's table also carries not-public/linear branches — measured immaterial). Applied after dedup (the legacy sequence), boundary-inclusive `intersects`. Raises when enabled without the `open_space` upstream in the chain. |
-| `origin_pop_threshold` | `Threshold` | `{enabled:false}` (param-model); resolver sets `{enabled:true, value:1.0}` via `SamplePointsConfig` | — | Drop origins whose containing grid cell holds fewer than `value` people (compared against `round(cell_population)`). Applied in the ingestion **Filter phase** for BOTH origin models — don't sample accessibility where it is uncertain anyone lives (legacy `pop_min_threshold`). On at 1 by default in production (the config default); advanced setting. |
+| `origin_pop_threshold` | `Threshold` | `{enabled:false}` (param-model); resolver sets `{enabled:true, value:1.0}` via `SamplePointsConfig` | — | Drop pedestrian samples whose containing grid cell holds fewer than `value` people (compared against `round(cell_population)`). Applied in the ingestion **Filter phase** for both pedestrian sample models (legacy `pop_min_threshold`). It never filters generic grid accessibility. On at 1 by default in production; advanced setting. |
 
 ## 4. Behavior
 

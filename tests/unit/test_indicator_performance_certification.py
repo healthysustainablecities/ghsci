@@ -53,8 +53,11 @@ def test_rollup_catalog_is_classified_by_shared_execution_pattern() -> None:
     )
 
     inventory = catalog_execution_inventory()
-    assert len(inventory["relational_rollup.mean"]) == 13
+    # The nine accessibility maps are now direct grid computations. Only the
+    # four scientifically pedestrian sample-to-grid metrics remain mean rollups.
+    assert len(inventory["relational_rollup.mean"]) == 4
     assert len(inventory["relational_rollup.weighted_mean"]) == 13
+    assert len(inventory["kernel.direct.grid_cell"]) == 9
     assert "grid_sample_point_count" in inventory["relational_feature.count"]
 
 

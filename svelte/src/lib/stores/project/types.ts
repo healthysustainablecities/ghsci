@@ -98,7 +98,7 @@ export type ProjectDraftConfig = {
 // (and its unions) are exported — StreetNetworkEditor consumes them; the rest
 // have no external consumers.
 export type NetworkProfile = 'ghsci_pedestrian' | 'walking' | 'cycling' | 'driving';
-export type OriginModel = 'street_sample_points' | 'grid';
+export type PedestrianSampleModel = 'network' | 'grid';
 
 export interface ThresholdCfg {
 	enabled: boolean;
@@ -143,7 +143,7 @@ interface PoiCfg {
 
 export interface StreetNetwork {
 	profile: NetworkProfile;
-	origin_model: OriginModel;
+	pedestrian_sample_model: PedestrianSampleModel;
 	simplify: boolean;
 	retain_all: boolean;
 	connection_threshold: number | null;

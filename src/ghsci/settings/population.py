@@ -12,9 +12,9 @@ selection and is merged separately.
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ghsci.settings.threshold import Threshold
 
@@ -29,12 +29,14 @@ class PopulationConfig(BaseModel):
     model_config = _CONFIG
 
     grid_method: Literal["raster_pixels", "metric_regular", "canonical"] = (
-        "raster_pixels"
+        "metric_regular"
     )
-    """Grid construction strategy. ``raster_pixels`` (default): one cell per
-    raster pixel — native, fast, lossless. ``metric_regular``: a uniform
-    ``grid_size_m`` metric fishnet with area-weighted (mass-conserving) cells,
-    comparable across regions. ``canonical``: allocate onto the registered,
+    """Grid construction strategy. ``metric_regular`` (default): a uniform
+    ``grid_size_m`` metric fishnet with area-weighted, mass-conserving population
+    allocation. Its geometry is independent of the population product.
+    ``raster_pixels``: one cell per source pixel — native and lossless, but its
+    spatial support changes when the population product changes. ``canonical``:
+    allocate onto the registered,
     content-addressed lattice named by ``active_grid_name`` (ADR 0002) — cell
     identity is a property of the earth, not of this raster or this project."""
 
@@ -51,10 +53,11 @@ class PopulationConfig(BaseModel):
     append-only, so a name resolves to the same lattice forever. Advanced setting."""
 
     grid_size_m: float | None = Field(
-        default=None, json_schema_extra={"x-ui": {"advanced": True}}
+        default=100.0, json_schema_extra={"x-ui": {"advanced": True}}
     )
-    """Cell size in metres for ``grid_method="metric_regular"``. A common default
-    is 100 m; canonical mode rejects it because the registry owns the grain."""
+    """Cell size in metres for ``grid_method="metric_regular"``. The default is
+    100 m. Canonical and raster-pixel modes clear this field because their own
+    definitions own the grain."""
 
     grid_crs: str | None = Field(
         default=None, json_schema_extra={"x-ui": {"advanced": True}}
@@ -86,6 +89,16 @@ class PopulationConfig(BaseModel):
     about what changes the *built* grid (an idempotency key, a staleness
     fingerprint) must leave this field out, or a display toggle forces a
     re-ingest."""
+
+    @model_validator(mode="after")
+    def _normalise_grid_size(self) -> Self:
+        """Keep the grain field meaningful for exactly one grid strategy."""
+        if self.grid_method == "metric_regular":
+            if self.grid_size_m is None:
+                self.grid_size_m = 100.0
+        else:
+            self.grid_size_m = None
+        return self
 
 
 __all__ = ["PopulationConfig"]
