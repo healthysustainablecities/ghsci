@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from ghsci.api.errors import (
-    IdempotencyConflictError,
+    IdempotencyKeyConflictError,
     MirrorReconciliationError,
     TemplateAlreadyInstantiatedError,
     TemplateChangedError,
@@ -144,7 +144,7 @@ def test_reusing_a_key_for_different_work_is_refused(
 
     _instantiate(service)
 
-    with pytest.raises(IdempotencyConflictError):
+    with pytest.raises(IdempotencyKeyConflictError):
         _instantiate(service, name="Something else")
 
 

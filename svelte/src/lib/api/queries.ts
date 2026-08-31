@@ -140,12 +140,16 @@ export async function instantiateTemplate(input: {
 }) {
 	return unwrap(
 		await api.POST('/api/v1/templates/{template_id}/instantiate', {
-			params: { path: { template_id: input.templateId } },
+			params: {
+				path: { template_id: input.templateId },
+				// The API's one idempotency convention: the key rides the
+				// Idempotency-Key header, never a body field.
+				header: { 'Idempotency-Key': input.idempotencyKey }
+			},
 			body: {
 				project_name: input.projectName,
 				template_version: input.templateVersion,
-				template_hash: input.templateHash,
-				idempotency_key: input.idempotencyKey
+				template_hash: input.templateHash
 			} as never
 		})
 	);
