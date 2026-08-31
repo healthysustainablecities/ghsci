@@ -27,6 +27,8 @@ import gc
 import logging
 import os
 import time
+from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -66,6 +68,16 @@ from ghsci.storage.ids import (
 )
 
 _log = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class _ComposedIdentity:
+    """One loader invocation's full input identity (see ``_compose_identity``)."""
+
+    upstream_ingestion_run_ids: list[str]
+    resolved_source: Any | None
+    source_content_sha256: str | None
+    input_fingerprint: str
 
 
 class LoaderRunner:
@@ -270,128 +282,30 @@ class LoaderRunner:
             )
         _record_span("resolve_params")
 
-        # Compose the upstream identity for this loader's
-        # idempotency key. Without this, a downstream loader (e.g.
-        # ``grid_cells`` whose own params are constant) would reuse
-        # its prior ingestion_run even when its UPSTREAM ``region``
-        # produced different output — bbox change → fresh region
-        # ingestion_run → same grid params → grid silently reuses
-        # the OLD grid ingestion_run while writing a different
-        # tessellation under that old lineage. The Codex M6
-        # adversarial review caught this. We thread the upstream
-        # ``ingestion_run_id`` values through so downstream keys
-        # change when any upstream's identity changes.
-        upstream_ingestion_run_ids = sorted(
-            str(results[role].ingestion_run_id)
-            for role in spec.upstream_loaders
-            if role in results
-        )
-
-        # Content fingerprint of any external input the loader
-        # reads (Codex M6 review #3 + tightened in #5).
-        #
-        # Contract: loaders that read files / fetch URLs declare
-        # ``source_fingerprint(params) -> str`` as a classmethod.
-        # The method must return a non-empty hash OR raise — it
-        # must NEVER return None for "content missing/unreadable",
-        # because a None return would let the idempotency key
-        # collapse to params-only and silently reuse a stale
-        # succeeded ingestion_run when the source file is now
-        # missing or otherwise inaccessible. Loaders without
-        # external content (derived loaders like Region / Grid
-        # whose inputs are project_config + upstreams) simply
-        # don't declare the method.
-        resolve_source: ResolveSourceHook | None = getattr(
-            cls, "resolve_source_with_context", None
-        )
-        fingerprint_fn: SourceFingerprintHook | None = getattr(
-            cls, "source_fingerprint", None
-        )
-        resolved_source = None
-        source_content_sha256: str | None
-        if callable(resolve_source):
-            resolved_source = resolve_source(
-                params,
-                cache_catalog_path=self._cache_catalog_path,
-                cache_enabled=self._cache_enabled,
-                source_update_mode=self._source_update_mode,
-            )
-            source_content_sha256 = resolved_source.identity_sha256
-        else:
-            source_content_sha256 = (
-                fingerprint_fn(params) if callable(fingerprint_fn) else None
-            )
-        _record_span("resolve_source")
-
-        # Open the ingestion_run; on a deterministic-key collision
-        # with a prior ``succeeded`` row, reuse that row's id and
-        # re-run the loader's data path against it. The canonical
-        # writes are idempotent on (source_record_ref) + retire-then-
-        # insert, so the system reaches the same end state.
-        #
-        # Known limitation (Codex M6 review #27, finding 2):
-        # ``bulk_insert_features`` allocates a fresh ``feature_id``
-        # for every retire-then-insert pair, so re-applying the
-        # same config retires the old current rows and produces
-        # replacement rows with NEW feature_ids. Scenarios that
-        # reference baseline features by ``feature_id`` (the
-        # ``scenario.target_feature_id`` column on
-        # ``feature_remove`` / ``observation_set`` deltas) will
-        # therefore stop matching the new baseline after a re-apply
-        # — the prior baseline rows are now retired and the
-        # current rows have different ids.
-        #
-        # The architecture-aligned fix is to skip the data path
-        # entirely on reuse (true read-back) AND/OR make feature
-        # IDs deterministic so retire-then-insert collapses to a
-        # no-op. Both are v1.x slices — the per-loader read-back
-        # plumbing isn't in v1, and changing feature ID semantics
-        # touches the canonical schema. v1 callers should treat
-        # scenarios as bound to one apply lineage; recreate the
-        # scenario after a re-apply.
-        # Stable per-loader input fingerprint (params + upstream identity +
-        # source content) — the Tier-2 artifact cache key. Computed WITHOUT the
-        # force-refresh salt so cache keys stay stable across applies; the
-        # refresh bust is handled by ``get_or_build(force=ctx.force_refresh)``.
-        input_fingerprint = ingestion_idempotency_key(
-            project_id=self._project_id,
-            source_id=source_id,
-            code_version=self._code_version,
-            spec=spec,
-            params=params,
-            upstream_ingestion_run_ids=upstream_ingestion_run_ids,
-            source_content_sha256=source_content_sha256,
-        )
-        ingestion_run, reused = self._ingestion.open_or_reuse(
+        identity = self._compose_identity(
+            cls,
             spec=spec,
             source_id=source_id,
             params=params,
-            upstream_ingestion_run_ids=upstream_ingestion_run_ids,
-            source_content_sha256=source_content_sha256,
-            force_fresh=self._force_refresh,
+            results=results,
+            record_span=_record_span,
         )
-        _record_span("cache_lookup")
+        resolved_source = identity.resolved_source
+        source_content_sha256 = identity.source_content_sha256
+        input_fingerprint = identity.input_fingerprint
 
-        # True reuse no-op (the v1.x slice the reuse docstrings promised): on
-        # an exact ingestion-identity hit, rehydrate the prior run's durable
-        # output manifest instead of re-deriving and rewriting canonical rows
-        # — an identical re-apply performs ZERO canonical writes, so
-        # observation/relationship ids stop churning and scenarios stay
-        # attached. Validation is content-level (the stored per-type feature
-        # digests are recomputed against canonical state) and any doubt —
-        # missing manifest, digest drift, missing artifact files — falls back
-        # to the full recompute path below, which is always correct.
-        if reused:
-            rehydrated = self._rehydrate_reused_result(
-                cls, spec=spec, ingestion_run_id=ingestion_run.id
-            )
-            if rehydrated is not None:
-                if recorder is not None:
-                    recorder.increment("reused_ingestion")
-                    recorder.increment("rehydrated_noop")
-                self._pin_source(resolved_source, spec)
-                _record_span("rehydrate_reuse")
-                return {**results, spec.integration_role: rehydrated}
+        ingestion_run, reused, reused_results = self._try_reuse(
+            cls,
+            spec=spec,
+            source_id=source_id,
+            params=params,
+            identity=identity,
+            results=results,
+            recorder=recorder,
+            record_span=_record_span,
+        )
+        if reused_results is not None:
+            return reused_results
 
         ctx = self._build_context(
             spec=spec,
@@ -644,6 +558,154 @@ class LoaderRunner:
     # therefore only needed for small outputs. Cap keeps a 100k-row loader's
     # rehydration from paying a pointless FeatureWrite conversion.
     _BATCH_REHYDRATE_MAX_FEATURES = 16
+
+    def _compose_identity(
+        self,
+        cls: type,
+        *,
+        spec: LoaderSpec,
+        source_id: DataSourceId,
+        params: Any,
+        results: dict[str, LoaderRunResult],
+        record_span: Callable[[str], None],
+    ) -> _ComposedIdentity:
+        """The loader's full input identity, as one testable unit.
+
+        This is the subtlest correctness surface in the runner and used to be
+        inline in ``run_one`` where it could not be exercised in isolation.
+
+        Upstream identity: without threading upstream ``ingestion_run_id``
+        values into the idempotency key, a downstream loader (e.g.
+        ``grid_cells`` whose own params are constant) would reuse its prior
+        ingestion_run even when its UPSTREAM ``region`` produced different
+        output — bbox change → fresh region ingestion_run → same grid params →
+        grid silently reuses the OLD grid ingestion_run while writing a
+        different tessellation under that old lineage. The Codex M6
+        adversarial review caught this.
+
+        Source content: loaders that read files / fetch URLs declare
+        ``source_fingerprint(params) -> str``. The method must return a
+        non-empty hash OR raise — it must NEVER return None for "content
+        missing/unreadable", because a None return would let the idempotency
+        key collapse to params-only and silently reuse a stale succeeded
+        ingestion_run when the source file is now missing or otherwise
+        inaccessible. Loaders without external content simply don't declare
+        the method. ``resolve_source_with_context`` supersedes it for loaders
+        with catalog-pinned sources (OSM).
+
+        The returned ``input_fingerprint`` (params + upstream identity +
+        source content) is also the Tier-2 artifact cache key — computed
+        WITHOUT the force-refresh salt so cache keys stay stable across
+        applies; the refresh bust is handled by
+        ``get_or_build(force=ctx.force_refresh)``.
+        """
+        upstream_ingestion_run_ids = sorted(
+            str(results[role].ingestion_run_id)
+            for role in spec.upstream_loaders
+            if role in results
+        )
+
+        resolve_source: ResolveSourceHook | None = getattr(
+            cls, "resolve_source_with_context", None
+        )
+        fingerprint_fn: SourceFingerprintHook | None = getattr(
+            cls, "source_fingerprint", None
+        )
+        resolved_source = None
+        source_content_sha256: str | None
+        if callable(resolve_source):
+            resolved_source = resolve_source(
+                params,
+                cache_catalog_path=self._cache_catalog_path,
+                cache_enabled=self._cache_enabled,
+                source_update_mode=self._source_update_mode,
+            )
+            source_content_sha256 = resolved_source.identity_sha256
+        else:
+            source_content_sha256 = (
+                fingerprint_fn(params) if callable(fingerprint_fn) else None
+            )
+        record_span("resolve_source")
+
+        return _ComposedIdentity(
+            upstream_ingestion_run_ids=upstream_ingestion_run_ids,
+            resolved_source=resolved_source,
+            source_content_sha256=source_content_sha256,
+            input_fingerprint=ingestion_idempotency_key(
+                project_id=self._project_id,
+                source_id=source_id,
+                code_version=self._code_version,
+                spec=spec,
+                params=params,
+                upstream_ingestion_run_ids=upstream_ingestion_run_ids,
+                source_content_sha256=source_content_sha256,
+            ),
+        )
+
+    def _try_reuse(
+        self,
+        cls: type,
+        *,
+        spec: LoaderSpec,
+        source_id: DataSourceId,
+        params: Any,
+        identity: _ComposedIdentity,
+        results: dict[str, LoaderRunResult],
+        recorder: Any,
+        record_span: Callable[[str], None],
+    ) -> tuple[Any, bool, dict[str, LoaderRunResult] | None]:
+        """Open the ingestion_run; on an exact identity hit, try the true
+        reuse no-op. Returns ``(ingestion_run, reused,
+        results-with-rehydrated)``; the last element is ``None`` when the full
+        data path must run (``reused`` then still feeds the run-details
+        telemetry — an identity hit that could not rehydrate re-derives under
+        the reused run id).
+
+        On a deterministic-key collision with a prior ``succeeded`` row the
+        run's id is reused and — when the durable output manifest still
+        matches canonical state — the prior result is rehydrated instead of
+        re-deriving and rewriting canonical rows: an identical re-apply
+        performs ZERO canonical writes, so observation/relationship ids stop
+        churning and scenarios stay attached. Validation is content-level
+        (stored per-type feature digests recomputed against canonical state)
+        and any doubt — missing manifest, digest drift, missing artifact
+        files — falls back to the full recompute path, which is always
+        correct.
+
+        Known limitation (Codex M6 review #27, finding 2) when the fallback
+        recomputes: ``bulk_insert_features`` allocates a fresh ``feature_id``
+        for every retire-then-insert pair, so a re-apply that cannot
+        rehydrate retires the old current rows and produces replacements with
+        NEW feature_ids; scenarios that reference baseline features by id
+        stop matching. v1 callers should treat scenarios as bound to one
+        apply lineage; recreate the scenario after a re-apply.
+        """
+        ingestion_run, reused = self._ingestion.open_or_reuse(
+            spec=spec,
+            source_id=source_id,
+            params=params,
+            upstream_ingestion_run_ids=identity.upstream_ingestion_run_ids,
+            source_content_sha256=identity.source_content_sha256,
+            force_fresh=self._force_refresh,
+        )
+        record_span("cache_lookup")
+
+        if reused:
+            rehydrated = self._rehydrate_reused_result(
+                cls, spec=spec, ingestion_run_id=ingestion_run.id
+            )
+            if rehydrated is not None:
+                if recorder is not None:
+                    recorder.increment("reused_ingestion")
+                    recorder.increment("rehydrated_noop")
+                self._pin_source(identity.resolved_source, spec)
+                record_span("rehydrate_reuse")
+                return (
+                    ingestion_run,
+                    reused,
+                    {**results, spec.integration_role: rehydrated},
+                )
+        return ingestion_run, reused, None
 
     def _rehydrate_reused_result(
         self, cls: type, *, spec: LoaderSpec, ingestion_run_id: Any
