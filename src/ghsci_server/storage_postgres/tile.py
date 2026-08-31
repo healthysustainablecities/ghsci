@@ -40,6 +40,10 @@ from ghsci.spatial.geoparquet import (
     PARQUET_ROW_GROUP_SIZE,
     geo_metadata_json,
 )
+from ghsci.storage.duckdb.tile import (
+    POP_WEIGHTED_UNITS,
+    pop_weighted_block_agg_sql,
+)
 from ghsci.storage.errors import NotFoundError
 from ghsci.storage.ids import ProjectId, ScenarioId
 from ghsci_server.storage_postgres._connection import PostgresConnections
@@ -479,6 +483,23 @@ class PostgresTileReader:
             row_group_size=PARQUET_ROW_GROUP_SIZE,
         )
 
+    def _pop_weighted_slugs(self, slugs: tuple[str, ...]) -> frozenset[str]:
+        """Which of ``slugs`` carry a population-share unit — the DuckDB twin's
+        policy (POP_WEIGHTED_UNITS), against this project's definition base
+        table (not the status-filtered view, so a deprecated-but-baked slug
+        keeps its weighting)."""
+        if not slugs:
+            return frozenset()
+        slug_ph = ", ".join("%s" for _ in slugs)
+        unit_ph = ", ".join("%s" for _ in POP_WEIGHTED_UNITS)
+        with self._connections.connection() as conn:
+            rows = conn.execute(
+                "SELECT slug FROM indicator_definition "
+                f"WHERE slug IN ({slug_ph}) AND unit IN ({unit_ph})",
+                [*slugs, *sorted(POP_WEIGHTED_UNITS)],
+            ).fetchall()
+        return frozenset(str(r[0]) for r in rows)
+
     def _export_rows(
         self,
         *,
@@ -563,6 +584,19 @@ class PostgresTileReader:
             block = float(aggregate_block_m)
             if not block > 0:
                 raise ValueError(f"aggregate_block_m must be positive: {block!r}")
+            # Population-share indicators aggregate over residents at overview
+            # zooms — same policy, SQL and rationale as the DuckDB twin (the
+            # shared fragment lives there). Gated on THIS observation being
+            # population_total: the weight reads the member CTE's obs_value.
+            if include_indicators and include_observation == "population_total":
+                weighted = self._pop_weighted_slugs(include_indicators)
+                if weighted:
+                    ind_agg = "".join(
+                        pop_weighted_block_agg_sql(slug)
+                        if slug in weighted
+                        else f", avg({slug}) AS {slug}"
+                        for slug in include_indicators
+                    )
             # Same overview representation as the baseline and the dynamic
             # pyramid tile: group members by the Web-Mercator block their
             # centroid falls in, dissolve the geometry, keep one member's

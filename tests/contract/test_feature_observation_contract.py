@@ -887,9 +887,32 @@ def test_list_current_observations_filters_by_feature_type(
 
 
 def _seed_indicator_value(
-    backend: Any, *, feature_id: Any, slug: str, value: float
+    backend: Any,
+    *,
+    feature_id: Any,
+    slug: str,
+    value: float | None,
+    unit: str | None = None,
 ) -> None:
-    """Give a feature one succeeded, current, baseline indicator value."""
+    """One-feature convenience over :func:`_seed_indicator_values`."""
+    _seed_indicator_values(backend, slug=slug, values=[(feature_id, value)], unit=unit)
+
+
+def _seed_indicator_values(
+    backend: Any,
+    *,
+    slug: str,
+    values: list[tuple[Any, float | None]],
+    unit: str | None = None,
+) -> None:
+    """Give features one succeeded, current, baseline result set for ``slug``.
+
+    One result set for all rows — the slug's ``(fingerprint, scenario, mode)``
+    key is unique, so per-feature sets would collide. ``unit`` matters to the
+    pyramid export: POP_WEIGHTED_UNITS members are block-aggregated as
+    population-weighted means. A ``None`` value seeds a row the exports must
+    treat like ``avg()`` does (excluded from the block mean).
+    """
     backend.indicator_catalog.sync(
         CatalogManifest(
             definitions=[
@@ -902,6 +925,7 @@ def _seed_indicator_value(
                     implementation_ref=f"ghsci.indicators:{slug}",
                     result_grain="feature",
                     value_type="numeric",
+                    unit=unit,
                     synced_at=datetime.now(UTC),
                 )
             ],
@@ -929,8 +953,13 @@ def _seed_indicator_value(
                 feature_id=feature_id,
                 value_type="numeric",
                 value_numeric=value,
+                # The row model forbids an all-None value triple; a no-value
+                # row is encoded as quality_flag='null' (value stays NULL in
+                # the pivot, which is the case the block mean must skip).
+                quality_flag="ok" if value is not None else "null",
                 computed_at=datetime.now(UTC),
             )
+            for feature_id, value in values
         ],
         completed_at=datetime.now(UTC),
     )
@@ -1036,6 +1065,113 @@ def test_flatgeobuf_export_aggregates_into_blocks(
     assert len(rows) == 1
     assert rows[0][0] in {str(f.id) for f in features}
     assert rows[0][1] == pytest.approx(20.0)
+
+
+@pytest.mark.contract
+def test_pyramid_blocks_population_weight_the_access_scores(
+    project_backend: Any, tmp_path: Path
+) -> None:
+    """Overview blocks average POP_WEIGHTED_UNITS slugs over residents.
+
+    Four cells in one block: populations (0, 10, 30, 50); a score_0_100 slug
+    valued (100, 0, 100, NULL) and a unit-less slug valued (10, 20, 30, 40).
+    The weighted mean is (10*0 + 30*100) / (10 + 30) = 75 — the NULL member is
+    excluded from BOTH sums (avg() semantics; its population 50 must not
+    dilute), and the pop-0 member contributes nothing. The unit-less slug
+    keeps the plain mean 25, in the same export.
+    """
+    ftype, src, run = _seed(project_backend)
+    features = project_backend.feature.bulk_insert_features(
+        [
+            _feature_write(
+                ftype_id=ftype, src_id=src, run_id=run, record_ref=f"cell-{i}"
+            )
+            for i in range(4)
+        ]
+    )
+    project_backend.observation.bulk_upsert_current_observations(
+        [
+            _obs_write(feature_id=feature.id, src_id=src, run_id=run, value_numeric=pop)
+            for feature, pop in zip(features, (0.0, 10.0, 30.0, 50.0), strict=True)
+        ]
+    )
+    _seed_indicator_values(
+        project_backend,
+        slug="score_a",
+        values=[
+            (f.id, v) for f, v in zip(features, (100.0, 0.0, 100.0, None), strict=True)
+        ],
+        unit="score_0_100",
+    )
+    _seed_indicator_values(
+        project_backend,
+        slug="plain_b",
+        values=[
+            (f.id, v) for f, v in zip(features, (10.0, 20.0, 30.0, 40.0), strict=True)
+        ],
+    )
+    output = tmp_path / "grid_weighted.fgb"
+
+    project_backend.feature.export_layer_flatgeobuf(
+        type_slug="grid_cell",
+        output_path=output,
+        include_observation="population_total",
+        include_indicators=("plain_b", "score_a"),
+        aggregate_block_m=1_000_000.0,
+    )
+
+    import duckdb as _duckdb
+
+    con = _duckdb.connect()
+    con.execute("INSTALL spatial; LOAD spatial")
+    rows = con.execute(
+        f"SELECT score_a, plain_b FROM st_read('{output}')"  # noqa: S608
+    ).fetchall()
+    assert len(rows) == 1
+    assert rows[0][0] == pytest.approx(75.0)
+    assert rows[0][1] == pytest.approx(25.0)
+
+
+@pytest.mark.contract
+def test_pyramid_blocks_fall_back_to_plain_mean_without_population(
+    project_backend: Any, tmp_path: Path
+) -> None:
+    """A block whose members carry no (or zero) population cannot be weighted;
+    the score column falls back to the plain mean rather than going NULL."""
+    ftype, src, run = _seed(project_backend)
+    features = project_backend.feature.bulk_insert_features(
+        [
+            _feature_write(
+                ftype_id=ftype, src_id=src, run_id=run, record_ref=f"cell-{i}"
+            )
+            for i in range(2)
+        ]
+    )
+    _seed_indicator_values(
+        project_backend,
+        slug="score_a",
+        values=[(f.id, v) for f, v in zip(features, (100.0, 0.0), strict=True)],
+        unit="score_0_100",
+    )
+    output = tmp_path / "grid_weighted_nopop.fgb"
+
+    project_backend.feature.export_layer_flatgeobuf(
+        type_slug="grid_cell",
+        output_path=output,
+        include_observation="population_total",
+        include_indicators=("score_a",),
+        aggregate_block_m=1_000_000.0,
+    )
+
+    import duckdb as _duckdb
+
+    con = _duckdb.connect()
+    con.execute("INSTALL spatial; LOAD spatial")
+    rows = con.execute(
+        f"SELECT score_a FROM st_read('{output}')"  # noqa: S608
+    ).fetchall()
+    assert len(rows) == 1
+    assert rows[0][0] == pytest.approx(50.0)
 
 
 @pytest.mark.contract
