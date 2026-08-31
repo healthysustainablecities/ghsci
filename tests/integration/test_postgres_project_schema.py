@@ -815,3 +815,91 @@ def test_only_the_foreign_key_ingestion_run_columns_stay_indexed(conn: Any) -> N
     # The two this migration removed, named explicitly so the intent is legible.
     assert ("feature", "curated") not in indexed
     assert ("observation", "curated") not in indexed
+
+
+# ---- cross-dialect column parity ------------------------------------------
+#
+# The compounding cost of the two-dialect schema is not the Python (the
+# adapters are deliberately divergent) — it is the DDL: every new column must
+# land in the DuckDB baseline AND here, and until this test nothing checked
+# them against each other mechanically. Table-level parity is asserted above
+# (`test_every_baseline_table_survived_the_port`); this walks COLUMNS.
+
+
+def _columns_by_table(
+    rows: list[tuple[str, str, str]],
+) -> dict[str, set[str]]:
+    out: dict[str, set[str]] = {}
+    for table_schema, table_name, column in rows:
+        out.setdefault(f"{table_schema}.{table_name}", set()).add(column)
+    return out
+
+
+#: Columns one dialect legitimately carries and the other must not. Every
+#: entry is a documented decision — an UNDOCUMENTED difference fails the test.
+#: Postgres puts every deployment's projects in ONE shared schema, so each
+#: project-tier table is tenant-keyed; the DuckDB edition is a file per
+#: project and needs no such column (ADR 0008 D1).
+_PG_ONLY_COLUMNS = {"project_id"}
+
+
+def test_every_duckdb_column_exists_in_postgres_and_vice_versa(
+    conn: Any,
+) -> None:
+    """A column added to one dialect's DDL and forgotten in the other fails
+    here by name, instead of surfacing as an adapter INSERT error (or a
+    silently-absent value) on the other backend months later."""
+    import duckdb  # noqa: TID251 — this test builds the baseline schema itself
+
+    from ghsci.storage.duckdb.migrations import MigrationRunner
+
+    ddb = duckdb.connect(":memory:")
+    MigrationRunner(ddb).apply_directory(
+        Path(__file__).resolve().parents[2] / "src/ghsci/migrations/v1/project"
+    )
+    duck_rows = ddb.execute(
+        """
+        SELECT table_schema, table_name, column_name
+        FROM information_schema.columns
+        WHERE table_schema IN ('catalog', 'curated', 'serving')
+          AND table_name IN (
+            SELECT table_name FROM information_schema.tables
+            WHERE table_type = 'BASE TABLE'
+          )
+        """
+    ).fetchall()
+    duck = _columns_by_table([tuple(r) for r in duck_rows])
+
+    pg_rows = conn.execute(
+        """
+        SELECT c.table_schema, c.table_name, c.column_name
+        FROM information_schema.columns c
+        JOIN information_schema.tables t
+          ON t.table_schema = c.table_schema
+         AND t.table_name = c.table_name
+        WHERE c.table_schema IN ('catalog', 'curated', 'serving')
+          AND t.table_type = 'BASE TABLE'
+        """
+    ).fetchall()
+    pg_cols = _columns_by_table([tuple(r) for r in pg_rows])
+
+    shared = duck.keys() & pg_cols.keys()
+    # Guard against a vacuous pass: if either side's introspection query broke,
+    # an empty intersection would "assert nothing" and read as parity.
+    assert len(shared) >= 15, f"suspiciously few shared tables: {sorted(shared)}"
+
+    problems: list[str] = []
+    for table in sorted(shared):
+        missing_in_pg = duck[table] - pg_cols[table]
+        extra_in_pg = pg_cols[table] - duck[table] - _PG_ONLY_COLUMNS
+        if missing_in_pg:
+            problems.append(f"{table}: missing in postgres: {sorted(missing_in_pg)}")
+        if extra_in_pg:
+            problems.append(
+                f"{table}: only in postgres (undocumented): {sorted(extra_in_pg)}"
+            )
+    assert not problems, (
+        "column parity broken between the DuckDB baseline and the Postgres "
+        "schema — a new column must land in BOTH DDL series in the same PR "
+        "(or be recorded in _PG_ONLY_COLUMNS with its reason):\n" + "\n".join(problems)
+    )
