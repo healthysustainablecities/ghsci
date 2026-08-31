@@ -38,10 +38,32 @@ from ghsci.geocoding import (
     GeocodingNotFound,
     GeocodingUnavailable,
 )
+from ghsci.retrying import RetryPolicy, retry_transient
 
 _LOG = logging.getLogger("ghsci.geocoding.nominatim")
 
 _AREAL_TYPES = frozenset({"Polygon", "MultiPolygon"})
+
+
+class _TransientNominatimError(Exception):
+    """Retryable transport/server failure, carrying any ``Retry-After`` the
+    server named so the retry helper can floor its delay on it."""
+
+    def __init__(self, message: str, *, retry_after_s: float | None = None) -> None:
+        super().__init__(message)
+        self.retry_after_s = retry_after_s
+
+
+def _parse_retry_after(value: str | None) -> float | None:
+    """Seconds form only; an HTTP-date ``Retry-After`` falls back to the
+    exponential schedule (returns ``None``), as the old inline loop did."""
+    if not value:
+        return None
+    try:
+        return float(value)
+    except ValueError:
+        return None
+
 
 # Nominatim /lookup wants a single-letter osm_type prefix.
 _OSM_TYPE_PREFIX = {"node": "N", "way": "W", "relation": "R"}
@@ -265,12 +287,25 @@ class NominatimGeocoder:
         reentrant). That single lock provides both the throttle and the
         single-flight guarantee. Returns the raw body bytes; raises
         :class:`GeocodingUnavailable` once retries are exhausted.
+
+        The throttle (1 req/s policy) stays local; the wait-and-try-again
+        shape is ``ghsci.retrying`` like every other transient in the app.
+        No jitter, deliberately: this client is single-flight behind the
+        request lock, so there is no herd to break up, and the server's
+        ``Retry-After`` rides in as a per-failure floor instead.
         """
         import httpx
 
         headers = {"User-Agent": self._user_agent}
-        last_exc: Exception | None = None
-        for attempt in range(self._max_retries + 1):
+        policy = RetryPolicy(
+            max_attempts=self._max_retries + 1,
+            initial_delay_seconds=1.0,
+            backoff_multiplier=2.0,
+            maximum_delay_seconds=60.0,
+            jitter=False,
+        )
+
+        def _attempt() -> bytes:
             self._throttle()
             try:
                 resp = httpx.get(
@@ -281,17 +316,14 @@ class NominatimGeocoder:
                     follow_redirects=True,
                 )
             except httpx.HTTPError as exc:
-                last_exc = exc
-                self._backoff(attempt, None)
-                continue
+                raise _TransientNominatimError(str(exc)) from exc
             if resp.status_code == 200:
-                return resp.content
+                return bytes(resp.content)
             if resp.status_code in (429, 503) or resp.status_code >= 500:
-                last_exc = GeocodingUnavailable(
-                    f"Nominatim returned {resp.status_code} for {url}"
+                raise _TransientNominatimError(
+                    f"Nominatim returned {resp.status_code} for {url}",
+                    retry_after_s=_parse_retry_after(resp.headers.get("retry-after")),
                 )
-                self._backoff(attempt, resp.headers.get("retry-after"))
-                continue
             # 4xx other than 429 — a client error that won't fix on retry.
             hint = ""
             if resp.status_code == 403:
@@ -304,10 +336,28 @@ class NominatimGeocoder:
                 f"Nominatim returned {resp.status_code} for {url}: "
                 f"{resp.text[:200]!r}{hint}"
             )
-        raise GeocodingUnavailable(
-            f"Nominatim unreachable after {self._max_retries + 1} attempts "
-            f"({url}): {last_exc}"
-        ) from last_exc
+
+        try:
+            return retry_transient(
+                _attempt,
+                policy=policy,
+                retry_on=_TransientNominatimError,
+                min_delay_from=lambda exc: getattr(exc, "retry_after_s", None),
+                on_retry=lambda attempt, exc, delay: _LOG.warning(
+                    "Nominatim retry %d/%d after %.1fs",
+                    attempt,
+                    self._max_retries,
+                    delay,
+                ),
+                # Call-time lookup so tests that monkeypatch ``time.sleep``
+                # still neutralize the waits (the default binds at import).
+                sleep=time.sleep,
+            )
+        except _TransientNominatimError as exc:
+            raise GeocodingUnavailable(
+                f"Nominatim unreachable after {self._max_retries + 1} attempts "
+                f"({url}): {exc.__cause__ or exc}"
+            ) from exc
 
     def _throttle(self) -> None:
         if self._last_request_monotonic is not None:
@@ -316,20 +366,6 @@ class NominatimGeocoder:
             if wait > 0:
                 time.sleep(wait)
         self._last_request_monotonic = time.monotonic()
-
-    def _backoff(self, attempt: int, retry_after: str | None) -> None:
-        if attempt >= self._max_retries:
-            return
-        delay = 2.0**attempt
-        if retry_after:
-            try:
-                delay = max(delay, float(retry_after))
-            except ValueError:
-                pass  # HTTP-date Retry-After — fall back to exponential
-        _LOG.warning(
-            "Nominatim retry %d/%d after %.1fs", attempt + 1, self._max_retries, delay
-        )
-        time.sleep(delay)
 
     # ---- response parsing + areal selection -------------------------
 

@@ -426,3 +426,26 @@ def test_fail_open_when_cache_backend_raises(
     result = geo.geocode("Turin")
     assert result.osm_id == 6543210
     assert len(calls) == 1
+
+
+@pytest.mark.unit
+def test_retry_after_floors_the_backoff_delay(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Policy compliance: a server-named Retry-After must not be undercut by
+    the exponential schedule (which would start at 1s here)."""
+    import time
+
+    slept: list[float] = []
+    monkeypatch.setattr(time, "sleep", slept.append)
+    _capture_get(
+        monkeypatch,
+        [
+            _FakeResponse(status_code=429, headers={"retry-after": "7"}),
+            _FakeResponse(content=_FIXTURE_BYTES),
+        ],
+    )
+
+    _geocoder(max_retries=2).geocode("Las Palmas")
+
+    assert slept == [7.0]
