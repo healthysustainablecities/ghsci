@@ -131,6 +131,28 @@ def test_oversized_body_rejected_with_413(tmp_path: Path) -> None:
         assert resp.status_code == 413
         assert resp.headers["content-type"].startswith("application/problem+json")
         assert resp.json()["code"] == "payload_too_large"
+        # The guard's own rejection is still a response: it must carry the
+        # correlation ids — RequestContextMiddleware is outermost by design.
+        assert len(resp.headers["x-request-id"]) == 36
+        assert _TRACEPARENT_RE.fullmatch(resp.headers["traceparent"])
+
+
+def test_origin_guard_rejection_carries_correlation_ids(tmp_path: Path) -> None:
+    """The OriginGuard 403 (auth mode, cross-site mutating request) is the
+    other guard-produced rejection; like the 413 it must carry the ids, which
+    only holds while RequestContextMiddleware stays outermost of BOTH guards."""
+    from ghsci.api.docs_app import build_documentation_app
+
+    client = TestClient(build_documentation_app(tmp_path))
+    resp = client.post(
+        "/api/v1/projects",
+        json={},
+        headers={"sec-fetch-site": "cross-site"},
+    )
+    assert resp.status_code == 403
+    assert resp.headers["content-type"].startswith("application/problem+json")
+    assert len(resp.headers["x-request-id"]) == 36
+    assert _TRACEPARENT_RE.fullmatch(resp.headers["traceparent"])
 
 
 def test_within_limit_body_not_rejected_by_size_guard(tmp_path: Path) -> None:
