@@ -8,6 +8,7 @@
 	import { MapCamera } from '$lib/components/map/mapCamera.svelte';
 	import { themeStore } from '$lib/stores/theme.svelte';
 	import { Spinner } from '$lib/components/ui/spinner';
+	import { RenderFailure } from '$lib/components/ui/render-failure';
 	import { cn } from '$lib/utils';
 	import type * as GeoJSON from 'geojson';
 	import type { GeoJSONSource, Map as MlMap, PaddingOptions } from 'maplibre-gl';
@@ -176,31 +177,39 @@
 	const curtainHidden = $derived(camera.revealed && !loading);
 </script>
 
-<div class={cn('relative h-full min-h-[420px] w-full', className)}>
-	<div
-		bind:this={container}
-		class="border-border h-full w-full overflow-hidden rounded-lg border"
-	></div>
+<!-- Imperative MapLibre setup is the throw-prone path; the boundary keeps a
+     preview failure local to this widget, and reset() re-runs onMount, which
+     rebuilds the map from scratch. -->
+<svelte:boundary onerror={(e) => console.error('map preview failed to render', e)}>
+	<div class={cn('relative h-full min-h-[420px] w-full', className)}>
+		<div
+			bind:this={container}
+			class="border-border h-full w-full overflow-hidden rounded-lg border"
+		></div>
 
-	<!-- Curtain: opaque until the first region render settles; a light blur on
+		<!-- Curtain: opaque until the first region render settles; a light blur on
 	     re-fetch; faded out (and click-through) once settled. -->
-	<div
-		class={cn(
-			'absolute inset-0 flex items-center justify-center rounded-lg border transition-all duration-500',
-			curtainHidden ? 'pointer-events-none opacity-0' : 'opacity-100',
-			camera.revealed && loading ? 'bg-background/50 backdrop-blur-sm' : 'bg-card'
-		)}
-		role="status"
-		aria-live="polite"
-		aria-hidden={curtainHidden}
-		data-testid="map-curtain"
-		data-revealed={curtainHidden}
-	>
-		{#if loading || !camera.revealed}
-			<span class="text-muted-foreground flex items-center gap-2 text-sm font-medium">
-				<Spinner class="size-4" aria-hidden="true" />
-				Loading…
-			</span>
-		{/if}
+		<div
+			class={cn(
+				'absolute inset-0 flex items-center justify-center rounded-lg border transition-all duration-500',
+				curtainHidden ? 'pointer-events-none opacity-0' : 'opacity-100',
+				camera.revealed && loading ? 'bg-background/50 backdrop-blur-sm' : 'bg-card'
+			)}
+			role="status"
+			aria-live="polite"
+			aria-hidden={curtainHidden}
+			data-testid="map-curtain"
+			data-revealed={curtainHidden}
+		>
+			{#if loading || !camera.revealed}
+				<span class="text-muted-foreground flex items-center gap-2 text-sm font-medium">
+					<Spinner class="size-4" aria-hidden="true" />
+					Loading…
+				</span>
+			{/if}
+		</div>
 	</div>
-</div>
+	{#snippet failed(error, reset)}
+		<RenderFailure title="The map preview failed to render" {error} {reset} />
+	{/snippet}
+</svelte:boundary>
