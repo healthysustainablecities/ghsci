@@ -42,6 +42,7 @@ from ghsci.storage.interfaces.scenario import ScenarioRepository
 from ghsci.storage.scenario_overlay import (
     apply_feature_get_overlay,
     apply_feature_overlay,
+    paginate_overlaid_rows,
 )
 from ghsci_server.storage_postgres._connection import PostgresConnections
 from ghsci_server.storage_postgres._rows import dict_cursor, json_or
@@ -252,16 +253,10 @@ class PostgresFeatureRepository:
                 scenario_id=scenario_id,
                 feature_type_slug=feature_type_slug,
             )
-        rows.sort(key=lambda r: (r.created_at, str(r.id)))
-        if scenario_id is not None and cursor is not None:
-            for index, row in enumerate(rows):
-                if str(row.id) == cursor:
-                    rows = rows[index + 1 :]
-                    break
-            else:
-                return []
-        if scenario_id is not None and limit is not None:
-            rows = rows[: int(limit)]
+        if scenario_id is not None:
+            rows = paginate_overlaid_rows(rows, cursor=cursor, limit=limit)
+        else:
+            rows.sort(key=lambda r: (r.created_at, str(r.id)))
         return rows
 
     def list_current_feature_ids(

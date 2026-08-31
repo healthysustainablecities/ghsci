@@ -422,3 +422,27 @@ __all__ = [
     "apply_relationship_overlay",
     "compute_scenario_closure",
 ]
+
+
+def paginate_overlaid_rows(
+    rows: list[Any], *, cursor: str | None, limit: int | None
+) -> list[Any]:
+    """Deterministic ordering + cursor + limit for POST-overlay row lists.
+
+    An overlaid list is recomputed in Python, so keyset pagination cannot be
+    pushed into SQL — the scan below is the price of scenario overlays, and
+    it was repeated identically after ``apply_observation_overlay`` in both
+    adapters. An unknown cursor returns ``[]`` (the caller's page is from a
+    superseded overlay state; an empty page resets the client cleanly).
+    """
+    rows = sorted(rows, key=lambda r: (r.created_at, str(r.id)))
+    if cursor is not None:
+        for index, row in enumerate(rows):
+            if str(row.id) == cursor:
+                rows = rows[index + 1 :]
+                break
+        else:
+            return []
+    if limit is not None:
+        rows = rows[: int(limit)]
+    return rows

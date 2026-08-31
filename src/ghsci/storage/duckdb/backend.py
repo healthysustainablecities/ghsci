@@ -277,30 +277,11 @@ class DuckdbProjectBackend:
 
             return apply_columnar_batch(self._con, batch)
 
-        from ghsci.storage._batch_resolver import (
-            build_feature_reference_map,
-            resolve_observation_writes,
-            resolve_relationship_writes,
-        )
-        from ghsci.storage.duckdb.transactions import atomic
+        from ghsci.storage.curated_batch import apply_row_batch
 
-        with atomic(self._con):
-            feature_writes = list(batch.features)
-            features = self.feature.bulk_insert_features(feature_writes)
-            ref_map = build_feature_reference_map(feature_writes, features)
-            self.observation.retire_current_for_retired_features()
-            self.feature_relationship.retire_current_for_retired_features()
-            observations = self.observation.bulk_upsert_current_observations(
-                resolve_observation_writes(batch.observations, ref_map)
-            )
-            relationships = self.feature_relationship.bulk_upsert_current_relationships(
-                resolve_relationship_writes(batch.relationships, ref_map)
-            )
-        return {
-            "features": features,
-            "observations": observations,
-            "relationships": relationships,
-        }
+        # The shared composer runs under unit_of_work(), which delegates to
+        # the same reentrant atomic() this method used directly.
+        return apply_row_batch(self, batch)
 
     def unit_of_work(self) -> AbstractContextManager[None]:
         """Application-level Unit of Work over this project DB (delegates to the

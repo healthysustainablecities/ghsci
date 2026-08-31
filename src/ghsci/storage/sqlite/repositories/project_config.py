@@ -9,8 +9,9 @@ being a real transactional store:
   foreign key references, which ``project_config_snapshot`` does as soon as one
   snapshot exists). SQLite has no such restriction; the skip is kept because
   codename and name are immutable post-creation in v1, so writing them again is
-  pointless work, and dropping it would make the two backends diverge on write
-  counts that contract tests can observe.
+  pointless work. (That semantic reason stands alone: the contract tier
+  asserts observable semantics, never statement counts, so an adapter is free
+  to differ here.)
 * ``delete_project`` does not depend on the caller having deleted child rows in
   a *prior committed* transaction. Real foreign keys with ``ON DELETE CASCADE``
   make the whole deletion one unit (ADR 0003 D2, D19).
