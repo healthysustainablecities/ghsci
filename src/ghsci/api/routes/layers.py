@@ -44,7 +44,7 @@ from ghsci.api.project_db import (
     open_project_backend_or_404,
     project_db_locked,
 )
-from ghsci.api.run_launcher import resolve_paths
+from ghsci.launch.run_launcher import resolve_paths
 from ghsci.storage.errors import NotFoundError
 from ghsci.storage.ids import ProjectId, ScenarioId
 from ghsci.storage.interfaces.backend import GlobalBackend

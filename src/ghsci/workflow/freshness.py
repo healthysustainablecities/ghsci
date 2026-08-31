@@ -20,7 +20,7 @@ be undone the first time a phase needed its own.
 
 from __future__ import annotations
 
-from ghsci.api.analysis_state import AnalysisFingerprints
+from ghsci.launch.fingerprints import AnalysisFingerprints
 from ghsci.storage.interfaces.workflow import PhaseOutputRepository
 from ghsci.workflow.registry import PhaseRegistry
 from ghsci.workflow.scope import PhaseState

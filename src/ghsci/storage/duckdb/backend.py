@@ -619,7 +619,7 @@ class DuckdbBackend:
         is the answer that cannot be forgotten or raced.
 
         The claim is taken BEFORE this process drops its own cached handle, and
-        for the same reason the launcher takes one (``api.run_launcher``):
+        for the same reason the launcher takes one (``ghsci.launch.run_launcher``):
         between "the API let go" and "we took the lease" the file belongs to
         nobody, and ``flock`` conflicts per open file description — so the
         analysis and layers polls, re-opening the project in *this very process*,

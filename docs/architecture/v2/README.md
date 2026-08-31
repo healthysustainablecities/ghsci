@@ -368,7 +368,7 @@ transactional with the run row (no separate broker to keep consistent), durable,
 via `SELECT … FOR UPDATE SKIP LOCKED` + `LISTEN/NOTIFY` (wakeups only). Maintained/production-grade in 2026.
 (arq/Celery/Dramatiq rejected — a second datastore for the queue when Postgres already has the primitives.)
 
-- **Behind a `RunLauncher` port extracted in P0** — today `api/run_launcher.py` is concrete free functions
+- **Behind a `RunLauncher` port extracted in P0** — today `launch/run_launcher.py` is concrete free functions
   coupled to `worker_supervisor.spawn`; there is **no seam yet**, so P0 extracts an interface + a
   local-subprocess adapter. Then `queue_backend: "local"` (subprocess — community, early cloud) vs
   `"procrastinate"` (cloud at scale). **Procrastinate is not a drop-in:** the current *synchronous*
@@ -419,7 +419,7 @@ core/  (package: the community/self-hosted edition; runs standalone; no cloud im
                                             the topology reserves its home so it lands in both editions)
   settings/                              ← ProjectConfig / DeploymentConfig models
   orchestration/                         ← runs, tasks, DAG, resolver, OrchestrationEventBus (seam),
-                                            RunLauncher (seam; today at api/run_launcher.py — moves here)
+                                            RunLauncher (seam; today at launch/run_launcher.py — moves here)
   storage/interfaces/ + storage/duckdb/  ← the 24 Protocols + the DuckDB adapter (community default)
   migrations/                            ← MigrationRunner (lifted out of the adapter) + DuckDB SQL
   filestore/  (port + filesystem adapter)

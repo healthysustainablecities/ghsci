@@ -24,7 +24,7 @@ from collections.abc import Callable
 from typing import Any
 from uuid import UUID
 
-from ghsci.api.run_launcher import (
+from ghsci.launch.run_launcher import (
     LaunchContext,
     owner_id_or_none,
     resolve_paths,

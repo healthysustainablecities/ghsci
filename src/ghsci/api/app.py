@@ -99,7 +99,6 @@ from ghsci.api.routes.templates import router as templates_router
 from ghsci.api.routes.uploads import router as uploads_router
 from ghsci.api.routes.workflow import router as workflow_router
 from ghsci.api.routes.workflow import runs_router as workflow_runs_router
-from ghsci.api.run_launcher import LocalRunLauncher, build_run_launcher
 from ghsci.api.usage_sweep import SweepState, sweep_forever
 from ghsci.auth.activation import check_startup_invariants, check_store_marker
 from ghsci.auth.deployment_security import validate_auth_deployment
@@ -112,6 +111,7 @@ from ghsci.auth.totp import TotpService
 from ghsci.caching import get_cache
 from ghsci.diagnostics import FailureEnvelopeFactory
 from ghsci.editions import load_edition_overlay
+from ghsci.launch.run_launcher import LocalRunLauncher, build_run_launcher
 from ghsci.observability import configure_logging
 from ghsci.orchestration import (
     InMemoryLineageEmitter,
@@ -992,8 +992,8 @@ def build_app(
     # Registered even when the analysis-state service is absent (a test app
     # wired with a bare backend): the route reads it off app.state and would
     # fail clearly, which beats a router that silently is not there.
-    from ghsci.api.run_launcher import LaunchContext
     from ghsci.code_version import code_version
+    from ghsci.launch.run_launcher import LaunchContext
     from ghsci.storage.sqlite.backend import SqliteControlPlane
     from ghsci.workflow.engine import WorkflowExecutionEngine
     from ghsci.workflow.launchers import make_launcher

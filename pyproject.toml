@@ -130,9 +130,14 @@ test = [
     "pytest-xdist>=3.6.0",             # parallel test execution (-n auto); amortizes
                                        # the per-test ephemeral-DuckDB setup cost
     "ruff>=0.15.0",
-    "mypy>=1.20,<2.4",                # bounded pin: the CI type-check gate is
+    "mypy>=1.20,<2.4",                 # bounded pin: the CI type-check gate is
                                        # mandatory (ci.yml), so an unrelated mypy
                                        # minor release must not flake it.
+    # Enforces the import-layering contracts ([tool.importlinter] below):
+    # the api delivery layer and the storage/workflow boundary stopped being
+    # prose rules when the workflow→api inversion was fixed. Bounded for the
+    # same reason as mypy: the lint gate is mandatory.
+    "import-linter>=2.0,<3",
     "types-PyYAML>=6.0.12",
     "types-shapely>=2.1.0",            # shapely ships no py.typed marker
     "types-networkx>=3.6.1",           # networkx ships no py.typed marker
@@ -293,6 +298,72 @@ known-first-party = ["ghsci"]
 [tool.ruff.format]
 quote-style = "double"
 indent-style = "space"
+
+[tool.importlinter]
+root_packages = ["ghsci", "ghsci_server"]
+
+# The api delivery layer may be imported only by itself and the server
+# edition's composition root. EVERYTHING below it must stay importable and
+# testable without the HTTP package — every subpackage and root module of
+# ghsci except api itself is listed, so a new edge into api fails the gate
+# wherever it starts. (The workflow→api inversion this rule pins down was
+# fixed by moving run_launcher / data_preparation / AnalysisFingerprints
+# into ghsci.launch.)
+[[tool.importlinter.contracts]]
+name = "the api delivery layer is not imported below the delivery layer"
+type = "forbidden"
+source_modules = [
+    "ghsci._hashing",
+    "ghsci._params",
+    "ghsci.analytics",
+    "ghsci.auth",
+    "ghsci.bundled_data",
+    "ghsci.cache",
+    "ghsci.caching",
+    "ghsci.catalog",
+    "ghsci.code_version",
+    "ghsci.diagnostics",
+    "ghsci.diagnostics_log",
+    "ghsci.domain",
+    "ghsci.editions",
+    "ghsci.geocoding",
+    "ghsci.indicators",
+    "ghsci.launch",
+    "ghsci.loaders",
+    # ghsci/migrations is SQL data, not a package — nothing to lint there.
+    "ghsci.observability",
+    "ghsci.orchestration",
+    "ghsci.performance",
+    "ghsci.principal",
+    "ghsci.redaction",
+    "ghsci.retrying",
+    "ghsci.roi",
+    "ghsci.scenarios",
+    "ghsci.settings",
+    "ghsci.spatial",
+    "ghsci.storage",
+    "ghsci.templates",
+    "ghsci.testing",
+    "ghsci.tools",
+    "ghsci.workflow",
+]
+forbidden_modules = ["ghsci.api"]
+# One recorded exception, not a hole: an operator command that drives the
+# deletion service directly (deferred import, stdout-driven CLI). It should
+# move out of templates/ or take the service as a parameter — tracked as a
+# Low in the 2026-08-31 review sweep — but until then the exception is
+# explicit here rather than the whole templates package going unpinned.
+ignore_imports = [
+    "ghsci.templates.remove_legacy_example -> ghsci.api.deletion_service",
+]
+
+# ghsci/retrying.py's docstring stated this rule as prose ("storage may not
+# import ghsci.workflow"); now it is a contract.
+[[tool.importlinter.contracts]]
+name = "storage never imports the workflow engine"
+type = "forbidden"
+source_modules = ["ghsci.storage"]
+forbidden_modules = ["ghsci.workflow"]
 
 [tool.mypy]
 python_version = "3.12"

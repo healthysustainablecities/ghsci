@@ -31,7 +31,7 @@ from ghsci.storage.interfaces.backend import (
 from ghsci.storage.project_lease import ProjectDbHandoff
 from ghsci.uploads import user_uploads_root
 
-_log = logging.getLogger("ghsci.api.run_launcher")
+_log = logging.getLogger("ghsci.launch.run_launcher")
 
 
 @dataclass(frozen=True)
