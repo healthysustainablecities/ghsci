@@ -31,7 +31,7 @@ The architecture set was backend-heavy until this addition. The frontend was men
 | Build target | **`@sveltejs/adapter-static`** with `fallback: 'index.html'` and `precompress: true` (`svelte.config.js`); client-only SPA (`ssr=false` in `+layout.ts`). FastAPI serves the build via `app.frontend()` | Single-machine deployment per `16_SECURITY_AND_DEPLOYMENT.md` / `docs/DEPLOY.md`; one origin ⇒ no CORS. `precompress` is explicit because adapter-static defaults it OFF where adapter-node defaulted it on. |
 | CSP | `kit.csp` in **hash** mode; the policy ships as a `<meta>` tag in `index.html` | A static shell has no per-request server to stamp a nonce. The API's own header keeps `default-src 'none'`; the SPA response carries only `frame-ancestors 'none'`, because browsers enforce the INTERSECTION of header and meta and any header fetch directive would block the shell's own hashed bootstrap script. |
 
-Anti-stack: no Next.js, no React, no Vue, no jQuery, no Bootstrap, no hand-written API client, no Redux-style stores when runes suffice, no WebSockets when SSE works.
+Anti-stack: no Next.js, no React, no Vue, no jQuery, no Bootstrap, no hand-written API client, no Redux-style stores when runes suffice, no WebSockets or SSE when polling through the query cache suffices.
 
 ## Route structure
 
@@ -54,8 +54,7 @@ There are **four** project-level destinations — Overview, Analysis, Data,
 Settings — because those are the durable user *intents*. There is deliberately no
 `/explore`, `/indicators` or `/results`: those were three destinations for one
 workflow (configure → run → read → change a setting → run again), and they are
-one Analysis workspace now. The flat paths survive only as compatibility
-redirects, to be deleted after one release.
+one Analysis workspace now.
 
 **Navigation never starts work.** A route load never issues a mutation. Opening
 `/explore` used to fire `POST /data-preparation/run` from a mount effect, so "show me the map"
@@ -96,9 +95,9 @@ URL shape is encoded and prefixes them at render.
 
 - **`$state`** for component-local state. Forms, toggles, dialog open/closed.
 - **`$derived`** for computed views. Filtered lists, formatted strings, validation flags.
-- **`$effect`** for side effects (subscribing to SSE, syncing with `localStorage`).
+- **`$effect`** for side effects (map lifecycle wiring, syncing with `localStorage`).
 - **Page loaders** (`+page.ts`) for server-fetched data. SvelteKit's `data` prop carries it into the page.
-- **Cross-route stores** in `src/lib/stores/` **only** when state genuinely spans routes: - `projectStore` (`project.svelte.ts`) — the **current project** and its **draft config** (see below). - `runsLiveStore` — runs in flight; observed by every page that shows a run-progress badge. - `toastStore` — global notifications. - `themeStore` — light/dark mode preference.
+- **Cross-route stores** in `src/lib/stores/` **only** when state genuinely spans routes: `projectStore` (`project.svelte.ts` — the current project and its draft config, see below), `themeStore`, `prefsStore` (map styling/classification preferences), the onboarding store, and small per-surface persistence helpers (`resultsSelection`, `exploreLayerVisibility`).
 
 **No Redux.** No `connect`/`mapStateToProps` patterns. Svelte 5's reactivity is sufficient for client state.
 
@@ -137,49 +136,35 @@ Surfaces that can't read the CSS tokens take the resolved theme explicitly: the 
 - **Errors are typed** by mapping `code` field per `17_API_DESIGN.md`'s error vocabulary to TypeScript discriminated union types. Components match on `error.code === "duplicate_run"` to render context-aware UI.
 - **Retry semantics**: idempotent reads retry on 5xx; non-idempotent writes retry only with the same `Idempotency-Key` (handled centrally in the wrapper).
 
-## SSE consumption
+## Live progress (polling)
 
-Runs emit SSE events at `/api/v1/runs/{run_id}/events`. The frontend subscribes from the run detail page and updates `runsLiveStore`.
+There is no SSE endpoint and no `EventSource` anywhere in the app. Run and
+workflow progress is polled through the TanStack query layer, with the
+interval owned by each query and stopped at terminal states:
 
-Pattern in `src/lib/services/sse.ts`:
+- workflow status: `lib/api/workflow.ts` — `refetchInterval` while a phase is
+  running, `false` once terminal;
+- layers manifest during a run: `lib/api/layers.ts` — poll until the archive
+  set settles;
+- analysis freshness: `lib/api/analysis.ts` — same pattern;
+- the admin usage sweep: `lib/admin/usersData.svelte.ts` — 2 s while
+  `running`, off otherwise.
 
-```text
-class RunEventStream {
-  private es: EventSource;
-  private runStatus = $state<RunStatus>("pending");
-  private taskCounts = $state<TaskCounts>({...});
-
-  constructor(runId: string) {
-    this.es = new EventSource(`/api/v1/runs/${runId}/events`);
-    this.es.addEventListener("run_status", (e) => this.onRunStatus(JSON.parse(e.data)));
-    this.es.addEventListener("task_status", (e) => this.onTaskStatus(JSON.parse(e.data)));
-  }
-
-  // ... reconnection with Last-Event-ID; close on terminal state.
-}
-```
-
-Conventions:
-- **One stream per run detail page**, opened on mount, closed on navigation away.
-- **Reconnection** with `Last-Event-ID` per `17_API_DESIGN.md` SSE conventions; backoff on consecutive failures.
-- **Heartbeat tolerance**: connection considered alive if a heartbeat comment line arrives within 30 s (server emits every 15 s).
-- **Late-subscriber snapshot**: first event from server is a `run_status` snapshot — page renders from that, then live updates.
-- **Fallback to polling**: if EventSource is unavailable (corporate proxies that strip SSE), poll `GET /api/v1/runs/{run_id}` every 2 s. Detected via `EventSource.onerror` after one heartbeat-window failure.
+Conventions: polling lives in the query factory (never a bare `setInterval`
+in a component); a query that can observe its own terminal state must stop
+itself; anything freshly mutated invalidates the relevant `queryKeys` entry
+instead of waiting for the next tick.
 
 ## Component organization
 
 ```text
 src/lib/components/
-  primitives/             # Button, Input, Select, Dialog, Toast, Card, Tabs
-  layout/                 # PageHeader, Sidebar
-  project/                # ProjectSelector (list + create form + template catalog)
-  run/                    # RunBadge, RunProgressBar, RunTimeline, TaskList, RunEventStream
-  scenario/               # ScenarioCard, DeltaEditor, ScenarioComparison
-  indicator/              # IndicatorCard, IndicatorTable, ResultMap
-  config/                 # ConfigForm (json-schema-driven), ConfigPreview
-  map/                    # MapView, LayerToggle, FeaturePopup
-  charts/                 # ChartContainer, IndicatorHistogram, ComparisonChart
-  reports/                # ReportCard, ReportPreview
+  ui/                     # primitives (button, input, dialog, legend, dropzone, ...)
+  map/ layers/ results/   # MapLibre shell, layer catalog + paint, results map + chart
+  analysis/               # analysis workspace rail, panels, indicator picker
+  config/ settings/       # schema-driven config forms and settings surfaces
+  region/ population/ osm/ gtfs/ network/ country/  # per-source editors
+  indicators/ preferences/ project/ workflow/ onboarding/ nav/ auth/ admin/ widgets/
 ```
 
 Conventions:
@@ -187,7 +172,7 @@ Conventions:
 - **Props are typed.** No `any`; no untyped slots.
 - **Snippets over slots** (Svelte 5).
 - **Composition over inheritance.** Primitives compose into domain components; domain components compose into page sections.
-- **Storybook is deferred** to v2; isolated component examples live in `*.stories.svelte` files for now (rendered via Playwright tests).
+- **Storybook is deferred** to v2; there are no `*.stories.*` files — components are exercised by browser-mode Vitest suites next to their sources.
 
 **Reusable file upload (`lib/components/ui/file-dropzone/`).** A container/presentational pair,
 both region-agnostic so any feature reuses them: **`FileDropzone`** — a presentational primitive
@@ -249,10 +234,10 @@ Architectural rule (committed): **the frontend never hardcodes user-visible stri
 - Color contrast ≥ 4.5:1 for body text (Tailwind palette tested).
 - ARIA roles on custom components; landmark regions on layouts.
 - Forms have associated `<label>` elements and inline error messages announced via `aria-live`.
-- Run progress + SSE event arrivals announced via `aria-live="polite"` for screen readers.
+- Run progress updates announced via `aria-live="polite"` for screen readers.
 - Map and chart components: keyboard navigation alternatives (table view of map data; data table per chart).
 - Reduced-motion preference honored (no animations beyond fades).
-- Tested with Playwright + axe-core in CI.
+- Automated axe checks are **not yet wired** (see the testing section); contrast and focus rules are reviewed manually.
 
 ## Build and deployment
 
@@ -270,12 +255,12 @@ Architectural rule (committed): **the frontend never hardcodes user-visible stri
 
 | Tier | Scope | Tools | When |
 |---|---|---|---|
-| Component unit | One component, mocked dependencies | Vitest + jsdom | Every commit |
-| Component integration | Component tree, real API client mocking via MSW | Vitest browser-playwright | Every commit |
-| End-to-end | Full app against a running backend + an analysed project | Playwright (`svelte/tests/e2e`, `npm run test:e2e`) | Pre-merge / nightly |
+| Component unit | One component, mocked dependencies | Vitest, browser mode (`@vitest/browser-playwright`) | Every commit |
+| Component integration | Component tree over mocked fetch/query layers (no MSW) | Vitest, browser mode | Every commit |
+| End-to-end | Full app against a running backend + an analysed project | Playwright (`svelte/tests/e2e`, `make test-web-e2e`) | Manual, pre-release (not wired into CI) |
 
 End-to-end tests cover the user-visible counterparts of the backend's apply smoke test (Tier 5 of `15_TESTING.md`):
-- Apply a project config; observe SSE events; see run reach `succeeded`; navigate to results.
+- Apply a project config; watch polled progress reach `succeeded`; navigate to results.
 - Define a scenario; apply it; view the comparison.
 - Render a report; download the PDF.
 
@@ -297,56 +282,33 @@ skips with an explicit reason when the API or such a project is absent.
 Accessibility tests via `@axe-core/playwright` are **not yet wired**; the tier is
 the prerequisite and now exists.
 
-## Project structure (target)
+## Project structure (current)
 
 ```text
 svelte/
   src/
     app.html
-    app.css                       # Tailwind base + theme tokens
-    routes/                       # SvelteKit routes (flat; single current project)
-      +layout.svelte
-      +layout.ts                  # ssr = false
-      +page.svelte                # landing
-      explore/+page.svelte        # the map view
-      results/+page.svelte        # choropleth indicator-results map + panel
-      indicators/+page.svelte
-      data/+page.svelte           # raw-source inventory
-      preferences/+page.svelte
-      settings/
-        +layout.svelte            # Settings shell (registry-driven nav)
-        general/+page.svelte
-        region/+page.svelte
-        population/+page.svelte
-        osm/+page.svelte
-        network/+page.svelte
-        gtfs/+page.svelte
-        indicators/+page.svelte
-        config/+page.svelte
+    app.css                        # Tailwind base + theme tokens
+    routes/
+      +layout.svelte / +layout.ts  # ssr = false
+      +page.svelte                 # landing / project selector
+      +error.svelte                # route-level error surface
+      (auth)/ admin/ preferences/
+      projects/[project_id]/
+        analysis/ data/ settings/  # the four project destinations
     lib/
-      api/                        # generated SDK + thin wrapper
-        client.ts
-        generated/                # output of openapi-typescript (gitignored)
-        types.ts                  # error types, helpers
-      components/                 # see component organization
-      services/
-        sse.ts                    # RunEventStream
-        idempotency.ts            # client-retry helper
-      stores/                     # cross-route stores
-        currentProject.svelte.ts
-        runsLive.svelte.ts
-        toast.svelte.ts
-        theme.svelte.ts
-      state/                      # per-feature state classes (Svelte 5 .svelte.ts files)
-      types/                      # shared TS types beyond the generated SDK
-      utils/                      # date formatting, uuid, etc.
-      i18n/                       # message catalogs
-    tests/
-      unit/                       # Vitest unit
-      e2e/                        # Playwright
+      api/                         # generated schema.d.ts + typed wrappers + query factories
+      components/                  # see component organization
+      stores/                      # cross-route stores (project draft, theme, prefs, onboarding)
+      analysis/ choropleth/ workflow/ region/ auth/ admin/ onboarding/  # per-domain modules
+      paraglide/                   # generated i18n output (messages/ is the source)
+      async/ utils.ts test/
+  messages/en.json                 # paraglide source catalog
+  tests/e2e/                       # Playwright (manual tier)
 ```
 
-The current `svelte/src/lib/` already contains `api/`, `components/`, `services/`, `state/`, `stores/`, `types/`, `utils/` directories; the buildout milestone aligns each to the contract above without greenfield rewrites.
+The structure grew from the workspace consolidation; there is no pending
+target-tree migration.
 
 ## v1 / v2 line
 
@@ -354,7 +316,7 @@ The current `svelte/src/lib/` already contains `api/`, `components/`, `services/
 |---|---|---|
 | State management | Svelte 5 runes; small cross-route stores | Same; expand only if real cross-cutting state appears |
 | API client | Generated TypeScript SDK | Same |
-| SSE | EventSource with reconnection + polling fallback | Same |
+| Live updates | TanStack Query polling (`refetchInterval`, terminal-aware) | SSE only if the server ever grows an event stream |
 | Maps | MapLibre GL | Same |
 | Charts library | D3 primitives only (no Chart.js) | Same |
 | i18n | Library decision per first multilingual deliverable | Same |
@@ -367,7 +329,7 @@ The current `svelte/src/lib/` already contains `api/`, `components/`, `services/
 ## Cross-references
 
 - [`17_API_DESIGN.md`](17_API_DESIGN.md) — the API contract this client consumes.
-- [`12_ORCHESTRATION.md`](12_ORCHESTRATION.md) — run / task / SSE event payloads.
+- [`12_ORCHESTRATION.md`](12_ORCHESTRATION.md) — run / task lifecycle the progress polling reads.
 - [`14_SCENARIO_ARCHITECTURE.md`](14_SCENARIO_ARCHITECTURE.md) — scenario authoring + comparison surfaces.
 - [`13_REPORTS.md`](13_REPORTS.md) — report rendering; localization catalogs.
 - [`04_CONFIGURATION_MANAGEMENT.md`](04_CONFIGURATION_MANAGEMENT.md) — JSON Schema → web form pipeline.
