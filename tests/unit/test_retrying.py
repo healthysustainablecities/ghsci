@@ -185,3 +185,71 @@ class TestRetryTransient:
             == "ok"
         )
         assert attempts["n"] == 3
+
+
+class TestMinDelayFrom:
+    """The per-failure delay floor (`min_delay_from`) — HTTP `Retry-After`'s
+    seat at the table: the server named a wait, so backing off less than that
+    is asking to be refused again."""
+
+    def test_the_floor_lifts_a_smaller_computed_delay(self) -> None:
+        attempts = {"n": 0}
+        slept: list[float] = []
+
+        def flaky() -> str:
+            attempts["n"] += 1
+            if attempts["n"] < 3:
+                raise Boom("throttled")
+            return "ok"
+
+        assert (
+            retry_transient(
+                flaky,
+                policy=NO_JITTER,  # would sleep [1.0, 2.0]
+                retry_on=Boom,
+                min_delay_from=lambda _exc: 5.0,
+                sleep=slept.append,
+            )
+            == "ok"
+        )
+        assert slept == [5.0, 5.0]
+
+    def test_a_none_floor_leaves_the_schedule_alone(self) -> None:
+        attempts = {"n": 0}
+        slept: list[float] = []
+
+        def flaky() -> str:
+            attempts["n"] += 1
+            if attempts["n"] < 3:
+                raise Boom("later")
+            return "ok"
+
+        retry_transient(
+            flaky,
+            policy=NO_JITTER,
+            retry_on=Boom,
+            min_delay_from=lambda _exc: None,
+            sleep=slept.append,
+        )
+        assert slept == [1.0, 2.0]
+
+    def test_the_floor_is_not_capped_by_the_policy_maximum(self) -> None:
+        # The policy caps what we choose; it must not cap what the server
+        # demanded.
+        attempts = {"n": 0}
+        slept: list[float] = []
+
+        def flaky() -> str:
+            attempts["n"] += 1
+            if attempts["n"] < 2:
+                raise Boom("busy")
+            return "ok"
+
+        retry_transient(
+            flaky,
+            policy=NO_JITTER,  # maximum_delay_seconds well below 120
+            retry_on=Boom,
+            min_delay_from=lambda _exc: 120.0,
+            sleep=slept.append,
+        )
+        assert slept == [120.0]

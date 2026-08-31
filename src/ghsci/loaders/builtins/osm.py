@@ -36,7 +36,6 @@ from __future__ import annotations
 import hashlib
 import logging
 import math
-import random
 import shutil
 import time
 from datetime import UTC, datetime
@@ -79,6 +78,7 @@ from ghsci.loaders.types import (
     StandardizedAsset,
 )
 from ghsci.performance import current_task_performance, task_performance_phase
+from ghsci.retrying import RetryPolicy, retry_transient
 
 
 class OsmUpstreamValidator(BaseModel):
@@ -104,8 +104,15 @@ class OsmExtractResolution(BaseModel):
     extract_bounds: tuple[float, float, float, float] | None = None
 
 
-_OSM_DOWNLOAD_ATTEMPTS = 4
-_OSM_DOWNLOAD_BACKOFF_MAX_SECONDS = 10.0
+#: Same jittered-exponential shape the old inline loop had:
+#: uniform(0, min(2^(n-1), 10)) between attempts, via ghsci.retrying.
+_OSM_DOWNLOAD_RETRY_POLICY = RetryPolicy(
+    max_attempts=4,
+    initial_delay_seconds=1.0,
+    backoff_multiplier=2.0,
+    maximum_delay_seconds=10.0,
+    jitter=True,
+)
 
 
 class _TransientOsmDownloadError(RuntimeError):
@@ -177,7 +184,10 @@ def _land_osm_extract(
 
         dest = staging / file_name
         can_resume = validator_kind in {"etag", "last_modified"}
-        for attempt in range(1, _OSM_DOWNLOAD_ATTEMPTS + 1):
+
+        def _attempt() -> None:
+            # Re-derived per attempt: a partial file left by the previous
+            # attempt is exactly what Range/If-Range resumes from.
             offset = dest.stat().st_size if can_resume and dest.exists() else 0
             headers: dict[str, str] = {}
             if offset:
@@ -187,51 +197,51 @@ def _land_osm_extract(
                 }
             elif dest.exists():
                 dest.unlink()
-            try:
-                with httpx.stream(
-                    "GET",
-                    url,
-                    headers=headers,
-                    follow_redirects=True,
-                    timeout=fetch_timeout_seconds,
-                ) as response:
-                    status_code = int(getattr(response, "status_code", 200))
-                    if status_code in {408, 425, 429} or status_code >= 500:
-                        raise _TransientOsmDownloadError(
-                            f"upstream returned HTTP {status_code}"
-                        )
-                    response.raise_for_status()
-                    response_headers = getattr(response, "headers", {})
-                    resumed = bool(
-                        offset
-                        and status_code == 206
-                        and str(response_headers.get("content-range", "")).startswith(
-                            f"bytes {offset}-"
-                        )
+            with httpx.stream(
+                "GET",
+                url,
+                headers=headers,
+                follow_redirects=True,
+                timeout=fetch_timeout_seconds,
+            ) as response:
+                status_code = int(getattr(response, "status_code", 200))
+                if status_code in {408, 425, 429} or status_code >= 500:
+                    raise _TransientOsmDownloadError(
+                        f"upstream returned HTTP {status_code}"
                     )
-                    # A server may ignore Range and return 200. That is a
-                    # valid full response, but appending it would corrupt the
-                    # PBF, so restart the file in-place.
-                    mode = "ab" if resumed else "wb"
-                    with dest.open(mode) as output:
-                        for chunk in response.iter_bytes(1024 * 1024):
-                            output.write(chunk)
-                break
-            except (httpx.TransportError, _TransientOsmDownloadError) as exc:
-                if attempt == _OSM_DOWNLOAD_ATTEMPTS:
-                    raise
-                delay = (
-                    min(2 ** (attempt - 1), _OSM_DOWNLOAD_BACKOFF_MAX_SECONDS)
-                    * random.random()
+                response.raise_for_status()
+                response_headers = getattr(response, "headers", {})
+                resumed = bool(
+                    offset
+                    and status_code == 206
+                    and str(response_headers.get("content-range", "")).startswith(
+                        f"bytes {offset}-"
+                    )
                 )
-                logging.getLogger("ghsci.loaders.osm").warning(
-                    "OSM download attempt %d/%d failed; retrying in %.2fs: %s",
-                    attempt,
-                    _OSM_DOWNLOAD_ATTEMPTS,
-                    delay,
-                    exc,
-                )
-                time.sleep(delay)
+                # A server may ignore Range and return 200. That is a
+                # valid full response, but appending it would corrupt the
+                # PBF, so restart the file in-place.
+                mode = "ab" if resumed else "wb"
+                with dest.open(mode) as output:
+                    for chunk in response.iter_bytes(1024 * 1024):
+                        output.write(chunk)
+
+        log = logging.getLogger("ghsci.loaders.osm")
+        retry_transient(
+            _attempt,
+            policy=_OSM_DOWNLOAD_RETRY_POLICY,
+            retry_on=(httpx.TransportError, _TransientOsmDownloadError),
+            on_retry=lambda attempt, exc, delay: log.warning(
+                "OSM download attempt %d/%d failed; retrying in %.2fs: %s",
+                attempt,
+                _OSM_DOWNLOAD_RETRY_POLICY.max_attempts,
+                delay,
+                exc,
+            ),
+            # Call-time lookup so tests that monkeypatch ``time.sleep`` still
+            # neutralize the waits (the helper's default binds at import).
+            sleep=time.sleep,
+        )
         if has_md5:
             actual_md5 = _md5_of_file(dest)
             if actual_md5.lower() != validator_value.lower():
