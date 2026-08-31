@@ -58,6 +58,14 @@ class MetricLabel(BaseModel):
     token because the token does not determine the phrase: daily living and
     walkability are both ``index`` and mean different things."""
 
+    grid_unit_label: str | None = None
+    """Grain-specific phrase for the map-grid member where the family phrase
+    would lie there: the access families' "% with access" is true of the
+    region figure (share of residents) but not of a grid cell, whose value is
+    a per-cell access score (binary 0/100 by default, continuous under the
+    soft threshold). ``None`` = the family ``unit_label`` holds at every
+    grain."""
+
     topic: str
     """Key into :data:`TOPICS`."""
 
@@ -101,54 +109,63 @@ METRIC_LABELS: dict[str, MetricLabel] = {
         label="Access to a fresh food market",
         summary="A fresh food market or supermarket within a 500 m walk.",
         unit_label="% with access",
+        grid_unit_label="access score (0–100)",
         topic="access",
     ),
     "sp_access_convenience_score": MetricLabel(
         label="Access to a convenience store",
         summary="A convenience store within a 500 m walk.",
         unit_label="% with access",
+        grid_unit_label="access score (0–100)",
         topic="access",
     ),
     "sp_access_public_open_space_any_score": MetricLabel(
         label="Access to public open space",
         summary="A public open space of any size within a 500 m walk.",
         unit_label="% with access",
+        grid_unit_label="access score (0–100)",
         topic="access",
     ),
     "sp_access_public_open_space_large_score": MetricLabel(
         label="Access to a large public open space",
         summary="A public open space larger than 1.5 hectares within a 500 m walk.",
         unit_label="% with access",
+        grid_unit_label="access score (0–100)",
         topic="access",
     ),
     "sp_access_pt_any_score": MetricLabel(
         label="Access to any public transport",
         summary="Any public transport stop within a 500 m walk.",
         unit_label="% with access",
+        grid_unit_label="access score (0–100)",
         topic="access",
     ),
     "sp_access_pt_osm_any_score": MetricLabel(
         label="Access to public transport (mapped stops)",
         summary="Any mapped public transport stop within a 500 m walk.",
         unit_label="% with access",
+        grid_unit_label="access score (0–100)",
         topic="access",
     ),
     "sp_access_pt_gtfs_any_score": MetricLabel(
         label="Access to timetabled public transport",
         summary="A timetabled public transport stop within a 500 m walk.",
         unit_label="% with access",
+        grid_unit_label="access score (0–100)",
         topic="access",
     ),
     "sp_access_pt_gtfs_freq_30_score": MetricLabel(
         label="Public transport every 30 minutes or better",
         summary="A stop with service every 30 minutes or better, within a 500 m walk.",
         unit_label="% with access",
+        grid_unit_label="access score (0–100)",
         topic="access",
     ),
     "sp_access_pt_gtfs_freq_20_score": MetricLabel(
         label="Public transport every 20 minutes or better",
         summary="A stop with service every 20 minutes or better, within a 500 m walk.",
         unit_label="% with access",
+        grid_unit_label="access score (0–100)",
         topic="access",
     ),
     "sp_daily_living_score": MetricLabel(

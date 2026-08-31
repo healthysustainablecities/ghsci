@@ -7919,6 +7919,10 @@
             "type": "string",
             "title": "Label"
           },
+          "unit_label": {
+            "type": "string",
+            "title": "Unit Label"
+          },
           "basis_note": {
             "type": "string",
             "title": "Basis Note"
@@ -7929,6 +7933,7 @@
           "grain",
           "slug",
           "label",
+          "unit_label",
           "basis_note"
         ],
         "title": "PublishedGrain",

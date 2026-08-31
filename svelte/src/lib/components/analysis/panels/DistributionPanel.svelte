@@ -27,7 +27,10 @@
 			{#if workspace.selectedMetric}
 				<p class="text-muted-foreground text-xs">{workspace.selectedMetric.summary}</p>
 				<p class="text-muted-foreground text-[11px]">
-					{workspace.selectedMetric.unitLabel}
+					<!-- The distribution is over the painted (grid) values, so the
+					     paint surface's own phrase — the family phrase describes the
+					     regional share for the access metrics. -->
+					{workspace.selectedMetric.paint?.unitLabel ?? workspace.selectedMetric.unitLabel}
 					{#if workspace.selectedMetric.paint}
 						· {workspace.selectedMetric.paint.grainLabel}
 					{/if}

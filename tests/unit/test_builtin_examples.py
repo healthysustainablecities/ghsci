@@ -1,0 +1,265 @@
+"""Built-in example fixture reconcile — seed / heal / drift-reset semantics.
+
+Covers ``ghsci.api.builtin_examples.reconcile_builtin_examples`` against a real
+ephemeral DuckDB backend (the standard unit seam). The route-level 403
+delete-guard reads ``BUILTIN_EXAMPLE_CODENAMES``; its membership is asserted here.
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from pathlib import Path
+from uuid import uuid4
+
+from ghsci.api.builtin_examples import (
+    BUILTIN_EXAMPLE_CODENAMES,
+    _stable_example_config_hash,
+    ensure_builtin_example,
+    reconcile_builtin_examples,
+)
+from ghsci.catalog.resolution import hash_project_config
+from ghsci.settings.examples import (
+    LAS_PALMAS_EXAMPLE_CODENAME,
+    las_palmas_example_config,
+)
+from ghsci.settings.project_config import ProjectConfig
+from ghsci.storage.ids import ProjectId
+from tests._support.duckdb_backend import duckdb_backend
+
+
+def _example_hash() -> str:
+    return hash_project_config(las_palmas_example_config())[1]
+
+
+def test_example_fixture_hash_ignores_immutable_release_prefix() -> None:
+    current = las_palmas_example_config()
+    relocated = current.model_dump(mode="json", by_alias=True)
+    old_root = "/opt/ghsci/releases/old/venv/lib/python3.13/site-packages"
+    relocated["region"]["path"] = (  # type: ignore[index]
+        f"{old_root}/ghsci/loaders/data/las_palmas_urban_study_region.geojson"
+    )
+    relocated["sources"]["population"]["params"]["source_path"] = (  # type: ignore[index]
+        f"{old_root}/ghsci/loaders/data/las_palmas_ghs_pop_e2020_r2022a.tif"
+    )
+    relocated["sources"]["gtfs"][0]["params"]["source_path"] = (  # type: ignore[index]
+        f"{old_root}/ghsci/loaders/data/las_palmas_gtfs_guaguas_20230222.zip"
+    )
+
+    assert _stable_example_config_hash(ProjectConfig.model_validate(relocated)) == (
+        _stable_example_config_hash(current)
+    )
+
+
+def test_example_fixture_hash_preserves_non_package_paths() -> None:
+    current = las_palmas_example_config()
+    changed = current.model_dump(mode="json", by_alias=True)
+    changed["region"]["path"] = (  # type: ignore[index]
+        "/uploads/las_palmas_urban_study_region.geojson"
+    )
+
+    assert _stable_example_config_hash(ProjectConfig.model_validate(changed)) != (
+        _stable_example_config_hash(current)
+    )
+
+
+def _seed_applied_project(backend: object, cfg: ProjectConfig) -> ProjectId:
+    """A project with one *succeeded* apply run whose snapshot is ``cfg`` — i.e.
+    materialized data built from ``cfg``. Returns its id."""
+    pid = ProjectId(uuid4())
+    backend.project_config.save_intent(pid, cfg)  # type: ignore[attr-defined]
+    snap = backend.project_config.create_snapshot(  # type: ignore[attr-defined]
+        pid, cfg, source="api", code_version="t"
+    )
+    run = backend.run.open_run(  # type: ignore[attr-defined]
+        project_id=pid,
+        config_snapshot_id=snap.id,
+        kind="data_preparation",
+        intent_json={},
+        scenario_id=None,
+        created_by="t",
+        code_version="t",
+    )
+    backend.run.complete_run(  # type: ignore[attr-defined]
+        run.id, status="succeeded", completed_at=datetime.now(UTC)
+    )
+    return pid
+
+
+def test_reconcile_seeds_example_when_absent(tmp_path: Path) -> None:
+    with duckdb_backend(tmp_path) as backend:
+        reconcile_builtin_examples(backend)
+
+        projects = backend.project_config.list_projects()
+        assert len(projects) == 1
+        assert projects[0].codename == LAS_PALMAS_EXAMPLE_CODENAME
+        # Seeded draft round-trips to the frozen config, and there's no data yet.
+        draft = backend.project_config.get_draft(projects[0].id)
+        assert draft is not None
+        assert hash_project_config(ProjectConfig.model_validate(draft))[1] == (
+            _example_hash()
+        )
+        assert (
+            backend.run.latest_succeeded(projects[0].id, kind="data_preparation")
+            is None
+        )
+
+
+def test_reconcile_leaves_current_example_untouched(tmp_path: Path) -> None:
+    with duckdb_backend(tmp_path) as backend:
+        pid = _seed_applied_project(backend, las_palmas_example_config())
+
+        reconcile_builtin_examples(backend)
+
+        # Data was built from the current config → NOT wiped; no duplicate row.
+        assert backend.run.latest_succeeded(pid, kind="data_preparation") is not None
+        assert len(backend.project_config.list_projects()) == 1
+
+        # Idempotent: a second pass is a no-op on the steady state.
+        reconcile_builtin_examples(backend)
+        assert backend.run.latest_succeeded(pid, kind="data_preparation") is not None
+        assert len(backend.project_config.list_projects()) == 1
+
+
+def test_reconcile_resets_data_when_config_drifted(tmp_path: Path) -> None:
+    # A "previous version" of the example: same codename, different hash.
+    # Provenance now comes from the workflow publication chain, so the drift
+    # is expressed as a published data-preparation output whose workflow pins
+    # the OLD snapshot. The legacy run row stays as the wipe tripwire —
+    # ``reset_project`` deletes runs, so ``latest_succeeded`` observes it.
+    from datetime import UTC, datetime
+    from uuid import uuid4 as _uuid4
+
+    from ghsci.storage.interfaces.workflow import (
+        PhaseOutputRow,
+        PhaseRunRow,
+        WorkflowRunRow,
+    )
+    from ghsci.storage.sqlite.backend import SqliteControlPlane
+
+    old = las_palmas_example_config().model_copy(update={"target_year": 2020})
+    assert hash_project_config(old)[1] != _example_hash()
+
+    with duckdb_backend(tmp_path) as backend:
+        pid = _seed_applied_project(backend, old)
+        assert backend.run.latest_succeeded(pid, kind="data_preparation") is not None
+        snap = backend.project_config.create_snapshot(
+            pid, old, source="api", code_version="t"
+        )
+        plane = SqliteControlPlane(tmp_path / "control.sqlite")
+        try:
+            plane.project_config.save_draft(
+                pid, name="x", codename="x", config={}, create_if_absent=True
+            )
+            plane.project_config.mirror_snapshot(snap)
+            now = datetime.now(UTC)
+            workflow = plane.workflow.create_workflow(
+                WorkflowRunRow(
+                    id=str(_uuid4()),
+                    project_id=str(pid),
+                    scenario_id=None,
+                    scenario_key="",
+                    scope="required",
+                    start_phase=None,
+                    target_phase="data_preparation",
+                    recompute_policy="if_changed",
+                    stop_after_phase=False,
+                    status="succeeded",
+                    config_snapshot_id=str(snap.id),
+                    workflow_definition_json={"phases": []},
+                    workflow_definition_hash="h",
+                    idempotency_key=None,
+                    request_fingerprint=None,
+                    created_by="t",
+                    code_version="t",
+                    trace_context=None,
+                    created_at=now,
+                )
+            )
+            phase = PhaseRunRow(
+                id=str(_uuid4()),
+                workflow_run_id=workflow.id,
+                phase_key="data_preparation",
+                phase_version=1,
+                position=100,
+                status="succeeded",
+                created_at=now,
+            )
+            plane.workflow.create_phases([phase])
+            plane.phase_output.publish(
+                PhaseOutputRow(
+                    id=str(_uuid4()),
+                    project_id=str(pid),
+                    scenario_id=None,
+                    scenario_key="",
+                    phase_key="data_preparation",
+                    phase_version=1,
+                    generation=1,
+                    phase_run_id=phase.id,
+                    input_fingerprint="fp",
+                    created_at=now,
+                ),
+                invalidates=[],
+                now=now,
+            )
+
+            reconcile_builtin_examples(backend, plane)
+        finally:
+            plane.close()
+
+        # Stale data (built from the old snapshot) is wiped — reset deletes runs.
+        assert backend.run.latest_succeeded(pid, kind="data_preparation") is None
+        # And the draft is healed to the current frozen config.
+        draft = backend.project_config.get_draft(pid)
+        assert draft is not None
+        assert hash_project_config(ProjectConfig.model_validate(draft))[1] == (
+            _example_hash()
+        )
+        assert len(backend.project_config.list_projects()) == 1
+
+
+def test_example_codename_is_delete_protected() -> None:
+    assert LAS_PALMAS_EXAMPLE_CODENAME in BUILTIN_EXAMPLE_CODENAMES
+
+
+def test_ensure_clones_the_example_for_a_new_account(tmp_path: Path) -> None:
+    """§6.4 — the seeded fixture is unowned, so it is invisible under
+    fail-closed ownership; each account gets its own copy instead."""
+    owner = str(uuid4())
+    with duckdb_backend(tmp_path) as backend:
+        reconcile_builtin_examples(backend)  # the unowned server-seeded row
+        assert backend.project_config.list_projects_for_owner(owner) == []
+
+        ensure_builtin_example(backend, owner)
+
+        owned = backend.project_config.list_projects_for_owner(owner)
+        assert len(owned) == 1
+        # The seeded row keeps the delete-protected codename; the copy is
+        # uniquified, so the user's own Las Palmas is deletable.
+        assert owned[0].codename == f"{LAS_PALMAS_EXAMPLE_CODENAME}_2"
+        draft = backend.project_config.get_draft(owned[0].id)
+        assert draft is not None
+        assert draft["codename"] == owned[0].codename
+        assert (
+            hash_project_config(
+                ProjectConfig.model_validate(
+                    {**draft, "codename": LAS_PALMAS_EXAMPLE_CODENAME}
+                )
+            )[1]
+            == _example_hash()
+        )
+
+
+def test_ensure_is_idempotent_and_per_owner(tmp_path: Path) -> None:
+    first, second = str(uuid4()), str(uuid4())
+    with duckdb_backend(tmp_path) as backend:
+        ensure_builtin_example(backend, first)
+        ensure_builtin_example(backend, first)  # a retry, not a second example
+        assert len(backend.project_config.list_projects_for_owner(first)) == 1
+
+        ensure_builtin_example(backend, second)
+        assert len(backend.project_config.list_projects_for_owner(second)) == 1
+        # One account's copy is not the other's.
+        assert (
+            backend.project_config.list_projects_for_owner(first)[0].id
+            != backend.project_config.list_projects_for_owner(second)[0].id
+        )

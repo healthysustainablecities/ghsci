@@ -105,18 +105,29 @@ def test_published_grains_are_portal_grains_only() -> None:
 
 
 @pytest.mark.unit
-def test_a_published_family_shares_one_unit_across_its_portal_grains() -> None:
-    """The invariant that lets ``unit_label`` sit on the family rather than the grain.
+def test_each_published_grain_carries_a_truthful_unit_label() -> None:
+    """``unit_label`` moved onto ``PublishedGrain`` (as this test's predecessor
+    prescribed) the day the access families started spanning units: the grid
+    member is a per-cell score (``score_0_100``) while the region member is a
+    population share (``percent_0_100``), and one phrase cannot describe both.
 
-    If this ever fails, the fix is to move ``unit_label`` onto ``PublishedGrain`` —
-    not to paper over it, because a single phrase would then be wrong at one grain."""
+    The invariant now: every grain carries a phrase; a family whose members
+    share one unit uses the family phrase everywhere; a family spanning units
+    must give its grid member its own phrase (``MetricLabel.grid_unit_label``)."""
     specs = {s.slug: s for s in indicator_registry.all_specs()}
     for metric in published_metrics():
         units = {specs[g.slug].unit for g in metric.grains}
-        assert len(units) == 1, (
-            f"{metric.key} spans units {units}; unit_label cannot describe both — "
-            "move it onto PublishedGrain"
-        )
+        by_grain = {g.grain: g.unit_label for g in metric.grains}
+        for grain, phrase in by_grain.items():
+            assert phrase, f"{metric.key}/{grain} has no unit_label"
+        if len(units) == 1:
+            assert set(by_grain.values()) == {metric.unit_label}, metric.key
+        elif "grid_cell" in by_grain and "region" in by_grain:
+            assert by_grain["grid_cell"] != by_grain["region"], (
+                f"{metric.key} spans units {units} but reuses one phrase — "
+                "set MetricLabel.grid_unit_label"
+            )
+            assert by_grain["region"] == metric.unit_label, metric.key
 
 
 @pytest.mark.unit
@@ -171,7 +182,7 @@ def test_items_are_ordered_by_topic_then_label() -> None:
 # what this whole projection exists to stop, and it regressed that way before.
 _JARGON = re.compile(
     r"sample_point|grid_cell|result_grain|z-score|Dijkstra|parent_type_slug|"
-    r"population_total|percent_0_100|`|<=|>=",
+    r"population_total|percent_0_100|score_0_100|`|<=|>=",
     re.I,
 )
 

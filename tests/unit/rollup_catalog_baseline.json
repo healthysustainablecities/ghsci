@@ -185,7 +185,7 @@
       "applies_to": [],
       "category": "accessibility",
       "computation_kind": "direct",
-      "description": "Population-independent accessibility at every canonical grid-cell origin. The mode-specific nearest-edge connector and bounded shortest path are computed in one pass; unreachable cells are explicit zeroes.",
+      "description": "Per-cell access score at one representative street-access point (point_on_surface of cell \u2229 analysis region), routed over the pedestrian network in one fused pass. Binary scoring (the published GHSCI method, default): 100 within 500 m, else 0 \u2014 NOT a percentage; the population share lives in the regional pop_pct_* twin. Soft-threshold scoring (Higgs et al. 2019 sigmoid, scoring='soft_threshold') is continuous on the same 0\u2013100 scale. Unreachable and no-destination cells are explicit zeroes.",
       "materializations_json": {
         "kinds": []
       },
@@ -226,7 +226,7 @@
       },
       "result_grain": "grid_cell",
       "status": "active",
-      "unit": "percent_0_100",
+      "unit": "score_0_100",
       "valid_max": 100.0,
       "valid_min": 0.0,
       "value_type": "numeric",
@@ -237,7 +237,7 @@
       "applies_to": [],
       "category": "accessibility",
       "computation_kind": "direct",
-      "description": "Population-independent accessibility at every canonical grid-cell origin. The mode-specific nearest-edge connector and bounded shortest path are computed in one pass; unreachable cells are explicit zeroes.",
+      "description": "Per-cell access score at one representative street-access point (point_on_surface of cell \u2229 analysis region), routed over the pedestrian network in one fused pass. Binary scoring (the published GHSCI method, default): 100 within 500 m, else 0 \u2014 NOT a percentage; the population share lives in the regional pop_pct_* twin. Soft-threshold scoring (Higgs et al. 2019 sigmoid, scoring='soft_threshold') is continuous on the same 0\u2013100 scale. Unreachable and no-destination cells are explicit zeroes.",
       "materializations_json": {
         "kinds": []
       },
@@ -278,7 +278,7 @@
       },
       "result_grain": "grid_cell",
       "status": "active",
-      "unit": "percent_0_100",
+      "unit": "score_0_100",
       "valid_max": 100.0,
       "valid_min": 0.0,
       "value_type": "numeric",
@@ -289,7 +289,7 @@
       "applies_to": [],
       "category": "accessibility",
       "computation_kind": "composite",
-      "description": "Population-independent grid-cell maximum of OSM and GTFS public-transport accessibility. Projects without GTFS use OSM alone.",
+      "description": "Per-cell maximum of the OSM and GTFS public-transport access scores (same 0\u2013100 score scale as its inputs; see their descriptions for the binary/soft-threshold semantics). Projects without GTFS use OSM alone.",
       "materializations_json": {
         "kinds": []
       },
@@ -298,7 +298,7 @@
       "parameters_json": {},
       "result_grain": "grid_cell",
       "status": "active",
-      "unit": "percent_0_100",
+      "unit": "score_0_100",
       "valid_max": 100.0,
       "valid_min": 0.0,
       "value_type": "numeric",
@@ -309,7 +309,7 @@
       "applies_to": [],
       "category": "accessibility",
       "computation_kind": "direct",
-      "description": "Population-independent accessibility at every canonical grid-cell origin. The mode-specific nearest-edge connector and bounded shortest path are computed in one pass; unreachable cells are explicit zeroes.",
+      "description": "Per-cell access score at one representative street-access point (point_on_surface of cell \u2229 analysis region), routed over the pedestrian network in one fused pass. Binary scoring (the published GHSCI method, default): 100 within 500 m, else 0 \u2014 NOT a percentage; the population share lives in the regional pop_pct_* twin. Soft-threshold scoring (Higgs et al. 2019 sigmoid, scoring='soft_threshold') is continuous on the same 0\u2013100 scale. Unreachable and no-destination cells are explicit zeroes.",
       "materializations_json": {
         "kinds": []
       },
@@ -350,7 +350,7 @@
       },
       "result_grain": "grid_cell",
       "status": "active",
-      "unit": "percent_0_100",
+      "unit": "score_0_100",
       "valid_max": 100.0,
       "valid_min": 0.0,
       "value_type": "numeric",
@@ -361,7 +361,7 @@
       "applies_to": [],
       "category": "accessibility",
       "computation_kind": "direct",
-      "description": "Population-independent accessibility at every canonical grid-cell origin. The mode-specific nearest-edge connector and bounded shortest path are computed in one pass; unreachable cells are explicit zeroes.",
+      "description": "Per-cell access score at one representative street-access point (point_on_surface of cell \u2229 analysis region), routed over the pedestrian network in one fused pass. Binary scoring (the published GHSCI method, default): 100 within 500 m, else 0 \u2014 NOT a percentage; the population share lives in the regional pop_pct_* twin. Soft-threshold scoring (Higgs et al. 2019 sigmoid, scoring='soft_threshold') is continuous on the same 0\u2013100 scale. Unreachable and no-destination cells are explicit zeroes.",
       "materializations_json": {
         "kinds": []
       },
@@ -402,7 +402,7 @@
       },
       "result_grain": "grid_cell",
       "status": "active",
-      "unit": "percent_0_100",
+      "unit": "score_0_100",
       "valid_max": 100.0,
       "valid_min": 0.0,
       "value_type": "numeric",
@@ -413,7 +413,7 @@
       "applies_to": [],
       "category": "accessibility",
       "computation_kind": "direct",
-      "description": "Population-independent accessibility at every canonical grid-cell origin. The mode-specific nearest-edge connector and bounded shortest path are computed in one pass; unreachable cells are explicit zeroes.",
+      "description": "Per-cell access score at one representative street-access point (point_on_surface of cell \u2229 analysis region), routed over the pedestrian network in one fused pass. Binary scoring (the published GHSCI method, default): 100 within 500 m, else 0 \u2014 NOT a percentage; the population share lives in the regional pop_pct_* twin. Soft-threshold scoring (Higgs et al. 2019 sigmoid, scoring='soft_threshold') is continuous on the same 0\u2013100 scale. Unreachable and no-destination cells are explicit zeroes.",
       "materializations_json": {
         "kinds": []
       },
@@ -454,7 +454,7 @@
       },
       "result_grain": "grid_cell",
       "status": "active",
-      "unit": "percent_0_100",
+      "unit": "score_0_100",
       "valid_max": 100.0,
       "valid_min": 0.0,
       "value_type": "numeric",
@@ -465,7 +465,7 @@
       "applies_to": [],
       "category": "accessibility",
       "computation_kind": "direct",
-      "description": "Population-independent accessibility at every canonical grid-cell origin. The mode-specific nearest-edge connector and bounded shortest path are computed in one pass; unreachable cells are explicit zeroes.",
+      "description": "Per-cell access score at one representative street-access point (point_on_surface of cell \u2229 analysis region), routed over the pedestrian network in one fused pass. Binary scoring (the published GHSCI method, default): 100 within 500 m, else 0 \u2014 NOT a percentage; the population share lives in the regional pop_pct_* twin. Soft-threshold scoring (Higgs et al. 2019 sigmoid, scoring='soft_threshold') is continuous on the same 0\u2013100 scale. Unreachable and no-destination cells are explicit zeroes.",
       "materializations_json": {
         "kinds": []
       },
@@ -506,7 +506,7 @@
       },
       "result_grain": "grid_cell",
       "status": "active",
-      "unit": "percent_0_100",
+      "unit": "score_0_100",
       "valid_max": 100.0,
       "valid_min": 0.0,
       "value_type": "numeric",
@@ -517,7 +517,7 @@
       "applies_to": [],
       "category": "accessibility",
       "computation_kind": "direct",
-      "description": "Population-independent accessibility at every canonical grid-cell origin. The mode-specific nearest-edge connector and bounded shortest path are computed in one pass; unreachable cells are explicit zeroes.",
+      "description": "Per-cell access score at one representative street-access point (point_on_surface of cell \u2229 analysis region), routed over the pedestrian network in one fused pass. Binary scoring (the published GHSCI method, default): 100 within 500 m, else 0 \u2014 NOT a percentage; the population share lives in the regional pop_pct_* twin. Soft-threshold scoring (Higgs et al. 2019 sigmoid, scoring='soft_threshold') is continuous on the same 0\u2013100 scale. Unreachable and no-destination cells are explicit zeroes.",
       "materializations_json": {
         "kinds": []
       },
@@ -558,7 +558,7 @@
       },
       "result_grain": "grid_cell",
       "status": "active",
-      "unit": "percent_0_100",
+      "unit": "score_0_100",
       "valid_max": 100.0,
       "valid_min": 0.0,
       "value_type": "numeric",
@@ -569,7 +569,7 @@
       "applies_to": [],
       "category": "accessibility",
       "computation_kind": "direct",
-      "description": "Population-independent accessibility at every canonical grid-cell origin. The mode-specific nearest-edge connector and bounded shortest path are computed in one pass; unreachable cells are explicit zeroes.",
+      "description": "Per-cell access score at one representative street-access point (point_on_surface of cell \u2229 analysis region), routed over the pedestrian network in one fused pass. Binary scoring (the published GHSCI method, default): 100 within 500 m, else 0 \u2014 NOT a percentage; the population share lives in the regional pop_pct_* twin. Soft-threshold scoring (Higgs et al. 2019 sigmoid, scoring='soft_threshold') is continuous on the same 0\u2013100 scale. Unreachable and no-destination cells are explicit zeroes.",
       "materializations_json": {
         "kinds": []
       },
@@ -610,7 +610,7 @@
       },
       "result_grain": "grid_cell",
       "status": "active",
-      "unit": "percent_0_100",
+      "unit": "score_0_100",
       "valid_max": 100.0,
       "valid_min": 0.0,
       "value_type": "numeric",
