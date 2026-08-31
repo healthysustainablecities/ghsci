@@ -9,6 +9,7 @@
 	import { themeStore } from '$lib/stores/theme.svelte';
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { RenderFailure } from '$lib/components/ui/render-failure';
+	import * as m from '$lib/paraglide/messages';
 	import { cn } from '$lib/utils';
 	import type * as GeoJSON from 'geojson';
 	import type { GeoJSONSource, Map as MlMap, PaddingOptions } from 'maplibre-gl';
@@ -210,6 +211,6 @@
 		</div>
 	</div>
 	{#snippet failed(error, reset)}
-		<RenderFailure title="The map preview failed to render" {error} {reset} />
+		<RenderFailure title={m.boundary_map_preview_failed()} {error} {reset} />
 	{/snippet}
 </svelte:boundary>

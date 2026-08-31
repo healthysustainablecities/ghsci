@@ -6,21 +6,22 @@
 	// taken down by the same failure it reports.
 	import { page } from '$app/state';
 	import { Button } from '$lib/components/ui/button';
+	import * as m from '$lib/paraglide/messages';
 
 	const status = $derived(page.status);
-	const message = $derived(page.error?.message ?? 'Something went wrong.');
+	const message = $derived(page.error?.message ?? m.error_page_fallback_detail());
 </script>
 
 <div class="flex min-h-[60vh] items-center justify-center p-6">
 	<div class="w-full max-w-md space-y-4 text-center">
 		<p class="text-muted-foreground text-sm font-medium tracking-wide">{status}</p>
 		<h1 class="text-xl font-semibold">
-			{status === 404 ? 'There is no page here' : 'This page failed to load'}
+			{status === 404 ? m.error_page_404_title() : m.error_page_load_title()}
 		</h1>
 		<p class="text-muted-foreground text-sm">{message}</p>
 		<div class="flex items-center justify-center gap-2">
-			<Button variant="outline" onclick={() => location.reload()}>Reload</Button>
-			<Button href="/">Go to projects</Button>
+			<Button variant="outline" onclick={() => location.reload()}>{m.error_page_reload()}</Button>
+			<Button href="/">{m.error_page_go_projects()}</Button>
 		</div>
 	</div>
 </div>
