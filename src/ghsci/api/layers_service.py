@@ -9,13 +9,12 @@ FeatureCollection shaping.
 from __future__ import annotations
 
 import functools
-import hashlib
-import json
 import logging
 from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, ConfigDict
 
+from ghsci._hashing import canonical_digest
 from ghsci.api.analysis_state import AnalysisStatus
 from ghsci.api.layer_registry import (
     GEOJSON_MAX_FEATURES,
@@ -259,15 +258,20 @@ def manifest_schema_version() -> str:
         # the cached blob would otherwise be served forever. `baked_indicators`
         # serialized `[]` for every layer until the metadata read was corrected;
         # nothing in `schema` or `registry` differs before and after that fix.
-        "revision": 2,
+        # 3: the digest encoding moved onto ghsci._hashing.canonical_digest
+        # (this module was the last holdout on ad-hoc json.dumps separators);
+        # different bytes, so the bump documents the one-time lazy manifest
+        # rebuild rather than leaving it to look accidental.
+        "revision": 3,
         "schema": LayersManifestResponse.model_json_schema(),
         "registry": {
             slug: style.model_dump(mode="json")
             for slug, style in sorted(LAYER_REGISTRY.items())
         },
     }
-    blob = json.dumps(identity, sort_keys=True)
-    return hashlib.sha256(blob.encode()).hexdigest()[:12]
+    # [:12] is load-bearing: map_generation's manifest-key regex accepts
+    # exactly 12 hex chars.
+    return canonical_digest(identity)[:12]
 
 
 def _tile_maxzoom(tiles_available: bool, archive: dict[str, Any] | None) -> int | None:
