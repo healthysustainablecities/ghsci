@@ -40,7 +40,9 @@ def disabled_slugs(project_config: ProjectConfig) -> set[str]:
 # parameters model declares the field (by name — no hardcoded slug list, so a
 # new indicator adopting the param picks up the seed automatically). Seeds sit
 # UNDER per-slug ``indicators.overrides`` in the merge: an explicit override
-# entry for the same key wins.
+# entry for the same key wins. A generic field name (``scoring``, ``slope``)
+# reaching an unrelated future params model would inherit the seed — name
+# params accordingly.
 _STREET_NETWORK_SEED_FIELD = "intersection_count_tolerance_m"
 
 
@@ -70,12 +72,29 @@ def indicator_params_by_slug(
             "produced by the prior ingest)."
         )
 
-    seed_value = project_config.street_network.intersection_count_tolerance_m
+    # The tolerance seed is unconditional (its None is meaningful — it
+    # disables consolidation); the access-score seeds are skip-None (their
+    # None means "no preference": nothing seeded, defaults apply, existing
+    # results stay current — the worker hashes the full-defaults param dump,
+    # so "no entry" and "entry equal to defaults" fingerprint identically).
+    seed_values: dict[str, Any] = {
+        _STREET_NETWORK_SEED_FIELD: (
+            project_config.street_network.intersection_count_tolerance_m
+        ),
+    }
+    if project_config.access_scores.scoring is not None:
+        seed_values["scoring"] = project_config.access_scores.scoring
+    if project_config.access_scores.slope is not None:
+        seed_values["slope"] = project_config.access_scores.slope
+
     seeds: dict[str, dict[str, Any]] = {}
     for slug in slugs:
         model = indicator_registry.get_spec(slug).parameters_model
-        if model is not None and _STREET_NETWORK_SEED_FIELD in model.model_fields:
-            seeds[slug] = {_STREET_NETWORK_SEED_FIELD: seed_value}
+        if model is None:
+            continue
+        hit = {k: v for k, v in seed_values.items() if k in model.model_fields}
+        if hit:
+            seeds[slug] = hit
 
     out: dict[str, dict[str, Any]] = {}
     for slug in sorted(set(seeds) | set(overrides)):
