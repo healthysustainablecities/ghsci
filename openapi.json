@@ -7120,6 +7120,17 @@
             ],
             "title": "Maxzoom"
           },
+          "native_min_zoom": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Native Min Zoom"
+          },
           "cluster": {
             "type": "boolean",
             "title": "Cluster"

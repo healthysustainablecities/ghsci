@@ -24,6 +24,7 @@ from ghsci.api.layer_registry import (
     LayerStyle,
     TransportHint,
 )
+from ghsci.spatial.pmtiles import PYRAMID_LAYERS, PYRAMID_NATIVE_Z
 from ghsci.storage.ids import ProjectId, ScenarioId
 from ghsci.storage.interfaces.backend import ProjectBackend
 
@@ -83,6 +84,11 @@ class LayerManifestEntry(BaseModel):
     this rather than assume a maximum: asking an archive for tiles above its top
     zoom returns nothing and the layer disappears, instead of overzooming the
     last zoom it does have."""
+    native_min_zoom: int | None = None
+    """First zoom served from native (unaggregated) features, for layers built
+    on the aggregation pyramid (``PYRAMID_NATIVE_Z``); ``None`` for everything
+    else. Below it, tiles carry overview blocks (averaged members), and the
+    client's legend should say so rather than describe native cells."""
     cluster: bool
     default_visible: bool
     scenario_aware: bool
@@ -379,6 +385,14 @@ def build_layers_manifest(
                 z_index=style.z_index,
                 minzoom=style.minzoom,
                 maxzoom=_tile_maxzoom(tiles_available, archive),
+                # transport, not tiles_available: an archive behind a
+                # geojson-rendered layer is only the fallback's business —
+                # the client shows blocks only when it renders tiles.
+                native_min_zoom=(
+                    PYRAMID_NATIVE_Z
+                    if transport == "mvt" and slug in PYRAMID_LAYERS
+                    else None
+                ),
                 cluster=style.cluster and transport == "geojson",
                 default_visible=style.default_visible,
                 scenario_aware=style.scenario_aware,

@@ -37,6 +37,7 @@
 	} from '$lib/api/workflow';
 	import { HeldFrame } from '$lib/async/heldFrame.svelte';
 	import { choroplethScale, fixedScaleFor, scaleNote } from '$lib/choropleth';
+	import { overviewNoteKind } from '$lib/choropleth/overviewNote';
 	import AnalysisRail from '$lib/components/analysis/AnalysisRail.svelte';
 	import { RenderFailure } from '$lib/components/ui/render-failure';
 	import * as msg from '$lib/paraglide/messages';
@@ -852,10 +853,27 @@
 	// readers to the database — whether they separate this metric at all. Turin's mapped
 	// transit is ~91% of cells at exactly 100, so the map is a near-uniform wash no
 	// matter how it is classed; that is a finding, and the legend should say it.
+	// Live camera zoom, reported by ResultsMap. Below the painted layer's
+	// native_min_zoom the tiles carry overview blocks, and the legend must say
+	// so instead of describing native cells.
+	let mapZoom = $state<number | null>(null);
+	const overviewNote = $derived.by(() => {
+		const kind = overviewNoteKind({
+			nativeMinZoom: grainLayer?.native_min_zoom,
+			mapZoom,
+			baked: Boolean(bakedAttribute),
+			unit: frame?.item.unit
+		});
+		if (kind === null) return null;
+		return kind === 'pop_weighted'
+			? msg.legend_overview_pop_weighted()
+			: msg.legend_overview_averaged();
+	});
 	const scaleCaveat = $derived(
 		[
 			fixed ? `Fixed ${fixed.domain[0]}–${fixed.domain[1]} scale` : null,
-			scaleNote(scale, values, classification.classes)
+			scaleNote(scale, values, classification.classes),
+			overviewNote
 		]
 			.filter(Boolean)
 			.join(' · ') || null
@@ -1068,6 +1086,7 @@
 						hideBelowValue={emptyBelow}
 						metricLabel={paintedLabel}
 						metricUnit={paintedUnit}
+						onZoom={(z) => (mapZoom = z)}
 						pending={switching}
 						{regionBounds}
 						regionLoading={regionBoundsLoading}

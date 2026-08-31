@@ -80,5 +80,7 @@
 	"access_scoring_help": "Applies to every access score (sample-point and grid). Per-indicator overrides below still win.",
 	"access_scoring_default": "Published default (binary: within 500 m yes/no)",
 	"access_scoring_soft": "Soft threshold (Higgs 2019 sigmoid, continuous)",
-	"access_scoring_binary": "Binary, pinned (within 500 m yes/no)"
+	"access_scoring_binary": "Binary, pinned (within 500 m yes/no)",
+	"legend_overview_pop_weighted": "overview: blocks show population-weighted averages",
+	"legend_overview_averaged": "overview: blocks show averaged values"
 }
