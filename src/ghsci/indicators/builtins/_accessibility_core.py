@@ -22,6 +22,8 @@ from typing import Any
 import shapely.geometry
 from shapely.geometry.base import BaseGeometry
 
+from ghsci.indicators._abort import raise_if_aborted
+
 _log = logging.getLogger("ghsci.indicators.accessibility_core")
 
 
@@ -846,6 +848,7 @@ def iter_reachable_pair_blocks(
         return
     import queue
     import threading
+    import time
 
     import numpy as np
 
@@ -862,8 +865,10 @@ def iter_reachable_pair_blocks(
     n_nodes = indptr.size - 1
     if workers == 1:
         # Inline: the generator IS the search, so a small region pays neither
-        # thread startup nor a queue hop.
-        yield from _reach_blocks_inline(
+        # thread startup nor a queue hop. Block granularity is also the
+        # cancellation granularity — this loop is the multi-minute path that
+        # used to pin a cancelled run until it finished on its own.
+        for block in _reach_blocks_inline(
             kernel,
             indptr,
             indices,
@@ -871,7 +876,9 @@ def iter_reachable_pair_blocks(
             source_ids,
             float(max_distance_m),
             min(_REACH_BATCH_ENTRIES, max(1, len(source_ids) * n_nodes)),
-        )
+        ):
+            raise_if_aborted()
+            yield block
         return
     slices = [chunk for chunk in np.array_split(source_ids, workers) if chunk.size]
     # A slice cannot emit more than one pair per (source, node), so a small
@@ -882,7 +889,23 @@ def iter_reachable_pair_blocks(
     )
     blocks: queue.Queue[Any] = queue.Queue(maxsize=len(slices))
     failures: list[BaseException] = []
+    stop = threading.Event()
     _DONE = object()
+
+    def _put(item: Any) -> bool:
+        """Bounded put that gives up once the consumer has stopped consuming.
+
+        A plain ``put`` deadlocks on cancellation: the consumer raises out of
+        the yield loop, nothing drains the full queue, and every producer
+        wedges forever holding its buffers — the exact class of leak the abort
+        exists to end."""
+        while not stop.is_set():
+            try:
+                blocks.put(item, timeout=0.1)
+                return True
+            except queue.Full:
+                continue
+        return False
 
     def _search(slice_sources: Any) -> None:
         try:
@@ -895,14 +918,16 @@ def iter_reachable_pair_blocks(
                 float(max_distance_m),
                 block_entries,
             ):
-                blocks.put(block)
+                if not _put(block):
+                    return
         except BaseException as exc:  # noqa: BLE001 - re-raised on the consumer
             failures.append(exc)
         finally:
             # A sentinel per thread, so the consumer learns a thread finished
             # from the queue itself. Polling with a timeout instead cost a fixed
-            # 50 ms tail on EVERY call.
-            blocks.put(_DONE)
+            # 50 ms tail on EVERY call. Best-effort under ``stop``: the drain
+            # in the consumer's ``finally`` no longer needs the sentinel.
+            _put(_DONE)
 
     threads = [
         threading.Thread(
@@ -916,14 +941,32 @@ def iter_reachable_pair_blocks(
     try:
         remaining = len(threads)
         while remaining:
+            # Cancellation check per block: this queue is fed by the
+            # multi-minute searches, so the consumer boundary is where a
+            # cancelled run actually gets to stop.
+            raise_if_aborted()
             block = blocks.get()
             if block is _DONE:
                 remaining -= 1
                 continue
             yield block
     finally:
+        # Normal completion: producers are already done (their sentinels were
+        # consumed) and this is a no-op. Abort/error: wake every producer
+        # blocked on a full queue so the daemon threads exit instead of
+        # wedging with their buffers pinned. Bounded: a producer mid-search
+        # can't be interrupted, so past the deadline it is abandoned — ``stop``
+        # is set, its next put attempt exits it, and it is a daemon.
+        stop.set()
+        deadline = time.monotonic() + 5.0
         for thread in threads:
-            thread.join(timeout=5.0)
+            while thread.is_alive() and time.monotonic() < deadline:
+                try:
+                    while True:
+                        blocks.get_nowait()
+                except queue.Empty:
+                    pass
+                thread.join(timeout=0.2)
     if failures:
         raise failures[0]
 
