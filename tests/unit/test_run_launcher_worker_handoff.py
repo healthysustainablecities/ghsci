@@ -21,7 +21,7 @@ from uuid import uuid4
 
 import pytest
 
-from ghsci.api.run_launcher import LaunchContext, launch_run
+from ghsci.launch.run_launcher import LaunchContext, launch_run
 from ghsci.orchestration.worker_runner import WorkerSupervisor
 from ghsci.storage.ids import ProjectId, RunId
 

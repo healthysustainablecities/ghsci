@@ -63,7 +63,7 @@ class _AnalysisState:
     """Only the one method the route uses."""
 
     def compute_fingerprints(self, config: Any) -> Any:
-        from ghsci.api.analysis_state import AnalysisFingerprints
+        from ghsci.launch.fingerprints import AnalysisFingerprints
 
         return AnalysisFingerprints(map_layers="fp-map", indicators="fp-ind")
 

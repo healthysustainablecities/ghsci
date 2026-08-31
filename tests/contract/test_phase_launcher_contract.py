@@ -17,7 +17,7 @@ from uuid import uuid4
 
 import pytest
 
-from ghsci.api.run_launcher import LaunchContext
+from ghsci.launch.run_launcher import LaunchContext
 from ghsci.storage.interfaces.workflow import PhaseRunRow, WorkflowRunRow
 from ghsci.workflow.engine import LaunchRequest
 from ghsci.workflow.launchers import PhaseLaunchError, make_launcher

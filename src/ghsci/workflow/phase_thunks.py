@@ -18,10 +18,10 @@ import json
 import logging
 from typing import Any
 
-from ghsci.api.run_launcher import LaunchContext, owner_id_or_none
 from ghsci.code_version import code_version
 from ghsci.domain import SourceUpdateMode
 from ghsci.indicators import indicator_registry
+from ghsci.launch.run_launcher import LaunchContext, owner_id_or_none
 from ghsci.orchestration.lineage import LineageEmitter
 from ghsci.orchestration.orchestrator import Orchestrator
 from ghsci.orchestration.resolver import resolve_indicator_run_args
@@ -367,7 +367,7 @@ def data_preparation_thunks(
     ) -> tuple[Any, Any]:
         from pathlib import Path
 
-        from ghsci.api.data_preparation_service import (
+        from ghsci.launch.data_preparation import (
             prepare_data_preparation_inputs,
         )
         from ghsci.orchestration.resolver import resolve_apply_args

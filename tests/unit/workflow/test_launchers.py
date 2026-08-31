@@ -18,7 +18,7 @@ from uuid import uuid4
 
 import pytest
 
-from ghsci.api.run_launcher import LaunchContext
+from ghsci.launch.run_launcher import LaunchContext
 from ghsci.storage.interfaces.workflow import PhaseRunRow, WorkflowRunRow
 from ghsci.workflow.engine import LaunchRequest
 from ghsci.workflow.launchers import PhaseLaunchError, make_launcher
@@ -99,7 +99,7 @@ def test_the_registered_factory_receives_the_workflow_and_phase(
         seen.update(kwargs)
         return (lambda: None, lambda: (None, None))
 
-    import ghsci.api.run_launcher as run_launcher
+    import ghsci.launch.run_launcher as run_launcher
     import ghsci.workflow.launchers as launchers
 
     monkeypatch.setattr(launchers, "resolve_paths", lambda *a, **k: "paths")
@@ -130,7 +130,7 @@ def test_the_launcher_delegates_to_the_shared_launch_run(
     """
     calls: list[dict[str, Any]] = []
 
-    import ghsci.api.run_launcher as run_launcher
+    import ghsci.launch.run_launcher as run_launcher
     import ghsci.workflow.launchers as launchers
 
     monkeypatch.setattr(launchers, "resolve_paths", lambda *a, **k: "paths")
@@ -161,7 +161,7 @@ def test_the_worker_decision_comes_from_the_phase_key(
     computation runs in-process on the shared connection."""
     asked: list[str] = []
 
-    import ghsci.api.run_launcher as run_launcher
+    import ghsci.launch.run_launcher as run_launcher
     import ghsci.workflow.launchers as launchers
 
     monkeypatch.setattr(launchers, "resolve_paths", lambda *a, **k: "paths")

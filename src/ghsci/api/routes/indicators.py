@@ -26,7 +26,7 @@ from ghsci.api.dependencies import ProjectConfigRepoDep, get_db_gate
 from ghsci.api.project_db import open_project_backend_or_404, project_db_locked
 
 # Shared run-launch plumbing (deployment-derived paths, worker gate,
-# Prefer: wait, dispatch) lives in api.run_launcher so the two run-launching
+# Prefer: wait, dispatch) lives in ghsci.launch.run_launcher so the two run-launching
 # routes can never drift and neither imports the other.
 from ghsci.indicators import indicator_registry
 from ghsci.indicators.planner import catalog_execution_order

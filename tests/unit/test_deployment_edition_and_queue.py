@@ -9,8 +9,8 @@ from __future__ import annotations
 
 import pytest
 
-from ghsci.api import run_launcher as launcher_module
-from ghsci.api.run_launcher import (
+from ghsci.launch import run_launcher as launcher_module
+from ghsci.launch.run_launcher import (
     LaunchContext,
     LocalRunLauncher,
     build_run_launcher,

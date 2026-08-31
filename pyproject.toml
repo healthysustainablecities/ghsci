@@ -129,7 +129,11 @@ test = [
     "pytest-xdist>=3.6.0",             # parallel test execution (-n auto); amortizes
                                        # the per-test ephemeral-DuckDB setup cost
     "ruff>=0.15.0",
-    "mypy>=1.20,<2.4",                # bounded pin: the CI type-check gate is
+    "mypy>=1.20,<2.4",
+    # Enforces the import-layering contracts ([tool.importlinter] below):
+    # the api delivery layer and the storage/workflow boundary stopped being
+    # prose rules when the workflow→api inversion was fixed.
+    "import-linter>=2.0",                # bounded pin: the CI type-check gate is
                                        # mandatory (ci.yml), so an unrelated mypy
                                        # minor release must not flake it.
     "types-PyYAML>=6.0.12",
@@ -289,6 +293,38 @@ known-first-party = ["ghsci"]
 [tool.ruff.format]
 quote-style = "double"
 indent-style = "space"
+
+[tool.importlinter]
+root_packages = ["ghsci", "ghsci_server"]
+
+# The api delivery layer may be imported only by itself and the server
+# edition's composition root. Everything below it — launch, workflow,
+# orchestration, storage, loaders, indicators, settings, auth — must stay
+# importable and testable without the HTTP package. (The workflow→api
+# inversion this rule pins down was fixed by moving run_launcher /
+# data_preparation / AnalysisFingerprints into ghsci.launch.)
+[[tool.importlinter.contracts]]
+name = "the api delivery layer is not imported below the delivery layer"
+type = "forbidden"
+source_modules = [
+    "ghsci.auth",
+    "ghsci.indicators",
+    "ghsci.launch",
+    "ghsci.loaders",
+    "ghsci.orchestration",
+    "ghsci.settings",
+    "ghsci.storage",
+    "ghsci.workflow",
+]
+forbidden_modules = ["ghsci.api"]
+
+# ghsci/retrying.py's docstring stated this rule as prose ("storage may not
+# import ghsci.workflow"); now it is a contract.
+[[tool.importlinter.contracts]]
+name = "storage never imports the workflow engine"
+type = "forbidden"
+source_modules = ["ghsci.storage"]
+forbidden_modules = ["ghsci.workflow"]
 
 [tool.mypy]
 python_version = "3.12"

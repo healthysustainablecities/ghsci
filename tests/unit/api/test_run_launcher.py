@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from ghsci.api.run_launcher import should_use_worker
+from ghsci.launch.run_launcher import should_use_worker
 
 
 def _deployment(apply_in_subprocess: bool) -> SimpleNamespace:

@@ -9,7 +9,7 @@ that ends a run goes through one place:
   completion, replayed from the worker's fd-3 ``RunComplete`` event;
 - :meth:`WorkerHandle._finalize_failed` — the worker crashed without reporting a
   terminal state (also fails its in-flight tasks first);
-- :func:`ghsci.api.run_launcher.fail_owned_run` — a pre-dispatch setup/spawn step
+- :func:`ghsci.launch.run_launcher.fail_owned_run` — a pre-dispatch setup/spawn step
   raised (no bus yet; runs a cleanup callback after).
 
 The second one is why this matters now. It used to hand-roll the same trio

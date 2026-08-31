@@ -169,6 +169,10 @@ test-all: test-pre-merge test-e2e
 lint:
 	$(PY) -m ruff check src/ tests/
 	$(PY) -m ruff format --check src/ tests/
+	@# The import-layering contracts ([tool.importlinter] in pyproject.toml):
+	@# nothing below the delivery layer imports ghsci.api, and storage never
+	@# imports the workflow engine.
+	.venv/bin/lint-imports
 	@# A preview that outlived the template it depicts looks exactly like a
 	@# fresh one, so the build says so instead of the reader having to notice.
 	$(PY) -m ghsci.templates.build_preview --check
