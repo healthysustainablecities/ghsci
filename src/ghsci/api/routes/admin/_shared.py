@@ -7,8 +7,6 @@ routes must get the same 409 for the same reason, and two copies of
 
 from __future__ import annotations
 
-import base64
-import json
 import logging
 from datetime import datetime
 from typing import Any, ClassVar, Literal
@@ -24,6 +22,8 @@ from ghsci.api.auth_errors import (
 )
 from ghsci.api.errors import ProblemError
 from ghsci.api.pagination import InvalidCursorError
+from ghsci.api.pagination import decode_cursor as _decode_versioned_cursor
+from ghsci.api.pagination import encode_cursor as _encode_versioned_cursor
 from ghsci.auth.audit import audit
 from ghsci.auth.linking import domain_allowed
 from ghsci.auth.mail import DeliveryReport, Invitation, InvitationDelivery
@@ -180,20 +180,27 @@ def encode_cursor(created_at: datetime, row_id: str) -> str:
 
     The id is in the cursor because two rows can share a timestamp, and a
     cursor that ignored the tie would drop or repeat one of them.
+
+    Encoded via the shared versioned codec (``api.pagination``) rather than a
+    second bare-base64 dialect: version-prefixed tokens are what let an
+    encoding rotation 400 stale cursors into a clean first-page reset instead
+    of silently misreading them — the property the shared codec exists for,
+    which the old unversioned admin cursors forfeited.
     """
 
-    return base64.urlsafe_b64encode(
-        json.dumps([created_at.isoformat(), str(row_id)]).encode()
-    ).decode()
+    return _encode_versioned_cursor({"v": created_at.isoformat(), "id": str(row_id)})
 
 
 def decode_cursor(cursor: str | None) -> tuple[datetime, str] | None:
     if not cursor:
         return None
+    # Invalid / wrong-version tokens raise the shared pagination errors and
+    # surface through the app-level handlers (400 invalid_cursor /
+    # cursor_version_unsupported), same as every other paginated surface.
+    payload = _decode_versioned_cursor(cursor)
     try:
-        created_at, row_id = json.loads(base64.urlsafe_b64decode(cursor))
-        return datetime.fromisoformat(created_at), str(row_id)
-    except Exception as exc:  # noqa: BLE001 - an opaque cursor is client input
+        return datetime.fromisoformat(str(payload["v"])), str(payload["id"])
+    except (KeyError, ValueError) as exc:
         raise InvalidCursorError("that cursor is not readable") from exc
 
 
