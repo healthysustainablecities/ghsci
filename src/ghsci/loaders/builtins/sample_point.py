@@ -622,16 +622,15 @@ class SamplePointLoader:
         # 4. Containment: cells reprojected in ONE coordinate pass, bulk
         # STRtree query + elementwise ``covers`` verify, lowest cell index
         # wins (the ``_find_container_via_tree`` tie-break).
-        import pyproj
 
         cell_ids = [cell_id for cell_id, _ref, _poly in grid_cells]
         cell_geoms_src = np.array(
             [poly for _id, _ref, poly in grid_cells], dtype=object
         )
         if params.grid_crs != network_crs:
-            tf = pyproj.Transformer.from_crs(
-                params.grid_crs, network_crs, always_xy=True
-            )
+            from ghsci.spatial.geo import _transformer
+
+            tf = _transformer(params.grid_crs, network_crs)
             coords = sh.get_coordinates(cell_geoms_src)
             new_coords = np.column_stack(tf.transform(coords[:, 0], coords[:, 1]))
             cell_geoms = sh.set_coordinates(cell_geoms_src.copy(), new_coords)

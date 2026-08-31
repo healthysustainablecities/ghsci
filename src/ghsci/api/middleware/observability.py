@@ -23,7 +23,7 @@ from starlette.requests import Request
 from starlette.responses import Response
 from starlette.types import ASGIApp
 
-from ghsci.observability import log_context
+from ghsci.observability import log_context, trace_id_from_traceparent
 
 # 00-<32 hex>-<16 hex>-<2 hex>. Per W3C Trace Context.
 _TRACEPARENT_RE = re.compile(r"^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$")
@@ -36,10 +36,6 @@ def _new_traceparent() -> str:
     trace_id = secrets.token_hex(16)
     span_id = secrets.token_hex(8)
     return f"00-{trace_id}-{span_id}-01"
-
-
-def _trace_id_of(traceparent: str) -> str:
-    return traceparent.split("-")[1]
 
 
 class RequestContextMiddleware(BaseHTTPMiddleware):
@@ -70,7 +66,9 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
             else str(uuid4())
         )
 
-        trace_id = _trace_id_of(traceparent)
+        trace_id = trace_id_from_traceparent(traceparent)
+        # Never None here: traceparent was either regex-validated or minted.
+        assert trace_id is not None
         request.state.request_id = request_id
         request.state.traceparent = traceparent
         request.state.trace_id = trace_id

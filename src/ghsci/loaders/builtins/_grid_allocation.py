@@ -35,7 +35,6 @@ from __future__ import annotations
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass
-from functools import lru_cache
 from typing import TYPE_CHECKING, Any
 
 from ghsci.loaders.builtins._raster_grid_core import resolve_partial_nodata_value
@@ -676,15 +675,13 @@ def _decoded_source(
     )
 
 
-@lru_cache(maxsize=32)
 def _transform_to(source_crs: str, target_crs: Any) -> Any:
-    """Cached pyproj transform callable. Building a PROJ pipeline per call would dominate
-    the runtime of a lattice with thousands of cells."""
-    import pyproj
+    """Transform callable via the shared per-pair Transformer cache in
+    ``spatial.geo`` — building a PROJ pipeline per call would dominate the
+    runtime of a lattice with thousands of cells."""
+    from ghsci.spatial.geo import _transformer
 
-    return pyproj.Transformer.from_crs(
-        source_crs, str(target_crs), always_xy=True
-    ).transform
+    return _transformer(source_crs, str(target_crs)).transform
 
 
 __all__ = [

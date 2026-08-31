@@ -98,15 +98,14 @@ def _is_epsg_4326(crs_id: str) -> bool:
     return pyproj.CRS.from_user_input(crs_id).to_epsg() == 4326
 
 
-@lru_cache(maxsize=32)
 def _to_4326_transform(crs_id: str) -> Any:
-    """Cached pyproj transform callable from ``crs_id`` to EPSG:4326.
+    """Transform callable from ``crs_id`` to EPSG:4326, via the shared
+    per-pair Transformer cache in ``spatial.geo`` (PROJ pipeline construction
+    is expensive; the per-cell paths hit the same handful of CRS pairs
+    hundreds of thousands of times)."""
+    from ghsci.spatial.geo import _transformer
 
-    Cached because the per-cell paths call it hundreds of thousands of times for the
-    same handful of CRS, and ``Transformer.from_crs`` builds a PROJ pipeline."""
-    import pyproj
-
-    return pyproj.Transformer.from_crs(crs_id, "EPSG:4326", always_xy=True).transform
+    return _transformer(crs_id, "EPSG:4326").transform
 
 
 def _ring_edges(geom: Any) -> list[tuple[tuple[float, float], tuple[float, float]]]:
@@ -593,10 +592,10 @@ def buffer_polygon(geom: Any, distance_m: float, *, crs: str | None = None) -> A
     """
     if distance_m <= 0.0:
         return geom
-    import pyproj
+    from ghsci.spatial.geo import _transformer
 
     metric_crs = resolve_metric_crs(geom, crs)
-    to_metric = pyproj.Transformer.from_crs("EPSG:4326", metric_crs, always_xy=True)
+    to_metric = _transformer("EPSG:4326", metric_crs)
     buffered_metric = shapely.ops.transform(to_metric.transform, geom).buffer(
         distance_m
     )

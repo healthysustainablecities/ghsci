@@ -5,7 +5,7 @@
 	// colour override. This exists so the rail's
 	// registry has a uniform `{ workspace }` component to mount, not to add chrome.
 	import LayerPanel from '$lib/components/explore/LayerPanel.svelte';
-	import type { AnalysisWorkspace } from '$lib/state/analysisWorkspace';
+	import type { AnalysisWorkspace } from '$lib/analysis/workspace';
 
 	let { workspace }: { workspace: AnalysisWorkspace } = $props();
 </script>

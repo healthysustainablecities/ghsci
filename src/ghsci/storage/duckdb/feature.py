@@ -786,14 +786,13 @@ class DuckdbFeatureRepository:
         if src_crs != "EPSG:4326":
             from functools import partial
 
-            import pyproj
             from shapely.ops import (
                 transform as _shapely_transform,
             )
 
-            _to_4326 = pyproj.Transformer.from_crs(
-                src_crs, "EPSG:4326", always_xy=True
-            ).transform
+            from ghsci.spatial.geo import _transformer
+
+            _to_4326 = _transformer(src_crs, "EPSG:4326").transform
             reproject = partial(_shapely_transform, _to_4326)
 
         feature_rows = self.list_current_features(
