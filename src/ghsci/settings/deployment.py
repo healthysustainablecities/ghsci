@@ -12,20 +12,50 @@ import logging
 import os
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import (
     AnyUrl,
     BaseModel,
     ConfigDict,
     Field,
+    PlainSerializer,
     SecretStr,
+    SerializationInfo,
     field_validator,
     model_validator,
 )
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _log = logging.getLogger("ghsci.settings")
+
+
+def _serialize_secret(value: SecretStr, info: SerializationInfo) -> str:
+    """Masked everywhere, except for one explicit, opt-in transport.
+
+    ``SecretStr`` exists so logs, ``repr`` and API dumps can never leak a
+    credential — but the subprocess worker is handed this SAME config as JSON
+    (``WorkerJob.deployment_json``) and must receive the real values: a masked
+    DSN reaches libpq verbatim and dies with ``missing "=" after
+    "**********"``. Only a dump that explicitly passes
+    ``context={"reveal_secrets": True}`` gets the real value; every other
+    serialization stays masked, same as before.
+    """
+    if info.context is not None and info.context.get("reveal_secrets"):
+        return value.get_secret_value()
+    return str(value)
+
+
+#: A SecretStr that an explicitly opted-in dump (the worker transport) can
+#: serialize with its real value. Use for every deployment secret.
+# when_used="json": python-mode dumps must keep returning the SecretStr
+# OBJECT (callers like the admin test fixture re-validate that dump), and
+# repr/str never go through serializers anyway. Only JSON dumps — logs,
+# API surfaces, and the one opted-in worker transport — hit the hook.
+TransportableSecret = Annotated[
+    SecretStr, PlainSerializer(_serialize_secret, when_used="json")
+]
+
 
 #: Settings that USED to exist, by section, and no longer do.
 #:
@@ -139,7 +169,7 @@ class StorageSettings(BaseModel):
     be correct by naming an adapter this package must not know about (ADR 0007).
     An unknown name fails at ``open_global_backend`` — i.e. at startup, with the
     registered names listed — rather than being silently accepted."""
-    dsn: SecretStr | None = None
+    dsn: TransportableSecret | None = None
     """Connection string for a server-backed adapter; ``None`` for an embedded one.
 
     Separate from ``data_dir`` because they answer different questions and only
@@ -633,7 +663,7 @@ class AuthSettings(BaseModel):
 
     mode: Literal["disabled", "bootstrap", "enforced"] = "disabled"
 
-    secret_key: SecretStr | None = None
+    secret_key: TransportableSecret | None = None
     """≥32 bytes. HMACs ip/user-agent hashes, OAuth browser bindings and
     invite-flow cookies (§4.8). Rotating it never logs anyone out. A secret
     type for the same reason as ``mail.password``: an accidental ``repr`` of
@@ -751,9 +781,9 @@ class AuthSettings(BaseModel):
     headers (§4.4)."""
 
     google_client_id: str | None = None
-    google_client_secret: SecretStr | None = None
+    google_client_secret: TransportableSecret | None = None
     github_client_id: str | None = None
-    github_client_secret: SecretStr | None = None
+    github_client_secret: TransportableSecret | None = None
 
     allowed_email_domains: list[str] = Field(default_factory=list)
     """Empty = no restriction. Non-empty: invites and OAuth identities must
@@ -854,7 +884,7 @@ class MailSettings(BaseModel):
     still allowed, because relays on non-standard ports are real."""
 
     username: str | None = None
-    password: SecretStr | None = None
+    password: TransportableSecret | None = None
     """A secret type, so it cannot be printed by an accidental ``repr`` of the
     config — which is exactly what a startup diagnostic does."""
 

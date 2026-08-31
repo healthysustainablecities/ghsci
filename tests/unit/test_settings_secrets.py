@@ -76,3 +76,51 @@ def test_env_loading_coerces_to_secret_types(
     assert isinstance(deployment.auth.secret_key, SecretStr)
     assert isinstance(deployment.storage.dsn, SecretStr)
     assert _SENTINELS["storage.dsn"] not in repr(deployment)
+
+
+def test_json_dump_stays_masked_without_the_transport_context() -> None:
+    """`model_dump_json()` with no context is a logging/inspection surface and
+    must mask, exactly like repr."""
+    dumped = _configured().model_dump_json()
+    for name, value in _SENTINELS.items():
+        assert value not in dumped, f"{name} leaked via model_dump_json()"
+
+
+def test_worker_transport_round_trips_real_secrets() -> None:
+    """The subprocess worker is handed the deployment as JSON
+    (`WorkerJob.deployment_json`) and re-validates it. Without the opt-in
+    reveal context, the masked `**********` DSN reached libpq verbatim and
+    every Postgres worker apply died with `missing "=" after "**********"`.
+    This pins the full producer->consumer round trip at the real call shape
+    (`phase_thunks` dumps, `worker.main` validates).
+    """
+    original = _configured()
+    wire = original.model_dump_json(context={"reveal_secrets": True})
+
+    rehydrated = DeploymentConfig.model_validate_json(wire)
+
+    assert rehydrated.storage.dsn is not None
+    assert rehydrated.storage.dsn.get_secret_value() == _SENTINELS["storage.dsn"]
+    assert rehydrated.auth.secret_key is not None
+    assert (
+        rehydrated.auth.secret_key.get_secret_value() == _SENTINELS["auth.secret_key"]
+    )
+    # The rehydrated config is a SecretStr again: the reveal is transport-only,
+    # not a downgrade of the type on the far side.
+    assert isinstance(rehydrated.storage.dsn, SecretStr)
+    assert _SENTINELS["storage.dsn"] not in repr(rehydrated)
+
+
+def test_python_mode_dump_keeps_the_secret_objects() -> None:
+    """`model_dump()` (python mode) must return the SecretStr OBJECTS, not
+    masked strings: callers re-validate that dump into a new DeploymentConfig
+    (the admin test fixture does), and a masked string there fails the boot
+    check exactly like the worker-transport bug did. `when_used="json"` pins
+    the serializer to JSON surfaces only.
+    """
+    dumped = _configured().model_dump()
+    assert isinstance(dumped["storage"]["dsn"], SecretStr)
+    assert dumped["storage"]["dsn"].get_secret_value() == _SENTINELS["storage.dsn"]
+    rebuilt = DeploymentConfig.model_validate(dumped)
+    assert rebuilt.storage.dsn is not None
+    assert rebuilt.storage.dsn.get_secret_value() == _SENTINELS["storage.dsn"]
