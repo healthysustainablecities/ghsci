@@ -24,6 +24,7 @@ from ghsci.indicators import indicator_registry
 from ghsci.launch.run_launcher import LaunchContext, owner_id_or_none
 from ghsci.orchestration.lineage import LineageEmitter
 from ghsci.orchestration.orchestrator import Orchestrator
+from ghsci.orchestration.publication import ServingArtifactConfig
 from ghsci.orchestration.resolver import resolve_indicator_run_args
 from ghsci.settings import ProjectConfig
 from ghsci.settings.draft import normalize_draft, project_config_from_stored_json
@@ -177,31 +178,13 @@ def indicator_thunks(
                 event_bus=context.event_bus,
                 lineage_emitter=_lineage_emitter(context),
                 completed_task_keys=_completed_keys(workflows, phase),
-                pmtiles_enabled=(
-                    context.deployment.spatial_serving.pmtiles_enabled
-                    if context.deployment is not None
-                    else False
-                ),
-                tippecanoe_path=(
-                    context.deployment.spatial_serving.tippecanoe_path
-                    if context.deployment is not None
-                    else "tippecanoe"
-                ),
-                pmtiles_timeout_s=(
-                    context.deployment.spatial_serving.materialization_timeout_s
-                    if context.deployment is not None
-                    else 600
-                ),
-                pmtiles_data_generation=tiles_generation,
-                snapshots_enabled=(
-                    context.deployment.spatial_serving.snapshots_enabled
-                    if context.deployment is not None
-                    else False
-                ),
-                snapshot_retention=(
-                    context.deployment.spatial_serving.snapshot_retention
-                    if context.deployment is not None
-                    else 2
+                serving=ServingArtifactConfig.from_spatial_serving(
+                    (
+                        context.deployment.spatial_serving
+                        if context.deployment is not None
+                        else None
+                    ),
+                    data_generation=tiles_generation,
                 ),
             )
             # The phase run IS the execution record, so prepare() is given the
