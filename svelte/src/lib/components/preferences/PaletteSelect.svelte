@@ -1,8 +1,8 @@
 <script lang="ts">
 	import { Check } from '@lucide/svelte';
 	import { prefsStore } from '$lib/stores/preferences.svelte';
-	import { PALETTES, paletteRamp } from '$lib/components/explore/palettes';
-	import PaletteSwatches from '$lib/components/explore/PaletteSwatches.svelte';
+	import { PALETTES, paletteRamp } from '$lib/components/layers/palettes';
+	import PaletteSwatches from '$lib/components/layers/PaletteSwatches.svelte';
 
 	// `class` overrides the grid so a narrow host — the layer panel's styling
 	// popover — can force a single column. The viewport breakpoints below are

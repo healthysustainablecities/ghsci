@@ -20,15 +20,15 @@
 	import BaseMap from '$lib/components/map/BaseMap.svelte';
 	import type { MapBbox } from '$lib/components/map/mapCamera';
 	import AoiLayer from '$lib/components/map/AoiLayer.svelte';
-	import { choroplethFillPaint } from '$lib/components/explore/paint';
+	import { choroplethFillPaint } from '$lib/components/layers/paint';
 	import {
 		tileSourceUrls,
 		sourceZoomRange,
 		resolveLayerStyle
-	} from '$lib/components/explore/layerCatalog';
-	import { ensurePmtilesProtocol } from '$lib/components/explore/pmtilesProtocol';
+	} from '$lib/components/layers/layerCatalog';
+	import { ensurePmtilesProtocol } from '$lib/components/layers/pmtilesProtocol';
 	import { applyFeatureValues, clearFeatureValues } from './featureValues';
-	import type { ValueRef } from '$lib/components/explore/paint';
+	import type { ValueRef } from '$lib/components/layers/paint';
 	import type { ValueColumns } from '$lib/api/valuesTransport';
 	import { choroplethOpacityExpr, type ValueRange } from './choroplethOpacity';
 	import { type ChoroplethScale } from '$lib/choropleth';
@@ -36,7 +36,7 @@
 	import { themeStore } from '$lib/stores/theme.svelte';
 	import type { ResultsSelection } from '$lib/stores/resultsSelection.svelte';
 	import FeatureTooltip from '$lib/components/map/FeatureTooltip.svelte';
-	import ManifestLayers from '$lib/components/explore/ManifestLayers.svelte';
+	import ManifestLayers from '$lib/components/layers/ManifestLayers.svelte';
 	import type { LayerManifestEntry } from '$lib/api/layers';
 	import type { FeatureProps, TooltipDescriptor } from '$lib/components/map/tooltip';
 

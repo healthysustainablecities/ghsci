@@ -10,7 +10,7 @@
 // it wrong once already, in a way that silently painted every empty cell on the
 // population-density map.
 import type { ExpressionSpecification } from 'maplibre-gl';
-import { presentOf, valueOf, type ValueRef } from '$lib/components/explore/paint';
+import { presentOf, valueOf, type ValueRef } from '$lib/components/layers/paint';
 
 /** The chart's brushed range, or null when nothing is brushed. */
 export type ValueRange = [number, number] | null;
