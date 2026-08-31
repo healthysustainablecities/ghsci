@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { LAYER_CATALOG, resolveLayerStyle } from '$lib/components/explore/layerCatalog';
+	import { LAYER_CATALOG, resolveLayerStyle } from '$lib/components/layers/layerCatalog';
 	import { prefsStore } from '$lib/stores/preferences.svelte';
 	import PreferenceSection from './PreferenceSection.svelte';
 	import LayerStyleRow from './LayerStyleRow.svelte';

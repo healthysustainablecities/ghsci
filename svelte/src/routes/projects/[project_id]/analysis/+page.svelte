@@ -44,8 +44,8 @@
 	import type { ValueColumns } from '$lib/api/valuesTransport';
 	import RunFailure from '$lib/components/analysis/RunFailure.svelte';
 	import { buildAnalysisWorkflowView } from '$lib/components/analysis/workflowModel';
-	import GraduatedLegend from '$lib/components/explore/GraduatedLegend.svelte';
-	import { paletteRamp } from '$lib/components/explore/palettes';
+	import GraduatedLegend from '$lib/components/layers/GraduatedLegend.svelte';
+	import { paletteRamp } from '$lib/components/layers/palettes';
 	import { aoiBounds } from '$lib/components/map/aoi';
 	import ResultsMap from '$lib/components/results/ResultsMap.svelte';
 	import { InlineMessage } from '$lib/components/ui/inline-message';

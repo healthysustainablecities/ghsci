@@ -8,8 +8,8 @@
 		clampLayerSize,
 		layerSizeSpec,
 		type LayerCatalogEntry
-	} from '$lib/components/explore/layerCatalog';
-	import type { ResolvedLayerStyle } from '$lib/components/explore/paint';
+	} from '$lib/components/layers/layerCatalog';
+	import type { ResolvedLayerStyle } from '$lib/components/layers/paint';
 
 	let {
 		layer,

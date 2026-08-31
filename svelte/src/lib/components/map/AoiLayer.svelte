@@ -8,7 +8,7 @@
 	import { layerGeojsonQuery } from '$lib/api/layers';
 	import { prefsStore } from '$lib/stores/preferences.svelte';
 	import { themeStore } from '$lib/stores/theme.svelte';
-	import { resolveLayerStyle } from '$lib/components/explore/layerCatalog';
+	import { resolveLayerStyle } from '$lib/components/layers/layerCatalog';
 	import {
 		AOI_BUFFER_FILTER,
 		AOI_REGION_FILTER,
