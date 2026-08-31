@@ -195,9 +195,6 @@ extend-exclude = [
     ".venv",
     "build",
     "dist",
-    # Preserved one-shot parity-campaign scripts (2026-07); kept for the audit
-    # trail, not maintained to src/ style.
-    "scripts/parity",
 ]
 
 [tool.ruff.lint]

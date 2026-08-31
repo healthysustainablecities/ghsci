@@ -1,5 +1,7 @@
 # Metro-scale loader performance — measured baseline, prototypes, recommendation
 
+> Historical record (2026-08-11). The harnesses it cites (`bench/bench_baseline.py`, `bench/bench_e2e.py`, `bench/bench_tiles.py`, `bench/bench_network_source.py`) were one-shot decision tools and now live in git history only.
+
 **Date:** 2026-08-11
 **Branch:** `perf/metro-scale-loaders` (worktree off `main` @ 150c451)
 **Trigger:** Greater Melbourne (~10,000 km² GCCSA) reported ~30 min in the

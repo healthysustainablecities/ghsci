@@ -6,7 +6,7 @@ subtracting anything ``known_issues.yml`` currently waives.
 
 Skips when ``--sweep-artifact`` is absent so a bare ``pytest`` — which collects
 ``tests/`` per ``pytest.ini`` — stays green without a many-hour network run.
-That skip is not the hole it looks like: ``make sweep`` runs the driver first,
+That skip is not the hole it looks like: ``python -m tests.sweep.driver`` runs first,
 so a driver failure fails the target before pytest is ever reached.
 """
 
@@ -35,7 +35,10 @@ def load_known_issues(path: Path = KNOWN_ISSUES_PATH) -> list[KnownIssue]:
 def artifact(request: pytest.FixtureRequest) -> list[CaseRecord]:
     path = request.config.getoption("--sweep-artifact")
     if not path:
-        pytest.skip("no --sweep-artifact given (run `make sweep` or pass the path)")
+        pytest.skip(
+            "no --sweep-artifact given "
+            "(run `python -m tests.sweep.driver` or pass the path)"
+        )
     lines = [line for line in Path(str(path)).read_text().splitlines() if line.strip()]
     if not lines:
         pytest.fail(f"sweep artifact {path} is empty — the driver recorded no cases")
