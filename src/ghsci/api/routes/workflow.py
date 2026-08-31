@@ -13,7 +13,7 @@ changes, which is exactly the coupling being removed.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
@@ -36,13 +36,15 @@ from ghsci.api.errors import (
     WorkflowUnavailableError,
 )
 from ghsci.api.idempotency import validate_uuid_idempotency_key
-from ghsci.code_version import code_version
+from ghsci.api.workflow_service import (
+    WorkflowCommand,
+    WorkflowCommandService,
+)
 from ghsci.domain import RecomputePolicy, SourceUpdateMode
 from ghsci.performance import TaskPerformanceMetrics
 from ghsci.settings import ProjectConfig
 from ghsci.storage.errors import NotFoundError
 from ghsci.storage.ids import ProjectId, RunId
-from ghsci.storage.interfaces.project_config import UnknownProjectError
 from ghsci.storage.interfaces.workflow import (
     TERMINAL_WORKFLOW_STATUSES,
     ActiveWorkflowExistsError,
@@ -50,8 +52,8 @@ from ghsci.storage.interfaces.workflow import (
     Freshness,
     WorkflowScope,
 )
-from ghsci.workflow.creation import NothingToDoError, WorkflowRequest, create_workflow
-from ghsci.workflow.freshness import desired_fingerprints, phase_states
+from ghsci.workflow.creation import NothingToDoError
+from ghsci.workflow.freshness import phase_states
 from ghsci.workflow.scope import PrerequisiteStaleError, derive_freshness
 
 
@@ -435,15 +437,10 @@ def create_workflow_run(
     plane = _control_plane(request)
     registry = request.app.state.phase_registry
     engine = request.app.state.workflow_engine
-    # Built per request from the injected backend, the way every other route
-    # builds it. It was read off app.state here, which nothing sets — an
-    # AttributeError that surfaced as a 500 the first time this was called
-    # against a real server.
-    analysis_state = AnalysisStateService(backend)
 
     # Registry membership is deployment state and cannot be expressed by the
-    # static Pydantic schema. Validate it before freezing a snapshot so a typo
-    # produces a structured client error and no harmless-but-noisy orphan.
+    # static Pydantic schema — request-shape validation, so it stays in the
+    # route and produces a structured client error before anything is frozen.
     try:
         target = registry.get(body.target_phase)
         start = registry.get(body.start_phase) if body.start_phase else None
@@ -452,158 +449,38 @@ def create_workflow_run(
     if start is not None and start.display_order > target.display_order:
         raise WorkflowRequestInvalidError("start_phase cannot come after target_phase")
 
-    # The DRAFT, not a snapshot. Freshness answers "is what was published
-    # still what you want", and what the user wants is what they have most
-    # recently edited — a snapshot would compare a past run against a past
-    # intent and always agree.
-    project_pid = ProjectId(UUID(project_id))
-    draft = backend.project_config.get_draft(project_pid)
-    if draft is None:
-        raise UnknownProjectError(project_id)
-    config = ProjectConfig.model_validate(draft)
-
-    # Mirror the project into the control plane.
-    #
-    # workflow_runs.project_id is a real foreign key to the control plane's own
-    # projects table, and projects still live in the DuckDB global tier — so a
-    # workflow for a project the control plane has never heard of fails that
-    # constraint. Verified: it does.
-    #
-    # A bridge, and deliberately one-directional: DuckDB stays the source of
-    # truth for project identity until the tier moves, and this only ensures the
-    # row the foreign key needs exists. It disappears when projects move, not
-    # before — dropping the FK instead would have removed the thing that caught
-    # this in the first place.
-    identity = backend.project_config.get_project(project_pid)
-    plane.project_config.save_draft(
-        project_pid,
-        name=identity.name,
-        codename=identity.codename,
-        config=draft,
-        # Ensure-exists is the whole point of the bridge: the control plane has
-        # never seen this project until its first workflow. DuckDB above is the
-        # authority for identity — get_project already 404'd if it wasn't real.
-        create_if_absent=True,
-    )
-    desired = analysis_state.compute_fingerprints(config)
-    freshness_states = phase_states(
+    # The sequence itself — draft read, control-plane bridge, freshness,
+    # source revalidation, snapshot freeze, plan + invalidation transaction,
+    # engine advance — lives in the service beside its siblings
+    # (deletion_service, transfer_service, template_instantiation). The route
+    # keeps parsing, attribution and the domain→RFC 9457 translations below.
+    service = WorkflowCommandService(
+        backend=backend,
+        plane=plane,
         registry=registry,
-        outputs=plane.phase_output,
+        engine=engine,
+        deployment=getattr(request.app.state, "deployment", None),
+    )
+    command = WorkflowCommand(
         project_id=project_id,
-        scenario_key=body.scenario_id or "",
-        desired=desired,
+        scope=body.scope,
+        target_phase=body.target_phase,
+        start_phase=body.start_phase,
+        recompute_policy=body.recompute_policy,
+        source_update_mode=body.source_update_mode,
+        stop_after_phase=body.stop_after_phase,
+        scenario_id=body.scenario_id,
+        idempotency_key=idempotency_key,
+        request_fingerprint=_fingerprint(body),
+        # Attribution (§6.2): the authenticated user, not the literal "api".
+        # This is what makes workflow.created_by == project.owner_id a real
+        # invariant and lets the worker derive the owner's upload sandbox from
+        # it. Falls back to "api" in disabled mode, where there is no identity.
+        actor=_actor(request),
+        trace_context=request.headers.get("traceparent"),
     )
-    freshness = derive_freshness(registry, freshness_states)
-    # Stamped onto the phase rows so publication records the fingerprint the
-    # phase was planned against, which is what the next run compares to.
-    fingerprints = desired_fingerprints(registry=registry, desired=desired)
-
-    source_changed = False
-    if (
-        body.source_update_mode == "check_for_updates"
-        and freshness.get("data_preparation") == "current"
-    ):
-        if plane.workflow.find_active_workflow(project_id, body.scenario_id or ""):
-            raise ActiveWorkflowConflictError(project_id)
-        changed = _remote_osm_source_changed(
-            project_id=project_id,
-            plane=plane,
-            deployment=getattr(request.app.state, "deployment", None),
-        )
-        if changed is False:
-            response.status_code = status.HTTP_200_OK
-            return CreateWorkflowResponse(
-                workflow_run_id="",
-                status="nothing_to_do",
-                scope=body.scope,
-                target_phase=body.target_phase,
-            )
-        source_changed = changed is True
-
-    if source_changed:
-        # The upstream identity changed even though the previously published
-        # output still matches the project settings. Mark data preparation as
-        # needing work for this planning decision; publication invalidation is
-        # persisted immediately after the workflow row is created below.
-        freshness = {**freshness, "data_preparation": "stale"}
-
-    # Freeze only once the request is known to produce a workflow. An unchanged
-    # conditional source check is a read/revalidation command, not a new project
-    # version. Every actual phase still reads this exact immutable snapshot even
-    # if the draft changes while an earlier phase runs.
-    # Attribution (§6.2): the authenticated user, not the literal "api". This
-    # is what makes `workflow.created_by == project.owner_id` a real invariant
-    # and lets the worker derive the owner's upload sandbox from it. Falls back
-    # to "api" in `disabled` mode, where there is no identity.
-    actor = _actor(request)
-    snapshot = backend.project_config.create_snapshot(
-        project_pid,
-        config,
-        source="api",
-        code_version=code_version(),
-        created_by=actor,
-    )
-    plane.project_config.mirror_snapshot(snapshot)
-
     try:
-        # Planning and admission-time invalidation are one control-plane
-        # transaction. Clients can therefore never observe an accepted rerun
-        # while still being allowed to serve results that depend on it.
-        with plane.unit_of_work():
-            workflow, phases = create_workflow(
-                WorkflowRequest(
-                    project_id=project_id,
-                    scope=body.scope,
-                    target_phase=body.target_phase,
-                    start_phase=body.start_phase,
-                    recompute_policy=body.recompute_policy,
-                    source_update_mode=body.source_update_mode,
-                    source_preflight_completed=source_changed,
-                    stop_after_phase=body.stop_after_phase,
-                    scenario_id=body.scenario_id,
-                    config_snapshot_id=str(snapshot.id),
-                    idempotency_key=idempotency_key,
-                    request_fingerprint=_fingerprint(body),
-                    created_by=actor,
-                    trace_context=request.headers.get("traceparent"),
-                ),
-                workflows=plane.workflow,
-                registry=registry,
-                freshness=freshness,
-                code_version=code_version(),
-                fingerprints=fingerprints,
-            )
-
-            first = phases[0]
-            serving = plane.phase_output.get_current(
-                project_id, body.scenario_id or "", first.phase_key
-            )
-            same_inputs = (
-                serving is not None
-                and serving.stale_since is None
-                and first.desired_input_fingerprint is not None
-                and serving.input_fingerprint == first.desired_input_fingerprint
-                and not source_changed
-            )
-            invalidation_reason = (
-                "upstream_refresh_pending"
-                if same_inputs
-                else (
-                    "upstream_source_changed"
-                    if source_changed
-                    else "upstream_inputs_changed"
-                )
-            )
-            invalidated_at = datetime.now(UTC)
-            for phase_key in registry.descendants(first.phase_key):
-                plane.phase_output.invalidate_current(
-                    project_id,
-                    body.scenario_id or "",
-                    phase_key,
-                    now=invalidated_at,
-                    reason=invalidation_reason,
-                    workflow_run_id=workflow.id if same_inputs else None,
-                )
+        outcome = service.create(command)
     except PrerequisiteStaleError as exc:
         # Translated at the boundary: the domain error knows the phase graph,
         # the HTTP error knows RFC 9457. Neither should know both.
@@ -628,32 +505,20 @@ def create_workflow_run(
             target_phase=body.target_phase,
         )
 
-    # After the commit, never inside it. A workflow that failed to start is
-    # still a workflow that exists, and reconciliation will pick it up; one that
-    # started before it was durable would be a worker with no record.
-    engine.advance(workflow.id)
-
-    # Re-read: advance() has promoted the first phase and moved the workflow to
-    # running, and the rows captured above are the plan, not the state. Serving
-    # them would tell the client its workflow is pending while a phase is
-    # already executing — and that is the value a polling client keys off.
-    workflow = plane.workflow.get_workflow(workflow.id) or workflow
-    phases = plane.workflow.list_phases(workflow.id) or phases
-
     return CreateWorkflowResponse(
-        workflow_run_id=workflow.id,
-        status=workflow.status,
-        scope=workflow.scope,
-        target_phase=workflow.target_phase,
+        workflow_run_id=outcome.workflow.id,
+        status=outcome.workflow.status,
+        scope=outcome.workflow.scope,
+        target_phase=outcome.workflow.target_phase,
         phases=[
             PhaseSummary(
                 id=phase.id,
                 phase_key=phase.phase_key,
                 position=phase.position,
                 status=phase.status,
-                freshness=freshness.get(phase.phase_key, "missing"),
+                freshness=outcome.freshness.get(phase.phase_key, "missing"),
             )
-            for phase in phases
+            for phase in outcome.phases
         ],
     )
 

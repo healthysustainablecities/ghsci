@@ -9,10 +9,15 @@ from __future__ import annotations
 
 import os
 import shutil
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import psutil
+
+if TYPE_CHECKING:
+    from ghsci.settings.deployment import ExecutorSettings
 
 
 @dataclass(frozen=True)
@@ -148,3 +153,104 @@ def sample_worker(pid: int, scratch_root: Path) -> WorkerResourceSample:
         rss_bytes=process_tree_rss(pid),
         scratch_bytes=allocated_tree_bytes(scratch_root),
     )
+
+
+class ApplyAdmission:
+    """The apply-worker admission decision plus its operator-facing narration.
+
+    Extracted from ``build_app`` closures: the arithmetic already lived here,
+    but the POLICY — which limit wins, and what an operator is told when a
+    phase stays queued — was composed in the API factory, which is
+    construction code, not the place capacity rules live. The engine calls
+    :meth:`available` before promoting a phase; a ``False`` leaves it queued
+    for the next reconciliation sweep, and :meth:`reason` is composed only
+    after a refusal, so its cost never lands on the admitting path.
+
+    ``live_count`` / ``live_scratch_bytes`` are injected callables (the
+    supervisor is the authority): RAM and scratch belong to the subprocess,
+    and an in-process phase (tests, dev) costs none of either budget.
+    """
+
+    def __init__(
+        self,
+        *,
+        executor: ExecutorSettings,
+        scratch_root: Path,
+        live_count: Callable[[], int],
+        live_scratch_bytes: Callable[[], tuple[int, ...]],
+    ) -> None:
+        self._executor = executor
+        self._scratch_root = scratch_root
+        self._live_count = live_count
+        self._live_scratch_bytes = live_scratch_bytes
+
+    def available(self) -> bool:
+        """Whether another apply worker fits operator, RAM, and disk limits."""
+        executor = self._executor
+        live = self._live_count()
+        capacity = effective_apply_capacity(
+            configured_max=executor.max_concurrent_applies,
+            total_memory_bytes=int(psutil.virtual_memory().total),
+            reserve_bytes=executor.host_memory_reserve_bytes,
+            worker_limit_bytes=executor.worker_memory_limit_bytes,
+            scratch_free_bytes=available_storage_bytes(self._scratch_root),
+            worker_scratch_limit_bytes=executor.worker_scratch_limit_bytes,
+            live_workers=live,
+            live_scratch_bytes=self._live_scratch_bytes(),
+        )
+        return live < capacity
+
+    def reason(self) -> str:
+        """Why a phase could not be promoted, in numbers an operator can act on.
+
+        The scratch term is the one that bites in practice: a worker is
+        budgeted ``worker_scratch_limit_bytes`` up front, so a disk sitting
+        just under that reports capacity 0 and every promotion is refused —
+        silently, until this string existed.
+        """
+        executor = self._executor
+        gb = float(1 << 30)
+        max_applies = executor.max_concurrent_applies
+        worker_scratch = executor.worker_scratch_limit_bytes
+        worker_memory = executor.worker_memory_limit_bytes
+        host_reserve = executor.host_memory_reserve_bytes
+        live = self._live_count()
+        if live >= max_applies:
+            return (
+                f"{live} apply worker(s) already running, and the configured "
+                f"limit is {max_applies}"
+            )
+        free = available_storage_bytes(self._scratch_root)
+        disk_slots = (
+            None
+            if free is None
+            else scratch_capacity(
+                free_bytes=free,
+                worker_limit_bytes=worker_scratch,
+                live_workers=live,
+                live_allocated_bytes=self._live_scratch_bytes(),
+            )
+        )
+        if disk_slots == 0 and free is not None:
+            return (
+                f"not enough free disk for an apply worker: {free / gb:.1f} GB "
+                f"free under {self._scratch_root}, and each worker is budgeted "
+                f"{worker_scratch / gb:.1f} GB "
+                "(GHSCI_EXECUTOR__WORKER_SCRATCH_LIMIT_BYTES) — free disk or "
+                "lower the budget"
+            )
+        ram_slots = memory_capacity(
+            total_memory_bytes=int(psutil.virtual_memory().total),
+            reserve_bytes=host_reserve,
+            worker_limit_bytes=worker_memory,
+        )
+        if ram_slots == 0:
+            return (
+                "not enough RAM for an apply worker: each is budgeted "
+                f"{worker_memory / gb:.1f} GB with "
+                f"{host_reserve / gb:.1f} GB reserved for the host"
+            )
+        return (
+            f"{live} apply worker(s) running; capacity is limited by RAM "
+            f"({ram_slots}) and disk ({disk_slots}) slots"
+        )
