@@ -20,6 +20,10 @@ type MetricSurface = {
 	item: IndicatorListItem;
 	/** Reader-facing grain name from the catalog ("Map grid", "Whole city"). */
 	grainLabel: string;
+	/** What this grain's number is, in words. Grain-specific: the access
+	 *  families read "% with access" at region grain but "access score
+	 *  (0–100)" at grid grain — one phrase cannot describe both. */
+	unitLabel: string;
 	/** How this figure was formed, in words — the City summary's method line. */
 	basisNote: string;
 };
@@ -50,7 +54,12 @@ export function buildPickableMetrics(
 	const surface = (grain: PublishedMetric['grains'][number]): MetricSurface | null => {
 		const item = bySlug.get(grain.slug);
 		if (!item || !isViewableResultItem(item)) return null;
-		return { item, grainLabel: grain.label, basisNote: grain.basis_note };
+		return {
+			item,
+			grainLabel: grain.label,
+			unitLabel: grain.unit_label,
+			basisNote: grain.basis_note
+		};
 	};
 
 	const pickable: PickableMetric[] = [];

@@ -822,9 +822,13 @@
 				frame.item.name)
 			: '') || ''
 	);
+	// The PAINT surface's own phrase, not the family's: at grid grain the
+	// access families are per-cell scores, while the family phrase ("% with
+	// access") describes the regional population share.
 	const paintedUnit = $derived(
 		frame
-			? (pickableMetrics.find((m) => m.paint?.item.slug === frame.item.slug)?.unitLabel ?? '')
+			? (pickableMetrics.find((m) => m.paint?.item.slug === frame.item.slug)?.paint?.unitLabel ??
+					'')
 			: ''
 	);
 

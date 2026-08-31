@@ -162,6 +162,9 @@ class PublishedGrain(BaseModel):
     """The indicator holding this grain's results — the join key to the project's
     indicator listing and to a result set."""
     label: str
+    unit_label: str
+    """What this grain's number is, in words — the family phrase, unless the
+    copy declares a grain-specific one (``MetricLabel.grid_unit_label``)."""
     basis_note: str
     """How this grain's figure was formed, in words."""
 
@@ -224,6 +227,11 @@ def published_metrics() -> list[PublishedMetric]:
                         grain=g.grain,
                         slug=g.slug,
                         label=GRAIN_LABELS[g.grain],
+                        unit_label=(
+                            copy.grid_unit_label or copy.unit_label
+                            if g.grain == "grid_cell"
+                            else copy.unit_label
+                        ),
                         basis_note=BASIS_NOTES[_basis(specs[g.slug])],
                     )
                     for g in grains

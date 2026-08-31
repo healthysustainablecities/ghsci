@@ -37,7 +37,11 @@ export interface FixedScale {
  *  e.g. `percent_0_100` — not the reader-facing `unit_label`, "% with access"). Units
  *  absent here classify from their data, as before. */
 const FIXED_SCALES: Record<string, FixedScale> = {
-	percent_0_100: { domain: [0, 100], classification: { method: 'equal', classes: 5 } }
+	percent_0_100: { domain: [0, 100], classification: { method: 'equal', classes: 5 } },
+	// Per-cell access scores (binary 0/100 or the soft-threshold sigmoid) share
+	// the percent ruler deliberately: same domain, same 5 classes, so maps stay
+	// comparable across projects and scoring modes.
+	score_0_100: { domain: [0, 100], classification: { method: 'equal', classes: 5 } }
 };
 
 /** The fixed scale for a unit token, or `null` to classify from the data. */

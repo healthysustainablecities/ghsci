@@ -98,8 +98,10 @@ def test_total_v1_indicator_count_after_4d() -> None:
 # ---- Phase 2 grid/city promotions ----------------------------------
 
 
-def test_phase2_grid_promotions_register_as_percent() -> None:
-    """Grid access scores own their feature inputs and routing directly."""
+def test_phase2_grid_promotions_register_as_scores() -> None:
+    """Grid access scores own their feature inputs and routing directly, and
+    register as per-cell scores — not percentages (that phrasing belongs to
+    the regional population-share rollups)."""
     _all_specs()
     for slug in (
         "pct_access_500m_pt_osm_any_score",
@@ -110,7 +112,7 @@ def test_phase2_grid_promotions_register_as_percent() -> None:
     ):
         spec = indicator_registry.get_spec(slug)
         assert spec.result_grain == "grid_cell"
-        assert spec.unit == "percent_0_100"
+        assert spec.unit == "score_0_100"
         assert spec.valid_max == 100.0
         assert set(spec.inputs) == {
             "network",
