@@ -73,7 +73,10 @@ def validate_auth_deployment(auth: AuthSettings, mail: MailSettings) -> None:
     configured_provider = False
     for provider, (client_id, client_secret) in provider_pairs.items():
         id_present = bool(client_id and client_id.strip())
-        secret_present = bool(client_secret and client_secret.strip())
+        secret_value = (
+            client_secret.get_secret_value() if client_secret is not None else None
+        )
+        secret_present = bool(secret_value and secret_value.strip())
         if (client_id is not None and not id_present) or (
             client_secret is not None and not secret_present
         ):

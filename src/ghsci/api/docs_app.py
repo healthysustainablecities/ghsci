@@ -24,6 +24,7 @@ import tempfile
 from pathlib import Path
 
 from fastapi import FastAPI
+from pydantic import SecretStr
 
 from ghsci.settings.deployment import AuthSettings, DeploymentConfig
 from ghsci.storage.sqlite.auth_store import AuthStore
@@ -39,7 +40,7 @@ def documentation_auth_settings(sentinel_path: Path) -> AuthSettings:
 
     return AuthSettings(
         mode="enforced",
-        secret_key=_DOCS_SECRET,
+        secret_key=SecretStr(_DOCS_SECRET),
         totp_encryption_keys=_DOCS_TOTP_RING,
         sentinel_path=sentinel_path,
         cookie_secure=False,

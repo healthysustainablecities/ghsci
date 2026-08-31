@@ -65,7 +65,8 @@ def test_the_connection_knobs_are_settable_without_naming_another_edition() -> N
     )
 
     assert deployment.edition == "elsewhere"
-    assert deployment.storage.dsn == "postgresql://u@h/db"
+    assert deployment.storage.dsn is not None
+    assert deployment.storage.dsn.get_secret_value() == "postgresql://u@h/db"
     assert deployment.storage.pool.max_size == 4
     assert deployment.queue.backend == "elsewhere"
 
