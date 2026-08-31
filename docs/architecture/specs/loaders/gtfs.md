@@ -11,7 +11,7 @@ produces_relationship_kinds: []
 produces_observation_keys: []
 parameters_model: GtfsLoaderParams
 parameters_fields:
-  [agency_ids, date_range, feature_type_id, feed_paths, fetch_cache_dir, fetch_feeds, interpolate_stop_times, legacy_no_direction_split, region_record_ref, representative_date, route_types, service_days, source_record_ref_prefix, time_window, transitland_api_key]
+  [agency_ids, date_range, feature_type_id, feed_paths, fetch_cache_catalog_path, fetch_cache_dir, fetch_cache_enabled, fetch_feeds, interpolate_stop_times, legacy_no_direction_split, region_record_ref, representative_date, route_types, service_days, source_record_ref_prefix, time_window, transitland_api_key]
 expectation_set: GtfsExpectations
 expectation_fields:
   [expected_min_features, expected_min_observations, expected_min_relationships]
@@ -57,6 +57,8 @@ there is deliberately no frequency-threshold vocabulary in it (see the
 | `feed_paths` | `list[str]` | `[]` | one of † | Local GTFS `.zip` paths (uploads). Multi-feed regions merge at the feature level via `stop_id` namespacing, not spatial proximity. † At least one of `feed_paths` or `fetch_feeds` must be non-empty. |
 | `fetch_feeds` | `list[dict]` | `[]` | one of † | Mode B (service-fetch): per-feed `GtfsFetchSpec` dicts (provider + feed_id + download_url) selected from an aggregator. `resolve_runtime_params` downloads each into `fetch_cache_dir` and appends its local path to `feed_paths` before `source_fingerprint` runs — so `derive` then sees uploads and fetched feeds uniformly. |
 | `fetch_cache_dir` | `str \| None` | `None` | when `fetch_feeds` set | Cross-project cache root for fetched feeds, injected by the resolver from `DeploymentConfig.cache.dir_for("gtfs")`. |
+| `fetch_cache_catalog_path` | `str \| None` | `None` | no | Resolver-injected shared Tier-1 artifact-catalog (SQLite) path: fetched feed zips land as leased, budgeted artifacts via `get_or_build_cached_at` (identity-addressed by provider + feed id — a re-hosted feed with the same id serves from cache until a refresh; the download URL is recorded in the artifact's input manifest). `None` falls back to the plain filesystem primitive. |
+| `fetch_cache_enabled` | `bool` | `True` | no | Resolver-injected mirror of `DeploymentConfig.cache.enabled` for the fetch path, which runs before `LoaderContext` exists. |
 | `transitland_api_key` | `str \| None` | `None` | Transitland feeds only | Transitland API key, injected by the resolver from `DeploymentConfig.gtfs.transitland_api_key` (the single config source). Mobility Database feeds need none. |
 | `representative_date` | `str` | — | always | `YYYYMMDD` service day for the headway computation. No auto-pick — the loader fails loud if the feed doesn't run on this date. Still required when `date_range` is set: it stays the date the preflight liveness checks run against. (The direction-split probe is NOT single-date — it spans every analysis date.) |
 | `date_range` | `tuple[str, str] \| None` | `None` | — | Optional `(start, end)` `YYYYMMDD` window, **end-exclusive**. When set, the per-stop headway is the MEAN of the per-date headways across every **weekday** date in the window — the published GHSCI v0 temporal reduction (v0 `get_hlc_stop_frequency` enumerates Mon–Fri dates in `start_date_mmdd`…`end_date_mmdd` and averages per-date headways). `None` keeps the cheaper single-representative-day reduction. Governs WHICH DATES are reduced, not how one date's headway is derived, nor the across-direction reduction. |

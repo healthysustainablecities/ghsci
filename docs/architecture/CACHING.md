@@ -62,13 +62,23 @@ Two tiers are chosen by artifact nature (`durable_base(ctx, ns, tier=…)`):
 
 | Tier | What | Location | Key | Examples |
 |---|---|---|---|---|
-| **1 — source downloads** | bytes fetched from an external provider, identified by their **source** (project-independent) | `cache.dir/<ns>` (**cross-project** — one download serves every project in that region) | source identity | OSM region extract (`cache.dir/osm`, key = `extract_id`+upstream md5); population raster (`cache.dir/population`, key = provider/variant/year/bbox) |
+| **1 — source downloads** | bytes fetched from an external provider, identified by their **source** (project-independent) | `cache.dir/<ns>` (**cross-project** — one download serves every project in that region) | source identity | OSM region extract (`cache.dir/osm`, key = `extract_id`+upstream md5); population (`cache.dir/population` — the WorldPop country file and the AOI clip are separate artifacts, so the ~90 MB country download is reused across region tweaks; GHSL tiles are staging intermediates of the clip artifact, discarded after the mosaic); GTFS feed zips (`cache.dir/gtfs/<provider>`, identity-addressed by provider + feed id with the download URL recorded in the manifest) |
 | **2 — derived computations** | outputs of running code over inputs, identified by their **inputs** (project-dependent) | `artifact_dir/<ns>` (**per-project**) | `ctx.input_fingerprint` (= the runner idempotency material: params + upstream identity + source content) | OSM parse (`…/osm/standardized`), network graph (`…/network/graph`), GTFS stats (`…/gtfs/stats`) |
 
 `LoaderContext` carries both durable roots (`cache_dir`, `artifact_dir`) plus the per-loader
 `input_fingerprint` and the `force_refresh` flag — all threaded by the runner. When a durable root
 is absent (legacy callers / tests), the tier falls back to per-run scratch (recompute each run,
 never fail).
+
+Every Tier-1 byte goes through the leased SQLite catalog (`get_or_build_cached_at`) —
+OSM, population and GTFS alike — so the shared-cache budget, GC and integrity
+verification cover all of it. The population/GTFS fetchers run in
+`resolve_runtime_params`, before `LoaderContext` exists, so the catalog binding
+reaches them as declared params (`fetch_cache_catalog_path`, `fetch_cache_enabled`)
+injected by the resolver. **Upgrade note:** bare `worldpop_*.tif` / `ghsl_*` /
+`<feed>_<sha12>.zip` files written by earlier releases directly under
+`cache.dir/population` and `cache.dir/gtfs` are orphans — outside the budget and
+never read again. Delete them once; the next apply re-downloads into the catalog.
 
 ### Source policy is not recomputation policy
 

@@ -136,13 +136,11 @@ def get_or_build(
     shutil.rmtree(staging, ignore_errors=True)
     staging.mkdir(parents=True, exist_ok=True)
     try:
-        build(staging)
-        missing = [m for m in members if not (staging / m).exists()]
-        if missing:
-            raise FileNotFoundError(
-                f"artifact build did not produce expected member(s) {missing} "
-                f"in {staging!s}"
-            )
+        # Shared with the leased catalog path (cache/artifacts.stage_members):
+        # the declared-members check must not drift between the two dances.
+        from ghsci.cache.artifacts import stage_members
+
+        stage_members(staging, members, build)
         # Promote: replace any stale landing (force-refresh or a prior partial) with
         # the freshly-staged dir. rmtree+rename is atomic enough for single-writer v1.
         landing_dir.parent.mkdir(parents=True, exist_ok=True)

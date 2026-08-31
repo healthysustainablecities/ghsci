@@ -130,6 +130,16 @@ class GtfsLoaderParams(BaseModel):
     resolver from ``DeploymentConfig.cache.dir_for("gtfs")``. Required
     when ``fetch_feeds`` is non-empty."""
 
+    fetch_cache_catalog_path: str | None = None
+    """Resolver-injected shared Tier-1 artifact catalog (SQLite) path, so
+    fetched feed zips land as leased, budgeted artifacts (same discipline as
+    the OSM extract and the population raster). Declared because ``derive``
+    re-validates ``ctx.params`` under ``extra="forbid"``."""
+
+    fetch_cache_enabled: bool = True
+    """Resolver-injected mirror of ``DeploymentConfig.cache.enabled`` for the
+    fetch path, which runs before ``LoaderContext`` exists."""
+
     representative_date: str
     """``YYYYMMDD`` date used for the headway computation. Required
     (no auto-pick) — the legacy ``get_weekly_extract_start_date``
@@ -449,12 +459,25 @@ class GtfsLoader:
         # Injected by the resolver from DeploymentConfig.gtfs.transitland_api_key
         # (the single config source — no os.environ reach-in here).
         api_key = params.get("transitland_api_key")
+        catalog_path = params.get("fetch_cache_catalog_path")
         downloaded: list[str] = []
         for entry in fetch_feeds:
             spec = GtfsFetchSpec.model_validate(entry)
             if force_refresh:
                 spec = spec.model_copy(update={"force_refetch": True})
-            downloaded.append(str(fetch_feed(spec, Path(cache_dir), api_key=api_key)))
+            downloaded.append(
+                str(
+                    fetch_feed(
+                        spec,
+                        Path(cache_dir),
+                        api_key=api_key,
+                        cache_catalog_path=(
+                            Path(catalog_path) if catalog_path else None
+                        ),
+                        cache_enabled=bool(params.get("fetch_cache_enabled", True)),
+                    )
+                )
+            )
         return {
             **params,
             "feed_paths": [*(params.get("feed_paths") or []), *downloaded],

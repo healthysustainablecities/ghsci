@@ -77,7 +77,10 @@ def test_discover_transitland_normalises_feeds() -> None:
     )
 
     def handler(request: httpx.Request) -> httpx.Response:
-        assert "apikey=secret" in str(request.url)
+        # The credential rides the HEADER, never the URL: URLs land verbatim
+        # in exception text, logs and cache manifests.
+        assert "apikey" not in str(request.url)
+        assert request.headers.get("apikey") == "secret"
         return httpx.Response(200, text=body)
 
     feeds = discover_feeds(
