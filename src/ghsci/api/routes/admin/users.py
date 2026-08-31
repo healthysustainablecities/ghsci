@@ -116,7 +116,13 @@ class UserUsage(BaseModel):
     nothing.
     """
 
-    model_config = ConfigDict(extra="forbid")
+    # Defaulted fields here are ALWAYS serialized (FastAPI renders responses in
+    # serialization mode), so the OpenAPI document must mark them required —
+    # otherwise every generated client treats permanently-present fields as
+    # optional and forces hand-tightening downstream.
+    model_config = ConfigDict(
+        extra="forbid", json_schema_serialization_defaults_required=True
+    )
 
     #: Null when the DuckDB gate rejected the scan, or when the page was
     #: truncated and the scan was skipped.
@@ -134,7 +140,13 @@ class UserUsage(BaseModel):
 
 
 class UserOut(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    # Defaulted fields here are ALWAYS serialized (FastAPI renders responses in
+    # serialization mode), so the OpenAPI document must mark them required —
+    # otherwise every generated client treats permanently-present fields as
+    # optional and forces hand-tightening downstream.
+    model_config = ConfigDict(
+        extra="forbid", json_schema_serialization_defaults_required=True
+    )
 
     id: uuid.UUID
     email: str
@@ -172,7 +184,13 @@ class UserSummary(BaseModel):
     construction, so the buckets visibly close.
     """
 
-    model_config = ConfigDict(extra="forbid")
+    # Defaulted fields here are ALWAYS serialized (FastAPI renders responses in
+    # serialization mode), so the OpenAPI document must mark them required —
+    # otherwise every generated client treats permanently-present fields as
+    # optional and forces hand-tightening downstream.
+    model_config = ConfigDict(
+        extra="forbid", json_schema_serialization_defaults_required=True
+    )
 
     total: int
     total_new_30d: int

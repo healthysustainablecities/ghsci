@@ -92,7 +92,7 @@
 					// header — the API's one idempotency convention.
 					header: { 'Idempotency-Key': `admin-transfer:${project.id}:${to}` }
 				},
-				body: { dst_owner_id: to } as never
+				body: { dst_owner_id: to }
 			})
 		);
 		busy = null;
