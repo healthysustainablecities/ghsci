@@ -5,11 +5,15 @@ lives at the top level, beside ``diagnostics`` and ``redaction``, because both
 ``storage`` and ``orchestration`` need it and ``storage`` may not import
 ``ghsci.workflow`` (see the import layering in ``pyproject.toml``).
 
-Two callers today, and they are the reason this is shared rather than hand-rolled
-a third time: the apply worker acquiring the per-project database
-(``storage/duckdb/worker_storage``) and phase publication reclaiming it
-(``workflow/engine``). Both wait out the *same* transient — a database file held
-by a process that is about to let go — so both should wait out the same shape.
+The callers: the apply worker acquiring the per-project database
+(``storage/duckdb/worker_storage``), phase publication reclaiming it
+(``workflow/engine``), the resumable OSM extract download
+(``loaders/builtins/osm``), and the Nominatim client
+(``geocoding/nominatim``, whose ``Retry-After`` handling is what
+``min_delay_from`` exists for). They wait out different transients, but the
+shape of "wait a bit and try again" is the same — and before this was shared,
+the network callers had each hand-rolled their own drift-prone copy (one
+jittered, one didn't).
 
 ``sleep`` and ``rand`` are injected, following ``workflow/retry``: a backoff
 schedule you cannot make deterministic is a backoff schedule you cannot test.
@@ -86,6 +90,7 @@ def retry_transient[T](
     policy: RetryPolicy,
     retry_on: type[BaseException] | tuple[type[BaseException], ...],
     on_retry: Callable[[int, BaseException, float], None] | None = None,
+    min_delay_from: Callable[[BaseException], float | None] | None = None,
     sleep: Callable[[float], None] = time.sleep,
     rand: random.Random | None = None,
 ) -> T:
@@ -102,6 +107,14 @@ def retry_transient[T](
     ``on_retry(attempt_number, exc, delay)`` is invoked before each sleep, for the
     caller's own structured logging. It is not called after the final failure:
     that one is not a retry, it is the result.
+
+    ``min_delay_from(exc)`` supplies a per-failure floor on the next delay —
+    an HTTP ``Retry-After`` is the motivating case: the server named a wait,
+    so backing off *less* than that is asking to be refused again. The floor
+    is applied after jitter (a floor that jitter can undercut is not a floor)
+    and is NOT capped by ``maximum_delay_seconds`` — the policy caps what we
+    choose, not what the server demands. ``None`` (or a callable returning
+    ``None``) leaves the computed delay unchanged.
     """
 
     for attempt in range(1, policy.max_attempts + 1):
@@ -111,6 +124,10 @@ def retry_transient[T](
             if attempt == policy.max_attempts:
                 raise
             delay = backoff_delay_seconds(policy, attempt_number=attempt, rand=rand)
+            if min_delay_from is not None:
+                floor = min_delay_from(exc)
+                if floor is not None:
+                    delay = max(delay, floor)
             if on_retry is not None:
                 on_retry(attempt, exc, delay)
             sleep(delay)
