@@ -48,6 +48,7 @@ from typing import TYPE_CHECKING, Any
 from ghsci.diagnostics import FailureEnvelopeFactory, FailureRole
 from ghsci.domain import SourceUpdateMode
 from ghsci.indicators import indicator_registry
+from ghsci.indicators._abort import IndicatorAbortedError, bind_abort_check
 from ghsci.indicators.worker import IndicatorWorker
 from ghsci.loaders import LoaderRunner, loader_registry
 
@@ -465,11 +466,13 @@ class Orchestrator:
         Cancellation: between phases (and before each task within a
         phase) the orchestrator polls ``self._bus.is_cancelled``. On
         cancellation the remaining tasks transition to ``cancelled``
-        and the run aggregates to ``cancelled``. The architecture's
-        "≤10s budget" is satisfied at v1's per-task latency: each
-        loader / indicator on the population vertical slice is well
-        under 1s, so cancellation is surfaced within a single
-        task-completion boundary."""
+        and the run aggregates to ``cancelled``. Long kernels are
+        covered separately: the same flag is bound as an abort probe
+        around each kernel invocation (``ghsci.indicators._abort``),
+        and the accessibility block iterators poll it between blocks —
+        an in-flight minutes-long kernel exits as ``cancelled`` at its
+        next block boundary instead of draining to completion. Short
+        tasks keep the original boundary-only behaviour."""
         loader_failed = False
         any_failed = False
         cancelled = False
@@ -1084,7 +1087,15 @@ class Orchestrator:
             unavailable: set[str],
             performance: TaskPerformanceRecorder,
         ) -> Any:
-            with bind_task_performance(performance):
+            with (
+                bind_task_performance(performance),
+                # Cooperative cancellation INSIDE the kernel: in-flight
+                # futures drain rather than being yanked (they hold the
+                # serialization lock and run native work), so a minutes-long
+                # kernel checks this probe at block granularity and exits as
+                # IndicatorAbortedError instead of pinning a cancelled run.
+                bind_abort_check(lambda: self._is_cancelled(run_id)),
+            ):
                 return worker.run_indicator(
                     slug,
                     task_id=tid,
@@ -1096,7 +1107,7 @@ class Orchestrator:
 
         def _settle(fut: _cf.Future[Any], slug: str) -> None:
             """Record one finished future's outcome (dispatch thread only)."""
-            nonlocal succeeded, any_failed
+            nonlocal succeeded, any_failed, cancelled
             try:
                 rs = fut.result()
                 self._complete(
@@ -1132,6 +1143,24 @@ class Orchestrator:
                     "failed",
                     error=failure.technical_summary,
                     failure=failure,
+                    performance=performance_by_slug[slug].snapshot(),
+                )
+            except IndicatorAbortedError:
+                # The run was cancelled while this kernel was mid-computation
+                # and it exited at a block boundary. Not a failure: no
+                # envelope, no incident, no failed_slugs entry — the task
+                # lands "cancelled", exactly like the tasks that never
+                # started. Set the run-level flag HERE, not via the loop's
+                # next-pass poll: when the aborted kernel is the LAST
+                # outstanding task (the common case — users cancel during the
+                # long tail), the while-condition goes false the moment this
+                # settles and the loop-top cancellation check is never
+                # reached, which would aggregate the run "succeeded" with a
+                # cancelled task inside it.
+                cancelled = True
+                self._complete(
+                    tid_by_slug[slug],
+                    "cancelled",
                     performance=performance_by_slug[slug].snapshot(),
                 )
             except Exception as exc:  # noqa: BLE001 — task-scoped failure

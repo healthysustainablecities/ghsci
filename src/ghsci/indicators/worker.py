@@ -24,6 +24,7 @@ from typing import Any
 
 from ghsci._hashing import canonical_digest
 from ghsci._params import validate_params
+from ghsci.indicators._abort import IndicatorAbortedError
 from ghsci.indicators._artifact_cache import RunScopedArtifactCache
 from ghsci.indicators._input_fingerprint import compute_input_fingerprint
 from ghsci.indicators._input_resolver import InputResolver
@@ -283,6 +284,29 @@ class IndicatorWorker:
                     completed_at=datetime.now(UTC),
                     lineage_json=completion_lineage,
                 )
+        except IndicatorAbortedError:
+            # An operator cancellation, not a kernel fault: the result-set
+            # vocabulary has a "cancelled" terminal for exactly this, and an
+            # ``error`` blob here would misrecord the operator's action as a
+            # failure in lineage. Same best-effort discipline as below.
+            try:
+                self._backend.indicator_result.complete_result_set(
+                    rs.id,
+                    status="cancelled",
+                    completed_at=datetime.now(UTC),
+                    lineage_json={
+                        "cancelled": {
+                            "indicator_slug": slug,
+                            "task_id": str(effective_task_id),
+                            "phase": phase,
+                        }
+                    },
+                )
+            except Exception:
+                _log.exception(
+                    "failed to mark result_set %s cancelled after abort", rs.id
+                )
+            raise
         except Exception as exc:
             # Best-effort: a failure marking the set failed must not replace
             # the kernel's exception (the task row records the root cause);
