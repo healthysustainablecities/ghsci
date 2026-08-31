@@ -216,8 +216,8 @@ describe('layerPaint choropleth (from a transport-agnostic value summary)', () =
 describe('resolveDisplayCutoff (per-layer policy → cutoff)', () => {
 	const grid = manifestLayer('grid_cell', 'population_total');
 
-	it('population default hides empty (0) cells', () => {
-		expect(resolveDisplayCutoff(grid, cfg())).toEqual({ min: 0, inclusive: false });
+	it('population default includes empty (0) cells', () => {
+		expect(resolveDisplayCutoff(grid, cfg())).toEqual({ min: 0, inclusive: true });
 	});
 
 	it('an enabled threshold > 0 becomes an inclusive floor', () => {
@@ -225,9 +225,9 @@ describe('resolveDisplayCutoff (per-layer policy → cutoff)', () => {
 		expect(resolveDisplayCutoff(grid, c)).toEqual({ min: 50, inclusive: true });
 	});
 
-	it('a threshold of 0 collapses to hide-empty (never re-admits zeros)', () => {
+	it('a threshold of 0 keeps empty cells visible', () => {
 		const c = cfg({ enabled: true, value: 0 } as ThresholdCfg);
-		expect(resolveDisplayCutoff(grid, c)).toEqual({ min: 0, inclusive: false });
+		expect(resolveDisplayCutoff(grid, c)).toEqual({ min: 0, inclusive: true });
 	});
 
 	it('a choropleth attribute with no registered policy → null (unfiltered)', () => {
@@ -253,11 +253,11 @@ describe('displayedValues (generic filter stage — layer/config-blind)', () => 
 	});
 });
 
-describe('filter-first classification (the bug + its fix)', () => {
+describe('cutoff-aware classification', () => {
 	const grid = manifestLayer('grid_cell', 'population_total');
 	const zerosThenPopulated = [0, 0, 0, 0, 0, 0, 10, 50, 120, 300, 554];
 
-	it('classifying the FILTERED domain yields more classes than the zero-dominated raw', () => {
+	it('the default inclusive cutoff retains the complete non-negative domain', () => {
 		const cutoff = resolveDisplayCutoff(grid, cfg());
 		const filtered = buildChoroplethScale(
 			grid,
@@ -265,8 +265,8 @@ describe('filter-first classification (the bug + its fix)', () => {
 			displayedValues(zerosThenPopulated, cutoff)
 		)!;
 		const unfiltered = buildChoroplethScale(grid, DEFAULT_PREFS, zerosThenPopulated)!;
-		expect(filtered.breaks.length).toBeGreaterThan(unfiltered.breaks.length);
-		expect(filtered.min).toBeGreaterThan(0); // only populated cells set the breaks
+		expect(filtered).toEqual(unfiltered);
+		expect(filtered.min).toBe(0);
 	});
 
 	it('buildChoroplethScale is filter-BLIND — an empty displayed domain → null', () => {

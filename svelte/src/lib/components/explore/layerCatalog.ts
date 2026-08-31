@@ -298,12 +298,11 @@ type DisplayFilterPolicy = (config: ProjectDraftConfig) => DisplayCutoff | null;
 
 const CHOROPLETH_DISPLAY_FILTERS: Record<string, DisplayFilterPolicy> = {
 	population_total: (config) => {
-		// Empty (0) cells are ALWAYS hidden (GHSL encodes sea/empty as 0). An explicit
-		// threshold is an ADDITIONAL floor; a threshold of 0/unset collapses to the
-		// default hide-empty and never re-admits zeros.
+		// Keep empty (0) cells visible by default so the population raster presents a
+		// continuous grid. An explicit positive threshold remains an inclusive floor.
 		const t = config.population?.threshold;
 		if (t?.enabled && t.value != null && t.value > 0) return { min: t.value, inclusive: true };
-		return { min: 0, inclusive: false };
+		return { min: 0, inclusive: true };
 	}
 };
 
