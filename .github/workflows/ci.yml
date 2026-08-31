@@ -34,6 +34,9 @@ env:
   # overridable `PY` at it — `make test-*` / `make lint` / `make type-check`
   # then run the identical commands as local, without the `.venv/bin/` prefix.
   PY: python
+  # Same story for the import-linter console script `make lint` runs: the
+  # Makefile default points into .venv, CI's install puts it on PATH.
+  LINT_IMPORTS: lint-imports
 
 jobs:
   decorator-unit:

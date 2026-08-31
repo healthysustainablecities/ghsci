@@ -560,7 +560,7 @@ Bootstrap stays idempotent and re-runnable regardless (§4.5).
 | `routes/uploads.py:83-85` | write to `<uploads_dir>/u/<user_id>/<uuid4>.<ext>` |
 | `api/region_service.py:253` | pass `<uploads_dir>/u/<user_id>` for preview staging |
 | `routes/gtfs.py:194-206` | `_checked_source_path` against the per-user root |
-| `api/run_launcher.py:94` | `resolve_paths(..., owner_id)` → per-user root, flows into `WorkerJob.uploads_dir` |
+| `launch/run_launcher.py:94` | `resolve_paths(..., owner_id)` → per-user root, flows into `WorkerJob.uploads_dir` |
 
 A path copied from another user then fails `relative_to` and raises the existing, already-hardened `UnresolvableConfigError`. `extra_allowed_paths=example_asset_paths()` still admits the bundled example region.
 
@@ -803,7 +803,7 @@ Recorded in `docs/adr/0005-single-worker-api-retained.md`.
 | `api/routes/workflow.py` | ownership on `:340,381,638,671`; `created_by` at `:504,527`; carry `owner_id` through the mirror at `:443` |
 | `api/routes/system.py` | every route `Depends(require_admin)` |
 | `api/routes/incidents.py` | ownership resolution for the indirect routes |
-| `api/routes/uploads.py`, `routes/gtfs.py:194`, `api/region_service.py:253`, `api/run_launcher.py:66,94` | per-user uploads root (§6.1) |
+| `api/routes/uploads.py`, `routes/gtfs.py:194`, `api/region_service.py:253`, `launch/run_launcher.py:66,94` | per-user uploads root (§6.1) |
 | `workflow/phase_thunks.py:122,156,316,362`, `workflow/progress.py:234` | `created_by` = user id; worker `uploads_dir`; assert the invariant |
 | `workflow/launchers.py` | `max_concurrent_applies` semaphore (§8.4) |
 | `storage/interfaces/project_config.py` + both adapters | `list_projects_for_owner(owner_id)`; draft creation splits into `create_owned_draft(..., owner_id: str)` / `create_legacy_unowned_draft(...)` — **no defaulted owner parameter** (§5.1); the legacy variant asserts the sentinel is absent and exists only for `disabled` mode |
