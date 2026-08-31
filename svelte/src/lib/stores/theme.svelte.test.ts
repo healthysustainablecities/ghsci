@@ -56,15 +56,22 @@ describe('ThemeStore', () => {
 		document.documentElement.style.colorScheme = '';
 	});
 
-	it('defaults to system when nothing is stored', () => {
-		expect(new ThemeStore().mode).toBe('system');
+	it('defaults to light when nothing is stored', () => {
+		expect(new ThemeStore().mode).toBe('light');
 	});
 
-	it('falls back to system for corrupt or unknown stored values', () => {
+	it('defaults to light even when the OS prefers dark', () => {
+		systemDark = true;
+		const store = new ThemeStore();
+		expect(store.mode).toBe('light');
+		expect(store.resolved).toBe('light');
+	});
+
+	it('falls back to light for corrupt or unknown stored values', () => {
 		localStorage.setItem(KEY, 'not json at all');
-		expect(new ThemeStore().mode).toBe('system');
+		expect(new ThemeStore().mode).toBe('light');
 		seed('sepia');
-		expect(new ThemeStore().mode).toBe('system');
+		expect(new ThemeStore().mode).toBe('light');
 	});
 
 	it('honours every stored mode', () => {
@@ -89,6 +96,7 @@ describe('ThemeStore', () => {
 
 	it('resolves the OS preference only in system mode', () => {
 		systemDark = true;
+		seed('system');
 		expect(new ThemeStore().resolved).toBe('dark');
 
 		seed('light');
@@ -102,6 +110,7 @@ describe('ThemeStore', () => {
 	it('init re-snapshots the OS preference before reconciling', () => {
 		// Constructed light, OS flips to dark before mount: the reconcile must use
 		// the fresh value, not the stale constructor snapshot.
+		seed('system');
 		const store = new ThemeStore();
 		systemDark = true;
 		const stop = store.init();
@@ -111,6 +120,7 @@ describe('ThemeStore', () => {
 	});
 
 	it('follows OS changes in system mode and ignores them when forced', () => {
+		seed('system');
 		const store = new ThemeStore();
 		const stop = store.init();
 
@@ -149,21 +159,21 @@ describe('ThemeStore', () => {
 		stop();
 	});
 
-	it('resets to system when the key is cleared, removed, or unreadable', () => {
+	it('resets to light when the key is cleared, removed, or unreadable', () => {
 		const store = new ThemeStore();
 		const stop = store.init();
 
 		store.setMode('dark');
 		fireStorage(null, null); // another tab called localStorage.clear()
-		expect(store.mode).toBe('system');
+		expect(store.mode).toBe('light');
 
 		store.setMode('dark');
 		fireStorage(KEY, null); // removeItem
-		expect(store.mode).toBe('system');
+		expect(store.mode).toBe('light');
 
 		store.setMode('dark');
 		fireStorage(KEY, '{{ not json');
-		expect(store.mode).toBe('system');
+		expect(store.mode).toBe('light');
 		stop();
 	});
 
@@ -175,6 +185,6 @@ describe('ThemeStore', () => {
 		expect(store.resolved).toBe('light');
 
 		fireStorage(KEY, JSON.stringify('dark'));
-		expect(store.mode).toBe('system');
+		expect(store.mode).toBe('light');
 	});
 });
