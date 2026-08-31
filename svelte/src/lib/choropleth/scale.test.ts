@@ -4,14 +4,13 @@ import { fixedScaleFor } from './fixedScales';
 
 const RAMP = ['#000', '#222', '#444', '#666', '#888', '#aaa', '#fff'];
 
-/** Turin's `pct_access_500m_pt_osm_any_score` at grid-cell grain, to shape: 12,454
- *  cells, 11,342 at exactly 100, 764 at exactly 0, the rest spread between. This is
- *  the distribution that painted the whole city one colour under quantile-7. */
-const TURIN_TRANSIT = [
-	...Array(11342).fill(100),
-	...Array(764).fill(0),
-	...Array.from({ length: 348 }, (_, i) => 20 + (i % 16) * 5)
-];
+/** Turin's `pct_access_500m_pt_osm_any_score` at grid-cell grain, post
+ *  complete-AOI-grid: 21,998 cells, every cell scored, strictly binary under
+ *  the default scoring — 15,300 at exactly 100 and 6,698 at exactly 0 (the
+ *  explicit zeroes include unreachable and beyond-threshold cells). This is
+ *  the distribution that painted the whole city one colour under quantile-7,
+ *  and that crowds one class under the fixed ruler. */
+const TURIN_TRANSIT = [...Array(15300).fill(100), ...Array(6698).fill(0)];
 
 describe('choroplethScale — the one canonical builder', () => {
 	it('classes drive the class (colour) count: 5 vs 7', () => {
@@ -56,6 +55,12 @@ describe('fixed domain — one ruler per unit, not one per city', () => {
 		expect(PCT.classification).toEqual({ method: 'equal', classes: 5 });
 	});
 
+	it('score_0_100 (per-cell access scores) shares the same ruler', () => {
+		const score = fixedScaleFor('score_0_100')!;
+		expect(score.domain).toEqual([0, 100]);
+		expect(score.classification).toEqual({ method: 'equal', classes: 5 });
+	});
+
 	it('other units (and none) classify from their data, as before', () => {
 		expect(fixedScaleFor('people_per_km2')).toBeNull();
 		expect(fixedScaleFor(null)).toBeNull();
@@ -97,10 +102,10 @@ describe('scaleNote — the legend says when it cannot separate the data', () =>
 	it('reports the crowd when one class swallows the map', () => {
 		const s = choroplethScale(TURIN_TRANSIT, PCT.classification, RAMP, PCT.domain);
 		expect(classCounts(s, TURIN_TRANSIT).reduce((a, b) => a + b, 0)).toBe(TURIN_TRANSIT.length);
-		// The top class is everything ≥ 80: the 11,342 saturated cells plus the tail of
-		// the spread — 11,426 of 12,454 = 92%.
+		// The top class is everything ≥ 80: the 15,300 saturated cells —
+		// 15,300 of 21,998 = 70%, and only 2 of the 5 classes are populated.
 		expect(scaleNote(s, TURIN_TRANSIT, PCT.classification.classes)).toBe(
-			'92% of cells in one class'
+			'2 of 5 classes in use — 70% of cells in one class'
 		);
 	});
 

@@ -3389,6 +3389,8 @@ export interface components {
             slug: string;
             /** Label */
             label: string;
+            /** Unit Label */
+            unit_label: string;
             /** Basis Note */
             basis_note: string;
         };

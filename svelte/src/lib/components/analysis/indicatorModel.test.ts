@@ -36,12 +36,14 @@ const gridGrain = (slug: string) => ({
 	grain: 'grid_cell',
 	slug,
 	label: 'Map grid',
+	unit_label: 'access score (0–100)',
 	basis_note: 'Averaged across the sample points inside each map square.'
 });
 const regionGrain = (slug: string) => ({
 	grain: 'region',
 	slug,
 	label: 'Whole city',
+	unit_label: '% with access',
 	basis_note: 'Averaged across the whole city, weighted by where people live.'
 });
 

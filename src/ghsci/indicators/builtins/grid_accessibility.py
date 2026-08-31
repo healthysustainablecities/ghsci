@@ -285,16 +285,22 @@ def _build_accessibility(
             slug=spec.result_slug,
             name=spec.result_name,
             description=(
-                "Population-independent accessibility at every canonical grid-cell "
-                "origin. The mode-specific nearest-edge connector and bounded shortest "
-                "path are computed in one pass; unreachable cells are explicit zeroes."
+                "Per-cell access score at one representative street-access "
+                "point (point_on_surface of cell ∩ analysis region), routed "
+                "over the pedestrian network in one fused pass. Binary "
+                "scoring (the published GHSCI method, default): 100 within "
+                "500 m, else 0 — NOT a percentage; the population share "
+                "lives in the regional pop_pct_* twin. Soft-threshold "
+                "scoring (Higgs et al. 2019 sigmoid, scoring="
+                "'soft_threshold') is continuous on the same 0–100 scale. "
+                "Unreachable and no-destination cells are explicit zeroes."
             ),
             category="accessibility",
             version="2",
             computation_kind="direct",
             result_grain="grid_cell",
             value_type="numeric",
-            unit="percent_0_100",
+            unit="score_0_100",
             valid_min=0.0,
             valid_max=100.0,
             aggregation_method="mean",
@@ -328,15 +334,17 @@ _REGISTERED = register_from_table(
     slug="pct_access_500m_pt_any_score",
     name="Grid-cell access to public transport (any source)",
     description=(
-        "Population-independent grid-cell maximum of OSM and GTFS public-"
-        "transport accessibility. Projects without GTFS use OSM alone."
+        "Per-cell maximum of the OSM and GTFS public-transport access "
+        "scores (same 0–100 score scale as its inputs; see their "
+        "descriptions for the binary/soft-threshold semantics). Projects "
+        "without GTFS use OSM alone."
     ),
     category="accessibility",
     version="2",
     computation_kind="composite",
     result_grain="grid_cell",
     value_type="numeric",
-    unit="percent_0_100",
+    unit="score_0_100",
     valid_min=0.0,
     valid_max=100.0,
     aggregation_method="mean",
