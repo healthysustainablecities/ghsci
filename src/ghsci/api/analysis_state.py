@@ -13,14 +13,14 @@ state/status terms.
 
 from __future__ import annotations
 
-import hashlib
-import json
 from datetime import datetime
 from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
+from ghsci._hashing import canonical_digest
+from ghsci.launch.fingerprints import AnalysisFingerprints
 from ghsci.settings import ProjectConfig
 from ghsci.settings.draft import project_config_from_stored_json
 from ghsci.storage.errors import DbConnectionClosedError, DbLockedError
@@ -31,7 +31,9 @@ from ghsci.storage.interfaces.workflow import (
     WorkflowRepository,
 )
 from ghsci.storage.project_lease import ProjectDbBusy
+from ghsci.workflow.freshness import desired_fingerprints, phase_states
 from ghsci.workflow.registry import PhaseRegistry
+from ghsci.workflow.scope import derive_freshness
 
 AnalysisStatus = Literal[
     "missing", "current", "stale", "running", "failed", "incomplete"
@@ -90,18 +92,6 @@ class AnalysisState(BaseModel):
     active_run_id: str | None = None
     last_failed_phase_run_id: str | None = None
     last_failed_phase: str | None = None
-
-
-class AnalysisFingerprints(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    map_layers: str
-    indicators: str
-
-
-def _stable_digest(payload: Any) -> str:
-    blob = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
-    return hashlib.sha256(blob.encode("utf-8")).hexdigest()
 
 
 def _model_dict(value: Any) -> Any:
@@ -172,8 +162,8 @@ class AnalysisStateService:
             "indicators": _model_dict(config.indicators),
         }
         return AnalysisFingerprints(
-            map_layers=_stable_digest(map_payload),
-            indicators=_stable_digest(indicator_payload),
+            map_layers=canonical_digest(map_payload),
+            indicators=canonical_digest(indicator_payload),
         )
 
     def get_state(self, project_id: ProjectId) -> AnalysisState:
@@ -212,9 +202,6 @@ class AnalysisStateService:
                 reasons=["settings_changed"],
                 active_run_id=active.id if active is not None else None,
             )
-
-        from ghsci.workflow.freshness import desired_fingerprints, phase_states
-        from ghsci.workflow.scope import derive_freshness
 
         desired = self.compute_fingerprints(config)
         freshness = derive_freshness(

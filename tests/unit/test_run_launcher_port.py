@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 
-from ghsci.api.run_launcher import LaunchContext, LocalRunLauncher
+from ghsci.launch.run_launcher import LaunchContext, LocalRunLauncher
 
 pytestmark = pytest.mark.unit
 

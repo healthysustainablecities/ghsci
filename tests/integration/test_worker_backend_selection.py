@@ -17,7 +17,7 @@ from uuid import uuid4
 
 import pytest
 
-from ghsci.api.run_launcher import _project_handoff
+from ghsci.launch.run_launcher import _project_handoff
 from ghsci.orchestration.worker import _open_project_backend_for
 from ghsci.settings.deployment import DeploymentConfig
 from ghsci.storage.ids import ProjectId

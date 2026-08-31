@@ -105,7 +105,7 @@ def test_a_phase_whose_launcher_raises_is_failed_not_left_ready(
         raise RuntimeError("simulated launcher outage")
 
     monkeypatch.setattr(launchers, "launch_run", _explode, raising=False)
-    monkeypatch.setattr("ghsci.api.run_launcher.launch_run", _explode, raising=False)
+    monkeypatch.setattr("ghsci.launch.run_launcher.launch_run", _explode, raising=False)
 
     pid = str(uuid4())
     seed_draft(workflow_client, pid, workflow_config(tmp_path))

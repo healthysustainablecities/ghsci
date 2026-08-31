@@ -17,6 +17,9 @@
 # python's older DuckDB). Overridable so CI — which `pip install`s into the
 # runner's python, not a `.venv` — can run the same targets with `PY=python`.
 PY ?= .venv/bin/python
+# The import-linter console script next to $(PY); CI overrides it to the
+# runner-installed `lint-imports` the same way it overrides PY (no .venv there).
+LINT_IMPORTS ?= .venv/bin/lint-imports
 # The API port, pinned the way Vite's 5180 is (svelte/vite.config.ts strictPort).
 API_PORT ?= 8000
 PYTEST_ARGS ?=
@@ -169,6 +172,10 @@ test-all: test-pre-merge test-e2e
 lint:
 	$(PY) -m ruff check src/ tests/
 	$(PY) -m ruff format --check src/ tests/
+	@# The import-layering contracts ([tool.importlinter] in pyproject.toml):
+	@# nothing below the delivery layer imports ghsci.api, and storage never
+	@# imports the workflow engine.
+	$(LINT_IMPORTS)
 	@# A preview that outlived the template it depicts looks exactly like a
 	@# fresh one, so the build says so instead of the reader having to notice.
 	$(PY) -m ghsci.templates.build_preview --check

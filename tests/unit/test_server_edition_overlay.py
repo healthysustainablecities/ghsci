@@ -36,7 +36,7 @@ def test_the_overlay_registers_postgres_and_nothing_else_yet() -> None:
     full tuple rather than membership is what keeps that honest: a launcher
     registered by accident fails here instead of shipping.
     """
-    from ghsci.api.run_launcher import registered_run_launchers
+    from ghsci.launch.run_launcher import registered_run_launchers
     from ghsci.storage.manager import registered_backends
 
     _load_edition_overlay("server")
