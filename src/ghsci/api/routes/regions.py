@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from json import JSONDecodeError
 from typing import Any
 from uuid import UUID
 
@@ -10,7 +9,6 @@ from fastapi import APIRouter, Query, Request, Response, status
 from fastapi.concurrency import run_in_threadpool
 
 from ghsci.api.auth_dependencies import request_owner_id
-from ghsci.api.body import JsonParseError
 from ghsci.api.dependencies import ReadableProjectBackendDep
 from ghsci.api.etag import etagged_json
 from ghsci.api.region_service import (
@@ -33,14 +31,6 @@ project_router = APIRouter(prefix="/api/v1/projects", tags=["regions"])
 _CURRENT_REGION_CACHE_CONTROL = "private, max-age=0, must-revalidate"
 
 
-async def _json_model(request: Request, model: type[Any]) -> Any:
-    try:
-        payload = await request.json()
-    except JSONDecodeError as exc:
-        raise JsonParseError(str(exc)) from exc
-    return model.model_validate(payload)
-
-
 def _geocoder_from_request(request: Request) -> GeocodingService:
     injected: GeocodingService | None = getattr(request.app.state, "geocoder", None)
     if injected is not None:
@@ -60,8 +50,11 @@ def _geocoder_from_request(request: Request) -> GeocodingService:
 
 
 @router.post("/preview", status_code=status.HTTP_200_OK, response_model=RegionSummary)
-async def preview(request: Request) -> dict[str, Any]:
-    body = await _json_model(request, RegionPreviewRequest)
+async def preview(request: Request, body: RegionPreviewRequest) -> dict[str, Any]:
+    # A typed body, not a raw Request read: the model always existed
+    # (region_service.RegionPreviewRequest) — taking it as a parameter is what
+    # puts the request schema into the OpenAPI document, which is what lets
+    # the SPA's generated client type this call instead of casting to never.
     geocoder = (
         _geocoder_from_request(request)
         if body.region.kind == "place" or body.derive_country_code
@@ -83,8 +76,9 @@ async def preview(request: Request) -> dict[str, Any]:
     status_code=status.HTTP_200_OK,
     response_model=PlaceResolveResponse,
 )
-async def resolve_place_region(request: Request) -> dict[str, Any]:
-    body = await _json_model(request, PlaceResolveRequest)
+async def resolve_place_region(
+    request: Request, body: PlaceResolveRequest
+) -> dict[str, Any]:
     result = await run_in_threadpool(
         resolve_place, body, geocoder=_geocoder_from_request(request)
     )

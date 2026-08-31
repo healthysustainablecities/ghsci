@@ -8,6 +8,7 @@
 		preflightGtfs,
 		type GtfsPreflightResponse,
 		type GtfsProvider,
+		type GtfsPreflightRequest,
 		type TimeWindow,
 		type GtfsVerifiedCandidate,
 		type GtfsVerifiedDiscoveryResponse
@@ -96,10 +97,14 @@
 			// `params.time_window` to read, and hardcoding the default here sent
 			// every discovery out under `weekday_am_peak` no matter what the window
 			// picker said.
-			time_window: params?.time_window ?? timeWindow,
+			// Draft-loose → endpoint-strict boundary (same pattern as the region
+			// preview): the store's draft fields are plain strings while the
+			// endpoints take literal unions (TCQSM buckets, GTFS weekday names);
+			// the pickers only produce members, and the server validates for real.
+			time_window: (params?.time_window ?? timeWindow) as TimeWindow,
 			date_range: params?.date_range ?? null,
-			service_days: params?.service_days ?? null,
-			route_types: params?.route_types ?? null,
+			service_days: (params?.service_days ?? null) as GtfsPreflightRequest['service_days'],
+			route_types: (params?.route_types ?? null) as GtfsPreflightRequest['route_types'],
 			agency_ids: params?.agency_ids ?? null,
 			interpolate_stop_times: params?.interpolate_stop_times ?? false
 		};
@@ -488,7 +493,7 @@
 		onchange={setRepDate}
 	/>
 
-	<GtfsAnalysisWindowControl value={timeWindow} onchange={setTimeWindow} />
+	<GtfsAnalysisWindowControl value={timeWindow as TimeWindow} onchange={setTimeWindow} />
 
 	<GtfsSourceModeControl value={mode} onchange={(next) => (mode = next)} />
 

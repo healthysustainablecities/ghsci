@@ -2446,6 +2446,16 @@
         ],
         "summary": "Preview",
         "operationId": "preview_api_v1_regions_preview_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegionPreviewRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -2453,6 +2463,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/RegionSummary"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -2472,6 +2492,16 @@
         ],
         "summary": "Resolve Place Region",
         "operationId": "resolve_place_region_api_v1_regions_place_resolve_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlaceResolveRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -2479,6 +2509,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/PlaceResolveResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -2962,6 +3002,23 @@
         "summary": "Validate Config",
         "description": "Stateless validation. JSON or YAML in, JSON or YAML out per ``Accept``.",
         "operationId": "validate_config_api_v1_config_validate_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "type": "object",
+                "description": "A ProjectConfig document; the authoritative JSON Schema is served by GET /api/v1/config/schema."
+              }
+            },
+            "application/yaml": {
+              "schema": {
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -2987,6 +3044,17 @@
         "summary": "Annotate Config",
         "description": "Render a (possibly partial) config to readable, commented YAML \u2014 the\n\"edit / download config as YAML\" surface. Stateless and permissive (no\ncompleteness validation; the draft is partial). Comments come from the single\n``CONFIG_YAML_COMMENTS`` catalog, with a blank line before each section.",
         "operationId": "annotate_config_api_v1_config_annotate_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "type": "object"
+              }
+            }
+          },
+          "required": false
+        },
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -3053,7 +3121,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "title": "Response Preflight Gtfs Api V1 Gtfs Preflight Post"
+                  "$ref": "#/components/schemas/GtfsPreflightResult"
                 }
               }
             }
@@ -3100,7 +3168,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "title": "Response Discover Verified Gtfs Api V1 Gtfs Discover Verified Post"
+                  "$ref": "#/components/schemas/GtfsVerifiedDiscoveryResponse"
                 }
               }
             }
@@ -5123,6 +5191,22 @@
         ],
         "title": "Body_upload_api_v1_uploads_post"
       },
+      "CRSReference": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id",
+            "description": "Authority code, e.g. 'EPSG:5635'."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "title": "CRSReference",
+        "description": "Reference into the app catalog's CRS lookup."
+      },
       "CancelWorkflowResponse": {
         "properties": {
           "workflow_run_id": {
@@ -5776,6 +5860,355 @@
         ],
         "title": "GtfsPreflightBody"
       },
+      "GtfsPreflightResult": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "warning",
+              "error"
+            ],
+            "title": "Status"
+          },
+          "errors": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Errors",
+            "default": []
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Warnings",
+            "default": []
+          },
+          "suggested_dates": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Suggested Dates",
+            "default": []
+          },
+          "summary": {
+            "$ref": "#/components/schemas/GtfsPreflightSummary",
+            "default": {
+              "agency_names": [],
+              "active_service_count": 0,
+              "active_trip_count": 0,
+              "in_window_trip_count": 0,
+              "stop_count": 0,
+              "usable_stop_count": 0,
+              "usable_stop_count_in_aoi": 0,
+              "served_stop_count": 0,
+              "served_stop_count_in_aoi": 0,
+              "in_window_trip_count_in_aoi": 0,
+              "route_types": [],
+              "agencies": [],
+              "direction_split_usable": false
+            }
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "title": "GtfsPreflightResult"
+      },
+      "GtfsPreflightSummary": {
+        "properties": {
+          "feed_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Feed Title"
+          },
+          "agency_names": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Agency Names",
+            "default": []
+          },
+          "service_start_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Service Start Date"
+          },
+          "service_end_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Service End Date"
+          },
+          "active_service_count": {
+            "type": "integer",
+            "title": "Active Service Count",
+            "default": 0
+          },
+          "active_trip_count": {
+            "type": "integer",
+            "title": "Active Trip Count",
+            "default": 0
+          },
+          "in_window_trip_count": {
+            "type": "integer",
+            "title": "In Window Trip Count",
+            "default": 0
+          },
+          "stop_count": {
+            "type": "integer",
+            "title": "Stop Count",
+            "default": 0
+          },
+          "usable_stop_count": {
+            "type": "integer",
+            "title": "Usable Stop Count",
+            "default": 0
+          },
+          "usable_stop_count_in_aoi": {
+            "type": "integer",
+            "title": "Usable Stop Count In Aoi",
+            "default": 0
+          },
+          "served_stop_count": {
+            "type": "integer",
+            "title": "Served Stop Count",
+            "default": 0
+          },
+          "served_stop_count_in_aoi": {
+            "type": "integer",
+            "title": "Served Stop Count In Aoi",
+            "default": 0
+          },
+          "in_window_trip_count_in_aoi": {
+            "type": "integer",
+            "title": "In Window Trip Count In Aoi",
+            "default": 0
+          },
+          "route_types": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Route Types",
+            "default": []
+          },
+          "agencies": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Agencies",
+            "default": []
+          },
+          "direction_split_usable": {
+            "type": "boolean",
+            "title": "Direction Split Usable",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "GtfsPreflightSummary"
+      },
+      "GtfsRejectedCandidate": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "provider": {
+            "type": "string",
+            "enum": [
+              "mobilitydatabase",
+              "transitland"
+            ],
+            "title": "Provider"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "operator": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operator"
+          },
+          "location": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Location"
+          },
+          "rejection_reason": {
+            "type": "string",
+            "title": "Rejection Reason"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "provider",
+          "name",
+          "rejection_reason"
+        ],
+        "title": "GtfsRejectedCandidate"
+      },
+      "GtfsVerifiedCandidate": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "provider": {
+            "type": "string",
+            "enum": [
+              "mobilitydatabase",
+              "transitland"
+            ],
+            "title": "Provider"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "operator": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operator"
+          },
+          "location": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Location"
+          },
+          "bbox": {
+            "anyOf": [
+              {
+                "prefixItems": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  }
+                ],
+                "type": "array",
+                "maxItems": 4,
+                "minItems": 4
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bbox"
+          },
+          "license": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "License"
+          },
+          "download_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Download Url"
+          },
+          "match_quality": {
+            "type": "string",
+            "title": "Match Quality",
+            "default": "verified"
+          },
+          "rejection_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rejection Reason"
+          },
+          "preflight": {
+            "$ref": "#/components/schemas/GtfsPreflightResult"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "provider",
+          "name",
+          "preflight"
+        ],
+        "title": "GtfsVerifiedCandidate"
+      },
       "GtfsVerifiedDiscoveryBody": {
         "properties": {
           "provider": {
@@ -5940,6 +6373,53 @@
           "representative_date"
         ],
         "title": "GtfsVerifiedDiscoveryBody"
+      },
+      "GtfsVerifiedDiscoveryResponse": {
+        "properties": {
+          "provider": {
+            "type": "string",
+            "enum": [
+              "mobilitydatabase",
+              "transitland"
+            ],
+            "title": "Provider"
+          },
+          "feeds": {
+            "items": {
+              "$ref": "#/components/schemas/GtfsVerifiedCandidate"
+            },
+            "type": "array",
+            "title": "Feeds"
+          },
+          "rejected_count": {
+            "type": "integer",
+            "title": "Rejected Count",
+            "default": 0
+          },
+          "rejection_reasons": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Rejection Reasons",
+            "default": {}
+          },
+          "rejected": {
+            "items": {
+              "$ref": "#/components/schemas/GtfsRejectedCandidate"
+            },
+            "type": "array",
+            "title": "Rejected",
+            "default": []
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "provider",
+          "feeds"
+        ],
+        "title": "GtfsVerifiedDiscoveryResponse"
       },
       "HTTPValidationError": {
         "properties": {
@@ -7055,6 +7535,86 @@
         ],
         "title": "PhaseSummary"
       },
+      "PlaceResolveRequest": {
+        "properties": {
+          "query": {
+            "type": "string",
+            "title": "Query"
+          },
+          "country_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Country Code"
+          },
+          "which_result": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Which Result"
+          },
+          "osm_type": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "node",
+                  "way",
+                  "relation"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Osm Type"
+          },
+          "osm_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Osm Id"
+          },
+          "include_geometry": {
+            "type": "boolean",
+            "title": "Include Geometry",
+            "default": true
+          },
+          "simplify_tolerance": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Simplify Tolerance"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "query"
+        ],
+        "title": "PlaceResolveRequest"
+      },
       "PlaceResolveResponse": {
         "properties": {
           "kind": {
@@ -7432,6 +7992,353 @@
         ],
         "title": "PublishedMetricsResponse",
         "description": "Body of ``GET /api/v1/catalog/metrics``."
+      },
+      "RegionFromBounds": {
+        "properties": {
+          "buffer_m": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Buffer M",
+            "description": "Edge-effect-mitigation buffer for **data acquisition**, in metres\n(default ``1600`` \u2014 the legacy GHSCI ``study_buffer``; ``0`` disables). When\n``> 0``, network / POIs / open-space / sample-points are acquired against the\nregion buffered by this distance so boundary-adjacent data isn't truncated,\nwhile the population grid, indicators, area and reporting stay on the\nunbuffered analysis region. Common to every region ``kind``.",
+            "default": 1600.0
+          },
+          "kind": {
+            "type": "string",
+            "const": "bounds",
+            "title": "Kind",
+            "default": "bounds"
+          },
+          "bbox": {
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "type": "array",
+            "maxItems": 4,
+            "minItems": 4,
+            "title": "Bbox"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "bbox"
+        ],
+        "title": "RegionFromBounds"
+      },
+      "RegionFromFile": {
+        "properties": {
+          "buffer_m": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Buffer M",
+            "description": "Edge-effect-mitigation buffer for **data acquisition**, in metres\n(default ``1600`` \u2014 the legacy GHSCI ``study_buffer``; ``0`` disables). When\n``> 0``, network / POIs / open-space / sample-points are acquired against the\nregion buffered by this distance so boundary-adjacent data isn't truncated,\nwhile the population grid, indicators, area and reporting stay on the\nunbuffered analysis region. Common to every region ``kind``.",
+            "default": 1600.0
+          },
+          "kind": {
+            "type": "string",
+            "const": "file",
+            "title": "Kind",
+            "default": "file"
+          },
+          "path": {
+            "type": "string",
+            "title": "Path",
+            "description": "Server-side locator of the region file: an absolute path, or a\n``package://ghsci.loaders.data/<name>`` locator for a bundled example asset\n(resolved at the apply/read boundary \u2014 see ``ghsci.bundled_data``). Typed\n``str``, not ``Path``: pathlib would mangle the ``//`` in a locator, and a\nlocator must round-trip the config snapshot byte-identical so the example's\nfingerprint stays stable across deploys."
+          },
+          "layer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Layer"
+          },
+          "where": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Where"
+          },
+          "source_crs": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Crs",
+            "description": "CRS used only when the file carries no embedded CRS metadata. Embedded\nfile metadata wins; the project-level default_source_crs fills this when\nomitted."
+          },
+          "original_filename": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Original Filename",
+            "description": "Provenance/UI only: the human filename the user uploaded (``path`` is an\nopaque server path). Recorded in the snapshot so lineage shows which file\nbacks the region, and re-shown by the web editor after a tab switch. The\nresolver excludes it from the RegionLoader file spec \u2014 it never influences\ngeometry resolution."
+          },
+          "size_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size Bytes",
+            "description": "Provenance/UI only: the uploaded file's size in bytes. Same exclusion\nas ``original_filename`` \u2014 display/lineage, not a loader input."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "path"
+        ],
+        "title": "RegionFromFile"
+      },
+      "RegionFromGeoJSON": {
+        "properties": {
+          "buffer_m": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Buffer M",
+            "description": "Edge-effect-mitigation buffer for **data acquisition**, in metres\n(default ``1600`` \u2014 the legacy GHSCI ``study_buffer``; ``0`` disables). When\n``> 0``, network / POIs / open-space / sample-points are acquired against the\nregion buffered by this distance so boundary-adjacent data isn't truncated,\nwhile the population grid, indicators, area and reporting stay on the\nunbuffered analysis region. Common to every region ``kind``.",
+            "default": 1600.0
+          },
+          "kind": {
+            "type": "string",
+            "const": "geojson",
+            "title": "Kind",
+            "default": "geojson"
+          },
+          "geojson": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Geojson"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "geojson"
+        ],
+        "title": "RegionFromGeoJSON"
+      },
+      "RegionFromPlace": {
+        "properties": {
+          "buffer_m": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Buffer M",
+            "description": "Edge-effect-mitigation buffer for **data acquisition**, in metres\n(default ``1600`` \u2014 the legacy GHSCI ``study_buffer``; ``0`` disables). When\n``> 0``, network / POIs / open-space / sample-points are acquired against the\nregion buffered by this distance so boundary-adjacent data isn't truncated,\nwhile the population grid, indicators, area and reporting stay on the\nunbuffered analysis region. Common to every region ``kind``.",
+            "default": 1600.0
+          },
+          "kind": {
+            "type": "string",
+            "const": "place",
+            "title": "Kind",
+            "default": "place"
+          },
+          "query": {
+            "type": "string",
+            "title": "Query"
+          },
+          "country_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Country Code"
+          },
+          "which_result": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Which Result"
+          },
+          "osm_type": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "node",
+                  "way",
+                  "relation"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Osm Type"
+          },
+          "osm_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Osm Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "query"
+        ],
+        "title": "RegionFromPlace"
+      },
+      "RegionFromWKT": {
+        "properties": {
+          "buffer_m": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Buffer M",
+            "description": "Edge-effect-mitigation buffer for **data acquisition**, in metres\n(default ``1600`` \u2014 the legacy GHSCI ``study_buffer``; ``0`` disables). When\n``> 0``, network / POIs / open-space / sample-points are acquired against the\nregion buffered by this distance so boundary-adjacent data isn't truncated,\nwhile the population grid, indicators, area and reporting stay on the\nunbuffered analysis region. Common to every region ``kind``.",
+            "default": 1600.0
+          },
+          "kind": {
+            "type": "string",
+            "const": "wkt",
+            "title": "Kind",
+            "default": "wkt"
+          },
+          "wkt": {
+            "type": "string",
+            "title": "Wkt"
+          },
+          "crs": {
+            "type": "string",
+            "title": "Crs",
+            "default": "EPSG:4326"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "wkt"
+        ],
+        "title": "RegionFromWKT"
+      },
+      "RegionPreviewRequest": {
+        "properties": {
+          "region": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RegionFromFile"
+              },
+              {
+                "$ref": "#/components/schemas/RegionFromPlace"
+              },
+              {
+                "$ref": "#/components/schemas/RegionFromWKT"
+              },
+              {
+                "$ref": "#/components/schemas/RegionFromGeoJSON"
+              },
+              {
+                "$ref": "#/components/schemas/RegionFromBounds"
+              }
+            ],
+            "title": "Region",
+            "discriminator": {
+              "propertyName": "kind",
+              "mapping": {
+                "bounds": "#/components/schemas/RegionFromBounds",
+                "file": "#/components/schemas/RegionFromFile",
+                "geojson": "#/components/schemas/RegionFromGeoJSON",
+                "place": "#/components/schemas/RegionFromPlace",
+                "wkt": "#/components/schemas/RegionFromWKT"
+              }
+            }
+          },
+          "default_source_crs": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CRSReference"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "buffer_crs": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CRSReference"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "derive_country_code": {
+            "type": "boolean",
+            "title": "Derive Country Code",
+            "default": false
+          },
+          "include_geometry": {
+            "type": "boolean",
+            "title": "Include Geometry",
+            "default": true
+          },
+          "simplify_tolerance": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Simplify Tolerance"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "region"
+        ],
+        "title": "RegionPreviewRequest"
       },
       "RegionSummary": {
         "properties": {
@@ -8679,7 +9586,11 @@
           "deleting",
           "deletion_failed",
           "admins",
-          "admins_without_totp"
+          "admins_without_totp",
+          "projects_owned",
+          "projects_unattributed",
+          "storage_bytes",
+          "storage_measured_at"
         ],
         "title": "UserSummary",
         "description": "ALWAYS global and unfiltered, and always over every account even when\n``items`` was truncated.\n\nThe two things it drives are alerts, not vanity metrics: ``admins_without_totp``\ncounts admin accounts that ``require_admin`` refuses on every admin route,\nand ``deletion_failed`` counts frozen accounts whose data is still present.\nA summary over the newest N would report \"none of either\" on precisely the\nlargest deployment.\n\n``total == active + disabled + deleting + deletion_failed`` holds by\nconstruction, so the buckets visibly close."
@@ -8746,6 +9657,13 @@
         },
         "additionalProperties": false,
         "type": "object",
+        "required": [
+          "projects_owned",
+          "workflow_runs",
+          "last_run_at",
+          "storage_bytes",
+          "storage_measured_at"
+        ],
         "title": "UserUsage",
         "description": "What one account is HOLDING. Not a quota: there is no limit anywhere in\nthis model, and nothing refuses anything on the strength of it.\n\n``None`` means NOT MEASURED / NOT AVAILABLE, never zero \u2014 no field defaults\nto 0, so a construction path that omits one cannot claim the account owns\nnothing."
       },
@@ -9090,8 +10008,12 @@
           "display_name",
           "role",
           "status",
+          "email_verified",
           "created_at",
-          "last_login_at"
+          "last_login_at",
+          "totp_confirmed",
+          "deletion_stage",
+          "usage"
         ],
         "title": "UserOut"
       },

@@ -6,42 +6,14 @@
 // only shape that can sort on project counts, which live in a different
 // database file from the accounts and cannot be reached by any ORDER BY.
 
-export type UserUsage = {
-	projects_owned: number | null;
-	workflow_runs: number | null;
-	last_run_at: string | null;
-	storage_bytes: number | null;
-	storage_measured_at: string | null;
-};
+// Aliases over the generated schema, not hand-mirrors: a server field change
+// reaches every consumer through `npm run check` (the exact drift
+// `inviteTable.ts` documents having fixed).
+import type { components } from '$lib/api/schema';
 
-export type UserRow = {
-	id: string;
-	email: string;
-	display_name: string | null;
-	role: string;
-	status: string;
-	email_verified: boolean;
-	created_at: string;
-	last_login_at: string | null;
-	totp_confirmed: boolean;
-	deletion_stage: string | null;
-	usage: UserUsage;
-};
-
-export type UserSummary = {
-	total: number;
-	total_new_30d: number;
-	active: number;
-	disabled: number;
-	deleting: number;
-	deletion_failed: number;
-	admins: number;
-	admins_without_totp: number;
-	projects_owned: number | null;
-	projects_unattributed: number | null;
-	storage_bytes: number | null;
-	storage_measured_at: string | null;
-};
+export type UserRow = components['schemas']['ghsci__api__routes__admin__users__UserOut'];
+export type UserUsage = UserRow['usage'];
+export type UserSummary = components['schemas']['UserSummary'];
 
 /** The single value the Status pill, the status filter and the Status sort all
  * read, so those three cannot disagree. Deletion wins over `status`: a frozen

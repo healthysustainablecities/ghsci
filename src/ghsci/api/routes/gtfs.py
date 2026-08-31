@@ -123,7 +123,7 @@ class GtfsVerifiedDiscoveryResponse(BaseModel):
     rejected: list[GtfsRejectedCandidate] = []
 
 
-@router.post("/preflight")
+@router.post("/preflight", response_model=GtfsPreflightResult)
 def preflight_gtfs(body: GtfsPreflightBody, request: Request) -> Any:
     """Check whether a GTFS feed is usable by GHSCI for a date/window."""
 
@@ -183,7 +183,7 @@ def preflight_gtfs(body: GtfsPreflightBody, request: Request) -> Any:
     return result.model_dump(mode="json")
 
 
-@router.post("/discover-verified")
+@router.post("/discover-verified", response_model=GtfsVerifiedDiscoveryResponse)
 def discover_verified_gtfs(body: GtfsVerifiedDiscoveryBody, request: Request) -> Any:
     """Find GTFS candidates and only return feeds proven usable for this AOI."""
 
