@@ -20,6 +20,7 @@ from typing import Any, Self
 import shapely
 from pydantic import PositiveFloat, model_validator
 
+from ghsci.indicators._abort import raise_if_aborted
 from ghsci.indicators.builtins._accessibility_config import (
     _CURATED_CRS,
     DESTINATION_CATEGORIES,
@@ -61,7 +62,15 @@ class GridAccessibilitySpec:
 
 
 class GridAccessibilityParams(AccessScoreParams):
-    """Routing and scoring parameters for one fused grid computation."""
+    """Routing and scoring parameters for one fused grid computation.
+
+    Known naming limitation: the published slugs hardcode ``500m``
+    (``pct_access_500m_*``) while ``threshold_m`` is overridable — a project
+    that overrides the threshold still publishes under the 500 m name. Slugs
+    are stable identifiers pinned across baked tiles, baselines and the
+    portal, so the name does not follow the parameter; the catalog
+    description and the project's override record carry the truth.
+    """
 
     accessibility_distance_m: PositiveFloat = 1500.0
     """Bounded shortest-path radius. Must cover the scoring threshold.
@@ -247,7 +256,24 @@ def _accessibility_kernel(
         destinations=destinations,
         max_distance_m=params.accessibility_distance_m,
     )
-    for feature_id, location in routing.origins:
+    yield from _score_rows(routing, node_distances, params, spec)
+
+
+def _score_rows(
+    routing: _GridRoutingContext,
+    node_distances: dict[int, float],
+    params: GridAccessibilityParams,
+    spec: GridAccessibilitySpec,
+) -> Iterable[IndicatorResultRow]:
+    """Score every origin against the finished search — the kernel's tail.
+
+    A separate seam so the abort contract on the sweep is testable without a
+    routing context; the Dijkstra itself honours cancellation in its visitor.
+    """
+    for i, (feature_id, location) in enumerate(routing.origins):
+        # Keeps the tail responsive on metro-scale origin sets.
+        if i % 1024 == 0:
+            raise_if_aborted()
         distance = distance_from_network_location(location, node_distances)
         if distance is None or math.isinf(distance):
             yield IndicatorResultRow(

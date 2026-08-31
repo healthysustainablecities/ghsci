@@ -68,6 +68,8 @@ Population appears only in the `pop_pct_access_*` regional rollup. See
 
 The GTFS chain (`sp_distance_pt_stop_m` and the two headway-filtered variants) declares `pt_stop` as a **required** destination type. A project with no GTFS therefore leaves that whole chain — producers, scores, and their rollups — *unscheduled* rather than writing null rows.
 
+Three sample-point scores (`sp_access_public_open_space_large_score`, `sp_access_pt_gtfs_freq_30_score`, `sp_access_pt_gtfs_freq_20_score`) currently have **no downstream consumer**: the grid grain computes directly (`grid_accessibility`) and the composites read other scores. They stay published and computed deliberately — removing a published slug needs the deprecation machinery the catalog's removal policy defers to v1.x — and remain reachable per sample point through the results export.
+
 ### Access scores (`composite`, `sample_point`)
 
 Each scores its upstream distance producer against a fixed threshold (default 500 m network distance), via `AccessScoreParams.scoring`. **Default `binary`** (published GHSCI v0): `1` if the nearest destination is within `threshold_m`, else `0`. Opt-in `soft_threshold` (Higgs et al. 2019): `score = 1 / (1 + exp(slope * (distance_m - threshold_m) / threshold_m))`, slope default 5.
