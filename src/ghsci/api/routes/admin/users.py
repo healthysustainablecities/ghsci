@@ -32,7 +32,7 @@ from ghsci.api.admin_usage import (
     project_counts,
     select_ids,
 )
-from ghsci.api.auth_dependencies import AdminDep
+from ghsci.api.auth_dependencies import AdminDep, RecentAdminDep
 from ghsci.api.auth_errors import NO_STORE, AuthUnavailableProblem
 from ghsci.api.db_gate import DbAdmissionError
 from ghsci.api.dependencies import exclusive_maintenance_endpoint
@@ -42,7 +42,6 @@ from ghsci.api.routes.admin._shared import (
     LastAdminProblem,
     UserNotFoundProblem,
     no_store,
-    require_recent_mfa,
     runtime_for,
 )
 from ghsci.auth.audit import audit
@@ -598,7 +597,7 @@ def _sweep_state(request: Request) -> Any:
 
 @router.post("/users/usage/refresh", response_model=UsageRefreshStatus, status_code=202)
 def refresh_usage(
-    request: Request, response: Response, admin: AdminDep
+    request: Request, response: Response, admin: RecentAdminDep
 ) -> UsageRefreshStatus:
     """Start a storage sweep. 202 — the walk takes minutes.
 
@@ -613,7 +612,6 @@ def refresh_usage(
     first refresh.
     """
 
-    require_recent_mfa(request, admin)
     state = _sweep_state(request)
     status = state.status
     if status.running:
@@ -725,7 +723,7 @@ def _iso(value: Any) -> str:
 
 @router.post("/users/export")
 async def export_users(
-    body: UserExportBody, request: Request, admin: AdminDep
+    body: UserExportBody, request: Request, admin: RecentAdminDep
 ) -> Response:
     """The rows the administrator is looking at, as CSV.
 
@@ -739,7 +737,6 @@ async def export_users(
     managed device.
     """
 
-    require_recent_mfa(request, admin)
     _, page_rows = await _assemble_page(request)
     picked = select_ids(page_rows, body.user_ids)
     generated_at = utcnow()
@@ -847,9 +844,8 @@ def patch_user(
     body: UserPatch,
     request: Request,
     response: Response,
-    admin: AdminDep,
+    admin: RecentAdminDep,
 ) -> UserOut:
-    require_recent_mfa(request, admin)
     runtime = runtime_for(request)
     now = utcnow()
     uid = AuthUserId(user_id)
@@ -894,7 +890,7 @@ async def delete_user(
     body: UserDeleteBody,
     request: Request,
     response: Response,
-    admin: AdminDep,
+    admin: RecentAdminDep,
 ) -> UserDeletionOut:
     """Close an account and everything it owns. **202, and uncancellable.**
 
@@ -909,7 +905,6 @@ async def delete_user(
     user, which would hand them a project moments before their account goes.
     """
 
-    require_recent_mfa(request, admin)
     runtime = runtime_for(request)
     uid = AuthUserId(user_id)
     if uid == admin.user.id:
@@ -979,7 +974,7 @@ def get_user_deletion(
 
 @router.post("/user-deletions/{operation_id}/resume", response_model=UserDeletionOut)
 def resume_user_deletion(
-    operation_id: str, request: Request, response: Response, admin: AdminDep
+    operation_id: str, request: Request, response: Response, admin: RecentAdminDep
 ) -> UserDeletionOut:
     """Clear a terminal failure so the reconciler picks it up again.
 
@@ -988,7 +983,6 @@ def resume_user_deletion(
     retrying it forever hides it.
     """
 
-    require_recent_mfa(request, admin)
     runtime = runtime_for(request)
     now = utcnow()
     with runtime.store.repository() as repo:

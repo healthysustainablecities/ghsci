@@ -8,7 +8,7 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, Query, Request, Response
 from pydantic import BaseModel, ConfigDict
 
-from ghsci.api.auth_dependencies import AdminDep
+from ghsci.api.auth_dependencies import AdminDep, RecentAdminDep
 from ghsci.api.auth_errors import AuthUnavailableProblem
 from ghsci.api.errors import ProblemError
 from ghsci.api.routes.admin._shared import (
@@ -24,7 +24,6 @@ from ghsci.api.routes.admin._shared import (
     encode_cursor,
     invite_url_for,
     no_store,
-    require_recent_mfa,
     runtime_for,
 )
 from ghsci.auth.audit import audit
@@ -154,7 +153,7 @@ def list_access_requests(
     response_model=AccessRequestInvited,
 )
 def convert_access_request(
-    request_id: str, request: Request, response: Response, admin: AdminDep
+    request_id: str, request: Request, response: Response, admin: RecentAdminDep
 ) -> AccessRequestInvited:
     """Turn a pending request into an invite, in ONE transaction.
 
@@ -167,7 +166,6 @@ def convert_access_request(
     rather than silently creating a duplicate invite.
     """
 
-    require_recent_mfa(request, admin)
     runtime = runtime_for(request)
     now = utcnow()
     raw = new_token()

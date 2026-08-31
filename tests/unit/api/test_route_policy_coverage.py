@@ -208,14 +208,16 @@ def test_public_set_is_the_reviewed_closed_list(app: FastAPI) -> None:
 
 
 def test_admin_routes_are_classified(app: FastAPI) -> None:
-    """The admin router's routes each carry an ADMIN policy entry — added when
-    the router mounts (PR 2), so it cannot slip in unclassified."""
+    """The admin router's routes each carry an ADMIN-class policy entry —
+    added when the router mounts (PR 2), so it cannot slip in unclassified.
+    ``ADMIN_RECENT`` is the §4.9 step-up subset; the dependency-agreement test
+    above proves each such route actually attaches ``require_recent_admin``."""
 
     admin_ops = sorted((m, p) for m, p, _, _ in _iter_operations(app) if "/admin/" in p)
     assert admin_ops  # the router mounted
     policy_by_op = {(m, p): pol for m, p, pol in ROUTE_POLICIES}
     for op in admin_ops:
-        assert policy_by_op[op] is RoutePolicy.ADMIN, op
+        assert policy_by_op[op] in (RoutePolicy.ADMIN, RoutePolicy.ADMIN_RECENT), op
 
 
 def test_every_mutation_has_the_declared_maintenance_admission(app: FastAPI) -> None:

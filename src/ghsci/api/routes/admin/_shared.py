@@ -1,8 +1,9 @@
 """Problems, guards and cursors shared by the ``/api/v1/admin`` modules.
 
 Split out rather than duplicated: an administrator hitting two different admin
-routes must get the same 409 for the same reason, and two copies of
-``_require_recent_mfa`` is how one of them quietly stops requiring it.
+routes must get the same 409 for the same reason. (The §4.9 recent-MFA gate
+itself lives in ``auth_dependencies.require_recent_admin`` — a named
+dependency the route-policy structural test can prove attached.)
 """
 
 from __future__ import annotations
@@ -13,11 +14,10 @@ from typing import Any, ClassVar, Literal
 
 from fastapi import Request, Response
 
-from ghsci.api.auth_dependencies import AuthRuntime, Identity, get_auth_runtime
+from ghsci.api.auth_dependencies import AuthRuntime, get_auth_runtime
 from ghsci.api.auth_errors import (
     NO_STORE,
     AuthUnavailableProblem,
-    RecentMfaRequiredProblem,
     translate_auth_errors,
 )
 from ghsci.api.errors import ProblemError
@@ -143,15 +143,6 @@ def runtime_for(request: Request) -> AuthRuntime:
     if runtime is None:  # pragma: no cover - admin router only mounts with auth
         raise AuthUnavailableProblem()
     return runtime
-
-
-def require_recent_mfa(request: Request, admin: Identity) -> None:
-    """§4.9. A walk-away session must not be usable to take the application
-    over, so role/status changes, deletion and recovery invites all re-verify."""
-
-    runtime = runtime_for(request)
-    if not runtime.sessions.has_recent_mfa(admin.session, now=utcnow()):
-        raise RecentMfaRequiredProblem()
 
 
 def no_store(response: Response) -> None:

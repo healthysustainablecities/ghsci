@@ -25,6 +25,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from joserfc import jwt
 from joserfc.jwk import RSAKey
+from pydantic import SecretStr
 
 from ghsci.api.app import create_app
 from ghsci.api.docs_app import documentation_auth_settings
@@ -106,9 +107,11 @@ def harness(tmp_path: Path) -> Iterator[tuple[TestClient, StubState, AuthStore]]
         update={
             "public_base_url": "http://testserver",
             "google_client_id": _CLIENT_ID,
-            "google_client_secret": "secret",
+            # SecretStr explicitly: model_copy(update=...) skips validation,
+            # so a bare str would sit unwrapped in the SecretStr field.
+            "google_client_secret": SecretStr("secret"),
             "github_client_id": _CLIENT_ID,
-            "github_client_secret": "secret",
+            "github_client_secret": SecretStr("secret"),
         }
     )
     metadata = {
