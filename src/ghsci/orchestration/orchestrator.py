@@ -1107,7 +1107,7 @@ class Orchestrator:
 
         def _settle(fut: _cf.Future[Any], slug: str) -> None:
             """Record one finished future's outcome (dispatch thread only)."""
-            nonlocal succeeded, any_failed
+            nonlocal succeeded, any_failed, cancelled
             try:
                 rs = fut.result()
                 self._complete(
@@ -1150,8 +1150,14 @@ class Orchestrator:
                 # and it exited at a block boundary. Not a failure: no
                 # envelope, no incident, no failed_slugs entry — the task
                 # lands "cancelled", exactly like the tasks that never
-                # started. The dispatch loop sees the same flag on its next
-                # pass and stops scheduling.
+                # started. Set the run-level flag HERE, not via the loop's
+                # next-pass poll: when the aborted kernel is the LAST
+                # outstanding task (the common case — users cancel during the
+                # long tail), the while-condition goes false the moment this
+                # settles and the loop-top cancellation check is never
+                # reached, which would aggregate the run "succeeded" with a
+                # cancelled task inside it.
+                cancelled = True
                 self._complete(
                     tid_by_slug[slug],
                     "cancelled",

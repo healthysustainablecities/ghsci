@@ -134,10 +134,16 @@ def test_an_aborted_kernel_lands_cancelled_not_failed() -> None:
         sources={},
     )
 
-    succeeded, any_failed, _cancelled = orch._dispatch_indicators(
+    succeeded, any_failed, cancelled = orch._dispatch_indicators(
         RUN, plan, _AbortingWorker()
     )
 
     assert repo.statuses["slow_density"] == "cancelled"
     assert (succeeded, any_failed) == (0, False)
     assert repo.failures == {}, "an abort must not file a failure envelope"
+    # The run-level flag must come from the settle path itself: when the
+    # aborted kernel is the LAST outstanding task (this plan), the dispatch
+    # loop exits before its next-pass cancellation poll — relying on the poll
+    # aggregates the run "succeeded" around a cancelled task. (Found by
+    # adversarial review; this assertion is the regression pin.)
+    assert cancelled is True
