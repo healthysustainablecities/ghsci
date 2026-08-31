@@ -352,6 +352,42 @@ def test_manifest_prefers_matching_pmtiles_generation(project_backend: Any) -> N
 
 
 @pytest.mark.contract
+def test_manifest_advertises_the_pyramid_switch_for_tiled_grid(
+    project_backend: Any, monkeypatch: Any
+) -> None:
+    """A tiled (mvt-transport) grid_cell layer advertises ``native_min_zoom``
+    — below it the tiles carry overview blocks, and the client legend says
+    so. The fixture crosses the geojson→mvt promotion threshold by lowering
+    the knob rather than seeding 15k features."""
+    from ghsci.api import layers_service
+    from ghsci.spatial.pmtiles import PYRAMID_NATIVE_Z
+
+    backend = project_backend
+    feature_type = _register_type(backend, slug="grid_cell")
+    source = _source(backend, slot="grid", role="custom")
+    run = ingestion_run(backend)
+    backend.feature.bulk_insert_features(
+        [
+            _write(
+                ftype_id=feature_type,
+                slug="grid_cell",
+                src_id=source,
+                ref=f"cell-{i}",
+                run_id=run,
+            )
+            for i in range(2)
+        ]
+    )
+    # layers_service binds the knob by value at import; patch ITS name.
+    monkeypatch.setattr(layers_service, "GEOJSON_MAX_FEATURES", 1)
+
+    manifest = build_layers_manifest(backend, project_id=ProjectId(uuid4()))
+    by_slug = {entry.type_slug: entry for entry in manifest.layers}
+    assert by_slug["grid_cell"].transport == "mvt"
+    assert by_slug["grid_cell"].native_min_zoom == PYRAMID_NATIVE_Z
+
+
+@pytest.mark.contract
 def test_manifest_zoom_ceiling_without_an_archive(project_backend: Any) -> None:
     """Layers served dynamically advertise the tile ROUTE's maximum, and a layer
     that is not tiled at all advertises none."""
@@ -365,6 +401,14 @@ def test_manifest_zoom_ceiling_without_an_archive(project_backend: Any) -> None:
     assert by_slug["sample_point"].maxzoom == MAX_TILE_ZOOM
     assert by_slug["region"].transport == "geojson"
     assert by_slug["region"].maxzoom is None
+    # The pyramid switch is advertised only where it exists: sample_point is
+    # tiled but not pyramid-aggregated, and a geojson layer (this fixture's
+    # small grid_cell) is not tiled at all — both advertise None. The tiled
+    # grid_cell case is pinned in the pyramid test below.
+    assert by_slug["grid_cell"].transport == "geojson"
+    assert by_slug["grid_cell"].native_min_zoom is None
+    assert by_slug["sample_point"].native_min_zoom is None
+    assert by_slug["region"].native_min_zoom is None
 
 
 @pytest.mark.contract

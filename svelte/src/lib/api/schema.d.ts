@@ -3099,6 +3099,8 @@ export interface components {
             minzoom: number;
             /** Maxzoom */
             maxzoom?: number | null;
+            /** Native Min Zoom */
+            native_min_zoom?: number | null;
             /** Cluster */
             cluster: boolean;
             /** Default Visible */
