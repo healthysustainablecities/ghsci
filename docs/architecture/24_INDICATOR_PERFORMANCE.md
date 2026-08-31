@@ -162,8 +162,10 @@ stable. Both relative improvement and absolute deployment budgets must pass.
 Correctness is a hard prerequisite: a candidate with different rows never
 receives a performance score.
 
-The certified relational classes are `relational_rollup.mean` (the thirteen
-sample-point to grid-cell generated rollups) and
+The certified relational classes are `relational_rollup.mean` (the four
+sample-point to grid-cell generated rollups — daily living, walkability and
+the two neighbourhood densities; the nine access grids moved to the direct
+fused kernel, certified as `kernel.direct.grid_cell`) and
 `relational_rollup.weighted_mean` (the thirteen population-weighted regional
 rollups). Further physical operators add a class fixture and thresholds here,
 rather than adding one-off benchmarks for individual slugs.

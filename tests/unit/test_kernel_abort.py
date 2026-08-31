@@ -147,3 +147,54 @@ def test_an_aborted_kernel_lands_cancelled_not_failed() -> None:
     # aggregates the run "succeeded" around a cancelled task. (Found by
     # adversarial review; this assertion is the regression pin.)
     assert cancelled is True
+
+
+def test_bounded_dijkstra_honours_a_bound_abort() -> None:
+    """The grid access kernels run ONE rustworkx search; the cutoff visitor
+    now consults the probe (window-start, so even a tiny graph aborts on its
+    first discovery). Without this, a metro-scale search pinned a cancelled
+    run until it finished on its own."""
+    import rustworkx as rx
+
+    from ghsci.indicators.builtins._accessibility_core import (
+        _bounded_dijkstra_distances,
+    )
+
+    graph = rx.PyGraph()
+    a, b, c = graph.add_nodes_from([None, None, None])
+    graph.add_edge(a, b, 1.0)
+    graph.add_edge(b, c, 1.0)
+
+    # Unbound / not cancelled: the search completes and honours the cutoff.
+    distances = _bounded_dijkstra_distances(graph, [a], cutoff=1.5)
+    assert set(distances) == {a, b}
+
+    with bind_abort_check(lambda: True):
+        with pytest.raises(IndicatorAbortedError):
+            _bounded_dijkstra_distances(graph, [a], cutoff=1.5)
+
+
+def test_grid_access_origin_loop_honours_a_bound_abort() -> None:
+    """The post-search scoring loop checks the probe too, so the tail of a
+    metro-scale origin sweep stays responsive."""
+    from ghsci.indicators.builtins import grid_accessibility as ga
+
+    class _Loc:
+        connector_distance = 0.0
+        n1 = 0
+        n2 = 0
+        n1_distance = 0.0
+        n2_distance = 0.0
+
+    routing = ga._GridRoutingContext(
+        rx_graph=None,
+        edge_index=None,
+        origins=(("f1", _Loc()),),
+        network_crs="EPSG:3857",
+    )
+    params = ga.GridAccessibilityParams()
+    spec = ga.GRID_ACCESSIBILITY[0]
+
+    with bind_abort_check(lambda: True):
+        with pytest.raises(IndicatorAbortedError):
+            list(ga._score_rows(routing, {}, params, spec))

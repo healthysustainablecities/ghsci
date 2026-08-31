@@ -178,69 +178,61 @@ def _build(r: Rollup) -> tuple[dict[str, Any], KernelBody]:
     return kwargs, _city_weighted_mean_kernel
 
 
-# (base_slug, grid slug + name, region slug + name) for the 9 access chains — the
-# only chains that scale to percent at grid level. Region inherits the percentage.
-_ACCESS: tuple[tuple[str, str, str, str, str], ...] = (
+# (key, grid slug, region slug + name) for the 9 access chains. The grid slugs
+# are authored by ``grid_accessibility`` (this table only names the rollup
+# BASE); the region rollup is the population-weighted percentage view.
+_ACCESS: tuple[tuple[str, str, str, str], ...] = (
     (
         "fresh_food_market",
         "pct_access_500m_fresh_food_market_score",
-        "Population-share with sample-point access to fresh food market",
         "pop_pct_access_500m_fresh_food_market_score",
         "Population-weighted regional access to fresh food market",
     ),
     (
         "convenience",
         "pct_access_500m_convenience_score",
-        "Population-share with sample-point access to convenience store",
         "pop_pct_access_500m_convenience_score",
         "Population-weighted regional access to convenience store",
     ),
     (
         "pt_osm_any",
         "pct_access_500m_pt_osm_any_score",
-        "Population-share with sample-point access to public transport (OSM)",
         "pop_pct_access_500m_pt_osm_any_score",
         "Population-weighted regional access to public transport (OSM)",
     ),
     (
         "public_open_space_any",
         "pct_access_500m_public_open_space_any_score",
-        "Population-share with sample-point access to public open space",
         "pop_pct_access_500m_public_open_space_any_score",
         "Population-weighted regional access to public open space",
     ),
     (
         "public_open_space_large",
         "pct_access_500m_public_open_space_large_score",
-        "Population-share with sample-point access to large public open space",
         "pop_pct_access_500m_public_open_space_large_score",
         "Population-weighted regional access to large public open space",
     ),
     (
         "pt_gtfs_any",
         "pct_access_500m_pt_gtfs_any_score",
-        "Population-share with sample-point access to public transport (GTFS)",
         "pop_pct_access_500m_pt_gtfs_any_score",
         "Population-weighted regional access to public transport (GTFS)",
     ),
     (
         "pt_gtfs_freq_30",
         "pct_access_500m_pt_gtfs_freq_30_score",
-        "Population-share with sample-point access to PT (GTFS, headway <=30min)",
         "pop_pct_access_500m_pt_gtfs_freq_30_score",
         "Population-weighted regional access to PT (GTFS, headway <=30min)",
     ),
     (
         "pt_gtfs_freq_20",
         "pct_access_500m_pt_gtfs_freq_20_score",
-        "Population-share with sample-point access to PT (GTFS, headway <=20min)",
         "pop_pct_access_500m_pt_gtfs_freq_20_score",
         "Population-weighted regional access to PT (GTFS, headway <=20min)",
     ),
     (
         "pt_any",
         "pct_access_500m_pt_any_score",
-        "Population-share with sample-point access to public transport",
         "pop_pct_access_500m_pt_any_score",
         "Population-weighted regional access to public transport",
     ),
@@ -255,7 +247,7 @@ def _access_rollups() -> list[Rollup]:
     scientifically separate population-weighted regional view is a rollup.
     """
     out: list[Rollup] = []
-    for _key, grid_slug, _grid_name, region_slug, region_name in _ACCESS:
+    for _key, grid_slug, region_slug, region_name in _ACCESS:
         out.append(
             Rollup(
                 base_slug=grid_slug,
