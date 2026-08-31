@@ -15,6 +15,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from importlib import resources
+from pathlib import Path
 from typing import Any
 
 import psycopg
@@ -24,6 +25,11 @@ from psycopg_pool import ConnectionPool
 
 from ghsci.performance import current_task_performance
 from ghsci.principal import current_principal
+from ghsci.storage._migrations import (
+    MigrationChecksumMismatch,
+    MigrationError,
+    discover_migrations,
+)
 
 _MIGRATIONS = (
     "0001_orchestration.sql",
@@ -287,13 +293,34 @@ class PostgresConnections:
     # -- schema bootstrap --------------------------------------------
 
     def bootstrap(self) -> None:
-        """Create the schemas and apply the migrations, once.
+        """Create the schemas and apply the migrations, once — with the same
+        checksum drift detection the DuckDB and SQLite runners enforce.
 
         Guarded by a `_migration` ledger in the same shape the DuckDB runner
         keeps, so a second process opening the same deployment does not reapply.
         The advisory lock makes concurrent first-opens safe: without it two
         workers starting together both see an empty ledger.
+
+        Checksums hash the RAW template text (before ``@schema@`` rendering),
+        so the recorded value is deployment-independent. Ledgers written
+        before the checksum column existed are stamped in place — forward-only
+        discipline makes "current file bytes = applied bytes" the correct
+        assumption for that one upgrade — and every later boot verifies, so an
+        edited applied migration refuses to open here exactly as it does on
+        the embedded backends (``MigrationChecksumMismatch``).
         """
+        with resources.as_file(
+            resources.files("ghsci_server.storage_postgres.migrations")
+        ) as migration_dir:
+            migrations = discover_migrations(Path(migration_dir))
+        # The explicit order tuple stays the adapter's contract (the schema
+        # tests read it); a file dropped into the directory without updating
+        # it must fail loudly, not silently apply in lexical order.
+        if [m.id for m in migrations] != list(_MIGRATIONS):
+            raise MigrationError(
+                "migration directory does not match the adapter's declared "
+                f"order: {[m.id for m in migrations]} vs {list(_MIGRATIONS)}"
+            )
         with self._pool.connection() as conn:
             conn.execute(
                 sql.SQL("CREATE SCHEMA IF NOT EXISTS {}").format(
@@ -312,19 +339,41 @@ class PostgresConnections:
                 "  name TEXT PRIMARY KEY,"
                 "  applied_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP)"
             )
-            applied = {
-                r[0] for r in conn.execute("SELECT name FROM _migration").fetchall()
+            # Retrofit for pre-checksum ledgers; a no-op afterwards. Inside
+            # the advisory-locked transaction like everything else here.
+            conn.execute(
+                "ALTER TABLE _migration ADD COLUMN IF NOT EXISTS checksum TEXT"
+            )
+            applied: dict[str, str | None] = {
+                r[0]: r[1]
+                for r in conn.execute(
+                    "SELECT name, checksum FROM _migration"
+                ).fetchall()
             }
-            for name in _MIGRATIONS:
-                if name in applied:
+            for migration in migrations:
+                if migration.id not in applied:
+                    conn.execute(_render(migration.sql, self._names).encode())
+                    conn.execute(
+                        "INSERT INTO _migration (name, checksum) VALUES (%s, %s)",
+                        (migration.id, migration.checksum),
+                    )
                     continue
-                text = (
-                    resources.files("ghsci_server.storage_postgres.migrations")
-                    .joinpath(name)
-                    .read_text(encoding="utf-8")
-                )
-                conn.execute(_render(text, self._names).encode())
-                conn.execute("INSERT INTO _migration (name) VALUES (%s)", (name,))
+                recorded = applied[migration.id]
+                if recorded is None:
+                    # The one pre-checksum upgrade: stamping IS the decision
+                    # (there is no second value to verify against — see
+                    # docstring).
+                    conn.execute(
+                        "UPDATE _migration SET checksum = %s "
+                        "WHERE name = %s AND checksum IS NULL",
+                        (migration.checksum, migration.id),
+                    )
+                elif recorded != migration.checksum:
+                    raise MigrationChecksumMismatch(
+                        migration_id=migration.id,
+                        applied_checksum=recorded,
+                        file_checksum=migration.checksum,
+                    )
         self._load_enum_oids()
 
     def analyze(self, tables: tuple[str, ...]) -> None:
