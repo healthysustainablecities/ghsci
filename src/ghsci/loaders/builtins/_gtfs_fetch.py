@@ -115,13 +115,19 @@ def discover_feeds(
     raise ValueError(f"unknown GTFS provider {provider!r}")
 
 
-def _read_text(url: str, *, transport: Any, timeout_s: float) -> str:
+def _read_text(
+    url: str,
+    *,
+    transport: Any,
+    timeout_s: float,
+    headers: dict[str, str] | None = None,
+) -> str:
     import httpx
 
     t = transport if transport is not None else httpx.HTTPTransport(retries=3)
     timeout = httpx.Timeout(timeout_s, connect=30.0)
     with httpx.Client(transport=t, follow_redirects=True, timeout=timeout) as client:
-        resp = client.get(url)
+        resp = client.get(url, headers=headers)
         if resp.status_code != 200:
             raise RuntimeError(
                 f"GTFS discovery failed: HTTP {resp.status_code} for {url}"
@@ -236,10 +242,21 @@ def _discover_transitland(
             "GHSCI_GTFS__TRANSITLAND_API_KEY (a free key from transit.land)."
         )
     w, s, e, n = bbox
-    url = f"{_TRANSITLAND_BASE}/feeds?bbox={w},{s},{e},{n}&spec=gtfs&apikey={api_key}"
+    # The key rides the `apikey` HEADER, never the query string: URLs land
+    # verbatim in exception text, logs and cache manifests, and
+    # redaction.py's query scrubbing should be defence-in-depth, not the
+    # only thing between a credential and a support bundle.
+    url = f"{_TRANSITLAND_BASE}/feeds?bbox={w},{s},{e},{n}&spec=gtfs"
     import json
 
-    payload = json.loads(_read_text(url, transport=transport, timeout_s=timeout_s))
+    payload = json.loads(
+        _read_text(
+            url,
+            transport=transport,
+            timeout_s=timeout_s,
+            headers={"apikey": api_key},
+        )
+    )
     out: list[GtfsFeedCandidate] = []
     for feed in payload.get("feeds", []):
         onestop = feed.get("onestop_id")
@@ -284,23 +301,66 @@ def fetch_feed(
     *,
     api_key: str | None = None,
     transport: Any = None,
+    cache_catalog_path: Path | None = None,
+    cache_enabled: bool = True,
 ) -> Path:
-    """Download the feed described by ``spec`` to a content-addressed ``.zip``
-    under ``cache_dir`` and return its path. Cached: a present file is reused
-    unless ``spec.force_refetch``."""
-    dest = (
-        Path(cache_dir)
-        / spec.provider
-        / f"{_safe_name(spec.feed_id)}_{hashlib.sha256(spec.feed_id.encode()).hexdigest()[:12]}.zip"
+    """Download the feed described by ``spec`` to an **identity-addressed**
+    ``.zip`` (keyed by provider + feed id — NOT by content: a re-hosted feed
+    with the same id is served from cache until ``force_refetch``) and return
+    its path. With a catalog bound, the zip lands as a leased, budgeted Tier-1
+    artifact with the download URL recorded in its input manifest; without
+    one, the plain filesystem primitive keeps tests working.
+    """
+    from ghsci.loaders import _artifact_cache as ac
+
+    feed_name = (
+        f"{_safe_name(spec.feed_id)}_"
+        f"{hashlib.sha256(spec.feed_id.encode()).hexdigest()[:12]}.zip"
     )
-    # single_flight so the source-prefetch thread and the loader never fetch
-    # the same feed twice: the second caller blocks, then hits the cache.
-    with single_flight(str(dest)):
-        if dest.exists() and not spec.force_refetch:
-            return dest
-        url = _download_url_for(spec, api_key=api_key)
-        download_to_file(url, dest, timeout_s=spec.timeout_s, transport=transport)
-        return dest
+    key = ac.fingerprint("gtfs_feed", spec.provider, spec.feed_id)
+    with single_flight(key):
+        artifact = ac.get_or_build_cached_at(
+            cache_enabled=cache_enabled,
+            cache_catalog_path=cache_catalog_path,
+            landing_dir=Path(cache_dir) / spec.provider / key,
+            members=[feed_name],
+            build=lambda staging: _download_feed_member(
+                spec,
+                staging / feed_name,
+                api_key=api_key,
+                transport=transport,
+            ),
+            artifact_key=key,
+            artifact_kind="gtfs_feed_zip",
+            producer="ghsci.loaders.gtfs_fetch",
+            producer_version="1",
+            input_manifest={
+                "provider": spec.provider,
+                "feed_id": spec.feed_id,
+                # Identity, not content: recorded so an operator can see what
+                # the artifact was fetched FROM even though it does not key it.
+                "download_url": spec.download_url,
+            },
+            force=spec.force_refetch,
+        )
+    return artifact.root_path / feed_name
+
+
+def _download_feed_member(
+    spec: GtfsFetchSpec, dest: Path, *, api_key: str | None, transport: Any
+) -> None:
+    """Catalog `build` body: bool swallowed (a feed 404 is an error here).
+
+    Keyed providers take the credential as a HEADER so it can never surface
+    in exception text or the artifact manifest."""
+    download_to_file(
+        _download_url_for(spec, api_key=api_key),
+        dest,
+        timeout_s=spec.timeout_s,
+        transport=transport,
+        headers={"apikey": api_key} if api_key else None,
+        label="GTFS feed fetch",
+    )
 
 
 def _download_url_for(spec: GtfsFetchSpec, *, api_key: str | None) -> str:
@@ -316,8 +376,5 @@ def _download_url_for(spec: GtfsFetchSpec, *, api_key: str | None) -> str:
                 "Transitland feed download requires an API key — set "
                 "GHSCI_GTFS__TRANSITLAND_API_KEY."
             )
-        return (
-            f"{_TRANSITLAND_BASE}/feeds/{spec.feed_id}"
-            f"/download_latest_feed_version?apikey={api_key}"
-        )
+        return f"{_TRANSITLAND_BASE}/feeds/{spec.feed_id}/download_latest_feed_version"
     raise ValueError(f"unknown GTFS provider {spec.provider!r}")

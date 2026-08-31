@@ -11,7 +11,7 @@ produces_relationship_kinds: [spatial_containment]
 produces_observation_keys: []
 parameters_model: RasterGridLoaderParams
 parameters_fields:
-  [active_grid_name, analysis_region_record_ref, attribute_key, band, dataset_id, feature_type_id, fetch, fetch_cache_dir, fetch_country_alpha2, grid_crs, grid_method, grid_size_m, min_intersection_pct, nodata, nodata_policy, pixel_inclusion, region_record_ref, round_value, source_path, stac_metadata, threshold, unit, validate_as_cog, value_semantics]
+  [active_grid_name, analysis_region_record_ref, attribute_key, band, dataset_id, feature_type_id, fetch, fetch_cache_catalog_path, fetch_cache_dir, fetch_cache_enabled, fetch_country_alpha2, grid_crs, grid_method, grid_size_m, min_intersection_pct, nodata, nodata_policy, pixel_inclusion, region_record_ref, round_value, source_path, stac_metadata, threshold, unit, validate_as_cog, value_semantics]
 expectation_set: RasterGridExpectations
 expectation_fields:
   [expected_min_features, expected_min_observations, expected_min_relationships]
@@ -48,6 +48,8 @@ governed denominator surface.
 | `source_path` | `str \| None` | `None` | `source_path` **or** `fetch` | Path to the GeoTIFF (or any rasterio-readable raster). Single file only — multi-tile mosaicking is out of scope. Leave unset and use `fetch` to auto-download (Mode B). |
 | `fetch` | `PopulationFetchSpec \| None` | `None` | when no `source_path` | Population auto-fetch intent (Mode B): `provider` (`worldpop`/`ghsl`), `year` (resolver-injected from `target_year`), `variant` (`constrained`/`unconstrained`, WorldPop), `force_refetch`, `timeout_s`. `resolve_runtime_params` downloads the AOI raster and injects `source_path`. |
 | `fetch_cache_dir` | `str \| None` | `None` | when `fetch` set | Resolver-injected cache dir (`DeploymentConfig.cache.dir / population`) for downloaded rasters. |
+| `fetch_cache_catalog_path` | `str \| None` | `None` | no | Resolver-injected shared Tier-1 artifact-catalog (SQLite) path: Mode-B downloads land as leased, budgeted artifacts via `get_or_build_cached_at` (same discipline as the OSM extract — WorldPop country file + AOI clip as two artifacts; GHSL tiles are discarded staging intermediates of the clip artifact). `None` falls back to the plain filesystem primitive. |
+| `fetch_cache_enabled` | `bool` | `True` | no | Resolver-injected mirror of `DeploymentConfig.cache.enabled` for the Mode-B fetch path, which runs before `LoaderContext` exists. |
 | `fetch_country_alpha2` | `str \| None` | `None` | — | Resolver-injected project ISO 3166-1 alpha-2 country code; WorldPop selects its per-country raster by this. |
 | `feature_type_id` | `str` | — | always | The pre-registered `feature_type.id` for `grid_cell`. |
 | `region_record_ref` | `str` | `project_region` | — | `source_record_ref` of the upstream region feature whose polygon clips the raster. |

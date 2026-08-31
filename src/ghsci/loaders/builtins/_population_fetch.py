@@ -17,10 +17,20 @@ Providers (verified June 2026):
 - **GHSL** — downloads the intersecting 10° R2023A tiles, skips documented ocean
   404s, mosaics them, and clips the result to the AOI.
 
-Caching is a content-addressed file under ``<cache_dir>``: the big country
-download lands in ``_src/`` (keyed by provider+variant+iso3+year) and the small
-AOI clip the loader reads is keyed additionally by a bbox hash. Both use a
-``.part`` temp + atomic rename so concurrent applies don't corrupt a partial.
+Caching goes through the SAME leased Tier-1 artifact catalog as the OSM
+extract (``get_or_build_cached_at``): the big WorldPop country download is one
+artifact (keyed by provider+variant+iso3+year, reused across bbox changes) and
+the AOI clip the loader reads is a second (keyed additionally by the bbox
+hash); GHSL downloads its 10° tiles into the clip build's private staging and
+discards them after the mosaic, so no bytes live outside the catalog's budget,
+GC and integrity verification. ``single_flight`` still wraps each artifact for
+in-process dedupe when no catalog is bound (tests, cache-disabled runs, whose
+fallback is the plain filesystem primitive).
+
+Pre-catalog note: bare ``worldpop_*.tif`` / ``ghsl_*`` files written by earlier
+releases under the population cache dir are orphans — outside the budget, never
+read again. Delete them once; the first apply after this change re-downloads
+into the catalog.
 """
 
 from __future__ import annotations
@@ -210,32 +220,88 @@ def _window_clip_to_4326(
     atomic_write(out_path, _write)
 
 
+def _download_member(url: str, dest: Path, *, timeout_s: float) -> None:
+    """`download_to_file` with its bool swallowed — a catalog `build` returns
+    None, and a missing artifact here is an error, never a sparse-grid skip."""
+    download_to_file(url, dest, timeout_s=timeout_s, label="population fetch")
+
+
 def _fetch_worldpop(
     spec: PopulationFetchSpec,
     iso3: str,
     bbox: tuple[float, float, float, float],
     cache_dir: Path,
+    *,
+    cache_catalog_path: Path | None,
+    cache_enabled: bool,
 ) -> Path:
     if spec.year is None:  # pragma: no cover - resolver always injects year
         raise ValueError("PopulationFetchSpec.year must be set before fetching")
     lo, hi = _WORLDPOP_YEARS[spec.variant]
     year = _clamp_year(spec.year, lo, hi)
+    url = worldpop_url(spec.variant, iso3, year)
 
-    src_path = cache_dir / "_src" / f"worldpop_{spec.variant}_{iso3}_{year}.tif"
-    clip_path = (
-        cache_dir / f"worldpop_{spec.variant}_{iso3}_{year}_{bbox_key(bbox)}.tif"
+    from ghsci.loaders import _artifact_cache as ac
+
+    # Two artifacts, deliberately: the ~90 MB country file is reused across
+    # bbox changes (region iteration is the common case), while the small AOI
+    # clip is keyed additionally by the bbox hash. single_flight gives the
+    # prefetch thread and the loader in-process dedupe when no catalog is
+    # bound; the catalog's lease covers every other case.
+    src_name = f"worldpop_{spec.variant}_{iso3}_{year}.tif"
+    src_key = ac.fingerprint("population_worldpop_src", spec.variant, iso3, year)
+    with single_flight(src_key):
+        src = ac.get_or_build_cached_at(
+            cache_enabled=cache_enabled,
+            cache_catalog_path=cache_catalog_path,
+            landing_dir=cache_dir / "src" / src_key,
+            members=[src_name],
+            build=lambda staging: _download_member(
+                url, staging / src_name, timeout_s=spec.timeout_s
+            ),
+            artifact_key=src_key,
+            artifact_kind="population_source",
+            producer="ghsci.loaders.population_fetch",
+            producer_version="1",
+            input_manifest={
+                "provider": "worldpop",
+                "variant": spec.variant,
+                "iso3": iso3,
+                "year": year,
+                "url": url,
+            },
+            force=spec.force_refetch,
+        )
+    src_path = src.root_path / src_name
+
+    clip_name = f"worldpop_{spec.variant}_{iso3}_{year}_{bbox_key(bbox)}.tif"
+    clip_key = ac.fingerprint(
+        "population_worldpop_clip", spec.variant, iso3, year, bbox_key(bbox)
     )
-    # single_flight so the source-prefetch thread and the loader never fetch
-    # the same raster twice: the second caller blocks, then hits the cache.
-    with single_flight(str(clip_path)):
-        if clip_path.exists() and not spec.force_refetch:
-            return clip_path
-
-        if not src_path.exists() or spec.force_refetch:
-            url = worldpop_url(spec.variant, iso3, year)
-            download_to_file(url, src_path, timeout_s=spec.timeout_s)
-        _window_clip_to_4326(src_path, bbox, clip_path)
-        return clip_path
+    with single_flight(clip_key):
+        clip = ac.get_or_build_cached_at(
+            cache_enabled=cache_enabled,
+            cache_catalog_path=cache_catalog_path,
+            landing_dir=cache_dir / "clip" / clip_key,
+            members=[clip_name],
+            build=lambda staging: _window_clip_to_4326(
+                src_path, bbox, staging / clip_name
+            ),
+            artifact_key=clip_key,
+            artifact_kind="population_clip",
+            producer="ghsci.loaders.population_fetch",
+            producer_version="1",
+            input_manifest={
+                "provider": "worldpop",
+                "variant": spec.variant,
+                "iso3": iso3,
+                "year": year,
+                "bbox_key": bbox_key(bbox),
+                "source_artifact": src_key,
+            },
+            force=spec.force_refetch,
+        )
+    return clip.root_path / clip_name
 
 
 def ghsl_tiles_for_bbox(
@@ -266,23 +332,22 @@ def _download_extract_ghsl_tile(
     epoch: int,
     row: int,
     col: int,
-    cache_dir: Path,
+    tile_dir: Path,
     timeout_s: float,
-    *,
-    force_refetch: bool = False,
 ) -> Path | None:
-    """Download + unzip one GHSL tile into the cache; return the local .tif path,
-    or ``None`` if the tile doesn't exist (ocean — sparse grid). With
-    ``force_refetch`` both the cached tif and the cached zip are bypassed and
-    re-downloaded (mirrors the WorldPop ``_src`` guard)."""
+    """Download + unzip one GHSL tile into ``tile_dir`` (the clip build's
+    private staging); return the local .tif path, or ``None`` if the tile
+    doesn't exist (ocean — sparse grid). Tiles are intermediates of the clip
+    artifact and are discarded with the staging dir — keeping them around as
+    bare files was exactly the unbudgeted-bytes hole this module had."""
     import zipfile
 
-    src_dir = cache_dir / "_src"
+    src_dir = tile_dir
     tif = src_dir / f"ghsl_E{epoch}_R{row}_C{col}.tif"
-    if tif.exists() and not force_refetch:
+    if tif.exists():
         return tif
     zip_path = src_dir / f"ghsl_E{epoch}_R{row}_C{col}.zip"
-    if not zip_path.exists() or force_refetch:
+    if not zip_path.exists():
         ok = download_to_file(
             ghsl_tile_url(epoch, row, col),
             zip_path,
@@ -336,30 +401,30 @@ def _fetch_ghsl(
     spec: PopulationFetchSpec,
     bbox: tuple[float, float, float, float],
     cache_dir: Path,
+    *,
+    cache_catalog_path: Path | None,
+    cache_enabled: bool,
 ) -> Path:
     """GHSL GHS-POP 3ss WGS84: select the covering 10° tile(s), download + unzip
     them (skipping ocean tiles that 404), mosaic + clip to the AOI -> local
-    EPSG:4326 GeoTIFF."""
+    EPSG:4326 GeoTIFF. One catalog artifact — the clip; the tiles are
+    intermediates in its private staging and are discarded after the mosaic."""
     if spec.year is None:  # pragma: no cover - resolver always injects year
         raise ValueError("PopulationFetchSpec.year must be set before fetching")
     epoch = nearest_ghsl_epoch(spec.year)
-    clip_path = cache_dir / f"ghsl_E{epoch}_{bbox_key(bbox)}.tif"
-    # single_flight so the source-prefetch thread and the loader never fetch
-    # the same tiles twice: the second caller blocks, then hits the cache.
-    with single_flight(str(clip_path)):
-        if clip_path.exists() and not spec.force_refetch:
-            return clip_path
+    import shutil
 
+    from ghsci.loaders import _artifact_cache as ac
+
+    clip_name = f"ghsl_E{epoch}_{bbox_key(bbox)}.tif"
+    clip_key = ac.fingerprint("population_ghsl_clip", epoch, bbox_key(bbox))
+
+    def _build(staging: Path) -> None:
+        tile_dir = staging / "_tiles"
+        tile_dir.mkdir()
         tifs: list[Path] = []
         for row, col in ghsl_tiles_for_bbox(bbox):
-            tif = _download_extract_ghsl_tile(
-                epoch,
-                row,
-                col,
-                cache_dir,
-                spec.timeout_s,
-                force_refetch=spec.force_refetch,
-            )
+            tif = _download_extract_ghsl_tile(epoch, row, col, tile_dir, spec.timeout_s)
             if tif is not None:
                 tifs.append(tif)
         if not tifs:
@@ -367,8 +432,32 @@ def _fetch_ghsl(
                 f"GHSL GHS-POP epoch {epoch} has no land tiles covering the "
                 f"project AOI {bbox} (the AOI may be entirely over ocean)."
             )
-        _mosaic_clip_to_4326(tifs, bbox, clip_path)
-        return clip_path
+        _mosaic_clip_to_4326(tifs, bbox, staging / clip_name)
+        # Intermediates must not ride into the published generation: catalog
+        # accounting covers declared members only, so a stray tile would be
+        # exactly the unaccounted disk this change removes.
+        shutil.rmtree(tile_dir)
+
+    with single_flight(clip_key):
+        clip = ac.get_or_build_cached_at(
+            cache_enabled=cache_enabled,
+            cache_catalog_path=cache_catalog_path,
+            landing_dir=cache_dir / "clip" / clip_key,
+            members=[clip_name],
+            build=_build,
+            artifact_key=clip_key,
+            artifact_kind="population_clip",
+            producer="ghsci.loaders.population_fetch",
+            producer_version="1",
+            input_manifest={
+                "provider": "ghsl",
+                "epoch": epoch,
+                "bbox_key": bbox_key(bbox),
+                "tile_base": _GHSL_TILE_BASE,
+            },
+            force=spec.force_refetch,
+        )
+    return clip.root_path / clip_name
 
 
 def fetch_population_raster(
@@ -376,10 +465,15 @@ def fetch_population_raster(
     bbox_4326: tuple[float, float, float, float],
     country_alpha2: str | None,
     cache_dir: Path,
+    *,
+    cache_catalog_path: Path | None = None,
+    cache_enabled: bool = True,
 ) -> Path:
     """Resolve the population ``fetch`` spec to a local EPSG:4326 GeoTIFF clipped
     to ``bbox_4326``. Routes by provider; raises ``ValueError`` for a WorldPop
-    fetch without a country code."""
+    fetch without a country code. With a catalog bound the bytes land as leased,
+    budgeted Tier-1 artifacts (see module docstring); without one the plain
+    filesystem primitive keeps tests and cache-disabled runs working."""
     if spec.provider == "worldpop":
         if not country_alpha2:
             raise ValueError(
@@ -387,9 +481,20 @@ def fetch_population_raster(
                 "(ISO 3166-1 alpha-2) to select the per-country raster"
             )
         return _fetch_worldpop(
-            spec, alpha2_to_alpha3(country_alpha2), bbox_4326, cache_dir
+            spec,
+            alpha2_to_alpha3(country_alpha2),
+            bbox_4326,
+            cache_dir,
+            cache_catalog_path=cache_catalog_path,
+            cache_enabled=cache_enabled,
         )
-    return _fetch_ghsl(spec, bbox_4326, cache_dir)
+    return _fetch_ghsl(
+        spec,
+        bbox_4326,
+        cache_dir,
+        cache_catalog_path=cache_catalog_path,
+        cache_enabled=cache_enabled,
+    )
 
 
 __all__ = [

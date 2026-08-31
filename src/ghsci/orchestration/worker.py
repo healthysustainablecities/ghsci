@@ -142,6 +142,10 @@ def _resolve_worker_apply_args(
         static_config=static_config,
         population_cache_dir=deployment.cache.dir_for("population"),
         gtfs_cache_dir=deployment.cache.dir_for("gtfs"),
+        cache_catalog_path=(
+            Path(job.cache_catalog_path) if job.cache_catalog_path else None
+        ),
+        cache_enabled=deployment.cache.enabled,
         transitland_api_key=deployment.gtfs.transitland_api_key,
         network_builder_backend=backend,
     )

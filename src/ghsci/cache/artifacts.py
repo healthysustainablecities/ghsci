@@ -74,6 +74,25 @@ def _fsync(path: Path) -> None:
             os.close(descriptor)
 
 
+def stage_members(
+    staging: Path, members: Sequence[str], build: Callable[[Path], None]
+) -> None:
+    """Run ``build`` into ``staging`` and verify every declared member landed.
+
+    The one shared step of the two promotion dances (the leased catalog's
+    generation publish and the unbound filesystem fallback): a build that did
+    not produce exactly its declared members must fail HERE, identically, in
+    both — this check drifting between the copies is how a partial artifact
+    once became a future cache hit.
+    """
+    build(staging)
+    missing = [name for name in members if not (staging / name).is_file()]
+    if missing:
+        raise FileNotFoundError(
+            f"artifact build did not produce expected member(s) {missing} in {staging}"
+        )
+
+
 def _reap_orphan_staging(parent: Path, *, now: datetime) -> None:
     """Remove only GHSCI-owned staging directories older than a day."""
 
@@ -448,13 +467,7 @@ class ArtifactCache:
         heartbeat = threading.Thread(target=_heartbeat, daemon=True)
         heartbeat.start()
         try:
-            build(staging)
-            missing = [name for name in members if not (staging / name).is_file()]
-            if missing:
-                raise FileNotFoundError(
-                    f"artifact build did not produce expected member(s) {missing} "
-                    f"in {staging}"
-                )
+            stage_members(staging, members, build)
             member_records = tuple(
                 CacheArtifactMember(
                     member_name=name,
