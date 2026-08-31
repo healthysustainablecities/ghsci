@@ -2311,6 +2311,17 @@ export interface components {
             /** File */
             file: string;
         };
+        /**
+         * CRSReference
+         * @description Reference into the app catalog's CRS lookup.
+         */
+        CRSReference: {
+            /**
+             * Id
+             * @description Authority code, e.g. 'EPSG:5635'.
+             */
+            id: string;
+        };
         /** CancelWorkflowResponse */
         CancelWorkflowResponse: {
             /** Workflow Run Id */
@@ -2571,6 +2582,174 @@ export interface components {
                 number
             ] | null;
         };
+        /** GtfsPreflightResult */
+        GtfsPreflightResult: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ok" | "warning" | "error";
+            /**
+             * Errors
+             * @default []
+             */
+            errors: string[];
+            /**
+             * Warnings
+             * @default []
+             */
+            warnings: string[];
+            /**
+             * Suggested Dates
+             * @default []
+             */
+            suggested_dates: string[];
+            /**
+             * @default {
+             *       "agency_names": [],
+             *       "active_service_count": 0,
+             *       "active_trip_count": 0,
+             *       "in_window_trip_count": 0,
+             *       "stop_count": 0,
+             *       "usable_stop_count": 0,
+             *       "usable_stop_count_in_aoi": 0,
+             *       "served_stop_count": 0,
+             *       "served_stop_count_in_aoi": 0,
+             *       "in_window_trip_count_in_aoi": 0,
+             *       "route_types": [],
+             *       "agencies": [],
+             *       "direction_split_usable": false
+             *     }
+             */
+            summary: components["schemas"]["GtfsPreflightSummary"];
+        };
+        /** GtfsPreflightSummary */
+        GtfsPreflightSummary: {
+            /** Feed Title */
+            feed_title?: string | null;
+            /**
+             * Agency Names
+             * @default []
+             */
+            agency_names: string[];
+            /** Service Start Date */
+            service_start_date?: string | null;
+            /** Service End Date */
+            service_end_date?: string | null;
+            /**
+             * Active Service Count
+             * @default 0
+             */
+            active_service_count: number;
+            /**
+             * Active Trip Count
+             * @default 0
+             */
+            active_trip_count: number;
+            /**
+             * In Window Trip Count
+             * @default 0
+             */
+            in_window_trip_count: number;
+            /**
+             * Stop Count
+             * @default 0
+             */
+            stop_count: number;
+            /**
+             * Usable Stop Count
+             * @default 0
+             */
+            usable_stop_count: number;
+            /**
+             * Usable Stop Count In Aoi
+             * @default 0
+             */
+            usable_stop_count_in_aoi: number;
+            /**
+             * Served Stop Count
+             * @default 0
+             */
+            served_stop_count: number;
+            /**
+             * Served Stop Count In Aoi
+             * @default 0
+             */
+            served_stop_count_in_aoi: number;
+            /**
+             * In Window Trip Count In Aoi
+             * @default 0
+             */
+            in_window_trip_count_in_aoi: number;
+            /**
+             * Route Types
+             * @default []
+             */
+            route_types: number[];
+            /**
+             * Agencies
+             * @default []
+             */
+            agencies: string[];
+            /**
+             * Direction Split Usable
+             * @default false
+             */
+            direction_split_usable: boolean;
+        };
+        /** GtfsRejectedCandidate */
+        GtfsRejectedCandidate: {
+            /** Id */
+            id: string;
+            /**
+             * Provider
+             * @enum {string}
+             */
+            provider: "mobilitydatabase" | "transitland";
+            /** Name */
+            name: string;
+            /** Operator */
+            operator?: string | null;
+            /** Location */
+            location?: string | null;
+            /** Rejection Reason */
+            rejection_reason: string;
+        };
+        /** GtfsVerifiedCandidate */
+        GtfsVerifiedCandidate: {
+            /** Id */
+            id: string;
+            /**
+             * Provider
+             * @enum {string}
+             */
+            provider: "mobilitydatabase" | "transitland";
+            /** Name */
+            name: string;
+            /** Operator */
+            operator?: string | null;
+            /** Location */
+            location?: string | null;
+            /** Bbox */
+            bbox?: [
+                number,
+                number,
+                number,
+                number
+            ] | null;
+            /** License */
+            license?: string | null;
+            /** Download Url */
+            download_url?: string | null;
+            /**
+             * Match Quality
+             * @default verified
+             */
+            match_quality: string;
+            /** Rejection Reason */
+            rejection_reason?: string | null;
+            preflight: components["schemas"]["GtfsPreflightResult"];
+        };
         /** GtfsVerifiedDiscoveryBody */
         GtfsVerifiedDiscoveryBody: {
             /**
@@ -2611,6 +2790,33 @@ export interface components {
              * @default false
              */
             interpolate_stop_times: boolean;
+        };
+        /** GtfsVerifiedDiscoveryResponse */
+        GtfsVerifiedDiscoveryResponse: {
+            /**
+             * Provider
+             * @enum {string}
+             */
+            provider: "mobilitydatabase" | "transitland";
+            /** Feeds */
+            feeds: components["schemas"]["GtfsVerifiedCandidate"][];
+            /**
+             * Rejected Count
+             * @default 0
+             */
+            rejected_count: number;
+            /**
+             * Rejection Reasons
+             * @default {}
+             */
+            rejection_reasons: {
+                [key: string]: number;
+            };
+            /**
+             * Rejected
+             * @default []
+             */
+            rejected: components["schemas"]["GtfsRejectedCandidate"][];
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -3034,6 +3240,26 @@ export interface components {
             /** Tasks */
             tasks?: components["schemas"]["TaskSummary"][];
         };
+        /** PlaceResolveRequest */
+        PlaceResolveRequest: {
+            /** Query */
+            query: string;
+            /** Country Code */
+            country_code?: string | null;
+            /** Which Result */
+            which_result?: number | null;
+            /** Osm Type */
+            osm_type?: ("node" | "way" | "relation") | null;
+            /** Osm Id */
+            osm_id?: number | null;
+            /**
+             * Include Geometry
+             * @default true
+             */
+            include_geometry: boolean;
+            /** Simplify Tolerance */
+            simplify_tolerance?: number | null;
+        };
         /** PlaceResolveResponse */
         PlaceResolveResponse: {
             /** Kind */
@@ -3191,6 +3417,184 @@ export interface components {
         PublishedMetricsResponse: {
             /** Items */
             items: components["schemas"]["PublishedMetric"][];
+        };
+        /** RegionFromBounds */
+        RegionFromBounds: {
+            /**
+             * Buffer M
+             * @description Edge-effect-mitigation buffer for **data acquisition**, in metres
+             *     (default ``1600`` — the legacy GHSCI ``study_buffer``; ``0`` disables). When
+             *     ``> 0``, network / POIs / open-space / sample-points are acquired against the
+             *     region buffered by this distance so boundary-adjacent data isn't truncated,
+             *     while the population grid, indicators, area and reporting stay on the
+             *     unbuffered analysis region. Common to every region ``kind``.
+             * @default 1600
+             */
+            buffer_m: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "bounds";
+            /** Bbox */
+            bbox: [
+                number,
+                number,
+                number,
+                number
+            ];
+        };
+        /** RegionFromFile */
+        RegionFromFile: {
+            /**
+             * Buffer M
+             * @description Edge-effect-mitigation buffer for **data acquisition**, in metres
+             *     (default ``1600`` — the legacy GHSCI ``study_buffer``; ``0`` disables). When
+             *     ``> 0``, network / POIs / open-space / sample-points are acquired against the
+             *     region buffered by this distance so boundary-adjacent data isn't truncated,
+             *     while the population grid, indicators, area and reporting stay on the
+             *     unbuffered analysis region. Common to every region ``kind``.
+             * @default 1600
+             */
+            buffer_m: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "file";
+            /**
+             * Path
+             * @description Server-side locator of the region file: an absolute path, or a
+             *     ``package://ghsci.loaders.data/<name>`` locator for a bundled example asset
+             *     (resolved at the apply/read boundary — see ``ghsci.bundled_data``). Typed
+             *     ``str``, not ``Path``: pathlib would mangle the ``//`` in a locator, and a
+             *     locator must round-trip the config snapshot byte-identical so the example's
+             *     fingerprint stays stable across deploys.
+             */
+            path: string;
+            /** Layer */
+            layer?: string | null;
+            /** Where */
+            where?: string | null;
+            /**
+             * Source Crs
+             * @description CRS used only when the file carries no embedded CRS metadata. Embedded
+             *     file metadata wins; the project-level default_source_crs fills this when
+             *     omitted.
+             */
+            source_crs?: string | null;
+            /**
+             * Original Filename
+             * @description Provenance/UI only: the human filename the user uploaded (``path`` is an
+             *     opaque server path). Recorded in the snapshot so lineage shows which file
+             *     backs the region, and re-shown by the web editor after a tab switch. The
+             *     resolver excludes it from the RegionLoader file spec — it never influences
+             *     geometry resolution.
+             */
+            original_filename?: string | null;
+            /**
+             * Size Bytes
+             * @description Provenance/UI only: the uploaded file's size in bytes. Same exclusion
+             *     as ``original_filename`` — display/lineage, not a loader input.
+             */
+            size_bytes?: number | null;
+        };
+        /** RegionFromGeoJSON */
+        RegionFromGeoJSON: {
+            /**
+             * Buffer M
+             * @description Edge-effect-mitigation buffer for **data acquisition**, in metres
+             *     (default ``1600`` — the legacy GHSCI ``study_buffer``; ``0`` disables). When
+             *     ``> 0``, network / POIs / open-space / sample-points are acquired against the
+             *     region buffered by this distance so boundary-adjacent data isn't truncated,
+             *     while the population grid, indicators, area and reporting stay on the
+             *     unbuffered analysis region. Common to every region ``kind``.
+             * @default 1600
+             */
+            buffer_m: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "geojson";
+            /** Geojson */
+            geojson: {
+                [key: string]: unknown;
+            };
+        };
+        /** RegionFromPlace */
+        RegionFromPlace: {
+            /**
+             * Buffer M
+             * @description Edge-effect-mitigation buffer for **data acquisition**, in metres
+             *     (default ``1600`` — the legacy GHSCI ``study_buffer``; ``0`` disables). When
+             *     ``> 0``, network / POIs / open-space / sample-points are acquired against the
+             *     region buffered by this distance so boundary-adjacent data isn't truncated,
+             *     while the population grid, indicators, area and reporting stay on the
+             *     unbuffered analysis region. Common to every region ``kind``.
+             * @default 1600
+             */
+            buffer_m: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "place";
+            /** Query */
+            query: string;
+            /** Country Code */
+            country_code?: string | null;
+            /** Which Result */
+            which_result?: number | null;
+            /** Osm Type */
+            osm_type?: ("node" | "way" | "relation") | null;
+            /** Osm Id */
+            osm_id?: number | null;
+        };
+        /** RegionFromWKT */
+        RegionFromWKT: {
+            /**
+             * Buffer M
+             * @description Edge-effect-mitigation buffer for **data acquisition**, in metres
+             *     (default ``1600`` — the legacy GHSCI ``study_buffer``; ``0`` disables). When
+             *     ``> 0``, network / POIs / open-space / sample-points are acquired against the
+             *     region buffered by this distance so boundary-adjacent data isn't truncated,
+             *     while the population grid, indicators, area and reporting stay on the
+             *     unbuffered analysis region. Common to every region ``kind``.
+             * @default 1600
+             */
+            buffer_m: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "wkt";
+            /** Wkt */
+            wkt: string;
+            /**
+             * Crs
+             * @default EPSG:4326
+             */
+            crs: string;
+        };
+        /** RegionPreviewRequest */
+        RegionPreviewRequest: {
+            /** Region */
+            region: components["schemas"]["RegionFromFile"] | components["schemas"]["RegionFromPlace"] | components["schemas"]["RegionFromWKT"] | components["schemas"]["RegionFromGeoJSON"] | components["schemas"]["RegionFromBounds"];
+            default_source_crs?: components["schemas"]["CRSReference"] | null;
+            buffer_crs?: components["schemas"]["CRSReference"] | null;
+            /**
+             * Derive Country Code
+             * @default false
+             */
+            derive_country_code: boolean;
+            /**
+             * Include Geometry
+             * @default true
+             */
+            include_geometry: boolean;
+            /** Simplify Tolerance */
+            simplify_tolerance?: number | null;
         };
         /** RegionSummary */
         RegionSummary: {
@@ -3736,13 +4140,13 @@ export interface components {
             /** Admins Without Totp */
             admins_without_totp: number;
             /** Projects Owned */
-            projects_owned?: number | null;
+            projects_owned: number | null;
             /** Projects Unattributed */
-            projects_unattributed?: number | null;
+            projects_unattributed: number | null;
             /** Storage Bytes */
-            storage_bytes?: number | null;
+            storage_bytes: number | null;
             /** Storage Measured At */
-            storage_measured_at?: string | null;
+            storage_measured_at: string | null;
         };
         /**
          * UserUsage
@@ -3755,15 +4159,15 @@ export interface components {
          */
         UserUsage: {
             /** Projects Owned */
-            projects_owned?: number | null;
+            projects_owned: number | null;
             /** Workflow Runs */
-            workflow_runs?: number | null;
+            workflow_runs: number | null;
             /** Last Run At */
-            last_run_at?: string | null;
+            last_run_at: string | null;
             /** Storage Bytes */
-            storage_bytes?: number | null;
+            storage_bytes: number | null;
             /** Storage Measured At */
-            storage_measured_at?: string | null;
+            storage_measured_at: string | null;
         };
         /** ValidationError */
         ValidationError: {
@@ -3887,8 +4291,8 @@ export interface components {
              */
             totp_confirmed: boolean;
             /** Deletion Stage */
-            deletion_stage?: string | null;
-            usage?: components["schemas"]["UserUsage"];
+            deletion_stage: string | null;
+            usage: components["schemas"]["UserUsage"];
         };
         /** UserOut */
         ghsci__api__routes__auth__UserOut: {
@@ -5463,7 +5867,11 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RegionPreviewRequest"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -5472,6 +5880,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RegionSummary"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -5483,7 +5900,11 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlaceResolveRequest"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -5492,6 +5913,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PlaceResolveResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -5787,7 +6217,14 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": {
+                    [key: string]: unknown;
+                };
+                "application/yaml": string;
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -5807,7 +6244,13 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": {
+                    [key: string]: unknown;
+                };
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -5859,7 +6302,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["GtfsPreflightResult"];
                 };
             };
             /** @description Validation Error */
@@ -5892,7 +6335,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["GtfsVerifiedDiscoveryResponse"];
                 };
             };
             /** @description Validation Error */

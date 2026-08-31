@@ -95,7 +95,7 @@
 		const { error: err } = await withRecentMfa(() =>
 			api.PATCH('/api/v1/admin/users/{user_id}', {
 				params: { path: { user_id: user.id } },
-				body: body as never
+				body: body
 			})
 		);
 		busy = false;
@@ -113,7 +113,7 @@
 		const { data, error: err } = await withRecentMfa(() =>
 			api.DELETE('/api/v1/admin/users/{user_id}', {
 				params: { path: { user_id: user.id } },
-				body: { confirm_email: user.email } as never
+				body: { confirm_email: user.email }
 			})
 		);
 		busy = false;

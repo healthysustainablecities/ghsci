@@ -11,6 +11,7 @@ import { createQuery, queryOptions } from '@tanstack/svelte-query';
 import { api } from '$lib/api/client';
 import { queryKeys } from '$lib/api/queryKeys';
 import { unwrap } from '$lib/api/submit';
+import type { components } from '$lib/api/schema';
 import type { ProjectDraftConfig } from '$lib/stores/project.svelte';
 
 // The region as the editor assembles it / the store holds it — a single shape
@@ -41,10 +42,14 @@ export async function fetchRegionPreview(
 	return unwrap(
 		await api.POST('/api/v1/regions/preview', {
 			body: {
-				region,
+				// The draft region is deliberately looser than the preview
+				// contract (partial fields mid-edit); callers gate on
+				// `regionPreviewable` and the server validates for real. One
+				// documented boundary cast to the GENERATED type — not `never`.
+				region: region as components['schemas']['RegionPreviewRequest']['region'],
 				include_geometry: true,
 				derive_country_code: options.deriveCountryCode ?? false
-			} as never
+			}
 		})
 	);
 }
@@ -62,7 +67,7 @@ export async function resolvePlace(place: {
 }) {
 	return unwrap(
 		await api.POST('/api/v1/regions/place/resolve', {
-			body: { ...place, include_geometry: true } as never
+			body: { ...place, include_geometry: true }
 		})
 	);
 }
@@ -150,7 +155,7 @@ export async function instantiateTemplate(input: {
 				project_name: input.projectName,
 				template_version: input.templateVersion,
 				template_hash: input.templateHash
-			} as never
+			}
 		})
 	);
 }

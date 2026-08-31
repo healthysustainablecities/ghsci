@@ -274,7 +274,7 @@
 		const { error: err } = await withRecentMfa(() =>
 			api.PATCH('/api/v1/admin/users/{user_id}', {
 				params: { path: { user_id: user.id } },
-				body: body as never
+				body: body
 			})
 		);
 		busy = null;
@@ -300,7 +300,7 @@
 		const { data, error: err } = await withRecentMfa(() =>
 			api.DELETE('/api/v1/admin/users/{user_id}', {
 				params: { path: { user_id: user.id } },
-				body: { confirm_email: user.email } as never
+				body: { confirm_email: user.email }
 			})
 		);
 		busy = null;
@@ -329,7 +329,7 @@
 		exporting = true;
 		const { data, error: err } = await withRecentMfa(() =>
 			api.POST('/api/v1/admin/users/export', {
-				body: { user_ids: filtered.map((row) => row.id) } as never,
+				body: { user_ids: filtered.map((row) => row.id) },
 				parseAs: 'blob'
 			})
 		);

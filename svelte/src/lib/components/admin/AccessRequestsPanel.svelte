@@ -40,7 +40,7 @@
 		const ticket = ++generation;
 		const { data, error: err } = await api.GET('/api/v1/admin/access-requests', {
 			params: {
-				query: { status, ...(append && cursor ? { cursor } : {}) } as never
+				query: { status, ...(append && cursor ? { cursor } : {}) }
 			}
 		});
 		if (ticket !== generation) return; // a newer load already owns the panel
@@ -118,7 +118,7 @@
 		busy = request.id;
 		const { error: err } = await api.PATCH('/api/v1/admin/access-requests/{request_id}', {
 			params: { path: { request_id: request.id } },
-			body: { status: 'dismissed' } as never
+			body: { status: 'dismissed' }
 		});
 		busy = null;
 		if (err) {

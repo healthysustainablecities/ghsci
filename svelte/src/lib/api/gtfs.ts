@@ -1,12 +1,13 @@
-// GTFS feed discovery for the settings selector. Calls the read-only
-// `GET /api/v1/catalog/gtfs-feeds?bbox=&provider=` endpoint with the project's
-// region bbox; the chosen feed is downloaded at apply.
+// GTFS feed discovery + preflight for the settings selector.
 //
-// The endpoint is intentionally NOT in the generated OpenAPI client (kept out to
-// avoid regenerating the shared `schema.d.ts` while a concurrent feature owns it);
-// it's typed here and called through a thin cast over the same `api` client, so
-// it still shares auth/baseUrl and stays mockable in tests.
+// Preflight and verified discovery are fully typed by the generated schema
+// (requests AND responses are backend Pydantic models) — the old hand-written
+// mirrors and the `RawPost` cast are gone; drift now fails `npm run check`
+// instead of shipping. The one remaining local pair (`GtfsFeedCandidate`,
+// `GtfsFeedsResponse`) types `GET /api/v1/catalog/gtfs-feeds`, whose backend
+// returns a raw etagged `Response` the OpenAPI document cannot type yet.
 import { api } from '$lib/api/client';
+import type { components } from './schema';
 import { problemMessage } from '$lib/api/submit';
 
 export type GtfsProvider = 'mobilitydatabase' | 'transitland';
@@ -17,7 +18,9 @@ export interface GtfsFeedCandidate {
 	name: string;
 	operator?: string | null;
 	location?: string | null;
-	bbox?: [number, number, number, number] | null;
+	// number[] (not a 4-tuple): matches the generated JSON-schema shape so the
+	// verified candidates (generated types) stay assignable to this base.
+	bbox?: number[] | null;
 	license?: string | null;
 	download_url?: string | null;
 	match_quality?: 'verified' | 'weak_metadata' | 'rejected' | null;
@@ -29,40 +32,17 @@ export interface GtfsFeedsResponse {
 	feeds: GtfsFeedCandidate[];
 }
 
-export type GtfsPreflightStatus = 'ok' | 'warning' | 'error';
+// Aliases over the generated schema — a server field change reaches every
+// consumer through `npm run check` (the drift `inviteTable.ts` documents).
+export type GtfsPreflightResponse = components['schemas']['GtfsPreflightResult'];
+export type GtfsPreflightStatus = GtfsPreflightResponse['status'];
+export type GtfsPreflightSummary = components['schemas']['GtfsPreflightSummary'];
 
-export interface GtfsPreflightSummary {
-	feed_title?: string | null;
-	agency_names: string[];
-	service_start_date?: string | null;
-	service_end_date?: string | null;
-	active_service_count: number;
-	active_trip_count: number;
-	in_window_trip_count: number;
-	stop_count: number;
-	usable_stop_count: number;
-	usable_stop_count_in_aoi: number;
-	served_stop_count: number;
-	served_stop_count_in_aoi: number;
-	in_window_trip_count_in_aoi: number;
-	route_types: number[];
-	agencies: string[];
-	direction_split_usable: boolean;
-}
-
-export interface GtfsPreflightResponse {
-	status: GtfsPreflightStatus;
-	errors: string[];
-	warnings: string[];
-	suggested_dates: string[];
-	summary: GtfsPreflightSummary;
-}
-
-// The time-of-day band the headway is measured within: a named TCQSM bucket, or an
-// explicit band for anything TCQSM does not name. Mirrors the backend
-// `TimeWindow = TCQSMTimeWindow | TimeOfDayWindow` union — the vocabulary holds
-// standards, so a project's own band is stated explicitly rather than added to it.
-export type TimeWindow = string | { start: string; end: string };
+// The time-of-day band the headway is measured within: a named TCQSM bucket, or
+// an explicit band for anything TCQSM does not name. Aliased from the GENERATED
+// body so the literal vocabulary cannot drift from the backend union — the old
+// hand-written `string | {…}` was already looser than the server accepted.
+export type TimeWindow = components['schemas']['GtfsPreflightBody']['time_window'];
 
 /** The GTFS `calendar.txt` weekday column names, Monday-first so `DAY_NAMES[i]` indexes
  * by the same convention as the backend's `DAYS_OF_WEEK`. */
@@ -181,71 +161,16 @@ export function timeWindowIsValid(value: unknown): boolean {
 	return start !== null && end !== null && end > start;
 }
 
-export interface GtfsPreflightRequest {
-	source_path?: string;
-	fetch?: { provider: string; feed_id: string; download_url?: string };
-	representative_date: string;
-	time_window?: TimeWindow;
-	// Mirror the loader's reduction so preflight checks what apply will actually do:
-	// without `date_range` it only verifies `representative_date` is live, and reports a
-	// green feed for a range that lands outside the feed's calendar (apply then emits
-	// zero stops). Without `service_days` it green-lights a date the loader rejects.
-	date_range?: [string, string] | null;
-	service_days?: string[] | null;
-	route_types?: number[] | null;
-	agency_ids?: string[] | null;
-	interpolate_stop_times?: boolean;
-	bbox?: [number, number, number, number];
-}
-
-export interface GtfsVerifiedDiscoveryRequest {
-	provider: GtfsProvider;
-	bbox: [number, number, number, number];
-	representative_date: string;
-	time_window?: TimeWindow;
-	// A candidate is only "verified" if it was checked against the config the added feed
-	// will actually carry. Omitting `date_range` here meant discovery verified against a
-	// different reduction than apply would use — and the backend field sat dead.
-	date_range?: [string, string] | null;
-	service_days?: string[] | null;
-	country_code?: string | null;
-	route_types?: number[] | null;
-	agency_ids?: string[] | null;
-	interpolate_stop_times?: boolean;
-}
-
-export interface GtfsVerifiedCandidate extends GtfsFeedCandidate {
-	match_quality: 'verified' | 'weak_metadata' | 'rejected';
-	rejection_reason?: string | null;
-	preflight: GtfsPreflightResponse;
-}
-
-export interface GtfsRejectedCandidate extends GtfsFeedCandidate {
-	rejection_reason: string;
-}
-
-export interface GtfsVerifiedDiscoveryResponse {
-	provider: GtfsProvider;
-	feeds: GtfsVerifiedCandidate[];
-	rejected_count: number;
-	rejection_reasons: Record<string, number>;
-	rejected: GtfsRejectedCandidate[];
-}
-
-type RawPost = (
-	path: string,
-	opts: {
-		body: GtfsPreflightRequest | GtfsVerifiedDiscoveryRequest;
-		signal?: AbortSignal;
-	}
-) => Promise<{ data?: unknown; error?: unknown }>;
+export type GtfsPreflightRequest = components['schemas']['GtfsPreflightBody'];
+export type GtfsVerifiedDiscoveryRequest = components['schemas']['GtfsVerifiedDiscoveryBody'];
+export type GtfsVerifiedCandidate = components['schemas']['GtfsVerifiedCandidate'];
+export type GtfsRejectedCandidate = components['schemas']['GtfsRejectedCandidate'];
+export type GtfsVerifiedDiscoveryResponse = components['schemas']['GtfsVerifiedDiscoveryResponse'];
 
 export async function preflightGtfs(body: GtfsPreflightRequest): Promise<GtfsPreflightResponse> {
-	const { data, error } = await (api.POST as unknown as RawPost)('/api/v1/gtfs/preflight', {
-		body
-	});
+	const { data, error } = await api.POST('/api/v1/gtfs/preflight', { body });
 	if (error || !data) throw new Error(problemMessage(error, 'GTFS preflight failed.'));
-	return data as GtfsPreflightResponse;
+	return data;
 }
 
 /** Verified feed discovery. Downloads and preflights every candidate server-side,
@@ -254,10 +179,14 @@ export async function discoverVerifiedGtfs(
 	body: GtfsVerifiedDiscoveryRequest,
 	signal?: AbortSignal
 ): Promise<GtfsVerifiedDiscoveryResponse> {
-	const { data, error } = await (api.POST as unknown as RawPost)('/api/v1/gtfs/discover-verified', {
+	const { data, error } = await api.POST('/api/v1/gtfs/discover-verified', {
 		body,
 		signal
 	});
 	if (error || !data) throw new Error(problemMessage(error, 'Verified GTFS search failed.'));
+	// Identical generated type on both sides; svelte-check occasionally
+	// materializes them as two same-shaped module identities at this return
+	// (tuple member vs its widened twin). Assert to the alias — the runtime
+	// value IS the schema's own response.
 	return data as GtfsVerifiedDiscoveryResponse;
 }

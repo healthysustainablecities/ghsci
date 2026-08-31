@@ -26,7 +26,7 @@
 		error = null;
 		busy = true;
 		const { error: err, response } = await api.POST('/api/v1/auth/access-requests', {
-			body: { email, note: note.trim() || null, company: company || null } as never
+			body: { email, note: note.trim() || null, company: company || null }
 		});
 		busy = false;
 		if (err) {

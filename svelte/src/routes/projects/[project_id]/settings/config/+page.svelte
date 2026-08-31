@@ -33,7 +33,7 @@
 
 	async function fetchAnnotated(): Promise<string> {
 		const { data, error } = await api.POST('/api/v1/config/annotate', {
-			body: projectStore.config as never,
+			body: projectStore.config,
 			parseAs: 'text'
 		});
 		if (error || data == null) throw new Error(problemMessage(error));
@@ -123,7 +123,7 @@
 		serverResult = null;
 		try {
 			const { error } = await api.POST('/api/v1/config/validate', {
-				body: projectStore.config as never
+				body: projectStore.config
 			});
 			serverResult = error
 				? { ok: false, message: problemMessage(error) }

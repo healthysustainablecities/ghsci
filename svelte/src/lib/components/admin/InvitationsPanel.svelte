@@ -65,7 +65,7 @@
 
 	async function load(append = false) {
 		const { data, error: err } = await api.GET('/api/v1/admin/invites', {
-			params: { query: (append && cursor ? { cursor } : {}) as never }
+			params: { query: append && cursor ? { cursor } : {} }
 		});
 		if (err) {
 			error = problemMessage(err, 'Could not load invitations.');
@@ -96,7 +96,7 @@
 			response
 		} = await withRecentMfa(() =>
 			api.POST('/api/v1/admin/invites', {
-				body: { email: target, role: targetRole, purpose } as never
+				body: { email: target, role: targetRole, purpose }
 			})
 		);
 		busy = false;

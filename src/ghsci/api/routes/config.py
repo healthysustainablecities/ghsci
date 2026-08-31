@@ -40,7 +40,35 @@ def _project_config_schema() -> dict[str, object]:
     return ProjectConfig.model_json_schema()
 
 
-@router.post("/validate", status_code=status.HTTP_200_OK)
+@router.post(
+    "/validate",
+    status_code=status.HTTP_200_OK,
+    # This endpoint deliberately CANNOT take a typed body parameter: it
+    # accepts JSON or YAML by Content-Type. openapi_extra documents the
+    # request shape so the generated client carries a body type instead of
+    # `never`. ProjectConfig is not a component schema anywhere in the spec
+    # (no typed route consumes it whole), so the body is documented as a
+    # free-form object; GET /api/v1/config/schema serves the authoritative
+    # JSON Schema.
+    openapi_extra={
+        "requestBody": {
+            "required": True,
+            "content": {
+                "application/json": {
+                    "schema": {
+                        "type": "object",
+                        "additionalProperties": True,
+                        "description": (
+                            "A ProjectConfig document; the authoritative "
+                            "JSON Schema is served by GET /api/v1/config/schema."
+                        ),
+                    }
+                },
+                "application/yaml": {"schema": {"type": "string"}},
+            },
+        }
+    },
+)
 async def validate_config(request: Request) -> Response:
     """Stateless validation. JSON or YAML in, JSON or YAML out per ``Accept``."""
 
@@ -56,7 +84,23 @@ async def validate_config(request: Request) -> Response:
     )
 
 
-@router.post("/annotate", status_code=status.HTTP_200_OK)
+@router.post(
+    "/annotate",
+    status_code=status.HTTP_200_OK,
+    # Deliberately an arbitrary partial dict (the draft is permissive by
+    # design); documented as a free-form object so the generated client has
+    # a body type without inventing a schema the endpoint would not enforce.
+    openapi_extra={
+        "requestBody": {
+            "required": False,
+            "content": {
+                "application/json": {
+                    "schema": {"type": "object", "additionalProperties": True}
+                }
+            },
+        }
+    },
+)
 async def annotate_config(request: Request) -> Response:
     """Render a (possibly partial) config to readable, commented YAML — the
     "edit / download config as YAML" surface. Stateless and permissive (no

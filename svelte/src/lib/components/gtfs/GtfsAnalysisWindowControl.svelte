@@ -53,7 +53,9 @@
 	function pick(id: string): void {
 		// Seed a custom band from a sane default rather than blank, so switching to
 		// "Custom" never leaves the config in a half-built state.
-		onchange(id === CUSTOM ? { start: '07:00:00', end: '19:00:00' } : id);
+		// The select's options are exactly TCQSM_TIME_WINDOWS + CUSTOM, so the
+		// non-custom branch is a preset literal by construction.
+		onchange(id === CUSTOM ? { start: '07:00:00', end: '19:00:00' } : (id as TimeWindow));
 	}
 
 	// COMMIT on blur/Enter (native `onchange`), not per keystroke (`oninput`).

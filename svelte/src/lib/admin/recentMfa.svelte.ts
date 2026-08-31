@@ -50,7 +50,7 @@ class RecentMfa {
 		this.busy = true;
 		this.error = null;
 		const { data, error } = await api.POST('/api/v1/auth/totp/verify', {
-			body: (recovery ? { recovery_code: code } : { code }) as never
+			body: recovery ? { recovery_code: code } : { code }
 		});
 		// The identity boundary may have cancelled this challenge while the
 		// request was in flight. Never let the previous user's response mutate a
