@@ -38,6 +38,7 @@
 	import { HeldFrame } from '$lib/async/heldFrame.svelte';
 	import { choroplethScale, fixedScaleFor, scaleNote } from '$lib/choropleth';
 	import AnalysisRail from '$lib/components/analysis/AnalysisRail.svelte';
+	import { RenderFailure } from '$lib/components/ui/render-failure';
 	import { buildPickableMetrics } from '$lib/components/analysis/indicatorModel';
 	import type { ValueColumns } from '$lib/api/valuesTransport';
 	import RunFailure from '$lib/components/analysis/RunFailure.svelte';
@@ -1007,7 +1008,12 @@
 				 the section chrome copied three times; adding a fourth panel is now one
 				 registry entry and one component. It is also the responsive shell:
 				 left column at sm+, bottom sheet on a phone, by CSS alone. -->
-			<AnalysisRail {workspace} />
+			<svelte:boundary onerror={(e) => console.error('analysis rail failed to render', e)}>
+				<AnalysisRail {workspace} />
+				{#snippet failed(error, reset)}
+					<RenderFailure title="The analysis panel failed to render" {error} {reset} />
+				{/snippet}
+			</svelte:boundary>
 
 			<div
 				class="relative min-h-0 w-full min-w-0 flex-1"
@@ -1043,27 +1049,35 @@
 						/>
 					</div>
 				{/if}
-				<ResultsMap
-					projectId={projectStore.id}
-					{grainLayer}
-					columns={frame?.columns ?? null}
-					{bakedAttribute}
-					{scale}
-					grain={paintedGrain}
-					hideBelowValue={emptyBelow}
-					metricLabel={paintedLabel}
-					metricUnit={paintedUnit}
-					pending={switching}
-					{regionBounds}
-					regionLoading={regionBoundsLoading}
-					regionFetchable={ready}
-					regionFallback={!regionInManifest}
-					regionFallbackGeometry={regionPreviewGeometry}
-					{selection}
-					visible={indicatorVisible}
-					manifestLayers={activeLayers}
-					manifestVersion={m?.version ?? null}
-				/>
+				<!-- MapLibre's style/tile edge cases are throw-prone; a boundary keeps a
+					 map failure local (panel + workflow bar stay usable) instead of
+					 blanking the SPA. reset() re-renders the map from current state. -->
+				<svelte:boundary onerror={(e) => console.error('results map failed to render', e)}>
+					<ResultsMap
+						projectId={projectStore.id}
+						{grainLayer}
+						columns={frame?.columns ?? null}
+						{bakedAttribute}
+						{scale}
+						grain={paintedGrain}
+						hideBelowValue={emptyBelow}
+						metricLabel={paintedLabel}
+						metricUnit={paintedUnit}
+						pending={switching}
+						{regionBounds}
+						regionLoading={regionBoundsLoading}
+						regionFetchable={ready}
+						regionFallback={!regionInManifest}
+						regionFallbackGeometry={regionPreviewGeometry}
+						{selection}
+						visible={indicatorVisible}
+						manifestLayers={activeLayers}
+						manifestVersion={m?.version ?? null}
+					/>
+					{#snippet failed(error, reset)}
+						<RenderFailure title="The map failed to render" {error} {reset} />
+					{/snippet}
+				</svelte:boundary>
 
 				<!-- No empty-state text over the basemap. It sat across the middle of the
 					 region, and it duplicated what the workflow bar already states directly
