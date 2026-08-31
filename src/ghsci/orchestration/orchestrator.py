@@ -37,7 +37,6 @@ from __future__ import annotations
 import concurrent.futures as _cf
 import graphlib
 import logging
-import threading
 import time
 from collections import deque
 from collections.abc import Callable
@@ -53,7 +52,7 @@ from ghsci.indicators.worker import IndicatorWorker
 from ghsci.loaders import LoaderRunner, loader_registry
 
 if TYPE_CHECKING:
-    from ghsci.spatial.pmtiles import TileBuildSpec
+    pass
 
 from ghsci.orchestration.dag import (
     ApplyDagPlan,
@@ -70,6 +69,10 @@ from ghsci.orchestration.lineage import (
     RunState,
     event_type_for_status,
     make_run_event,
+)
+from ghsci.orchestration.publication import (
+    RunArtifactPublisher,
+    ServingArtifactConfig,
 )
 from ghsci.orchestration.run_finalize import finalize_run
 from ghsci.performance import (
@@ -138,12 +141,7 @@ class Orchestrator:
         cleanup_paths_on_terminal: list[Path] | None = None,
         force_refresh: bool = False,
         source_update_mode: SourceUpdateMode = "use_available",
-        pmtiles_enabled: bool = False,
-        tippecanoe_path: str = "tippecanoe",
-        pmtiles_timeout_s: int = 600,
-        pmtiles_data_generation: str | None = None,
-        snapshots_enabled: bool = False,
-        snapshot_retention: int = 2,
+        serving: ServingArtifactConfig | None = None,
         envelope_factory: FailureEnvelopeFactory | None = None,
         on_project_database_invalidated: Callable[[], None] | None = None,
         completed_task_keys: set[str] | None = None,
@@ -199,12 +197,7 @@ class Orchestrator:
         self._force_refresh = force_refresh
         self._source_update_mode = source_update_mode
         """Per-apply 'refresh sources' intent — see ``LoaderRunner.force_refresh``."""
-        self._pmtiles_enabled = pmtiles_enabled
-        self._tippecanoe_path = tippecanoe_path
-        self._pmtiles_timeout_s = pmtiles_timeout_s
-        self._pmtiles_data_generation = pmtiles_data_generation
-        self._snapshots_enabled = snapshots_enabled
-        self._snapshot_retention = snapshot_retention
+        self._serving = serving or ServingArtifactConfig()
         """Serving-tiles directory key for an indicator-phase build.
 
         The workflow path splits loaders and indicators into separate
@@ -689,33 +682,12 @@ class Orchestrator:
         # run's numbers while ``/values`` served this run's — the client then
         # classified new values and painted them onto old ones, silently wrong with
         # no error and no blank. Baked layers therefore build after the join below.
-        from ghsci.spatial.pmtiles import DEFAULT_TILE_BUILDS
-
-        pmtiles_thread: threading.Thread | None = None
-        tiles_generation: str | None = None
-        artifact_root = self._artifact_root
-        geometry_specs = tuple(s for s in DEFAULT_TILE_BUILDS if not s.bake_indicators)
-        baked_specs = tuple(s for s in DEFAULT_TILE_BUILDS if s.bake_indicators)
-        if self._pmtiles_enabled and artifact_root:
-            if plan.loader_classes:
-                tiles_generation = str(run_id)
-            elif self._pmtiles_data_generation and plan.indicator_slugs:
-                tiles_generation = self._pmtiles_data_generation
-            if tiles_generation is not None and geometry_specs:
-                pmtiles_thread = self._start_pmtiles_materialization(
-                    tiles_generation, artifact_root, geometry_specs
-                )
-        # The snapshot's geometry pass overlaps the indicator phase for the same
-        # reason the tile geometry pass does, and accepts the same exposure: an
-        # indicator-phase feature write can land between two layer exports. Each
-        # file is internally consistent (one statement, one MVCC snapshot), and
-        # the values files are written after the join below, where results are
-        # committed — so no snapshot file can carry the previous run's numbers.
-        snapshot_thread: threading.Thread | None = None
-        if self._snapshots_enabled and artifact_root and tiles_generation:
-            snapshot_thread = self._start_snapshot_materialization(
-                tiles_generation, artifact_root, "geometry"
-            )
+        publisher = RunArtifactPublisher(
+            project_backend=self._project,
+            artifact_root=self._artifact_root,
+            config=self._serving,
+        )
+        publisher.start_overlapped(run_id=run_id, has_loaders=bool(plan.loader_classes))
 
         # One shared read-cache for the whole indicator phase: sibling
         # indicators resolve the same canonical projections (sample points
@@ -747,39 +719,11 @@ class Orchestrator:
             # serving assets against this backend.
             input_cache.clear()
             artifact_cache.clear()
-            self._join_pmtiles(pmtiles_thread)
-            self._join_pmtiles(snapshot_thread)
+            publisher.join_overlapped()
 
-        # Baked layers, now that indicator results are committed and current. Joined
-        # before the run reports terminal status, same as the geometry pass. Skipped
-        # on cancel: the build is the expensive half and a cancelled run has nothing
-        # to publish. Sequential after the geometry join by necessity, not choice —
-        # ``materialize_pmtiles`` sweeps stale temps in the generation directory on
-        # entry, which would delete a still-running sibling's scratch files.
-        if (
-            tiles_generation is not None
-            and artifact_root
-            and baked_specs
-            and not cancelled
-        ):
-            self._join_pmtiles(
-                self._start_pmtiles_materialization(
-                    tiles_generation, artifact_root, baked_specs
-                )
-            )
-        # Values, now that results are committed and current — the same
-        # ordering constraint the baked tile specs have, for the same reason.
-        if (
-            self._snapshots_enabled
-            and tiles_generation is not None
-            and artifact_root
-            and not cancelled
-        ):
-            self._join_pmtiles(
-                self._start_snapshot_materialization(
-                    tiles_generation, artifact_root, "results"
-                )
-            )
+        # Value-carrying artifacts (baked tiles, results snapshots) — the
+        # publisher owns the ordering rule (strictly after the indicator join).
+        publisher.finish(cancelled=cancelled)
         if indicators_failed:
             any_failed = True
 
@@ -863,137 +807,6 @@ class Orchestrator:
                     "component": "orchestrator",
                     "loader_role": role,
                     "duration_seconds": round(time.perf_counter() - started, 3),
-                },
-            )
-
-    def _start_pmtiles_materialization(
-        self,
-        data_generation: str,
-        artifact_root: Path,
-        specs: tuple[TileBuildSpec, ...],
-    ) -> threading.Thread:
-        """Run ``materialize_pmtiles`` for ``specs`` on a background thread.
-
-        Geometry-only specs overlap the indicator phase. Safe by construction:
-        tippecanoe is a subprocess that holds no DB lock; only the per-layer
-        FlatGeobuf export statements serialize with indicator queries
-        (per-statement, via the global DuckDB lock); archive publication is
-        atomic (staging + fsync + rename).
-
-        Specs that bake indicator values are NOT safe to overlap — see the call
-        site — and the caller runs them after the indicator phase instead, still
-        on a thread so the join and its timeout stay in one place."""
-        from ghsci.spatial.pmtiles import (
-            TippecanoeUnavailableError,
-            materialize_pmtiles,
-        )
-
-        def _materialize() -> None:
-            started = time.perf_counter()
-            try:
-                materialize_pmtiles(
-                    project_backend=self._project,
-                    artifact_root=artifact_root,
-                    data_generation=data_generation,
-                    tippecanoe_path=self._tippecanoe_path,
-                    timeout_s=self._pmtiles_timeout_s,
-                    specs=specs,
-                )
-            except TippecanoeUnavailableError:
-                _log.warning(
-                    "PMTiles materialization skipped: tippecanoe is unavailable",
-                    exc_info=True,
-                )
-            except Exception:
-                # Defensive: per-layer failures are already swallowed inside
-                # materialize_pmtiles; anything else (e.g. artifact-root I/O)
-                # is equally non-fatal — dynamic MVT keeps serving.
-                _log.exception(
-                    "PMTiles materialization failed; "
-                    "dynamic MVT fallback remains available"
-                )
-            finally:
-                _log.info(
-                    "PMTiles materialization finished",
-                    extra={
-                        "event": "pmtiles_materialization",
-                        "component": "orchestrator",
-                        "duration_seconds": round(time.perf_counter() - started, 3),
-                    },
-                )
-
-        thread = threading.Thread(
-            target=_materialize, name="pmtiles-materialize", daemon=True
-        )
-        thread.start()
-        return thread
-
-    def _start_snapshot_materialization(
-        self,
-        data_generation: str,
-        artifact_root: Path,
-        phase: str,
-    ) -> threading.Thread:
-        """Run one snapshot phase on a background thread.
-
-        Optional-task semantics, like the tile build: a snapshot is derived
-        data with no request path depending on it, so a failure is logged and
-        the run proceeds. What a failure must NOT do is leave something a
-        reader mistakes for a snapshot — the materializer guarantees that by
-        publishing its manifest last, so an aborted pass is simply absent.
-        """
-        from ghsci.spatial.snapshots import materialize_generation_snapshots
-
-        def _materialize() -> None:
-            started = time.perf_counter()
-            try:
-                materialize_generation_snapshots(
-                    project_backend=self._project,
-                    artifact_root=artifact_root,
-                    data_generation=data_generation,
-                    phase=phase,  # type: ignore[arg-type]
-                    retention=self._snapshot_retention,
-                )
-            except Exception:
-                _log.exception(
-                    "generation snapshot (%s) failed; the store remains "
-                    "authoritative and serving is unaffected",
-                    phase,
-                )
-            finally:
-                _log.info(
-                    "generation snapshot finished",
-                    extra={
-                        "event": "generation_snapshot_materialization",
-                        "component": "orchestrator",
-                        "operation": phase,
-                        "duration_seconds": round(time.perf_counter() - started, 3),
-                    },
-                )
-
-        thread = threading.Thread(
-            target=_materialize, name=f"snapshot-{phase}", daemon=True
-        )
-        thread.start()
-        return thread
-
-    def _join_pmtiles(self, thread: threading.Thread | None) -> None:
-        """Wait for the tile build before the run reports terminal status.
-
-        The build is time-bounded by construction (each tippecanoe subprocess
-        carries ``timeout_s``); the join timeout is a second belt sized to the
-        worst case (three layers), after which the run proceeds and the daemon
-        thread finishes or dies with the process — the atomic publication
-        cannot leave a torn archive either way."""
-        if thread is None:
-            return
-        thread.join(timeout=self._pmtiles_timeout_s * 3 + 60)
-        if thread.is_alive():
-            _log.warning(
-                "PMTiles materialization still running at run end; not waiting further",
-                extra={
-                    "event": "pmtiles_materialization_overrun",
-                    "component": "orchestrator",
                 },
             )
 

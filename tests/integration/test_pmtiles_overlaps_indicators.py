@@ -27,6 +27,7 @@ from uuid import UUID, uuid4
 import pytest
 
 import ghsci.spatial.pmtiles as pmtiles_module
+from ghsci.orchestration.publication import ServingArtifactConfig
 from ghsci.settings import RegionFromBounds
 from ghsci.storage.ids import ProjectId, RunId
 from ghsci.testing import make_population_source, make_project_config
@@ -74,7 +75,7 @@ def _orchestrator(backends: tuple[Any, Any, ProjectId], tmp_path: Path) -> Any:
         raster_path=raster,
         scratch_dir=tmp_path / "scratch",
         bbox=_BBOX,
-        pmtiles_enabled=True,
+        serving=ServingArtifactConfig(pmtiles_enabled=True),
         artifact_dir=tmp_path / "artifacts",
     )
 
@@ -190,7 +191,7 @@ def test_indicator_phase_run_builds_tiles_into_the_resolved_generation(
 
     # Ingest phase, tiles disabled (workflow data-preparation semantics).
     ingest_orch = _orchestrator(backends, tmp_path)
-    ingest_orch._pmtiles_enabled = False
+    ingest_orch._serving = ServingArtifactConfig()  # tiles disabled
     assert ingest_orch.run().status == "succeeded"
     assert seen == []
 
@@ -207,8 +208,10 @@ def test_indicator_phase_run_builds_tiles_into_the_resolved_generation(
         sources={},
         params_by_role={},
         artifact_dir=tmp_path / "artifacts",
-        pmtiles_enabled=True,
-        pmtiles_data_generation="data-prep-phase-run-id",
+        serving=ServingArtifactConfig(
+            pmtiles_enabled=True,
+            data_generation="data-prep-phase-run-id",
+        ),
     )
     final = orch.run()
 
