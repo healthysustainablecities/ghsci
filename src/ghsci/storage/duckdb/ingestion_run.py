@@ -16,9 +16,9 @@ from typing import Any, Literal
 import duckdb
 
 from ghsci.storage.duckdb._shared import (
-    coerce_json,
     fetch_all_dicts,
     fetch_one_dict,
+    json_field,
 )
 from ghsci.storage.duckdb.transactions import atomic
 from ghsci.storage.errors import DuplicateIngestionError, NotFoundError
@@ -33,6 +33,7 @@ from ghsci.storage.interfaces.ingestion_run import (
     IngestionRunRow,
     IngestionStatus,
 )
+from ghsci.storage.row_mapping import ingestion_run_row
 
 _COLUMNS = (
     "id, source_id, orchestrator, phase_run_id, "
@@ -43,23 +44,7 @@ _COLUMNS = (
 
 
 def _row_from_dict(d: dict[str, Any]) -> IngestionRunRow:
-    return IngestionRunRow(
-        id=IngestionRunId(d["id"]),
-        source_id=DataSourceId(d["source_id"]),
-        orchestrator=d["orchestrator"],
-        phase_run_id=RunId(d["phase_run_id"]),
-        transformation_step=d["transformation_step"],
-        code_version=d["code_version"],
-        idempotency_key=d["idempotency_key"],
-        source_content_sha256=d["source_content_sha256"],
-        status=d["status"],
-        started_at=d["started_at"],
-        completed_at=d["completed_at"],
-        parameters_json=coerce_json(d["parameters_json"]),
-        details_json=coerce_json(d["details_json"]),
-        error=d["error"],
-        config_snapshot_id=ConfigSnapshotId(d["config_snapshot_id"]),
-    )
+    return ingestion_run_row(d, json_of=json_field)
 
 
 class DuckdbIngestionRunRepository:

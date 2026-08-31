@@ -24,8 +24,14 @@ from ghsci.storage.interfaces.indicator_catalog import (
     IndicatorDependencyRow,
     IndicatorInputRow,
 )
+from ghsci.storage.row_mapping import (
+    detect_dependency_cycle,
+    indicator_definition_row,
+    indicator_dependency_row,
+    indicator_input_row,
+)
 from ghsci_server.storage_postgres._connection import PostgresConnections
-from ghsci_server.storage_postgres._rows import dict_cursor, json_or
+from ghsci_server.storage_postgres._rows import aware_identity, dict_cursor, json_or
 
 _DEF_COLUMNS = (
     "slug, name, description, category, version, status, computation_kind, "
@@ -47,54 +53,15 @@ _DEF_UPDATES = ", ".join(
 
 
 def _definition(d: dict[str, Any]) -> IndicatorDefinitionRow:
-    return IndicatorDefinitionRow(
-        slug=d["slug"],
-        name=d["name"],
-        description=d["description"],
-        category=d["category"],
-        version=d["version"],
-        status=d["status"],
-        computation_kind=d["computation_kind"],
-        implementation_ref=d["implementation_ref"],
-        result_grain=d["result_grain"],
-        applies_to=json_or(d["applies_to"], []),
-        value_type=d["value_type"],
-        unit=d["unit"],
-        valid_min=d["valid_min"],
-        valid_max=d["valid_max"],
-        aggregation_method=d["aggregation_method"],
-        parameters_json=json_or(d["parameters_json"], {}),
-        materializations_json=json_or(d["materializations_json"], {}),
-        metadata_json=json_or(d["metadata_json"], {}),
-        synced_at=d["synced_at"],
-    )
+    return indicator_definition_row(d, json_of=json_or, aware=aware_identity)
 
 
 def _input(d: dict[str, Any]) -> IndicatorInputRow:
-    return IndicatorInputRow(
-        indicator_slug=d["indicator_slug"],
-        input_alias=d["input_alias"],
-        input_kind=d["input_kind"],
-        required=d["required"],
-        feature_type_slug=d["feature_type_slug"],
-        observation_attribute_key=d["observation_attribute_key"],
-        feature_attribute_key=d["feature_attribute_key"],
-        dependency_indicator_slug=d["dependency_indicator_slug"],
-        asset_role=d["asset_role"],
-        cardinality=d["cardinality"],
-        filters_json=json_or(d["filters_json"], {}),
-        metadata_json=json_or(d["metadata_json"], {}),
-    )
+    return indicator_input_row(d, json_of=json_or)
 
 
 def _dependency(d: dict[str, Any]) -> IndicatorDependencyRow:
-    return IndicatorDependencyRow(
-        indicator_slug=d["indicator_slug"],
-        depends_on_slug=d["depends_on_slug"],
-        dependency_role=d["dependency_role"],
-        weight=d["weight"],
-        metadata_json=json_or(d["metadata_json"], {}),
-    )
+    return indicator_dependency_row(d, json_of=json_or)
 
 
 class PostgresIndicatorCatalogRepository:
@@ -104,7 +71,6 @@ class PostgresIndicatorCatalogRepository:
         self._connections = connections
 
     def sync(self, manifest: CatalogManifest) -> None:
-        from ghsci.storage.duckdb.indicator_catalog import _detect_cycle
 
         with self._connections.connection() as conn, conn.transaction():
             # The idempotency check is INSIDE the transaction that does the
@@ -121,7 +87,7 @@ class PostgresIndicatorCatalogRepository:
             ):
                 return
 
-            _detect_cycle(manifest.dependencies)
+            detect_dependency_cycle(manifest.dependencies)
             now = datetime.now(UTC)
             slugs = [d.slug for d in manifest.definitions]
 

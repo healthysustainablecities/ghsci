@@ -19,6 +19,7 @@ from ghsci.storage.ids import (
     TaskId,
 )
 from ghsci.storage.interfaces.task import TaskRow, TaskStatus, TaskWrite
+from ghsci.storage.row_mapping import task_row
 from ghsci_server.storage_postgres._connection import PostgresConnections
 from ghsci_server.storage_postgres._rows import dict_cursor, json_or
 
@@ -30,34 +31,7 @@ _COLUMNS = (
 
 
 def _row(d: dict[str, Any]) -> TaskRow:
-    return TaskRow(
-        id=TaskId(d["id"]),
-        run_id=RunId(d["run_id"]),
-        kind=d["kind"],
-        node_ref=d["node_ref"],
-        depends_on_task_ids=[
-            TaskId(dep) for dep in json_or(d["depends_on_task_ids"], [])
-        ],
-        status=d["status"],
-        ingestion_run_id=(
-            IngestionRunId(d["ingestion_run_id"])
-            if d["ingestion_run_id"] is not None
-            else None
-        ),
-        indicator_result_set_id=(
-            IndicatorResultSetId(d["indicator_result_set_id"])
-            if d["indicator_result_set_id"] is not None
-            else None
-        ),
-        report_run_id=(
-            ReportRunId(d["report_run_id"]) if d["report_run_id"] is not None else None
-        ),
-        started_at=d["started_at"],
-        completed_at=d["completed_at"],
-        error=d["error"],
-        attempt=d["attempt"],
-        created_at=d["created_at"],
-    )
+    return task_row(d, json_of=json_or)
 
 
 class PostgresTaskRepository:

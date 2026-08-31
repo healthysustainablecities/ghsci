@@ -16,8 +16,9 @@ from psycopg.types.json import Jsonb
 
 from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces.phase_output_marker import PhaseOutputMarker
+from ghsci.storage.row_mapping import phase_output_marker_row
 from ghsci_server.storage_postgres._connection import PostgresConnections
-from ghsci_server.storage_postgres._rows import dict_cursor, json_or
+from ghsci_server.storage_postgres._rows import aware_identity, dict_cursor, json_or
 
 _COLUMNS = (
     "phase_output_id, workflow_run_id, phase_run_id, phase_key, "
@@ -28,22 +29,7 @@ _COLUMNS = (
 
 
 def _marker(d: dict[str, Any]) -> PhaseOutputMarker:
-    return PhaseOutputMarker(
-        phase_output_id=str(d["phase_output_id"]),
-        workflow_run_id=str(d["workflow_run_id"]),
-        phase_run_id=str(d["phase_run_id"]),
-        phase_key=d["phase_key"],
-        input_fingerprint=d["input_fingerprint"],
-        scenario_id=str(d["scenario_id"]) if d["scenario_id"] else None,
-        scenario_key=d["scenario_key"],
-        generation=int(d["generation"]) if d["generation"] is not None else None,
-        semantic_fingerprint=d["semantic_fingerprint"],
-        upstream_output_ids_json=list(json_or(d["upstream_output_ids_json"], [])),
-        artifact_manifest_json=json_or(d["artifact_manifest_json"], {}),
-        validation_result_json=d["validation_result_json"],
-        invalidates_json=list(json_or(d["invalidates_json"], [])),
-        committed_at=d["committed_at"],
-    )
+    return phase_output_marker_row(d, json_of=json_or, aware=aware_identity)
 
 
 class PostgresPhaseOutputMarkerRepository:

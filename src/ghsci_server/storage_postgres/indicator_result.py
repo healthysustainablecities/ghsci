@@ -55,9 +55,10 @@ from ghsci.storage.interfaces.indicator_result import (
     IndicatorResultRow,
     IndicatorResultSetRow,
 )
+from ghsci.storage.row_mapping import indicator_result_row, indicator_result_set_row
 from ghsci_server.storage_postgres._connection import PostgresConnections
 from ghsci_server.storage_postgres._parquet_stream import stream_query_to_parquet
-from ghsci_server.storage_postgres._rows import dict_cursor, json_or
+from ghsci_server.storage_postgres._rows import aware_identity, dict_cursor, json_or
 
 _SET_COLUMNS = (
     "id, indicator_slug, task_run_id, scenario_id, source_ingestion_run_id, "
@@ -91,44 +92,11 @@ def _scenario_predicate(scenario_id: ScenarioId | None) -> tuple[str, list[Any]]
 
 
 def _set_row(d: dict[str, Any]) -> IndicatorResultSetRow:
-    return IndicatorResultSetRow(
-        id=IndicatorResultSetId(d["id"]),
-        indicator_slug=d["indicator_slug"],
-        task_run_id=TaskRunId(d["task_run_id"]),
-        scenario_id=ScenarioId(d["scenario_id"])
-        if d["scenario_id"] is not None
-        else None,
-        source_ingestion_run_id=IngestionRunId(d["source_ingestion_run_id"])
-        if d["source_ingestion_run_id"] is not None
-        else None,
-        config_snapshot_id=ConfigSnapshotId(d["config_snapshot_id"]),
-        parameters_hash=d["parameters_hash"],
-        parameters_json=json_or(d["parameters_json"], {}),
-        input_fingerprint=d["input_fingerprint"],
-        code_version=d["code_version"],
-        status=d["status"],
-        lineage_json=json_or(d["lineage_json"], {}),
-        created_at=d["created_at"],
-        completed_at=d["completed_at"],
-        network_mode=d["network_mode"],
-    )
+    return indicator_result_set_row(d, json_of=json_or, aware=aware_identity)
 
 
 def _result_row(d: dict[str, Any]) -> IndicatorResultRow:
-    return IndicatorResultRow(
-        result_set_id=IndicatorResultSetId(d["result_set_id"]),
-        feature_id=FeatureId(d["feature_id"]),
-        value_type=d["value_type"],
-        value_numeric=d["value_numeric"],
-        value_text=d["value_text"],
-        value_json=d["value_json"],
-        unit=d["unit"],
-        quality_flag=d["quality_flag"],
-        confidence=d["confidence"],
-        status=d["status"],
-        lineage_json=json_or(d["lineage_json"], {}),
-        computed_at=d["computed_at"],
-    )
+    return indicator_result_row(d, json_of=json_or, aware=aware_identity)
 
 
 class PostgresIndicatorResultRepository:

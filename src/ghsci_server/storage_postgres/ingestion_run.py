@@ -19,6 +19,7 @@ from ghsci.storage.ids import (
     new_row_id,
 )
 from ghsci.storage.interfaces.ingestion_run import IngestionRunRow, IngestionStatus
+from ghsci.storage.row_mapping import ingestion_run_row
 from ghsci_server.storage_postgres._connection import PostgresConnections
 from ghsci_server.storage_postgres._rows import dict_cursor, json_or
 
@@ -30,23 +31,7 @@ _COLUMNS = (
 
 
 def _row(d: dict[str, Any]) -> IngestionRunRow:
-    return IngestionRunRow(
-        id=IngestionRunId(d["id"]),
-        source_id=DataSourceId(d["source_id"]),
-        orchestrator=d["orchestrator"],
-        phase_run_id=RunId(d["phase_run_id"]),
-        transformation_step=d["transformation_step"],
-        code_version=d["code_version"],
-        idempotency_key=d["idempotency_key"],
-        source_content_sha256=d["source_content_sha256"],
-        status=d["status"],
-        started_at=d["started_at"],
-        completed_at=d["completed_at"],
-        parameters_json=json_or(d["parameters_json"], {}),
-        details_json=json_or(d["details_json"], {}),
-        error=d["error"],
-        config_snapshot_id=ConfigSnapshotId(d["config_snapshot_id"]),
-    )
+    return ingestion_run_row(d, json_of=json_or)
 
 
 class PostgresIngestionRunRepository:

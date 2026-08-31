@@ -26,10 +26,7 @@ from ghsci.storage._fk import (
     unknown_feature_ids_error,
 )
 from ghsci.storage.ids import (
-    DataSourceId,
     FeatureId,
-    IngestionRunId,
-    ObservationId,
     ProjectId,
     ScenarioId,
     new_row_id,
@@ -40,13 +37,14 @@ from ghsci.storage.interfaces.observation import (
     ObservationWrite,
 )
 from ghsci.storage.interfaces.scenario import ScenarioRepository
+from ghsci.storage.row_mapping import observation_row
 from ghsci.storage.scenario_overlay import (
     apply_observation_overlay,
     paginate_overlaid_rows,
 )
 from ghsci_server.storage_postgres._connection import PostgresConnections
 from ghsci_server.storage_postgres._parquet_stream import stream_query_to_parquet
-from ghsci_server.storage_postgres._rows import dict_cursor, json_or
+from ghsci_server.storage_postgres._rows import aware_identity, dict_cursor, json_or
 from ghsci_server.storage_postgres.input_generation import (
     bump_generations,
     feature_term,
@@ -71,25 +69,7 @@ _CURRENT_JOIN = (
 
 
 def _row(d: dict[str, Any]) -> ObservationRow:
-    return ObservationRow(
-        id=ObservationId(d["id"]),
-        feature_id=FeatureId(d["feature_id"]),
-        source_id=DataSourceId(d["source_id"]),
-        ingestion_run_id=IngestionRunId(d["ingestion_run_id"]),
-        attribute_key=d["attribute_key"],
-        value_type=d["value_type"],
-        value_numeric=d["value_numeric"],
-        value_text=d["value_text"],
-        value_json=d["value_json"],
-        unit=d["unit"],
-        quality_flag=d["quality_flag"],
-        confidence=d["confidence"],
-        lineage_json=json_or(d["lineage_json"], {}),
-        valid_from=d["valid_from"],
-        valid_to=d["valid_to"],
-        is_current=d["is_current"],
-        created_at=d["created_at"],
-    )
+    return observation_row(d, json_of=json_or, aware=aware_identity)
 
 
 class PostgresObservationRepository:

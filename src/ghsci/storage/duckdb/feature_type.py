@@ -7,10 +7,15 @@ from typing import Any
 
 import duckdb
 
-from ghsci.storage.duckdb._shared import coerce_json, fetch_all_dicts, fetch_one_dict
+from ghsci.storage.duckdb._shared import (
+    fetch_all_dicts,
+    fetch_one_dict,
+    json_field,
+)
 from ghsci.storage.errors import NotFoundError
-from ghsci.storage.ids import FeatureTypeId, new_row_id
+from ghsci.storage.ids import new_row_id
 from ghsci.storage.interfaces.feature_type import FeatureTypeRow, GeometryFamily
+from ghsci.storage.row_mapping import feature_type_row
 
 _COLUMNS = (
     "id, type_slug, name, geometry_family, description, parent_type_slug, metadata_json"
@@ -18,15 +23,7 @@ _COLUMNS = (
 
 
 def _row_from_dict(d: dict[str, Any]) -> FeatureTypeRow:
-    return FeatureTypeRow(
-        id=FeatureTypeId(d["id"]),
-        type_slug=d["type_slug"],
-        name=d["name"],
-        geometry_family=d["geometry_family"],
-        description=d["description"],
-        parent_type_slug=d["parent_type_slug"],
-        metadata_json=coerce_json(d["metadata_json"]),
-    )
+    return feature_type_row(d, json_of=json_field)
 
 
 class DuckdbFeatureTypeRepository:

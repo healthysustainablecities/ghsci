@@ -25,7 +25,6 @@ Cycle detection runs in Python before any write touches the DB.
 from __future__ import annotations
 
 import json
-from collections import defaultdict
 from datetime import UTC, datetime
 from typing import Any
 
@@ -33,45 +32,25 @@ import duckdb
 
 from ghsci.storage.duckdb._shared import aware as _aware
 from ghsci.storage.duckdb._shared import (
-    coerce_json,
     fetch_all_dicts,
     fetch_one_dict,
+    json_field,
     placeholders,
 )
 from ghsci.storage.duckdb.transactions import atomic
-from ghsci.storage.errors import CycleDetectedError, NotFoundError
+from ghsci.storage.errors import NotFoundError
 from ghsci.storage.interfaces.indicator_catalog import (
     CatalogManifest,
     IndicatorDefinitionRow,
     IndicatorDependencyRow,
     IndicatorInputRow,
 )
-
-
-def _detect_cycle(deps: list[IndicatorDependencyRow]) -> None:
-    graph: dict[str, list[str]] = defaultdict(list)
-    for d in deps:
-        graph[d.indicator_slug].append(d.depends_on_slug)
-
-    WHITE, GRAY, BLACK = 0, 1, 2
-    color: dict[str, int] = defaultdict(int)
-
-    def visit(node: str) -> None:
-        color[node] = GRAY
-        for nxt in graph.get(node, []):
-            if color[nxt] == GRAY:
-                raise CycleDetectedError(
-                    "indicator dependency graph has a cycle",
-                    context={"slug": node, "depends_on": nxt},
-                )
-            if color[nxt] == WHITE:
-                visit(nxt)
-        color[node] = BLACK
-
-    for node in list(graph.keys()):
-        if color[node] == WHITE:
-            visit(node)
-
+from ghsci.storage.row_mapping import (
+    detect_dependency_cycle,
+    indicator_definition_row,
+    indicator_dependency_row,
+    indicator_input_row,
+)
 
 _DEF_COLUMNS = (
     "slug, name, description, category, version, status, "
@@ -89,54 +68,15 @@ _DEP_COLUMNS = "indicator_slug, depends_on_slug, dependency_role, weight, metada
 
 
 def _def_from_dict(d: dict[str, Any]) -> IndicatorDefinitionRow:
-    return IndicatorDefinitionRow(
-        slug=d["slug"],
-        name=d["name"],
-        description=d["description"],
-        category=d["category"],
-        version=d["version"],
-        status=d["status"],
-        computation_kind=d["computation_kind"],
-        implementation_ref=d["implementation_ref"],
-        result_grain=d["result_grain"],
-        applies_to=coerce_json(d["applies_to"]) or [],
-        value_type=d["value_type"],
-        unit=d["unit"],
-        valid_min=d["valid_min"],
-        valid_max=d["valid_max"],
-        aggregation_method=d["aggregation_method"],
-        parameters_json=coerce_json(d["parameters_json"]) or {},
-        materializations_json=coerce_json(d["materializations_json"]) or {},
-        metadata_json=coerce_json(d["metadata_json"]) or {},
-        synced_at=_aware(d["synced_at"]),
-    )
+    return indicator_definition_row(d, json_of=json_field, aware=_aware)
 
 
 def _input_from_dict(d: dict[str, Any]) -> IndicatorInputRow:
-    return IndicatorInputRow(
-        indicator_slug=d["indicator_slug"],
-        input_alias=d["input_alias"],
-        input_kind=d["input_kind"],
-        required=d["required"],
-        feature_type_slug=d["feature_type_slug"],
-        observation_attribute_key=d["observation_attribute_key"],
-        feature_attribute_key=d["feature_attribute_key"],
-        dependency_indicator_slug=d["dependency_indicator_slug"],
-        asset_role=d["asset_role"],
-        cardinality=d["cardinality"],
-        filters_json=coerce_json(d["filters_json"]) or {},
-        metadata_json=coerce_json(d["metadata_json"]) or {},
-    )
+    return indicator_input_row(d, json_of=json_field)
 
 
 def _dep_from_dict(d: dict[str, Any]) -> IndicatorDependencyRow:
-    return IndicatorDependencyRow(
-        indicator_slug=d["indicator_slug"],
-        depends_on_slug=d["depends_on_slug"],
-        dependency_role=d["dependency_role"],
-        weight=d["weight"],
-        metadata_json=coerce_json(d["metadata_json"]) or {},
-    )
+    return indicator_dependency_row(d, json_of=json_field)
 
 
 _SYNC_TABLE_DDL = """
@@ -160,7 +100,7 @@ class DuckdbIndicatorCatalogRepository:
         if existing is not None:
             return
 
-        _detect_cycle(manifest.dependencies)
+        detect_dependency_cycle(manifest.dependencies)
 
         with atomic(self._con):
             now = datetime.now(UTC)

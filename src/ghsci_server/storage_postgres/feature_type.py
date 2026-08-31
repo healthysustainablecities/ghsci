@@ -7,8 +7,9 @@ from typing import Any
 from psycopg.types.json import Jsonb
 
 from ghsci.storage.errors import NotFoundError
-from ghsci.storage.ids import FeatureTypeId, ProjectId, new_row_id
+from ghsci.storage.ids import ProjectId, new_row_id
 from ghsci.storage.interfaces.feature_type import FeatureTypeRow, GeometryFamily
+from ghsci.storage.row_mapping import feature_type_row
 from ghsci_server.storage_postgres._connection import PostgresConnections
 from ghsci_server.storage_postgres._rows import dict_cursor, json_or
 
@@ -18,15 +19,7 @@ _COLUMNS = (
 
 
 def _row(d: dict[str, Any]) -> FeatureTypeRow:
-    return FeatureTypeRow(
-        id=FeatureTypeId(d["id"]),
-        type_slug=d["type_slug"],
-        name=d["name"],
-        geometry_family=d["geometry_family"],
-        description=d["description"],
-        parent_type_slug=d["parent_type_slug"],
-        metadata_json=json_or(d["metadata_json"], {}),
-    )
+    return feature_type_row(d, json_of=json_or)
 
 
 class PostgresFeatureTypeRepository:

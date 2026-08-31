@@ -8,10 +8,15 @@ from typing import Any
 
 import duckdb
 
-from ghsci.storage.duckdb._shared import coerce_json, fetch_all_dicts, fetch_one_dict
+from ghsci.storage.duckdb._shared import (
+    fetch_all_dicts,
+    fetch_one_dict,
+    json_field,
+)
 from ghsci.storage.errors import NotFoundError
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId, RunId, ScenarioId, new_row_id
 from ghsci.storage.interfaces.run import RunKind, RunRow, RunStatus
+from ghsci.storage.row_mapping import run_row
 
 _COLUMNS = (
     "id, project_id, config_snapshot_id, kind, intent_json, scenario_id, status, "
@@ -21,24 +26,7 @@ _COLUMNS = (
 
 
 def _row_from_dict(d: dict[str, Any]) -> RunRow:
-    return RunRow(
-        id=RunId(d["id"]),
-        project_id=ProjectId(d["project_id"]),
-        config_snapshot_id=ConfigSnapshotId(d["config_snapshot_id"]),
-        kind=d["kind"],
-        intent_json=coerce_json(d["intent_json"]) or {},
-        scenario_id=ScenarioId(d["scenario_id"])
-        if d["scenario_id"] is not None
-        else None,
-        status=d["status"],
-        started_at=d["started_at"],
-        completed_at=d["completed_at"],
-        error=d["error"],
-        created_by=d["created_by"],
-        code_version=d["code_version"],
-        trace_context=d["trace_context"],
-        created_at=d["created_at"],
-    )
+    return run_row(d, json_of=json_field)
 
 
 class DuckdbRunRepository:
