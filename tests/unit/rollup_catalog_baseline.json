@@ -181,31 +181,47 @@
       "version": "1"
     },
     "pct_access_500m_convenience_score": {
-      "aggregation_method": "weighted_mean",
+      "aggregation_method": "mean",
       "applies_to": [],
-      "category": "aggregation",
-      "computation_kind": "composite",
-      "description": "Mean of upstream 'sp_access_convenience_score' sample-point results, grouped to grid_cell via direct parent containment.",
+      "category": "accessibility",
+      "computation_kind": "direct",
+      "description": "Population-independent accessibility at every canonical grid-cell origin. The mode-specific nearest-edge connector and bounded shortest path are computed in one pass; unreachable cells are explicit zeroes.",
       "materializations_json": {
         "kinds": []
       },
       "metadata_json": {},
-      "name": "Population-share with sample-point access to convenience store",
+      "name": "Grid-cell access to convenience store",
       "parameters_json": {
         "additionalProperties": false,
-        "description": "Output scaling for the grid + city accessibility aggregations\n(``pct_access_*`` / ``pop_pct_access_*``).\n\n``output`` selects the units: ``\"percent\"`` (the **published GHSCI / legacy\nv0 convention**, the default \u2014 the grouped mean \u00d7 100, in [0, 100]) or\n``\"fraction\"`` (the grouped mean in [0, 1] \u2014 opt-in). Density and\nwalkability aggregations do NOT carry this param (they are unbounded\nindices, never scaled).",
+        "description": "Routing and scoring parameters for one fused grid computation.",
         "properties": {
-          "output": {
-            "default": "percent",
+          "accessibility_distance_m": {
+            "default": 1500.0,
+            "exclusiveMinimum": 0,
+            "title": "Accessibility Distance M",
+            "type": "number"
+          },
+          "scoring": {
+            "default": "binary",
             "enum": [
-              "percent",
-              "fraction"
+              "binary",
+              "soft_threshold"
             ],
-            "title": "Output",
+            "title": "Scoring",
             "type": "string"
+          },
+          "slope": {
+            "default": 5.0,
+            "title": "Slope",
+            "type": "number"
+          },
+          "threshold_m": {
+            "default": 500,
+            "title": "Threshold M",
+            "type": "integer"
           }
         },
-        "title": "AggregationOutputParams",
+        "title": "GridAccessibilityParams",
         "type": "object"
       },
       "result_grain": "grid_cell",
@@ -214,34 +230,50 @@
       "valid_max": 100.0,
       "valid_min": 0.0,
       "value_type": "numeric",
-      "version": "1"
+      "version": "2"
     },
     "pct_access_500m_fresh_food_market_score": {
-      "aggregation_method": "weighted_mean",
+      "aggregation_method": "mean",
       "applies_to": [],
-      "category": "aggregation",
-      "computation_kind": "composite",
-      "description": "Mean of upstream 'sp_access_fresh_food_market_score' sample-point results, grouped to grid_cell via direct parent containment.",
+      "category": "accessibility",
+      "computation_kind": "direct",
+      "description": "Population-independent accessibility at every canonical grid-cell origin. The mode-specific nearest-edge connector and bounded shortest path are computed in one pass; unreachable cells are explicit zeroes.",
       "materializations_json": {
         "kinds": []
       },
       "metadata_json": {},
-      "name": "Population-share with sample-point access to fresh food market",
+      "name": "Grid-cell access to fresh food market",
       "parameters_json": {
         "additionalProperties": false,
-        "description": "Output scaling for the grid + city accessibility aggregations\n(``pct_access_*`` / ``pop_pct_access_*``).\n\n``output`` selects the units: ``\"percent\"`` (the **published GHSCI / legacy\nv0 convention**, the default \u2014 the grouped mean \u00d7 100, in [0, 100]) or\n``\"fraction\"`` (the grouped mean in [0, 1] \u2014 opt-in). Density and\nwalkability aggregations do NOT carry this param (they are unbounded\nindices, never scaled).",
+        "description": "Routing and scoring parameters for one fused grid computation.",
         "properties": {
-          "output": {
-            "default": "percent",
+          "accessibility_distance_m": {
+            "default": 1500.0,
+            "exclusiveMinimum": 0,
+            "title": "Accessibility Distance M",
+            "type": "number"
+          },
+          "scoring": {
+            "default": "binary",
             "enum": [
-              "percent",
-              "fraction"
+              "binary",
+              "soft_threshold"
             ],
-            "title": "Output",
+            "title": "Scoring",
             "type": "string"
+          },
+          "slope": {
+            "default": 5.0,
+            "title": "Slope",
+            "type": "number"
+          },
+          "threshold_m": {
+            "default": 500,
+            "title": "Threshold M",
+            "type": "integer"
           }
         },
-        "title": "AggregationOutputParams",
+        "title": "GridAccessibilityParams",
         "type": "object"
       },
       "result_grain": "grid_cell",
@@ -250,70 +282,70 @@
       "valid_max": 100.0,
       "valid_min": 0.0,
       "value_type": "numeric",
-      "version": "1"
+      "version": "2"
     },
     "pct_access_500m_pt_any_score": {
-      "aggregation_method": "weighted_mean",
+      "aggregation_method": "mean",
       "applies_to": [],
-      "category": "aggregation",
+      "category": "accessibility",
       "computation_kind": "composite",
-      "description": "Mean of upstream 'sp_access_pt_any_score' sample-point results, grouped to grid_cell via direct parent containment.",
+      "description": "Population-independent grid-cell maximum of OSM and GTFS public-transport accessibility. Projects without GTFS use OSM alone.",
       "materializations_json": {
         "kinds": []
       },
       "metadata_json": {},
-      "name": "Population-share with sample-point access to public transport",
-      "parameters_json": {
-        "additionalProperties": false,
-        "description": "Output scaling for the grid + city accessibility aggregations\n(``pct_access_*`` / ``pop_pct_access_*``).\n\n``output`` selects the units: ``\"percent\"`` (the **published GHSCI / legacy\nv0 convention**, the default \u2014 the grouped mean \u00d7 100, in [0, 100]) or\n``\"fraction\"`` (the grouped mean in [0, 1] \u2014 opt-in). Density and\nwalkability aggregations do NOT carry this param (they are unbounded\nindices, never scaled).",
-        "properties": {
-          "output": {
-            "default": "percent",
-            "enum": [
-              "percent",
-              "fraction"
-            ],
-            "title": "Output",
-            "type": "string"
-          }
-        },
-        "title": "AggregationOutputParams",
-        "type": "object"
-      },
+      "name": "Grid-cell access to public transport (any source)",
+      "parameters_json": {},
       "result_grain": "grid_cell",
       "status": "active",
       "unit": "percent_0_100",
       "valid_max": 100.0,
       "valid_min": 0.0,
       "value_type": "numeric",
-      "version": "1"
+      "version": "2"
     },
     "pct_access_500m_pt_gtfs_any_score": {
-      "aggregation_method": "weighted_mean",
+      "aggregation_method": "mean",
       "applies_to": [],
-      "category": "aggregation",
-      "computation_kind": "composite",
-      "description": "Mean of upstream 'sp_access_pt_gtfs_any_score' sample-point results, grouped to grid_cell via direct parent containment.",
+      "category": "accessibility",
+      "computation_kind": "direct",
+      "description": "Population-independent accessibility at every canonical grid-cell origin. The mode-specific nearest-edge connector and bounded shortest path are computed in one pass; unreachable cells are explicit zeroes.",
       "materializations_json": {
         "kinds": []
       },
       "metadata_json": {},
-      "name": "Population-share with sample-point access to public transport (GTFS)",
+      "name": "Grid-cell access to transit stop (GTFS)",
       "parameters_json": {
         "additionalProperties": false,
-        "description": "Output scaling for the grid + city accessibility aggregations\n(``pct_access_*`` / ``pop_pct_access_*``).\n\n``output`` selects the units: ``\"percent\"`` (the **published GHSCI / legacy\nv0 convention**, the default \u2014 the grouped mean \u00d7 100, in [0, 100]) or\n``\"fraction\"`` (the grouped mean in [0, 1] \u2014 opt-in). Density and\nwalkability aggregations do NOT carry this param (they are unbounded\nindices, never scaled).",
+        "description": "Routing and scoring parameters for one fused grid computation.",
         "properties": {
-          "output": {
-            "default": "percent",
+          "accessibility_distance_m": {
+            "default": 1500.0,
+            "exclusiveMinimum": 0,
+            "title": "Accessibility Distance M",
+            "type": "number"
+          },
+          "scoring": {
+            "default": "binary",
             "enum": [
-              "percent",
-              "fraction"
+              "binary",
+              "soft_threshold"
             ],
-            "title": "Output",
+            "title": "Scoring",
             "type": "string"
+          },
+          "slope": {
+            "default": 5.0,
+            "title": "Slope",
+            "type": "number"
+          },
+          "threshold_m": {
+            "default": 500,
+            "title": "Threshold M",
+            "type": "integer"
           }
         },
-        "title": "AggregationOutputParams",
+        "title": "GridAccessibilityParams",
         "type": "object"
       },
       "result_grain": "grid_cell",
@@ -322,34 +354,50 @@
       "valid_max": 100.0,
       "valid_min": 0.0,
       "value_type": "numeric",
-      "version": "1"
+      "version": "2"
     },
     "pct_access_500m_pt_gtfs_freq_20_score": {
-      "aggregation_method": "weighted_mean",
+      "aggregation_method": "mean",
       "applies_to": [],
-      "category": "aggregation",
-      "computation_kind": "composite",
-      "description": "Mean of upstream 'sp_access_pt_gtfs_freq_20_score' sample-point results, grouped to grid_cell via direct parent containment.",
+      "category": "accessibility",
+      "computation_kind": "direct",
+      "description": "Population-independent accessibility at every canonical grid-cell origin. The mode-specific nearest-edge connector and bounded shortest path are computed in one pass; unreachable cells are explicit zeroes.",
       "materializations_json": {
         "kinds": []
       },
       "metadata_json": {},
-      "name": "Population-share with sample-point access to PT (GTFS, headway <=20min)",
+      "name": "Grid-cell access to transit stop (GTFS, headway <=20min)",
       "parameters_json": {
         "additionalProperties": false,
-        "description": "Output scaling for the grid + city accessibility aggregations\n(``pct_access_*`` / ``pop_pct_access_*``).\n\n``output`` selects the units: ``\"percent\"`` (the **published GHSCI / legacy\nv0 convention**, the default \u2014 the grouped mean \u00d7 100, in [0, 100]) or\n``\"fraction\"`` (the grouped mean in [0, 1] \u2014 opt-in). Density and\nwalkability aggregations do NOT carry this param (they are unbounded\nindices, never scaled).",
+        "description": "Routing and scoring parameters for one fused grid computation.",
         "properties": {
-          "output": {
-            "default": "percent",
+          "accessibility_distance_m": {
+            "default": 1500.0,
+            "exclusiveMinimum": 0,
+            "title": "Accessibility Distance M",
+            "type": "number"
+          },
+          "scoring": {
+            "default": "binary",
             "enum": [
-              "percent",
-              "fraction"
+              "binary",
+              "soft_threshold"
             ],
-            "title": "Output",
+            "title": "Scoring",
             "type": "string"
+          },
+          "slope": {
+            "default": 5.0,
+            "title": "Slope",
+            "type": "number"
+          },
+          "threshold_m": {
+            "default": 500,
+            "title": "Threshold M",
+            "type": "integer"
           }
         },
-        "title": "AggregationOutputParams",
+        "title": "GridAccessibilityParams",
         "type": "object"
       },
       "result_grain": "grid_cell",
@@ -358,34 +406,50 @@
       "valid_max": 100.0,
       "valid_min": 0.0,
       "value_type": "numeric",
-      "version": "1"
+      "version": "2"
     },
     "pct_access_500m_pt_gtfs_freq_30_score": {
-      "aggregation_method": "weighted_mean",
+      "aggregation_method": "mean",
       "applies_to": [],
-      "category": "aggregation",
-      "computation_kind": "composite",
-      "description": "Mean of upstream 'sp_access_pt_gtfs_freq_30_score' sample-point results, grouped to grid_cell via direct parent containment.",
+      "category": "accessibility",
+      "computation_kind": "direct",
+      "description": "Population-independent accessibility at every canonical grid-cell origin. The mode-specific nearest-edge connector and bounded shortest path are computed in one pass; unreachable cells are explicit zeroes.",
       "materializations_json": {
         "kinds": []
       },
       "metadata_json": {},
-      "name": "Population-share with sample-point access to PT (GTFS, headway <=30min)",
+      "name": "Grid-cell access to transit stop (GTFS, headway <=30min)",
       "parameters_json": {
         "additionalProperties": false,
-        "description": "Output scaling for the grid + city accessibility aggregations\n(``pct_access_*`` / ``pop_pct_access_*``).\n\n``output`` selects the units: ``\"percent\"`` (the **published GHSCI / legacy\nv0 convention**, the default \u2014 the grouped mean \u00d7 100, in [0, 100]) or\n``\"fraction\"`` (the grouped mean in [0, 1] \u2014 opt-in). Density and\nwalkability aggregations do NOT carry this param (they are unbounded\nindices, never scaled).",
+        "description": "Routing and scoring parameters for one fused grid computation.",
         "properties": {
-          "output": {
-            "default": "percent",
+          "accessibility_distance_m": {
+            "default": 1500.0,
+            "exclusiveMinimum": 0,
+            "title": "Accessibility Distance M",
+            "type": "number"
+          },
+          "scoring": {
+            "default": "binary",
             "enum": [
-              "percent",
-              "fraction"
+              "binary",
+              "soft_threshold"
             ],
-            "title": "Output",
+            "title": "Scoring",
             "type": "string"
+          },
+          "slope": {
+            "default": 5.0,
+            "title": "Slope",
+            "type": "number"
+          },
+          "threshold_m": {
+            "default": 500,
+            "title": "Threshold M",
+            "type": "integer"
           }
         },
-        "title": "AggregationOutputParams",
+        "title": "GridAccessibilityParams",
         "type": "object"
       },
       "result_grain": "grid_cell",
@@ -394,34 +458,50 @@
       "valid_max": 100.0,
       "valid_min": 0.0,
       "value_type": "numeric",
-      "version": "1"
+      "version": "2"
     },
     "pct_access_500m_pt_osm_any_score": {
-      "aggregation_method": "weighted_mean",
+      "aggregation_method": "mean",
       "applies_to": [],
-      "category": "aggregation",
-      "computation_kind": "composite",
-      "description": "Mean of upstream 'sp_access_pt_osm_any_score' sample-point results, grouped to grid_cell via direct parent containment.",
+      "category": "accessibility",
+      "computation_kind": "direct",
+      "description": "Population-independent accessibility at every canonical grid-cell origin. The mode-specific nearest-edge connector and bounded shortest path are computed in one pass; unreachable cells are explicit zeroes.",
       "materializations_json": {
         "kinds": []
       },
       "metadata_json": {},
-      "name": "Population-share with sample-point access to public transport (OSM)",
+      "name": "Grid-cell access to public transport (OSM)",
       "parameters_json": {
         "additionalProperties": false,
-        "description": "Output scaling for the grid + city accessibility aggregations\n(``pct_access_*`` / ``pop_pct_access_*``).\n\n``output`` selects the units: ``\"percent\"`` (the **published GHSCI / legacy\nv0 convention**, the default \u2014 the grouped mean \u00d7 100, in [0, 100]) or\n``\"fraction\"`` (the grouped mean in [0, 1] \u2014 opt-in). Density and\nwalkability aggregations do NOT carry this param (they are unbounded\nindices, never scaled).",
+        "description": "Routing and scoring parameters for one fused grid computation.",
         "properties": {
-          "output": {
-            "default": "percent",
+          "accessibility_distance_m": {
+            "default": 1500.0,
+            "exclusiveMinimum": 0,
+            "title": "Accessibility Distance M",
+            "type": "number"
+          },
+          "scoring": {
+            "default": "binary",
             "enum": [
-              "percent",
-              "fraction"
+              "binary",
+              "soft_threshold"
             ],
-            "title": "Output",
+            "title": "Scoring",
             "type": "string"
+          },
+          "slope": {
+            "default": 5.0,
+            "title": "Slope",
+            "type": "number"
+          },
+          "threshold_m": {
+            "default": 500,
+            "title": "Threshold M",
+            "type": "integer"
           }
         },
-        "title": "AggregationOutputParams",
+        "title": "GridAccessibilityParams",
         "type": "object"
       },
       "result_grain": "grid_cell",
@@ -430,34 +510,50 @@
       "valid_max": 100.0,
       "valid_min": 0.0,
       "value_type": "numeric",
-      "version": "1"
+      "version": "2"
     },
     "pct_access_500m_public_open_space_any_score": {
-      "aggregation_method": "weighted_mean",
+      "aggregation_method": "mean",
       "applies_to": [],
-      "category": "aggregation",
-      "computation_kind": "composite",
-      "description": "Mean of upstream 'sp_access_public_open_space_any_score' sample-point results, grouped to grid_cell via direct parent containment.",
+      "category": "accessibility",
+      "computation_kind": "direct",
+      "description": "Population-independent accessibility at every canonical grid-cell origin. The mode-specific nearest-edge connector and bounded shortest path are computed in one pass; unreachable cells are explicit zeroes.",
       "materializations_json": {
         "kinds": []
       },
       "metadata_json": {},
-      "name": "Population-share with sample-point access to public open space",
+      "name": "Grid-cell access to public open space (any size)",
       "parameters_json": {
         "additionalProperties": false,
-        "description": "Output scaling for the grid + city accessibility aggregations\n(``pct_access_*`` / ``pop_pct_access_*``).\n\n``output`` selects the units: ``\"percent\"`` (the **published GHSCI / legacy\nv0 convention**, the default \u2014 the grouped mean \u00d7 100, in [0, 100]) or\n``\"fraction\"`` (the grouped mean in [0, 1] \u2014 opt-in). Density and\nwalkability aggregations do NOT carry this param (they are unbounded\nindices, never scaled).",
+        "description": "Routing and scoring parameters for one fused grid computation.",
         "properties": {
-          "output": {
-            "default": "percent",
+          "accessibility_distance_m": {
+            "default": 1500.0,
+            "exclusiveMinimum": 0,
+            "title": "Accessibility Distance M",
+            "type": "number"
+          },
+          "scoring": {
+            "default": "binary",
             "enum": [
-              "percent",
-              "fraction"
+              "binary",
+              "soft_threshold"
             ],
-            "title": "Output",
+            "title": "Scoring",
             "type": "string"
+          },
+          "slope": {
+            "default": 5.0,
+            "title": "Slope",
+            "type": "number"
+          },
+          "threshold_m": {
+            "default": 500,
+            "title": "Threshold M",
+            "type": "integer"
           }
         },
-        "title": "AggregationOutputParams",
+        "title": "GridAccessibilityParams",
         "type": "object"
       },
       "result_grain": "grid_cell",
@@ -466,34 +562,50 @@
       "valid_max": 100.0,
       "valid_min": 0.0,
       "value_type": "numeric",
-      "version": "1"
+      "version": "2"
     },
     "pct_access_500m_public_open_space_large_score": {
-      "aggregation_method": "weighted_mean",
+      "aggregation_method": "mean",
       "applies_to": [],
-      "category": "aggregation",
-      "computation_kind": "composite",
-      "description": "Mean of upstream 'sp_access_public_open_space_large_score' sample-point results, grouped to grid_cell via direct parent containment.",
+      "category": "accessibility",
+      "computation_kind": "direct",
+      "description": "Population-independent accessibility at every canonical grid-cell origin. The mode-specific nearest-edge connector and bounded shortest path are computed in one pass; unreachable cells are explicit zeroes.",
       "materializations_json": {
         "kinds": []
       },
       "metadata_json": {},
-      "name": "Population-share with sample-point access to large public open space",
+      "name": "Grid-cell access to public open space (>=1.5 ha)",
       "parameters_json": {
         "additionalProperties": false,
-        "description": "Output scaling for the grid + city accessibility aggregations\n(``pct_access_*`` / ``pop_pct_access_*``).\n\n``output`` selects the units: ``\"percent\"`` (the **published GHSCI / legacy\nv0 convention**, the default \u2014 the grouped mean \u00d7 100, in [0, 100]) or\n``\"fraction\"`` (the grouped mean in [0, 1] \u2014 opt-in). Density and\nwalkability aggregations do NOT carry this param (they are unbounded\nindices, never scaled).",
+        "description": "Routing and scoring parameters for one fused grid computation.",
         "properties": {
-          "output": {
-            "default": "percent",
+          "accessibility_distance_m": {
+            "default": 1500.0,
+            "exclusiveMinimum": 0,
+            "title": "Accessibility Distance M",
+            "type": "number"
+          },
+          "scoring": {
+            "default": "binary",
             "enum": [
-              "percent",
-              "fraction"
+              "binary",
+              "soft_threshold"
             ],
-            "title": "Output",
+            "title": "Scoring",
             "type": "string"
+          },
+          "slope": {
+            "default": 5.0,
+            "title": "Slope",
+            "type": "number"
+          },
+          "threshold_m": {
+            "default": 500,
+            "title": "Threshold M",
+            "type": "integer"
           }
         },
-        "title": "AggregationOutputParams",
+        "title": "GridAccessibilityParams",
         "type": "object"
       },
       "result_grain": "grid_cell",
@@ -502,7 +614,7 @@
       "valid_max": 100.0,
       "valid_min": 0.0,
       "value_type": "numeric",
-      "version": "1"
+      "version": "2"
     },
     "pop_daily_living": {
       "aggregation_method": "weighted_mean",
@@ -1818,74 +1930,16 @@
         "weight": null
       }
     ],
-    "pct_access_500m_convenience_score": [
-      {
-        "dependency_role": "sp_scores",
-        "depends_on_slug": "sp_access_convenience_score",
-        "metadata_json": {},
-        "weight": null
-      }
-    ],
-    "pct_access_500m_fresh_food_market_score": [
-      {
-        "dependency_role": "sp_scores",
-        "depends_on_slug": "sp_access_fresh_food_market_score",
-        "metadata_json": {},
-        "weight": null
-      }
-    ],
     "pct_access_500m_pt_any_score": [
       {
-        "dependency_role": "sp_scores",
-        "depends_on_slug": "sp_access_pt_any_score",
+        "dependency_role": "gtfs",
+        "depends_on_slug": "pct_access_500m_pt_gtfs_any_score",
         "metadata_json": {},
         "weight": null
-      }
-    ],
-    "pct_access_500m_pt_gtfs_any_score": [
+      },
       {
-        "dependency_role": "sp_scores",
-        "depends_on_slug": "sp_access_pt_gtfs_any_score",
-        "metadata_json": {},
-        "weight": null
-      }
-    ],
-    "pct_access_500m_pt_gtfs_freq_20_score": [
-      {
-        "dependency_role": "sp_scores",
-        "depends_on_slug": "sp_access_pt_gtfs_freq_20_score",
-        "metadata_json": {},
-        "weight": null
-      }
-    ],
-    "pct_access_500m_pt_gtfs_freq_30_score": [
-      {
-        "dependency_role": "sp_scores",
-        "depends_on_slug": "sp_access_pt_gtfs_freq_30_score",
-        "metadata_json": {},
-        "weight": null
-      }
-    ],
-    "pct_access_500m_pt_osm_any_score": [
-      {
-        "dependency_role": "sp_scores",
-        "depends_on_slug": "sp_access_pt_osm_any_score",
-        "metadata_json": {},
-        "weight": null
-      }
-    ],
-    "pct_access_500m_public_open_space_any_score": [
-      {
-        "dependency_role": "sp_scores",
-        "depends_on_slug": "sp_access_public_open_space_any_score",
-        "metadata_json": {},
-        "weight": null
-      }
-    ],
-    "pct_access_500m_public_open_space_large_score": [
-      {
-        "dependency_role": "sp_scores",
-        "depends_on_slug": "sp_access_public_open_space_large_score",
+        "dependency_role": "osm",
+        "depends_on_slug": "pct_access_500m_pt_osm_any_score",
         "metadata_json": {},
         "weight": null
       }
@@ -2268,14 +2322,48 @@
       {
         "asset_role": null,
         "cardinality": "many",
-        "dependency_indicator_slug": "sp_access_convenience_score",
-        "feature_type_slug": null,
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "poi",
         "filters_json": {},
-        "input_alias": "sp_scores",
-        "input_kind": "indicator_result",
-        "metadata_json": {
-          "grouped_by": "grid_cell"
-        },
+        "input_alias": "destinations",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "grid_cells",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "region",
+        "filters_json": {},
+        "input_alias": "regions",
+        "input_kind": "feature",
+        "metadata_json": {},
         "observation_attribute_key": null,
         "required": true
       }
@@ -2284,14 +2372,48 @@
       {
         "asset_role": null,
         "cardinality": "many",
-        "dependency_indicator_slug": "sp_access_fresh_food_market_score",
-        "feature_type_slug": null,
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "poi",
         "filters_json": {},
-        "input_alias": "sp_scores",
-        "input_kind": "indicator_result",
-        "metadata_json": {
-          "grouped_by": "grid_cell"
-        },
+        "input_alias": "destinations",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "grid_cells",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "region",
+        "filters_json": {},
+        "input_alias": "regions",
+        "input_kind": "feature",
+        "metadata_json": {},
         "observation_attribute_key": null,
         "required": true
       }
@@ -2300,14 +2422,24 @@
       {
         "asset_role": null,
         "cardinality": "many",
-        "dependency_indicator_slug": "sp_access_pt_any_score",
+        "dependency_indicator_slug": "pct_access_500m_pt_gtfs_any_score",
         "feature_type_slug": null,
         "filters_json": {},
-        "input_alias": "sp_scores",
+        "input_alias": "gtfs",
         "input_kind": "indicator_result",
-        "metadata_json": {
-          "grouped_by": "grid_cell"
-        },
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": false
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "pct_access_500m_pt_osm_any_score",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "osm",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
         "observation_attribute_key": null,
         "required": true
       }
@@ -2316,14 +2448,48 @@
       {
         "asset_role": null,
         "cardinality": "many",
-        "dependency_indicator_slug": "sp_access_pt_gtfs_any_score",
-        "feature_type_slug": null,
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "pt_stop",
         "filters_json": {},
-        "input_alias": "sp_scores",
-        "input_kind": "indicator_result",
-        "metadata_json": {
-          "grouped_by": "grid_cell"
-        },
+        "input_alias": "destinations",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "grid_cells",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "region",
+        "filters_json": {},
+        "input_alias": "regions",
+        "input_kind": "feature",
+        "metadata_json": {},
         "observation_attribute_key": null,
         "required": true
       }
@@ -2332,14 +2498,48 @@
       {
         "asset_role": null,
         "cardinality": "many",
-        "dependency_indicator_slug": "sp_access_pt_gtfs_freq_20_score",
-        "feature_type_slug": null,
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "pt_stop",
         "filters_json": {},
-        "input_alias": "sp_scores",
-        "input_kind": "indicator_result",
-        "metadata_json": {
-          "grouped_by": "grid_cell"
-        },
+        "input_alias": "destinations",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "grid_cells",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "region",
+        "filters_json": {},
+        "input_alias": "regions",
+        "input_kind": "feature",
+        "metadata_json": {},
         "observation_attribute_key": null,
         "required": true
       }
@@ -2348,14 +2548,48 @@
       {
         "asset_role": null,
         "cardinality": "many",
-        "dependency_indicator_slug": "sp_access_pt_gtfs_freq_30_score",
-        "feature_type_slug": null,
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "pt_stop",
         "filters_json": {},
-        "input_alias": "sp_scores",
-        "input_kind": "indicator_result",
-        "metadata_json": {
-          "grouped_by": "grid_cell"
-        },
+        "input_alias": "destinations",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "grid_cells",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "region",
+        "filters_json": {},
+        "input_alias": "regions",
+        "input_kind": "feature",
+        "metadata_json": {},
         "observation_attribute_key": null,
         "required": true
       }
@@ -2364,14 +2598,48 @@
       {
         "asset_role": null,
         "cardinality": "many",
-        "dependency_indicator_slug": "sp_access_pt_osm_any_score",
-        "feature_type_slug": null,
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "poi",
         "filters_json": {},
-        "input_alias": "sp_scores",
-        "input_kind": "indicator_result",
-        "metadata_json": {
-          "grouped_by": "grid_cell"
-        },
+        "input_alias": "destinations",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "grid_cells",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "region",
+        "filters_json": {},
+        "input_alias": "regions",
+        "input_kind": "feature",
+        "metadata_json": {},
         "observation_attribute_key": null,
         "required": true
       }
@@ -2380,14 +2648,48 @@
       {
         "asset_role": null,
         "cardinality": "many",
-        "dependency_indicator_slug": "sp_access_public_open_space_any_score",
-        "feature_type_slug": null,
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "open_space",
         "filters_json": {},
-        "input_alias": "sp_scores",
-        "input_kind": "indicator_result",
-        "metadata_json": {
-          "grouped_by": "grid_cell"
-        },
+        "input_alias": "destinations",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "grid_cells",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "region",
+        "filters_json": {},
+        "input_alias": "regions",
+        "input_kind": "feature",
+        "metadata_json": {},
         "observation_attribute_key": null,
         "required": true
       }
@@ -2396,14 +2698,48 @@
       {
         "asset_role": null,
         "cardinality": "many",
-        "dependency_indicator_slug": "sp_access_public_open_space_large_score",
-        "feature_type_slug": null,
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "open_space",
         "filters_json": {},
-        "input_alias": "sp_scores",
-        "input_kind": "indicator_result",
-        "metadata_json": {
-          "grouped_by": "grid_cell"
-        },
+        "input_alias": "destinations",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "grid_cells",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "region",
+        "filters_json": {},
+        "input_alias": "regions",
+        "input_kind": "feature",
+        "metadata_json": {},
         "observation_attribute_key": null,
         "required": true
       }

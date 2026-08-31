@@ -11,6 +11,8 @@ is decomposed across:
 - ``accessibility``          — distance + density producers (10 scalar `direct`
                                metrics; the per-sample-point Dijkstra core that
                                used to live in the AccessibilityLoader)
+- ``grid_accessibility``     — population-independent generic accessibility at
+                               every AOI grid cell (fused routing + scoring)
 - ``access_scores``          — Family 1 (8 sample-point access scores)
 - ``composites``             — Family 3 (pt_any_score, daily_living, walkability_index)
 - ``_rollups``               — every grid_cell + region rollup (a coarser-grain
@@ -31,9 +33,12 @@ reporting methodology** (see the param models in ``_params.py`` /
 ``*_legacy`` slug twins were deleted in the indicator-unification work.
 """
 
-# Import order matters only for clarity — all kernels register
-# independently via @indicator, and registration does not require a
-# dependency's slug to pre-exist (the planner resolves edges later).
+# Grid accessibility owns the published grid slugs that regional rollups
+# consume, so register it before importing the rollup declaration table.
+import ghsci.indicators.builtins.grid_accessibility  # noqa: F401
+
+# All remaining kernels register independently via @indicator; registration
+# does not require a dependency's slug to pre-exist.
 from ghsci.indicators.builtins import (  # noqa: F401  (side-effect imports)
     _rollups,
     access_scores,

@@ -110,7 +110,7 @@ pixels, a project-local metric fishnet, and the governed canonical lattice.
 | `min_intersection_pct` | float \| None | `None` | typically `None` or `0.5` (not applicable in centroid mode) |
 | `threshold` | `Threshold` | `{enabled:false}` | `{enabled:false}`; set `{enabled:true, value:1.0}` to drop sub-threshold cells (applied in the ingestion Filter phase, not the pixel read) |
 | `round_value` | bool | `False` | raster pixels only; allocated grids reject rounding |
-| `grid_method` | Literal | `"raster_pixels"` | `"canonical"` for the governed lattice; `"metric_regular"` for a project fishnet |
+| `grid_method` | Literal | `"metric_regular"` | `"canonical"` for the governed lattice; `"raster_pixels"` for source-native compatibility |
 | `active_grid_name` | str \| None | `None` | required for canonical, e.g. `"g1_mollweide_100m"` |
 | `dataset_id` | str \| None | `None` | certified preset identity; custom sources use `custom:<lowercase SHA-256>` |
 | `value_semantics` | Literal \| None | `None` | canonical Phase 2 requires explicit `"count"` |
@@ -184,12 +184,13 @@ Reads the OSM PBF and builds a routable pedestrian graph.
 | `fallback_to_legacy_on_compatibility_error` | bool | `False` | `False`; enable only when deployment policy accepts an explicitly recorded compatibility fallback |
 
 > Configured via the typed top-level **`street_network`** section (profile,
-> origin_model, simplify, retain_all, connection_threshold, builder_backend,
+> pedestrian_sample_model, simplify, retain_all, connection_threshold, builder_backend,
 > fallback_to_legacy_on_compatibility_error), not a
 > `network_overrides` dict. The `feature_type_id` / `region_record_ref` /
 > `target_crs` rows are resolver-owned. The profile's concrete edge filters come
-> from `network_profiles.NETWORK_PROFILES`. `origin_model` is forwarded by the
-> resolver into `sample_points` params (the SamplePointLoader generation path).
+> from `network_profiles.NETWORK_PROFILES`. `pedestrian_sample_model` is mapped
+> by the resolver to the SamplePointLoader's internal generation parameter; it
+> does not affect generic grid accessibility.
 >
 > **Source freshness belongs to OsmLoader.** NetworkLoader always consumes the
 > raw PBF, whether uploaded or selected/downloaded from an extract provider.
@@ -220,12 +221,12 @@ loaders) expose their knobs through **typed top-level config sections**, not
 maps each section's operator-facing fields into the matching loader's
 `params_by_role`, and sets the resolver-owned keys (`feature_type_id`,
 `region_record_ref`, `source_record_ref_prefix`, CRS pins, `target_year`,
-`origin_model`) itself — those are structurally absent from the
+internal sample model) itself — those are structurally absent from the
 typed sections (`extra="forbid"`), so no key-stripping is needed.
 
 | Config section | Forwards to | Operator-facing keys |
 |---|---|---|
-| `street_network` | `NetworkLoaderParams` | `profile`, `origin_model`, `simplify`, `retain_all`, `connection_threshold`, `builder_backend`, `fallback_to_legacy_on_compatibility_error` (`intersection_count_tolerance_m` goes to the indicators — see below) |
+| `street_network` | `NetworkLoaderParams` + sample-model resolver mapping | `profile`, `pedestrian_sample_model`, `simplify`, `retain_all`, `connection_threshold`, `builder_backend`, `fallback_to_legacy_on_compatibility_error` (`intersection_count_tolerance_m` goes to the indicators) |
 | `sample_points` | `SamplePointLoaderParams` | `interval_m`, `clip_to_grid_cells` |
 | `poi` | `PoiLoaderParams` | `layer2_overlay_path` (additive destination overlay), `who_destinations_path`, `id_presets_dir` |
 | `open_space` | `OpenSpaceLoaderParams` | `metric_crs` (resolver-wired; rest are defaults) |

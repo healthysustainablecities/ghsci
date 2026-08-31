@@ -419,8 +419,13 @@ def _shape_osm_chain(
         # the network/destinations/density cells span the buffered acquisition region,
         # but origins outside the analysis region would pollute reported indicators.
         "analysis_region_record_ref": REGION_SOURCE_RECORD_REF,
-        # Origin model is Layer-B intent on street_network, not sample_points.
-        "origin_model": project_config.street_network.origin_model,
+        # Pedestrian sample support is Layer-B intent on street_network; the
+        # sample-point loader retains only the resolved execution parameter.
+        "origin_model": (
+            "street_sample_points"
+            if project_config.street_network.pedestrian_sample_model == "network"
+            else "grid"
+        ),
     }
     params_by_role["poi"] = {
         **project_config.poi.model_dump(mode="json"),

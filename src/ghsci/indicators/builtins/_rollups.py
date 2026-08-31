@@ -248,20 +248,14 @@ _ACCESS: tuple[tuple[str, str, str, str, str], ...] = (
 
 
 def _access_rollups() -> list[Rollup]:
+    """Regional population-weighted summaries of direct grid accessibility.
+
+    Grid accessibility is no longer a mean over persisted street samples. Its
+    complete grid result is authored by ``grid_accessibility``; only the
+    scientifically separate population-weighted regional view is a rollup.
+    """
     out: list[Rollup] = []
-    for key, grid_slug, grid_name, region_slug, region_name in _ACCESS:
-        base = f"sp_access_{key}_score"
-        out.append(
-            Rollup(
-                base_slug=base,
-                to_grain="grid_cell",
-                slug=grid_slug,
-                name=grid_name,
-                unit="percent_0_100",
-                valid_max=100.0,
-                scale_percent=True,
-            )
-        )
+    for _key, grid_slug, _grid_name, region_slug, region_name in _ACCESS:
         out.append(
             Rollup(
                 base_slug=grid_slug,

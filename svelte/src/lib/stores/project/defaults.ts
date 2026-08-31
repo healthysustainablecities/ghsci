@@ -102,7 +102,7 @@ export const DEFAULT_INTERSECTION_TOLERANCE_M = 12.0;
 export function defaultStreetNetwork(): StreetNetwork {
 	return {
 		profile: 'ghsci_pedestrian',
-		origin_model: 'street_sample_points',
+		pedestrian_sample_model: 'network',
 		simplify: true,
 		retain_all: false,
 		connection_threshold: null,

@@ -154,12 +154,12 @@ def test_intersection_count_tolerance_validation() -> None:
 def test_config_yaml_round_trip() -> None:
     config = make_project_config(
         street_network=StreetNetworkConfig(
-            profile="cycling", origin_model="grid", retain_all=True
+            profile="cycling", pedestrian_sample_model="grid", retain_all=True
         )
     )
     restored = project_config_from_yaml(project_config_to_yaml(config))
     assert restored.street_network.profile == "cycling"
-    assert restored.street_network.origin_model == "grid"
+    assert restored.street_network.pedestrian_sample_model == "grid"
     assert restored.street_network.retain_all is True
 
 
@@ -173,9 +173,18 @@ def test_apply_accepts_every_registered_profile(profile: str) -> None:
 
 
 @pytest.mark.unit
-def test_origin_model_rejects_unknown_value() -> None:
+def test_pedestrian_sample_model_rejects_unknown_value() -> None:
     with pytest.raises(ValidationError):
-        StreetNetworkConfig(origin_model="hexagon")
+        StreetNetworkConfig(pedestrian_sample_model="hexagon")
+
+
+@pytest.mark.unit
+def test_legacy_origin_key_is_migrated_but_never_serialized() -> None:
+    config = StreetNetworkConfig.model_validate(
+        {"origin_model": "street_sample_points"}
+    )
+    assert config.pedestrian_sample_model == "network"
+    assert "origin_model" not in config.model_dump()
 
 
 @pytest.mark.unit

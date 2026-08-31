@@ -170,6 +170,50 @@ class _SharedRoutingPrep:
     net_crs: str
 
 
+@dataclass(frozen=True)
+class SharedNetworkRouting:
+    """Mode-specific network primitives shared by every origin support.
+
+    Grid-cell accessibility and pedestrian sampling differ only in how origins
+    are located.  They must not rebuild the graph, node index, or edge index.
+    """
+
+    rx_template: Any
+    kdtree: Any
+    nid_to_idx: Any
+    edge_index: _EdgeIndex
+    net_crs: str
+
+
+def shared_network_routing(
+    sentinel: Any,
+    network: Any,
+    shared_artifacts: RunScopedArtifactCache | None = None,
+) -> SharedNetworkRouting | None:
+    """Build the immutable routing substrate once per network artifact."""
+
+    def compute() -> SharedNetworkRouting | None:
+        rx_template, kdtree, nid_to_idx = _build_rx_network_tables(network)
+        if kdtree is None:
+            return None
+        return SharedNetworkRouting(
+            rx_template=rx_template,
+            kdtree=kdtree,
+            nid_to_idx=FrozenDict(nid_to_idx),
+            edge_index=_build_edge_index_tables(network, nid_to_idx),
+            net_crs=_network_crs(network),
+        )
+
+    if shared_artifacts is None:
+        return compute()
+    artifact_sha = str(sentinel.attributes_json.get("artifact_sha256", ""))
+    return shared_artifacts.get_or_compute(
+        "network_routing",
+        (artifact_sha,),
+        compute,
+    )
+
+
 # ~10 producers per phase repeat a 103k-point WKB decode + KDTree build + snap
 # without the run-scoped shared-artifact tier.
 
@@ -183,25 +227,27 @@ def _shared_routing_prep(
     """Build or reuse the routing prep through the engine's shared tier."""
 
     def compute() -> _SharedRoutingPrep | None:
-        rx_template, kdtree, nid_to_idx = _build_rx_network_tables(network)
-        if kdtree is None:
+        routing = shared_network_routing(sentinel, network, shared_artifacts)
+        if routing is None:
             return None
         sample_points = _load_sample_points(sample_point_rows)
         if not sample_points:
             return None
         return _SharedRoutingPrep(
-            rx_template=rx_template,
-            kdtree=kdtree,
+            rx_template=routing.rx_template,
+            kdtree=routing.kdtree,
             # FrozenDict, not MappingProxyType: shared payloads must stay
             # real dicts for any isinstance(..., dict) consumer while still
             # refusing mutation (see _input_cache.FrozenDict).
-            nid_to_idx=FrozenDict(nid_to_idx),
-            edge_index=_build_edge_index_tables(network, nid_to_idx),
-            sp_node_ids=tuple(_map_sample_points_to_nodes(kdtree, sample_points)),
-            sp_endpoints=FrozenDict(
-                _load_sample_point_endpoints(sample_point_rows, nid_to_idx)
+            nid_to_idx=routing.nid_to_idx,
+            edge_index=routing.edge_index,
+            sp_node_ids=tuple(
+                _map_sample_points_to_nodes(routing.kdtree, sample_points)
             ),
-            net_crs=_network_crs(network),
+            sp_endpoints=FrozenDict(
+                _load_sample_point_endpoints(sample_point_rows, routing.nid_to_idx)
+            ),
+            net_crs=routing.net_crs,
         )
 
     if shared_artifacts is None:

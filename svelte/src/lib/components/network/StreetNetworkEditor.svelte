@@ -53,9 +53,9 @@
 		{ value: 'driving', label: 'Driving (OSMnx profile)' }
 	] as const;
 
-	const ORIGIN_MODELS = [
-		{ value: 'street_sample_points', label: 'Street sample points (GHSCI)' },
-		{ value: 'grid', label: 'Grid centroids (industry standard)' }
+	const PEDESTRIAN_SAMPLE_MODELS = [
+		{ value: 'network', label: 'Walkable-network samples (GHSCI)' },
+		{ value: 'grid', label: 'Grid-cell samples' }
 	] as const;
 </script>
 
@@ -77,32 +77,28 @@
 		</SelectField>
 
 		<SelectField
-			label="Origin model"
+			label="Pedestrian sample support"
 			labelClass="text-sm font-semibold tracking-wide"
-			bind:value={sn.origin_model}
-			options={ORIGIN_MODELS}
+			bind:value={sn.pedestrian_sample_model}
+			options={PEDESTRIAN_SAMPLE_MODELS}
 		>
 			{#snippet description()}
-				Where accessibility is measured from. <strong>Street sample points</strong> places origins
-				along the network every 30&nbsp;m (Liu et al. 2022). <strong>Grid centroids</strong> places one
-				origin at each population grid-cell centre (r5py / Conveyal style). Both feed the same indicators
-				— only the origin placement differs.
+				Spatial support for the published pedestrian walkability metrics. Generic accessibility
+				always uses every analysis-grid cell and is unaffected by this setting.
 			{/snippet}
 		</SelectField>
 	</div>
 
-	<!-- Origins: how/where accessibility sample points are placed -->
+	<!-- Specialised pedestrian sampling support. -->
 	{#if sp}
 		<AdvancedSection>
 			<div class="space-y-4">
 				<div>
-					<h3 class="text-sm font-semibold tracking-wide">Origins</h3>
-					<p class="text-xs text-muted-foreground">Where accessibility is sampled from.</p>
+					<h3 class="text-sm font-semibold tracking-wide">Pedestrian samples</h3>
+					<p class="text-xs text-muted-foreground">Used by walkability metrics only.</p>
 				</div>
 
-				<!-- interval_m + clip apply only to street-sampled origins; the backend
-				     ignores them under origin_model='grid' (grid-cell centroids). -->
-				{#if sn.origin_model === 'street_sample_points'}
+				{#if sn.pedestrian_sample_model === 'network'}
 					<div class="space-y-2">
 						<Label for="sn-interval" class="text-sm font-semibold tracking-wide"
 							>Origin spacing (m)</Label

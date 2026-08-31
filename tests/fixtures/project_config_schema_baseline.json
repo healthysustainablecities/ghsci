@@ -371,7 +371,7 @@
           }
         },
         "grid_method": {
-          "default": "raster_pixels",
+          "default": "metric_regular",
           "enum": [
             "raster_pixels",
             "metric_regular",
@@ -389,7 +389,7 @@
               "type": "null"
             }
           ],
-          "default": null,
+          "default": 100.0,
           "title": "Grid Size M",
           "x-ui": {
             "advanced": true
@@ -794,7 +794,7 @@
     },
     "SamplePointsConfig": {
       "additionalProperties": false,
-      "description": "Origin sampling along the street network (Layer-B intent).\n\nThe per-edge knobs (``interval_m``, ``clip_to_grid_cells``,\n``dedup_coincident``, ``exclude_open_space``) apply only under\n``street_network.origin_model=\"street_sample_points\"``; the ``grid`` origin\nmodel places one origin per grid-cell centroid and ignores them.\n``origin_pop_threshold`` is NOT an edge knob \u2014 it filters origins by their\ncell's population and applies under **both** origin models.",
+      "description": "Specialised pedestrian sampling support (Layer-B intent).\n\nThe per-edge knobs (``interval_m``, ``clip_to_grid_cells``,\n``dedup_coincident``, ``exclude_open_space``) apply only under\n``street_network.pedestrian_sample_model=\"network\"``; the ``grid`` model\nplaces one sample per grid cell and ignores them.\n``origin_pop_threshold`` is not an edge knob: it filters pedestrian samples\nby their cell's population under both internal sample strategies. It has no\neffect on generic grid accessibility.",
       "properties": {
         "clip_to_grid_cells": {
           "default": false,
@@ -828,7 +828,7 @@
             "on_missing": "drop",
             "value": 1.0
           },
-          "description": "Drop accessibility origins whose containing grid cell holds fewer than\n``value`` people \u2014 don't sample walkability where it is uncertain anyone\nlives. Enabled at 1 person by default (the standard accessibility contract);\ndisable or retune for expert analyses. ``on_missing`` controls origins with no\npopulation data (outside the grid / a cell with no population): defaults to\n``\"drop\"``, set ``\"keep\"`` to include them. Advanced setting.",
+          "description": "Drop pedestrian samples whose containing grid cell holds fewer than\n``value`` people \u2014 don't sample walkability where it is uncertain anyone\nlives. Enabled at 1 person by default (the published walkability contract);\ndisable or retune for expert analyses. ``on_missing`` controls origins with no\npopulation data (outside the grid / a cell with no population): defaults to\n``\"drop\"``, set ``\"keep\"`` to include them. Advanced setting.",
           "x-ui": {
             "advanced": true
           }
@@ -937,14 +937,14 @@
             "advanced": true
           }
         },
-        "origin_model": {
-          "default": "street_sample_points",
-          "description": "Where accessibility origins come from. ``street_sample_points``\n(default) is the GHSCI method \u2014 points interpolated every ``interval_m``\nalong the network (Liu et al. 2022). ``grid`` is the industry-standard\nmethod \u2014 one origin per population grid-cell centroid (r5py / Conveyal /\nIPEA). Both emit ``sample_point`` features into the *same* indicator graph,\nso the choice never changes an indicator's definition; with ``grid`` each\ncell carries exactly one origin (its centroid), so per-cell aggregation is\nan identity rather than a mean over many points.",
+        "pedestrian_sample_model": {
+          "default": "network",
+          "description": "Spatial support for pedestrian walkability metrics. ``network``\n(default) interpolates points along walkable streets following the\npublished GHSCI method. ``grid`` uses one grid-cell point. This setting has\nno effect on generic grid accessibility.",
           "enum": [
-            "street_sample_points",
+            "network",
             "grid"
           ],
-          "title": "Origin Model",
+          "title": "Pedestrian Sample Model",
           "type": "string"
         },
         "profile": {
@@ -1113,8 +1113,8 @@
       "default": {
         "active_grid_name": null,
         "grid_crs": null,
-        "grid_method": "raster_pixels",
-        "grid_size_m": null,
+        "grid_method": "metric_regular",
+        "grid_size_m": 100.0,
         "round_value": false,
         "threshold": {
           "enabled": false,
@@ -1167,7 +1167,7 @@
           "value": 1.0
         }
       },
-      "description": "Origin sampling along the network (``interval_m``, ``clip_to_grid_cells``).\nReplaces ``sources.sample_points_overrides``."
+      "description": "Pedestrian walkability sampling (``interval_m``, ``clip_to_grid_cells``).\nReplaces ``sources.sample_points_overrides``."
     },
     "sources": {
       "$ref": "#/$defs/ProjectSources"
@@ -1179,12 +1179,12 @@
         "connection_threshold": null,
         "fallback_to_legacy_on_compatibility_error": false,
         "intersection_count_tolerance_m": 12.0,
-        "origin_model": "street_sample_points",
+        "pedestrian_sample_model": "network",
         "profile": "ghsci_pedestrian",
         "retain_all": false,
         "simplify": true
       },
-      "description": "How the routable street network is built from OSM (travel-mode profile,\norigin model, and topology tuning). Replaces the former\n``sources.network_overrides``. Omitted = ``ghsci_pedestrian`` defaults\n(the published GHSCI pedestrian network)."
+      "description": "How the routable street network is built from OSM (travel-mode profile,\npedestrian sample support, and topology tuning). Replaces the former\n``sources.network_overrides``. Omitted = ``ghsci_pedestrian`` defaults\n(the published GHSCI pedestrian network)."
     },
     "target_year": {
       "maximum": 2100,

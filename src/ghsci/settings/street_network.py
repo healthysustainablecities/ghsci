@@ -14,19 +14,16 @@ Resolver-owned plumbing (``feature_type_id``, ``region_record_ref``) and the
 metric ``target_crs`` (derived from the project's ``metric_crs``) are *not* here
 — the user configures intent, the resolver wires identity.
 
-``origin_model`` selects where accessibility origins come from: the GHSCI
-street-sample-point method (points interpolated along the network) or the
-industry-standard grid method (one origin per population grid-cell centroid).
-Both feed the *same* indicator graph at ``sample_point`` grain — the selector
-only changes how origin points are generated, never the indicator definitions
-(indicators stay input-agnostic). Per-edge ``interval_m`` /
-``clip_to_grid_cells`` remain ``SamplePointLoaderParams`` knobs (the fast-follow
-typed ``sample_points`` section), not Layer-B intent.
+``pedestrian_sample_model`` selects the specialised spatial support used by
+the published pedestrian walkability metrics. Generic accessibility derives
+mode-neutral origins from every analysis-grid cell in memory and does not read
+this setting. Per-edge ``interval_m`` / ``clip_to_grid_cells`` remain
+``SamplePointLoaderParams`` knobs in the typed ``sample_points`` section.
 """
 
 from __future__ import annotations
 
-from typing import Literal, Self
+from typing import Any, Literal, Self
 
 from pydantic import (
     BaseModel,
@@ -39,12 +36,10 @@ from pydantic import (
 
 from ghsci.domain import NetworkProfile
 
-# Where accessibility origins come from. ``street_sample_points`` = the GHSCI
-# method (Liu et al. 2022): points interpolated along the network. ``grid`` =
-# the industry-standard method (r5py / Conveyal / IPEA): one origin per
-# population grid-cell centroid. Both produce ``sample_point`` features feeding
-# the same indicator graph.
-OriginModel = Literal["street_sample_points", "grid"]
+# Spatial support used only by the specialised pedestrian/walkability metrics.
+# Generic accessibility origins are derived independently from every analysis
+# grid cell and never pass through the sample-point loader.
+PedestrianSampleModel = Literal["network", "grid"]
 NetworkBuilderBackend = Literal["legacy_osmnx_xml", "columnar_v1"]
 
 
@@ -53,6 +48,24 @@ class StreetNetworkConfig(BaseModel):
 
     model_config = ConfigDict(extra="forbid", use_attribute_docstrings=True)
 
+    @model_validator(mode="before")
+    @classmethod
+    def _migrate_sample_model_key(cls, value: Any) -> Any:
+        """Rewrite persisted pre-grid-accessibility snapshots on read.
+
+        The old key selected generic origins. It now maps only to pedestrian
+        sampling; serialization always emits the new, accurately scoped name.
+        """
+        if not isinstance(value, dict) or "origin_model" not in value:
+            return value
+        migrated = dict(value)
+        old = migrated.pop("origin_model")
+        migrated.setdefault(
+            "pedestrian_sample_model",
+            "network" if old == "street_sample_points" else old,
+        )
+        return migrated
+
     profile: NetworkProfile = "ghsci_pedestrian"
     """Travel mode the network is built for. Selects the OSM edge filter
     (which ways are traversable): ``ghsci_pedestrian`` (default) is the
@@ -60,15 +73,11 @@ class StreetNetworkConfig(BaseModel):
     tag filter. ``walking`` / ``cycling`` / ``driving`` use versioned OSMnx
     2.1 tag semantics. Every profile is built from the same raw PBF path."""
 
-    origin_model: OriginModel = "street_sample_points"
-    """Where accessibility origins come from. ``street_sample_points``
-    (default) is the GHSCI method — points interpolated every ``interval_m``
-    along the network (Liu et al. 2022). ``grid`` is the industry-standard
-    method — one origin per population grid-cell centroid (r5py / Conveyal /
-    IPEA). Both emit ``sample_point`` features into the *same* indicator graph,
-    so the choice never changes an indicator's definition; with ``grid`` each
-    cell carries exactly one origin (its centroid), so per-cell aggregation is
-    an identity rather than a mean over many points."""
+    pedestrian_sample_model: PedestrianSampleModel = "network"
+    """Spatial support for pedestrian walkability metrics. ``network``
+    (default) interpolates points along walkable streets following the
+    published GHSCI method. ``grid`` uses one grid-cell point. This setting has
+    no effect on generic grid accessibility."""
 
     simplify: bool = True
     """Run ``osmnx.simplify_graph`` (collapse degree-2 chain nodes into edge

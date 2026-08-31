@@ -206,7 +206,7 @@ class SamplePointLoaderParams(BaseModel):
 
     origin_model: Literal["street_sample_points", "grid"] = "street_sample_points"
     """Where origin points come from (set by the resolver from
-    ``street_network.origin_model``). ``street_sample_points`` (default)
+    ``street_network.pedestrian_sample_model``). ``street_sample_points`` (default)
     interpolates points every ``interval_m`` along the network;
     ``grid`` emits one origin at each grid-cell centroid (1:1 containment).
     Under ``grid`` the per-edge knobs (``interval_m``, ``clip_to_grid_cells``,
@@ -288,10 +288,10 @@ class SamplePointLoaderParams(BaseModel):
     otherwise."""
 
     origin_pop_threshold: Threshold = Threshold()
-    """Minimum population of an origin's containing grid cell. Applied in the
-    ingestion Filter phase: origins whose cell holds fewer than ``value`` people
-    are dropped, so accessibility is not sampled where it is uncertain anyone
-    lives. Compared against ``round(cell_population)`` (whole-person counts).
+    """Minimum population of a pedestrian sample's containing grid cell.
+    Applied in the ingestion Filter phase: samples whose cell holds fewer than
+    ``value`` people are dropped, so walkability is not sampled where it is
+    uncertain anyone lives. Compared against ``round(cell_population)``.
     The loader param defaults to disabled; ``SamplePointsConfig.origin_pop_threshold``
     (the project-config default) enables it at 1.0 for the standard accessibility
     contract."""

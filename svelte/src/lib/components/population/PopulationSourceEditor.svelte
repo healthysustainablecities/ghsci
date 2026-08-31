@@ -38,7 +38,7 @@
 		const cfg = projectStore.config;
 		if (!cfg.population) cfg.population = {};
 		if (!cfg.population.threshold) cfg.population.threshold = disabledThreshold();
-		if (!cfg.population.grid_method) cfg.population.grid_method = 'raster_pixels';
+		if (!cfg.population.grid_method) cfg.population.grid_method = 'metric_regular';
 		// metric_regular needs a positive cell size (the loader rejects null at
 		// apply); default to 100 m the moment that mode is selected.
 		if (cfg.population.grid_method === 'metric_regular' && cfg.population.grid_size_m == null) {
@@ -54,6 +54,9 @@
 			if (cfg.population.threshold.enabled) cfg.population.threshold = disabledThreshold();
 		} else if (cfg.population.active_grid_name != null) {
 			cfg.population.active_grid_name = null;
+		}
+		if (cfg.population.grid_method === 'raster_pixels' && cfg.population.grid_size_m != null) {
+			cfg.population.grid_size_m = null;
 		}
 		if (cfg.population.grid_method === 'metric_regular' && cfg.population.round_value) {
 			cfg.population.round_value = false;

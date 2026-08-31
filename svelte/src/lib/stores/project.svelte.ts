@@ -27,7 +27,7 @@ export type {
 	GtfsSource,
 	IndicatorsCfg,
 	NetworkProfile,
-	OriginModel,
+	PedestrianSampleModel,
 	OsmExtractSource,
 	OsmMetadata,
 	OsmSource,

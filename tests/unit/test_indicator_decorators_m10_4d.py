@@ -46,12 +46,14 @@ def _all_specs() -> list[Any]:
     import ghsci.indicators.builtins.access_scores as access_scores
     import ghsci.indicators.builtins.accessibility as accessibility
     import ghsci.indicators.builtins.composites as composites
+    import ghsci.indicators.builtins.grid_accessibility as grid_accessibility
     import ghsci.indicators.builtins.population_per_sqkm as population
 
     for module in (
         accessibility,
         access_scores,
         composites,
+        grid_accessibility,
         rollups,
         population,
     ):
@@ -89,14 +91,7 @@ def test_family_5_registers_five_city_aggregations() -> None:
 
 
 def test_total_v1_indicator_count_after_4d() -> None:
-    """48 = 34 (post-Phase-1 unified set) + 14 grid/city promotions added in the
-    indicator-unification Phase 2: 6 Family-4 grid aggregations
-    (pct_access_* for pt_osm_any / public_open_space_large / pt_gtfs_any /
-    pt_gtfs_freq_30 / pt_gtfs_freq_20, plus local_daily_living) + 8 Family-5
-    city aggregations (pop_pct_access_* for convenience / pt_osm_any /
-    public_open_space_any / public_open_space_large / pt_gtfs_any /
-    pt_gtfs_freq_30 / pt_gtfs_freq_20, plus pop_daily_living). The 4 region
-    covariates land in Phase 3 → final 52."""
+    """Nine direct grid scores replace nine sample-to-grid access rollups."""
     assert len(_all_specs()) == 48
 
 
@@ -104,26 +99,25 @@ def test_total_v1_indicator_count_after_4d() -> None:
 
 
 def test_phase2_grid_promotions_register_as_percent() -> None:
-    """The 5 new Family-4 ``pct_access_*`` grid promotions are percent-scaled
-    [0, 100] grid-cell aggregations of their sample-point upstream."""
+    """Grid access scores own their feature inputs and routing directly."""
     _all_specs()
-    pairs = {
-        "pct_access_500m_pt_osm_any_score": "sp_access_pt_osm_any_score",
-        "pct_access_500m_public_open_space_large_score": (
-            "sp_access_public_open_space_large_score"
-        ),
-        "pct_access_500m_pt_gtfs_any_score": "sp_access_pt_gtfs_any_score",
-        "pct_access_500m_pt_gtfs_freq_30_score": "sp_access_pt_gtfs_freq_30_score",
-        "pct_access_500m_pt_gtfs_freq_20_score": "sp_access_pt_gtfs_freq_20_score",
-    }
-    for slug, upstream in pairs.items():
+    for slug in (
+        "pct_access_500m_pt_osm_any_score",
+        "pct_access_500m_public_open_space_large_score",
+        "pct_access_500m_pt_gtfs_any_score",
+        "pct_access_500m_pt_gtfs_freq_30_score",
+        "pct_access_500m_pt_gtfs_freq_20_score",
+    ):
         spec = indicator_registry.get_spec(slug)
         assert spec.result_grain == "grid_cell"
         assert spec.unit == "percent_0_100"
         assert spec.valid_max == 100.0
-        sp = spec.inputs["sp_scores"]
-        assert sp.dependency_indicator_slug == upstream
-        assert sp.grouped_by == "grid_cell"
+        assert set(spec.inputs) == {
+            "network",
+            "grid_cells",
+            "regions",
+            "destinations",
+        }
 
 
 def test_phase2_city_promotions_register_as_percent() -> None:
@@ -178,20 +172,23 @@ def test_phase2_daily_living_aggregations_chain_grid_then_region() -> None:
 # ---- grouped_by direction is correct -------------------------------
 
 
-def test_family_4_groups_sample_point_results_by_grid_cell() -> None:
+def test_grid_accessibility_is_direct_at_grid_grain() -> None:
     _all_specs()
     for slug in (
         "pct_access_500m_fresh_food_market_score",
         "pct_access_500m_convenience_score",
-        "pct_access_500m_pt_any_score",
         "pct_access_500m_public_open_space_any_score",
-        "local_walkability",
     ):
         spec = indicator_registry.get_spec(slug)
         assert spec.result_grain == "grid_cell"
-        sp = spec.inputs["sp_scores"]
-        assert sp.input_kind == "indicator_result"
-        assert sp.grouped_by == "grid_cell"
+        assert spec.inputs["grid_cells"].input_kind == "feature"
+
+    pt_any = indicator_registry.get_spec("pct_access_500m_pt_any_score")
+    assert pt_any.result_grain == "grid_cell"
+    assert pt_any.inputs["osm"].grouped_by is None
+
+    walkability = indicator_registry.get_spec("local_walkability")
+    assert walkability.inputs["sp_scores"].grouped_by == "grid_cell"
 
 
 def test_family_5_groups_grid_cell_inputs_by_region() -> None:
@@ -214,23 +211,6 @@ def test_family_5_groups_grid_cell_inputs_by_region() -> None:
 
 
 # ---- kernel-shape sanity (no worker plumbing) ----------------------
-
-
-def test_family_4_kernel_emits_per_grid_mean() -> None:
-    """Family 4 kernels now receive their grouped-mean inputs as
-    ``dict[parent, float]`` from the worker's SQL-pushdown path
-    (declared via ``IndicatorResultInput(aggregation='mean')``);
-    the kernel just emits one row per (parent, value). The
-    grouped-mean math is exercised separately by
-    ``test_grouped_mean_*`` in ``test_indicator_kernels.py`` and by
-    ``aggregate_by_parent`` contract tests on each backend."""
-    _all_specs()
-    kernel = indicator_registry.get("pct_access_500m_fresh_food_market_score")
-    g0, g1 = _fid("g0"), _fid("g1")
-    sp_scores = {g0: 0.5, g1: 0.9}
-    rows = {r.feature_id: r.value for r in kernel(None, {"sp_scores": sp_scores}, None)}
-    assert rows[g0] == pytest.approx(0.5)
-    assert rows[g1] == pytest.approx(0.9)
 
 
 def test_family_5_kernel_emits_population_weighted_mean() -> None:

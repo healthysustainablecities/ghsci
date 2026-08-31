@@ -7,8 +7,8 @@ anything, mirroring the ``street_network`` section.
 
 They configure the accessibility computation end-to-end:
 
-- :class:`SamplePointsConfig` — where origins are sampled along the network
-  (the ``origin_model`` *selector* lives on ``street_network``; these are the
+- :class:`SamplePointsConfig` — where pedestrian walkability samples are placed
+  (the ``pedestrian_sample_model`` selector lives on ``street_network``; these are the
   per-edge sampling knobs).
 - :class:`PoiConfig` — how OSM is interpreted into POI destination categories
   (taxonomy overlays). (Open space has a fixed legacy definition and takes no
@@ -23,7 +23,7 @@ sample-point *loader*, not an indicator.
 
 Each holds only *operator-facing* knobs. Resolver-owned plumbing
 (``feature_type_id``, ``region_record_ref``, CRS pins, ``pop_attribute_key``,
-``target_year``, ``origin_model``) is wired by the resolver, never configured
+``target_year``, the internal sample model) is wired by the resolver, never configured
 here.
 """
 
@@ -39,14 +39,15 @@ _CONFIG = ConfigDict(extra="forbid", use_attribute_docstrings=True)
 
 
 class SamplePointsConfig(BaseModel):
-    """Origin sampling along the street network (Layer-B intent).
+    """Specialised pedestrian sampling support (Layer-B intent).
 
     The per-edge knobs (``interval_m``, ``clip_to_grid_cells``,
     ``dedup_coincident``, ``exclude_open_space``) apply only under
-    ``street_network.origin_model="street_sample_points"``; the ``grid`` origin
-    model places one origin per grid-cell centroid and ignores them.
-    ``origin_pop_threshold`` is NOT an edge knob — it filters origins by their
-    cell's population and applies under **both** origin models."""
+    ``street_network.pedestrian_sample_model="network"``; the ``grid`` model
+    places one sample per grid cell and ignores them.
+    ``origin_pop_threshold`` is not an edge knob: it filters pedestrian samples
+    by their cell's population under both internal sample strategies. It has no
+    effect on generic grid accessibility."""
 
     model_config = _CONFIG
 
@@ -78,9 +79,9 @@ class SamplePointsConfig(BaseModel):
         default=Threshold(enabled=True, value=1.0, on_missing="drop"),
         json_schema_extra={"x-ui": {"advanced": True}},
     )
-    """Drop accessibility origins whose containing grid cell holds fewer than
+    """Drop pedestrian samples whose containing grid cell holds fewer than
     ``value`` people — don't sample walkability where it is uncertain anyone
-    lives. Enabled at 1 person by default (the standard accessibility contract);
+    lives. Enabled at 1 person by default (the published walkability contract);
     disable or retune for expert analyses. ``on_missing`` controls origins with no
     population data (outside the grid / a cell with no population): defaults to
     ``"drop"``, set ``"keep"`` to include them. Advanced setting."""

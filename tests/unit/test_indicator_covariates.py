@@ -120,12 +120,14 @@ def _all_specs() -> list[Any]:
     import ghsci.indicators.builtins.accessibility as accessibility
     import ghsci.indicators.builtins.composites as composites
     import ghsci.indicators.builtins.covariates as covariates
+    import ghsci.indicators.builtins.grid_accessibility as grid_accessibility
     import ghsci.indicators.builtins.population_per_sqkm as population
 
     for module in (
         accessibility,
         access_scores,
         composites,
+        grid_accessibility,
         rollups,
         covariates,
         population,
