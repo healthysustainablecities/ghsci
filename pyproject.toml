@@ -30,6 +30,7 @@ dependencies = [
     "duckdb==1.5.5",
     "pydantic[email]>=2.13.0",         # M1+ IDL pipeline (everywhere)
     "pydantic-settings>=2.14.0",       # M1 DeploymentConfig
+    "python-dotenv>=1.1",              # direct use in auth/env.py (dotenv_values)
     "pyyaml>=6.0.3",                   # M1 ProjectConfig YAML import/export
     "ruamel.yaml>=0.18.0",             # annotated YAML export (schema-description comments)
     "pycountry>=23.12.11",             # ISO alpha-2 -> alpha-3 for WorldPop population fetch
