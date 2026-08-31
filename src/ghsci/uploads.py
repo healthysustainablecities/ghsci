@@ -13,12 +13,11 @@ it without an import cycle.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+import errno
+from pathlib import Path
+from typing import Any
 
 from ghsci.storage.errors import UnresolvableConfigError
-
-if TYPE_CHECKING:  # annotations only — the module imports Path lazily by convention
-    from pathlib import Path
 
 # Production uploads mode accepts single-file vector datasets only (no
 # Shapefile/sidecar sets). The allowlist the upload gate and apply staging
@@ -28,9 +27,7 @@ SINGLE_FILE_VECTOR_EXTENSIONS = frozenset({".fgb", ".geojson", ".gpkg", ".json"}
 
 def ensure_single_file_vector_upload(path: Any, *, field_label: str) -> None:
     """Production uploads mode supports single-file vector datasets only."""
-    from pathlib import Path as _Path
-
-    suffix = _Path(path).suffix.lower()
+    suffix = Path(path).suffix.lower()
     if suffix not in SINGLE_FILE_VECTOR_EXTENSIONS:
         allowed = ", ".join(sorted(SINGLE_FILE_VECTOR_EXTENSIONS))
         raise UnresolvableConfigError(
@@ -60,9 +57,7 @@ def user_uploads_root(uploads_dir: Any, owner_id: str | None) -> Path:
     would invert the dependency (§9.1).
     """
 
-    from pathlib import Path as _Path
-
-    root = _Path(uploads_dir)
+    root = Path(uploads_dir)
     if owner_id is None:
         return root
     # `u/` namespaces per-user roots so they cannot collide with the legacy
@@ -131,10 +126,9 @@ def sha256_file(path: Any) -> str:
     """Streaming digest — upload payloads are routinely larger than memory."""
 
     import hashlib
-    from pathlib import Path as _Path
 
     digest = hashlib.sha256()
-    with _Path(path).open("rb") as handle:
+    with Path(path).open("rb") as handle:
         for chunk in iter(lambda: handle.read(1024 * 1024), b""):
             digest.update(chunk)
     return digest.hexdigest()
@@ -196,10 +190,9 @@ def stage_source_file(
     import hashlib
     import os
     import tempfile
-    from pathlib import Path as _Path
 
-    root = _Path(uploads_dir).resolve(strict=False)
-    candidate = _Path(source_path)
+    root = Path(uploads_dir).resolve(strict=False)
+    candidate = Path(source_path)
 
     # Compute the relative path of ``candidate`` under ``root`` WITHOUT
     # resolving the candidate's leaf — otherwise a leaf symlink would
@@ -223,7 +216,7 @@ def stage_source_file(
             parent_canonical = candidate.parent.resolve(strict=False)
             resolved = parent_canonical / candidate.name
             allowed = {
-                _Path(p).parent.resolve(strict=False) / _Path(p).name
+                Path(p).parent.resolve(strict=False) / Path(p).name
                 for p in extra_allowed_paths
             }
             if resolved not in allowed:
@@ -235,7 +228,7 @@ def stage_source_file(
             # the single-leaf walk reuses the exact NOFOLLOW/fstat/copy
             # pipeline below, unchanged.
             root = parent_canonical
-            relative = _Path(resolved.name)
+            relative = Path(resolved.name)
 
     parts = relative.parts
     if not parts:
@@ -329,7 +322,7 @@ def stage_source_file(
                     f"{field_label} {source_path!r} does not exist"
                 ) from exc
             except OSError as exc:
-                if exc.errno in (40, 62):
+                if exc.errno == errno.ELOOP:
                     raise UnresolvableConfigError(
                         f"{field_label} "
                         f"{source_path!r} traverses a symlink at "
@@ -382,14 +375,14 @@ def stage_source_file(
                 f"{max_size_bytes:_}."
             )
 
-        staging_root = _Path(staging_dir)
+        staging_root = Path(staging_dir)
         staging_root.mkdir(parents=True, exist_ok=True)
         digest = hashlib.sha256()
         # Track the staged path so we can unlink it on read errors —
         # Codex M6 review #23 caught a leak path where a copy/read
         # exception after NamedTemporaryFile(delete=False) left the
         # empty/partial staged file behind.
-        staged_path: _Path | None = None
+        staged_path: Path | None = None
         try:
             with tempfile.NamedTemporaryFile(
                 dir=staging_root,
@@ -397,7 +390,7 @@ def stage_source_file(
                 suffix=candidate.suffix or "",
                 delete=False,
             ) as out:
-                staged_path = _Path(out.name)
+                staged_path = Path(out.name)
                 with os.fdopen(src_fd, "rb", closefd=False) as fp:
                     while True:
                         buf = fp.read(64 * 1024)

@@ -11,6 +11,7 @@ from __future__ import annotations
 import re
 import time
 from pathlib import Path
+from typing import Any
 
 from ghsci.storage.ids import new_row_id
 from ghsci.storage.sqlite.repositories.workflow import new_id
@@ -32,8 +33,20 @@ def test_row_ids_sort_in_creation_order() -> None:
     millisecond ordering comes from the counter rather than the timestamp — both
     have to hold or the ordering is not usable."""
     first = [new_row_id() for _ in range(20)]
-    time.sleep(0.005)
-    second = [new_row_id() for _ in range(20)]
+    # Mint until the clock's millisecond actually advances, instead of a fixed
+    # sleep hoping it did: deterministic under any scheduler, and the test
+    # still proves cross-millisecond ordering (a UUIDv7's leading 48 bits are
+    # the millisecond timestamp).
+
+    def _ms(value: Any) -> int:
+        return int.from_bytes(value.bytes[:6], "big")
+
+    deadline = time.monotonic() + 2.0
+    probe = new_row_id()
+    while _ms(probe) == _ms(first[-1]):
+        assert time.monotonic() < deadline, "clock stuck within one millisecond"
+        probe = new_row_id()
+    second = [probe] + [new_row_id() for _ in range(19)]
 
     assert first == sorted(first), "ids minted inside one millisecond are unordered"
     assert first + second == sorted(first + second)
