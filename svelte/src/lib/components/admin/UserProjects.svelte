@@ -84,11 +84,15 @@
 		// the prompt resumes the same operation rather than starting a second.
 		const { error: err } = await withRecentMfa(() =>
 			api.POST('/api/v1/admin/projects/{project_id}/transfer', {
-				params: { path: { project_id: project.id } },
-				// The key is ours to choose and must be STABLE for this pair: a retry
-				// after a timeout has to resume the same operation, not start a second
-				// one copying the same files again.
-				body: { dst_owner_id: to, idempotency_key: `admin-transfer:${project.id}:${to}` } as never
+				params: {
+					path: { project_id: project.id },
+					// The key is ours to choose and must be STABLE for this pair: a retry
+					// after a timeout has to resume the same operation, not start a second
+					// one copying the same files again. It rides the Idempotency-Key
+					// header — the API's one idempotency convention.
+					header: { 'Idempotency-Key': `admin-transfer:${project.id}:${to}` }
+				},
+				body: { dst_owner_id: to } as never
 			})
 		);
 		busy = null;
