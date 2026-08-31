@@ -35,7 +35,7 @@ class SessionService:
     def __init__(self, settings: AuthSettings) -> None:
         if settings.secret_key is None:
             raise ValueError("SessionService requires auth.secret_key")
-        self._secret = settings.secret_key
+        self._secret = settings.secret_key.get_secret_value()
         self._member_idle = timedelta(seconds=settings.session_idle_ttl_s)
         self._member_absolute = timedelta(seconds=settings.session_absolute_ttl_s)
         self._admin_idle = timedelta(seconds=settings.admin_session_idle_ttl_s)

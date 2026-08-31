@@ -89,7 +89,12 @@ def admin_deployment_client(
     monkeypatch.setenv("GHSCI_STORAGE__DATA_DIR", str(deployment.storage.data_dir))
     monkeypatch.setenv("GHSCI_AUTH__MODE", "enforced")
     monkeypatch.setenv("GHSCI_AUTH__SENTINEL_PATH", str(deployment.auth.sentinel_path))
-    monkeypatch.setenv("GHSCI_AUTH__SECRET_KEY", deployment.auth.secret_key or "")
+    monkeypatch.setenv(
+        "GHSCI_AUTH__SECRET_KEY",
+        deployment.auth.secret_key.get_secret_value()
+        if deployment.auth.secret_key
+        else "",
+    )
     monkeypatch.setenv(
         "GHSCI_AUTH__TOTP_ENCRYPTION_KEYS", deployment.auth.totp_encryption_keys or ""
     )

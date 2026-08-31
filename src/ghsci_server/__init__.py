@@ -73,13 +73,13 @@ def open_postgres_backend(deployment: DeploymentConfig) -> GlobalBackend:
     from ghsci_server.storage_postgres import PostgresBackend
 
     storage = deployment.storage
-    if not storage.dsn:
+    if storage.dsn is None or not storage.dsn.get_secret_value():
         raise ValueError(
             "storage.backend='postgres' requires storage.dsn "
             "(set GHSCI_STORAGE__DSN); it is empty"
         )
     return PostgresBackend(
-        dsn=storage.dsn,
+        dsn=storage.dsn.get_secret_value(),
         schema=storage.schema_name,
         min_size=storage.pool.min_size,
         max_size=storage.pool.max_size,
