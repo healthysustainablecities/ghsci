@@ -36,6 +36,40 @@ _log = logging.getLogger(__name__)
 # The keys are trusted registry constants; this is defence-in-depth.
 _IDENT_RE = re.compile(r"^[a-z_][a-z0-9_]*$")
 
+#: Units whose baked values are shares/scores OF PEOPLE, so an overview block
+#: must average them over residents rather than over cells — otherwise empty
+#: industrial land drags the zoomed-out picture away from the published
+#: population-weighted metric. Keyed by the unit token, not a slug list, so a
+#: new indicator opts in by declaration. Follow-up candidate: key on
+#: ``indicator_definition.aggregation_method == 'weighted_mean'`` instead —
+#: self-documenting and it would extend to the density covariates — at the
+#: cost of a broader behavior change and another catalog-baseline regen.
+POP_WEIGHTED_UNITS: frozenset[str] = frozenset({"score_0_100"})
+
+
+def pop_weighted_block_agg_sql(slug: str) -> str:
+    """One overview-block column: population-weighted mean, avg()-compatible.
+
+    ``FILTER (WHERE slug IS NOT NULL)`` keeps NULL-valued members out of BOTH
+    sums — matching ``avg()``'s NULL semantics instead of NULL-poisoning the
+    numerator — and a block with no population falls back to the plain mean.
+    The weight is the block members' ``obs_value`` (``population_total``;
+    callers gate on that). Population ALONE, deliberately: the analysis-side
+    ``_weights.effective_population_weight`` contract is strict (missing
+    values raise, overlap fractions participate) and must not grow a lenient
+    display-side variant — an overview block renders whole cells anyway, and
+    boundary slivers are second-order at block scale. Dialect-portable:
+    DuckDB and PostgreSQL both accept aggregate FILTER.
+    """
+    return (
+        f", CASE WHEN sum(coalesce(obs_value, 0))"
+        f" FILTER (WHERE {slug} IS NOT NULL) > 0"
+        f" THEN sum({slug} * coalesce(obs_value, 0))"
+        f" FILTER (WHERE {slug} IS NOT NULL)"
+        f" / sum(coalesce(obs_value, 0)) FILTER (WHERE {slug} IS NOT NULL)"
+        f" ELSE avg({slug}) END AS {slug}"
+    )
+
 
 class _LayerProjection(NamedTuple):
     """SQL fragments and bind parameters shared by the two layer exports."""
@@ -394,6 +428,23 @@ class DuckdbTileReader:
             slugs = slugs[: self.MAX_BAKED_INDICATORS]
         return tuple(slugs)
 
+    def _pop_weighted_slugs(self, slugs: tuple[str, ...]) -> frozenset[str]:
+        """Which of ``slugs`` carry a population-share unit (POP_WEIGHTED_UNITS).
+
+        The base table, not the ``status='active'`` serving view: a
+        deprecated-but-still-baked slug must keep its weighting.
+        """
+        if not slugs:
+            return frozenset()
+        slug_ph = ", ".join("?" for _ in slugs)
+        unit_ph = ", ".join("?" for _ in POP_WEIGHTED_UNITS)
+        rows = self._con.execute(
+            "SELECT slug FROM curated.indicator_definition "
+            f"WHERE slug IN ({slug_ph}) AND unit IN ({unit_ph})",
+            [*slugs, *sorted(POP_WEIGHTED_UNITS)],
+        ).fetchall()
+        return frozenset(str(r[0]) for r in rows)
+
     def _layer_projection(
         self,
         type_slug: str,
@@ -613,6 +664,19 @@ class DuckdbTileReader:
             else ""
         )
         member_obs = ", o.value_numeric AS obs_value" if include_observation else ""
+        # Population-share indicators aggregate over residents at overview
+        # zooms. Gated on THIS observation being population_total: the weight
+        # reads the member CTE's obs_value column, which only exists (and only
+        # means population) under that observation.
+        if include_indicators and include_observation == "population_total":
+            weighted = self._pop_weighted_slugs(include_indicators)
+            if weighted:
+                ind_agg = "".join(
+                    pop_weighted_block_agg_sql(slug)
+                    if slug in weighted
+                    else f", avg({slug}) AS {slug}"
+                    for slug in include_indicators
+                )
         sql = (
             "COPY ("
             # `ind` must be declared before `member` in the same WITH chain,
