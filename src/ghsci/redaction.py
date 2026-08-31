@@ -1,12 +1,14 @@
 """Redaction for anything that gets persisted or served.
 
-The run, task and incident surfaces are **unauthenticated** — this application
-has no auth boundary at all (no security schemes in the OpenAPI document, no
-auth middleware, no perimeter auth in the shipped nginx config). So redacting
-only exported support bundles would be pointless: by then the raw text has
-already been served over ``/api/v1/runs/{id}``. Redaction therefore happens at
-**persistence** time, and the exporter reuses this same object so "redacted" has
-exactly one tested definition rather than two that drift.
+Redaction happens at **persistence** time, and the exporter reuses this same
+object so "redacted" has exactly one tested definition rather than two that
+drift. Persist-time is still the right moment now that the application HAS an
+auth boundary (21_MULTI_USER.md — sessions, ownership, admin gates): the run,
+task and incident surfaces are readable by every project member and by
+administrators who did not run the job, incident text is exported into support
+bundles and lands in logs, and none of those readers should ever see a secret
+that a loader happened to echo. Auth bounds WHO reads; redaction bounds WHAT
+was stored to be read.
 
 Full tracebacks are deliberately out of scope here: they stay in the durable
 worker log, which is filesystem-only and never served.
