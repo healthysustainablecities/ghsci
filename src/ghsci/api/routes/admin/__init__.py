@@ -8,8 +8,10 @@ used to take the whole application over.
 
 One module per resource, mounted on one prefixed router. The shared guards and
 cursors live in ``_shared`` rather than being copied: two administrators
-hitting two admin routes must get the same refusal for the same reason, and a
-second copy of ``require_recent_mfa`` is how one of them stops requiring it.
+hitting two admin routes must get the same refusal for the same reason. The
+§4.9 recent-MFA step-up is the ``require_recent_admin`` dependency
+(``ADMIN_RECENT`` in the route-policy registry), so the structural test proves
+which operations carry it.
 """
 
 from __future__ import annotations

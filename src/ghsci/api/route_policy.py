@@ -34,6 +34,11 @@ class RoutePolicy(Enum):
     AUTHENTICATED = "authenticated"
     #: Active session + confirmed-TOTP administrator.
     ADMIN = "admin"
+    #: ``ADMIN`` inside the ordinary §4.9 recent-MFA window — the
+    #: account-lifecycle mutations (invite create/resend, access-request
+    #: approval, user patch/delete/export, usage sweep, deletion resume,
+    #: project transfer).
+    ADMIN_RECENT = "admin_recent"
     #: Project owner, via AuthorizedProjectDep("read").
     PROJECT_READ = "project_read"
     #: Project owner, via AuthorizedProjectDep("write").
@@ -70,6 +75,7 @@ POLICY_DEPENDENCIES: Final[dict[RoutePolicy, frozenset[str]]] = {
     RoutePolicy.MFA_CHALLENGE: frozenset({"current_identity_pending"}),
     RoutePolicy.AUTHENTICATED: frozenset({"require_session", "current_user"}),
     RoutePolicy.ADMIN: frozenset({"require_admin"}),
+    RoutePolicy.ADMIN_RECENT: frozenset({"require_recent_admin"}),
     RoutePolicy.PROJECT_READ: frozenset(
         {"require_project", "load_project_or_404", "open_readable_project_backend"}
     ),
@@ -126,24 +132,32 @@ ROUTE_POLICIES: Final[tuple[tuple[str, str, RoutePolicy], ...]] = (
         "/api/v1/templates/{template_id}/instantiate",
         RoutePolicy.AUTHENTICATED,
     ),
-    ("POST", "/api/v1/admin/invites", RoutePolicy.ADMIN),
+    ("POST", "/api/v1/admin/invites", RoutePolicy.ADMIN_RECENT),
     ("GET", "/api/v1/admin/invites", RoutePolicy.ADMIN),
-    ("POST", "/api/v1/admin/invites/{invite_id}/resend", RoutePolicy.ADMIN),
+    ("POST", "/api/v1/admin/invites/{invite_id}/resend", RoutePolicy.ADMIN_RECENT),
     ("DELETE", "/api/v1/admin/invites/{invite_id}", RoutePolicy.ADMIN),
     ("GET", "/api/v1/admin/access-requests", RoutePolicy.ADMIN),
-    ("POST", "/api/v1/admin/access-requests/{request_id}/invite", RoutePolicy.ADMIN),
+    (
+        "POST",
+        "/api/v1/admin/access-requests/{request_id}/invite",
+        RoutePolicy.ADMIN_RECENT,
+    ),
     ("PATCH", "/api/v1/admin/access-requests/{request_id}", RoutePolicy.ADMIN),
     ("GET", "/api/v1/admin/users", RoutePolicy.ADMIN),
-    ("POST", "/api/v1/admin/users/export", RoutePolicy.ADMIN),
-    ("POST", "/api/v1/admin/users/usage/refresh", RoutePolicy.ADMIN),
+    ("POST", "/api/v1/admin/users/export", RoutePolicy.ADMIN_RECENT),
+    ("POST", "/api/v1/admin/users/usage/refresh", RoutePolicy.ADMIN_RECENT),
     ("GET", "/api/v1/admin/users/usage/refresh", RoutePolicy.ADMIN),
     ("GET", "/api/v1/admin/users/{user_id}", RoutePolicy.ADMIN),
     ("GET", "/api/v1/admin/users/{user_id}/projects", RoutePolicy.ADMIN),
-    ("PATCH", "/api/v1/admin/users/{user_id}", RoutePolicy.ADMIN),
-    ("DELETE", "/api/v1/admin/users/{user_id}", RoutePolicy.ADMIN),
+    ("PATCH", "/api/v1/admin/users/{user_id}", RoutePolicy.ADMIN_RECENT),
+    ("DELETE", "/api/v1/admin/users/{user_id}", RoutePolicy.ADMIN_RECENT),
     ("GET", "/api/v1/admin/user-deletions/{operation_id}", RoutePolicy.ADMIN),
-    ("POST", "/api/v1/admin/user-deletions/{operation_id}/resume", RoutePolicy.ADMIN),
-    ("POST", "/api/v1/admin/projects/{project_id}/transfer", RoutePolicy.ADMIN),
+    (
+        "POST",
+        "/api/v1/admin/user-deletions/{operation_id}/resume",
+        RoutePolicy.ADMIN_RECENT,
+    ),
+    ("POST", "/api/v1/admin/projects/{project_id}/transfer", RoutePolicy.ADMIN_RECENT),
     ("GET", "/api/v1/catalog/enums", RoutePolicy.AUTHENTICATED),
     ("GET", "/api/v1/catalog/gtfs-feeds", RoutePolicy.AUTHENTICATED),
     ("GET", "/api/v1/catalog/loaders", RoutePolicy.AUTHENTICATED),
