@@ -193,7 +193,7 @@
       "name": "Grid-cell access to convenience store",
       "parameters_json": {
         "additionalProperties": false,
-        "description": "Routing and scoring parameters for one fused grid computation.",
+        "description": "Routing and scoring parameters for one fused grid computation.\n\nKnown naming limitation: the published slugs hardcode ``500m``\n(``pct_access_500m_*``) while ``threshold_m`` is overridable \u2014 a project\nthat overrides the threshold still publishes under the 500 m name. Slugs\nare stable identifiers pinned across baked tiles, baselines and the\nportal, so the name does not follow the parameter; the catalog\ndescription and the project's override record carry the truth.",
         "properties": {
           "accessibility_distance_m": {
             "default": 1500.0,
@@ -245,7 +245,7 @@
       "name": "Grid-cell access to fresh food market",
       "parameters_json": {
         "additionalProperties": false,
-        "description": "Routing and scoring parameters for one fused grid computation.",
+        "description": "Routing and scoring parameters for one fused grid computation.\n\nKnown naming limitation: the published slugs hardcode ``500m``\n(``pct_access_500m_*``) while ``threshold_m`` is overridable \u2014 a project\nthat overrides the threshold still publishes under the 500 m name. Slugs\nare stable identifiers pinned across baked tiles, baselines and the\nportal, so the name does not follow the parameter; the catalog\ndescription and the project's override record carry the truth.",
         "properties": {
           "accessibility_distance_m": {
             "default": 1500.0,
@@ -317,7 +317,7 @@
       "name": "Grid-cell access to transit stop (GTFS)",
       "parameters_json": {
         "additionalProperties": false,
-        "description": "Routing and scoring parameters for one fused grid computation.",
+        "description": "Routing and scoring parameters for one fused grid computation.\n\nKnown naming limitation: the published slugs hardcode ``500m``\n(``pct_access_500m_*``) while ``threshold_m`` is overridable \u2014 a project\nthat overrides the threshold still publishes under the 500 m name. Slugs\nare stable identifiers pinned across baked tiles, baselines and the\nportal, so the name does not follow the parameter; the catalog\ndescription and the project's override record carry the truth.",
         "properties": {
           "accessibility_distance_m": {
             "default": 1500.0,
@@ -369,7 +369,7 @@
       "name": "Grid-cell access to transit stop (GTFS, headway <=20min)",
       "parameters_json": {
         "additionalProperties": false,
-        "description": "Routing and scoring parameters for one fused grid computation.",
+        "description": "Routing and scoring parameters for one fused grid computation.\n\nKnown naming limitation: the published slugs hardcode ``500m``\n(``pct_access_500m_*``) while ``threshold_m`` is overridable \u2014 a project\nthat overrides the threshold still publishes under the 500 m name. Slugs\nare stable identifiers pinned across baked tiles, baselines and the\nportal, so the name does not follow the parameter; the catalog\ndescription and the project's override record carry the truth.",
         "properties": {
           "accessibility_distance_m": {
             "default": 1500.0,
@@ -421,7 +421,7 @@
       "name": "Grid-cell access to transit stop (GTFS, headway <=30min)",
       "parameters_json": {
         "additionalProperties": false,
-        "description": "Routing and scoring parameters for one fused grid computation.",
+        "description": "Routing and scoring parameters for one fused grid computation.\n\nKnown naming limitation: the published slugs hardcode ``500m``\n(``pct_access_500m_*``) while ``threshold_m`` is overridable \u2014 a project\nthat overrides the threshold still publishes under the 500 m name. Slugs\nare stable identifiers pinned across baked tiles, baselines and the\nportal, so the name does not follow the parameter; the catalog\ndescription and the project's override record carry the truth.",
         "properties": {
           "accessibility_distance_m": {
             "default": 1500.0,
@@ -473,7 +473,7 @@
       "name": "Grid-cell access to public transport (OSM)",
       "parameters_json": {
         "additionalProperties": false,
-        "description": "Routing and scoring parameters for one fused grid computation.",
+        "description": "Routing and scoring parameters for one fused grid computation.\n\nKnown naming limitation: the published slugs hardcode ``500m``\n(``pct_access_500m_*``) while ``threshold_m`` is overridable \u2014 a project\nthat overrides the threshold still publishes under the 500 m name. Slugs\nare stable identifiers pinned across baked tiles, baselines and the\nportal, so the name does not follow the parameter; the catalog\ndescription and the project's override record carry the truth.",
         "properties": {
           "accessibility_distance_m": {
             "default": 1500.0,
@@ -525,7 +525,7 @@
       "name": "Grid-cell access to public open space (any size)",
       "parameters_json": {
         "additionalProperties": false,
-        "description": "Routing and scoring parameters for one fused grid computation.",
+        "description": "Routing and scoring parameters for one fused grid computation.\n\nKnown naming limitation: the published slugs hardcode ``500m``\n(``pct_access_500m_*``) while ``threshold_m`` is overridable \u2014 a project\nthat overrides the threshold still publishes under the 500 m name. Slugs\nare stable identifiers pinned across baked tiles, baselines and the\nportal, so the name does not follow the parameter; the catalog\ndescription and the project's override record carry the truth.",
         "properties": {
           "accessibility_distance_m": {
             "default": 1500.0,
@@ -577,7 +577,7 @@
       "name": "Grid-cell access to public open space (>=1.5 ha)",
       "parameters_json": {
         "additionalProperties": false,
-        "description": "Routing and scoring parameters for one fused grid computation.",
+        "description": "Routing and scoring parameters for one fused grid computation.\n\nKnown naming limitation: the published slugs hardcode ``500m``\n(``pct_access_500m_*``) while ``threshold_m`` is overridable \u2014 a project\nthat overrides the threshold still publishes under the 500 m name. Slugs\nare stable identifiers pinned across baked tiles, baselines and the\nportal, so the name does not follow the parameter; the catalog\ndescription and the project's override record carry the truth.",
         "properties": {
           "accessibility_distance_m": {
             "default": 1500.0,

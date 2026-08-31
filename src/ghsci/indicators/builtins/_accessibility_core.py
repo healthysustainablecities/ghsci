@@ -1062,10 +1062,24 @@ def _cutoff_visitor_cls() -> Any:
             def __init__(self, cutoff: float) -> None:
                 self.cutoff = cutoff
                 self.distances: dict[int, float] = {}
+                self._since_abort_check = 0
 
             def discover_vertex(self, v: int, distance: float) -> None:
                 if distance > self.cutoff:
                     raise PruneSearch
+                # Cancellation granularity for the ONE search the grid access
+                # kernels run (a metro super-source search discovers hundreds
+                # of thousands of vertices; without this an in-flight search
+                # pinned a cancelled run — the exact failure _abort.py exists
+                # for, which until now only the density block iterators
+                # honoured). Checked at the START of every 1024-discovery
+                # window — same per-callback cost (one compare + increment),
+                # and a cancelled search dies on its next discovery instead of
+                # up to 1023 later; IndicatorAbortedError propagates out of
+                # rx.dijkstra_search like any visitor exception.
+                if self._since_abort_check == 0:
+                    raise_if_aborted()
+                self._since_abort_check = (self._since_abort_check + 1) % 1024
                 # The int()/float() coercions are deliberate: they pin the key
                 # and value types the callers' dicts and sets are built on, and
                 # they cost nothing measurable next to the callback itself.
