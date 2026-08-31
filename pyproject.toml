@@ -81,7 +81,8 @@ dependencies = [
     "osmnx>=2.1.1",                    # canonical OSM graph semantics; follow latest stable on lock refresh
     # Exact pin: the columnar network core relies on the compiled simplifier's
     # OSMnx-compatible endpoint/chain semantics, certified on Rome at 0.13.0.
-    # Upgrade only with the representative-city semantic parity gate.
+    # Upgrade only with the representative-city semantic parity gate:
+    # scripts/certify_columnar_network_matrix.py (+ its .example.json matrix).
     "pyrosm==0.13.0",
     "rustworkx>=0.17.0",               # M7 graph algorithms
     "scipy>=1.13.0",                   # M10.2 AccessibilityLoader: KDTree spatial index
@@ -172,6 +173,9 @@ extend-exclude = [
     ".venv",
     "build",
     "dist",
+    # Preserved one-shot parity-campaign scripts (2026-07); kept for the audit
+    # trail, not maintained to src/ style.
+    "scripts/parity",
 ]
 
 [tool.ruff.lint]
