@@ -375,15 +375,18 @@ def create_app(
                 task_count,
             )
 
-    # Starlette runs the *last-added* middleware outermost, so order is:
-    #   0. GZipMiddleware (compresses large JSON/MVT responses; skips SSE)
-    #   1. RequestContextMiddleware (adds request_id / traceparent)
-    #   2. SecurityHeadersMiddleware (adds HSTS, CSP, etc.)
-    #   3. CORSMiddleware (handles preflight + emits CORS headers)
+    # Starlette runs the *last-added* middleware outermost. Runtime order,
+    # outermost → innermost, once the factory finishes:
+    #   RequestContextMiddleware  (request_id/traceparent — added LAST, further
+    #                              down, so even the guards' own rejections
+    #                              carry the ids and log with context)
+    #   OriginGuardMiddleware     (auth mode only; added in the auth block)
+    #   GZipMiddleware            (compresses large JSON/MVT responses)
+    #   CORSMiddleware            (preflight + CORS headers)
+    #   BodySizeLimitMiddleware   (rejects oversized bodies before handlers)
+    #   SecurityHeadersMiddleware (adds HSTS, CSP, etc.)
+    #   router
     cors_settings = cors if cors is not None else _DEFAULT_CORS
-    # Outermost (added last): reject oversized bodies before any handler
-    # reads them.
-    app.add_middleware(RequestContextMiddleware)
     app.add_middleware(SecurityHeadersMiddleware, docs_enabled=enable_docs)
     app.add_middleware(
         BodySizeLimitMiddleware,
@@ -516,6 +519,13 @@ def create_app(
         )
         app.include_router(auth_router)
         app.include_router(admin_router)
+
+    # Added last ⇒ true outermost (see the stack comment above): a BodySize 413
+    # or an OriginGuard 403 must carry X-Request-ID/traceparent like every
+    # other response — 17_API_DESIGN.md says "echoed on every response,
+    # including errors", and rejections produced by the guards themselves are
+    # the easy ones to lose.
+    app.add_middleware(RequestContextMiddleware)
 
     # require_session FIRST, then the maintenance lease (§4.1 ordering): an
     # unauthenticated mutating request must be 401'd before it takes a shared
