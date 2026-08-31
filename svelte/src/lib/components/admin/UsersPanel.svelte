@@ -39,6 +39,7 @@
 		type UserSummary
 	} from '$lib/admin/usersTable';
 	import { api } from '$lib/api/client';
+	import { adminUsersQuery, sweepStatusQuery, useAdminActions } from '$lib/admin/usersData.svelte';
 	import { problemMessage } from '$lib/api/submit';
 	import { authStore } from '$lib/stores/auth.svelte';
 	import { Badge } from '$lib/components/ui/badge';
@@ -90,51 +91,46 @@
 		label: String(choice)
 	}));
 
-	let rows = $state<UserRow[]>([]);
-	let summary = $state<UserSummary | null>(null);
-	let projectsPartial = $state(false);
-	let truncated = $state(false);
-	let loaded = $state(false);
-	let refreshing = $state(false);
+	// Reads come from the query layer (usersData.svelte.ts) like everywhere
+	// else in the app; this panel keeps only ACTION state. `error` carries a
+	// failed mutation's message; a failed LOAD renders from the query itself.
+	const usersQuery = adminUsersQuery();
+	const actions = useAdminActions();
+	const rows = $derived<UserRow[]>(usersQuery.data?.rows ?? []);
+	const summary = $derived<UserSummary | null>(usersQuery.data?.summary ?? null);
+	const projectsPartial = $derived(usersQuery.data?.projectsPartial ?? false);
+	const truncated = $derived(usersQuery.data?.truncated ?? false);
+	const loaded = $derived(usersQuery.isSuccess || usersQuery.isError);
+	const loadError = $derived(
+		usersQuery.isError ? problemMessage(usersQuery.error, 'Could not load users.') : null
+	);
 	let error = $state<string | null>(null);
 	let busy = $state<string | null>(null);
 	let exporting = $state(false);
+	const refreshing = $derived(usersQuery.isFetching);
 
 	// --- storage sweep -----------------------------------------------
 	//
 	// A byte count is NEVER rendered without its measurement time. The walk that
 	// produces it takes minutes, so a figure can easily be weeks old, and an
 	// undated number invites reading it as current.
-	let sweep = $state<{
-		running: boolean;
-		accounts_done: number;
-		accounts_total: number;
-		error: string | null;
-	} | null>(null);
-	let sweepPoll: ReturnType<typeof setInterval> | null = null;
-
+	// The sweep poll rides the query layer's own refetchInterval and stops
+	// itself on terminal — the previous bare setInterval was the other data-flow
+	// idiom this panel carried (2026-08-31 review). Enabled only once a sweep
+	// has been started from this panel; the status query self-suspends after.
+	let sweepStarted = $state(false);
+	const sweepQuery = sweepStatusQuery(() => sweepStarted);
+	const sweep = $derived(sweepQuery.data ?? null);
 	const measuredAt = $derived(summary?.storage_measured_at ?? null);
 
-	async function pollSweep() {
-		const { data } = await api.GET('/api/v1/admin/users/usage/refresh', {});
-		if (!data) return;
-		const status = data as typeof sweep & { running: boolean };
-		const wasRunning = sweep?.running ?? false;
-		sweep = status;
-		if (wasRunning && !status.running) {
-			stopPolling();
-			// The results land in one atomic swap at the end, so there is nothing
-			// worth showing until it finishes.
-			await load();
-		}
-	}
-
-	function stopPolling() {
-		if (sweepPoll !== null) {
-			clearInterval(sweepPoll);
-			sweepPoll = null;
-		}
-	}
+	// The results land in one atomic swap when the sweep finishes, so refresh
+	// the table exactly on the running→finished transition.
+	let sweepWasRunning = $state(false);
+	$effect(() => {
+		const running = sweep?.running ?? false;
+		if (sweepWasRunning && !running) void actions.refresh();
+		sweepWasRunning = running;
+	});
 
 	async function startSweep() {
 		error = null;
@@ -145,12 +141,9 @@
 			error = problemMessage(err, 'Could not start the storage measurement.');
 			return;
 		}
-		sweep = { running: true, accounts_done: 0, accounts_total: 0, error: null };
-		stopPolling();
-		sweepPoll = setInterval(() => void pollSweep(), 2000);
+		sweepStarted = true;
+		void sweepQuery.refetch();
 	}
-
-	$effect(() => stopPolling);
 
 	// Closing an account has no undo, so it takes a typed confirmation of the
 	// address: a row in a table is not something anybody can sanity-check.
@@ -235,56 +228,15 @@
 
 	// --- loading -----------------------------------------------------
 
-	export async function load() {
-		refreshing = true;
-		const { data, error: err } = await api.GET('/api/v1/admin/users', {});
-		refreshing = false;
-		if (err) {
-			error = problemMessage(err, 'Could not load users.');
-			loaded = true;
-			return;
-		}
-		const body = data as {
-			items: UserRow[];
-			summary?: UserSummary;
-			projects_partial?: boolean;
-			truncated?: boolean;
-			next_cursor?: string | null;
-		};
-		rows = body.items;
-		summary = body.summary ?? null;
-		projectsPartial = body.projects_partial ?? false;
-		// A response that still carries a cursor, or carries no summary, came from
-		// an older API than this bundle: it is ONE PAGE, so filtering and exporting
-		// it would silently act on a subset. Treat it as truncated and say so.
-		truncated = (body.truncated ?? false) || Boolean(body.next_cursor) || !body.summary;
-		error = null;
-		loaded = true;
-	}
-
-	$effect(() => {
-		void load();
-	});
-
 	async function patch(user: UserRow, body: Record<string, string>) {
 		error = null;
 		busy = user.id;
-		// Role and status changes need recent MFA (§4.9). `withRecentMfa` prompts
-		// and retries rather than making the administrator sign out and back in.
-		const { error: err } = await withRecentMfa(() =>
-			api.PATCH('/api/v1/admin/users/{user_id}', {
-				params: { path: { user_id: user.id } },
-				body: body
-			})
-		);
+		// Role and status changes need recent MFA (§4.9); the shared action
+		// helper prompts, maps the typed RFC 9457 message ("you cannot demote
+		// the last administrator" is the whole message, and the server already
+		// wrote it) and invalidates the users key.
+		error = await actions.patchUser(user.id, body, 'Could not update that user.');
 		busy = null;
-		if (err) {
-			// Typed RFC 9457, not a catch-all string: "you cannot demote the last
-			// administrator" is the whole message, and the server already wrote it.
-			error = problemMessage(err, 'Could not update that user.');
-			return;
-		}
-		await load();
 	}
 
 	function askDelete(user: UserRow) {
@@ -312,12 +264,12 @@
 		// the rest runs in the background.
 		operations = [...operations, data.operation_id];
 		toast.success(`Deleting ${user.email}. This cannot be undone or cancelled.`);
-		await load();
+		await actions.refresh();
 	}
 
 	async function finished(operationId: string) {
 		operations = operations.filter((id) => id !== operationId);
-		await load();
+		await actions.refresh();
 	}
 
 	// --- export ------------------------------------------------------
@@ -395,12 +347,12 @@
 		/>
 	{/if}
 
-	{#if error}
+	{#if error ?? loadError}
 		<InlineMessage
 			variant="error"
-			title={error}
+			title={error ?? loadError ?? ''}
 			actionLabel="Try again"
-			onAction={() => void load()}
+			onAction={() => void actions.refresh()}
 		/>
 	{/if}
 
@@ -502,7 +454,7 @@
 			title="Project counts are unavailable"
 			description="The database is busy, so accounts are shown without their project counts."
 			actionLabel="Try again"
-			onAction={() => void load()}
+			onAction={() => void actions.refresh()}
 		/>
 	{/if}
 
