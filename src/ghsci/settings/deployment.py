@@ -139,14 +139,15 @@ class StorageSettings(BaseModel):
     be correct by naming an adapter this package must not know about (ADR 0007).
     An unknown name fails at ``open_global_backend`` — i.e. at startup, with the
     registered names listed — rather than being silently accepted."""
-    dsn: str | None = None
+    dsn: SecretStr | None = None
     """Connection string for a server-backed adapter; ``None`` for an embedded one.
 
     Separate from ``data_dir`` because they answer different questions and only
     one of them applies at a time: an embedded backend has a path and no server, a
-    server-backed one has a server and no path. Kept a plain string rather than a
-    parsed URL type so a driver-specific DSN passes through untouched — and never
-    logged, because it carries a password."""
+    server-backed one has a server and no path. A ``SecretStr`` wrapping the raw
+    driver-specific string (never a parsed URL type, so it passes through
+    untouched): it carries a password, and the secret type makes "never logged"
+    a property of an accidental ``repr`` rather than a discipline."""
     schema_name: str = "ghsci"
     """Namespace a server-backed adapter owns, for adapters that have one.
 
@@ -632,9 +633,11 @@ class AuthSettings(BaseModel):
 
     mode: Literal["disabled", "bootstrap", "enforced"] = "disabled"
 
-    secret_key: str | None = None
+    secret_key: SecretStr | None = None
     """≥32 bytes. HMACs ip/user-agent hashes, OAuth browser bindings and
-    invite-flow cookies (§4.8). Rotating it never logs anyone out."""
+    invite-flow cookies (§4.8). Rotating it never logs anyone out. A secret
+    type for the same reason as ``mail.password``: an accidental ``repr`` of
+    the config must not print it."""
 
     totp_encryption_keys: str | None = None
     """Versioned AEAD key ring for TOTP secrets (§4.9), distinct from
@@ -748,9 +751,9 @@ class AuthSettings(BaseModel):
     headers (§4.4)."""
 
     google_client_id: str | None = None
-    google_client_secret: str | None = None
+    google_client_secret: SecretStr | None = None
     github_client_id: str | None = None
-    github_client_secret: str | None = None
+    github_client_secret: SecretStr | None = None
 
     allowed_email_domains: list[str] = Field(default_factory=list)
     """Empty = no restriction. Non-empty: invites and OAuth identities must

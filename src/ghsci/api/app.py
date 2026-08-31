@@ -691,7 +691,7 @@ def build_app(
     if auth_settings.mode != "disabled":
         if (
             auth_settings.secret_key is None
-            or len(auth_settings.secret_key.encode("utf-8")) < 32
+            or len(auth_settings.secret_key.get_secret_value().encode("utf-8")) < 32
         ):
             raise ValueError(
                 "GHSCI_AUTH__SECRET_KEY must be set (>=32 bytes) whenever "

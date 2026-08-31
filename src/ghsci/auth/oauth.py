@@ -219,7 +219,7 @@ class OAuthService:
         if settings.secret_key is None:
             raise ValueError("OAuthService requires auth.secret_key")
         self._settings = settings
-        self._secret = settings.secret_key
+        self._secret = settings.secret_key.get_secret_value()
         self._owns_client = http_client is None
         self._client = http_client or httpx.Client(timeout=10.0)
         self._clock = clock
@@ -249,7 +249,7 @@ class OAuthService:
             return None
         if pair[0] is None or pair[1] is None:
             return None
-        return pair[0], pair[1]
+        return pair[0], pair[1].get_secret_value()
 
     def _require_credentials(self, provider: str) -> tuple[str, str]:
         """Credentials, or the terminal error. Keeps the Optional unwrapping in
