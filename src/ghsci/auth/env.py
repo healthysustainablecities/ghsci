@@ -54,7 +54,10 @@ def load_env_file(explicit: Path | None = None) -> Path | None:
     through the environment is legitimate.
     """
 
-    from pydantic_settings.sources import read_env_file
+    # python-dotenv's public API, not pydantic-settings' read_env_file: the
+    # latter is deprecated in 2.15 (removed next release) and its suggested
+    # replacement is a private classmethod. dotenv_values is what it wrapped.
+    from dotenv import dotenv_values
 
     candidates = [explicit] if explicit is not None else default_env_paths()
     for candidate in candidates:
@@ -62,7 +65,7 @@ def load_env_file(explicit: Path | None = None) -> Path | None:
             if explicit is not None:
                 raise FileNotFoundError(f"no such env file: {candidate}")
             continue
-        for key, value in read_env_file(candidate).items():
+        for key, value in dotenv_values(candidate).items():
             name = key.upper()
             # Prefix filter, and environment-wins precedence. Both are
             # documented in the module docstring; neither is incidental.
