@@ -109,6 +109,8 @@ def resolve_apply_args(
     staging_dir: Any | None = None,
     population_cache_dir: Any | None = None,
     gtfs_cache_dir: Any | None = None,
+    cache_catalog_path: Any | None = None,
+    cache_enabled: bool = True,
     transitland_api_key: str | None = None,
     network_builder_backend: str | None = None,
 ) -> ResolvedApplyArgs:
@@ -147,6 +149,8 @@ def resolve_apply_args(
         static_config,
         population_cache_dir=population_cache_dir,
         gtfs_cache_dir=gtfs_cache_dir,
+        cache_catalog_path=cache_catalog_path,
+        cache_enabled=cache_enabled,
         transitland_api_key=transitland_api_key,
         network_builder_backend=network_builder_backend,
     )
@@ -159,6 +163,8 @@ def _shape_apply_args(
     *,
     population_cache_dir: Any | None,
     gtfs_cache_dir: Any | None,
+    cache_catalog_path: Any | None = None,
+    cache_enabled: bool = True,
     transitland_api_key: str | None,
     network_builder_backend: str | None,
 ) -> ResolvedApplyArgs:
@@ -226,6 +232,12 @@ def _shape_apply_args(
             fetch_spec["year"] = project_config.target_year
         raster_grid_params["fetch"] = fetch_spec
         raster_grid_params["fetch_cache_dir"] = str(population_cache_dir)
+        # The catalog binding rides params too: resolve_runtime_params runs
+        # before LoaderContext exists, and `derive` re-validates ctx.params
+        # under extra="forbid" — every injected key is a declared field.
+        if cache_catalog_path is not None:
+            raster_grid_params["fetch_cache_catalog_path"] = str(cache_catalog_path)
+        raster_grid_params["fetch_cache_enabled"] = bool(cache_enabled)
         if project_config.country is not None:
             raster_grid_params["fetch_country_alpha2"] = project_config.country.code
 
@@ -293,6 +305,8 @@ def _shape_apply_args(
         loader_classes=loader_classes,
         params_by_role=params_by_role,
         gtfs_cache_dir=gtfs_cache_dir,
+        cache_catalog_path=cache_catalog_path,
+        cache_enabled=cache_enabled,
         transitland_api_key=transitland_api_key,
         network_builder_backend=network_builder_backend,
     )
@@ -324,6 +338,8 @@ def _shape_osm_chain(
     loader_classes: list[type],
     params_by_role: dict[str, dict[str, Any]],
     gtfs_cache_dir: Any | None = None,
+    cache_catalog_path: Any | None = None,
+    cache_enabled: bool = True,
     transitland_api_key: str | None = None,
     network_builder_backend: str | None = None,
 ) -> None:
@@ -485,6 +501,9 @@ def _shape_osm_chain(
                 "DeploymentConfig.cache.dir_for('gtfs'). Pass gtfs_cache_dir."
             )
         gtfs_params["fetch_cache_dir"] = str(gtfs_cache_dir)
+        if cache_catalog_path is not None:
+            gtfs_params["fetch_cache_catalog_path"] = str(cache_catalog_path)
+        gtfs_params["fetch_cache_enabled"] = bool(cache_enabled)
         gtfs_params["transitland_api_key"] = transitland_api_key
     # Apply-window knobs from the FIRST entry; entries 2..N must agree.
     for optional_key in _GTFS_APPLY_WINDOW_KNOBS:

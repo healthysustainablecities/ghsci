@@ -80,6 +80,18 @@ class RasterGridLoaderParams(BaseModel):
     (``DeploymentConfig.cache.dir / 'population'``). Required when
     ``fetch`` is set."""
 
+    fetch_cache_catalog_path: str | None = None
+    """Resolver-injected: the shared Tier-1 artifact catalog (SQLite) path, so
+    Mode-B downloads land as leased, budgeted artifacts through the same
+    ``get_or_build_cached_at`` discipline as the OSM extract. ``None`` (tests,
+    catalog-less runs) falls back to the plain filesystem primitive. A
+    declared field because ``derive`` re-validates ``ctx.params`` under
+    ``extra="forbid"`` — every resolver-injected key must exist here."""
+
+    fetch_cache_enabled: bool = True
+    """Resolver-injected mirror of ``DeploymentConfig.cache.enabled`` for the
+    Mode-B fetch path, which runs before ``LoaderContext`` exists."""
+
     fetch_country_alpha2: str | None = None
     """Resolver-injected: project ISO 3166-1 alpha-2 country code, used to
     select WorldPop's per-country raster."""
@@ -606,8 +618,14 @@ class RasterGridLoader:
         country_alpha2 = params.get("fetch_country_alpha2")
         if country_alpha2 is None and spec.provider == "worldpop":
             country_alpha2 = region_aoi_country_alpha2(region, prefer_buffered=False)
+        catalog_path = params.get("fetch_cache_catalog_path")
         local_path = fetch_population_raster(
-            spec, bbox, country_alpha2, Path(cache_dir)
+            spec,
+            bbox,
+            country_alpha2,
+            Path(cache_dir),
+            cache_catalog_path=Path(catalog_path) if catalog_path else None,
+            cache_enabled=bool(params.get("fetch_cache_enabled", True)),
         )
         return {
             **params,

@@ -77,6 +77,8 @@ def download_to_file(
     timeout_s: float,
     allow_missing: bool = False,
     transport: Any = None,
+    headers: dict[str, str] | None = None,
+    label: str = "source fetch",
 ) -> bool:
     """Stream ``url`` to ``dest`` via :func:`atomic_write` (``.part`` temp then
     atomic rename). Returns ``True`` on success. With ``allow_missing`` a 404
@@ -105,13 +107,13 @@ def download_to_file(
             httpx.Client(
                 transport=transport, follow_redirects=True, timeout=timeout
             ) as client,
-            client.stream("GET", url) as response,
+            client.stream("GET", url, headers=headers) as response,
         ):
             if response.status_code == 404 and allow_missing:
                 return False  # sparse-tile 404 → leave dest untouched
             if response.status_code != 200:
                 raise RuntimeError(
-                    f"population fetch failed: HTTP {response.status_code} for {url}"
+                    f"{label} failed: HTTP {response.status_code} for {url}"
                 )
             with part.open("wb") as fh:
                 for chunk in response.iter_bytes(_DOWNLOAD_CHUNK):

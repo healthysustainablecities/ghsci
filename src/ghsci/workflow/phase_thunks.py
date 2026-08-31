@@ -446,6 +446,12 @@ def data_preparation_thunks(
                 static_config=static,
                 population_cache_dir=paths.population_cache_dir,
                 gtfs_cache_dir=paths.gtfs_cache_dir,
+                cache_catalog_path=paths.cache_catalog_path,
+                cache_enabled=(
+                    context.deployment.cache.enabled
+                    if context.deployment is not None
+                    else True
+                ),
                 transitland_api_key=paths.transitland_api_key,
                 network_builder_backend=network_backend,
             )

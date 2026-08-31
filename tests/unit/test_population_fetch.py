@@ -98,24 +98,34 @@ def test_fetch_spec_defaults_and_strict() -> None:
 # ---- WorldPop fetch (cache + window, no real network) ---------------------
 
 
+def _wp(spec, iso3, bbox, cache):  # noqa: ANN001, ANN202 - thin call shim
+    """`_fetch_worldpop` with the catalog unbound (the filesystem fallback)."""
+    return _fetch_worldpop(
+        spec, iso3, bbox, cache, cache_catalog_path=None, cache_enabled=True
+    )
+
+
 @pytest.mark.unit
 def test_fetch_worldpop_windows_cached_country_file(tmp_path: Path) -> None:
-    """A pre-placed ``_src`` country file forces the cache path (no download)
-    and produces a valid 4326 AOI clip; a second call is a cache hit."""
+    """A pre-placed country-source artifact forces the cache path (no
+    download) and produces a valid 4326 AOI clip; a second call is a hit."""
     import rasterio
 
+    from ghsci.loaders._artifact_cache import fingerprint
+
     cache = tmp_path / "popcache"
-    src = cache / "_src" / "worldpop_constrained_ESP_2024.tif"
+    src_key = fingerprint("population_worldpop_src", "constrained", "ESP", 2024)
+    src = cache / "src" / src_key / "worldpop_constrained_ESP_2024.tif"
     src.parent.mkdir(parents=True, exist_ok=True)
     write_population_raster(src, **_COUNTRY_KW)
 
     spec = PopulationFetchSpec(provider="worldpop", year=2024, variant="constrained")
-    out = _fetch_worldpop(spec, "ESP", _AOI, cache)
-    assert out.exists() and out.parent == cache
+    out = _wp(spec, "ESP", _AOI, cache)
+    assert out.exists() and out.is_relative_to(cache / "clip")
     with rasterio.open(out) as r:
         assert str(r.crs) == "EPSG:4326"
         assert r.width > 0 and r.height > 0
-    assert _fetch_worldpop(spec, "ESP", _AOI, cache) == out  # cache hit
+    assert _wp(spec, "ESP", _AOI, cache) == out  # cache hit
 
 
 @pytest.mark.unit
@@ -124,14 +134,14 @@ def test_fetch_worldpop_downloads_when_not_cached(
 ) -> None:
     calls: list[str] = []
 
-    def fake_download(url: str, dest: Path, *, timeout_s: float) -> None:
+    def fake_download(url: str, dest: Path, **_kw: object) -> None:
         calls.append(url)
         dest.parent.mkdir(parents=True, exist_ok=True)
         write_population_raster(dest, **_COUNTRY_KW)
 
     monkeypatch.setattr(pf, "download_to_file", fake_download)
     spec = PopulationFetchSpec(provider="worldpop", year=2024, variant="constrained")
-    out = _fetch_worldpop(spec, "ESP", _AOI, tmp_path / "c")
+    out = _wp(spec, "ESP", _AOI, tmp_path / "c")
     assert out.exists()
     assert len(calls) == 1 and "R2025A/2024/ESP" in calls[0]
 
@@ -142,7 +152,7 @@ def test_fetch_worldpop_clamps_year_to_variant_range(
 ) -> None:
     urls: list[str] = []
 
-    def fake_download(url: str, dest: Path, *, timeout_s: float) -> None:
+    def fake_download(url: str, dest: Path, **_kw: object) -> None:
         urls.append(url)
         dest.parent.mkdir(parents=True, exist_ok=True)
         write_population_raster(dest, **_COUNTRY_KW)
@@ -150,20 +160,23 @@ def test_fetch_worldpop_clamps_year_to_variant_range(
     monkeypatch.setattr(pf, "download_to_file", fake_download)
     # Unconstrained covers 2000-2020; a 2030 request clamps to 2020.
     spec = PopulationFetchSpec(provider="worldpop", year=2030, variant="unconstrained")
-    out = _fetch_worldpop(spec, "ESP", _AOI, tmp_path / "c")
+    out = _wp(spec, "ESP", _AOI, tmp_path / "c")
     assert "Global_2000_2020" in urls[0] and "2020" in urls[0]
     assert "2020" in out.name
 
 
 @pytest.mark.unit
-def test_fetch_worldpop_no_overlap_raises(tmp_path: Path) -> None:
-    cache = tmp_path / "c"
-    src = cache / "_src" / "worldpop_constrained_ESP_2024.tif"
-    src.parent.mkdir(parents=True, exist_ok=True)
-    write_population_raster(src, **_COUNTRY_KW)
+def test_fetch_worldpop_no_overlap_raises(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fake_download(url: str, dest: Path, **_kw: object) -> None:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        write_population_raster(dest, **_COUNTRY_KW)
+
+    monkeypatch.setattr(pf, "download_to_file", fake_download)
     spec = PopulationFetchSpec(provider="worldpop", year=2024, variant="constrained")
     with pytest.raises(ValueError, match="does not overlap"):
-        _fetch_worldpop(spec, "ESP", (10.0, 40.0, 11.0, 41.0), cache)
+        _wp(spec, "ESP", (10.0, 40.0, 11.0, 41.0), tmp_path / "c")
 
 
 @pytest.mark.unit
@@ -207,14 +220,12 @@ def _fake_ghsl_tile(only: tuple[int, int] | None = (7, 17)):  # noqa: ANN202
         epoch: int,
         row: int,
         col: int,
-        cache_dir: Path,
+        tile_dir: Path,
         timeout_s: float,
-        *,
-        force_refetch: bool = False,
     ) -> Path | None:
         if only is None or (row, col) != only:
             return None
-        tif = cache_dir / "_src" / f"ghsl_E{epoch}_R{row}_C{col}.tif"
+        tif = tile_dir / f"ghsl_E{epoch}_R{row}_C{col}.tif"
         tif.parent.mkdir(parents=True, exist_ok=True)
         write_population_raster(tif, **_COUNTRY_KW)
         return tif
@@ -257,16 +268,17 @@ def test_fetch_ghsl_skips_ocean_tiles(
 
 
 @pytest.mark.unit
-def test_ghsl_tile_cached_tif_skips_download(
+def test_ghsl_tile_already_extracted_in_tile_dir_skips_download(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """An already-extracted tile tif is a cache hit — no download."""
+    """Within one clip build's staging, an already-extracted tile is reused —
+    tiles no longer persist ACROSS builds (they were the unbudgeted bytes; the
+    clip artifact is the durable, catalogued product now)."""
     calls: list[str] = []
     monkeypatch.setattr(
         pf, "download_to_file", lambda url, *a, **k: calls.append(url) or True
     )
-    tif = tmp_path / "_src" / "ghsl_E2025_R7_C17.tif"
-    tif.parent.mkdir(parents=True, exist_ok=True)
+    tif = tmp_path / "ghsl_E2025_R7_C17.tif"
     tif.write_bytes(b"cached")
 
     out = pf._download_extract_ghsl_tile(2025, 7, 17, tmp_path, 60.0)
@@ -275,62 +287,32 @@ def test_ghsl_tile_cached_tif_skips_download(
 
 
 @pytest.mark.unit
-def test_ghsl_tile_force_refetch_bypasses_tif_and_zip_cache(
+def test_fetch_ghsl_force_refetch_rebuilds_the_clip_artifact(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """``force_refetch=True`` ignores BOTH the cached tif and the cached zip
-    (mirroring the WorldPop ``_src`` guard) and re-downloads + re-extracts."""
-    calls: list[str] = []
+    """``force_refetch`` forces a clip REBUILD (tiles re-download into fresh
+    staging); without it a second call is a pure cache hit."""
+    builds: list[int] = []
 
-    def fake_download(
-        url: str, dest: Path, *, timeout_s: float, allow_missing: bool = False
-    ) -> bool:
-        calls.append(url)
-        _write_fake_ghsl_zip(dest, b"fresh-tif")
-        return True
-
-    monkeypatch.setattr(pf, "download_to_file", fake_download)
-    src = tmp_path / "_src"
-    src.mkdir(parents=True, exist_ok=True)
-    (src / "ghsl_E2025_R7_C17.tif").write_bytes(b"stale-tif")
-    _write_fake_ghsl_zip(src / "ghsl_E2025_R7_C17.zip", b"stale-zip-tif")
-
-    out = pf._download_extract_ghsl_tile(
-        2025, 7, 17, tmp_path, 60.0, force_refetch=True
-    )
-    assert len(calls) == 1
-    assert out is not None and out.read_bytes() == b"fresh-tif"
-
-
-@pytest.mark.unit
-def test_fetch_ghsl_passes_force_refetch_to_tile_download(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """``_fetch_ghsl`` threads ``spec.force_refetch`` into the per-tile
-    download (the prior code dropped it — a force refetch silently reused
-    the cached tile tif)."""
-    seen: dict[str, bool] = {}
-
-    def fake_tile(
-        epoch: int,
-        row: int,
-        col: int,
-        cache_dir: Path,
-        timeout_s: float,
-        *,
-        force_refetch: bool = False,
+    def counting_tile(
+        epoch: int, row: int, col: int, tile_dir: Path, timeout_s: float
     ) -> Path | None:
-        seen["force_refetch"] = force_refetch
-        tif = cache_dir / "_src" / f"ghsl_E{epoch}_R{row}_C{col}.tif"
-        tif.parent.mkdir(parents=True, exist_ok=True)
+        if (row, col) != (7, 17):
+            return None
+        builds.append(1)
+        tif = tile_dir / f"ghsl_E{epoch}_R{row}_C{col}.tif"
         write_population_raster(tif, **_COUNTRY_KW)
         return tif
 
-    monkeypatch.setattr(pf, "_download_extract_ghsl_tile", fake_tile)
-    spec = PopulationFetchSpec(provider="ghsl", year=2024, force_refetch=True)
-    out = fetch_population_raster(spec, _AOI, None, tmp_path)
-    assert out.exists()
-    assert seen["force_refetch"] is True
+    monkeypatch.setattr(pf, "_download_extract_ghsl_tile", counting_tile)
+    spec = PopulationFetchSpec(provider="ghsl", year=2024)
+    first = fetch_population_raster(spec, _AOI, None, tmp_path)
+    again = fetch_population_raster(spec, _AOI, None, tmp_path)
+    assert first == again and len(builds) == 1  # warm: no tile downloads
+
+    forced = spec.model_copy(update={"force_refetch": True})
+    fetch_population_raster(forced, _AOI, None, tmp_path)
+    assert len(builds) == 2  # forced: staging rebuilt, tiles re-fetched
 
 
 @pytest.mark.unit
@@ -340,8 +322,7 @@ def test_ghsl_tile_extract_failure_leaves_no_part_file(
     """If the tif extraction fails mid-way (e.g. the atomic rename), the
     ``.part`` temp must be cleaned up — same try/finally discipline as every
     other writer in the module."""
-    src = tmp_path / "_src"
-    _write_fake_ghsl_zip(src / "ghsl_E2025_R7_C17.zip")
+    _write_fake_ghsl_zip(tmp_path / "ghsl_E2025_R7_C17.zip")
 
     def boom(self: Path, target: Path) -> Path:
         raise OSError("simulated rename failure")
@@ -349,8 +330,8 @@ def test_ghsl_tile_extract_failure_leaves_no_part_file(
     monkeypatch.setattr(Path, "replace", boom)
     with pytest.raises(OSError, match="simulated rename failure"):
         pf._download_extract_ghsl_tile(2025, 7, 17, tmp_path, 60.0)
-    assert not list(src.glob("*.part*"))
-    assert not (src / "ghsl_E2025_R7_C17.tif").exists()
+    assert not list(tmp_path.glob("*.part*"))
+    assert not (tmp_path / "ghsl_E2025_R7_C17.tif").exists()
 
 
 @pytest.mark.unit
@@ -402,7 +383,14 @@ def test_fetch_worldpop_concurrent_callers_download_once(
 
     def fetch() -> None:
         results.append(
-            pf._fetch_worldpop(spec, "ITA", (7.0, 45.0, 8.0, 45.5), tmp_path)
+            pf._fetch_worldpop(
+                spec,
+                "ITA",
+                (7.0, 45.0, 8.0, 45.5),
+                tmp_path,
+                cache_catalog_path=None,
+                cache_enabled=True,
+            )
         )
 
     threads = [threading.Thread(target=fetch) for _ in range(2)]
@@ -562,6 +550,7 @@ def test_resolve_runtime_params_fetches_and_injects(
         bbox: tuple[float, float, float, float],
         alpha2: str | None,
         cache_dir: Path,
+        **_kw: object,
     ) -> Path:
         seen["provider"] = spec.provider
         seen["alpha2"] = alpha2
@@ -614,6 +603,7 @@ def test_resolve_runtime_params_fetches_buffered_bbox_when_requested(
         bbox: tuple[float, float, float, float],
         alpha2: str | None,
         cache_dir: Path,
+        **_kw: object,
     ) -> Path:
         seen["bbox"] = bbox
         return clip
@@ -665,6 +655,7 @@ def test_resolve_runtime_params_prefers_explicit_worldpop_country(
         bbox: tuple[float, float, float, float],
         alpha2: str | None,
         cache_dir: Path,
+        **_kw: object,
     ) -> Path:
         seen["alpha2"] = alpha2
         return clip
@@ -700,3 +691,41 @@ def test_resolve_runtime_params_requires_cache_dir(tmp_path: Path) -> None:
     }
     with pytest.raises(ValueError, match="fetch_cache_dir"):
         RasterGridLoader.resolve_runtime_params(params, {"region": object()})
+
+
+@pytest.mark.unit
+def test_worldpop_bytes_land_in_the_bound_catalog(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The PR's core claim: with a catalog bound, BOTH population artifacts
+    (country source + AOI clip) become leased catalog rows — inside the
+    shared-cache budget, GC and verification — instead of bare files."""
+    from ghsci.cache import artifact_cache_for
+
+    def fake_download(url: str, dest: Path, **_kw: object) -> None:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        write_population_raster(dest, **_COUNTRY_KW)
+
+    monkeypatch.setattr(pf, "download_to_file", fake_download)
+    catalog = tmp_path / "global.sqlite"
+    spec = PopulationFetchSpec(provider="worldpop", year=2024, variant="constrained")
+
+    out = _fetch_worldpop(
+        spec,
+        "ESP",
+        _AOI,
+        tmp_path / "pop",
+        cache_catalog_path=catalog,
+        cache_enabled=True,
+    )
+
+    assert out.exists()
+    records = artifact_cache_for(str(catalog.resolve()))._repo.list_artifacts()
+    kinds = sorted(r.artifact_kind for r in records)
+    assert kinds == ["population_clip", "population_source"]
+    assert all(r.state == "ready" and r.size_bytes > 0 for r in records)
+    # No stray bare files outside the catalog's generation dirs: everything
+    # under the population root belongs to a recorded landing path.
+    recorded = {Path(r.landing_path).resolve() for r in records}
+    for f in (tmp_path / "pop").rglob("*.tif"):
+        assert any(f.resolve().is_relative_to(root) for root in recorded), f
