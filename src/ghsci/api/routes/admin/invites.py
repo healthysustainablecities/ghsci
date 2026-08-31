@@ -9,7 +9,7 @@ from typing import Annotated
 from fastapi import APIRouter, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, EmailStr
 
-from ghsci.api.auth_dependencies import AdminDep
+from ghsci.api.auth_dependencies import AdminDep, RecentAdminDep
 from ghsci.api.auth_errors import AuthUnavailableProblem
 from ghsci.api.routes.admin._shared import (
     DEFAULT_ADMIN_PAGE,
@@ -26,7 +26,6 @@ from ghsci.api.routes.admin._shared import (
     encode_cursor,
     invite_url_for,
     no_store,
-    require_recent_mfa,
     runtime_for,
 )
 from ghsci.auth.audit import audit
@@ -125,9 +124,8 @@ def _out(invite: AuthInvite) -> InviteOut:
 
 @router.post("/invites", status_code=201, response_model=InviteIssued)
 def create_invite(
-    body: InviteCreate, request: Request, response: Response, admin: AdminDep
+    body: InviteCreate, request: Request, response: Response, admin: RecentAdminDep
 ) -> InviteIssued:
-    require_recent_mfa(request, admin)
     runtime = runtime_for(request)
     now = utcnow()
 
@@ -222,7 +220,7 @@ def list_invites(
 
 @router.post("/invites/{invite_id}/resend", response_model=InviteIssued)
 def resend_invite(
-    invite_id: uuid.UUID, request: Request, response: Response, admin: AdminDep
+    invite_id: uuid.UUID, request: Request, response: Response, admin: RecentAdminDep
 ) -> InviteIssued:
     """Mint a fresh link on the SAME invitation and send it again.
 
@@ -242,7 +240,6 @@ def resend_invite(
     blocking SMTP call on the event loop.
     """
 
-    require_recent_mfa(request, admin)
     runtime = runtime_for(request)
     now = utcnow()
     invite_key = AuthInviteId(invite_id)

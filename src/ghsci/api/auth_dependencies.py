@@ -254,6 +254,25 @@ def require_admin_gate(
 AdminGateDep = Annotated[Identity | None, Depends(require_admin_gate)]
 
 
+def require_recent_admin(
+    admin: Annotated[Identity, Depends(require_admin)],
+    runtime: AuthRuntimeDep,
+) -> Identity:
+    """``admin_recent`` — :func:`require_admin` plus the ordinary §4.9
+    recent-MFA window: a walk-away session must not be usable to take the
+    application over, so the account-lifecycle mutations (invites, role and
+    status changes, deletion, transfer, export) all re-verify. A named
+    dependency, not an in-handler call, so the route-policy structural test
+    proves every such operation carries it. Distinct from
+    :func:`require_recent_admin_gate` (mode-aware, catastrophic window, for
+    the ``/system`` surface)."""
+
+    checked = _require_runtime(runtime)
+    if not checked.sessions.has_recent_mfa(admin.session, now=utcnow()):
+        raise RecentMfaRequiredProblem()
+    return admin
+
+
 def require_recent_admin_gate(
     request: Request,
     admin: AdminGateDep,
@@ -310,4 +329,5 @@ CurrentUserDep = Annotated[Identity, Depends(current_user)]
 PendingIdentityDep = Annotated[Identity, Depends(current_identity_pending)]
 OptionalIdentityDep = Annotated[Identity | None, Depends(optional_identity)]
 AdminDep = Annotated[Identity, Depends(require_admin)]
+RecentAdminDep = Annotated[Identity, Depends(require_recent_admin)]
 SessionDep = Annotated[Identity | None, Depends(require_session)]

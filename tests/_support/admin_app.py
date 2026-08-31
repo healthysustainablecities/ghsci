@@ -52,7 +52,10 @@ def deployment_for(tmp_path: Path) -> DeploymentConfig:
             # Into the test's own tmp dir: the default is relative to the working
             # directory, so leaving it would append run lineage into ./logs.
             "lineage": {"transport": "file", "file_path": str(tmp_path / "lineage")},
-            "auth": auth.model_dump(mode="json"),
+            # Python-mode dump, NOT mode="json": the auth secrets are
+            # ``SecretStr`` and a JSON dump masks them to ``**********``,
+            # which fails the >=32-byte startup check.
+            "auth": auth.model_dump(),
         }
     )
 
