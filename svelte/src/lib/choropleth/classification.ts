@@ -2,7 +2,7 @@
 // class breaks under a chosen method + class count. No Svelte / MapLibre / colour —
 // this is the data→breaks step, reusable by ANY choropleth (Explore map, Results
 // map, legend, histogram). Colour mapping lives in `scale.ts` + `palettes.ts`; the
-// MapLibre paint expressions live in `components/explore/paint.ts`. Methods sit in a
+// MapLibre paint expressions live in `components/layers/paint.ts`. Methods sit in a
 // small registry so adding/removing one is local.
 import { quantileSorted } from 'd3-array';
 import { ckmeans } from 'simple-statistics';

@@ -2,7 +2,7 @@ import { render } from 'vitest-browser-svelte';
 import { expect, test } from 'vitest';
 import DistributionChart from './DistributionChart.svelte';
 import { choroplethScale } from '$lib/choropleth';
-import { paletteRamp } from '$lib/components/explore/palettes';
+import { paletteRamp } from '$lib/components/layers/palettes';
 import { ResultsSelection } from '$lib/stores/resultsSelection.svelte';
 
 // A sample_point metric carries one value per point, and real projects have a lot

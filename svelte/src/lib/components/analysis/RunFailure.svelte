@@ -18,7 +18,7 @@
 		technicalDetails,
 		type FailedStep
 	} from '$lib/api/diagnostics';
-	import { roleFromNodeRef, stepLabel } from '$lib/components/explore/pipelineSteps';
+	import { roleFromNodeRef, stepLabel } from '$lib/components/layers/pipelineSteps';
 	import { settingsHref } from '$lib/nav/paths';
 	import { emailReportUrl } from '$lib/beta/report';
 
