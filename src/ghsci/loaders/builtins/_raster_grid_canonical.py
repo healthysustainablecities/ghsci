@@ -223,7 +223,6 @@ def emit_canonical_grid(
     to remove — and would drop cells out of the choropleth, out of the region's
     containment descendants and out of grid-grain density.
     """
-    import pyproj
     import rasterio
     import shapely.ops as sops
 
@@ -284,9 +283,9 @@ def emit_canonical_grid(
         # Never "close enough": a half-pixel-off source passes a global conservation
         # check while assigning every total to the wrong cell.
         congruence = grid.congruence(src.crs, src.transform)
-        to_grid = pyproj.Transformer.from_crs(
-            "EPSG:4326", grid.crs, always_xy=True
-        ).transform
+        from ghsci.spatial.geo import _transformer
+
+        to_grid = _transformer("EPSG:4326", grid.crs).transform
         region_grid = sops.transform(
             to_grid,
             shapely.segmentize(

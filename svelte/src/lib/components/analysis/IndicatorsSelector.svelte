@@ -5,7 +5,7 @@
 	import { Check, ChevronsUpDown, Grid2x2, Grid2x2X, Search } from '@lucide/svelte';
 	import { Command, Popover } from 'bits-ui';
 	import { TOUR_ANCHORS } from '$lib/onboarding/tourAnchors';
-	import type { AnalysisWorkspace } from '$lib/state/analysisWorkspace';
+	import type { AnalysisWorkspace } from '$lib/analysis/workspace';
 
 	let { workspace }: { workspace: AnalysisWorkspace } = $props();
 	let open = $state(false);

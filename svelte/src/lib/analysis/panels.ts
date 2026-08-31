@@ -10,7 +10,7 @@
 // every user's open/closed state. Order here is the order on screen, in both the
 // expanded rail and the collapsed icon strip.
 import { ChartColumn, Layers, MapPinned } from '@lucide/svelte';
-import type { AnalysisPanel } from '$lib/state/analysisWorkspace';
+import type { AnalysisPanel } from '$lib/analysis/workspace';
 import DistributionPanel from '$lib/components/analysis/panels/DistributionPanel.svelte';
 import CitySummaryPanel from '$lib/components/analysis/panels/CitySummaryPanel.svelte';
 import MapLayersPanel from '$lib/components/analysis/panels/MapLayersPanel.svelte';
