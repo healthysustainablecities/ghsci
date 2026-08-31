@@ -7,7 +7,7 @@
 	// place: aggregation belongs to the compute layer, this tier only formats.
 	import { compact } from '$lib/utils';
 	import { Skeleton } from '$lib/components/ui/skeleton';
-	import type { AnalysisWorkspace } from '$lib/state/analysisWorkspace';
+	import type { AnalysisWorkspace } from '$lib/analysis/workspace';
 
 	let { workspace }: { workspace: AnalysisWorkspace } = $props();
 </script>

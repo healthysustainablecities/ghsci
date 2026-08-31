@@ -4,7 +4,7 @@
 	import DistributionChart from '$lib/components/results/DistributionChart.svelte';
 	import ExportMenu from '$lib/components/results/ExportMenu.svelte';
 	import { Skeleton } from '$lib/components/ui/skeleton';
-	import type { AnalysisWorkspace } from '$lib/state/analysisWorkspace';
+	import type { AnalysisWorkspace } from '$lib/analysis/workspace';
 
 	let { workspace }: { workspace: AnalysisWorkspace } = $props();
 </script>

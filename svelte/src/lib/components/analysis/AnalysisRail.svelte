@@ -24,7 +24,7 @@
 	import { cn } from '$lib/utils';
 	import { analysisPanelRegistry } from '$lib/analysis/panels';
 	import { analysisPanels } from '$lib/stores/analysisPanels.svelte';
-	import type { AnalysisWorkspace } from '$lib/state/analysisWorkspace';
+	import type { AnalysisWorkspace } from '$lib/analysis/workspace';
 	import IndicatorsSelector from '$lib/components/analysis/IndicatorsSelector.svelte';
 	import { TOUR_ANCHORS } from '$lib/onboarding/tourAnchors';
 
