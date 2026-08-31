@@ -59,7 +59,8 @@
 		selection,
 		visible = true,
 		manifestLayers = [],
-		manifestVersion = null
+		manifestVersion = null,
+		onZoom
 	}: {
 		projectId: string;
 		/** The manifest entry for the grain being painted — the source of the tile
@@ -116,6 +117,10 @@
 		 *  when the caller wants results alone. */
 		manifestLayers?: (LayerManifestEntry & { visible: boolean })[];
 		manifestVersion?: string | null;
+		/** Live camera zoom, reported on load and after every zoom movement —
+		 *  the legend uses it to say when overview blocks (z < native_min_zoom)
+		 *  are on screen. Optional: headless/test hosts omit it. */
+		onZoom?: (zoom: number) => void;
 	} = $props();
 
 	// The metric's value per feature lives in feature-state under this key, attached
@@ -399,6 +404,20 @@
 	// exist" channel nobody watches. Drop it with the layer.
 	$effect(() => {
 		if (!visible) onLeave();
+	});
+
+	// Report the live camera zoom so the page can gate the overview legend
+	// note. `zoomend` (not `zoom`) — the note flips at one threshold, so
+	// per-frame updates buy nothing.
+	$effect(() => {
+		const m = map;
+		if (!m || !onZoom) return;
+		const report = () => onZoom(m.getZoom());
+		report();
+		m.on('zoomend', report);
+		return () => {
+			m.off('zoomend', report);
+		};
 	});
 </script>
 
