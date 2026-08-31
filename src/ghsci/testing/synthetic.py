@@ -349,30 +349,24 @@ def seed_synthetic_city(
 
 
 # ---------------------------------------------------------------------
-# WKB helpers — minimal hand-rolled binary WKB so we don't pull in
-# shapely just to encode axis-aligned boxes + points. Format per
-# OGC SFA 1.2.1 (little-endian, geometry type 1=Point, 3=Polygon).
+# WKB helpers — shapely's writer, not hand-packed structs: shapely is a
+# core dependency already, and hand-rolled binary encoding in a public
+# test surface is exactly where a byte-order bug would live.
 # ---------------------------------------------------------------------
 
 
 def _point_wkb_hex(x: float, y: float) -> str:
-    import struct
+    import shapely.wkb
+    from shapely.geometry import Point
 
-    return (
-        struct.pack("<BI", 1, 1).hex().upper() + struct.pack("<dd", x, y).hex().upper()
-    )
+    return shapely.wkb.dumps(Point(x, y), hex=True)
 
 
 def _polygon_wkb_hex(x0: float, y0: float, x1: float, y1: float) -> str:
-    import struct
+    import shapely.wkb
+    from shapely.geometry import box
 
-    # Single exterior ring, 5 points (closing).
-    body = struct.pack("<BI", 1, 3)  # byte order + geometry type
-    body += struct.pack("<I", 1)  # num rings
-    body += struct.pack("<I", 5)  # num points in ring
-    for px, py in [(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)]:
-        body += struct.pack("<dd", px, py)
-    return body.hex().upper()
+    return shapely.wkb.dumps(box(x0, y0, x1, y1), hex=True)
 
 
 # ---------------------------------------------------------------------
