@@ -10,12 +10,13 @@ import duckdb
 
 from ghsci.storage.duckdb._shared import (
     aware,
-    coerce_json,
     fetch_all_dicts,
     fetch_one_dict,
+    json_field,
 )
 from ghsci.storage.errors import NotFoundError
 from ghsci.storage.interfaces.incident import IncidentRecord, IncidentWrite
+from ghsci.storage.row_mapping import incident_record
 
 _COLUMNS = (
     "id, project_id, run_id, task_id, occurred_at, severity, error_code, "
@@ -32,27 +33,7 @@ _ORDER_OLDEST = "occurred_at ASC, created_at ASC, id ASC"
 
 
 def _row_from_dict(d: dict[str, Any]) -> IncidentRecord:
-    return IncidentRecord(
-        id=str(d["id"]),
-        project_id=str(d["project_id"]),
-        run_id=str(d["run_id"]) if d["run_id"] is not None else None,
-        task_id=str(d["task_id"]) if d["task_id"] is not None else None,
-        occurred_at=aware(d["occurred_at"]),
-        severity=d["severity"],
-        error_code=d["error_code"],
-        error_subtype=d["error_subtype"],
-        component=d["component"],
-        operation=d["operation"],
-        user_message=d["user_message"],
-        technical_summary=d["technical_summary"],
-        retryable=bool(d["retryable"]),
-        database_invalidated=bool(d["database_invalidated"]),
-        code_version=d["code_version"],
-        runtime_versions=coerce_json(d["runtime_versions_json"]) or {},
-        diagnostic_context=coerce_json(d["diagnostic_context_json"]) or {},
-        log_artifact_uri=d["log_artifact_uri"],
-        created_at=aware(d["created_at"]),
-    )
+    return incident_record(d, json_of=json_field, aware=aware)
 
 
 def _naive_utc(value: datetime) -> datetime:

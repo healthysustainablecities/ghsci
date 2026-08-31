@@ -18,10 +18,7 @@ from ghsci.storage.errors import (
 )
 from ghsci.storage.ids import (
     ConfigSnapshotId,
-    FeatureId,
-    IngestionRunId,
     ProjectId,
-    ScenarioDeltaId,
     ScenarioId,
     new_row_id,
 )
@@ -30,8 +27,9 @@ from ghsci.storage.interfaces.scenario import (
     Scenario,
     ScenarioDelta,
 )
+from ghsci.storage.row_mapping import scenario_delta_row, scenario_row
 from ghsci_server.storage_postgres._connection import PostgresConnections
-from ghsci_server.storage_postgres._rows import dict_cursor, json_or
+from ghsci_server.storage_postgres._rows import aware_identity, dict_cursor, json_or
 from ghsci_server.storage_postgres.input_generation import (
     bump_generations,
     scenario_term,
@@ -48,42 +46,11 @@ _DELTA_COLUMNS = (
 
 
 def _scenario(d: dict[str, Any]) -> Scenario:
-    return Scenario(
-        id=ScenarioId(d["id"]),
-        project_id=ProjectId(d["project_id"]),
-        name=d["name"],
-        description=d["description"],
-        parent_scenario_id=(
-            ScenarioId(d["parent_scenario_id"])
-            if d["parent_scenario_id"] is not None
-            else None
-        ),
-        config_snapshot_id=ConfigSnapshotId(d["config_snapshot_id"]),
-        created_by=d["created_by"],
-        created_at=d["created_at"],
-    )
+    return scenario_row(d, aware=aware_identity)
 
 
 def _delta(d: dict[str, Any]) -> ScenarioDelta:
-    return ScenarioDelta(
-        id=ScenarioDeltaId(d["id"]),
-        scenario_id=ScenarioId(d["scenario_id"]),
-        delta_kind=d["delta_kind"],
-        target_feature_type_slug=d["target_feature_type_slug"],
-        target_feature_id=(
-            FeatureId(d["target_feature_id"])
-            if d["target_feature_id"] is not None
-            else None
-        ),
-        target_attribute_key=d["target_attribute_key"],
-        payload_json=json_or(d["payload_json"], {}),
-        derived_from_ingestion_run_id=(
-            IngestionRunId(d["derived_from_ingestion_run_id"])
-            if d["derived_from_ingestion_run_id"] is not None
-            else None
-        ),
-        created_at=d["created_at"],
-    )
+    return scenario_delta_row(d, json_of=json_or, aware=aware_identity)
 
 
 class PostgresScenarioRepository:

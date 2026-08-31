@@ -16,6 +16,7 @@ from ghsci.storage.ids import (
     new_row_id,
 )
 from ghsci.storage.interfaces.file_asset import FileAssetRow, FileAssetZone
+from ghsci.storage.row_mapping import file_asset_row
 from ghsci_server.storage_postgres._connection import PostgresConnections
 from ghsci_server.storage_postgres._rows import dict_cursor, json_or
 
@@ -26,27 +27,7 @@ _COLUMNS = (
 
 
 def _row(d: dict[str, Any]) -> FileAssetRow:
-    return FileAssetRow(
-        id=FileAssetId(d["id"]),
-        source_id=(
-            DataSourceId(d["source_id"]) if d["source_id"] is not None else None
-        ),
-        ingestion_run_id=(
-            IngestionRunId(d["ingestion_run_id"])
-            if d["ingestion_run_id"] is not None
-            else None
-        ),
-        zone=d["zone"],
-        storage_uri=d["storage_uri"],
-        format=d["format"],
-        crs=d["crs"],
-        resolution=d["resolution"],
-        bounds_json=json_or(d["bounds_json"], {}),
-        sha256=d["sha256"],
-        size_bytes=d["size_bytes"],
-        metadata_json=json_or(d["metadata_json"], {}),
-        created_at=d["created_at"],
-    )
+    return file_asset_row(d, json_of=json_or)
 
 
 class PostgresFileAssetRepository:

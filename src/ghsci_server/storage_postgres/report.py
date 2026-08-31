@@ -32,8 +32,9 @@ from ghsci.storage.interfaces.report import (
     ReportDefinitionRow,
     ReportRunRow,
 )
+from ghsci.storage.row_mapping import report_definition_row, report_run_row
 from ghsci_server.storage_postgres._connection import PostgresConnections
-from ghsci_server.storage_postgres._rows import dict_cursor, json_or
+from ghsci_server.storage_postgres._rows import aware_identity, dict_cursor, json_or
 
 _DEF_COLUMNS = (
     "slug, name, category, output_kind, languages_supported, "
@@ -47,41 +48,11 @@ _RUN_COLUMNS = (
 
 
 def _def_row(d: dict[str, Any]) -> ReportDefinitionRow:
-    return ReportDefinitionRow(
-        slug=d["slug"],
-        name=d["name"],
-        category=d["category"],
-        output_kind=d["output_kind"],
-        languages_supported=json_or(d["languages_supported"], []),
-        inputs_json=json_or(d["inputs_json"], {}),
-        parameters_json=json_or(d["parameters_json"], {}),
-        metadata_json=json_or(d["metadata_json"], {}),
-        synced_at=d["synced_at"],
-    )
+    return report_definition_row(d, json_of=json_or, aware=aware_identity)
 
 
 def _run_row(d: dict[str, Any]) -> ReportRunRow:
-    return ReportRunRow(
-        id=ReportRunId(d["id"]),
-        report_slug=d["report_slug"],
-        task_run_id=TaskRunId(d["task_run_id"]),
-        config_snapshot_id=ConfigSnapshotId(d["config_snapshot_id"]),
-        language=d["language"],
-        parameters_json=json_or(d["parameters_json"], {}),
-        sources_json=json_or(d["sources_json"], {}),
-        indicator_result_set_ids=[
-            IndicatorResultSetId(i) for i in json_or(d["indicator_result_set_ids"], [])
-        ],
-        output_asset_id=(
-            FileAssetId(d["output_asset_id"])
-            if d["output_asset_id"] is not None
-            else None
-        ),
-        status=d["status"],
-        error=d["error"],
-        started_at=d["started_at"],
-        completed_at=d["completed_at"],
-    )
+    return report_run_row(d, json_of=json_or, aware=aware_identity)
 
 
 class PostgresReportCatalogRepository:

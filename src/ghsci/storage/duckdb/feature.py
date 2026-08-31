@@ -31,6 +31,7 @@ from ghsci.storage.duckdb._shared import (
     fetch_all_dicts,
     fetch_one_dict,
     fetch_one_row,
+    json_field,
     placeholders,
     retire_current_by_ids,
 )
@@ -43,9 +44,7 @@ from ghsci.storage.duckdb.tile import DuckdbTileReader
 from ghsci.storage.duckdb.transactions import atomic
 from ghsci.storage.errors import NotFoundError
 from ghsci.storage.ids import (
-    DataSourceId,
     FeatureId,
-    FeatureTypeId,
     IngestionRunId,
     ScenarioId,
     new_row_id,
@@ -58,6 +57,7 @@ from ghsci.storage.interfaces.feature import (
     SpatialFeature,
 )
 from ghsci.storage.interfaces.scenario import ScenarioRepository
+from ghsci.storage.row_mapping import feature_row
 from ghsci.storage.scenario_overlay import (
     apply_feature_get_overlay,
     apply_feature_overlay,
@@ -86,21 +86,7 @@ def _numeric_attribute(value: Any) -> float | None:
 
 
 def _row_from_dict(d: dict[str, Any]) -> FeatureRow:
-    return FeatureRow(
-        id=FeatureId(d["id"]),
-        feature_type_id=FeatureTypeId(d["feature_type_id"]),
-        type_slug=d["type_slug"],
-        source_id=DataSourceId(d["source_id"]),
-        ingestion_run_id=IngestionRunId(d["ingestion_run_id"]),
-        geometry_wkb_hex=d["geometry_hex"],
-        name=d["name"],
-        source_record_ref=d["source_record_ref"],
-        attributes_json=coerce_json(d["attributes_json"]) or {},
-        valid_from=_aware(d["valid_from"]),
-        valid_to=_aware(d["valid_to"]),
-        is_current=d["is_current"],
-        created_at=_aware(d["created_at"]),
-    )
+    return feature_row(d, json_of=json_field, aware=_aware)
 
 
 class DuckdbFeatureRepository:

@@ -23,9 +23,7 @@ from psycopg.types.json import Jsonb
 
 from ghsci.storage.errors import NotFoundError, PreconditionFailedError
 from ghsci.storage.ids import (
-    DataSourceId,
     FeatureId,
-    FeatureTypeId,
     IngestionRunId,
     ProjectId,
     ScenarioId,
@@ -39,13 +37,14 @@ from ghsci.storage.interfaces.feature import (
     SpatialFeature,
 )
 from ghsci.storage.interfaces.scenario import ScenarioRepository
+from ghsci.storage.row_mapping import feature_row
 from ghsci.storage.scenario_overlay import (
     apply_feature_get_overlay,
     apply_feature_overlay,
     paginate_overlaid_rows,
 )
 from ghsci_server.storage_postgres._connection import PostgresConnections
-from ghsci_server.storage_postgres._rows import dict_cursor, json_or
+from ghsci_server.storage_postgres._rows import aware_identity, dict_cursor, json_or
 from ghsci_server.storage_postgres.input_generation import (
     bump_generations,
     feature_term,
@@ -73,21 +72,7 @@ _NUMERIC_ATTR = (
 
 
 def _row(d: dict[str, Any]) -> FeatureRow:
-    return FeatureRow(
-        id=FeatureId(d["id"]),
-        feature_type_id=FeatureTypeId(d["feature_type_id"]),
-        type_slug=d["type_slug"],
-        source_id=DataSourceId(d["source_id"]),
-        ingestion_run_id=IngestionRunId(d["ingestion_run_id"]),
-        geometry_wkb_hex=d["geometry_hex"],
-        name=d["name"],
-        source_record_ref=d["source_record_ref"],
-        attributes_json=json_or(d["attributes_json"], {}),
-        valid_from=d["valid_from"],
-        valid_to=d["valid_to"],
-        is_current=d["is_current"],
-        created_at=d["created_at"],
-    )
+    return feature_row(d, json_of=json_or, aware=aware_identity)
 
 
 class PostgresFeatureRepository:

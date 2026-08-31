@@ -9,7 +9,11 @@ from typing import Any
 import duckdb
 
 from ghsci.performance import TaskPerformanceMetrics
-from ghsci.storage.duckdb._shared import coerce_json, fetch_all_dicts, fetch_one_dict
+from ghsci.storage.duckdb._shared import (
+    fetch_all_dicts,
+    fetch_one_dict,
+    json_field,
+)
 from ghsci.storage.duckdb.transactions import atomic
 from ghsci.storage.errors import NotFoundError, PreconditionFailedError
 from ghsci.storage.ids import (
@@ -21,6 +25,7 @@ from ghsci.storage.ids import (
     TaskId,
 )
 from ghsci.storage.interfaces.task import TaskRow, TaskStatus, TaskWrite
+from ghsci.storage.row_mapping import task_row
 
 _COLUMNS = (
     "id, run_id, kind, node_ref, depends_on_task_ids, status, "
@@ -30,30 +35,7 @@ _COLUMNS = (
 
 
 def _row_from_dict(d: dict[str, Any]) -> TaskRow:
-    return TaskRow(
-        id=TaskId(d["id"]),
-        run_id=RunId(d["run_id"]),
-        kind=d["kind"],
-        node_ref=d["node_ref"],
-        depends_on_task_ids=[
-            TaskId(dep) for dep in (coerce_json(d["depends_on_task_ids"]) or [])
-        ],
-        status=d["status"],
-        ingestion_run_id=IngestionRunId(d["ingestion_run_id"])
-        if d["ingestion_run_id"] is not None
-        else None,
-        indicator_result_set_id=IndicatorResultSetId(d["indicator_result_set_id"])
-        if d["indicator_result_set_id"] is not None
-        else None,
-        report_run_id=ReportRunId(d["report_run_id"])
-        if d["report_run_id"] is not None
-        else None,
-        started_at=d["started_at"],
-        completed_at=d["completed_at"],
-        error=d["error"],
-        attempt=d["attempt"],
-        created_at=d["created_at"],
-    )
+    return task_row(d, json_of=json_field)
 
 
 class DuckdbTaskRepository:

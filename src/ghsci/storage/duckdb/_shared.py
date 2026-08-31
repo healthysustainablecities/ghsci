@@ -39,6 +39,12 @@ def coerce_json(value: Any) -> Any:
     return json.loads(value) if isinstance(value, str) else value
 
 
+def json_field(value: Any, default: Any = None) -> Any:
+    """``row_mapping.JsonOf`` hook for DuckDB: decode, then default on NULL."""
+    decoded = coerce_json(value)
+    return default if decoded is None else decoded
+
+
 def fetch_all_dicts(result: duckdb.DuckDBPyConnection) -> list[dict[str, Any]]:
     """Map every row of an executed DuckDB ``result`` to a column-name dict.
 

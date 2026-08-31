@@ -27,10 +27,10 @@ from ghsci.storage._relationship_validation import reject_self_loop, validate_ki
 from ghsci.storage.duckdb._shared import aware as _aware
 from ghsci.storage.duckdb._shared import (
     bulk_insert_arrow,
-    coerce_json,
     fetch_all_dicts,
     fetch_one_dict,
     fetch_one_row,
+    json_field,
     placeholders,
     retire_current_by_ids,
     validate_feature_ids_current,
@@ -58,6 +58,7 @@ from ghsci.storage.interfaces.feature_relationship import (
     RelationshipWrite,
 )
 from ghsci.storage.interfaces.scenario import ScenarioRepository
+from ghsci.storage.row_mapping import relationship_row
 from ghsci.storage.scenario_overlay import (
     apply_relationship_overlay,
     compute_scenario_closure,
@@ -105,26 +106,7 @@ _REL_COLUMNS = (
 
 
 def _row_from_dict(d: dict[str, Any]) -> RelationshipRow:
-    return RelationshipRow(
-        id=RelationshipId(d["id"]),
-        parent_feature_id=FeatureId(d["parent_feature_id"]),
-        child_feature_id=FeatureId(d["child_feature_id"]),
-        relationship_kind=d["relationship_kind"],
-        relationship_metric=d["relationship_metric"],
-        distance_m=d["distance_m"],
-        derived_from_ingestion_run_id=IngestionRunId(
-            d["derived_from_ingestion_run_id"]
-        ),
-        scenario_id=(
-            ScenarioId(d["scenario_id"]) if d["scenario_id"] is not None else None
-        ),
-        is_removal=d["is_removal"],
-        metadata_json=coerce_json(d["metadata_json"]) or {},
-        valid_from=_aware(d["valid_from"]),
-        valid_to=_aware(d["valid_to"]),
-        is_current=d["is_current"],
-        created_at=_aware(d["created_at"]),
-    )
+    return relationship_row(d, json_of=json_field, aware=_aware)
 
 
 # Synthesized transitive-read rows are not produced by a single ingestion run

@@ -7,14 +7,15 @@ from typing import Any, cast
 
 import duckdb
 
-from ghsci.storage.duckdb._shared import coerce_json, fetch_all_dicts
-from ghsci.storage.ids import IngestionRunId, QuarantineRowId, new_row_id
+from ghsci.storage.duckdb._shared import fetch_all_dicts, json_field
+from ghsci.storage.ids import IngestionRunId, new_row_id
 from ghsci.storage.interfaces.ingestion_quarantine import (
     QuarantineErrorCode,
     QuarantineRow,
     QuarantineSummary,
     QuarantineWrite,
 )
+from ghsci.storage.row_mapping import quarantine_row
 
 _COLUMNS = (
     "id, ingestion_run_id, record_kind, target_feature_type_slug, "
@@ -24,18 +25,7 @@ _COLUMNS = (
 
 
 def _row_from_dict(d: dict[str, Any]) -> QuarantineRow:
-    return QuarantineRow(
-        id=QuarantineRowId(d["id"]),
-        ingestion_run_id=IngestionRunId(d["ingestion_run_id"]),
-        record_kind=d["record_kind"],
-        target_feature_type_slug=d["target_feature_type_slug"],
-        target_attribute_key=d["target_attribute_key"],
-        payload_json=coerce_json(d["payload_json"]),
-        error_code=d["error_code"],
-        error_detail=d["error_detail"],
-        expectation_id=d["expectation_id"],
-        created_at=d["created_at"],
-    )
+    return quarantine_row(d, json_of=json_field)
 
 
 class DuckdbIngestionQuarantineRepository:

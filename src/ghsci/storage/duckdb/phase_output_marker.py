@@ -17,12 +17,13 @@ import duckdb
 
 from ghsci.storage.duckdb._shared import (
     aware,
-    coerce_json,
     fetch_all_dicts,
     fetch_one_dict,
+    json_field,
 )
 from ghsci.storage.duckdb.transactions import atomic
 from ghsci.storage.interfaces.phase_output_marker import PhaseOutputMarker
+from ghsci.storage.row_mapping import phase_output_marker_row
 
 _COLUMNS = (
     "phase_output_id, workflow_run_id, phase_run_id, phase_key, "
@@ -102,22 +103,7 @@ class DuckdbPhaseOutputMarkerRepository:
 
 
 def _to_marker(row: dict[str, Any]) -> PhaseOutputMarker:
-    return PhaseOutputMarker(
-        phase_output_id=str(row["phase_output_id"]),
-        workflow_run_id=str(row["workflow_run_id"]),
-        phase_run_id=str(row["phase_run_id"]),
-        phase_key=row["phase_key"],
-        input_fingerprint=row["input_fingerprint"],
-        scenario_id=str(row["scenario_id"]) if row["scenario_id"] else None,
-        scenario_key=row["scenario_key"],
-        generation=int(row["generation"]) if row["generation"] is not None else None,
-        semantic_fingerprint=row["semantic_fingerprint"],
-        upstream_output_ids_json=(coerce_json(row["upstream_output_ids_json"]) or []),
-        artifact_manifest_json=coerce_json(row["artifact_manifest_json"]) or {},
-        validation_result_json=coerce_json(row["validation_result_json"]),
-        invalidates_json=coerce_json(row["invalidates_json"]) or [],
-        committed_at=aware(row["committed_at"]),
-    )
+    return phase_output_marker_row(row, json_of=json_field, aware=aware)
 
 
 __all__ = ["DuckdbPhaseOutputMarkerRepository"]
