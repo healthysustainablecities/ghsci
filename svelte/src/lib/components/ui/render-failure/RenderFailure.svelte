@@ -5,6 +5,7 @@
 	// threw and offers the one honest remedy (re-render). MapLibre's
 	// style/tile edge cases are the motivating throwers.
 	import { InlineMessage } from '$lib/components/ui/inline-message';
+	import * as m from '$lib/paraglide/messages';
 
 	let {
 		title,
@@ -20,5 +21,11 @@
 </script>
 
 <div class="p-3">
-	<InlineMessage variant="error" {title} {description} actionLabel="Try again" onAction={reset} />
+	<InlineMessage
+		variant="error"
+		{title}
+		{description}
+		actionLabel={m.render_failure_retry()}
+		onAction={reset}
+	/>
 </div>

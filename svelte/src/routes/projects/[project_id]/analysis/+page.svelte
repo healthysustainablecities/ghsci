@@ -39,6 +39,7 @@
 	import { choroplethScale, fixedScaleFor, scaleNote } from '$lib/choropleth';
 	import AnalysisRail from '$lib/components/analysis/AnalysisRail.svelte';
 	import { RenderFailure } from '$lib/components/ui/render-failure';
+	import * as msg from '$lib/paraglide/messages';
 	import { buildPickableMetrics } from '$lib/components/analysis/indicatorModel';
 	import type { ValueColumns } from '$lib/api/valuesTransport';
 	import RunFailure from '$lib/components/analysis/RunFailure.svelte';
@@ -1011,7 +1012,7 @@
 			<svelte:boundary onerror={(e) => console.error('analysis rail failed to render', e)}>
 				<AnalysisRail {workspace} />
 				{#snippet failed(error, reset)}
-					<RenderFailure title="The analysis panel failed to render" {error} {reset} />
+					<RenderFailure title={msg.boundary_analysis_panel_failed()} {error} {reset} />
 				{/snippet}
 			</svelte:boundary>
 
@@ -1075,7 +1076,7 @@
 						manifestVersion={m?.version ?? null}
 					/>
 					{#snippet failed(error, reset)}
-						<RenderFailure title="The map failed to render" {error} {reset} />
+						<RenderFailure title={msg.boundary_map_failed()} {error} {reset} />
 					{/snippet}
 				</svelte:boundary>
 
