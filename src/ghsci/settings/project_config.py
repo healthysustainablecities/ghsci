@@ -15,6 +15,7 @@ import re
 from pydantic import AnyUrl, BaseModel, ConfigDict, EmailStr, Field, field_validator
 
 from ghsci.settings.accessibility import (
+    AccessScoresConfig,
     OpenSpaceConfig,
     PoiConfig,
     SamplePointsConfig,
@@ -123,9 +124,16 @@ class ProjectConfig(BaseModel):
     """Per-indicator method/parameter configuration (``overrides`` + ``disabled``)
     — a separate surface from the loader sections above because these knobs are
     per *indicator*. Accessibility routing radius, density buffer,
-    sample-point snap, access-score thresholds, etc. live here as per-slug
-    overrides; modern defaults apply when omitted. See
-    ``ghsci.settings.indicators.IndicatorSettings``."""
+    sample-point snap, per-slug threshold tweaks, etc. live here as per-slug
+    overrides; modern defaults apply when omitted. The access-score *method*
+    has a project-level knob (``access_scores``) seeded under these overrides.
+    See ``ghsci.settings.indicators.IndicatorSettings``."""
+
+    access_scores: AccessScoresConfig = AccessScoresConfig()
+    """Project-level access-score method (``scoring`` + optional ``slope``),
+    seeded into every access-score indicator (sample-point and grid families)
+    under per-slug ``indicators.overrides``. Omitted = catalog defaults
+    (binary, the published GHSCI method)."""
 
     poi: PoiConfig = PoiConfig()
     """Per-project POI (destination) taxonomy overlays. Replaces

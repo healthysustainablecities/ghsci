@@ -11,6 +11,7 @@
 	import IndicatorConfigSection from '$lib/components/indicators/IndicatorConfigSection.svelte';
 	import { groupByFamily } from '$lib/components/indicators/logical';
 	import { hasParams } from '$lib/components/indicators/indicatorParams';
+	import * as m from '$lib/paraglide/messages';
 
 	const listing = projectIndicatorsQuery(() => projectStore.id ?? '');
 
@@ -25,6 +26,24 @@
 	// by family (reused from /indicators).
 	const configurable = $derived((listing.data?.items ?? []).filter((it) => hasParams(it)));
 	const groups = $derived(groupByFamily(configurable));
+
+	// Project-level access-score method (config.access_scores.scoring): one
+	// decision for the sample-point AND grid access families, seeded on the
+	// backend under the per-slug overrides rendered below (which still win).
+	// '' encodes null/absent ("published default") — <select> values are strings.
+	const accessScoring = $derived(projectStore.config.access_scores?.scoring ?? '');
+
+	function setAccessScoring(value: string) {
+		if (value === '') {
+			// Back to "no preference": drop the section rather than storing null.
+			delete projectStore.config.access_scores;
+			return;
+		}
+		projectStore.config.access_scores = {
+			...projectStore.config.access_scores,
+			scoring: value as 'binary' | 'soft_threshold'
+		};
+	}
 </script>
 
 <svelte:head>
@@ -46,6 +65,20 @@
 	{:else if groups.length === 0}
 		<p class="text-muted-foreground text-sm">No configurable indicators in the catalog.</p>
 	{:else}
+		<div class="mb-4 flex flex-col gap-1">
+			<label class="text-sm font-medium" for="access-scoring">{m.access_scoring_label()}</label>
+			<select
+				id="access-scoring"
+				class="border-input bg-background w-fit rounded-md border px-2 py-1 text-sm"
+				value={accessScoring}
+				onchange={(e) => setAccessScoring(e.currentTarget.value)}
+			>
+				<option value="">{m.access_scoring_default()}</option>
+				<option value="binary">{m.access_scoring_binary()}</option>
+				<option value="soft_threshold">{m.access_scoring_soft()}</option>
+			</select>
+			<p class="text-muted-foreground text-xs">{m.access_scoring_help()}</p>
+		</div>
 		<div class="flex flex-col gap-4">
 			{#each groups as g (g.key)}
 				<IndicatorConfigSection

@@ -75,5 +75,10 @@
 	"render_failure_retry": "Try again",
 	"boundary_map_preview_failed": "The map preview failed to render",
 	"boundary_analysis_panel_failed": "The analysis panel failed to render",
-	"boundary_map_failed": "The map failed to render"
+	"boundary_map_failed": "The map failed to render",
+	"access_scoring_label": "Scoring method",
+	"access_scoring_help": "Applies to every access score (sample-point and grid). Per-indicator overrides below still win.",
+	"access_scoring_default": "Published default (binary: within 500 m yes/no)",
+	"access_scoring_soft": "Soft threshold (Higgs 2019 sigmoid, continuous)",
+	"access_scoring_binary": "Binary, pinned (within 500 m yes/no)"
 }

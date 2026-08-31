@@ -61,6 +61,8 @@ CONFIG_YAML_COMMENTS: dict[str, str] = {
     "sources.custom_data": "Optional custom datasets (list).",
     # --- Accessibility pipeline (typed sections; were sources.*_overrides) ---
     "sample_points": "Pedestrian walkability sampling (interval_m, clip_to_grid_cells).",
+    "access_scores": "Access-score method for every access indicator; per-slug overrides win.",
+    "access_scores.scoring": "binary = published GHSCI 0/1 at 500 m; soft_threshold = Higgs 2019 sigmoid.",
     "poi": "Per-project POI (destination) taxonomy overlays.",
     "open_space": "Open-space area filter (the definition is fixed-legacy; only the threshold is configurable).",
     "population": "Population grid processing (grid_method, cell size, round, per-cell threshold).",
