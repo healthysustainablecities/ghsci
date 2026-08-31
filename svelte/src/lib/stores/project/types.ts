@@ -88,6 +88,7 @@ export type ProjectDraftConfig = {
 	// editor yet — advanced knobs, edited via YAML; kept here so drafts
 	// round-trip losslessly.
 	sample_points?: SamplePointsCfg;
+	access_scores?: AccessScoresCfg;
 	indicators?: IndicatorsCfg;
 	poi?: PoiCfg;
 	open_space?: OpenSpaceCfg;
@@ -115,6 +116,13 @@ interface SamplePointsCfg {
 
 interface OpenSpaceCfg {
 	threshold?: ThresholdCfg;
+}
+
+// Project-level access-score method, seeded under per-slug indicator
+// overrides on the backend (settings.accessibility.AccessScoresConfig).
+export interface AccessScoresCfg {
+	scoring?: 'binary' | 'soft_threshold' | null;
+	slope?: number | null;
 }
 
 // Population grid-PROCESSING knobs (the dataset SOURCE is `sources.population`).

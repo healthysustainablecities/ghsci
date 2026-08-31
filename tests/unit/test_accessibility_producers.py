@@ -1627,3 +1627,70 @@ def test_density_falls_back_when_the_scratch_database_fails(tmp_path: Path) -> N
     assert [r.feature_id for r in degraded] == [r.feature_id for r in healthy]
     for fallback, expected in zip(degraded, healthy, strict=True):
         assert fallback.value == expected.value
+
+
+@pytest.mark.unit
+def test_access_scores_unset_seeds_nothing() -> None:
+    """``access_scores.scoring=None`` means "no preference": zero entries, so
+    existing projects fingerprint identically and nothing recomputes."""
+    from ghsci.indicators.config import indicator_params_by_slug
+    from ghsci.testing import make_project_config
+
+    by_slug = indicator_params_by_slug(
+        make_project_config(),
+        ["sp_access_convenience_score", "pct_access_500m_convenience_score"],
+    )
+    assert by_slug == {}
+
+
+@pytest.mark.unit
+def test_access_scores_scoring_seeds_both_families() -> None:
+    """One project-level decision lands on the sample-point AND grid access
+    params (the two surfaces that could silently diverge), and only there."""
+    from ghsci.indicators.config import indicator_params_by_slug
+    from ghsci.settings.accessibility import AccessScoresConfig
+    from ghsci.testing import make_project_config
+
+    cfg = make_project_config(
+        access_scores=AccessScoresConfig(scoring="soft_threshold", slope=3.0)
+    )
+    slugs = [
+        "sp_access_convenience_score",
+        "pct_access_500m_convenience_score",
+        "sp_distance_convenience_m",  # no scoring field → not seeded
+        "population_per_sqkm",  # no parameters model → not seeded
+    ]
+    by_slug = indicator_params_by_slug(cfg, slugs)
+    assert set(by_slug) == {
+        "sp_access_convenience_score",
+        "pct_access_500m_convenience_score",
+    }
+    for slug in by_slug:
+        assert by_slug[slug]["scoring"] == "soft_threshold", slug
+        assert by_slug[slug]["slope"] == 3.0, slug
+    # Grid params keep their own routing default alongside the seed.
+    assert (
+        by_slug["pct_access_500m_convenience_score"]["accessibility_distance_m"]
+        == 1500.0
+    )
+
+
+@pytest.mark.unit
+def test_indicator_override_wins_over_access_scores_seed() -> None:
+    from ghsci.indicators.config import indicator_params_by_slug
+    from ghsci.settings import IndicatorSettings
+    from ghsci.settings.accessibility import AccessScoresConfig
+    from ghsci.testing import make_project_config
+
+    cfg = make_project_config(
+        access_scores=AccessScoresConfig(scoring="soft_threshold"),
+        indicators=IndicatorSettings(
+            overrides={"sp_access_convenience_score": {"scoring": "binary"}}
+        ),
+    )
+    by_slug = indicator_params_by_slug(
+        cfg,
+        ["sp_access_convenience_score", "pct_access_500m_convenience_score"],
+    )
+    assert by_slug["sp_access_convenience_score"]["scoring"] == "binary"
+    assert by_slug["pct_access_500m_convenience_score"]["scoring"] == "soft_threshold"

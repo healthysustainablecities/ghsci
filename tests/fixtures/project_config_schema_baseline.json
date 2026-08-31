@@ -1,5 +1,44 @@
 {
   "$defs": {
+    "AccessScoresConfig": {
+      "additionalProperties": false,
+      "description": "One scoring decision for ALL access scores (\u00a7 module docstring).\n\nSeeded by field name into every scheduled indicator whose parameters model\ndeclares the field (``AccessScoreParams`` + ``GridAccessibilityParams`` \u2014\nthe 8 sample-point and 9 grid access scores). ``None`` = no preference:\nnothing is seeded, defaults apply, existing results stay current.",
+      "properties": {
+        "scoring": {
+          "anyOf": [
+            {
+              "enum": [
+                "binary",
+                "soft_threshold"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Access-score method. ``binary`` (the published GHSCI 1000-city / legacy\nv0 method, and the catalog default): 1 within the threshold distance, 0\nbeyond. ``soft_threshold``: the Higgs et al. 2019 sigmoid \u2014 continuous,\n0.5 at the threshold. Omitted: catalog defaults (binary) apply.",
+          "title": "Scoring"
+        },
+        "slope": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Sigmoid steepness for ``soft_threshold`` (catalog default 5.0). Ignored\nunder binary scoring. The 500 m threshold itself is deliberately NOT\nseedable here: the published slugs encode it by name\n(``pct_access_500m_*``), so changing it globally would make every slug\nlie \u2014 override ``threshold_m`` per slug if you must.",
+          "title": "Slope"
+        }
+      },
+      "title": "AccessScoresConfig",
+      "type": "object"
+    },
     "CRSReference": {
       "additionalProperties": false,
       "description": "Reference into the app catalog's CRS lookup.",
@@ -1013,6 +1052,14 @@
   "additionalProperties": false,
   "description": "User intent for one project \u2014 Layer B per 04_CONFIGURATION_MANAGEMENT.\n\nValidation posture (deliberate): ``extra=\"forbid\"`` everywhere, but NOT\nPydantic ``strict=True`` \u2014 strict mode rejects list\u2192tuple coercion, which\nbreaks every YAML-imported config (YAML parses ``bbox`` as a list) and\npython-dict construction in tests. Type discipline comes from\n``extra=\"forbid\"`` + field validators instead.",
   "properties": {
+    "access_scores": {
+      "$ref": "#/$defs/AccessScoresConfig",
+      "default": {
+        "scoring": null,
+        "slope": null
+      },
+      "description": "Project-level access-score method (``scoring`` + optional ``slope``),\nseeded into every access-score indicator (sample-point and grid families)\nunder per-slug ``indicators.overrides``. Omitted = catalog defaults\n(binary, the published GHSCI method)."
+    },
     "codename": {
       "title": "Codename",
       "type": "string"
@@ -1068,7 +1115,7 @@
         "disabled": [],
         "overrides": {}
       },
-      "description": "Per-indicator method/parameter configuration (``overrides`` + ``disabled``)\n\u2014 a separate surface from the loader sections above because these knobs are\nper *indicator*. Accessibility routing radius, density buffer,\nsample-point snap, access-score thresholds, etc. live here as per-slug\noverrides; modern defaults apply when omitted. See\n``ghsci.settings.indicators.IndicatorSettings``."
+      "description": "Per-indicator method/parameter configuration (``overrides`` + ``disabled``)\n\u2014 a separate surface from the loader sections above because these knobs are\nper *indicator*. Accessibility routing radius, density buffer,\nsample-point snap, per-slug threshold tweaks, etc. live here as per-slug\noverrides; modern defaults apply when omitted. The access-score *method*\nhas a project-level knob (``access_scores``) seeded under these overrides.\nSee ``ghsci.settings.indicators.IndicatorSettings``."
     },
     "metric_crs": {
       "anyOf": [

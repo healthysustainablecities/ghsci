@@ -15,11 +15,15 @@ They configure the accessibility computation end-to-end:
   per-project taxonomy config — see ``loaders/builtins/open_space.py``.)
 
 The accessibility *indicator* knobs (routing radius, density buffer,
-sample-point snap, access-score thresholds) are NOT here — they are per-indicator
-and live in ``ghsci.settings.indicators.IndicatorSettings`` (the
-``project_config.indicators`` surface), validated against each indicator's
-parameter schema. ``SamplePointsConfig`` stays here because it configures the
-sample-point *loader*, not an indicator.
+sample-point snap, per-slug threshold tweaks) are per-indicator and live in
+``ghsci.settings.indicators.IndicatorSettings`` (the ``project_config.indicators``
+surface), validated against each indicator's parameter schema — with ONE
+project-level exception: :class:`AccessScoresConfig` selects the scoring
+*method* for every access score at once (17 slugs across the sample-point and
+grid families would otherwise need the same override entry twice per family,
+and nothing would detect the two halves diverging). Per-slug overrides still
+win. ``SamplePointsConfig`` stays here because it configures the sample-point
+*loader*, not an indicator.
 
 Each holds only *operator-facing* knobs. Resolver-owned plumbing
 (``feature_type_id``, ``region_record_ref``, CRS pins, ``pop_attribute_key``,
@@ -36,6 +40,30 @@ from pydantic import BaseModel, ConfigDict, Field, PositiveFloat
 from ghsci.settings.threshold import Threshold
 
 _CONFIG = ConfigDict(extra="forbid", use_attribute_docstrings=True)
+
+
+class AccessScoresConfig(BaseModel):
+    """One scoring decision for ALL access scores (§ module docstring).
+
+    Seeded by field name into every scheduled indicator whose parameters model
+    declares the field (``AccessScoreParams`` + ``GridAccessibilityParams`` —
+    the 8 sample-point and 9 grid access scores). ``None`` = no preference:
+    nothing is seeded, defaults apply, existing results stay current."""
+
+    model_config = _CONFIG
+
+    scoring: Literal["binary", "soft_threshold"] | None = None
+    """Access-score method. ``binary`` (the published GHSCI 1000-city / legacy
+    v0 method, and the catalog default): 1 within the threshold distance, 0
+    beyond. ``soft_threshold``: the Higgs et al. 2019 sigmoid — continuous,
+    0.5 at the threshold. Omitted: catalog defaults (binary) apply."""
+
+    slope: PositiveFloat | None = None
+    """Sigmoid steepness for ``soft_threshold`` (catalog default 5.0). Ignored
+    under binary scoring. The 500 m threshold itself is deliberately NOT
+    seedable here: the published slugs encode it by name
+    (``pct_access_500m_*``), so changing it globally would make every slug
+    lie — override ``threshold_m`` per slug if you must."""
 
 
 class SamplePointsConfig(BaseModel):
