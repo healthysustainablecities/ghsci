@@ -472,7 +472,13 @@ def validate_lonlat_bounds(geom: Any, *, context: str) -> None:
 
 
 def _auto_utm_crs(geom: Any) -> str:
-    """UTM CRS for ``geom``'s centroid (EPSG:326## north / 327## south)."""
+    """UTM CRS for ``geom``'s centroid (EPSG:326## north / 327## south).
+
+    Deliberate hand-roll: ``pyproj.aoi.query_utm_crs_info`` /
+    ``GeoSeries.estimate_utm_crs`` answer the same question, but this stays —
+    deterministic, no GeoSeries construction, and the zone-61 clamp below is
+    documented. Reach for the pyproj forms in NEW code that already holds a
+    GeoSeries; do not re-invent a third resolver."""
     centroid = geom.centroid
     lon = max(-180.0, min(180.0, float(centroid.x)))
     # Clamp to 1..60: a centroid at exactly +180° would otherwise yield zone 61

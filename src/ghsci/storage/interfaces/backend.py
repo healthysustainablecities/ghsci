@@ -94,11 +94,14 @@ class ProjectBackend(Protocol):
 
     @property
     def is_database_invalidated(self) -> bool:
-        """Whether a DuckDB fatal invalidated this project's database.
+        """Whether a fatal error invalidated this project's storage handle.
 
-        A port rather than a raw-connection reach-through, because the caller is
-        domain code (loader failure bookkeeping) asking *while handling* the
-        original failure — so it must never touch the database or raise."""
+        Backend-neutral by intent: the embedded engine poisons a file handle on
+        a native fatal, while a server backend recovers via its pool and may
+        constantly answer ``False``. A port rather than a raw-connection
+        reach-through, because the caller is domain code (loader failure
+        bookkeeping) asking *while handling* the original failure — so it must
+        never touch the database or raise."""
         ...
 
     dataset_preset: DatasetPresetRepository
@@ -254,8 +257,10 @@ class GlobalBackend(OrchestrationProgressBackend, ProjectIncidentRecorder, Proto
         ...
 
     def close_project_backend(self, project_id: ProjectId) -> bool:
-        """Evict + close a cached per-project handle (release its file lock).
-        ``True`` if one was closed; idempotent no-op otherwise."""
+        """Evict + close a cached per-project handle, releasing whatever
+        exclusivity the backend holds for it (a file lock on the embedded
+        engine; nothing on a pooled server backend, whose implementation is a
+        no-op). ``True`` if one was closed; idempotent no-op otherwise."""
         ...
 
     def delete_project(self, project_id: ProjectId) -> None: ...
@@ -270,8 +275,9 @@ class GlobalBackend(OrchestrationProgressBackend, ProjectIncidentRecorder, Proto
         ...
 
     def close_all_project_backends(self) -> None:
-        """Close + evict every cached per-project handle (release all project-DB file
-        locks). Idempotent."""
+        """Close + evict every cached per-project handle, releasing all
+        per-project exclusivity (file locks on the embedded engine; a no-op on
+        a pooled server backend). Idempotent."""
         ...
 
     def unit_of_work(self) -> AbstractContextManager[None]:

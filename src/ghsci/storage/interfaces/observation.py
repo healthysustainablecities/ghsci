@@ -112,8 +112,8 @@ class ObservationRepository(Protocol):
         """Retire-old + insert-new atomically per ``(feature_id, attribute_key)``.
 
         The only legal path to flip ``is_current``. Direct UPDATEs are
-        forbidden; tests parameterized over [memory, duckdb] enforce
-        the invariant.
+        forbidden; the contract tier (parameterized over every registered
+        backend) enforces the invariant.
         """
 
     def retire_current_for_retired_features(self) -> None:
