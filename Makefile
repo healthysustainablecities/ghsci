@@ -4,7 +4,7 @@
 
 .PHONY: help
 .PHONY: test-decorator test-unit test-contract test-integration test-network test-e2e
-.PHONY: test-fast test-pre-merge test-all test-perf test-perf-memory test-perf-compare test-perf-certify test-perf-certify-compare test-migrations
+.PHONY: test-fast test-pre-merge test-all test-perf test-perf-compare test-perf-certify test-perf-certify-compare
 .PHONY: lint type-check install-dev py shell build-previews reset-data rebaseline
 .PHONY: build dev run stop mail-dev migration-checksums dump-openapi generate-api test-web-e2e check-api-port
 .PHONY: network-deployment-preflight network-recovery-drill network-deployment-gate
@@ -42,6 +42,7 @@ help:
 	@echo "  test-network     live upstream smoke tests (explicit / scheduled)"
 	@echo "  test-e2e         Tier 5 only — apply smoke / E2E"
 	@echo "  test-perf        performance / benchmark tests"
+	@echo "  test-web-e2e     frontend Playwright suite (manual, pre-release; needs live API + analysed project)"
 	@echo ""
 	@echo "  lint             ruff + check formatting"
 	@echo "  type-check       mypy"
@@ -105,14 +106,6 @@ test-perf:
 	  --benchmark-sort=mean \
 	  --benchmark-json=reports/benchmarks/$(shell date +%Y%m%d_%H%M%S).json
 
-# Peak-memory pass. tracemalloc costs ~4x wall-clock and reorders the ranking,
-# so it is opt-in and IGNORE THE TIMINGS from this run — use test-perf for those.
-test-perf-memory:
-	@mkdir -p reports/benchmarks
-	GHSCI_BENCH_MEMORY=1 $(PY) -m pytest -q -m performance tests/perf \
-	  --benchmark-only \
-	  --benchmark-json=reports/benchmarks/mem_$(shell date +%Y%m%d_%H%M%S).json
-
 # Compare any two committed benchmark JSON files. Usage:
 #   make test-perf-compare A=reports/benchmarks/20260101.json B=reports/benchmarks/20260201.json
 test-perf-compare:
@@ -150,13 +143,6 @@ test-perf-certify:
 
 test-perf-certify-compare:
 	$(PY) -m tests.perf.certify_indicator_execution compare $(BASELINE) $(CANDIDATE) --mode $(CERT_MODE)
-
-# Apply v1 migrations to a fresh in-memory DuckDB and run the schema-
-# invariants suite. Acceptance gate for M3.
-test-migrations:
-	$(PY) -m pytest -q tests/contract/duckdb tests/unit/storage/test_migration_runner.py
-
-test-performance: test-perf
 
 # --- cadence targets --------------------------------------------------------
 

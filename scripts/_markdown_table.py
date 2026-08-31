@@ -1,9 +1,7 @@
 """Render a list of row dicts as a Markdown table.
 
-Shared by ``render_benchmark_summary.py`` and ``render_sweep_summary.py``. Only
-the table itself is shared: each renderer keeps its own column spec, sort order
-and header prose, because those are genuinely different — one is sorted by mean
-runtime over indicator slugs, the other by case over regions and variants.
+Used by ``render_benchmark_summary.py``; only the table rendering lives here —
+the renderer keeps its own column spec, sort order and header prose.
 
 Missing keys render as an empty cell rather than raising. Both callers build
 rows with ``.get()``-defaults already, and a summary that refuses to render
