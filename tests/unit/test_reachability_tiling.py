@@ -21,6 +21,7 @@ import numpy as np
 import pytest
 import rustworkx as rx
 
+from ghsci.indicators._abort import IndicatorAbortedError, bind_abort_check
 from ghsci.indicators.builtins._accessibility_core import (
     _REACH_BATCH_ENTRIES,
     _reach_csr_arrays,
@@ -204,3 +205,63 @@ def test_a_source_too_big_for_a_block_is_reported_not_truncated(monkeypatch) -> 
 def test_the_default_block_is_unchanged() -> None:
     """Guards the constant the density pass's memory ceiling is derived from."""
     assert _REACH_BATCH_ENTRIES == 4_000_000
+
+
+# ---- cooperative cancellation ---------------------------------------------
+
+
+def test_cancellation_lands_between_blocks(monkeypatch) -> None:
+    """A cancelled run must stop a mid-computation search at the next block
+    boundary — this iterator is the multi-minute path that used to drain to
+    completion after cancellation (the two-hour-wedge failure class)."""
+    monkeypatch.setattr(
+        "ghsci.indicators.builtins._accessibility_core._REACH_BATCH_ENTRIES", 200
+    )
+    graph, _ = _grid(30)
+    sources = list(range(graph.num_nodes()))
+
+    cancelled = False
+    with bind_abort_check(lambda: cancelled):
+        blocks = iter_reachable_pair_blocks(graph, sources, CUTOFF, max_workers=1)
+        assert next(blocks) is not None  # not cancelled yet: blocks flow
+        cancelled = True
+        with pytest.raises(IndicatorAbortedError):
+            next(blocks)
+
+
+def test_cancellation_releases_the_search_threads(monkeypatch) -> None:
+    """Aborting the threaded search must not leave producers wedged on a full
+    queue holding their buffers — the consumer's teardown drains and joins."""
+    import threading
+    import time
+
+    monkeypatch.setattr(
+        "ghsci.indicators.builtins._accessibility_core._REACH_BATCH_ENTRIES", 200
+    )
+    graph, _ = _grid(30)
+    sources = list(range(graph.num_nodes()))
+
+    with bind_abort_check(lambda: True):
+        with pytest.raises(IndicatorAbortedError):
+            next(iter_reachable_pair_blocks(graph, sources, CUTOFF, max_workers=4))
+
+    deadline = time.monotonic() + 6.0
+    while time.monotonic() < deadline:
+        if not any(
+            t.name == "reach-search" and t.is_alive() for t in threading.enumerate()
+        ):
+            break
+        time.sleep(0.05)
+    assert not any(
+        t.name == "reach-search" and t.is_alive() for t in threading.enumerate()
+    ), "search threads survived the abort"
+
+
+def test_an_unbound_probe_changes_nothing() -> None:
+    """Direct kernel unit calls never bind a probe; the search must behave
+    exactly as before the abort seam existed."""
+    graph, _ = _grid(10)
+    sources = list(range(graph.num_nodes()))
+    assert _pairs(iter_reachable_pair_blocks(graph, sources, CUTOFF)) == (
+        _reference_pairs(graph, sources)
+    )
