@@ -20,6 +20,9 @@ PY ?= .venv/bin/python
 # The import-linter console script next to $(PY); CI overrides it to the
 # runner-installed `lint-imports` the same way it overrides PY (no .venv there).
 LINT_IMPORTS ?= .venv/bin/lint-imports
+# uv drives the lockfile pair: uv.lock is the source, requirements.lock.txt is
+# its rendered export (deploy installs the .txt with --require-hashes).
+UV ?= uv
 # The API port, pinned the way Vite's 5180 is (svelte/vite.config.ts strictPort).
 API_PORT ?= 8000
 PYTEST_ARGS ?=
@@ -179,6 +182,23 @@ lint:
 	@# A preview that outlived the template it depicts looks exactly like a
 	@# fresh one, so the build says so instead of the reader having to notice.
 	$(PY) -m ghsci.templates.build_preview --check
+	$(MAKE) lock-check
+
+# uv.lock must match pyproject (no forgotten `uv lock`), and
+# requirements.lock.txt must be uv.lock's exact export — drift between them
+# ships a deploy that does not match development (the pydantic-core 2.47.0
+# incident). Same export flags as the file's own header.
+.PHONY: lock-check
+lock-check: SHELL := /bin/bash
+lock-check:
+	$(UV) lock --check
+	@tmp=$$(mktemp) && \
+	$(UV) export --locked --quiet --format requirements.txt --no-emit-project --no-dev -o $$tmp && \
+	if ! diff -q <(grep -v '^#' $$tmp) <(grep -v '^#' requirements.lock.txt) >/dev/null; then \
+		echo "requirements.lock.txt is stale — regenerate with:"; \
+		echo "  uv export --locked --format requirements.txt --no-emit-project --no-dev -o requirements.lock.txt"; \
+		rm -f $$tmp; exit 1; \
+	fi; rm -f $$tmp
 
 type-check:
 	@# Both trees: an overlay excluded from the type gate is an adapter whose
