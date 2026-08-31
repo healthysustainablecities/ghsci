@@ -10,6 +10,7 @@ from psycopg.types.json import Jsonb
 from ghsci.storage.errors import NotFoundError
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId, RunId, ScenarioId, new_row_id
 from ghsci.storage.interfaces.run import RunKind, RunRow, RunStatus
+from ghsci.storage.row_mapping import run_row
 from ghsci_server.storage_postgres._connection import PostgresConnections
 from ghsci_server.storage_postgres._rows import dict_cursor, json_or
 
@@ -21,24 +22,7 @@ _COLUMNS = (
 
 
 def _row(d: dict[str, Any]) -> RunRow:
-    return RunRow(
-        id=RunId(d["id"]),
-        project_id=ProjectId(d["project_id"]),
-        config_snapshot_id=ConfigSnapshotId(d["config_snapshot_id"]),
-        kind=d["kind"],
-        intent_json=json_or(d["intent_json"], {}),
-        scenario_id=(
-            ScenarioId(d["scenario_id"]) if d["scenario_id"] is not None else None
-        ),
-        status=d["status"],
-        started_at=d["started_at"],
-        completed_at=d["completed_at"],
-        error=d["error"],
-        created_by=d["created_by"],
-        code_version=d["code_version"],
-        trace_context=d["trace_context"],
-        created_at=d["created_at"],
-    )
+    return run_row(d, json_of=json_or)
 
 
 class PostgresRunRepository:

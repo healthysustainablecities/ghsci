@@ -21,9 +21,9 @@ from ghsci.spatial.geoparquet import PARQUET_ROW_GROUP_SIZE
 from ghsci.storage.duckdb._shared import aware as _aware
 from ghsci.storage.duckdb._shared import (
     bulk_insert_arrow,
-    coerce_json,
     fetch_all_dicts,
     fetch_one_row,
+    json_field,
     placeholders,
     retire_current_by_ids,
     validate_feature_ids_current,
@@ -37,10 +37,7 @@ from ghsci.storage.duckdb.input_generation import (
 )
 from ghsci.storage.duckdb.transactions import atomic
 from ghsci.storage.ids import (
-    DataSourceId,
     FeatureId,
-    IngestionRunId,
-    ObservationId,
     ScenarioId,
     new_row_id,
 )
@@ -50,6 +47,7 @@ from ghsci.storage.interfaces.observation import (
     ObservationWrite,
 )
 from ghsci.storage.interfaces.scenario import ScenarioRepository
+from ghsci.storage.row_mapping import observation_row
 from ghsci.storage.scenario_overlay import (
     apply_observation_overlay,
     paginate_overlaid_rows,
@@ -64,25 +62,7 @@ _COLUMNS = (
 
 
 def _row_from_dict(d: dict[str, Any]) -> ObservationRow:
-    return ObservationRow(
-        id=ObservationId(d["id"]),
-        feature_id=FeatureId(d["feature_id"]),
-        source_id=DataSourceId(d["source_id"]),
-        ingestion_run_id=IngestionRunId(d["ingestion_run_id"]),
-        attribute_key=d["attribute_key"],
-        value_type=d["value_type"],
-        value_numeric=d["value_numeric"],
-        value_text=d["value_text"],
-        value_json=coerce_json(d["value_json"]),
-        unit=d["unit"],
-        quality_flag=d["quality_flag"],
-        confidence=d["confidence"],
-        lineage_json=coerce_json(d["lineage_json"]) or {},
-        valid_from=_aware(d["valid_from"]),
-        valid_to=_aware(d["valid_to"]),
-        is_current=d["is_current"],
-        created_at=_aware(d["created_at"]),
-    )
+    return observation_row(d, json_of=json_field, aware=_aware)
 
 
 class DuckdbObservationRepository:

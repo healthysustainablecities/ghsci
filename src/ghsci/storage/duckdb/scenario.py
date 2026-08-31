@@ -18,9 +18,9 @@ import duckdb
 
 from ghsci.storage.duckdb._shared import aware as _aware
 from ghsci.storage.duckdb._shared import (
-    coerce_json,
     fetch_all_dicts,
     fetch_one_dict,
+    json_field,
 )
 from ghsci.storage.duckdb.input_generation import bump_generations, scenario_term
 from ghsci.storage.duckdb.transactions import atomic
@@ -34,7 +34,6 @@ from ghsci.storage.errors import (
 from ghsci.storage.ids import (
     ConfigSnapshotId,
     ProjectId,
-    ScenarioDeltaId,
     ScenarioId,
     new_row_id,
 )
@@ -43,6 +42,7 @@ from ghsci.storage.interfaces.scenario import (
     Scenario,
     ScenarioDelta,
 )
+from ghsci.storage.row_mapping import scenario_delta_row, scenario_row
 
 _SCENARIO_COLUMNS = (
     "id, project_id, name, description, parent_scenario_id, "
@@ -57,44 +57,11 @@ _DELTA_COLUMNS = (
 
 
 def _scenario_from_dict(d: dict[str, Any]) -> Scenario:
-    return Scenario(
-        id=ScenarioId(d["id"]),
-        project_id=ProjectId(d["project_id"]),
-        name=d["name"],
-        description=d["description"],
-        parent_scenario_id=(
-            ScenarioId(d["parent_scenario_id"])
-            if d["parent_scenario_id"] is not None
-            else None
-        ),
-        config_snapshot_id=ConfigSnapshotId(d["config_snapshot_id"]),
-        created_by=d["created_by"],
-        created_at=_aware(d["created_at"]),
-    )
+    return scenario_row(d, aware=_aware)
 
 
 def _delta_from_dict(d: dict[str, Any]) -> ScenarioDelta:
-    from ghsci.storage.ids import FeatureId, IngestionRunId
-
-    return ScenarioDelta(
-        id=ScenarioDeltaId(d["id"]),
-        scenario_id=ScenarioId(d["scenario_id"]),
-        delta_kind=d["delta_kind"],
-        target_feature_type_slug=d["target_feature_type_slug"],
-        target_feature_id=(
-            FeatureId(d["target_feature_id"])
-            if d["target_feature_id"] is not None
-            else None
-        ),
-        target_attribute_key=d["target_attribute_key"],
-        payload_json=(coerce_json(d["payload_json"]) or {}),
-        derived_from_ingestion_run_id=(
-            IngestionRunId(d["derived_from_ingestion_run_id"])
-            if d["derived_from_ingestion_run_id"] is not None
-            else None
-        ),
-        created_at=_aware(d["created_at"]),
-    )
+    return scenario_delta_row(d, json_of=json_field, aware=_aware)
 
 
 class DuckdbScenarioRepository:

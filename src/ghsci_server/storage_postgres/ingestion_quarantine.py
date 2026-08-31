@@ -19,7 +19,6 @@ from psycopg.types.json import Jsonb
 from ghsci.storage.ids import (
     IngestionRunId,
     ProjectId,
-    QuarantineRowId,
     new_row_id,
 )
 from ghsci.storage.interfaces.ingestion_quarantine import (
@@ -28,6 +27,7 @@ from ghsci.storage.interfaces.ingestion_quarantine import (
     QuarantineSummary,
     QuarantineWrite,
 )
+from ghsci.storage.row_mapping import quarantine_row
 from ghsci_server.storage_postgres._connection import PostgresConnections
 from ghsci_server.storage_postgres._rows import dict_cursor, json_or
 
@@ -39,18 +39,7 @@ _COLUMNS = (
 
 
 def _row(d: dict[str, Any]) -> QuarantineRow:
-    return QuarantineRow(
-        id=QuarantineRowId(d["id"]),
-        ingestion_run_id=IngestionRunId(d["ingestion_run_id"]),
-        record_kind=d["record_kind"],
-        target_feature_type_slug=d["target_feature_type_slug"],
-        target_attribute_key=d["target_attribute_key"],
-        payload_json=json_or(d["payload_json"], {}),
-        error_code=d["error_code"],
-        error_detail=d["error_detail"],
-        expectation_id=d["expectation_id"],
-        created_at=d["created_at"],
-    )
+    return quarantine_row(d, json_of=json_or)
 
 
 class PostgresIngestionQuarantineRepository:

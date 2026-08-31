@@ -20,3 +20,8 @@ def dict_cursor(conn: psycopg.Connection[Any]) -> psycopg.Cursor[dict[str, Any]]
 def json_or(value: Any, default: Any) -> Any:
     """JSONB comes back decoded; a NULL column comes back as None."""
     return default if value is None else value
+
+
+def aware_identity(value: Any) -> Any:
+    """``row_mapping.Aware`` hook: psycopg's TIMESTAMPTZ is already aware."""
+    return value

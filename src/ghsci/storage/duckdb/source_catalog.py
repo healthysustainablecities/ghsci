@@ -10,9 +10,9 @@ import duckdb
 from pydantic import HttpUrl
 
 from ghsci.storage.duckdb._shared import (
-    coerce_json,
     fetch_all_dicts,
     fetch_one_dict,
+    json_field,
 )
 from ghsci.storage.errors import NotFoundError, PreconditionFailedError
 from ghsci.storage.ids import DataSourceId, new_row_id
@@ -21,6 +21,7 @@ from ghsci.storage.interfaces.source_catalog import (
     IntegrationRole,
     StorageType,
 )
+from ghsci.storage.row_mapping import data_source_row
 
 _COLUMNS = (
     "id, slot_name, provider, storage_type, integration_role, loader, "
@@ -34,34 +35,7 @@ _COLUMNS = (
 
 
 def _row_from_dict(d: dict[str, Any]) -> DataSourceRow:
-    citations = coerce_json(d["citations_json"]) or []
-    notes = coerce_json(d["notes_json"]) or {}
-    return DataSourceRow(
-        id=DataSourceId(d["id"]),
-        slot_name=d["slot_name"],
-        provider=d["provider"],
-        storage_type=d["storage_type"],
-        integration_role=d["integration_role"],
-        loader=d["loader"],
-        preset_id=d["preset_id"],
-        title=d["title"],
-        short_name=d["short_name"],
-        citations_json=list(citations),
-        attribution=d["attribution"],
-        license=d["license"],
-        methodology_url=d["methodology_url"],
-        coverage_temporal_from=d["coverage_temporal_from"],
-        coverage_temporal_to=d["coverage_temporal_to"],
-        coverage_spatial=d["coverage_spatial"],
-        upstream_version=d["upstream_version"],
-        last_known_upstream_version=d["last_known_upstream_version"],
-        retrieved_at=d["retrieved_at"],
-        source_url=d["source_url"],
-        storage_uri=d["storage_uri"],
-        expected_update_frequency=d["expected_update_frequency"],
-        notes_json=dict(notes),
-        created_at=d["created_at"],
-    )
+    return data_source_row(d, json_of=json_field)
 
 
 class DuckdbSourceCatalogRepository:

@@ -19,8 +19,9 @@ from psycopg.types.json import Jsonb
 
 from ghsci.storage.errors import NotFoundError
 from ghsci.storage.interfaces.incident import IncidentRecord, IncidentWrite
+from ghsci.storage.row_mapping import incident_record
 from ghsci_server.storage_postgres._connection import PostgresConnections
-from ghsci_server.storage_postgres._rows import dict_cursor, json_or
+from ghsci_server.storage_postgres._rows import aware_identity, dict_cursor, json_or
 
 _COLUMNS = (
     "id, project_id, run_id, task_id, occurred_at, severity, error_code, "
@@ -37,27 +38,7 @@ _ORDER_OLDEST = "occurred_at ASC, created_at ASC, id ASC"
 
 
 def _row(d: dict[str, Any]) -> IncidentRecord:
-    return IncidentRecord(
-        id=str(d["id"]),
-        project_id=str(d["project_id"]),
-        run_id=str(d["run_id"]) if d["run_id"] is not None else None,
-        task_id=str(d["task_id"]) if d["task_id"] is not None else None,
-        occurred_at=d["occurred_at"],
-        severity=d["severity"],
-        error_code=d["error_code"],
-        error_subtype=d["error_subtype"],
-        component=d["component"],
-        operation=d["operation"],
-        user_message=d["user_message"],
-        technical_summary=d["technical_summary"],
-        retryable=bool(d["retryable"]),
-        database_invalidated=bool(d["database_invalidated"]),
-        code_version=d["code_version"],
-        runtime_versions=json_or(d["runtime_versions_json"], {}),
-        diagnostic_context=json_or(d["diagnostic_context_json"], {}),
-        log_artifact_uri=d["log_artifact_uri"],
-        created_at=d["created_at"],
-    )
+    return incident_record(d, json_of=json_or, aware=aware_identity)
 
 
 class PostgresIncidentRepository:

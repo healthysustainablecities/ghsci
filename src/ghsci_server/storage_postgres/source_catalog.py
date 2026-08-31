@@ -15,6 +15,7 @@ from ghsci.storage.interfaces.source_catalog import (
     IntegrationRole,
     StorageType,
 )
+from ghsci.storage.row_mapping import data_source_row
 from ghsci_server.storage_postgres._connection import PostgresConnections
 from ghsci_server.storage_postgres._rows import dict_cursor, json_or
 
@@ -36,32 +37,7 @@ _PROVENANCE_COLUMNS = (
 
 
 def _row(d: dict[str, Any]) -> DataSourceRow:
-    return DataSourceRow(
-        id=DataSourceId(d["id"]),
-        slot_name=d["slot_name"],
-        provider=d["provider"],
-        storage_type=d["storage_type"],
-        integration_role=d["integration_role"],
-        loader=d["loader"],
-        preset_id=d["preset_id"],
-        title=d["title"],
-        short_name=d["short_name"],
-        citations_json=list(json_or(d["citations_json"], [])),
-        attribution=d["attribution"],
-        license=d["license"],
-        methodology_url=d["methodology_url"],
-        coverage_temporal_from=d["coverage_temporal_from"],
-        coverage_temporal_to=d["coverage_temporal_to"],
-        coverage_spatial=d["coverage_spatial"],
-        upstream_version=d["upstream_version"],
-        last_known_upstream_version=d["last_known_upstream_version"],
-        retrieved_at=d["retrieved_at"],
-        source_url=d["source_url"],
-        storage_uri=d["storage_uri"],
-        expected_update_frequency=d["expected_update_frequency"],
-        notes_json=dict(json_or(d["notes_json"], {})),
-        created_at=d["created_at"],
-    )
+    return data_source_row(d, json_of=json_or)
 
 
 class PostgresSourceCatalogRepository:

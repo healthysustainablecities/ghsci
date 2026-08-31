@@ -21,9 +21,9 @@ from ghsci.storage.duckdb._shared import (
     aware as _aware,
 )
 from ghsci.storage.duckdb._shared import (
-    coerce_json,
     fetch_all_dicts,
     fetch_one_dict,
+    json_field,
 )
 from ghsci.storage.duckdb.transactions import atomic
 from ghsci.storage.errors import NotFoundError
@@ -39,6 +39,7 @@ from ghsci.storage.interfaces.report import (
     ReportDefinitionRow,
     ReportRunRow,
 )
+from ghsci.storage.row_mapping import report_definition_row, report_run_row
 
 _DEF_COLUMNS = (
     "slug, name, category, output_kind, languages_supported, "
@@ -52,40 +53,11 @@ _RUN_COLUMNS = (
 
 
 def _def_from_dict(d: dict[str, Any]) -> ReportDefinitionRow:
-    return ReportDefinitionRow(
-        slug=d["slug"],
-        name=d["name"],
-        category=d["category"],
-        output_kind=d["output_kind"],
-        languages_supported=coerce_json(d["languages_supported"]) or [],
-        inputs_json=coerce_json(d["inputs_json"]) or {},
-        parameters_json=coerce_json(d["parameters_json"]) or {},
-        metadata_json=coerce_json(d["metadata_json"]) or {},
-        synced_at=_aware(d["synced_at"]),
-    )
+    return report_definition_row(d, json_of=json_field, aware=_aware)
 
 
 def _run_from_dict(d: dict[str, Any]) -> ReportRunRow:
-    rs_ids = coerce_json(d["indicator_result_set_ids"]) or []
-    return ReportRunRow(
-        id=ReportRunId(d["id"]),
-        report_slug=d["report_slug"],
-        task_run_id=TaskRunId(d["task_run_id"]),
-        config_snapshot_id=ConfigSnapshotId(d["config_snapshot_id"]),
-        language=d["language"],
-        parameters_json=coerce_json(d["parameters_json"]) or {},
-        sources_json=coerce_json(d["sources_json"]) or {},
-        indicator_result_set_ids=[IndicatorResultSetId(i) for i in rs_ids],
-        output_asset_id=(
-            FileAssetId(d["output_asset_id"])
-            if d["output_asset_id"] is not None
-            else None
-        ),
-        status=d["status"],
-        error=d["error"],
-        started_at=_aware(d["started_at"]),
-        completed_at=_aware(d["completed_at"]),
-    )
+    return report_run_row(d, json_of=json_field, aware=_aware)
 
 
 class DuckdbReportCatalogRepository:

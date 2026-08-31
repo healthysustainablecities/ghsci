@@ -43,12 +43,13 @@ from ghsci.storage.interfaces.feature_relationship import (
     RelationshipWrite,
 )
 from ghsci.storage.interfaces.scenario import ScenarioRepository
+from ghsci.storage.row_mapping import relationship_row
 from ghsci.storage.scenario_overlay import (
     apply_relationship_overlay,
     compute_scenario_closure,
 )
 from ghsci_server.storage_postgres._connection import PostgresConnections
-from ghsci_server.storage_postgres._rows import dict_cursor, json_or
+from ghsci_server.storage_postgres._rows import aware_identity, dict_cursor, json_or
 from ghsci_server.storage_postgres.input_generation import (
     bump_generations,
     feature_term,
@@ -90,26 +91,7 @@ def _is_transitive(kind: RelationshipKind) -> bool:
 
 
 def _row(d: dict[str, Any]) -> RelationshipRow:
-    return RelationshipRow(
-        id=RelationshipId(d["id"]),
-        parent_feature_id=FeatureId(d["parent_feature_id"]),
-        child_feature_id=FeatureId(d["child_feature_id"]),
-        relationship_kind=d["relationship_kind"],
-        relationship_metric=d["relationship_metric"],
-        distance_m=d["distance_m"],
-        derived_from_ingestion_run_id=IngestionRunId(
-            d["derived_from_ingestion_run_id"]
-        ),
-        scenario_id=(
-            ScenarioId(d["scenario_id"]) if d["scenario_id"] is not None else None
-        ),
-        is_removal=d["is_removal"],
-        metadata_json=json_or(d["metadata_json"], {}),
-        valid_from=d["valid_from"],
-        valid_to=d["valid_to"],
-        is_current=d["is_current"],
-        created_at=d["created_at"],
-    )
+    return relationship_row(d, json_of=json_or, aware=aware_identity)
 
 
 class PostgresFeatureRelationshipRepository:
