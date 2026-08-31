@@ -50,7 +50,10 @@ from ghsci.storage.interfaces.observation import (
     ObservationWrite,
 )
 from ghsci.storage.interfaces.scenario import ScenarioRepository
-from ghsci.storage.scenario_overlay import apply_observation_overlay
+from ghsci.storage.scenario_overlay import (
+    apply_observation_overlay,
+    paginate_overlaid_rows,
+)
 
 _COLUMNS = (
     "id, feature_id, source_id, ingestion_run_id, "
@@ -380,18 +383,7 @@ class DuckdbObservationRepository:
                 scenario_id=scenario_id,
                 attribute_key=attribute_key,
             )
-            rows.sort(key=lambda r: (r.created_at, str(r.id)))
-
-        if scenario_id is not None and cursor is not None:
-            for index, row in enumerate(rows):
-                if str(row.id) == cursor:
-                    rows = rows[index + 1 :]
-                    break
-            else:
-                return []
-
-        if scenario_id is not None and limit is not None:
-            rows = rows[: int(limit)]
+            rows = paginate_overlaid_rows(rows, cursor=cursor, limit=limit)
         return rows
 
     def list_current_values(

@@ -154,17 +154,12 @@ class PostgresProjectBackend:
         """Features, observations and relationships from one loader step, applied
         as one unit.
 
-        The composition is identical to the DuckDB backend's, and deliberately
-        so: the ordering is domain logic, not engine tuning. Features first, then
-        the two retire-orphans sweeps, then the dependent rows — because an
-        observation or edge whose feature was just retired must not outlive it,
-        and the sweeps can only see which features survived after they are
-        written. The resolver maps a batch's PROVISIONAL feature ids to the ids
-        actually persisted, so dependent rows point at the right rows even when
-        a feature was replaced under a fresh id.
-
-        `unit_of_work` is what makes it one transaction, and each repository
-        keeps its own `conn.transaction()` inside it as a savepoint.
+        The row-form composition is SHARED with the DuckDB backend
+        (``ghsci.storage.curated_batch.apply_row_batch``) — the ordering is
+        domain logic, not engine tuning, and duplicating it per adapter was
+        the drift class the port layer exists to prevent. Columnar batches
+        stay adapter-side (their apply IS engine tuning), and this backend
+        adds the planner-statistics refresh either way.
         """
         from ghsci.loaders.columnar import ColumnarCuratedBatch
 
@@ -177,29 +172,9 @@ class PostgresProjectBackend:
             self._analyze_after_apply()
             return applied
 
-        from ghsci.storage._batch_resolver import (
-            build_feature_reference_map,
-            resolve_observation_writes,
-            resolve_relationship_writes,
-        )
+        from ghsci.storage.curated_batch import apply_row_batch
 
-        with self.unit_of_work():
-            feature_writes = list(batch.features)
-            features = self.feature.bulk_insert_features(feature_writes)
-            ref_map = build_feature_reference_map(feature_writes, features)
-            self.observation.retire_current_for_retired_features()
-            self.feature_relationship.retire_current_for_retired_features()
-            observations = self.observation.bulk_upsert_current_observations(
-                resolve_observation_writes(batch.observations, ref_map)
-            )
-            relationships = self.feature_relationship.bulk_upsert_current_relationships(
-                resolve_relationship_writes(batch.relationships, ref_map)
-            )
-        applied = {
-            "features": features,
-            "observations": observations,
-            "relationships": relationships,
-        }
+        applied = apply_row_batch(self, batch)
         self._analyze_after_apply()
         return applied
 
