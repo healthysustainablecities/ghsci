@@ -1142,7 +1142,7 @@
           "admin"
         ],
         "summary": "Transfer Project",
-        "description": "Move a project and its referenced uploads to another account.\n\nSynchronous by design: the operation is durable and resumable, so a client\nthat times out retries with the same ``idempotency_key`` and picks up where\nthis left off. A background job would need its own status surface to say\nthe same thing.",
+        "description": "Move a project and its referenced uploads to another account.\n\nSynchronous by design: the operation is durable and resumable, so a client\nthat times out retries with the same ``Idempotency-Key`` header and picks\nup where this left off. A background job would need its own status surface\nto say the same thing.",
         "operationId": "transfer_project_api_v1_admin_projects__project_id__transfer_post",
         "security": [
           {
@@ -1158,6 +1158,22 @@
               "type": "string",
               "format": "uuid",
               "title": "Project Id"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
             }
           }
         ],
@@ -1804,6 +1820,22 @@
             "schema": {
               "type": "string",
               "title": "Template Id"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
             }
           }
         ],
@@ -6271,12 +6303,6 @@
             "maxLength": 128,
             "minLength": 1,
             "title": "Template Hash"
-          },
-          "idempotency_key": {
-            "type": "string",
-            "maxLength": 200,
-            "minLength": 8,
-            "title": "Idempotency Key"
           }
         },
         "additionalProperties": false,
@@ -6284,8 +6310,7 @@
         "required": [
           "project_name",
           "template_version",
-          "template_hash",
-          "idempotency_key"
+          "template_hash"
         ],
         "title": "InstantiateBody"
       },
@@ -8245,17 +8270,12 @@
             "type": "string",
             "format": "uuid",
             "title": "Dst Owner Id"
-          },
-          "idempotency_key": {
-            "type": "string",
-            "title": "Idempotency Key"
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
-          "dst_owner_id",
-          "idempotency_key"
+          "dst_owner_id"
         ],
         "title": "TransferRequest"
       },

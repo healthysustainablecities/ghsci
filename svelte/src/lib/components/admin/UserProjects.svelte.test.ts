@@ -80,8 +80,8 @@ test('confirming sends the transfer, with an idempotency key stable per pair', a
 	await screen.getByRole('button', { name: 'Transfer', exact: true }).last().click();
 
 	await expect.poll(() => mocks.post.mock.calls.length).toBe(1);
-	expect(mocks.post.mock.calls[0][1].body).toEqual({
-		dst_owner_id: 'u-bob',
-		idempotency_key: 'admin-transfer:p1:u-bob'
+	expect(mocks.post.mock.calls[0][1].body).toEqual({ dst_owner_id: 'u-bob' });
+	expect(mocks.post.mock.calls[0][1].params.header).toEqual({
+		'Idempotency-Key': 'admin-transfer:p1:u-bob'
 	});
 });

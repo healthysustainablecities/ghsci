@@ -175,7 +175,7 @@ class WorkflowUnavailableError(ProblemError):
 
 
 class InvalidIdempotencyKeyError(ProblemError):
-    """The key is not a UUID, so it cannot be relied on to be unique.
+    """The ``Idempotency-Key`` header is present but unusable.
 
     Rejected rather than accepted verbatim, because the failures a weak key
     produces are silent ones. An empty header — what a client sends when it
@@ -183,19 +183,23 @@ class InvalidIdempotencyKeyError(ProblemError):
     of one, so the client's next request replays the first workflow instead of
     starting the run it asked for. Two callers on one project both using
     ``retry`` collide the same way, one of them receiving a workflow it did not
-    create.
+    create. Which grammar applies per surface is ``api/idempotency.py``'s
+    single decision; the message carries the specifics.
     """
 
     http_status = 400
     problem_code = "invalid_idempotency_key"
-    problem_title = "Idempotency key is not a valid UUID"
+    problem_title = "Idempotency-Key is not usable"
 
 
 class IdempotencyKeyConflictError(ProblemError):
-    """One key, two different requests.
+    """One key, two different requests — on ANY idempotent surface (workflow
+    runs, template instantiation, ownership transfers).
 
-    Returning the first workflow for the second would hide a client bug behind
-    a success, so the mismatch is reported rather than absorbed.
+    Returning the first operation's result for the second would hide a client
+    bug behind a success, so the mismatch is reported rather than absorbed.
+    The single conflict class/code for the whole API: clients branch on one
+    409 ``idempotency_key_conflict``, not per-surface dialects.
     """
 
     http_status = 409
@@ -448,26 +452,6 @@ class TemplateDeletionInFlightError(ProblemError):
 
     def problem_context(self) -> dict[str, Any] | None:
         return {"template_id": self.template_id}
-
-
-class IdempotencyConflictError(ProblemError):
-    """An idempotency key was reused for a DIFFERENT request. Returning the
-    original project would tell the caller their new request succeeded when
-    nothing of the sort happened. Maps to RFC 9457 409."""
-
-    http_status = 409
-    problem_code = "idempotency_conflict"
-    problem_title = "Idempotency key reused for a different request"
-
-    def __init__(self, idempotency_key: str) -> None:
-        self.idempotency_key = idempotency_key
-        super().__init__(
-            f"idempotency key {idempotency_key!r} was already used for a "
-            "different instantiation; use a new key"
-        )
-
-    def problem_context(self) -> dict[str, Any] | None:
-        return {"idempotency_key": self.idempotency_key}
 
 
 class MirrorReconciliationError(ProblemError):

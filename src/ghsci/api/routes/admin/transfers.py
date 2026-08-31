@@ -9,13 +9,15 @@ landed together. There is exactly one transfer path.
 from __future__ import annotations
 
 import uuid
+from typing import Annotated
 
-from fastapi import APIRouter, Depends, Request, Response
+from fastapi import APIRouter, Depends, Header, Request, Response
 from pydantic import BaseModel, ConfigDict
 
 from ghsci.api.auth_dependencies import AdminDep
 from ghsci.api.dependencies import require_shared_maintenance_lease
-from ghsci.api.errors import ProblemError
+from ghsci.api.errors import IdempotencyKeyConflictError, ProblemError
+from ghsci.api.idempotency import require_idempotency_key
 from ghsci.api.routes.admin._shared import (
     no_store,
     require_recent_mfa,
@@ -59,9 +61,9 @@ class TransferRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     dst_owner_id: uuid.UUID
-    idempotency_key: str
-    """Supplied by the caller so a retry after a timeout resumes the SAME
-    operation instead of starting a second one over the same files."""
+    # The idempotency key rides the Idempotency-Key HEADER (api/idempotency.py
+    # is the one convention), not a body field: a retry after a timeout sends
+    # the same derived key and resumes the SAME operation.
 
 
 class TransferOut(BaseModel):
@@ -99,15 +101,19 @@ def transfer_project(
     request: Request,
     response: Response,
     admin: AdminDep,
+    idempotency_key_header: Annotated[
+        str | None, Header(alias="Idempotency-Key")
+    ] = None,
 ) -> TransferOut:
     """Move a project and its referenced uploads to another account.
 
     Synchronous by design: the operation is durable and resumable, so a client
-    that times out retries with the same ``idempotency_key`` and picks up where
-    this left off. A background job would need its own status surface to say
-    the same thing.
+    that times out retries with the same ``Idempotency-Key`` header and picks
+    up where this left off. A background job would need its own status surface
+    to say the same thing.
     """
 
+    idempotency_key = require_idempotency_key(idempotency_key_header)
     runtime = runtime_for(request)
     dst = AuthUserId(body.dst_owner_id)
     with runtime.store.repository() as repo:
@@ -131,7 +137,7 @@ def transfer_project(
         operation = service.transfer(
             str(project_id),
             dst_owner_id=str(dst),
-            idempotency_key=body.idempotency_key,
+            idempotency_key=idempotency_key,
         )
     except TransferRefused as exc:
         if exc.code == "project_not_found":
@@ -141,6 +147,10 @@ def transfer_project(
             raise UnknownProjectError(str(project_id)) from exc
         if exc.code == "destination_codename_conflict":
             raise DestinationCodenameConflictProblem() from exc
+        if exc.code == "idempotency_conflict":
+            # The one API-wide conflict shape (api/idempotency.py), not a
+            # transfer-specific dialect.
+            raise IdempotencyKeyConflictError(exc.detail) from exc
         raise TransferRefusedProblem(exc.detail) from exc
     no_store(response)
     return TransferOut(

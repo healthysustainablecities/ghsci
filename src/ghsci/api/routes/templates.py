@@ -15,7 +15,7 @@ from __future__ import annotations
 from functools import cache
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Request, Response, status
+from fastapi import APIRouter, Depends, Header, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field
 
 from ghsci._hashing import canonical_digest
@@ -25,6 +25,7 @@ from ghsci.api.errors import (
     ApiRouteNotFoundError,
     InstantiationRequiresIdentityError,
 )
+from ghsci.api.idempotency import require_idempotency_key
 from ghsci.api.template_instantiation import TemplateInstantiationService
 from ghsci.templates import PROJECT_TEMPLATES, ProjectTemplate, get_template
 from ghsci.templates.preview import load_image, load_manifest
@@ -112,7 +113,8 @@ class InstantiateBody(BaseModel):
     #: What the client approved. A mismatch with the live template is a 409.
     template_version: str = Field(min_length=1, max_length=64)
     template_hash: str = Field(min_length=1, max_length=128)
-    idempotency_key: str = Field(min_length=8, max_length=200)
+    # The idempotency key rides the Idempotency-Key HEADER (api/idempotency.py
+    # is the one convention for every idempotent surface), not a body field.
 
 
 class InstantiateResponse(BaseModel):
@@ -363,6 +365,9 @@ async def instantiate_template(
     request: Request,
     gate: DbGateDep,
     identity: Annotated[Any, Depends(require_session)],
+    idempotency_key_header: Annotated[
+        str | None, Header(alias="Idempotency-Key")
+    ] = None,
 ) -> InstantiateResponse:
     """AUTHENTICATED. Create a private project from a template.
 
@@ -379,6 +384,7 @@ async def instantiate_template(
         # everyone once auth is enabled — refuse instead of creating one.
         raise InstantiationRequiresIdentityError
 
+    idempotency_key = require_idempotency_key(idempotency_key_header)
     service = TemplateInstantiationService(
         backend=request.app.state.backend,
         control_plane=getattr(request.app.state, "control_plane", None),
@@ -389,7 +395,7 @@ async def instantiate_template(
             template,
             owner_id=str(identity.user.id),
             project_name=body.project_name,
-            idempotency_key=body.idempotency_key,
+            idempotency_key=idempotency_key,
             approved_version=body.template_version,
             approved_hash=body.template_hash,
         )

@@ -27,7 +27,7 @@ from typing import Any
 
 from ghsci._hashing import canonical_digest
 from ghsci.api.errors import (
-    IdempotencyConflictError,
+    IdempotencyKeyConflictError,
     MirrorReconciliationError,
     TemplateAlreadyInstantiatedError,
     TemplateChangedError,
@@ -107,7 +107,10 @@ class TemplateInstantiationService:
         existing = authoritative.find_instantiation(owner_id, idempotency_key)
         if existing is not None:
             if existing.origin.request_fingerprint != fingerprint:
-                raise IdempotencyConflictError(idempotency_key)
+                raise IdempotencyKeyConflictError(
+                    f"idempotency key {idempotency_key!r} was already used "
+                    "for a different instantiation; use a new key"
+                )
             # A replay. The project is already there; the mirror may not be, if
             # the original attempt died between the two.
             self._reconcile_mirror(existing.record, existing.origin, template)

@@ -571,9 +571,9 @@ export interface paths {
          * @description Move a project and its referenced uploads to another account.
          *
          *     Synchronous by design: the operation is durable and resumable, so a client
-         *     that times out retries with the same ``idempotency_key`` and picks up where
-         *     this left off. A background job would need its own status surface to say
-         *     the same thing.
+         *     that times out retries with the same ``Idempotency-Key`` header and picks
+         *     up where this left off. A background job would need its own status surface
+         *     to say the same thing.
          */
         post: operations["transfer_project_api_v1_admin_projects__project_id__transfer_post"];
         delete?: never;
@@ -2761,8 +2761,6 @@ export interface components {
             template_version: string;
             /** Template Hash */
             template_hash: string;
-            /** Idempotency Key */
-            idempotency_key: string;
         };
         /** InstantiateResponse */
         InstantiateResponse: {
@@ -3563,8 +3561,6 @@ export interface components {
              * Format: uuid
              */
             dst_owner_id: string;
-            /** Idempotency Key */
-            idempotency_key: string;
         };
         /**
          * UploadProfileInfo
@@ -4680,7 +4676,9 @@ export interface operations {
     transfer_project_api_v1_admin_projects__project_id__transfer_post: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "Idempotency-Key"?: string | null;
+            };
             path: {
                 project_id: string;
             };
@@ -5084,7 +5082,9 @@ export interface operations {
     instantiate_template_api_v1_templates__template_id__instantiate_post: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "Idempotency-Key"?: string | null;
+            };
             path: {
                 template_id: string;
             };

@@ -113,8 +113,8 @@ def test_instantiating_without_a_session_creates_nothing(
             "project_name": "Mine",
             "template_version": _TEMPLATE.version,
             "template_hash": _TEMPLATE.config_hash,
-            "idempotency_key": "key-0001-abcd",
         },
+        headers={"Idempotency-Key": "key-0001-abcd"},
     )
 
     # This app runs in `disabled` mode, where `require_session` yields no
@@ -174,8 +174,8 @@ async def test_instantiation_authenticates_before_taking_shared_admission(
         "project_name": "Mine",
         "template_version": _TEMPLATE.version,
         "template_hash": _TEMPLATE.config_hash,
-        "idempotency_key": "key-maintenance-0001",
     }
+    headers = {"Idempotency-Key": "key-maintenance-0001"}
     try:
         with duckdb_backend(tmp_path / "db") as backend:
             app = create_app(backend, auth=settings, auth_store=store)
@@ -185,7 +185,9 @@ async def test_instantiation_authenticates_before_taking_shared_admission(
             ) as http:
                 async with app.state.maintenance.exclusive():
                     anonymous = await http.post(
-                        f"/api/v1/templates/{_TEMPLATE.id}/instantiate", json=body
+                        f"/api/v1/templates/{_TEMPLATE.id}/instantiate",
+                        json=body,
+                        headers=headers,
                     )
                 assert anonymous.status_code == 401
 
@@ -197,7 +199,9 @@ async def test_instantiation_authenticates_before_taking_shared_admission(
 
                 async with app.state.maintenance.exclusive():
                     blocked = await http.post(
-                        f"/api/v1/templates/{_TEMPLATE.id}/instantiate", json=body
+                        f"/api/v1/templates/{_TEMPLATE.id}/instantiate",
+                        json=body,
+                        headers=headers,
                     )
                 assert blocked.status_code == 503
                 assert blocked.json()["code"] == "maintenance_in_progress"
