@@ -13,9 +13,10 @@
 	try {
 		mode = JSON.parse(localStorage.getItem('ghsci_theme'));
 	} catch {
-		/* absent, unreadable, or storage blocked — fall through to system */
+		/* absent, unreadable, or storage blocked — fall through to light */
 	}
-	if (mode !== 'light' && mode !== 'dark') mode = 'system';
+	/* Default is light: the OS preference applies only under an explicit `system`. */
+	if (mode !== 'dark' && mode !== 'system') mode = 'light';
 	var dark = mode === 'dark' || (mode === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
 	document.documentElement.classList.toggle('dark', dark);
 	/* Tells the UA how to paint the canvas, scrollbars and form controls from the

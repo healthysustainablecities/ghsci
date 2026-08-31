@@ -8,6 +8,10 @@
 // from `setMode()` — the repo convention documented in `preferences.svelte.ts`,
 // not an `$effect.root` autosave.
 //
+// The default is `light`, not `system`: the OS preference is honoured only when
+// the user explicitly picks `system`. KEEP THE DEFAULT IN SYNC with
+// `static/theme.js`.
+//
 // `static/theme.js` is this module's pre-paint counterpart: it resolves the same
 // key before the stylesheet parses, so a light-preference user never sees a dark
 // flash. KEEP THE KEY AND VALUES IN SYNC with that file.
@@ -50,7 +54,7 @@ export class ThemeStore {
 	// Private + getter so only `setMode()` can change the mode: a stray
 	// `bind:value={themeStore.mode}` would update the UI, persist nothing, and
 	// never flip the class. TypeScript rejects the assignment instead.
-	#mode = $state<ThemeMode>('system');
+	#mode = $state<ThemeMode>('light');
 	#systemDark = $state(false);
 
 	get mode(): ThemeMode {
@@ -118,11 +122,11 @@ export class ThemeStore {
 		const onStorage = (e: StorageEvent): void => {
 			if (e.storageArea && e.storageArea !== localStorage) return;
 			if (e.key === null) {
-				this.#mode = 'system';
+				this.#mode = 'light';
 			} else if (e.key !== THEME_KEY) {
 				return;
 			} else if (e.newValue === null) {
-				this.#mode = 'system';
+				this.#mode = 'light';
 			} else {
 				let parsed: unknown = null;
 				try {
@@ -130,7 +134,7 @@ export class ThemeStore {
 				} catch {
 					/* another tab wrote something unreadable; fall back below */
 				}
-				this.#mode = isThemeMode(parsed) ? parsed : 'system';
+				this.#mode = isThemeMode(parsed) ? parsed : 'light';
 			}
 			this.apply();
 		};
