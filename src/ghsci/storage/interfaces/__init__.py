@@ -1,7 +1,9 @@
 """Repository port Protocols (per docs/architecture/03_STORAGE_ABSTRACTION.md).
 
-The public surface here is the typed contract every backend implements.
-M4 ships full memory + DuckDB adapters for all 16 ports.
+The public surface here is the typed contract every backend implements —
+DuckDB embedded (v1) and Postgres server (ghsci_server) conform by shape; the
+early in-memory adapter was removed (docs/adr/0001), so the contract tier is
+what keeps the two real adapters honest.
 """
 
 from ghsci.storage.interfaces.backend import (
