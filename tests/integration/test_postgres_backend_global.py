@@ -605,3 +605,17 @@ def test_task_reconcile_follows_the_runs_scoping(backend: Any, tmp_path: Any) ->
     assert backend.task.reconcile_orphaned() == 1
     assert backend.task.get(live_id).status == "pending"
     assert backend.task.get(dead_id).status == "failed"
+
+
+def test_the_first_pooled_connection_decodes_enums_in_binary(backend: Any) -> None:
+    """Enum OIDs are discovered on the setup connection BEFORE the pool opens,
+    so the very first pooled connection has the text loaders registered. The
+    prior ordering discovered them after bootstrap-through-the-pool and called
+    pool.check(), which does not reconfigure healthy connections — a binary
+    cursor then read enum columns as raw bytes."""
+    with backend._connections.connection() as conn:
+        with conn.cursor(binary=True) as cur:
+            row = cur.execute("SELECT 'pending'::run_status").fetchone()
+    assert row is not None
+    assert row[0] == "pending"
+    assert isinstance(row[0], str), f"binary enum decoded as {type(row[0])!r}"
