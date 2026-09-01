@@ -32,6 +32,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 
 from ghsci.orchestration.events import OrchestratorBus, publish_run_status
+from ghsci.storage.errors import PreconditionFailedError
 from ghsci.storage.ids import RunId
 from ghsci.storage.interfaces.backend import OrchestrationProgressBackend
 from ghsci.storage.interfaces.incident import FailureEnvelope
@@ -107,6 +108,20 @@ def finalize_run(
                     completed_at=datetime.now(UTC),
                     error=f"complete_run failed: {type(exc).__name__}: {exc}",
                 )
+            except PreconditionFailedError:
+                # The FIRST write landed and raised afterwards (e.g. on the
+                # RETURNING read): the row is already terminal and the guard
+                # refused overwriting it with "failed" — which used to
+                # silently corrupt a landed success. The row is the record
+                # of record; report what it actually holds.
+                try:
+                    final = run_repo.get(run_id).status
+                except Exception:
+                    _log.exception(
+                        "run %s is terminal but unreadable after the refused "
+                        "retry; reporting 'failed'",
+                        run_id,
+                    )
             except Exception:
                 _log.exception(
                     "second complete_run also failed for run %s; the row may stay "

@@ -135,13 +135,21 @@ class PostgresTaskRepository:
         del performance_json
         # COALESCE does the baseline's read-then-merge in the statement: "keep
         # what is there unless the caller passed something".
+        #
+        # Terminal states are terminal: the WHERE guards the transition the
+        # way `mark_task_running` does, so a late worker cannot overwrite a
+        # result another writer already settled (cancelled → succeeded was the
+        # concrete hazard). Repeating the SAME terminal status is idempotent
+        # success — a crashed completer's retry.
         with self._connections.connection() as conn, dict_cursor(conn) as cur:
             cur.execute(
                 "UPDATE tasks SET status = %s, completed_at = %s, "
                 "ingestion_run_id = COALESCE(%s, ingestion_run_id), "
                 "indicator_result_set_id = COALESCE(%s, indicator_result_set_id), "
                 "report_run_id = COALESCE(%s, report_run_id), "
-                f"error = %s WHERE id = %s RETURNING {_COLUMNS}",
+                "error = %s WHERE id = %s "
+                "AND status IN ('pending', 'ready', 'running') "
+                f"RETURNING {_COLUMNS}",
                 (
                     status,
                     completed_at,
@@ -153,9 +161,18 @@ class PostgresTaskRepository:
                 ),
             )
             row = cur.fetchone()
-        if row is None:
+            if row is not None:
+                return _row(row)
+            cur.execute(f"SELECT {_COLUMNS} FROM tasks WHERE id = %s", (task_id,))
+            existing = cur.fetchone()
+        if existing is None:
             raise NotFoundError(f"task {task_id} not found")
-        return _row(row)
+        if existing["status"] == status:
+            return _row(existing)
+        raise PreconditionFailedError(
+            f"task {task_id} is already {existing['status']!r}; "
+            f"cannot complete as {status!r}"
+        )
 
     def transition_ready(
         self, task_ids: list[TaskId], *, status: TaskStatus = "ready"

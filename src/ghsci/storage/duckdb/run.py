@@ -13,7 +13,7 @@ from ghsci.storage.duckdb._shared import (
     fetch_one_dict,
     json_field,
 )
-from ghsci.storage.errors import NotFoundError
+from ghsci.storage.errors import NotFoundError, PreconditionFailedError
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId, RunId, ScenarioId, new_row_id
 from ghsci.storage.interfaces.run import RunKind, RunRow, RunStatus
 from ghsci.storage.row_mapping import run_row
@@ -68,6 +68,15 @@ class DuckdbRunRepository:
         return self.get(RunId(run_id))
 
     def mark_run_running(self, run_id: RunId, *, started_at: datetime) -> RunRow:
+        # Guarded like the task claim: only a pending run starts, an already-
+        # running one is the idempotent retry, anything terminal refuses.
+        existing = self.get(run_id)
+        if existing.status != "pending":
+            if existing.status == "running":
+                return existing
+            raise PreconditionFailedError(
+                f"run {run_id} is already {existing.status!r}; expected pending"
+            )
         self._con.execute(
             "UPDATE runs SET status = 'running', started_at = ? WHERE id = ?",
             [started_at, run_id],
@@ -82,6 +91,17 @@ class DuckdbRunRepository:
         completed_at: datetime,
         error: str | None = None,
     ) -> RunRow:
+        # Terminal states are terminal: a late completer cannot overwrite a
+        # settled result; repeating the SAME terminal status is the
+        # idempotent retry.
+        existing = self.get(run_id)
+        if existing.status not in ("pending", "running"):
+            if existing.status == status:
+                return existing
+            raise PreconditionFailedError(
+                f"run {run_id} is already {existing.status!r}; "
+                f"expected one of pending, running"
+            )
         self._con.execute(
             "UPDATE runs SET status = ?, completed_at = ?, error = ? WHERE id = ?",
             [status, completed_at, error, run_id],

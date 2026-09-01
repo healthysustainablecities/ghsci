@@ -133,6 +133,17 @@ class DuckdbTaskRepository:
         # old run endpoints coexist.
         del performance_json
         existing = self.get(task_id)
+        # Terminal states are terminal (same read-check-write shape as
+        # `mark_task_running`, sound under this engine's single writer): a
+        # late completer cannot overwrite a settled result; repeating the
+        # SAME terminal status is the idempotent retry.
+        if existing.status not in ("pending", "ready", "running"):
+            if existing.status == status:
+                return existing
+            raise PreconditionFailedError(
+                f"task {task_id} is already {existing.status!r}; "
+                f"cannot complete as {status!r}"
+            )
         ir_id = ingestion_run_id or existing.ingestion_run_id
         rs_id = indicator_result_set_id or existing.indicator_result_set_id
         rr_id = report_run_id or existing.report_run_id
