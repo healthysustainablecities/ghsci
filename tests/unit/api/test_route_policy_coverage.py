@@ -2,7 +2,7 @@
 
 Authorization is default-deny by construction (21_MULTI_USER.md §5.1a): every
 ``/api/v1`` operation must carry exactly one entry in
-``ghsci.api.route_policy.ROUTE_POLICIES``, and that entry must agree with the
+``tests._support.route_policy.ROUTE_POLICIES``, and that entry must agree with the
 dependencies actually attached to the route. Four failure modes, each its own
 assertion so the message names the offending operation:
 
@@ -30,7 +30,7 @@ from fastapi import FastAPI
 from fastapi.routing import APIRoute
 
 from ghsci.api.docs_app import build_documentation_app
-from ghsci.api.route_policy import (
+from tests._support.route_policy import (
     _ALL_GATES,
     EXCLUSIVE_MAINTENANCE_OPERATIONS,
     NO_MAINTENANCE_OPERATIONS,
@@ -141,7 +141,7 @@ def test_every_operation_has_exactly_one_policy(app: FastAPI) -> None:
     missing = sorted(live - set(registered))
     assert not missing, (
         "routes without a policy entry (add them to "
-        f"ghsci.api.route_policy.ROUTE_POLICIES): {missing}"
+        f"tests._support.route_policy.ROUTE_POLICIES): {missing}"
     )
 
     stale = sorted(set(registered) - live)

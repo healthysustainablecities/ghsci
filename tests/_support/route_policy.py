@@ -1,5 +1,9 @@
 """The route-policy registry — every ``/api/v1`` operation, classified.
 
+Lives in ``tests/_support`` deliberately: nothing in ``src`` imports it — it
+is the structural test's fixture — and inside ``ghsci.api`` it shipped 300+
+lines of test data in the wheel.
+
 Authorization coverage is structural, not a convention (21_MULTI_USER.md
 §5.1a): a route ships with a policy entry here or the structural test
 (``tests/unit/api/test_route_policy_coverage.py``) fails the build. The
