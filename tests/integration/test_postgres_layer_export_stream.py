@@ -94,3 +94,33 @@ def test_flatgeobuf_streams_complete(project: Any, tmp_path: Any) -> None:
     assert int(info["features"]) == _N
     assert info["crs"] == "EPSG:4326"
     assert set(info["fields"]) == {"id", "name"}
+
+
+def test_an_empty_layer_still_writes_both_files(project: Any, tmp_path: Any) -> None:
+    """Zero rows still writes a parseable file with the schema — a reader
+    that finds no file must be able to conclude the snapshot is incomplete,
+    which it cannot if "no rows" and "not built" look alike."""
+    from pyogrio import read_info
+
+    project.feature_type.upsert_feature_type(
+        type_slug="empty_layer", name="E", geometry_family="point"
+    )
+    parquet_out = tmp_path / "empty.parquet"
+    project.feature.export_layer_geoparquet(
+        type_slug="empty_layer", output_path=parquet_out
+    )
+    table = pq.read_table(parquet_out)
+    assert table.num_rows == 0
+    assert "geometry" in table.column_names
+
+    fgb_out = tmp_path / "empty.fgb"
+    project.feature.export_layer_flatgeobuf(
+        type_slug="empty_layer", output_path=fgb_out
+    )
+    # An empty FlatGeobuf reports an UNKNOWN feature count (-1) in its
+    # header; the proof it parses is reading it.
+    from pyogrio.raw import read as ogr_read
+
+    _, _, _, field_data = ogr_read(str(fgb_out))
+    assert all(len(column) == 0 for column in field_data)
+    assert set(read_info(str(fgb_out))["fields"]) == {"id", "name"}
