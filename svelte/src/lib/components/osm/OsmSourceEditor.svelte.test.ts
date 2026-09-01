@@ -16,7 +16,8 @@ vi.mock('$lib/api/client', () => ({
 	}
 }));
 
-import Harness from './OsmEditorTestHarness.svelte';
+import Harness from '$lib/test/EditorQueryHarness.svelte';
+import OsmSourceEditor from './OsmSourceEditor.svelte';
 import { projectStore } from '$lib/stores/project.svelte';
 
 const osm = () => projectStore.config.sources.osm;
@@ -30,7 +31,7 @@ beforeEach(() => {
 });
 
 function mount() {
-	return render(Harness, { client: new QueryClient() });
+	return render(Harness, { editor: OsmSourceEditor, client: new QueryClient() });
 }
 
 test('OSM is mandatory — the section seeds a download/Geofabrik source on open', async () => {

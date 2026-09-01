@@ -16,7 +16,8 @@ vi.mock('$lib/api/client', () => ({
 	}
 }));
 
-import Harness from './PopulationEditorTestHarness.svelte';
+import Harness from '$lib/test/EditorQueryHarness.svelte';
+import PopulationSourceEditor from './PopulationSourceEditor.svelte';
 import { projectStore } from '$lib/stores/project.svelte';
 
 beforeEach(() => {
@@ -32,7 +33,7 @@ beforeEach(() => {
 });
 
 function mount() {
-	return render(Harness, { client: new QueryClient() });
+	return render(Harness, { editor: PopulationSourceEditor, client: new QueryClient() });
 }
 
 test('defaults to GHSL download mode', async () => {

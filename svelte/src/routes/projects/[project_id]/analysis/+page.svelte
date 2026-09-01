@@ -561,7 +561,7 @@
 		columns: ValueColumns;
 	};
 	type VisibleLayer = LayerManifestEntry & { visible: boolean };
-	const view = new HeldFrame<string, ResultFrame>();
+	const view = new HeldFrame<ResultFrame>();
 	let lastPid: string | null = null;
 	$effect(() => {
 		const id = projectStore.id;
@@ -880,10 +880,6 @@
 	);
 
 	const metricLabel = $derived(currentMetric?.label ?? selectedItem?.name ?? '');
-	// The reader-facing phrase, never the catalog token. Panels and the map tooltip
-	// print this straight — `selectedItem.unit` here is what put "52 percent_0_100"
-	// under every hovered feature.
-	const metricUnit = $derived(currentMetric?.unitLabel ?? '');
 
 	// The single prop every panel receives. GETTERS, not a snapshot: each access
 	// re-reads the `$derived` above, so panels stay reactive without this file
@@ -915,9 +911,6 @@
 		setIndicatorVisible: (value: boolean) => (indicatorVisible = value),
 		get metricLabel() {
 			return metricLabel;
-		},
-		get metricUnit() {
-			return metricUnit;
 		},
 		get metricLoading() {
 			return metricLoading;

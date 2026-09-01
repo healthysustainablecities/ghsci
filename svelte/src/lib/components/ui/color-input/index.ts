@@ -1,7 +1,1 @@
-import Root from './color-input.svelte';
-
-export {
-	Root,
-	//
-	Root as ColorInput
-};
+export { default as ColorInput } from './color-input.svelte';

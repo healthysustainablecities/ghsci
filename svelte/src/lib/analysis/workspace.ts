@@ -51,10 +51,6 @@ export type AnalysisWorkspace = {
 
 	// --- the readout ---------------------------------------------------------
 	readonly metricLabel: string;
-	/** The unit as a reader-facing phrase ("% with access"), never a catalog token.
-	 *  Panels and the map tooltip print this straight, so a raw `percent_0_100` here
-	 *  would surface verbatim under every hovered feature. */
-	readonly metricUnit: string;
 	/** A newer metric's values are still loading; the previous frame stays painted. */
 	readonly metricLoading: boolean;
 	/** The selected metric's city figure, READ from its stored region-grain result —
