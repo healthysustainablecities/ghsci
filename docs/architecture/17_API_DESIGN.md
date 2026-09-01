@@ -649,7 +649,7 @@ Depends on the deployment's auth **mode** (`21_MULTI_USER.md`, `CONFIGURATION_RE
 Under enforcement:
 
 - **Opaque server-side sessions in an `HttpOnly` cookie**, not a bearer token: an XSS that can read a token can replay it anywhere, and a cookie the page cannot read cannot be exfiltrated the same way. Stored SHA-256 hashed, so a database disclosure does not yield usable sessions. `Secure`, `SameSite=Lax`, `__Host-`-prefixed in production.
-- **Authorization is structural, not per-handler.** `api/route_policy.py` maps every `(method, path template)` to a policy class, and a test fails the build on a route with no entry — a new endpoint cannot be born unauthenticated by omission.
+- **Authorization is structural, not per-handler.** `tests/_support/route_policy.py` maps every `(method, path template)` to a policy class, and a test fails the build on a route with no entry — a new endpoint cannot be born unauthenticated by omission.
 - **A project you may not see returns `404`, never `403`.** A 403 confirms the resource exists, which is a membership oracle over project ids.
 - **`created_by` is an authenticated user id** under enforcement, and remains free-text attribution in `disabled` mode. The `X-User` / `X-Created-By` headers are never security claims in any mode.
 - **Administrative routes additionally require confirmed TOTP**, and sensitive mutations require a *recent* verification.
