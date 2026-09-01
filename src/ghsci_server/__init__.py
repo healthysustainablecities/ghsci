@@ -91,5 +91,6 @@ def open_postgres_backend(deployment: DeploymentConfig) -> GlobalBackend:
         application_name=f"ghsci-{deployment.edition}",
         idle_in_transaction_timeout_s=storage.pool.idle_in_transaction_timeout_s,
         statement_timeout_s=storage.pool.statement_timeout_s,
+        timeout_s=storage.pool.timeout_s,
         deployment=deployment,
     )
