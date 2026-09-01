@@ -29,6 +29,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import statistics
 import struct
 import time
@@ -138,8 +139,11 @@ def _digest(backend: Any, project_id: Any) -> str:
             "ORDER BY f.source_record_ref",
             (project_id,),
         ).fetchall()
-    for row in rows:
-        h.update(repr(row).encode())
+    for ref, wkb_hex, attrs_text, value in rows:
+        # Explicit canonical serialisation, not repr(tuple): each part's text
+        # form is pinned so a psycopg or Python upgrade cannot flip a digest.
+        value_part = "" if value is None else f"{float(value):.9g}"
+        h.update(f"{ref}|{wkb_hex}|{attrs_text}|{value_part}\n".encode())
     h.update(f"n={len(rows)}".encode())
     return h.hexdigest()
 
@@ -155,7 +159,9 @@ def run(scale: str, trials: int, output: Path) -> None:
     results: list[dict[str, Any]] = []
     digests: set[str] = set()
     for trial in range(trials):
-        schema = f"ghsci_cert_apply_{scale}_{trial}"
+        # PID-suffixed so two concurrent bench invocations cannot collide on
+        # a schema (manual tool, but cheap insurance).
+        schema = f"ghsci_cert_apply_{scale}_{trial}_{os.getpid()}"
         backend, handle, rig = _open_rig(schema)
         try:
             batch = _batch(n, rig)
@@ -216,8 +222,10 @@ def compare(baseline: Path, candidate: Path) -> None:
             "no performance number matters until it does"
         )
     gain = 1.0 - (b["median_wall_seconds"] / a["median_wall_seconds"])
-    rss_ratio = (b["median_client_rss_delta_bytes"] or 1) / (
-        a["median_client_rss_delta_bytes"] or 1
+    # max(…, 1): a sub-byte or negative median delta is GC noise, not a
+    # measurement — clamping keeps the ratio finite and monotone.
+    rss_ratio = max(b["median_client_rss_delta_bytes"], 1) / max(
+        a["median_client_rss_delta_bytes"], 1
     )
     print(f"digests identical: {a['digest'][:16]}…")
     print(
