@@ -448,11 +448,8 @@ def data_preparation_thunks(
 
                 rollout = context.deployment.executor
                 network_backend = select_network_backend(
-                    project_id=str(project_id),
                     configured=config.street_network.builder_backend,
                     mode=rollout.network_backend_rollout_mode,
-                    canary_percent=rollout.network_backend_canary_percent,
-                    salt=rollout.network_backend_canary_salt,
                 )
             args = resolve_apply_args(
                 config,
