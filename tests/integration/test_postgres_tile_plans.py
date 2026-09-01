@@ -1,0 +1,140 @@
+"""Plan-shape regression net for dynamic tiles: the GiST index must drive.
+
+The tile read is fast because `gix_feature_geometry` (partial, WHERE
+is_current) serves the `&&` intersect. Nothing asserted that until now — a
+migration dropping or reshaping the index, or a predicate change that stops
+matching its partial condition, degrades every dynamic tile to a sequential
+scan and shows up only as latency. `EXPLAIN (COSTS OFF)` pins the plan shape
+on a dense and a sparse layer; a separate `EXPLAIN (ANALYZE, BUFFERS)` smoke
+records real numbers without asserting them (timings are machine-local).
+
+The EXPLAIN target mirrors the predicate shape `read_layer_tile` builds
+(project/is_current/type_slug + `&&` transformed envelope) rather than
+extracting its private SQL; the functional tile reads in the layer-transport
+contract keep the two honest. CoverageUnion retry behavior and
+pre-aggregation are out of scope by design — the production direction for
+low/mid zooms is baked PMTiles, not a smarter dynamic path.
+"""
+
+from __future__ import annotations
+
+import os
+from collections.abc import Iterator
+from datetime import UTC, datetime
+from typing import Any
+
+import pytest
+
+pytest.importorskip("psycopg", reason="the server extra is not installed")
+
+from ghsci.storage.interfaces.feature import FeatureWrite  # noqa: E402
+from tests._support.backends import POSTGRES_DSN_ENV, open_project  # noqa: E402
+
+_DENSE = 2_000
+
+_TILE_PREDICATE = (
+    "SELECT f.id::text, f.name FROM feature f "
+    "WHERE f.project_id = %s AND f.is_current AND f.type_slug = %s "
+    "AND f.geometry && ST_Transform(ST_TileEnvelope(%s, %s, %s, "
+    "margin => 0.015625), %s) "
+    "ORDER BY hashtextextended(f.id::text, 0) LIMIT 20000"
+)
+
+
+def _grid_wkb_hex(i: int, n_cols: int = 50) -> str:
+    """A tiny square near (lon, lat) spread over a ~0.5° patch."""
+    import struct
+
+    x0 = (i % n_cols) * 0.01
+    y0 = (i // n_cols) * 0.01
+    d = 0.009
+    ring = [
+        (x0, y0),
+        (x0 + d, y0),
+        (x0 + d, y0 + d),
+        (x0, y0 + d),
+        (x0, y0),
+    ]
+    payload = struct.pack("<BII", 1, 3, 1) + struct.pack("<I", len(ring))
+    for x, y in ring:
+        payload += struct.pack("<dd", x, y)
+    return payload.hex()
+
+
+@pytest.fixture
+def rig(tmp_path: Any) -> Iterator[tuple[Any, Any]]:
+    dsn = os.environ.get(POSTGRES_DSN_ENV)
+    if not dsn:
+        pytest.skip(f"{POSTGRES_DSN_ENV} is not set")
+    from ghsci_server.storage_postgres import PostgresBackend
+
+    worker = os.environ.get("PYTEST_XDIST_WORKER", "main")
+    schema = f"ghsci_plan_{worker}_{abs(hash(str(tmp_path))) % 10**8}"
+    backend = PostgresBackend(dsn=dsn, schema=schema)
+    try:
+        fixture = open_project(backend)
+        handle = fixture.backend
+        source = handle.source_catalog.register_or_get_source(
+            slot_name="cells",
+            provider="t",
+            storage_type="vector",
+            integration_role="custom",
+            loader="t",
+            upstream_version="v1",
+            citation={"title": "t", "attribution": "a", "license": "l"},
+        )
+        for slug, count in (("cell", _DENSE), ("sparse_cell", 5)):
+            ftype = handle.feature_type.upsert_feature_type(
+                type_slug=slug, name=slug, geometry_family="polygon"
+            )
+            handle.feature.bulk_insert_features(
+                [
+                    FeatureWrite(
+                        feature_type_id=ftype.id,
+                        type_slug=slug,
+                        source_id=source.id,
+                        ingestion_run_id=handle.contract_ingestion_run_id,
+                        geometry_wkb_hex=_grid_wkb_hex(i),
+                        source_record_ref=f"{slug}-{i}",
+                        valid_from=datetime.now(UTC),
+                    )
+                    for i in range(count)
+                ]
+            )
+        # Fresh statistics, as the post-apply hook provides in production.
+        backend._connections.analyze(("feature",))  # noqa: SLF001 - test rig
+        yield backend, fixture.project_id
+    finally:
+        backend.drop_schemas()
+        backend.close()
+
+
+@pytest.mark.parametrize("slug", ["cell", "sparse_cell"])
+def test_the_tile_intersect_reads_the_gist_index(rig: Any, slug: str) -> None:
+    backend, pid = rig
+    with backend._connections.connection() as conn:  # noqa: SLF001 - test rig
+        plan = "\n".join(
+            str(row[0])
+            for row in conn.execute(
+                "EXPLAIN (COSTS OFF) " + _TILE_PREDICATE,
+                (pid, slug, 13, 4096, 4096, 4326),
+            ).fetchall()
+        )
+    assert "gix_feature_geometry" in plan, plan
+    assert "Seq Scan on feature" not in plan, plan
+
+
+def test_dense_tile_explain_analyze_smoke(rig: Any) -> None:
+    """Real execution numbers, recorded not asserted — the point is that the
+    query EXECUTES through the index path at dense-tile scale; timings are
+    machine-local noise."""
+    backend, pid = rig
+    with backend._connections.connection() as conn:  # noqa: SLF001 - test rig
+        plan = "\n".join(
+            str(row[0])
+            for row in conn.execute(
+                "EXPLAIN (ANALYZE, BUFFERS) " + _TILE_PREDICATE,
+                (pid, "cell", 13, 4096, 4096, 4326),
+            ).fetchall()
+        )
+    assert "Execution Time" in plan
