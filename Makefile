@@ -131,6 +131,7 @@ endif
 CERT_SLUG ?= local_walkability
 CERT_OUTPUT ?= $(CERT_DIR)/$(CERT_SCALE)-$(CERT_BACKEND)-$(CERT_SLUG)-$(shell git rev-parse --short HEAD).json
 CERT_TRIALS ?= 3
+CERT_APPLY_SCALE ?= medium
 # improvement: certify one optimization (demands the class speedup; the SAME
 # commit fails, by design).  regression: gate an unrelated change (parity
 # passes, a slowdown does not).  CI wants regression.
@@ -140,6 +141,11 @@ test-perf-certify:
 	@mkdir -p $(CERT_DIR)
 	@test -f $(CERT_FIXTURE)$(if $(filter postgres,$(CERT_BACKEND)),.manifest.json) || $(PY) -m tests.perf.certify_indicator_execution prepare --backend $(CERT_BACKEND) --scale $(CERT_SCALE) --fixture $(CERT_FIXTURE)
 	$(PY) -m tests.perf.certify_indicator_execution run --fixture $(CERT_FIXTURE) --output $(CERT_OUTPUT) --trials $(CERT_TRIALS) --indicator-slug $(CERT_SLUG)
+
+# COPY-vs-unnest evidence for the columnar apply (bench only; adoption bar
+# is printed by `compare`). Fixture is deterministic in-process generation.
+test-perf-certify-apply:
+	$(PY) -m tests.perf.certify_columnar_apply run --scale $(CERT_APPLY_SCALE) --trials $(CERT_TRIALS) --output $(CERT_DIR)/apply-$(CERT_APPLY_SCALE)-$(shell git rev-parse --short HEAD).json
 
 test-perf-certify-compare:
 	$(PY) -m tests.perf.certify_indicator_execution compare $(BASELINE) $(CANDIDATE) --mode $(CERT_MODE)
