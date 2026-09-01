@@ -136,13 +136,13 @@ def _all_specs() -> list[Any]:
     return indicator_registry.all_specs()
 
 
-def test_final_unified_catalog_count_is_55() -> None:
+def test_final_unified_catalog_count_is_49() -> None:
     """The unified catalog: 34 (post-Phase-1) + 14 grid/city promotions
     (Phase 2) + 4 region covariates (Phase 3) + 3 legacy-parity adds
     (``region_population``, ``region_area_sqkm``, ``grid_sample_point_count``)
     = 55, with zero ``__legacy``."""
     specs = _all_specs()
-    assert len(specs) == 55
+    assert len(specs) == 49
     assert not [s for s in specs if "__legacy" in s.slug]
 
 

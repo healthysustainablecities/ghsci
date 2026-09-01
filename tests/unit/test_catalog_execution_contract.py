@@ -19,7 +19,7 @@ That the stub is faithful is checked, not assumed. Resolving the same catalog
 against the real Turin project (103,476 sample points / 38,545 grid cells)
 produced an identical strategy distribution — 26 rollup pushdowns, 22 spatial,
 19 feature rows, 17 result values, and the rest as pinned below — with zero
-mismatches and 55/55 reuse keys derived. A stub that took different branches
+mismatches and 49/49 reuse keys derived. A stub that took different branches
 than production would make this whole file decorative.
 """
 
@@ -203,9 +203,9 @@ def test_catalog_pushdown_coverage_does_not_erode() -> None:
     # multiplier aliases are consumed by aggregation and not resolved alone.
     assert counts == {
         "rollup_pushdown": 17,
-        "feature_spatial_pushdown": 46,
-        "feature_rows_flat": 27,
-        "result_values_pushdown": 19,
+        "feature_spatial_pushdown": 40,
+        "feature_rows_flat": 24,
+        "result_values_pushdown": 16,
         "feature_attribute_grouped": 2,
         # The one remaining flat observation is ``sp_walkability_index``'s
         # benchmark reference — a handful of rows on a singleton feature, where

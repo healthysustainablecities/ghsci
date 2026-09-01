@@ -8,7 +8,7 @@ Three claims are checked, chosen because each had silently drifted and each is
 actionable by a reader:
 
 1. **The indicator count.** Living docs quoted 45, 52 and 53 while the registry
-   held 55.
+   held 49.
 2. **Environment-variable names.** ``DeploymentConfig`` uses
    ``extra="forbid"``, so a documented variable naming an unknown *field* is a
    startup crash for whoever copies it. Worse, an unknown *section* — the docs

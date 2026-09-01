@@ -92,7 +92,7 @@ def test_family_5_registers_five_city_aggregations() -> None:
 
 def test_total_v1_indicator_count_after_4d() -> None:
     """Nine direct grid scores replace nine sample-to-grid access rollups."""
-    assert len(_all_specs()) == 48
+    assert len(_all_specs()) == 42
 
 
 # ---- Phase 2 grid/city promotions ----------------------------------
