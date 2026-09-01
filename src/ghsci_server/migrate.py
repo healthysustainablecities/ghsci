@@ -36,7 +36,7 @@ Differences between the editions, and how each is handled:
   network sentinel, the same resolution the readers use.
 * **Naive timestamps.** DuckDB's are UTC by convention; they are made
   explicit before Postgres sees them, not reinterpreted in a session zone.
-* **Registry-synced tables** (``dataset_preset``, ``indicator_definition``
+* **Registry-synced tables** (``indicator_definition``
   and friends, ``report_definition``) are NOT copied: they are derived from
   code and the server syncs them itself at startup. ``project_layers_manifest``
   is not copied either — it is a cache the API rebuilds lazily, and copying it

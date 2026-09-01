@@ -27,7 +27,6 @@ from typing import Any
 import pytest
 
 from ghsci.storage.interfaces import (
-    DatasetPresetRepository,
     FeatureRelationshipRepository,
     FeatureRepository,
     FeatureTypeRepository,
@@ -51,7 +50,6 @@ GLOBAL_PORT_PROTOCOLS: dict[str, type] = {
 }
 
 PROJECT_PORT_PROTOCOLS: dict[str, type] = {
-    "dataset_preset": DatasetPresetRepository,
     "source_catalog": SourceCatalogRepository,
     "ingestion_run": IngestionRunRepository,
     "ingestion_quarantine": IngestionQuarantineRepository,

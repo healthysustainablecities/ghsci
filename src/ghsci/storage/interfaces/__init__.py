@@ -17,10 +17,6 @@ from ghsci.storage.interfaces.cache_catalog import (
     CacheCatalogRepository,
     CacheSourceRecord,
 )
-from ghsci.storage.interfaces.dataset_preset import (
-    DatasetPresetRepository,
-    DatasetPresetRow,
-)
 from ghsci.storage.interfaces.feature import (
     FeatureRepository,
     FeatureRow,
@@ -136,8 +132,6 @@ __all__ = [
     "ComputationKind",
     "ConfigSnapshot",
     "DataSourceRow",
-    "DatasetPresetRepository",
-    "DatasetPresetRow",
     "DeltaKind",
     "FeatureRelationshipRepository",
     "FeatureRepository",

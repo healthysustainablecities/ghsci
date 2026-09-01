@@ -75,7 +75,6 @@ if TYPE_CHECKING:
     # ``__init__`` to break an import cycle; the Protocols carry no such cycle
     # (no ``interfaces/`` module imports ``storage.duckdb``).
     from ghsci.storage.interfaces import (
-        DatasetPresetRepository,
         FeatureRelationshipRepository,
         FeatureRepository,
         FeatureTypeRepository,
@@ -119,7 +118,6 @@ def _resolve_project_path(deployment: DeploymentConfig, project_id: ProjectId) -
 
 
 _PROJECT_PORT_NAMES: tuple[str, ...] = (
-    "dataset_preset",
     "source_catalog",
     "ingestion_run",
     "ingestion_quarantine",
@@ -176,7 +174,6 @@ class DuckdbProjectBackend:
         # so the two can only be given up together (see ``close``). ``None`` for
         # handles built directly in tests, which own no file to hand over.
         self._lease: ProjectDbLease | None = lease
-        from ghsci.storage.catalog_registry import RegistryDatasetPresetRepository
         from ghsci.storage.duckdb.feature import DuckdbFeatureRepository
         from ghsci.storage.duckdb.feature_relationship import (
             DuckdbFeatureRelationshipRepository,
@@ -208,10 +205,6 @@ class DuckdbProjectBackend:
         from ghsci.storage.duckdb.serving import DuckdbServingRepository
         from ghsci.storage.duckdb.source_catalog import DuckdbSourceCatalogRepository
 
-        # dataset_preset reads from the in-process registry on both
-        # backends in v1 (Layer A reference; the catalog.dataset_preset
-        # DB table is reserved for the future PostgreSQL backend).
-        self.dataset_preset: DatasetPresetRepository = RegistryDatasetPresetRepository()
         self.source_catalog: SourceCatalogRepository = DuckdbSourceCatalogRepository(
             connection
         )

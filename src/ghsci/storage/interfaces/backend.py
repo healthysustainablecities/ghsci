@@ -31,7 +31,6 @@ from ghsci.storage.ids import (
     RunId,
     TaskId,
 )
-from ghsci.storage.interfaces.dataset_preset import DatasetPresetRepository
 from ghsci.storage.interfaces.feature import FeatureRepository
 from ghsci.storage.interfaces.feature_relationship import (
     FeatureRelationshipRepository,
@@ -104,7 +103,6 @@ class ProjectBackend(Protocol):
         never touch the database or raise."""
         ...
 
-    dataset_preset: DatasetPresetRepository
     source_catalog: SourceCatalogRepository
     ingestion_run: IngestionRunRepository
     ingestion_quarantine: IngestionQuarantineRepository
