@@ -103,23 +103,6 @@ _PROJECT_TABLES_CHILD_FIRST: tuple[str, ...] = (
 _IDENTITY_TABLES = frozenset({"project_config_snapshot", "incidents"})
 
 
-class NotImplementedTier(NotImplementedError):
-    """Raised by a port slice the adapter has not reached yet.
-
-    A dedicated type rather than a bare `NotImplementedError` so the contract
-    harness can tell "this adapter does not do that yet" apart from a genuine
-    bug, and skip precisely. The message names the slice, so a skip reason in a
-    test summary is a work item.
-    """
-
-    def __init__(self, slice_name: str) -> None:
-        super().__init__(
-            f"the Postgres adapter does not implement {slice_name} yet "
-            "(ghsci_server.storage_postgres)"
-        )
-        self.slice_name = slice_name
-
-
 class PostgresBackend:
     """Global handle over one Postgres deployment.
 
@@ -520,4 +503,4 @@ class PostgresBackend:
         self._connections.drop()
 
 
-__all__ = ["NotImplementedTier", "PostgresBackend"]
+__all__ = ["PostgresBackend"]
