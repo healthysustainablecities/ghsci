@@ -26,24 +26,27 @@ import json
 import logging
 import re
 import threading
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
-import numpy as np
 import psycopg
 import pyarrow as pa
-import pyarrow.parquet as pq
-from pyogrio.raw import write as ogr_write
+from pyogrio.raw import write_arrow
 
 from ghsci.spatial.geoparquet import (
     GEOMETRY_COLUMN,
-    PARQUET_ROW_GROUP_SIZE,
     geo_metadata_json,
 )
 from ghsci.storage.duckdb.tile import pop_weighted_block_agg_sql
 from ghsci.storage.errors import NotFoundError
 from ghsci.storage.ids import ProjectId, ScenarioId
 from ghsci_server.storage_postgres._connection import PostgresConnections
+from ghsci_server.storage_postgres._parquet_stream import (
+    FETCH_BATCH,
+    stream_query_to_parquet,
+)
 
 _log = logging.getLogger(__name__)
 
@@ -361,44 +364,43 @@ class PostgresTileReader:
             raise ValueError(f"invalid observation attribute: {include_observation!r}")
 
         src_srid = _srid(self._layer_crs(type_slug))
-        columns, rows = self._export_rows(
+        columns, sql, params = self._export_sql(
             type_slug=type_slug,
             src_srid=src_srid,
             include_observation=include_observation,
             include_indicators=include_indicators,
             aggregate_block_m=aggregate_block_m,
         )
-        # Columnar transpose: attribute arrays + one raw-WKB geometry array.
-        # A whole layer's WKB is held in memory once, exactly as a database's
-        # own COPY materialises internally.
-        wkb_index = columns.index("wkb")
-        geometry = np.empty(len(rows), dtype=object)
-        for i, r in enumerate(rows):
-            geometry[i] = bytes(r[wkb_index])
-        fields = [c for c in columns if c != "wkb"]
-        field_data = []
-        for index, column in enumerate(columns):
-            if index == wkb_index:
-                continue
-            values = [r[index] for r in rows]
-            if column in ("id", "name"):
-                field_data.append(np.array(values, dtype=object))
-            else:
-                field_data.append(
-                    np.array(
-                        [np.nan if v is None else float(v) for v in values],
-                        dtype=float,
+        # Bounded batches through GDAL's Arrow write path: each server-side
+        # fetch becomes one RecordBatch, so peak memory is the batch, never
+        # the layer. The WKB stays raw binary end to end — GDAL parses it;
+        # no Python geometry object is built anywhere.
+        schema = self._export_schema(columns, geometry_name=GEOMETRY_COLUMN)
+        with (
+            self._connections.connection() as conn,
+            conn.cursor(name=f"ghsci_export_fgb_{uuid4().hex[:12]}") as cur,
+        ):
+            cur.itersize = FETCH_BATCH
+            cur.execute(sql, params)
+
+            def batches() -> Iterator[pa.RecordBatch]:
+                while batch := cur.fetchmany(FETCH_BATCH):
+                    yield pa.record_batch(
+                        [
+                            pa.array([row[index] for row in batch], type=field.type)
+                            for index, field in enumerate(schema)
+                        ],
+                        schema=schema,
                     )
-                )
-        ogr_write(
-            str(output_path),
-            geometry=geometry,
-            field_data=field_data,
-            fields=fields,
-            driver="FlatGeobuf",
-            crs="EPSG:4326",
-            geometry_type="Unknown",
-        )
+
+            write_arrow(
+                pa.RecordBatchReader.from_batches(schema, batches()),
+                str(output_path),
+                driver="FlatGeobuf",
+                geometry_name=GEOMETRY_COLUMN,
+                geometry_type="Unknown",
+                crs="EPSG:4326",
+            )
 
     def export_layer_geoparquet(
         self,
@@ -433,52 +435,27 @@ class PostgresTileReader:
         if include_observation is not None and not _IDENT_RE.match(include_observation):
             raise ValueError(f"invalid observation attribute: {include_observation!r}")
 
-        columns, rows = self._export_rows(
+        columns, sql, params = self._export_sql(
             type_slug=type_slug,
             src_srid=_srid(self._layer_crs(type_slug)),
             include_observation=include_observation,
             include_indicators=include_indicators,
             aggregate_block_m=None,
         )
-        wkb_index = columns.index("wkb")
-        arrays: list[pa.Array] = []
-        names: list[str] = []
-        for index, column in enumerate(columns):
-            values = [r[index] for r in rows]
-            if index == wkb_index:
-                # The geometry column carries the name the `geo` metadata
-                # declares as primary, not the SQL alias.
-                names.append(GEOMETRY_COLUMN)
-                arrays.append(
-                    pa.array(
-                        [None if v is None else bytes(v) for v in values],
-                        type=pa.binary(),
-                    )
-                )
-                continue
-            names.append(column)
-            if column in ("id", "name"):
-                arrays.append(pa.array(values, type=pa.string()))
-            else:
-                arrays.append(
-                    pa.array(
-                        [None if v is None else float(v) for v in values],
-                        type=pa.float64(),
-                    )
-                )
-        table = pa.Table.from_arrays(
-            arrays,
-            schema=pa.schema(
-                [pa.field(n, a.type) for n, a in zip(names, arrays, strict=True)],
-                metadata={b"geo": geo_metadata_json().encode()},
-            ),
-        )
-        pq.write_table(
-            table,
-            output_path,
-            compression="zstd",
-            row_group_size=PARQUET_ROW_GROUP_SIZE,
-        )
+        # The geometry column carries the name the `geo` metadata declares as
+        # primary, not the SQL alias; the writer maps columns positionally.
+        schema = self._export_schema(
+            columns, geometry_name=GEOMETRY_COLUMN
+        ).with_metadata({b"geo": geo_metadata_json().encode()})
+        with self._connections.connection() as conn:
+            stream_query_to_parquet(
+                conn,
+                sql=sql,
+                params=params,
+                schema=schema,
+                output_path=output_path,
+                cursor_name=f"ghsci_export_layer_{uuid4().hex[:12]}",
+            )
 
     def _pop_weighted_slugs(self, slugs: tuple[str, ...]) -> frozenset[str]:
         """Which of ``slugs`` declare ``aggregation_method = 'weighted_mean'``
@@ -499,7 +476,7 @@ class PostgresTileReader:
             ).fetchall()
         return frozenset(str(r[0]) for r in rows)
 
-    def _export_rows(
+    def _export_sql(
         self,
         *,
         type_slug: str,
@@ -507,9 +484,11 @@ class PostgresTileReader:
         include_observation: str | None,
         include_indicators: tuple[str, ...],
         aggregate_block_m: float | None,
-    ) -> tuple[list[str], list[Any]]:
+    ) -> tuple[list[str], str, list[Any]]:
         """One Postgres query returning the export's attribute columns plus
-        EPSG:4326 WKB. Identifiers are pre-validated by the caller."""
+        EPSG:4326 WKB — as (columns, sql, params), UNEXECUTED, so both
+        exporters can feed it to a server-side cursor and stream instead of
+        materialising the layer. Identifiers are pre-validated by the caller."""
         params: list[Any] = []
         ind_cte = ""
         ind_join = ""
@@ -627,9 +606,21 @@ class PostgresTileReader:
             )
             params.extend([self._project_id, type_slug])
 
-        with self._connections.connection() as conn:
-            rows = conn.execute(sql, params).fetchall()
-        return columns, rows
+        return columns, sql, params
+
+    def _export_schema(self, columns: list[str], *, geometry_name: str) -> pa.Schema:
+        """Arrow schema for the export SELECT, positionally aligned with it:
+        id/name are strings, every metric is float64, and the trailing WKB
+        column becomes ``geometry_name`` as plain binary."""
+        fields = []
+        for column in columns:
+            if column == "wkb":
+                fields.append(pa.field(geometry_name, pa.binary()))
+            elif column in ("id", "name"):
+                fields.append(pa.field(column, pa.string()))
+            else:
+                fields.append(pa.field(column, pa.float64()))
+        return pa.schema(fields)
 
     # -- layer CRS ----------------------------------------------------
 
