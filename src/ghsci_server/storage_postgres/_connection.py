@@ -139,8 +139,13 @@ class PostgresConnections:
         idle_in_transaction_timeout_s: int = 300,
         statement_timeout_s: int = 0,
         timeout_s: float = 30.0,
+        app_dsn: str | None = None,
     ) -> None:
+        # The privileged DSN bootstraps (DDL needs ownership); the pool and
+        # the liveness connection use the runtime DSN when one is set —
+        # migrator/runtime role separation (migration 0006's ghsci_app).
         self._dsn = dsn
+        self._app_dsn = app_dsn or dsn
         self._names = schema_names(schema)
         self._application_name = application_name
         self._idle_in_transaction_timeout_s = idle_in_transaction_timeout_s
@@ -153,7 +158,7 @@ class PostgresConnections:
         # would work here and fail on a cluster that installed it elsewhere.
         self._extension_schema = "public"
         self._pool = ConnectionPool(
-            dsn,
+            self._app_dsn,
             min_size=min_size,
             max_size=max_size,
             # Set at connect rather than in `configure`, so a connection is
@@ -213,7 +218,7 @@ class PostgresConnections:
         # startup otherwise leaks `max_size` server connections per attempt.
         try:
             self._liveness_conn = psycopg.connect(
-                self._dsn,
+                self._app_dsn,
                 autocommit=True,
                 application_name=f"{self._application_name}-liveness",
             )
@@ -439,8 +444,12 @@ class PostgresConnections:
             )
 
     def drop(self) -> None:
-        """Remove every schema this deployment owns. Test teardown only."""
-        with self._pool.connection() as conn:
+        """Remove every schema this deployment owns. Test teardown only.
+
+        On the privileged DSN, not the pool: DROP SCHEMA needs ownership,
+        which the runtime role deliberately lacks under `app_dsn`.
+        """
+        with psycopg.connect(self._dsn) as conn:
             for key in ("serving", "curated", "catalog", "global"):
                 conn.execute(
                     sql.SQL("DROP SCHEMA IF EXISTS {} CASCADE").format(
