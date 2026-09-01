@@ -244,6 +244,7 @@ def test_the_api_boots_on_postgres_and_serves(tmp_path: Any) -> None:
     from fastapi.testclient import TestClient
 
     from ghsci.api import build_app
+    from ghsci.api.builtin_examples import BUILTIN_EXAMPLE_CODENAMES
 
     worker = os.environ.get("PYTEST_XDIST_WORKER", "main")
     schema = f"ghsci_boot_{worker}_{abs(hash(str(tmp_path))) % 10**8}"
@@ -267,7 +268,11 @@ def test_the_api_boots_on_postgres_and_serves(tmp_path: Any) -> None:
             assert client.get("/api/v1/health").status_code == 200
             listing = client.get("/api/v1/projects")
             assert listing.status_code == 200
-            assert listing.json() == []
+            # Not empty: startup seeds the built-in example fixtures, so a
+            # fresh install serves exactly them and nothing else.
+            assert sorted(p["codename"] for p in listing.json()) == sorted(
+                BUILTIN_EXAMPLE_CODENAMES
+            )
     finally:
         # The app's own shutdown closes the pool, so the cleanup cannot go
         # through the handle — it would be talking to a closed pool.

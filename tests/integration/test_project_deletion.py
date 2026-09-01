@@ -189,3 +189,38 @@ def test_primitives_are_no_ops_on_a_project_that_never_existed(
     backend.remove_project_directory_if_present(unknown)
 
     assert backend.verify_project_absent(unknown) == []
+
+
+def test_delete_refuses_the_seeded_example_but_not_a_users_copy(
+    backend: DuckdbBackend,
+) -> None:
+    """The guard keys on OWNERSHIP, not on the codename.
+
+    Both rows carry ``las-palmas``: the unowned one the startup reconcile
+    maintains, and the copy an account got from ``ensure_builtin_example``.
+    Keying on the codename alone would protect both, and the user could not
+    delete their own project.
+    """
+    from fastapi.testclient import TestClient
+
+    from ghsci.api.app import create_app
+    from ghsci.api.builtin_examples import (
+        ensure_builtin_example,
+        reconcile_builtin_examples,
+    )
+
+    reconcile_builtin_examples(backend)
+    owner = str(uuid4())
+    ensure_builtin_example(backend, owner)
+
+    projects = backend.project_config.list_projects()
+    seeded = next(p for p in projects if p.owner_id is None)
+    copy = next(p for p in projects if p.owner_id == owner)
+    assert seeded.codename == copy.codename
+
+    client = TestClient(create_app(backend))
+    refused = client.delete(f"/api/v1/projects/{seeded.id}")
+    assert refused.status_code == 403
+
+    allowed = client.delete(f"/api/v1/projects/{copy.id}")
+    assert allowed.status_code == 202

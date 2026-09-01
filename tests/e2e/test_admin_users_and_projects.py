@@ -23,6 +23,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from ghsci.api.builtin_examples import BUILTIN_EXAMPLE_CODENAMES
 from ghsci.api.docs_app import build_documentation_app
 from ghsci.auth.bootstrap import main as bootstrap_main
 from ghsci.storage.ids import AuthUserId
@@ -204,7 +205,15 @@ def test_a_user_with_no_projects_says_so(admin_client: TestClient) -> None:
 
     owned = admin_client.get(f"{_USERS}/{admin_id}/projects")
     assert owned.status_code == 200
-    assert owned.json() == []
+    # Every account is created holding its own copy of the built-in example, so
+    # the empty state is reached by deleting it — which the delete guard allows
+    # precisely because it keys on ownership and this copy is owned.
+    assert [p["codename"] for p in owned.json()] == sorted(BUILTIN_EXAMPLE_CODENAMES)
+    for project in owned.json():
+        deleted = admin_client.delete(f"/api/v1/projects/{project['id']}")
+        assert deleted.status_code == 202, deleted.text
+
+    assert admin_client.get(f"{_USERS}/{admin_id}/projects").json() == []
 
 
 @pytest.mark.e2e
@@ -233,14 +242,18 @@ def test_project_counts_come_from_the_authoritative_tier(
 
     body = admin_client.get(_USERS).json()
     assert body["projects_partial"] is False
-    assert _find(admin_client, "ada@example.org")["usage"]["projects_owned"] == 2
+    examples = len(BUILTIN_EXAMPLE_CODENAMES)
+    assert (
+        _find(admin_client, "ada@example.org")["usage"]["projects_owned"]
+        == 2 + examples
+    )
     assert (
         next(row for row in body["items"] if row["email"] == "admin@example.org")[
             "usage"
         ]["projects_owned"]
-        == 0
-    ), "measured and empty, not unmeasured"
-    assert body["summary"]["projects_owned"] == 2
+        == examples
+    ), "measured, not unmeasured: the admin owns only its built-in example copy"
+    assert body["summary"]["projects_owned"] == 2 + 2 * examples
 
 
 @pytest.mark.e2e
@@ -265,7 +278,8 @@ def test_an_unowned_project_is_reconciled_not_dropped(
     )
 
     summary = admin_client.get(_USERS).json()["summary"]
-    assert summary["projects_owned"] == 0
+    # The admin's own copy of the built-in example — owned, and counted as such.
+    assert summary["projects_owned"] == len(BUILTIN_EXAMPLE_CODENAMES)
     assert summary["projects_unattributed"] == 1
 
 
@@ -371,7 +385,7 @@ def test_the_detail_page_agrees_with_the_row_it_came_from(
     body = detail.json()
 
     assert body["user"] == row
-    assert body["user"]["usage"]["projects_owned"] == 1
+    assert body["user"]["usage"]["projects_owned"] == 1 + len(BUILTIN_EXAMPLE_CODENAMES)
     assert body["projects_partial"] is False
     # Password-only until an OAuth account is linked — this is the answer to
     # "how do I actually lock this person out".
