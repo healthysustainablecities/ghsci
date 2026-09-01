@@ -562,21 +562,23 @@ class PostgresProjectConfigRepository:
             # match, because a row and draft that diverge make the project
             # permanently unrunnable.
             new_codename = codename
+            payload = config
             if codename != existing.codename and self._codename_taken_by_other(
                 conn, codename, project_id, existing.owner_id
             ):
                 new_codename = existing.codename
-            # The draft is stored VERBATIM here, even when the column keeps a
-            # different codename. That looks like a bug and is the contract: the
-            # baseline's prose says it rewrites the draft to match, its code does
-            # not, and test_save_draft_keeps_codename_on_clash_instead_of_erroring
-            # asserts the code. An earlier version of this adapter followed the
-            # prose, and that test caught it. Only the INSERT path rewrites,
-            # where the row is new and nothing has yet read the draft.
+                # The draft carries the codename the row KEPT, never the
+                # clashing one the caller sent. Both adapters used to store
+                # the request verbatim here — pinned by a legacy contract
+                # test — which left row and draft permanently disagreeing,
+                # and the apply path refuses that divergence on every later
+                # run with an "already exists" error naming a codename the
+                # user never chose.
+                payload = {**config, "codename": new_codename}
             conn.execute(
                 "UPDATE projects SET codename = %s, name = %s, "
                 "draft_config_json = %s WHERE id = %s",
-                (new_codename, name, Jsonb(config), project_id),
+                (new_codename, name, Jsonb(payload), project_id),
             )
             return existing.model_copy(update={"codename": new_codename, "name": name})
 

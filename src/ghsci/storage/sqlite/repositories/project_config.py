@@ -500,6 +500,9 @@ class SqliteProjectConfigRepository:
                 codename, project_id, existing.owner_id
             ):
                 new_codename = existing.codename
+                # The step the comment above promises: the draft carries the
+                # codename the row KEPT, not the clashing request.
+                payload = to_json_text({**config, "codename": new_codename})
             self._con.execute(
                 "UPDATE projects SET codename = ?, name = ?, draft_config_json = ? "
                 "WHERE id = ?",
