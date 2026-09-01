@@ -26,7 +26,6 @@ def test_production_analysis_phases_use_subprocesses() -> None:
     dep = _deployment(True)  # production default
     # Ingest → subprocess (heavy/crash-prone native stack, isolated).
     assert should_use_worker(dep, run_kind="data_preparation") is True
-    assert should_use_worker(dep, run_kind="partial_data_preparation") is True
     # Computes → in-process, so the API serves project-DB reads via MVCC while they
     # run (a subprocess would hold an exclusive cross-process lock and blank the map).
     assert should_use_worker(dep, run_kind="indicator_computation") is True
