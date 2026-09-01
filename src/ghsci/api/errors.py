@@ -8,6 +8,8 @@ orchestration).
 from __future__ import annotations
 
 import logging
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from typing import Any, ClassVar
 
 from fastapi import Request
@@ -21,7 +23,11 @@ from ghsci.api.pagination import (
     UnsupportedCursorVersionError,
 )
 from ghsci.settings.serialization import YamlParseError
-from ghsci.storage.errors import NotFoundError, StorageError
+from ghsci.storage.errors import (
+    NotFoundError,
+    StorageError,
+    UnresolvableConfigError,
+)
 from ghsci.storage.interfaces.project_config import (
     ProjectInUseError,
     UnknownProjectError,
@@ -539,19 +545,93 @@ async def problem_error_handler(request: Request, exc: Exception) -> JSONRespons
     )
 
 
-# FastAPI types the handler signature with the broad ``Exception``;
-# concrete handlers are only invoked for the class they were registered
-# against, so the asserts narrow safely.
-async def unknown_project_handler(request: Request, exc: Exception) -> JSONResponse:
-    assert isinstance(exc, UnknownProjectError)
-    return _problem(
-        request,
-        status=404,
-        code="not_found",
-        title="Project not found",
-        detail=str(exc),
-        context={"project_id": str(exc)},
-    )
+@dataclass(frozen=True)
+class _StaticProblem:
+    """One fixed exception→problem mapping (see ``_STATIC_PROBLEMS``)."""
+
+    status: int
+    code: str
+    title: str
+    #: Fixed detail sentence; ``None`` → ``str(exc)``.
+    detail: str | None = None
+    #: Emit ``context={context_key: str(exc)}``.
+    context_key: str | None = None
+    #: Pass the exception's own ``context`` attribute through (NotFoundError).
+    exc_context: bool = False
+
+
+#: Exceptions whose problem mapping is a constant shape — the owned-exception
+#: analogue of ``ProblemError``'s self-describing dispatch, for types this
+#: package does not own. Registered per-type (a closure each), so Starlette's
+#: MRO dispatch keeps the same specificity the eight hand-written handlers
+#: had: ``UnknownProjectError``/``UnknownSnapshotError`` win over the generic
+#: ``NotFoundError`` mapping exactly as before.
+_STATIC_PROBLEMS: dict[type[Exception], _StaticProblem] = {
+    UnknownProjectError: _StaticProblem(
+        404, "not_found", "Project not found", context_key="project_id"
+    ),
+    UnknownSnapshotError: _StaticProblem(
+        404, "not_found", "Snapshot not found", context_key="snapshot_id"
+    ),
+    NotFoundError: _StaticProblem(
+        404, "not_found", "Resource not found", exc_context=True
+    ),
+    # v1 only supports a subset of ProjectConfig; the resolver rejects the
+    # rest with a clear code so the SPA can render "not yet supported".
+    UnresolvableConfigError: _StaticProblem(
+        400, "unresolvable_config", "Project config cannot be applied in v1"
+    ),
+    InvalidCursorError: _StaticProblem(
+        400,
+        "invalid_cursor",
+        "Invalid cursor",
+        detail="The page_token could not be decoded; re-issue without it.",
+    ),
+    UnsupportedCursorVersionError: _StaticProblem(
+        400,
+        "cursor_version_unsupported",
+        "Cursor version unsupported",
+        detail=(
+            "Cursor was issued by an older API release; re-issue without page_token."
+        ),
+        context_key="version",
+    ),
+    YamlParseError: _StaticProblem(
+        400, "yaml_parse_error", "Could not parse YAML body"
+    ),
+    # Parse failure and schema failure both map to 400 deliberately — see
+    # ``validation_handler``.
+    JsonParseError: _StaticProblem(
+        400, "request_validation_failed", "Request body is not valid JSON"
+    ),
+}
+
+
+def _static_problem_handler(
+    spec: _StaticProblem,
+) -> Callable[[Request, Exception], Awaitable[JSONResponse]]:
+    async def handler(request: Request, exc: Exception) -> JSONResponse:
+        context: dict[str, Any] | None = None
+        if spec.context_key is not None:
+            context = {spec.context_key: str(exc)}
+        elif spec.exc_context:
+            context = getattr(exc, "context", None) or None
+        return _problem(
+            request,
+            status=spec.status,
+            code=spec.code,
+            title=spec.title,
+            detail=spec.detail if spec.detail is not None else str(exc),
+            context=context,
+        )
+
+    return handler
+
+
+def register_static_problem_handlers(app: Any) -> None:
+    """Attach one closure per ``_STATIC_PROBLEMS`` entry (see the table note)."""
+    for exc_type, spec in _STATIC_PROBLEMS.items():
+        app.add_exception_handler(exc_type, _static_problem_handler(spec))
 
 
 async def project_in_use_handler(request: Request, exc: Exception) -> JSONResponse:
@@ -582,36 +662,6 @@ async def project_in_use_handler(request: Request, exc: Exception) -> JSONRespon
     )
 
 
-async def unresolvable_config_handler(request: Request, exc: Exception) -> JSONResponse:
-    """v1 only supports a subset of ``ProjectConfig``; the resolver
-    rejects the rest. Maps to RFC 9457 400 with a clear ``code``
-    so the SvelteKit frontend can surface a "not yet supported"
-    UX rather than treating it as an internal error."""
-    return _problem(
-        request,
-        status=400,
-        code="unresolvable_config",
-        title="Project config cannot be applied in v1",
-        detail=str(exc),
-    )
-
-
-async def not_found_handler(request: Request, exc: Exception) -> JSONResponse:
-    """Generic 404 mapping for ``NotFoundError`` (run/task/scenario/etc.).
-    The two more-specific handlers above keep their domain-specific
-    titles for the project_config domain; everything else uses this
-    generic mapping."""
-    assert isinstance(exc, NotFoundError)
-    return _problem(
-        request,
-        status=404,
-        code="not_found",
-        title="Resource not found",
-        detail=str(exc),
-        context=getattr(exc, "context", None) or None,
-    )
-
-
 async def storage_error_handler(request: Request, exc: Exception) -> JSONResponse:
     """Safety net for typed ``StorageError`` subclasses without a more specific
     handler (precondition_failed, dependency_cycle, duplicate_run, …). Without
@@ -628,18 +678,6 @@ async def storage_error_handler(request: Request, exc: Exception) -> JSONRespons
         title=exc.code.replace("_", " ").title(),
         detail=str(exc),
         context=exc.context or None,
-    )
-
-
-async def unknown_snapshot_handler(request: Request, exc: Exception) -> JSONResponse:
-    assert isinstance(exc, UnknownSnapshotError)
-    return _problem(
-        request,
-        status=404,
-        code="not_found",
-        title="Snapshot not found",
-        detail=str(exc),
-        context={"snapshot_id": str(exc)},
     )
 
 
@@ -686,55 +724,6 @@ async def request_validation_handler(request: Request, exc: Exception) -> JSONRe
                 for e in exc.errors()
             ]
         },
-    )
-
-
-async def invalid_cursor_handler(request: Request, exc: Exception) -> JSONResponse:
-    assert isinstance(exc, InvalidCursorError)
-    return _problem(
-        request,
-        status=400,
-        code="invalid_cursor",
-        title="Invalid cursor",
-        detail="The page_token could not be decoded; re-issue without it.",
-    )
-
-
-async def unsupported_cursor_version_handler(
-    request: Request, exc: Exception
-) -> JSONResponse:
-    assert isinstance(exc, UnsupportedCursorVersionError)
-    return _problem(
-        request,
-        status=400,
-        code="cursor_version_unsupported",
-        title="Cursor version unsupported",
-        detail=(
-            "Cursor was issued by an older API release; re-issue without page_token."
-        ),
-        context={"version": str(exc)},
-    )
-
-
-async def yaml_parse_error_handler(request: Request, exc: Exception) -> JSONResponse:
-    assert isinstance(exc, YamlParseError)
-    return _problem(
-        request,
-        status=400,
-        code="yaml_parse_error",
-        title="Could not parse YAML body",
-        detail=str(exc),
-    )
-
-
-async def json_parse_error_handler(request: Request, exc: Exception) -> JSONResponse:
-    assert isinstance(exc, JsonParseError)
-    return _problem(
-        request,
-        status=400,
-        code="request_validation_failed",
-        title="Request body is not valid JSON",
-        detail=str(exc),
     )
 
 

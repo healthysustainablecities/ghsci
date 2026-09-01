@@ -34,7 +34,6 @@ from ghsci.api.auth_dependencies import (
     require_admin_gate,
     require_session,
 )
-from ghsci.api.body import JsonParseError
 from ghsci.api.db_gate import DbExecutionGate
 from ghsci.api.deletion_service import DeletionReconciler, ProjectDeletionService
 from ghsci.api.dependencies import (
@@ -48,20 +47,13 @@ from ghsci.api.errors import (
     ApiRouteNotFoundError,
     MaintenanceInProgressError,
     ProblemError,
-    invalid_cursor_handler,
-    json_parse_error_handler,
-    not_found_handler,
     problem_error_handler,
     project_in_use_handler,
+    register_static_problem_handlers,
     request_validation_handler,
     storage_error_handler,
     unhandled_exception_handler,
-    unknown_project_handler,
-    unknown_snapshot_handler,
-    unresolvable_config_handler,
-    unsupported_cursor_version_handler,
     validation_handler,
-    yaml_parse_error_handler,
 )
 from ghsci.api.maintenance_coordinator import MaintenanceCoordinator
 from ghsci.api.middleware import (
@@ -70,10 +62,6 @@ from ghsci.api.middleware import (
     SecurityHeadersMiddleware,
 )
 from ghsci.api.origin_guard import OriginGuardMiddleware
-from ghsci.api.pagination import (
-    InvalidCursorError,
-    UnsupportedCursorVersionError,
-)
 from ghsci.api.routes.admin import router as admin_router
 from ghsci.api.routes.analysis import router as analysis_router
 from ghsci.api.routes.assets import router as assets_router
@@ -116,7 +104,6 @@ from ghsci.observability import configure_logging
 from ghsci.orchestration import (
     InMemoryLineageEmitter,
     OrchestrationEventBus,
-    UnresolvableConfigError,
     build_lineage_emitter,
 )
 from ghsci.orchestration.resource_budget import ApplyAdmission
@@ -128,17 +115,14 @@ from ghsci.settings.deployment import (
     DeploymentConfig,
     MailSettings,
 )
-from ghsci.settings.serialization import YamlParseError
 from ghsci.storage import project_lease
 from ghsci.storage.duckdb.backend import _resolve_project_path
-from ghsci.storage.errors import NotFoundError, StorageError
+from ghsci.storage.errors import StorageError
 from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces.backend import GlobalBackend
 from ghsci.storage.interfaces.incident import IncidentWrite
 from ghsci.storage.interfaces.project_config import (
     ProjectInUseError,
-    UnknownProjectError,
-    UnknownSnapshotError,
 )
 from ghsci.storage.manager import StorageManager
 from ghsci.storage.sqlite.auth_store import AuthStore
@@ -406,11 +390,10 @@ def create_app(
     )
     app.add_middleware(GZipMiddleware, minimum_size=1_024, compresslevel=5)
 
-    app.add_exception_handler(UnknownProjectError, unknown_project_handler)
+    # The fixed-shape mappings (project/snapshot/generic not-found, cursor,
+    # parse, unresolvable-config) register from errors._STATIC_PROBLEMS.
+    register_static_problem_handlers(app)
     app.add_exception_handler(ProjectInUseError, project_in_use_handler)
-    app.add_exception_handler(UnknownSnapshotError, unknown_snapshot_handler)
-    app.add_exception_handler(NotFoundError, not_found_handler)
-    app.add_exception_handler(UnresolvableConfigError, unresolvable_config_handler)
     # Every app-defined ProblemError subclass shares one handler — each carries
     # its own status/code/title/context; Starlette dispatches subclasses by MRO
     # (the specific handlers above + the StorageError/Exception nets below still
@@ -418,12 +401,6 @@ def create_app(
     app.add_exception_handler(ProblemError, problem_error_handler)
     app.add_exception_handler(ValidationError, validation_handler)
     app.add_exception_handler(RequestValidationError, request_validation_handler)
-    app.add_exception_handler(InvalidCursorError, invalid_cursor_handler)
-    app.add_exception_handler(
-        UnsupportedCursorVersionError, unsupported_cursor_version_handler
-    )
-    app.add_exception_handler(YamlParseError, yaml_parse_error_handler)
-    app.add_exception_handler(JsonParseError, json_parse_error_handler)
     # Safety net: any typed StorageError subclass without a specific handler
     # above (PreconditionFailed/CycleDetected/DuplicateRun/…) keeps its own
     # status/code instead of collapsing to the 500 catch-all. Registered last
