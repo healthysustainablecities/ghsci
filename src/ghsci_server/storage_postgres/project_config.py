@@ -413,10 +413,13 @@ class PostgresProjectConfigRepository:
                         )
                     break
                 except UniqueViolation as exc:
-                    if (
-                        exc.diag.constraint_name != "ux_projects_owner_codename"
-                        or attempt == 2
-                    ):
+                    # Only the codename index means "pick another name". Any
+                    # other unique constraint (the id primary key, the
+                    # idempotency index) is a different error and propagates
+                    # untranslated.
+                    if exc.diag.constraint_name != "ux_projects_owner_codename":
+                        raise
+                    if attempt == 2:
                         raise codename_conflict(assigned) from exc
         return ProjectRecord(
             id=project_id,
@@ -538,10 +541,11 @@ class PostgresProjectConfigRepository:
                             )
                         break
                     except UniqueViolation as exc:
-                        if (
-                            exc.diag.constraint_name != "ux_projects_owner_codename"
-                            or attempt == 2
-                        ):
+                        # Only the codename index means "pick another name";
+                        # any other unique constraint propagates untranslated.
+                        if exc.diag.constraint_name != "ux_projects_owner_codename":
+                            raise
+                        if attempt == 2:
                             raise codename_conflict(assigned) from exc
                 return ProjectRecord(
                     id=project_id,

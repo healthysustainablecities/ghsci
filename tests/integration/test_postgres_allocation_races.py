@@ -84,3 +84,49 @@ def test_concurrent_default_codename_creations_all_succeed(backend: Any) -> None
 
     assert len(set(codenames)) == _N, codenames
     assert "untitled" in codenames
+
+
+def test_a_non_codename_unique_violation_propagates_untranslated(
+    backend: Any,
+) -> None:
+    """Only the codename index means "pick another name". A duplicate project
+    id is a different error and must not be dressed up as a 409 codename
+    conflict — that translation would tell the caller to rename when the real
+    problem is a replayed id."""
+    from psycopg.errors import UniqueViolation
+
+    from ghsci.storage.interfaces.project_config import TemplateOrigin
+
+    pid = ProjectId(new_row_id())
+    origin = TemplateOrigin(
+        template_id="t",
+        template_version="v1",
+        template_hash="h",
+        idempotency_key=f"k-{pid}",
+        request_fingerprint="fp",
+    )
+    backend.project_config.create_from_template(
+        pid,
+        name="one",
+        codename="origin-a",
+        config={"codename": "origin-a"},
+        owner_id="1" * 36,
+        origin=origin,
+    )
+    second = TemplateOrigin(
+        template_id="t",
+        template_version="v1",
+        template_hash="h",
+        idempotency_key=f"k2-{pid}",
+        request_fingerprint="fp",
+    )
+    with pytest.raises(UniqueViolation) as exc:
+        backend.project_config.create_from_template(
+            pid,  # same id, different codename: the PRIMARY KEY collides
+            name="two",
+            codename="origin-b",
+            config={"codename": "origin-b"},
+            owner_id="1" * 36,
+            origin=second,
+        )
+    assert exc.value.diag.constraint_name == "projects_pkey"
