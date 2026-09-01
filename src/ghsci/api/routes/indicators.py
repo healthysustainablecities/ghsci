@@ -44,7 +44,11 @@ class IndicatorListItem(BaseModel):
     result_grain: str
     computation_kind: str
     value_type: str
-    unit: str | None = None
+    unit: str | None
+    aggregation_method: str | None = None
+    """How this slug's values coarsen upward (see the decorator field docs).
+    ``weighted_mean`` = overview tile blocks are population-weighted — the
+    legend note keys on this."""
     execution_order: int
     """This indicator's position in the run (topological) order — producers before
     the composites/rollups that consume them. The UI sorts by this so the displayed
@@ -194,6 +198,7 @@ async def list_indicators(
                     computation_kind=d.computation_kind,
                     value_type=d.value_type,
                     unit=d.unit,
+                    aggregation_method=d.aggregation_method,
                     execution_order=exec_rank.get(d.slug, len(exec_rank)),
                     parameters_schema=d.parameters_json,
                     computed=rs is not None,

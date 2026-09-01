@@ -2,7 +2,7 @@
   "$defs": {
     "AccessScoresConfig": {
       "additionalProperties": false,
-      "description": "One scoring decision for ALL access scores (\u00a7 module docstring).\n\nSeeded by field name into every scheduled indicator whose parameters model\ndeclares the field (``AccessScoreParams`` + ``GridAccessibilityParams`` \u2014\nthe 8 sample-point and 9 grid access scores). ``None`` = no preference:\nnothing is seeded, defaults apply, existing results stay current.",
+      "description": "One scoring decision for ALL access scores (\u00a7 module docstring).\n\nSeeded by field name into every scheduled indicator whose parameters model\ndeclares the field (``AccessScoreParams`` + ``GridAccessibilityParams`` \u2014\nthe 5 sample-point and 8 grid access scores). ``None`` = no preference:\nnothing is seeded, defaults apply, existing results stay current.",
       "properties": {
         "scoring": {
           "anyOf": [

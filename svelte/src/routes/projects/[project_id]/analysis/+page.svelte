@@ -862,7 +862,7 @@
 			nativeMinZoom: grainLayer?.native_min_zoom,
 			mapZoom,
 			baked: Boolean(bakedAttribute),
-			unit: frame?.item.unit
+			aggregationMethod: frame?.item.aggregation_method
 		});
 		if (kind === null) return null;
 		return kind === 'pop_weighted'

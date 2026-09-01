@@ -85,6 +85,10 @@ class IndicatorSpec(BaseModel):
     unit: str | None = None
     valid_min: float | None = None
     valid_max: float | None = None
+    #: How this slug's values aggregate into ANY coarser view — overview tile
+    #: blocks and region rollups alike. ``weighted_mean`` = weight by resident
+    #: population (the tile pyramid reads exactly this; see
+    #: ``storage/duckdb/tile.py``). ``None``/``mean`` = plain member average.
     aggregation_method: AggregationMethod | None = None
 
     # Typed surfaces
