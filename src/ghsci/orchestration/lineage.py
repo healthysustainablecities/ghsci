@@ -3,9 +3,8 @@
 Per ``12_ORCHESTRATION.md`` "OpenLineage at the run level":
 
 - Run-level events fire by default (START on ``prepare``,
-  COMPLETE/FAIL/ABORT on terminal).
-- Per-task events are opt-in via
-  ``DeploymentConfig.lineage.emit_per_task``.
+  COMPLETE/FAIL/ABORT on terminal). Per-task emission is a reserved
+  v1.x slice, not a current switch.
 
 Events are the **official** ``openlineage-python`` model (``RunEvent`` / ``Run`` /
 ``Job`` / ``RunState``) and are serialized by the official ``Serde`` — so the

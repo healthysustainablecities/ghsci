@@ -194,7 +194,7 @@ Rules:
 
 ## Observability and lineage events
 
-Every result_set state transition emits a structured log entry; per-task **OpenLineage events** are opt-in (`DeploymentConfig.lineage.emit_per_task=true`) so external tooling (lineage UIs, audit dashboards, alerting) can observe indicator runs at task granularity. The run-level OpenLineage event from [`12_ORCHESTRATION.md`](12_ORCHESTRATION.md) is always emitted; structured logs are always emitted regardless of OpenLineage config.
+Every result_set state transition emits a structured log entry; per-task **OpenLineage events** are a reserved v1.x slice (not yet implemented) so that external tooling (lineage UIs, audit dashboards, alerting) can observe indicator runs at task granularity. The run-level OpenLineage event from [`12_ORCHESTRATION.md`](12_ORCHESTRATION.md) is always emitted; structured logs are always emitted regardless of OpenLineage config.
 
 When per-task OpenLineage emission is enabled, the events fire at three points:
 

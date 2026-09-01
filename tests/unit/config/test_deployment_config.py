@@ -14,8 +14,7 @@ from ghsci.settings.deployment import StorageSettings
 def test_defaults_are_self_consistent() -> None:
     cfg = DeploymentConfig()
     assert cfg.storage.backend == "duckdb"
-    assert cfg.lineage.emit_per_task is False  # off by default in v1
-    assert cfg.executor.apply_concurrency_per_project == 1
+    assert cfg.lineage.transport == "file"
     assert cfg.executor.worker_memory_limit_bytes == 24 * 1024**3
     assert cfg.executor.worker_scratch_limit_bytes == 40 * 1024**3
 
@@ -24,11 +23,11 @@ def test_defaults_are_self_consistent() -> None:
 def test_env_vars_override_via_nested_delimiter(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv("GHSCI_SERVER__PORT", "9001")
-    monkeypatch.setenv("GHSCI_LINEAGE__EMIT_PER_TASK", "true")
+    monkeypatch.setenv("GHSCI_SERVER__ENABLE_DOCS", "false")
+    monkeypatch.setenv("GHSCI_LINEAGE__TRANSPORT", "http")
     cfg = DeploymentConfig()
-    assert cfg.server.port == 9001
-    assert cfg.lineage.emit_per_task is True
+    assert cfg.server.enable_docs is False
+    assert cfg.lineage.transport == "http"
 
 
 @pytest.mark.unit

@@ -22,7 +22,7 @@ The data pipeline converts validated project intent and raw sources into canonic
   indexed candidates plus exact predicates, early filters, and set-based atomic
   publication.
 - **Network-derived metrics are computed by accessibility *indicators*, not a loader.** `direct` producer indicators (`sp_distance_<dest>_m`, `sp_local_nh_avg_pop_density`, `sp_local_nh_avg_intersection_density`) read `FeatureInput(network/sample_point/destination)` + `ObservationInput(population_total)` and run the Dijkstra in-kernel at compute time; the Family-1 `sp_access_<x>_score` slugs are `composite` consumers reading those producers.
-- **OpenLineage events** at run-level by default; per-`ingestion_run` events are opt-in (`DeploymentConfig.lineage.emit_per_task=true`). When enabled, `run.runId = ingestion_run.id` and a `parentRun` facet points at the run-level event.
+- **OpenLineage events** at run-level by default; per-`ingestion_run` events are a reserved v1.x slice (not yet implemented). When built, `run.runId = ingestion_run.id` and a `parentRun` facet points at the run-level event.
 
 **v1 builtin loader set:** `RegionLoader`, `RasterGridLoader` (general-purpose raster→cells; default population pipeline), `OsmLoader`, `NetworkLoader`, `SamplePointLoader`, `GtfsLoader`, `OpenSpaceLoader`, `PoiLoader`.
 
@@ -954,7 +954,7 @@ Automatic retry policies (per-source backoff, max-attempts, circuit breaker) are
 
 | Concern | v1 limit | Where set |
 |---|---|---|
-| Concurrent `transformation_step` tasks per run | bounded by orchestrator pools (`io_concurrency=16`, `cpu_workers=cpu_count-1`); each task picks the right pool via the loader's `worker_profile` | `DeploymentConfig.executor` (per [`04_CONFIGURATION_MANAGEMENT.md`](04_CONFIGURATION_MANAGEMENT.md)). |
+| Concurrent `transformation_step` tasks per run | bounded by orchestrator pools (`cpu_workers=cpu_count-1`); each task picks the right pool via the loader's `worker_profile` | `DeploymentConfig.executor` (per [`04_CONFIGURATION_MANAGEMENT.md`](04_CONFIGURATION_MANAGEMENT.md)). |
 | Concurrent HTTP fetches inside one `raw_fetch` | **4** (per loader instance); use `httpx.AsyncClient(limits=httpx.Limits(max_connections=4))` for per-host politeness | Loader implementation; not configurable in v1. |
 | Concurrent file writes to one Standardized directory | **1** (serialized) — avoids partial-write races | Repository layer. |
 | Per-loader request rate against public services | exponential backoff with jitter on HTTP 429/503; max 3 retries; honor `Retry-After` headers | `httpx-retries` or equivalent middleware; per-loader. |
@@ -971,7 +971,7 @@ This is standard HTTP-conditional-request behavior (RFC 9111); it makes re-appli
 
 ## Lineage events
 
-Per-`ingestion_run` OpenLineage events are **opt-in** in v1 (`DeploymentConfig.lineage.emit_per_task=true`); the run-level event from [`12_ORCHESTRATION.md`](12_ORCHESTRATION.md) is always emitted. When per-task emission is enabled, every `ingestion_run` state transition emits an OpenLineage-compatible event so external tooling (lineage UIs, audit dashboards, alerting) can observe ingestion at task granularity.
+Per-`ingestion_run` OpenLineage events are a **reserved v1.x slice** (not yet implemented); the run-level event from [`12_ORCHESTRATION.md`](12_ORCHESTRATION.md) is always emitted. When per-task emission lands, every `ingestion_run` state transition will emit an OpenLineage-compatible event so external tooling (lineage UIs, audit dashboards, alerting) can observe ingestion at task granularity.
 
 Events emitted (when per-task emission is enabled):
 

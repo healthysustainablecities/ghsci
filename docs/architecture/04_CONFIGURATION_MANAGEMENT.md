@@ -43,8 +43,6 @@ DeploymentConfig (Pydantic BaseSettings; env prefix `GHSCI_`,
 
   executor: ExecutorSettings
     cpu_workers                      int                 = max(1, cpu_count - 1)
-    io_concurrency                   int                 = 16
-    apply_concurrency_per_project    int                 = 1   # v1: one apply at a time per project
     reconcile_orphaned_at_startup    bool                = True # stale-row reconciliation on boot
 
   server: ServerSettings
@@ -63,8 +61,6 @@ DeploymentConfig (Pydantic BaseSettings; env prefix `GHSCI_`,
   lineage: LineageSettings           # OpenLineage emission
     transport                        Literal["file", "http"] = "file"
     file_path                        Path | None         = "<storage.data_dir>/logs/openlineage"
-    endpoint_url                     AnyUrl | None       = None   # used when transport="http"
-    emit_per_task                    bool                = False  # per-step events
                                                                   # (per ingestion_run +
                                                                   # per indicator_result_set);
                                                                   # off by default for
