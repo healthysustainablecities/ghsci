@@ -30,10 +30,6 @@
 		return () => stopTour?.();
 	});
 
-	// ponytail: "Getting started" removed — its only job was `onboardingStore.replay()`,
-	// which reopens the WelcomeDialog, and that dialog is unlinked (see +layout.svelte).
-	// Re-link both together or the item is a no-op.
-
 	async function tourThisPage() {
 		stopTour = await startAnalysisTour();
 		if (!stopTour) toast.info(m.tour_unavailable());

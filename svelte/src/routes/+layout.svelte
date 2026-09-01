@@ -58,11 +58,6 @@
 		if (pid) void queryClient.invalidateQueries({ queryKey: queryKeys.analysisState(pid) });
 	});
 
-	// ponytail: first-run WelcomeDialog unlinked (no render, no auto-open). The
-	// component, its store flag and `isOnboardingSuppressed` all still exist —
-	// re-link by restoring the `welcomeOpen` state + effect here and the
-	// `<WelcomeDialog bind:open={welcomeOpen} />` below the shell.
-
 	// Session gate (21_MULTI_USER.md §9.3). Resolve /me once at mount, then
 	// revalidate when the tab regains focus. `authStore.phase === 'unknown'`
 	// holds the app shell behind a spinner so no query fires (and no 401 flashes
