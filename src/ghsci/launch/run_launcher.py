@@ -1,7 +1,6 @@
 """Run-launch helpers shared by the apply + indicator-run routes.
 
 The filesystem paths, the worker-vs-in-process decision, and the dispatch +
-``Prefer: wait`` mechanics live here so neither route imports the other
 (``indicators.py`` used to reach into ``projects.py`` for these). The route
 keeps the route-specific bits (response shape, WorkerJob/Orchestrator setup);
 this module owns the shared launch mechanics.
@@ -9,7 +8,6 @@ this module owns the shared launch mechanics.
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import tempfile
 from collections.abc import Callable
@@ -167,69 +165,6 @@ def should_use_worker(
         "partial_data_preparation",
         "indicator_computation",
     )
-
-
-def parse_wait_seconds(prefer: str | None) -> float:
-    """Parse the RFC 7240 ``Prefer: wait=N`` token. Returns 0.0 when absent or
-    unparseable. Used (notably by tests) to block until the run terminates so
-    polling isn't required for deterministic assertions."""
-    if not prefer:
-        return 0.0
-    for tok in (t.strip() for t in prefer.split(",")):
-        if tok.startswith("wait="):
-            try:
-                return max(0.0, min(300.0, float(tok.removeprefix("wait="))))
-            except ValueError:
-                return 0.0
-    return 0.0
-
-
-async def dispatch_and_wait(
-    *,
-    run_row: Any,
-    use_worker: bool,
-    handle: Any,
-    orch: Any,
-    backend: GlobalBackend,
-    wait_s: float,
-    gate: Any,
-) -> str:
-    """Dispatch the prepared run off the event loop and optionally block up to
-    ``wait_s`` seconds for a terminal status (RFC 7240 ``Prefer: wait``).
-
-    Returns the final run status — which may still be pending/running on a
-    timed-out wait; the run is always reachable via ``GET /runs/{id}``. Worker
-    path: await the handle's blocking Event OFF the event loop, then re-read the
-    run row if it didn't report terminal. In-process path: shield the executor
-    future so a short wait can't strand the run by cancelling a not-yet-started
-    dispatch (Codex M6 review #6).
-    """
-    loop = asyncio.get_running_loop()
-    final_status: str = run_row.status
-    if use_worker:
-        if wait_s > 0 and handle is not None:
-            done = await loop.run_in_executor(None, handle.wait, wait_s)
-            if done and handle.terminal_status is not None:
-                final_status = handle.terminal_status
-            else:
-                try:
-                    run = await gate.run(
-                        lambda: backend.run.get(run_row.id), label="dispatch:refresh"
-                    )
-                    final_status = run.status
-                except Exception:
-                    pass
-    else:
-        dispatch_future = loop.run_in_executor(None, orch.dispatch)
-        if wait_s > 0:
-            try:
-                terminal = await asyncio.wait_for(
-                    asyncio.shield(dispatch_future), timeout=wait_s
-                )
-                final_status = terminal.status
-            except TimeoutError:
-                pass
-    return final_status
 
 
 def _project_handoff(context: Any, project_id: ProjectId) -> ProjectDbHandoff | None:
@@ -506,7 +441,7 @@ def launch_run(
     Either spawns + tracks a crash-isolated worker (``use_worker``) or builds +
     prepares an in-process ``Orchestrator``; on a setup/spawn failure it marks the
     owned run failed (best-effort, then ``cleanup``) and re-raises. Returns
-    ``(orch, handle, run_row)`` for :func:`dispatch_and_wait` — exactly one of
+    ``(orch, handle, run_row)`` to the caller — exactly one of
     ``orch`` / ``handle`` is non-``None``; ``run_row`` is the (in-process:
     prepared) row.
 
@@ -630,10 +565,8 @@ __all__ = [
     "build_run_launcher",
     "register_run_launcher",
     "registered_run_launchers",
-    "dispatch_and_wait",
     "fail_owned_run",
     "launch_run",
-    "parse_wait_seconds",
     "resolve_paths",
     "should_use_worker",
 ]

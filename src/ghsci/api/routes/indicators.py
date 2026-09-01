@@ -1,15 +1,8 @@
-"""``/api/v1/projects/{project_id}/indicators`` endpoints.
+"""``GET /api/v1/projects/{project_id}/indicators`` — the catalog listing.
 
-Indicator computation is a separate pipeline from ingestion: data-preparation runs
-are ingest-only (loader chain, no indicator tasks), and this module's
-``POST …/indicators/run`` launches a ``kind="indicator_computation"`` run that
-computes every schedulable indicator against the project's already-ingested
-curated data. The run references the **last successful ingest's** immutable
-config snapshot — no new snapshot is created.
-
-Idempotency mirrors data preparation's project-level guard: a second POST while an
-indicator run is in flight returns the existing run (202); any other
-in-flight run for the project is a 409 conflict.
+One read-only route: the unified indicator catalog joined with this project's
+computed status. Indicator computation itself is launched through the workflow
+surface (`POST /workflows`); the former ``POST …/indicators/run`` is gone.
 """
 
 from __future__ import annotations
@@ -21,13 +14,8 @@ from uuid import UUID
 from fastapi import APIRouter, Request, status
 from pydantic import BaseModel, ConfigDict
 
-from ghsci._hashing import tagged_digest
 from ghsci.api.dependencies import ProjectConfigRepoDep, get_db_gate
 from ghsci.api.project_db import open_project_backend_or_404, project_db_locked
-
-# Shared run-launch plumbing (deployment-derived paths, worker gate,
-# Prefer: wait, dispatch) lives in ghsci.launch.run_launcher so the two run-launching
-# routes can never drift and neither imports the other.
 from ghsci.indicators import indicator_registry
 from ghsci.indicators.planner import catalog_execution_order
 from ghsci.settings import StreetNetworkConfig
@@ -35,18 +23,6 @@ from ghsci.settings.draft import project_config_from_stored_json
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId
 
 router = APIRouter(prefix="/api/v1/projects", tags=["indicators"])
-
-
-class IndicatorRunResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    project_id: UUID
-    snapshot_id: UUID
-    """The ingest snapshot the indicators are computed against."""
-    run_id: UUID
-    status: str
-    indicator_count: int
-    """How many indicator tasks the run schedules."""
 
 
 class IndicatorListItem(BaseModel):
@@ -94,13 +70,6 @@ class IndicatorListResponse(BaseModel):
     (the last successful ingest's ``street_network.profile``; before any
     ingest, the draft's profile — or the config default — fresh data preparation
     would use)."""
-
-
-def _indicator_identity(config_hash: str) -> str:
-    """Identity hash for an indicator-computation run, derived from the ingest
-    snapshot's ``config_hash`` under a distinct prefix so it can never
-    collide with (or replay against) a data-preparation identity."""
-    return tagged_digest("indicator", config_hash)
 
 
 def _draft_profile_or_default(draft: dict[str, object] | None) -> str:

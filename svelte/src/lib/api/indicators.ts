@@ -41,17 +41,6 @@ export function hasViewableResults(items: readonly IndicatorListItem[]): boolean
 	return items.some(isRenderableResultItem);
 }
 
-/** Shape of the POST …/indicators/run 202 body. Typed manually because the
- *  route returns a raw Response (idempotent-replay paths), which keeps the
- *  model out of the generated OpenAPI components — same situation as apply. */
-export type IndicatorRun = {
-	project_id: string;
-	snapshot_id: string;
-	run_id: string;
-	status: string;
-	indicator_count: number;
-};
-
 /** The project's indicator catalog joined with computed status — the single
  *  authoritative "which indicators are computed" read-model, shared by the
  *  Analysis rail's catalog panel and the onboarding signals (same query key → one

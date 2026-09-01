@@ -61,7 +61,7 @@ beforeEach(() => {
 			id: 'i-9',
 			invite_url: 'https://x/invite#token=shared',
 			delivery: 'manual',
-			expires_at: '2026-09-01T09:00:00Z'
+			expires_at: '2126-09-01T09:00:00Z'
 		})
 	);
 	mocks.patch.mockReset().mockResolvedValue(ok({}));
@@ -104,7 +104,7 @@ test('the invitations list prunes a link the queue minted, once the row is dead'
 			role: 'member',
 			purpose: 'invite',
 			created_at: '2026-08-01T09:00:00Z',
-			expires_at: '2026-09-01T09:00:00Z',
+			expires_at: '2126-09-01T09:00:00Z',
 			accepted_at: '2026-08-02T09:00:00Z',
 			revoked_at: null,
 			delivery_state: 'manual',

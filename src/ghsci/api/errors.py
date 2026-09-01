@@ -60,76 +60,12 @@ class ProblemError(Exception):
         return None
 
 
-class InFlightConfigConflictError(ProblemError):
-    """``POST /data-preparation/run`` received a config whose hash differs from the
-    project's currently-in-flight run. We refuse to silently swap
-    snapshots underneath the running orchestrator. Maps to RFC 9457
-    409 ``in_flight_config_conflict`` so the client can wait for
-    the in-flight run or POST /cancel before retrying."""
-
-    http_status = 409
-    problem_code = "in_flight_config_conflict"
-    problem_title = "A run with a different config is already in flight"
-    problem_detail = (
-        "An apply is already running or pending for this project under a "
-        "different config_hash. Cancel it via POST /api/v1/runs/{id}/cancel or "
-        "wait for it to terminate before retrying."
-    )
-
-    def __init__(
-        self,
-        *,
-        in_flight_run_id: str,
-        in_flight_config_hash: str | None,
-        request_config_hash: str,
-    ) -> None:
-        self.in_flight_run_id = in_flight_run_id
-        self.in_flight_config_hash = in_flight_config_hash
-        self.request_config_hash = request_config_hash
-        existing_repr = (
-            f"{in_flight_config_hash[:12]}…"
-            if in_flight_config_hash is not None
-            else "<unknown — non-API origin>"
-        )
-        super().__init__(
-            f"in-flight run {in_flight_run_id} has config_hash="
-            f"{existing_repr}; request has {request_config_hash[:12]}…"
-        )
-
-    def problem_context(self) -> dict[str, Any] | None:
-        return {
-            "in_flight_run_id": self.in_flight_run_id,
-            "in_flight_config_hash": self.in_flight_config_hash,
-            "request_config_hash": self.request_config_hash,
-        }
-
-
 class RegionResolutionError(ProblemError):
     """A region preview/resolve request could not be turned into a valid ROI."""
 
     http_status = 400
     problem_code = "region_resolution_failed"
     problem_title = "Region could not be resolved"
-
-
-class IngestRequiredError(ProblemError):
-    """``POST …/indicators/run`` for a project with no successful ingest
-    (kind=``data_preparation``) run — there is no data to compute indicators against.
-    Maps to RFC 9457 409 ``ingest_required``: build the project first."""
-
-    http_status = 409
-    problem_code = "ingest_required"
-    problem_title = "No ingested data to compute indicators against"
-
-    def __init__(self, project_id: str) -> None:
-        self.project_id = project_id
-        super().__init__(
-            f"project {project_id} has no successfully ingested data; "
-            "apply the project config first, then compute indicators"
-        )
-
-    def problem_context(self) -> dict[str, Any] | None:
-        return {"project_id": self.project_id}
 
 
 class ActiveWorkflowConflictError(ProblemError):
@@ -238,28 +174,6 @@ class PhasePrerequisiteStaleError(ProblemError):
             "blocking_phase": self.blocking_phase,
             "recommended_start_phase": self.recommended_start_phase,
         }
-
-
-class NoSchedulableIndicatorsError(ProblemError):
-    """``POST …/indicators/run`` resolved zero schedulable indicators against
-    the project's ingested data. Maps to RFC 9457 422
-    ``no_schedulable_indicators`` — the ingested state satisfies no
-    registered indicator's declared inputs (e.g. the ingest was partial)."""
-
-    http_status = 422
-    problem_code = "no_schedulable_indicators"
-    problem_title = "No indicators are schedulable"
-
-    def __init__(self, project_id: str) -> None:
-        self.project_id = project_id
-        super().__init__(
-            f"no registered indicator's inputs are satisfiable from project "
-            f"{project_id}'s ingested data; re-run the build and check for "
-            "failed loader steps"
-        )
-
-    def problem_context(self) -> dict[str, Any] | None:
-        return {"project_id": self.project_id}
 
 
 class PipelineRunningError(ProblemError):

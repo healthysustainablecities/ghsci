@@ -60,7 +60,7 @@ beforeEach(() => {
 			invite_id: 'i-9',
 			invite_url: 'https://x/invite#token=fromqueue',
 			delivery: 'manual',
-			expires_at: '2026-09-01T09:00:00Z'
+			expires_at: '2126-09-01T09:00:00Z'
 		})
 	);
 	mocks.patch.mockReset().mockResolvedValue(ok({}));
@@ -112,7 +112,7 @@ test('a rejected relay does not report success', async () => {
 			invite_id: 'i-9',
 			invite_url: 'https://x/invite#token=fromqueue',
 			delivery: 'relay_failed',
-			expires_at: '2026-09-01T09:00:00Z'
+			expires_at: '2126-09-01T09:00:00Z'
 		})
 	);
 	const screen = render(AccessRequestsPanel);
