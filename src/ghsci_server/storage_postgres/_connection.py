@@ -463,7 +463,7 @@ class PostgresConnections:
         """
         if _ACTIVE.get() is not None:
             return
-        with self._pool.connection() as conn:
+        with self._checked_out() as conn:
             conn.execute(
                 sql.SQL("ANALYZE {}").format(
                     sql.SQL(", ").join(sql.Identifier(t) for t in tables)
