@@ -5,10 +5,9 @@ attribution / license / coverage metadata for a published dataset.
 Users select a preset on a ``SourceSelection`` and inherit everything
 they don't explicitly override.
 
-Backed by ``catalog.dataset_preset`` in the per-project DB once that
-table lands (M3 migration); for M1 the registry lives in code, which is
-where the source of truth belongs anyway — bundled presets ship with
-the app, not with each project.
+In-process only: the once-planned per-project DB table was dropped unused —
+the registry lives in code, which is where the source of truth belongs
+anyway (bundled presets ship with the app, not with each project).
 """
 
 from __future__ import annotations

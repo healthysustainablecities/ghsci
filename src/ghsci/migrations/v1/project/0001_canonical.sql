@@ -1,7 +1,6 @@
 -- Per-project DB schema — base tier.
 --
 -- Per docs/architecture/06_CANONICAL_DATA_MODEL.md:
---   * catalog.dataset_preset (Layer A reference)
 --   * catalog.data_source (per-project source registry)
 --   * curated.feature_type (feature class registry)
 --
@@ -25,7 +24,7 @@ CREATE TABLE catalog.data_source (
     storage_type                TEXT     NOT NULL,
     integration_role            TEXT     NOT NULL,
     loader                      TEXT     NOT NULL,
-    preset_id                   TEXT,    -- FK-style by slug to catalog.dataset_preset.id
+    preset_id                   TEXT,    -- preset slug (registry id; no DB table)
     -- Citation block (NOT NULL after first apply).
     title                       TEXT     NOT NULL,
     short_name                  TEXT,

@@ -139,7 +139,7 @@ def _dispatch_in_background(supervisor: Any, orch: Any, request: LaunchRequest) 
     ``launch_run`` only *prepares* the orchestrator on this path — it builds the
     DAG, persists the tasks and marks the phase running, then returns. Something
     has to call ``dispatch()``, and the routes do it through
-    ``dispatch_and_wait`` on the event loop. This launcher has no event loop to
+    the route's awaited dispatch on the event loop (since removed). This launcher has no event loop to
     borrow: ``advance`` is called from workflow creation, from a worker's reaper
     thread and from startup reconciliation, and only one of those is anywhere
     near a request.
