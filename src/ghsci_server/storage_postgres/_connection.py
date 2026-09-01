@@ -181,13 +181,21 @@ class PostgresConnections:
     # -- lifecycle ---------------------------------------------------
 
     def open(self) -> None:
-        with psycopg.connect(self._dsn) as probe:
-            found = probe.execute(
+        # Everything the pool's `configure` hook depends on happens FIRST, on
+        # one direct connection: the PostGIS schema probe (search_path), the
+        # schema bootstrap (the enums must exist), and enum-OID discovery
+        # (the loaders must know them). Only then does the pool open, so the
+        # very first pooled connection is fully configured — there is no
+        # "reconfigure the early ones" step to get wrong.
+        with psycopg.connect(self._dsn) as setup:
+            found = setup.execute(
                 "SELECT extnamespace::regnamespace::text FROM pg_extension "
                 "WHERE extname = 'postgis'"
             ).fetchone()
-        if found is not None:
-            self._extension_schema = str(found[0])
+            if found is not None:
+                self._extension_schema = str(found[0])
+            self._bootstrap(setup)
+            self._load_enum_oids(setup)
         self._pool.open(wait=True, timeout=self._timeout_s)
         # The process's liveness token: a random 64-bit key locked as a SESSION
         # advisory lock on a connection of its own, held for the process's
@@ -297,22 +305,27 @@ class PostgresConnections:
             )
         )
 
-    def _load_enum_oids(self) -> None:
-        with self._pool.connection() as conn:
-            rows = conn.execute(
-                "SELECT oid FROM pg_type WHERE typtype = 'e' AND typnamespace = "
-                "to_regnamespace(%s)",
-                (self._names["global"],),
-            ).fetchall()
+    def _load_enum_oids(self, conn: psycopg.Connection[Any]) -> None:
+        """Discover this deployment's enum OIDs, BEFORE the pool opens.
+
+        Ordering is the whole mechanism: `_configure` registers the text
+        loaders for these OIDs on each new physical connection, so the OIDs
+        must be known before the first pooled connection exists. (An earlier
+        version discovered them after bootstrap-through-the-pool and called
+        `pool.check()` to "refresh" — but check() only replaces broken
+        connections; healthy ones kept their loader-less adapter map and
+        binary cursors read enum columns as bytes.)
+        """
+        rows = conn.execute(
+            "SELECT oid FROM pg_type WHERE typtype = 'e' AND typnamespace = "
+            "to_regnamespace(%s)",
+            (self._names["global"],),
+        ).fetchall()
         self._enum_oids = tuple(int(r[0]) for r in rows)
-        # Connections opened before the OIDs were known do not have the loaders.
-        # Cheaper and less subtle than tracking which: drop them and let the pool
-        # refill through `configure`.
-        self._pool.check()
 
     # -- schema bootstrap --------------------------------------------
 
-    def bootstrap(self) -> None:
+    def _bootstrap(self, conn: psycopg.Connection[Any]) -> None:
         """Create the schemas and apply the migrations, once — with the same
         checksum drift detection the DuckDB and SQLite runners enforce.
 
@@ -320,6 +333,11 @@ class PostgresConnections:
         keeps, so a second process opening the same deployment does not reapply.
         The advisory lock makes concurrent first-opens safe: without it two
         workers starting together both see an empty ledger.
+
+        Runs on the direct setup connection `open()` provides, BEFORE the pool
+        opens — the migrations create the enum types whose OIDs every pooled
+        connection's `configure` needs. One transaction: a crash mid-way
+        leaves nothing applied and nothing recorded.
 
         Checksums hash the RAW template text (before ``@schema@`` rendering),
         so the recorded value is deployment-independent. Ledgers written
@@ -341,7 +359,7 @@ class PostgresConnections:
                 "migration directory does not match the adapter's declared "
                 f"order: {[m.id for m in migrations]} vs {list(_MIGRATIONS)}"
             )
-        with self._pool.connection() as conn:
+        with conn.transaction():
             conn.execute(
                 sql.SQL("CREATE SCHEMA IF NOT EXISTS {}").format(
                     sql.Identifier(self._names["global"])
@@ -394,7 +412,6 @@ class PostgresConnections:
                         applied_checksum=recorded,
                         file_checksum=migration.checksum,
                     )
-        self._load_enum_oids()
 
     def analyze(self, tables: tuple[str, ...]) -> None:
         """Refresh planner statistics on ``tables``, right after a bulk write.
