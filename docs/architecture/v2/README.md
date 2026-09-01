@@ -632,6 +632,7 @@ CI stays green throughout — proof the overlay never leaked into core.
   (§5.1/§5.7).
 - **Sync vs async DB** → sync psycopg3 ports (data) + async SQLAlchemy isolated to the `auth` schema only.
 - **GUC** → single canonical `set_config('app.current_user_id', :uid, true)`; `NULLIF`-guarded, no autocommit.
+  (Later renamed: shipped as `ghsci.principal` — see §5.2.)
 - **Queue now vs later** → Procrastinate target, gated behind `RunLauncher` so the local subprocess ships
   first.
 - **Doc-vs-code corrections (from the code-fidelity review)** → 24 Protocols (not 19); **the seams are not
