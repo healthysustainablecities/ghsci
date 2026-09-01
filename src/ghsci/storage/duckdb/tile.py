@@ -36,16 +36,6 @@ _log = logging.getLogger(__name__)
 # The keys are trusted registry constants; this is defence-in-depth.
 _IDENT_RE = re.compile(r"^[a-z_][a-z0-9_]*$")
 
-#: Units whose baked values are shares/scores OF PEOPLE, so an overview block
-#: must average them over residents rather than over cells — otherwise empty
-#: industrial land drags the zoomed-out picture away from the published
-#: population-weighted metric. Keyed by the unit token, not a slug list, so a
-#: new indicator opts in by declaration. Follow-up candidate: key on
-#: ``indicator_definition.aggregation_method == 'weighted_mean'`` instead —
-#: self-documenting and it would extend to the density covariates — at the
-#: cost of a broader behavior change and another catalog-baseline regen.
-POP_WEIGHTED_UNITS: frozenset[str] = frozenset({"score_0_100"})
-
 
 def pop_weighted_block_agg_sql(slug: str) -> str:
     """One overview-block column: population-weighted mean, avg()-compatible.
@@ -429,19 +419,23 @@ class DuckdbTileReader:
         return tuple(slugs)
 
     def _pop_weighted_slugs(self, slugs: tuple[str, ...]) -> frozenset[str]:
-        """Which of ``slugs`` carry a population-share unit (POP_WEIGHTED_UNITS).
+        """Which of ``slugs`` declare ``aggregation_method = 'weighted_mean'``.
 
-        The base table, not the ``status='active'`` serving view: a
+        Overview blocks must average those over RESIDENTS, not cells —
+        otherwise empty industrial land drags the zoomed-out picture away
+        from the published population-weighted metrics. Keyed by the
+        declaration on the indicator itself (the decorator field documents
+        the semantics), so a new indicator opts in where it is defined. The
+        base table, not the ``status='active'`` serving view: a
         deprecated-but-still-baked slug must keep its weighting.
         """
         if not slugs:
             return frozenset()
         slug_ph = ", ".join("?" for _ in slugs)
-        unit_ph = ", ".join("?" for _ in POP_WEIGHTED_UNITS)
         rows = self._con.execute(
             "SELECT slug FROM curated.indicator_definition "
-            f"WHERE slug IN ({slug_ph}) AND unit IN ({unit_ph})",
-            [*slugs, *sorted(POP_WEIGHTED_UNITS)],
+            f"WHERE slug IN ({slug_ph}) AND aggregation_method = 'weighted_mean'",
+            [*slugs],
         ).fetchall()
         return frozenset(str(r[0]) for r in rows)
 

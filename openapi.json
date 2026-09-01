@@ -6632,6 +6632,17 @@
             ],
             "title": "Unit"
           },
+          "aggregation_method": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Aggregation Method"
+          },
           "execution_order": {
             "type": "integer",
             "title": "Execution Order"
@@ -6690,6 +6701,7 @@
           "result_grain",
           "computation_kind",
           "value_type",
+          "unit",
           "execution_order",
           "computed"
         ],

@@ -904,13 +904,15 @@ def _seed_indicator_values(
     slug: str,
     values: list[tuple[Any, float | None]],
     unit: str | None = None,
+    aggregation_method: str | None = None,
 ) -> None:
     """Give features one succeeded, current, baseline result set for ``slug``.
 
     One result set for all rows — the slug's ``(fingerprint, scenario, mode)``
-    key is unique, so per-feature sets would collide. ``unit`` matters to the
-    pyramid export: POP_WEIGHTED_UNITS members are block-aggregated as
-    population-weighted means. A ``None`` value seeds a row the exports must
+    key is unique, so per-feature sets would collide. ``aggregation_method``
+    is what the pyramid export reads: ``weighted_mean`` slugs are
+    block-aggregated as population-weighted means; anything else (including
+    the retired unit token) gets the plain mean. A ``None`` value seeds a row the exports must
     treat like ``avg()`` does (excluded from the block mean).
     """
     backend.indicator_catalog.sync(
@@ -926,6 +928,7 @@ def _seed_indicator_values(
                     result_grain="feature",
                     value_type="numeric",
                     unit=unit,
+                    aggregation_method=aggregation_method,
                     synced_at=datetime.now(UTC),
                 )
             ],
@@ -1068,10 +1071,11 @@ def test_flatgeobuf_export_aggregates_into_blocks(
 
 
 @pytest.mark.contract
-def test_pyramid_blocks_population_weight_the_access_scores(
+def test_pyramid_blocks_population_weight_the_weighted_mean_slugs(
     project_backend: Any, tmp_path: Path
 ) -> None:
-    """Overview blocks average POP_WEIGHTED_UNITS slugs over residents.
+    """Overview blocks average ``aggregation_method='weighted_mean'`` slugs
+    over residents.
 
     Four cells in one block: populations (0, 10, 30, 50); a score_0_100 slug
     valued (100, 0, 100, NULL) and a unit-less slug valued (10, 20, 30, 40).
@@ -1101,7 +1105,7 @@ def test_pyramid_blocks_population_weight_the_access_scores(
         values=[
             (f.id, v) for f, v in zip(features, (100.0, 0.0, 100.0, None), strict=True)
         ],
-        unit="score_0_100",
+        aggregation_method="weighted_mean",
     )
     _seed_indicator_values(
         project_backend,
@@ -1110,13 +1114,22 @@ def test_pyramid_blocks_population_weight_the_access_scores(
             (f.id, v) for f, v in zip(features, (10.0, 20.0, 30.0, 40.0), strict=True)
         ],
     )
+    # The retired unit token alone must select nothing.
+    _seed_indicator_values(
+        project_backend,
+        slug="unit_only_c",
+        values=[
+            (f.id, v) for f, v in zip(features, (10.0, 20.0, 30.0, 40.0), strict=True)
+        ],
+        unit="score_0_100",
+    )
     output = tmp_path / "grid_weighted.fgb"
 
     project_backend.feature.export_layer_flatgeobuf(
         type_slug="grid_cell",
         output_path=output,
         include_observation="population_total",
-        include_indicators=("plain_b", "score_a"),
+        include_indicators=("plain_b", "score_a", "unit_only_c"),
         aggregate_block_m=1_000_000.0,
     )
 
@@ -1125,11 +1138,12 @@ def test_pyramid_blocks_population_weight_the_access_scores(
     con = _duckdb.connect()
     con.execute("INSTALL spatial; LOAD spatial")
     rows = con.execute(
-        f"SELECT score_a, plain_b FROM st_read('{output}')"  # noqa: S608
+        f"SELECT score_a, plain_b, unit_only_c FROM st_read('{output}')"  # noqa: S608
     ).fetchall()
     assert len(rows) == 1
     assert rows[0][0] == pytest.approx(75.0)
     assert rows[0][1] == pytest.approx(25.0)
+    assert rows[0][2] == pytest.approx(25.0)
 
 
 @pytest.mark.contract
@@ -1151,7 +1165,7 @@ def test_pyramid_blocks_fall_back_to_plain_mean_without_population(
         project_backend,
         slug="score_a",
         values=[(f.id, v) for f, v in zip(features, (100.0, 0.0), strict=True)],
-        unit="score_0_100",
+        aggregation_method="weighted_mean",
     )
     output = tmp_path / "grid_weighted_nopop.fgb"
 
