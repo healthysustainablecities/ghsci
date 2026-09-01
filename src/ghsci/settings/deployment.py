@@ -169,6 +169,19 @@ class StorageSettings(BaseModel):
     driver-specific string (never a parsed URL type, so it passes through
     untouched): it carries a password, and the secret type makes "never logged"
     a property of an accidental ``repr`` rather than a discipline."""
+    app_dsn: TransportableSecret | None = None
+    """Runtime-pool connection string for the least-privilege role
+    (``ghsci_app``, migration 0006). ``None`` — the default, and the right
+    value for every single-tenant deployment — keeps the pool on ``dsn``.
+
+    When set, the pool and the liveness connection use it while schema
+    bootstrap stays on the privileged ``dsn`` (migrator/runtime role
+    separation). Set it on the API process only: workers, the deletion
+    reconciler and orphan sweeps act across tenants with no request
+    principal, and under fail-closed RLS their reads silently match zero
+    rows — deletion stages would false-pass to ``done`` with rows retained.
+    Until the system-principal design lands (v2 README §11.G), ``app_dsn``
+    is unsupported for any deployment that deletes projects."""
     schema_name: str = "ghsci"
     """Namespace a server-backed adapter owns, for adapters that have one.
 

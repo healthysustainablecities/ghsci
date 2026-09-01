@@ -705,6 +705,30 @@ listed. There is no way to be half-switched.
 The DSN carries the password and is therefore never logged. Keep it in the
 same 0600 `.env` (or systemd credential) as the auth secrets above.
 
+### Least-privilege runtime role (optional, multi-user preparation)
+
+Migration 0006 creates `ghsci_app` — a login role with row-DML grants only
+(no DDL, `NOBYPASSRLS`) that the fail-closed tenant policies apply to. A
+single-tenant deployment ignores it: the privileged DSN stays unfiltered
+(ENABLE without FORCE) and nothing changes.
+
+To point the runtime pool at it instead:
+
+```bash
+sudo -u postgres psql -d ghsci -c "ALTER ROLE ghsci_app PASSWORD '<generated>'"
+# pg_hba: allow ghsci_app from the app host, password auth
+GHSCI_STORAGE__APP_DSN=postgresql://ghsci_app:<generated>@db.internal:5432/ghsci
+```
+
+Schema bootstrap keeps using the privileged `GHSCI_STORAGE__DSN` (the
+migrator); the pool and the liveness connection move to `APP_DSN`. Set it on
+the **API process only**, and know the standing limitation before you do:
+system-context paths — the deletion reconciler, orphan sweeps, account
+deletion — run with no request principal, and under fail-closed RLS their
+reads match zero rows, so deletion stages would silently report success with
+every row retained. Until the system-principal design lands (architecture v2
+§11.G), `APP_DSN` is unsupported for any deployment that deletes projects.
+
 ### What the server must already have
 
 - **PostgreSQL 15 or newer.** Not a preference: migration 0002 creates a
