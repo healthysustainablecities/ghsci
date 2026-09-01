@@ -81,11 +81,8 @@ def test_distance_producers_are_the_only_thing_dropped() -> None:
     assert dropped == [
         "sp_distance_convenience_m",
         "sp_distance_fresh_food_market_m",
-        "sp_distance_pt_stop_headway_le_20_m",
-        "sp_distance_pt_stop_headway_le_30_m",
         "sp_distance_pt_stop_m",
         "sp_distance_public_open_space_any_m",
-        "sp_distance_public_open_space_large_m",
         "sp_distance_public_transport_osm_m",
     ]
 

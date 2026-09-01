@@ -335,7 +335,7 @@ def test_gtfs_loader_legacy_v0_parity_via_one_param_override(
 
     It used to read "two overrides", the other being ``threshold_class=frequent_30``. That
     one was never load-bearing: v0's 30-minute class IS the
-    ``sp_distance_pt_stop_headway_le_30_m`` indicator, always computed, needing no loader
+    ``pct_access_500m_pt_gtfs_freq_30_score`` grid indicator, computed from routing, needing no loader
     knob to exist."""
     backend, project_id = project_backend
     feed_path = tmp_path / "test_feed.zip"

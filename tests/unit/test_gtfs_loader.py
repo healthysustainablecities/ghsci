@@ -438,7 +438,7 @@ def test_legacy_v0_parity_is_one_param_override() -> None:
 
     It used to read "two overrides: ``frequent_30`` + ``legacy_no_direction_split``". The
     first was never load-bearing — v0's 30-minute class is the
-    ``sp_distance_pt_stop_headway_le_30_m`` INDICATOR, which is always computed and needs
+    ``pct_access_500m_pt_gtfs_freq_30_score`` grid INDICATOR, computed from routing, which needs
     no loader knob to exist."""
     p = GtfsLoaderParams(
         feature_type_id=str(uuid4()),

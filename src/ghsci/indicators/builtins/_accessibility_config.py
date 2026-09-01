@@ -55,7 +55,9 @@ class _DestSpec(BaseModel):
     falls back to OSM-only when GTFS is absent (see ``composites.py``)."""
 
 
-# Maps 1:1 onto the 8 Family-1 access scores (see ``access_scores.py``). The
+# Routing destinations for BOTH consumers: the fused grid slugs (all 8 rows)
+# and the sample-point distance producers (5 rows — see
+# ``accessibility._SP_DISTANCE_RETIRED`` for the three retired ones). The
 # criteria + predicates are byte-identical to the former loader's
 # DESTINATION_CATEGORIES so the ported Dijkstra produces identical distances.
 DESTINATION_CATEGORIES: list[_DestSpec] = [

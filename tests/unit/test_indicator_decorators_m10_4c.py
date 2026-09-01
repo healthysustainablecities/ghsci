@@ -69,7 +69,7 @@ def _all_slugs() -> set[str]:
     return {s.slug for s in indicator_registry.all_specs()}
 
 
-# The 8 Family-1 access scores (sp_access_*_score) excluding the Family-3
+# The 5 Family-1 access scores (sp_access_*_score) excluding the Family-3
 # sp_access_pt_any_score composite that shares the prefix. They are now
 # ``composite`` (they read the upstream distance producer via
 # IndicatorResultInput), so they can't be filtered by computation_kind.
@@ -79,10 +79,7 @@ _FAMILY_1_SLUGS = frozenset(
         "sp_access_convenience_score",
         "sp_access_pt_osm_any_score",
         "sp_access_public_open_space_any_score",
-        "sp_access_public_open_space_large_score",
         "sp_access_pt_gtfs_any_score",
-        "sp_access_pt_gtfs_freq_30_score",
-        "sp_access_pt_gtfs_freq_20_score",
     }
 )
 
@@ -95,7 +92,7 @@ def test_family_1_registers_eight_access_scores() -> None:
     slugs = {s.slug for s in indicator_registry.all_specs()}
     assert _FAMILY_1_SLUGS <= slugs, sorted(_FAMILY_1_SLUGS - slugs)
     assert "sp_access_fresh_food_market_score" in slugs
-    assert "sp_access_pt_gtfs_freq_20_score" in slugs
+    assert "sp_access_pt_gtfs_any_score" in slugs
 
 
 def test_family_2_and_2gc_register_four_density_indicators() -> None:
@@ -116,7 +113,7 @@ def test_family_3_registers_three_composites() -> None:
 def test_total_v1_indicator_count_after_accessibility_producers() -> None:
     """Nine direct grid scores replace nine sample-to-grid access rollups."""
     slugs = _all_slugs()
-    assert len(slugs) == 48
+    assert len(slugs) == 42
 
 
 # ---- kernel-shape sanity (no worker plumbing) -----------------------
@@ -219,7 +216,7 @@ def test_family_1_specs_use_access_score_params() -> None:
     family_1_specs = [
         s for s in indicator_registry.all_specs() if s.slug in _FAMILY_1_SLUGS
     ]
-    assert len(family_1_specs) == 8
+    assert len(family_1_specs) == 5
     for spec in family_1_specs:
         assert spec.parameters_model is AccessScoreParams, spec.slug
 

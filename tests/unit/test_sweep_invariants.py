@@ -3,7 +3,7 @@
 These functions decide whether a real city run passed. If one of them is wrong,
 the sweep reports green while the pipeline is broken, which is worse than no
 sweep at all — and that is not hypothetical: the first version of
-``enough_indicators_computed`` demanded that all 55 catalog indicators compute,
+``enough_indicators_computed`` demanded that all 49 catalog indicators compute,
 which fails every region that has no GTFS feed for entirely correct reasons.
 
 So each invariant is pinned from both sides: it fires on the defect it exists
@@ -210,7 +210,7 @@ def test_a_legitimately_empty_layer_passes() -> None:
 def test_missing_pt_indicators_do_not_fail_the_run() -> None:
     """No GTFS feed means GtfsLoader is not in the chain, so PT indicators are
     unschedulable. A feasibility omission, not a failure — and the reason the
-    original "all 55 computed" check had to go."""
+    original "all 49 computed" check had to go."""
     record = _record(
         indicators=[
             IndicatorSummary(slug=f"s{i}", result_grain="region", computed=i < 43)
