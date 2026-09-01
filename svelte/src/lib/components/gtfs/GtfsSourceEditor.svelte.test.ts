@@ -9,7 +9,8 @@ vi.mock('$lib/api/client', () => ({
 	api: { GET: get, POST: post, PUT: vi.fn().mockResolvedValue({ error: undefined }) }
 }));
 
-import Harness from './GtfsEditorTestHarness.svelte';
+import Harness from '$lib/test/EditorQueryHarness.svelte';
+import GtfsSourceEditor from './GtfsSourceEditor.svelte';
 import { projectStore, type GtfsSource } from '$lib/stores/project.svelte';
 
 const gtfs = () => projectStore.config.sources.gtfs;
@@ -132,7 +133,7 @@ beforeEach(() => {
 });
 
 function mount() {
-	return render(Harness, { client: new QueryClient() });
+	return render(Harness, { editor: GtfsSourceEditor, client: new QueryClient() });
 }
 
 test('settings order is what-is-measured (date, window) before where-it-comes-from (source)', () => {

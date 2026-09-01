@@ -60,11 +60,6 @@
 		"js-yaml": "$js-yaml",
 		"nanoid": "^3.3.17"
 	},
-	"pnpm": {
-		"onlyBuiltDependencies": [
-			"esbuild"
-		]
-	},
 	"dependencies": {
 		"@cfworker/json-schema": "^4.1.1",
 		"@codemirror/autocomplete": "^6.20.3",

@@ -1,11 +1,6 @@
-import Root, { type BadgeProps, type BadgeVariant, badgeVariants } from './badge.svelte';
-
 export {
-	Root,
-	type BadgeProps as Props,
-	//
-	Root as Badge,
+	default as Badge,
 	badgeVariants,
 	type BadgeProps,
 	type BadgeVariant
-};
+} from './badge.svelte';
