@@ -74,13 +74,6 @@ class TaskStatusEvent(BaseModel):
 OrchestrationEvent = RunStatusEvent | TaskStatusEvent
 
 
-class CancellationRequested(Exception):
-    """Raised inside the orchestrator's dispatch loop when the
-    run's cancellation flag is set. The orchestrator catches this,
-    marks remaining tasks ``cancelled``, and aggregates the run
-    to ``cancelled`` status."""
-
-
 class _Subscriber:
     """One SSE consumer's queue + the asyncio loop it runs on.
 

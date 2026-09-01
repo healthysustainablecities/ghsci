@@ -19,7 +19,6 @@ import pytest
 from ghsci.indicators.builtins._kernels import aggregated_mean_passthrough
 from ghsci.indicators.builtins._params import (
     AccessScoreParams,
-    AggregationOutputParams,
     DailyLivingParams,
     WalkabilityParams,
 )
@@ -105,23 +104,10 @@ def test_walkability_within_city_needs_no_benchmark() -> None:
 
 
 @pytest.mark.unit
-def test_grid_aggregation_dispatches_percent_vs_fraction() -> None:
+def test_grid_aggregation_passes_the_mean_through_unscaled() -> None:
+    """The passthrough never rescales: value scale is the upstream's own
+    (the fused grid access kernels emit 0-100 themselves; density and
+    walkability aggregate on their native scales)."""
     cell = uuid4()
     inputs = {"sp_scores": {cell: 0.5}}
-    pct = _values(
-        aggregated_mean_passthrough(
-            None, inputs, AggregationOutputParams(output="percent")
-        )
-    )
-    assert pct == {cell: 50.0}
-
-    frac = _values(
-        aggregated_mean_passthrough(
-            None, inputs, AggregationOutputParams(output="fraction")
-        )
-    )
-    assert frac == {cell: 0.5}
-
-    # No params (density/walkability slugs) → fraction, no scaling.
-    none_params = _values(aggregated_mean_passthrough(None, inputs, None))
-    assert none_params == {cell: 0.5}
+    assert _values(aggregated_mean_passthrough(None, inputs, None)) == {cell: 0.5}

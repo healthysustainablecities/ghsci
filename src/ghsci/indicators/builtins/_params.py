@@ -152,25 +152,8 @@ class WalkabilityParams(BaseModel):
         return v
 
 
-class AggregationOutputParams(BaseModel):
-    """Output scaling for the grid + city accessibility aggregations
-    (``pct_access_*`` / ``pop_pct_access_*``).
-
-    ``output`` selects the units: ``"percent"`` (the **published GHSCI / legacy
-    v0 convention**, the default — the grouped mean × 100, in [0, 100]) or
-    ``"fraction"`` (the grouped mean in [0, 1] — opt-in). Density and
-    walkability aggregations do NOT carry this param (they are unbounded
-    indices, never scaled).
-    """
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    output: Literal["percent", "fraction"] = "percent"
-
-
 __all__ = [
     "AccessScoreParams",
-    "AggregationOutputParams",
     "DailyLivingParams",
     "WalkabilityParams",
 ]

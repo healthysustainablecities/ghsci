@@ -329,29 +329,6 @@ class BuildFiltersHook(Protocol):
     def __call__(self, params: dict[str, Any]) -> list[Any]: ...
 
 
-class LoaderHooks(Protocol):
-    """The full optional-hook surface a loader class MAY implement — the single
-    declarative home for the contract previously discoverable only by reading
-    ``runner.py`` internals.
-
-    Every hook is INDIVIDUALLY OPTIONAL (the runner probes each via ``getattr``),
-    so no real loader satisfies this whole Protocol; type-check a loader against a
-    specific hook using the per-hook Protocols above. This umbrella documents the
-    surface in one place.
-
-    Residual gap (intentional): a *misspelled* hook name still silently no-ops —
-    intrinsic to optional duck-typed hooks, not statically catchable without
-    explicit per-loader opt-in. The per-hook Protocols give the runner's call
-    sites static checking; a correctly-named hook that drifts in signature is
-    caught wherever a loader is checked against the matching Protocol."""
-
-    resolve_runtime_params: ResolveRuntimeParamsHook
-    source_fingerprint: SourceFingerprintHook
-    external_file_reports: ExternalFileReportsHook
-    build_filters: BuildFiltersHook
-    derive: DeriveHook
-
-
 __all__ = [
     "BuildFiltersHook",
     "CuratedWriteBatch",
@@ -360,7 +337,6 @@ __all__ = [
     "ExternalFileReport",
     "ExternalFileReportsHook",
     "LoaderContext",
-    "LoaderHooks",
     "RawAsset",
     "ResolvedSource",
     "ResolveRuntimeParamsHook",
