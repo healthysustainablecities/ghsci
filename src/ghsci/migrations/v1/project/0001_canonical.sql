@@ -12,21 +12,6 @@ CREATE SCHEMA catalog;
 CREATE SCHEMA curated;
 CREATE SCHEMA serving;
 
--- ---- catalog.dataset_preset ---------------------------------------
--- Layer A reference catalog of bundled dataset presets (per
--- 04_CONFIGURATION_MANAGEMENT.md). Replicated to each per-project DB
--- at project creation; read-only at runtime. The in-process
--- ``ghsci.catalog.PresetRegistry`` is the source of truth in v1.
-CREATE TABLE catalog.dataset_preset (
-    id                       TEXT     PRIMARY KEY,  -- snake_case slug
-    loader                   TEXT     NOT NULL,
-    default_params_json      JSON     NOT NULL DEFAULT '{}',
-    metadata_json            JSON     NOT NULL DEFAULT '{}',
-    display_order            INTEGER  NOT NULL DEFAULT 0,
-    available_from           DATE,
-    available_to             DATE
-);
-
 -- ---- catalog.data_source ------------------------------------------
 -- Per-project registered sources with structured citation /
 -- attribution / coverage / provenance metadata that reports read

@@ -160,11 +160,7 @@ def should_use_worker(
     ``apply_in_subprocess=False``."""
     if deployment is None or not deployment.executor.apply_in_subprocess:
         return False
-    return run_kind in (
-        "data_preparation",
-        "partial_data_preparation",
-        "indicator_computation",
-    )
+    return run_kind in ("data_preparation", "indicator_computation")
 
 
 def _project_handoff(context: Any, project_id: ProjectId) -> ProjectDbHandoff | None:

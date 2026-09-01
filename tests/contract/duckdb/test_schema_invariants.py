@@ -35,7 +35,6 @@ _GLOBAL_TABLES = {
 
 _PROJECT_TABLES = {
     "_migration",
-    "catalog.dataset_preset",
     "catalog.data_source",
     "catalog.ingestion_run",
     "catalog.ingestion_quarantine",
@@ -171,15 +170,6 @@ _EXPECTED_COLUMNS: dict[tuple[str, str], set[str]] = {
         "error",
         "attempt",
         "created_at",
-    },
-    ("catalog", "dataset_preset"): {
-        "id",
-        "loader",
-        "default_params_json",
-        "metadata_json",
-        "display_order",
-        "available_from",
-        "available_to",
     },
     ("catalog", "data_source"): {
         "id",
@@ -924,9 +914,6 @@ def test_schema_baseline_diff() -> None:
 def test_data_source_storage_type_check(
     project_db: duckdb.DuckDBPyConnection,
 ) -> None:
-    project_db.execute(
-        "INSERT INTO catalog.dataset_preset (id, loader) VALUES ('p', 'l')"
-    )
     with pytest.raises(duckdb.ConstraintException):
         project_db.execute(
             "INSERT INTO catalog.data_source "
@@ -1136,7 +1123,6 @@ def _seed_feature(con: duckdb.DuckDBPyConnection) -> None:
 
     All UUIDs are deterministic for readability."""
 
-    con.execute("INSERT INTO catalog.dataset_preset (id, loader) VALUES ('p1', 'l1')")
     con.execute(
         "INSERT INTO catalog.data_source "
         "(id, slot_name, provider, storage_type, integration_role, loader, "
@@ -1184,7 +1170,6 @@ def _seed_feature(con: duckdb.DuckDBPyConnection) -> None:
 def _seed_ingestion_run(con: duckdb.DuckDBPyConnection) -> None:
     """Insert just the ingestion_run row needed for quarantine FK tests."""
 
-    con.execute("INSERT INTO catalog.dataset_preset (id, loader) VALUES ('p1', 'l1')")
     con.execute(
         "INSERT INTO catalog.data_source "
         "(id, slot_name, provider, storage_type, integration_role, loader, "

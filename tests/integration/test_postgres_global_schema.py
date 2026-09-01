@@ -173,7 +173,7 @@ def test_a_run_cannot_reference_a_project_that_does_not_exist(schema: Any) -> No
             "INSERT INTO runs (id, project_id, config_snapshot_id, kind, "
             "intent_json, status, created_by, code_version) VALUES "
             "(gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), "
-            "'analysis', '{}', 'pending', 'test', 'v1')"
+            "'data_preparation', '{}', 'pending', 'test', 'v1')"
         )
 
 
@@ -277,7 +277,7 @@ def test_a_binary_cursor_returns_str_only_once_the_enum_loaders_are_registered(
         "INSERT INTO runs (id, project_id, config_snapshot_id, kind, intent_json, "
         "status, created_by, code_version) VALUES (gen_random_uuid(), %s, %s, %s, "
         "'{}', %s, 't', 'v')",
-        (pid, sid, "analysis", "pending"),
+        (pid, sid, "data_preparation", "pending"),
     )
 
     # Plain str parameters and list parameters already work, unregistered.
@@ -306,7 +306,7 @@ def test_a_binary_cursor_returns_str_only_once_the_enum_loaders_are_registered(
 
     with conn.cursor(binary=True) as cur:
         cur.execute("SELECT status, kind FROM runs")
-        assert cur.fetchone() == ("pending", "analysis")
+        assert cur.fetchone() == ("pending", "data_preparation")
 
 
 def test_every_foreign_key_column_is_indexed(schema: Any) -> None:

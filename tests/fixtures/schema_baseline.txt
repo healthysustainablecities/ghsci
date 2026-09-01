@@ -24,15 +24,6 @@
   title	VARCHAR	NOT NULL
   upstream_version	VARCHAR	NULL
 
-# TABLE catalog.dataset_preset
-  available_from	DATE	NULL
-  available_to	DATE	NULL
-  default_params_json	JSON	NOT NULL
-  display_order	INTEGER	NOT NULL
-  id	VARCHAR	NOT NULL
-  loader	VARCHAR	NOT NULL
-  metadata_json	JSON	NOT NULL
-
 # TABLE catalog.file_asset
   bounds_json	JSON	NOT NULL
   created_at	TIMESTAMP	NOT NULL

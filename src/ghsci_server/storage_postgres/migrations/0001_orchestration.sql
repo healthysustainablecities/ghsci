@@ -60,10 +60,7 @@ CREATE TYPE config_source AS ENUM ('web_form', 'yaml_import', 'api', 'cli');
 
 CREATE TYPE run_kind AS ENUM (
     'data_preparation',
-    'partial_data_preparation',
-    'indicator_computation',
-    'report_generation',
-    'analysis'
+    'indicator_computation'
 );
 
 CREATE TYPE run_status AS ENUM (
