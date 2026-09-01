@@ -219,3 +219,26 @@ def test_public_auth_request_budget_returns_retry_after(client: TestClient) -> N
     assert refused.status_code == 429
     assert int(refused.headers["Retry-After"]) > 0
     assert refused.json()["code"] == "rate_limited"
+
+
+def test_a_new_account_gets_its_own_copy_of_the_built_in_example(
+    client: TestClient,
+    app_root: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """§6.4 — ownership is fail-closed, so the server-seeded fixture is owned by
+    nobody and invisible to every account. Accepting an invite has to hand the
+    new account its own copy, or a first sign-in lands on an empty project list
+    with no example to open."""
+    from ghsci.api.builtin_examples import BUILTIN_EXAMPLE_CODENAMES
+
+    token = _bootstrap_invite_token(app_root, capsys, monkeypatch)
+    accept_invite(client, token)
+    enroll_and_verify_totp(client)  # an admin session is pending_mfa until this
+
+    listing = client.get("/api/v1/projects")
+    assert listing.status_code == 200, listing.text
+    assert sorted(p["codename"] for p in listing.json()) == sorted(
+        BUILTIN_EXAMPLE_CODENAMES
+    )

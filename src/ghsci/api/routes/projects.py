@@ -22,9 +22,10 @@ from fastapi import APIRouter, Depends, Query, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field
 
 from ghsci.api.auth_dependencies import request_identity
+from ghsci.api.builtin_examples import BUILTIN_EXAMPLE_CODENAMES
 from ghsci.api.deletion_service import service_for_app
 from ghsci.api.dependencies import DbGateDep, ProjectConfigRepoDep, require_project
-from ghsci.api.errors import DraftNotFoundError
+from ghsci.api.errors import DraftNotFoundError, ProtectedProjectError
 from ghsci.api.maintenance_service import (
     CuratedIntegrityAudit,
     audit_curated_integrity,
@@ -228,10 +229,15 @@ async def delete_project(
     deletion that *did* stop half-way no surface at all to see or resume from.
     ``GET /api/v1/project-deletions/{operation_id}`` is that surface.
 
-    No fixture is protected any more: a project instantiated from a template is an
-    ordinary user-owned project, and must be as deletable as any other. The
-    protected-fixture guard existed only because the server seeded and reconciled a
-    shared row it then had to defend from its own users.
+    ``403`` for the SERVER-SEEDED built-in example — the unowned row the startup
+    reconcile maintains. The guard keys on ownership, not on the codename alone:
+    a project instantiated from a template, and a user's own copy of an example,
+    are ordinary owned projects and must be as deletable as any other. Only the
+    row the server seeds and then has to defend from its own users is refused,
+    and a fresh startup would re-seed it regardless.
+
+    The guard lives HERE, not in ``backend.delete_project`` — the reconcile's own
+    reset path calls the backend directly and MUST still be able to remove it.
     """
 
     identity = request_identity(request)
@@ -242,7 +248,9 @@ async def delete_project(
         # project that is busy or unknown should get its answer without a ledger
         # row being created for work that is not going to start.
         assert_not_busy(request, project_id)
-        repo.get_project(ProjectId(project_id))  # -> 404 if unknown
+        record = repo.get_project(ProjectId(project_id))  # -> 404 if unknown
+        if record.owner_id is None and record.codename in BUILTIN_EXAMPLE_CODENAMES:
+            raise ProtectedProjectError(record.codename)
         # The service owns the stage order, including the two parts that are
         # easy to get wrong: the lock sidecars survive the storage wipe because
         # the claim is still held, and the control-plane mirror rows go LAST so
