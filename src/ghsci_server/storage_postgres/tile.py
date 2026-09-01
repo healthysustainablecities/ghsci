@@ -240,6 +240,11 @@ class PostgresTileReader:
                 "  FROM member"
                 f"  GROUP BY floor(ST_X(ctr) / {block!r}),"
                 f"           floor(ST_Y(ctr) / {block!r})"
+                # Deterministic, spatially unbiased truncation, mirroring the
+                # high-zoom branch: without an ORDER BY the LIMIT keeps
+                # whichever blocks the plan produced first — an arbitrary and
+                # plan-dependent subset when a dense tile overflows the cap.
+                "  ORDER BY hashtextextended(min(id), 0)"
                 "  LIMIT %s"
                 ") "
                 "SELECT ST_AsMVTGeom("

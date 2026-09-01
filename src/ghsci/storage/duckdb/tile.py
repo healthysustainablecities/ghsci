@@ -329,6 +329,12 @@ class DuckdbTileReader:
                 "    FROM member "
                 f"    GROUP BY floor(ST_X(ctr) / {block!r}),"
                 f"             floor(ST_Y(ctr) / {block!r})"
+                # Deterministic, spatially unbiased truncation — the same
+                # hash-of-id sampling policy the native-zoom branch and the
+                # Postgres twin use, so an overflowing overview tile keeps a
+                # stable block subset on every read. (The hash functions
+                # differ per engine; the policy, not the bytes, is shared.)
+                "    ORDER BY hash(min(id))"
                 f"    LIMIT {MAX_DYNAMIC_TILE_FEATURES}"
                 "  ) "
                 "  SELECT ST_AsMVTGeom("
