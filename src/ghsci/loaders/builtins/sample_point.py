@@ -58,12 +58,9 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Iterable, Sequence
-from typing import Any, Literal, cast
+from typing import Any, Literal
 from uuid import UUID
 
-import shapely.geometry
-import shapely.ops
-import shapely.wkb
 from pydantic import BaseModel, ConfigDict, field_validator
 from shapely.geometry.base import BaseGeometry
 
@@ -481,9 +478,9 @@ class SamplePointLoader:
         key_all = edges_gdf["key"].to_numpy()
         geoms = edges_gdf.geometry.to_numpy()
 
-        # Straight-line synthesis for edges without stored geometry (legacy
-        # ``_edge_geometry``); an edge whose endpoint coordinates are missing
-        # is skipped, exactly like the legacy ``None`` return.
+        # Straight-line synthesis for edges without stored geometry; an
+        # edge whose endpoint coordinates are missing is skipped (the v0
+        # per-object walker returned ``None`` for it).
         missing_geom = np.array([g is None for g in geoms], dtype=bool)
         if missing_geom.any():
             mu = nodes_xy.reindex(u_all[missing_geom])
@@ -546,9 +543,9 @@ class SamplePointLoader:
         dists = within * interval
         pts = sh.line_interpolate_point(geoms[edge_of_point], dists)
 
-        # Endpoint arc-length measures per edge (legacy ``_endpoint_measures``:
-        # missing node coordinates fall back to (0, length), geometry assumed
-        # u->v in that rare defensive case).
+        # Endpoint arc-length measures per edge (v0 semantics: missing node
+        # coordinates fall back to (0, length), geometry assumed u->v in that
+        # rare defensive case).
         # Points built only for the endpoints actually used, from x/y; the
         # canonical node table carries no geometry column by design.
         u_pts = np.full(len(u_e), None, dtype=object)
@@ -619,9 +616,9 @@ class SamplePointLoader:
                 keep[surv[np.unique(hit_pt)]] = False
         mark("open_space_filter", int(np.count_nonzero(keep)))
 
-        # 4. Containment: cells reprojected in ONE coordinate pass, bulk
-        # STRtree query + elementwise ``covers`` verify, lowest cell index
-        # wins (the ``_find_container_via_tree`` tie-break).
+        # 4. Containment: cells reprojected in ONE coordinate pass, then the
+        # ``_covering_cells`` kernel (STRtree prefilter + ``covers`` verify,
+        # lowest cell index wins).
 
         cell_ids = [cell_id for cell_id, _ref, _poly in grid_cells]
         cell_geoms_src = np.array(
@@ -636,20 +633,10 @@ class SamplePointLoader:
             cell_geoms = sh.set_coordinates(cell_geoms_src.copy(), new_coords)
         else:
             cell_geoms = cell_geoms_src
-        cell_tree = STRtree(cell_geoms)
         surv = np.flatnonzero(keep)
         container = np.full(total, -1, dtype=np.int64)
         if surv.size:
-            pt_i, cell_i = cell_tree.query(pts[surv], predicate="intersects")
-            if len(pt_i):
-                pair_order = np.lexsort((cell_i, pt_i))
-                pt_s, cell_s = pt_i[pair_order], cell_i[pair_order]
-                ok = sh.covers(cell_geoms[cell_s], pts[surv][pt_s])
-                pt_ok, cell_ok = pt_s[ok], cell_s[ok]
-                if len(pt_ok):
-                    first = np.ones(len(pt_ok), dtype=bool)
-                    first[1:] = pt_ok[1:] != pt_ok[:-1]
-                    container[surv[pt_ok[first]]] = cell_ok[first]
+            container[surv] = self._covering_cells(pts[surv], cell_geoms)
 
         # 5. Grid clip: drop points no cell covers (needs ``container``).
         if params.clip_to_grid_cells:
@@ -919,20 +906,6 @@ class SamplePointLoader:
                 continue
             yield decode_wkb_hex(feat.geometry_wkb_hex)
 
-    @staticmethod
-    def _intersects_any(
-        point: shapely.geometry.Point,
-        tree: Any,
-        polygons: list[BaseGeometry],
-    ) -> bool:
-        """True when any indexed polygon intersects the point. STRtree's
-        ``predicate="intersects"`` is symmetric (unlike ``covers`` — see
-        ``_find_container_via_tree``), so candidates ARE matches; the explicit
-        re-check is a cheap guard against bbox-only candidates on older
-        shapely."""
-        candidates = tree.query(point, predicate="intersects")
-        return any(polygons[int(i)].intersects(point) for i in candidates)
-
     def _load_region_polygon(
         self, region_result: LoaderRunResult, record_ref: str
     ) -> BaseGeometry | None:
@@ -965,143 +938,38 @@ class SamplePointLoader:
             _reproject_to(region_polygon_4326, src_crs="EPSG:4326", dst_crs=network_crs)
         )
 
-    def _edge_geometry(
-        self, graph: Any, u: Any, v: Any, edge_data: dict[str, Any]
-    ) -> BaseGeometry | None:
-        """Return the shapely LineString for an edge. OSMnx writes
-        the geometry into edge_data["geometry"] when the edge has
-        intermediate vertices; otherwise we synthesize a straight
-        line from the endpoint node coordinates."""
-        if "geometry" in edge_data and edge_data["geometry"] is not None:
-            return cast(BaseGeometry, edge_data["geometry"])
-        try:
-            u_data = graph.nodes[u]
-            v_data = graph.nodes[v]
-            return shapely.geometry.LineString(
-                [(u_data["x"], u_data["y"]), (v_data["x"], v_data["y"])]
-            )
-        except (KeyError, TypeError):
-            return None
+    @staticmethod
+    def _covering_cells(points: Any, cell_geoms: Any) -> Any:
+        """For each point, the LOWEST index of a cell that ``covers`` it, -1
+        when none does. The containment kernel of the vectorized derive path,
+        extracted so its two contracts stay unit-testable against production
+        code: ``covers`` (boundary-inclusive — ``contains`` orphaned points
+        landing exactly on a cell edge), and lowest-index tie-break ("first
+        cell wins", deterministic across re-applies regardless of STRtree's
+        internal order — the lexsort provides it).
 
-    def _endpoint_measures(
-        self, graph: Any, u: Any, v: Any, edge_geom: BaseGeometry
-    ) -> tuple[float, float]:
-        """``(llp_u, llp_v)`` — the along-edge arc length of each endpoint node,
-        via ``edge_geom.project(node_point)``. Returns ``(0, length)`` if the
-        node coordinates are unavailable (defensive; M8 NetworkLoader always
-        writes x/y), assuming the geometry runs u→v in that fallback."""
-        try:
-            u_pt = shapely.geometry.Point(graph.nodes[u]["x"], graph.nodes[u]["y"])
-            v_pt = shapely.geometry.Point(graph.nodes[v]["x"], graph.nodes[v]["y"])
-        except (KeyError, TypeError):
-            return 0.0, float(edge_geom.length)
-        return float(edge_geom.project(u_pt)), float(edge_geom.project(v_pt))
-
-    def _table_edge_geometry(
-        self,
-        node_xy: dict[Any, tuple[float, float]] | None,
-        u: Any,
-        v: Any,
-        geometry: Any,
-    ) -> BaseGeometry | None:
-        """Resolve one table edge's geometry without a graph object."""
-        if geometry is not None:
-            return cast(BaseGeometry, geometry)
-        if node_xy is None:
-            return None
-        try:
-            return shapely.geometry.LineString([node_xy[u], node_xy[v]])
-        except KeyError:
-            return None
-
-    def _table_endpoint_measures(
-        self,
-        node_xy: dict[Any, tuple[float, float]] | None,
-        u: Any,
-        v: Any,
-        edge_geom: BaseGeometry,
-    ) -> tuple[float, float]:
-        """Project table node coordinates onto an edge polyline."""
-        if node_xy is None:
-            return 0.0, float(edge_geom.length)
-        try:
-            u_pt = shapely.geometry.Point(node_xy[u])
-            v_pt = shapely.geometry.Point(node_xy[v])
-        except KeyError:
-            return 0.0, float(edge_geom.length)
-        return float(edge_geom.project(u_pt)), float(edge_geom.project(v_pt))
-
-    def _walk_edge(
-        self, edge_geom: BaseGeometry, interval_m: float
-    ) -> Iterable[tuple[shapely.geometry.Point, float]]:
-        """Yield ``(Point, distance_along_edge)`` evenly spaced along the
-        LineString. The first point sits at distance 0 (edge start), then at
-        ``interval_m, 2*interval_m, …`` until the end of the edge.
-        The end-of-edge point is included only when it lands
-        exactly on a multiple — otherwise we'd double-count when
-        two edges share an endpoint.
-
-        The distance-along-edge is the legacy ``ST_LineLocatePoint`` measure the
-        two-node interpolation needs (``n1_distance``/``n2_distance`` are derived
-        from it against the projected endpoint positions in ``derive``)."""
-        length = edge_geom.length
-        if length == 0:
-            return
-        d = 0.0
-        while d <= length:
-            yield edge_geom.interpolate(d), d
-            d += interval_m
-
-    def _build_cell_tree(
-        self,
-        cell_polygons: list[tuple[Any, BaseGeometry]],
-    ) -> Any:
-        """Build a shapely STRtree over the reprojected cell polygons
-        for fast O(log n) containment queries during the per-sample-
-        point loop. Returns the tree; caller passes it alongside the
-        original ``cell_polygons`` list (the tree's index order matches
-        the list's insertion order, so we recover ``cell_id`` by
-        index)."""
+        ``points`` and ``cell_geoms`` are shapely object arrays; the STRtree
+        'intersects' query is the fast prefilter, elementwise ``covers`` the
+        authoritative verify.
+        """
+        import numpy as np
+        import shapely as sh
         from shapely.strtree import STRtree
 
-        return STRtree([polygon for _, polygon in cell_polygons])
-
-    def _find_container_via_tree(
-        self,
-        point: shapely.geometry.Point,
-        cell_tree: Any,
-        cell_polygons: list[tuple[Any, BaseGeometry]],
-    ) -> Any | None:
-        """STRtree-backed containment query. Returns the cell_id of
-        the lowest-index polygon that ``covers`` the point, or
-        ``None`` when no cell covers it.
-
-        Implementation note on shapely's STRtree predicate
-        semantics: ``tree.query(geom, predicate=p)`` evaluates
-        ``geom.p(tree_geom)``, NOT ``tree_geom.p(geom)``. So
-        ``predicate='covers'`` asks "does the point cover the
-        polygon?" (always False) — wrong direction for our use.
-        ``predicate='intersects'`` is symmetric and works as a fast
-        bbox+strict-intersect filter; we then run the authoritative
-        ``polygon.covers(point)`` test on the (typically very few)
-        intersecting candidates to handle the boundary-inclusive
-        case (``covers`` includes the boundary; ``contains`` would
-        orphan sample points landing exactly on a cell edge/corner).
-
-        When multiple cells cover the point (boundary case), picks
-        the lowest tree-index match — deterministic "first cell wins"
-        across re-applies given fixed input ordering.
-        """
-        candidates = cell_tree.query(point, predicate="intersects")
-        if len(candidates) == 0:
-            return None
-        # Sort to make "lowest index wins" deterministic regardless
-        # of STRtree's internal order.
-        for idx in sorted(int(c) for c in candidates):
-            cell_id, polygon = cell_polygons[idx]
-            if polygon.covers(point):
-                return cell_id
-        return None
+        out = np.full(len(points), -1, dtype=np.int64)
+        if not len(points) or not len(cell_geoms):
+            return out
+        pt_i, cell_i = STRtree(cell_geoms).query(points, predicate="intersects")
+        if len(pt_i):
+            pair_order = np.lexsort((cell_i, pt_i))
+            pt_s, cell_s = pt_i[pair_order], cell_i[pair_order]
+            ok = sh.covers(cell_geoms[cell_s], points[pt_s])
+            pt_ok, cell_ok = pt_s[ok], cell_s[ok]
+            if len(pt_ok):
+                first = np.ones(len(pt_ok), dtype=bool)
+                first[1:] = pt_ok[1:] != pt_ok[:-1]
+                out[pt_ok[first]] = cell_ok[first]
+        return out
 
 
 # ---------------------------------------------------------------------
