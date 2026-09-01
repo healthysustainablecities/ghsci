@@ -36,6 +36,7 @@ from typing import Any
 from uuid import UUID
 
 from ghsci.storage.ids import ProjectId, new_row_id
+from ghsci.storage.interfaces.backend import GlobalBackend
 from ghsci.storage.interfaces.deletion import (
     DeletionStage,
     ProjectDeletionOperation,
@@ -97,7 +98,7 @@ class ProjectDeletionService:
     def __init__(
         self,
         *,
-        backend: Any,
+        backend: GlobalBackend,
         control_plane: Any,
         boot_id: str,
         now: Any = lambda: datetime.now(UTC),

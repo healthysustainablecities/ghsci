@@ -43,6 +43,7 @@ from ghsci.api.deletion_service import (
     safe_message,
 )
 from ghsci.storage.ids import AuthUserId, new_row_id
+from ghsci.storage.interfaces.backend import GlobalBackend
 from ghsci.storage.interfaces.identity import (
     UserDeletionOperation,
     UserDeletionStage,
@@ -55,7 +56,7 @@ class AccountDeletionService:
     def __init__(
         self,
         *,
-        backend: Any,
+        backend: GlobalBackend,
         control_plane: Any,
         auth_store: Any,
         deployment: Any,

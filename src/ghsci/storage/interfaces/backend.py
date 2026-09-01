@@ -266,6 +266,39 @@ class GlobalBackend(OrchestrationProgressBackend, ProjectIncidentRecorder, Proto
     def delete_indicator_results(self, project_id: ProjectId) -> int: ...
     def delete_all_indicator_results(self) -> int: ...
 
+    # -- resumable deletion primitives --------------------------------
+    # The durable deletion service (``ghsci.api.deletion_service``) drives
+    # these one stage at a time; every one must treat an absent target as
+    # success so a crashed stage can replay.
+
+    def exclusive_project_files(
+        self, project_id: ProjectId
+    ) -> AbstractContextManager[Any]:
+        """Hold the project's file-exclusivity claim for the ``with`` block.
+
+        Raises ``ProjectInUseError`` when the project is busy — the deletion
+        service parks the operation instead of consuming a retry attempt."""
+        ...
+
+    def delete_project_records_if_present(self, project_id: ProjectId) -> bool:
+        """Delete every global row for the project. ``True`` if the
+        authoritative projects row existed; idempotent."""
+        ...
+
+    def remove_project_storage_if_present(self, project_id: ProjectId) -> None:
+        """Remove project storage contents, keeping the lease sidecars the
+        caller's claim holds. Idempotent."""
+        ...
+
+    def remove_project_directory_if_present(self, project_id: ProjectId) -> None:
+        """Remove the project directory itself, after the claim is released.
+        Idempotent."""
+        ...
+
+    def verify_project_absent(self, project_id: ProjectId) -> list[str]:
+        """Return human-readable remainders still present (empty = clean)."""
+        ...
+
     def purge_global_state(self) -> None:
         """Delete every global application row (preserving schema + migrations) — the
         online factory reset's logical wipe. Closes cached project backends first.
