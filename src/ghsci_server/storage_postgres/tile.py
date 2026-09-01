@@ -50,6 +50,27 @@ from ghsci_server.storage_postgres._parquet_stream import (
 
 _log = logging.getLogger(__name__)
 
+# ONE scratch DuckDB connection per process, shared by every tile reader.
+# `open_project_backend` builds a fresh reader per call and the close() chain
+# is a no-op by design, so a per-reader connection leaked one in-memory
+# DuckDB (spatial extension loaded) per network-tile request until GC.
+# Process-lifetime and never closed — the same lifetime class as the DuckDB
+# edition's process-global spatial state.
+# ponytail: one connection behind one lock; per-thread connections if
+# concurrent network-tile reads ever measure as a bottleneck.
+_SCRATCH_DUCK: Any = None
+_SCRATCH_DUCK_LOCK = threading.Lock()
+
+
+def _scratch_duckdb() -> Any:
+    global _SCRATCH_DUCK
+    if _SCRATCH_DUCK is None:
+        from ghsci.storage.duckdb.tile import scratch_spatial_connection
+
+        _SCRATCH_DUCK = scratch_spatial_connection()
+    return _SCRATCH_DUCK
+
+
 # Same identifier guard as the baseline: observation attribute_keys are trusted
 # registry constants, but they are interpolated as column aliases.
 _IDENT_RE = re.compile(r"^[a-z_][a-z0-9_]*$")
@@ -71,11 +92,6 @@ class PostgresTileReader:
     def __init__(self, connections: PostgresConnections, project_id: ProjectId) -> None:
         self._connections = connections
         self._project_id = project_id
-        self._duck: Any = None
-        # ponytail: one scratch DuckDB connection behind one lock; per-thread
-        # connections if concurrent network-tile reads ever measure as a
-        # bottleneck.
-        self._duck_lock = threading.Lock()
 
     # -- curated layers ----------------------------------------------
 
@@ -343,8 +359,8 @@ class PostgresTileReader:
                     context={"edges_path": str(edges_path)},
                 )
             target_crs = str(attrs.get("target_crs") or "EPSG:3857")
-            with self._duck_lock:
-                con = self._duckdb()
+            with _SCRATCH_DUCK_LOCK:
+                con = _scratch_duckdb()
                 geom_expr = parquet_geometry_expr(con, edges_path)
                 if geom_expr is None:
                     raise NotFoundError("network source artifact is not available")
@@ -675,8 +691,8 @@ class PostgresTileReader:
                 context={"edges_path": str(edges_path)},
             )
         target_crs = str(attrs.get("target_crs") or "EPSG:3857")
-        with self._duck_lock:
-            con = self._duckdb()
+        with _SCRATCH_DUCK_LOCK:
+            con = _scratch_duckdb()
             geom_expr = parquet_geometry_expr(con, edges_path)
             if geom_expr is None:
                 return None
@@ -692,13 +708,6 @@ class PostgresTileReader:
                 buffer=buffer,
                 simplify_tolerance_m=simplify_tolerance_m,
             )
-
-    def _duckdb(self) -> Any:
-        if self._duck is None:
-            from ghsci.storage.duckdb.tile import scratch_spatial_connection
-
-            self._duck = scratch_spatial_connection()
-        return self._duck
 
 
 __all__ = ["PostgresTileReader"]
