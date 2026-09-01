@@ -57,19 +57,10 @@ TransportableSecret = Annotated[
 ]
 
 
-#: Settings that USED to exist, by section, and no longer do.
-#:
-#: `extra="forbid"` is right for a typo — a misspelled knob that silently does
-#: nothing is worse than a refusal. It is wrong for a knob this project itself
-#: removed: the operator did nothing but keep a `.env` that predates the
-#: removal, and refusing turns their next deploy into an outage. That is not
-#: hypothetical. `GHSCI_EXECUTOR__SEED_BUILTIN_EXAMPLES` outlived the seeded
-#: example it controlled, and the first deploy after the removal crash-looped
-#: the API 113 times before anyone read a log.
-#:
-#: Retiring a setting means adding it here in the same commit that deletes it.
-#: Entries are permanent: an operator upgrading across several releases at once
-#: passes through every one of them.
+#: Settings this project itself removed, dropped on read instead of refused:
+#: `extra="forbid"` is right for a typo, wrong for a stale `.env` key we
+#: retired (the SEED_BUILTIN_EXAMPLES removal crash-looped a deploy 113 times).
+#: Retire a setting = add it here in the same commit; entries are permanent.
 _RETIRED_SETTINGS: dict[str, frozenset[str]] = {
     "executor": frozenset({"seed_builtin_examples"}),
 }

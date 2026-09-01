@@ -25,7 +25,6 @@ from pydantic import BaseModel, ConfigDict
 from ghsci.indicators._weights import ANALYSIS_REGION_OVERLAP_ATTRIBUTE
 from ghsci.indicators.builtins._factory import KernelBody, register_from_table
 from ghsci.indicators.builtins._kernels import aggregated_mean_passthrough
-from ghsci.indicators.builtins._params import AggregationOutputParams
 from ghsci.indicators.idl import (
     FeatureAttributeInput,
     IndicatorContext,
@@ -97,9 +96,6 @@ class Rollup(BaseModel):
     category: str = "aggregation"
     valid_min: float | None = 0.0
     valid_max: float | None = None
-    scale_percent: bool = False
-    """grid access scores only: carry ``AggregationOutputParams`` so the passthrough
-    kernel scales the mean ×100 to the published [0, 100] percentage."""
     grid_alias: str = "sp_scores"
     """input alias for a ``grid_cell`` rollup (``sp_density`` for the density
     producers, matching the former Family 2-gc table). Unused for region rollups."""
@@ -142,8 +138,6 @@ def _build(r: Rollup) -> tuple[dict[str, Any], KernelBody]:
                 ),
             },
         )
-        if r.scale_percent:
-            kwargs["parameters"] = AggregationOutputParams
         return kwargs, aggregated_mean_passthrough
 
     # region: coverage-weighted-population mean of the grid base.

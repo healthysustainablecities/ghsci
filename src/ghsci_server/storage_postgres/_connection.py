@@ -120,12 +120,6 @@ def _render(text: str, names: dict[str, str]) -> str:
     return text
 
 
-def _search_path(names: dict[str, str]) -> str:
-    return ", ".join(
-        (names["global"], names["catalog"], names["curated"], names["serving"])
-    )
-
-
 class PostgresConnections:
     """Owns the pool and everything that must be true of every connection."""
 

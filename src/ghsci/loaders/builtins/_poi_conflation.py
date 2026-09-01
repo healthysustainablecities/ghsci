@@ -62,26 +62,7 @@ from __future__ import annotations
 import math
 import unicodedata
 from dataclasses import dataclass, field
-from typing import Any, Protocol
-
-
-class ConflatableRecord(Protocol):
-    """The slice of ``poi.OsmRecord`` this module reads (duck-typed to keep
-    the module import-free of the loader)."""
-
-    element_type: str
-    element_id: str
-    tags: dict[str, str]
-    centroid_lon: float
-    centroid_lat: float
-    raw_geometry_wkb_hex: str | None
-
-
-class ConflatableCategory(Protocol):
-    id: str
-    dedup_distance_m: float
-    prefer: str
-
+from typing import Any
 
 #: PTv2 cross-kind auto-merge radius (metres). The schema pairs a
 #: ``stop_position`` (on the way) with its ``platform`` (beside it); survey

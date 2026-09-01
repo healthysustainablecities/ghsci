@@ -643,14 +643,11 @@ def aggregated_mean_passthrough(
     ``dict[parent, list[rows]]`` in Python for the scenario-overlay fallback.) The
     input is read by value, so the alias (``sp_density`` / ``sp_scores``) is
     irrelevant — each aggregation indicator declares exactly one upstream.
-
-    When ``params`` carries ``output="percent"`` (the Family-4 ``pct_access_*``
-    score aggregations) the mean is scaled ×100 to the legacy [0, 100] percentage;
-    otherwise it passes through unscaled (density / walkability indices)."""
+    The mean passes through unscaled; the value scale is the upstream's
+    (the fused grid access kernels emit 0–100 themselves)."""
     (grouped,) = inputs.values()
-    scale = 100.0 if getattr(params, "output", "fraction") == "percent" else 1.0
     for parent_id, mean_value in grouped.items():
-        yield IndicatorResultRow(feature_id=parent_id, value=float(mean_value) * scale)
+        yield IndicatorResultRow(feature_id=parent_id, value=float(mean_value))
 
 
 __all__ = [
