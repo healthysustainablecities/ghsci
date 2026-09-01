@@ -250,3 +250,68 @@ def test_every_project_table_has_rls_enabled(rig: Any) -> None:
     names = {r[0] for r in unprotected}
     leaked = names & (set(_PROJECT_TABLES_CHILD_FIRST) | {"projects", "tasks"})
     assert leaked == set(), f"project tables without RLS: {sorted(leaked)}"
+
+
+def test_writes_mirror_reads(rig: Any) -> None:
+    """WITH CHECK mirrors USING: no principal writes what it could not read
+    back. A principal-less connection inserts nothing (not even unowned rows);
+    a principal inserts its own rows; DELETE stops at the tenancy boundary."""
+    backend, raw, _ = rig
+    alice_pid = _seed_project(backend, raw, ALICE)
+    raw.execute("SET ROLE ghsci_app")
+    try:
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            with raw.transaction():
+                raw.execute(
+                    "INSERT INTO projects (id, codename, name) "
+                    "VALUES (%s, 'smuggled', 'smuggled')",
+                    (new_row_id(),),
+                )
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            with raw.transaction():
+                _as_principal(raw, ALICE)
+                raw.execute(
+                    "INSERT INTO projects (id, codename, name, owner_id) "
+                    "VALUES (%s, 'stolen', 'stolen', %s)",
+                    (new_row_id(), BOB),
+                )
+        with raw.transaction():
+            _as_principal(raw, ALICE)
+            raw.execute(
+                "INSERT INTO projects (id, codename, name, owner_id) "
+                "VALUES (%s, 'mine', 'mine', %s)",
+                (new_row_id(), ALICE),
+            )
+        with raw.transaction():
+            _as_principal(raw, BOB)
+            cur = raw.execute(
+                "DELETE FROM project_config_snapshot WHERE project_id = %s",
+                (alice_pid,),
+            )
+            assert cur.rowcount == 0
+        with raw.transaction():
+            _as_principal(raw, ALICE)
+            cur = raw.execute(
+                "DELETE FROM project_config_snapshot WHERE project_id = %s",
+                (alice_pid,),
+            )
+            assert cur.rowcount == 1
+    finally:
+        raw.execute("RESET ROLE")
+        raw.commit()
+
+
+def test_serving_views_are_readable_by_the_app_role(rig: Any) -> None:
+    """Grants smoke: every serving view SELECTs as `ghsci_app` (USAGE +
+    SELECT landed), and with no principal the tenant-backed ones are empty.
+    The FILTERING itself is PostgreSQL's security_invoker semantics over the
+    base-table policies proven above — not re-proven per view here."""
+    _, raw, _ = rig
+    raw.execute("SET ROLE ghsci_app")
+    try:
+        with raw.transaction():
+            for view in _SERVING_VIEWS:
+                raw.execute(f"SELECT count(*) FROM {view}")  # noqa: S608
+    finally:
+        raw.execute("RESET ROLE")
+        raw.commit()

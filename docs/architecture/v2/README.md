@@ -237,8 +237,10 @@ feature; this section is entirely a cloud/Postgres concern.
   matching `projects.owner_id TEXT CHECK (length = 36)` — no `::uuid` cast, no `22P02`.
 - **Policy shape (global `projects`):** `USING (owner_id = <guc> OR (owner_id IS NULL AND <guc> IS NOT
   NULL))` — unowned disabled-auth-era rows stay adoptable by any authenticated principal
-  (`adopt_unowned_projects`), invisible to a principal-less connection; `WITH CHECK (owner_id = <guc> OR
-  owner_id IS NULL)`. A `project_acl` EXISTS arm joins the policy when shared projects land (go-live).
+  (`adopt_unowned_projects`), invisible to a principal-less connection; `WITH CHECK` mirrors `USING`
+  exactly, so a principal can neither write rows it could not read back nor stamp another principal's
+  `owner_id` — ownership transfer (`transfer_owner_and_draft`) stays a privileged-role operation under
+  `app_dsn`. A `project_acl` EXISTS arm joins the policy when shared projects land (go-live).
   Every other tenant table scopes by `project_id IN (SELECT id FROM projects)` — policy subqueries run as
   the querying role, so the `projects` policy is the whole tenancy decision; `tasks` (no `project_id`)
   scopes through `runs`.

@@ -85,8 +85,16 @@ CREATE POLICY tenant ON @global@.projects FOR ALL
     )
     WITH CHECK (
         owner_id = (SELECT NULLIF(current_setting('ghsci.principal', true), ''))
-        OR owner_id IS NULL
+        OR (
+            owner_id IS NULL
+            AND (SELECT NULLIF(current_setting('ghsci.principal', true), ''))
+                IS NOT NULL
+        )
     );
+-- WITH CHECK mirrors USING exactly: a principal-less connection can write
+-- nothing (not even unowned rows — those would be invisible to their own
+-- writer), and no principal can stamp another principal's owner_id, so
+-- ownership TRANSFER stays a privileged-role operation.
 
 -- 5. `tasks` carries no project_id (it is reached through its run), so it
 -- scopes through `runs`, whose own policy scopes through `projects`.
