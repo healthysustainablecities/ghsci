@@ -90,7 +90,10 @@ def test_density_params_defaults() -> None:
 
 
 @pytest.mark.unit
-def test_destination_categories_cover_all_8_distance_producers() -> None:
+def test_destination_categories_cover_all_8_routing_destinations() -> None:
+    """The full table serves the fused grid slugs (all 8 destinations); only
+    5 rows still mint a sample-point distance producer (the 2026-09 orphan
+    cut retired three, see ``_SP_DISTANCE_RETIRED``)."""
     expected = {
         "sp_distance_fresh_food_market_m",
         "sp_distance_convenience_m",
@@ -102,6 +105,28 @@ def test_destination_categories_cover_all_8_distance_producers() -> None:
         "sp_distance_pt_stop_headway_le_20_m",
     }
     assert {d.producer_slug for d in DESTINATION_CATEGORIES} == expected
+
+
+@pytest.mark.unit
+def test_every_minted_distance_pairs_with_a_score_and_vice_versa() -> None:
+    """The score↔distance pairing invariant: every registered sp_distance
+    producer feeds exactly one sp_access score, and every score's declared
+    dependency is a registered producer. A drifted ``_SP_DISTANCE_RETIRED``
+    (retiring a distance whose score survived, or keeping one whose score
+    died) fails here by name."""
+    from ghsci.indicators import indicator_registry
+    from ghsci.indicators.builtins.access_scores import _FAMILY_1
+    from ghsci.indicators.builtins.accessibility import _SP_DISTANCE_RETIRED
+
+    registered = {
+        s.slug
+        for s in indicator_registry.all_specs()
+        if s.slug.startswith("sp_distance_")
+    }
+    score_deps = {row[2] for row in _FAMILY_1}
+    assert registered == score_deps
+    table = {d.producer_slug for d in DESTINATION_CATEGORIES}
+    assert _SP_DISTANCE_RETIRED == table - registered
 
 
 @pytest.mark.unit

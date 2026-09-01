@@ -2,7 +2,7 @@
 
 This document explains the **methodology** behind the v1 indicators — what each family computes, which published choice is the default, and which alternatives are opt-in parameters.
 
-**There is deliberately no roster here.** Slug, grain, computation kind, unit, valid range, parameter model and declared inputs are all declared on `@indicator` and held by `indicator_registry`; a Markdown copy would be a second source of truth with nothing to enforce it, and it drifted (52 listed against 55 registered) for exactly that reason. See [Reading the roster](#reading-the-roster) for where to get the live list.
+**There is deliberately no roster here.** Slug, grain, computation kind, unit, valid range, parameter model and declared inputs are all declared on `@indicator` and held by `indicator_registry`; a Markdown copy would be a second source of truth with nothing to enforce it, and it drifted (46 listed against 49 registered) for exactly that reason. See [Reading the roster](#reading-the-roster) for where to get the live list.
 
 The contributor surface (decorator signature, typed input DSL, kernel contract, anti-patterns) is in [`08_INDICATOR_AUTHORING.md`](08_INDICATOR_AUTHORING.md). The runtime model is in [`10_INDICATOR_EXECUTION.md`](10_INDICATOR_EXECUTION.md). The data model the inputs reference is in [`06_CANONICAL_DATA_MODEL.md`](06_CANONICAL_DATA_MODEL.md).
 
@@ -66,9 +66,7 @@ Population appears only in the `pop_pct_access_*` regional rollup. See
 
 `sp_local_nh_avg_pop_density` and `sp_local_nh_avg_intersection_density` are the **mean of the densities of the grid cells reachable** within a network buffer (default radius 1000 m, Higgs et al. 2019), by bounded Dijkstra over the pedestrian network (`unique_cell_mean`). Intersections: `consolidate_intersections` clusters at the published 12 m `intersection_count_tolerance_m`; degree-≥3 nodes is opt-in (`intersection_count_tolerance_m=None`); sample-point snap defaults to `two_node_interpolation`.
 
-The GTFS chain (`sp_distance_pt_stop_m` and the two headway-filtered variants) declares `pt_stop` as a **required** destination type. A project with no GTFS therefore leaves that whole chain — producers, scores, and their rollups — *unscheduled* rather than writing null rows.
-
-Three sample-point scores (`sp_access_public_open_space_large_score`, `sp_access_pt_gtfs_freq_30_score`, `sp_access_pt_gtfs_freq_20_score`) currently have **no downstream consumer**: the grid grain computes directly (`grid_accessibility`) and the composites read other scores. They stay published and computed deliberately — removing a published slug needs the deprecation machinery the catalog's removal policy defers to v1.x — and remain reachable per sample point through the results export.
+The GTFS chain (`sp_distance_pt_stop_m` and the two headway-filtered variants) declares `pt_stop` as a **required** destination type. A project with no GTFS therefore leaves that whole chain *unscheduled* rather than writing null rows. (The headway-filtered sample-point scores and distances were removed outright in the 2026-09 orphan cut; only the grid `pct_access_500m_pt_gtfs_freq_*` slugs and their region rollups remain for the headway cutoffs.)
 
 ### Access scores (`composite`, `sample_point`)
 

@@ -1,4 +1,4 @@
-"""Family 1 — sample-point access scores (8 indicators).
+"""Family 1 — sample-point access scores (5 indicators).
 
 Per ``docs/architecture/11_INDICATOR_CATALOG.md`` Family 1: each
 indicator reads one ``IndicatorResultInput`` (the network distance to
@@ -13,7 +13,7 @@ consumers of it. The kernel body is unchanged — both the old observation
 projection and the new indicator-result projection deliver
 ``dict[FeatureId, float]``.
 
-All 8 indicators share the same kernel shape, the same
+All 5 indicators share the same kernel shape, the same
 ``AccessScoreParams`` (threshold + slope), and differ only in:
 
 - ``slug`` (the indicator name)
@@ -100,24 +100,9 @@ _FAMILY_1: tuple[tuple[str, str, str], ...] = (
         "sp_distance_public_open_space_any_m",
     ),
     (
-        "sp_access_public_open_space_large_score",
-        "Sample-point access to public open space (>=1.5 ha)",
-        "sp_distance_public_open_space_large_m",
-    ),
-    (
         "sp_access_pt_gtfs_any_score",
         "Sample-point access to public transport (GTFS, any frequency)",
         "sp_distance_pt_stop_m",
-    ),
-    (
-        "sp_access_pt_gtfs_freq_30_score",
-        "Sample-point access to public transport (GTFS, headway <=30min)",
-        "sp_distance_pt_stop_headway_le_30_m",
-    ),
-    (
-        "sp_access_pt_gtfs_freq_20_score",
-        "Sample-point access to public transport (GTFS, headway <=20min)",
-        "sp_distance_pt_stop_headway_le_20_m",
     ),
 )
 
@@ -157,7 +142,7 @@ def _build(row: tuple[str, str, str]) -> tuple[dict[str, Any], KernelBody]:
     return kwargs, _score_kernel
 
 
-# Materialize all 8 indicators at import; the decorator registers each into
+# Materialize all 5 indicators at import; the decorator registers each into
 # ``indicator_registry``.
 _REGISTERED = register_from_table(_FAMILY_1, _build, module=__name__)
 

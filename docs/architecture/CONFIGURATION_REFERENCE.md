@@ -777,7 +777,7 @@ validation error rather than a silently ignored one.
 | `intersection_count_tolerance_m` | `float > 0 \| None` | `12.0` | Cluster tolerance for counting intersections — merges nodes closer than this into one intersection, so a dual-carriageway junction is not counted four times. `None` disables clustering. |
 | `sample_point_snap` | `Literal["nearest_node","two_node_interpolation"]` | `"two_node_interpolation"` | As above. |
 
-### `AccessScoreParams` — 8 slugs (`sp_access_*_score`)
+### `AccessScoreParams` — 5 slugs (`sp_access_*_score`)
 
 `src/ghsci/indicators/builtins/_params.py`
 

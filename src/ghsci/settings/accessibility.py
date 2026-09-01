@@ -19,7 +19,7 @@ sample-point snap, per-slug threshold tweaks) are per-indicator and live in
 ``ghsci.settings.indicators.IndicatorSettings`` (the ``project_config.indicators``
 surface), validated against each indicator's parameter schema — with ONE
 project-level exception: :class:`AccessScoresConfig` selects the scoring
-*method* for every access score at once (17 slugs across the sample-point and
+*method* for every access score at once (13 slugs across the sample-point and
 grid families would otherwise need the same override entry twice per family,
 and nothing would detect the two halves diverging). Per-slug overrides still
 win. ``SamplePointsConfig`` stays here because it configures the sample-point
@@ -47,7 +47,7 @@ class AccessScoresConfig(BaseModel):
 
     Seeded by field name into every scheduled indicator whose parameters model
     declares the field (``AccessScoreParams`` + ``GridAccessibilityParams`` —
-    the 8 sample-point and 9 grid access scores). ``None`` = no preference:
+    the 5 sample-point and 8 grid access scores). ``None`` = no preference:
     nothing is seeded, defaults apply, existing results stay current."""
 
     model_config = _CONFIG
