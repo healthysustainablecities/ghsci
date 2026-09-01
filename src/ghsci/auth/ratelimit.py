@@ -181,17 +181,3 @@ class RequestRateLimiter:
                 raise RateLimitedError(
                     retry_after_s=max(1, int(remaining.total_seconds()) + 1)
                 )
-
-    def sweep(self, now: datetime) -> int:
-        """Drop expired windows. LRU eviction bounds memory on its own; this
-        keeps the map from holding cold keys for a whole deploy."""
-
-        with self._lock:
-            stale = [
-                key
-                for key, counter in self._counters.items()
-                if now - counter.window_start >= self._window
-            ]
-            for key in stale:
-                del self._counters[key]
-            return len(stale)
