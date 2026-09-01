@@ -40,6 +40,7 @@ from ghsci.api.auth_errors import (
     TotpAlreadyEnrolledProblem,
     translate_auth_errors,
 )
+from ghsci.api.builtin_examples import ensure_builtin_example
 from ghsci.api.errors import ApiRouteNotFoundError
 from ghsci.auth.audit import audit
 from ghsci.auth.cookies import (
@@ -397,6 +398,21 @@ def probe_invite(
     )
 
 
+def _seed_example_for_new_account(request: Request, user_id: str) -> None:
+    """Give a brand-new account its own copy of each built-in example (§6.4).
+
+    Ownership is fail-closed, so the server-seeded fixture — owned by nobody —
+    is invisible to every account; without this a user who just signed up saw
+    an empty project list. Never fatal, and never for a recovery/link path: an
+    existing account already has its copy, and re-running this would be a
+    second one.
+    """
+    backend = getattr(request.app.state, "backend", None)
+    if backend is None:  # an app wired without a project backend (auth-only tests)
+        return
+    ensure_builtin_example(backend, user_id)
+
+
 @router.post("/invites/accept", response_model=UserOut)
 def accept_invite(
     body: AcceptRequest,
@@ -469,6 +485,10 @@ def accept_invite(
                     request=request,
                     state=state,
                 )
+    # Same condition the audit reason uses: a recovery reset is not a new
+    # account, and only a new one is missing its example.
+    if existing is None:
+        _seed_example_for_new_account(request, str(user.id))
     audit(
         "auth.invite.accept",
         request=request,
@@ -848,6 +868,8 @@ def oauth_callback(
                         "account_disabled", "This account is disabled."
                     )
                 repo.record_login(user.id, now)
+                if isinstance(decision, CreateFromInvite):
+                    _seed_example_for_new_account(request, str(user.id))
                 target = result.next_path or "/"
                 redirect = RedirectResponse(target, status_code=302)
                 _establish_session(

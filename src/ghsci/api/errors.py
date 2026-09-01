@@ -249,6 +249,28 @@ class DraftNotFoundError(ProblemError):
         return {"project_id": self.project_id}
 
 
+class ProtectedProjectError(ProblemError):
+    """``DELETE /projects/{id}`` targeted the SERVER-SEEDED copy of a built-in
+    example — an unowned row the startup reconcile maintains. A user's own copy
+    of the same example is an ordinary owned project and stays deletable; only
+    the fixture the server defends from its own users is refused (a fresh
+    startup would re-seed it anyway). Maps to RFC 9457 403."""
+
+    http_status = 403
+    problem_code = "protected_project"
+    problem_title = "Built-in example cannot be deleted"
+
+    def __init__(self, codename: str) -> None:
+        self.codename = codename
+        super().__init__(
+            f"project {codename!r} is the server-seeded built-in example "
+            "fixture and cannot be deleted"
+        )
+
+    def problem_context(self) -> dict[str, Any] | None:
+        return {"codename": self.codename}
+
+
 class ApiRouteNotFoundError(ProblemError):
     """No API route matched the request path.
 

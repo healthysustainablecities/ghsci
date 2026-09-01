@@ -857,6 +857,27 @@ def build_app(
                             "deletion reconciliation pass failed"
                         )
 
+        # Built-in example fixtures converge to their frozen definition on every
+        # boot — the same "converge state to the desired shape at startup" job
+        # the orphaned-run reconcile does, but here rather than beside it: the
+        # drift check reads the config hash the materialized data was built
+        # under off the CONTROL PLANE, which exists only inside this function.
+        # With no plane the check returns None and never wipes, so a changed
+        # definition would re-save the draft and leave stale results under it.
+        #
+        # Ungated on purpose: it is idempotent, cheap on the steady state, and
+        # isolates each fixture so a broken factory logs instead of failing the
+        # boot. `reconcile_orphaned_at_startup` is not the flag for it — that
+        # one answers a different question, about lease evidence for in-flight
+        # runs.
+        from ghsci.api.builtin_examples import reconcile_builtin_examples
+
+        await asyncio.to_thread(
+            reconcile_builtin_examples,
+            backend,
+            getattr(_app.state, "control_plane", None),
+        )
+
         try:
             async with asyncio.TaskGroup() as tasks:
                 tasks.create_task(
