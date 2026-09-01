@@ -164,32 +164,16 @@ def evaluate_preflight(
         ),
     ]
     rollout = executor.network_backend_rollout_mode
-    invalid_canary = rollout == "canary" and not (
-        1 <= executor.network_backend_canary_percent <= 99
-    )
     checks.append(
         GateCheck(
             name="network_rollout_mode",
-            status=(
-                "fail"
-                if invalid_canary
-                else (
-                    "warn" if rollout in {"configured", "legacy_osmnx_xml"} else "pass"
-                )
-            ),
-            observed={
-                "mode": rollout,
-                "canary_percent": executor.network_backend_canary_percent,
-            },
+            status="pass" if rollout == "columnar_v1" else "warn",
+            observed={"mode": rollout},
             required="reviewed operator intent",
             detail=(
-                "Canary mode requires a percentage from 1 through 99."
-                if invalid_canary
-                else (
-                    "Legacy/configured is safe but does not prove a columnar canary."
-                    if rollout in {"configured", "legacy_osmnx_xml"}
-                    else "Columnar rollout is explicitly selected."
-                )
+                "Columnar rollout is explicitly selected."
+                if rollout == "columnar_v1"
+                else "Legacy/configured is safe but does not force columnar."
             ),
         )
     )

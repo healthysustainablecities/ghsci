@@ -62,7 +62,15 @@ TransportableSecret = Annotated[
 #: retired (the SEED_BUILTIN_EXAMPLES removal crash-looped a deploy 113 times).
 #: Retire a setting = add it here in the same commit; entries are permanent.
 _RETIRED_SETTINGS: dict[str, frozenset[str]] = {
-    "executor": frozenset({"seed_builtin_examples"}),
+    "executor": frozenset(
+        {
+            "seed_builtin_examples",
+            # The columnar_v1 canary rollout finished; percent-based
+            # assignment retired with it.
+            "network_backend_canary_percent",
+            "network_backend_canary_salt",
+        }
+    ),
 }
 
 
@@ -344,17 +352,15 @@ class ExecutorSettings(BaseModel):
     resource_poll_interval_s: float = Field(default=2.0, ge=0.25, le=60.0)
     """Parent-side worker memory/scratch sampling interval."""
     network_backend_rollout_mode: Literal[
-        "configured", "legacy_osmnx_xml", "columnar_v1", "canary"
+        "configured", "legacy_osmnx_xml", "columnar_v1"
     ] = "configured"
     """Deployment override for the street-network backend.
 
     ``configured`` respects each project. The two backend names force a box-wide
-    emergency choice. ``canary`` assigns projects deterministically according
-    to ``network_backend_canary_percent``; no external feature-flag service is
-    required. Changing this environment setting and restarting is the rollback.
+    emergency choice; changing this environment setting and restarting is the
+    rollback. (The percent-based ``canary`` mode retired with the finished
+    columnar_v1 rollout.)
     """
-    network_backend_canary_percent: int = Field(default=0, ge=0, le=100)
-    network_backend_canary_salt: str = "ghsci-columnar-v1"
     indicator_workers: int = 1
     """Max indicator kernels computed concurrently within one indicator run
     (the orchestrator's thread pool). ``1`` (sequential) is the measured

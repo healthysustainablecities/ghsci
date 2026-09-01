@@ -74,18 +74,3 @@ def test_explicit_columnar_rollout_is_recorded_as_pass() -> None:
     )
     assert rollout["status"] == "pass"
     assert rollout["observed"]["mode"] == "columnar_v1"
-
-
-def test_empty_canary_rollout_fails_closed() -> None:
-    config = DeploymentConfig(
-        executor={
-            "network_backend_rollout_mode": "canary",
-            "network_backend_canary_percent": 0,
-        }
-    )
-    result = _evaluate(config)
-    rollout = next(
-        item for item in result["checks"] if item["name"] == "network_rollout_mode"
-    )
-    assert result["verdict"] == "fail"
-    assert rollout["status"] == "fail"

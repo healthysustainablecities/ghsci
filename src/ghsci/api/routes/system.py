@@ -91,7 +91,6 @@ class WorkerCapacityState(BaseModel):
     worker_memory_limit_bytes: int
     worker_scratch_limit_bytes: int
     rollout_mode: str
-    canary_percent: int
     workers: list[WorkerResourceState]
 
 
@@ -153,7 +152,6 @@ def get_worker_capacity(request: Request) -> WorkerCapacityState:
             worker_memory_limit_bytes=0,
             worker_scratch_limit_bytes=0,
             rollout_mode="configured",
-            canary_percent=0,
             workers=[],
         )
     executor = deployment.executor
@@ -201,7 +199,6 @@ def get_worker_capacity(request: Request) -> WorkerCapacityState:
         worker_memory_limit_bytes=executor.worker_memory_limit_bytes,
         worker_scratch_limit_bytes=executor.worker_scratch_limit_bytes,
         rollout_mode=executor.network_backend_rollout_mode,
-        canary_percent=executor.network_backend_canary_percent,
         workers=snapshots,
     )
 
