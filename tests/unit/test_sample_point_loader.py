@@ -69,7 +69,7 @@ def test_params_require_grid_crs_explicitly() -> None:
 
 
 # ---------------------------------------------------------------------
-# Walk-edge logic (pure-Python; no graph needed).
+# Endpoint coordinate assembly (pure-Python; no graph needed).
 # ---------------------------------------------------------------------
 
 
@@ -88,72 +88,29 @@ def test_endpoint_lookup_is_positional_with_repeated_street_nodes() -> None:
     assert valid.tolist() == [True, True, True, True]
 
 
-@pytest.mark.unit
-def test_walk_edge_yields_points_at_fixed_interval() -> None:
-    loader = SamplePointLoader()
-    # 100m straight line in EPSG:3857 metric units.
-    line = sg.LineString([(0, 0), (100, 0)])
-    walked = list(loader._walk_edge(line, interval_m=30.0))  # noqa: SLF001
-    # Expected at 0, 30, 60, 90 (next 120 > 100, so stops). Each entry is
-    # ``(Point, distance_along_edge)``.
-    assert len(walked) == 4
-    points = [pt for pt, _d in walked]
-    dists = [d for _pt, d in walked]
-    assert pytest.approx(points[0].x) == 0
-    assert pytest.approx(points[1].x) == 30
-    assert pytest.approx(points[2].x) == 60
-    assert pytest.approx(points[3].x) == 90
-    assert dists == pytest.approx([0.0, 30.0, 60.0, 90.0])
-
-
-@pytest.mark.unit
-def test_walk_edge_handles_zero_length_edge() -> None:
-    """Coincident endpoints (degenerate edge) → no points."""
-    loader = SamplePointLoader()
-    line = sg.LineString([(0, 0), (0, 0.0000001)])  # ~0 length
-    walked = list(loader._walk_edge(line, interval_m=30.0))  # noqa: SLF001
-    # The first point at d=0 IS yielded — that's intentional, since
-    # a zero-length edge represents a node we still want to sample.
-    # But interval_m beyond 0 immediately exceeds length, so only 1.
-    assert len(walked) == 1
-
-
-@pytest.mark.unit
-def test_walk_edge_at_exact_multiple_includes_endpoint() -> None:
-    """100m line, 50m interval → yields at 0, 50, 100. The endpoint
-    counts because d=100 ≤ length=100."""
-    loader = SamplePointLoader()
-    line = sg.LineString([(0, 0), (100, 0)])
-    walked = list(loader._walk_edge(line, interval_m=50.0))  # noqa: SLF001
-    assert len(walked) == 3
-    assert pytest.approx(walked[-1][0].x) == 100
-    assert pytest.approx(walked[-1][1]) == 100
-
-
 # ---------------------------------------------------------------------
-# Containment query (STRtree-backed — the production path).
+# Containment kernel (``_covering_cells`` — the production path).
 # ---------------------------------------------------------------------
 
 
 def _find_container(
-    loader: SamplePointLoader,
     point: sg.Point,
     cell_polygons: list[tuple[Any, Any]],
 ) -> Any | None:
-    """Exercise the production STRtree containment path."""
-    tree = loader._build_cell_tree(cell_polygons)  # noqa: SLF001
-    return loader._find_container_via_tree(  # noqa: SLF001
-        point, tree, cell_polygons
+    """Exercise the production containment kernel on one point."""
+    geoms = np.array([poly for _id, poly in cell_polygons], dtype=object)
+    [idx] = SamplePointLoader._covering_cells(  # noqa: SLF001
+        np.array([point], dtype=object), geoms
     )
+    return None if idx < 0 else cell_polygons[int(idx)][0]
 
 
 @pytest.mark.unit
 def test_find_container_returns_first_matching_cell_id() -> None:
-    loader = SamplePointLoader()
     cell_a = (uuid4(), sg.box(0, 0, 10, 10))
     cell_b = (uuid4(), sg.box(20, 0, 30, 10))
     point = sg.Point(5, 5)
-    assert _find_container(loader, point, [cell_a, cell_b]) == cell_a[0]
+    assert _find_container(point, [cell_a, cell_b]) == cell_a[0]
 
 
 @pytest.mark.unit
@@ -162,12 +119,11 @@ def test_find_container_covers_boundary_points() -> None:
     edge) MUST find a parent. ``covers`` includes boundary; the
     earlier ``contains`` rejected boundary points and broke the
     closure walk for ~30% of points at 30m sampling."""
-    loader = SamplePointLoader()
     cell = (uuid4(), sg.box(0, 0, 10, 10))
     on_corner = sg.Point(0, 0)
     on_edge = sg.Point(0, 5)
-    assert _find_container(loader, on_corner, [cell]) == cell[0]
-    assert _find_container(loader, on_edge, [cell]) == cell[0]
+    assert _find_container(on_corner, [cell]) == cell[0]
+    assert _find_container(on_edge, [cell]) == cell[0]
 
 
 @pytest.mark.unit
@@ -175,20 +131,18 @@ def test_find_container_on_shared_boundary_picks_lowest_index_cell() -> None:
     """A point on a boundary shared by two cells must deterministically
     resolve to the lowest-index cell ("first cell wins") so re-applies
     are stable regardless of STRtree internal ordering."""
-    loader = SamplePointLoader()
     cell_a = (uuid4(), sg.box(0, 0, 10, 10))
     cell_b = (uuid4(), sg.box(10, 0, 20, 10))
     on_shared_edge = sg.Point(10, 5)
-    assert _find_container(loader, on_shared_edge, [cell_a, cell_b]) == cell_a[0]
-    assert _find_container(loader, on_shared_edge, [cell_b, cell_a]) == cell_b[0]
+    assert _find_container(on_shared_edge, [cell_a, cell_b]) == cell_a[0]
+    assert _find_container(on_shared_edge, [cell_b, cell_a]) == cell_b[0]
 
 
 @pytest.mark.unit
 def test_find_container_returns_none_for_point_outside_all_cells() -> None:
-    loader = SamplePointLoader()
     cell = (uuid4(), sg.box(0, 0, 10, 10))
     point = sg.Point(50, 50)
-    assert _find_container(loader, point, [cell]) is None
+    assert _find_container(point, [cell]) is None
 
 
 # ---------------------------------------------------------------------
@@ -900,7 +854,7 @@ def test_derive_handles_mixed_crs_metric_network_4326_grid(
     assert len(batch.relationships) == 16, (
         f"mixed-CRS containment produced {len(batch.relationships)} "
         f"relationships for 16 sample points; reprojection must run "
-        "before _find_container_via_tree or every point is orphaned."
+        "before the containment kernel or every point is orphaned."
     )
 
 
@@ -1114,21 +1068,6 @@ def test_derive_analysis_clip_absent_region_keeps_all(
 # Two-node interpolation inputs: endpoint offsets + junction dedup
 # (legacy v0 parity).
 # ---------------------------------------------------------------------
-
-
-@pytest.mark.unit
-def test_endpoint_measures_are_direction_agnostic() -> None:
-    """``_endpoint_measures`` returns each endpoint's along-edge arc length
-    (0 / length), robust to the geometry being stored reversed vs u→v —
-    mirroring legacy ``ST_LineLocatePoint``."""
-    loader = SamplePointLoader()
-    graph = _build_synthetic_graph()  # node 1 at (0,0), node 2 at (100,0)
-    forward = sg.LineString([(0, 0), (100, 0)])
-    assert loader._endpoint_measures(graph, 1, 2, forward) == (0.0, 100.0)  # noqa: SLF001
-    reversed_geom = sg.LineString([(100, 0), (0, 0)])
-    assert loader._endpoint_measures(  # noqa: SLF001
-        graph, 1, 2, reversed_geom
-    ) == (100.0, 0.0)
 
 
 @pytest.mark.unit
