@@ -116,7 +116,7 @@ def test_an_in_process_phase_is_actually_dispatched() -> None:
 
     ``launch_run`` only *prepares* the in-process orchestrator: it builds the
     DAG, persists the tasks and marks the phase running, then returns. The
-    routes call ``dispatch()`` separately through ``dispatch_and_wait``, and the
+    routes used to await ``dispatch()`` separately (that path is gone), and the
     launcher did not — so a real indicator phase sat at 55 task rows, status
     running, zero attempts, indefinitely. Nothing failed, because nothing ran.
     """

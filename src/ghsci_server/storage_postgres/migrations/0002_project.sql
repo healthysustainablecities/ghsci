@@ -31,7 +31,7 @@
 -- per-project in the baseline by construction; here it has to say so.
 --
 -- The exception, and the rule for applying it: five tables hold NO project data.
--- `catalog.dataset_preset`, `curated.indicator_definition`, `.indicator_input`,
+-- `curated.indicator_definition`, `.indicator_input`,
 -- `.indicator_dependency` and `curated.report_definition` are synced from the
 -- in-process Python registries and are byte-identical for every project running
 -- the same code. The baseline replicates them into each project file because an
