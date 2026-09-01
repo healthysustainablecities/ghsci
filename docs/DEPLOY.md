@@ -236,6 +236,7 @@ Committed artifacts under [`deploy/`](../deploy/) turn the above into a specific
 - `deploy/.env.production.example` — host `.env` template.
 - `deploy/release.sh`, `deploy/switch.sh`, `deploy/deploy.sh` + `.github/workflows/deploy.yml` —
   **auto-deploy** via immutable releases: a GitHub Actions **self-hosted runner** on the box runs
+- `.github/workflows/web-e2e.yml` — **post-deploy e2e**: after a successful Deploy (or on manual dispatch) the same runner drives the Playwright suite against `https://ghsci.hpc4ai.unito.it`. Needs three repository secrets for a dedicated e2e account (`GHSCI_E2E_EMAIL`, `GHSCI_E2E_PASSWORD`, `GHSCI_E2E_TOTP_SECRET`); without them, and without an analysed project, specs skip with the reason. The create-flow spec writes a transient project and deletes it after.
   `deploy.sh` on every push to `main`, which builds a release and switches to it (below).
 
 **Body-size — two layers, or uploads silently `413`:**

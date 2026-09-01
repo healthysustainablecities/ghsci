@@ -1,4 +1,8 @@
+import { existsSync, readFileSync } from 'node:fs';
 import { test as base, expect, type Page } from '@playwright/test';
+
+/** Browser state saved by auth.setup.ts (empty when auth is disabled). */
+export const STORAGE_STATE = 'test-results/.auth/state.json';
 
 /** A project that has already been analysed, resolved from the live API.
  *
@@ -10,12 +14,33 @@ import { test as base, expect, type Page } from '@playwright/test';
 export type AnalysedProject = { id: string; name: string };
 type ListedProject = { project_id: string; name: string };
 
-export const API = process.env.GHSCI_E2E_API_URL ?? 'http://localhost:8000';
+// Same-origin deployments need ONE variable: the base URL serves the API too.
+// GHSCI_E2E_API_URL stays as the override for split (vite + separate API) setups.
+export const API =
+	process.env.GHSCI_E2E_API_URL ?? process.env.GHSCI_E2E_BASE_URL ?? 'http://localhost:8000';
 const API_DISCOVERY_TIMEOUT_MS = 5_000;
+
+/** Cookie header from the saved sign-in state, so Node-side discovery talks
+ *  to an enforced-auth deployment as the same session the browser holds.
+ *  Empty when auth is disabled (local dev) — behaviour unchanged there. */
+function sessionCookieHeader(): Record<string, string> {
+	try {
+		if (!existsSync(STORAGE_STATE)) return {};
+		const state = JSON.parse(readFileSync(STORAGE_STATE, 'utf-8')) as {
+			cookies?: { name: string; value: string }[];
+		};
+		const cookies = (state.cookies ?? []).filter((c) => /ghsci_session/.test(c.name));
+		if (cookies.length === 0) return {};
+		return { cookie: cookies.map((c) => `${c.name}=${c.value}`).join('; ') };
+	} catch {
+		return {};
+	}
+}
 
 export function apiFetch(path: string, init: RequestInit = {}): Promise<Response> {
 	return fetch(`${API}${path}`, {
 		...init,
+		headers: { ...sessionCookieHeader(), ...(init.headers ?? {}) },
 		signal: init.signal ?? AbortSignal.timeout(API_DISCOVERY_TIMEOUT_MS)
 	});
 }

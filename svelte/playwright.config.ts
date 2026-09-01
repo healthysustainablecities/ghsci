@@ -40,12 +40,30 @@ export default defineConfig({
 		trace: 'on-first-retry',
 		screenshot: 'only-on-failure'
 	},
-	projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
-	webServer: {
-		command: `npm run dev -- --port ${e2ePort} --strictPort`,
-		url: e2eOrigin,
-		// A dev server is usually already up while working; don't fight it.
-		reuseExistingServer: true,
-		timeout: 120_000
-	}
+	projects: [
+		// Signs in once (or writes an empty state when auth is off) so every
+		// spec runs with the same session; see tests/e2e/auth.setup.ts.
+		{ name: 'setup', testMatch: /auth\.setup\.ts/ },
+		{
+			name: 'chromium',
+			use: {
+				...devices['Desktop Chrome'],
+				storageState: 'test-results/.auth/state.json'
+			},
+			dependencies: ['setup']
+		}
+	],
+	// A remote target (GHSCI_E2E_BASE_URL) must NEVER fall back to launching a
+	// local vite: if the deployment is down, that is the finding — not a reason
+	// to silently test a dev server instead. The webServer exists only for the
+	// localhost default.
+	webServer: process.env.GHSCI_E2E_BASE_URL
+		? undefined
+		: {
+				command: `npm run dev -- --port ${e2ePort} --strictPort`,
+				url: e2eOrigin,
+				// A dev server is usually already up while working; don't fight it.
+				reuseExistingServer: true,
+				timeout: 120_000
+			}
 });

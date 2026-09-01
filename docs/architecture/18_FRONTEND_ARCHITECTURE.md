@@ -257,7 +257,7 @@ Architectural rule (committed): **the frontend never hardcodes user-visible stri
 |---|---|---|---|
 | Component unit | One component, mocked dependencies | Vitest, browser mode (`@vitest/browser-playwright`) | Every commit |
 | Component integration | Component tree over mocked fetch/query layers (no MSW) | Vitest, browser mode | Every commit |
-| End-to-end | Full app against a running backend + an analysed project | Playwright (`svelte/tests/e2e`, `make test-web-e2e`) | Manual, pre-release (not wired into CI) |
+| End-to-end | Full app against a running backend + an analysed project | Playwright (`svelte/tests/e2e`, `make test-web-e2e`) | Post-deploy on the self-hosted runner (`web-e2e.yml`) + manual dispatch; locally against dev, or remotely via `GHSCI_E2E_BASE_URL` |
 
 End-to-end tests cover the user-visible counterparts of the backend's apply smoke test (Tier 5 of `15_TESTING.md`):
 - Apply a project config; watch polled progress reach `succeeded`; navigate to results.
