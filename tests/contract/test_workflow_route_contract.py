@@ -29,14 +29,11 @@ from ghsci.api.db_gate import DbExecutionGate
 from ghsci.api.dependencies import get_backend
 from ghsci.api.errors import (
     ProblemError,
-    not_found_handler,
     problem_error_handler,
-    unknown_project_handler,
+    register_static_problem_handlers,
 )
 from ghsci.api.routes.workflow import router, runs_router
 from ghsci.settings import ProjectConfig
-from ghsci.storage.errors import NotFoundError
-from ghsci.storage.interfaces.project_config import UnknownProjectError
 from ghsci.storage.interfaces.workflow import PhaseOutputRow
 from ghsci.storage.sqlite.backend import SqliteControlPlane
 from ghsci.testing import make_project_config
@@ -91,8 +88,7 @@ def _app(tmp_path: Path, started: list[str], duck: Any) -> Iterator[FastAPI]:
     # Only the two this route can raise. The full app registers more, but
     # pulling create_app in would drag the DuckDB run/task tier with it.
     instance.add_exception_handler(ProblemError, problem_error_handler)
-    instance.add_exception_handler(UnknownProjectError, unknown_project_handler)
-    instance.add_exception_handler(NotFoundError, not_found_handler)
+    register_static_problem_handlers(instance)
     instance.include_router(router)
     instance.include_router(runs_router)
     instance.dependency_overrides[get_backend] = lambda: duck
