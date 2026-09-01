@@ -50,7 +50,10 @@ class _RecordingCursor(psycopg.Cursor[Any]):
 
     def execute(self, *args: Any, **kwargs: Any) -> _RecordingCursor:
         recorder = current_task_performance()
-        if recorder is None:
+        # The pool's checkout health probe is `conn.execute("")` — a real round
+        # trip, but not a statement the task ran; counting it would add one
+        # phantom statement per checkout.
+        if recorder is None or (args and args[0] == ""):
             super().execute(*args, **kwargs)
             return self
         started = time.perf_counter()
@@ -134,12 +137,14 @@ class PostgresConnections:
         application_name: str = "ghsci",
         idle_in_transaction_timeout_s: int = 300,
         statement_timeout_s: int = 0,
+        timeout_s: float = 30.0,
     ) -> None:
         self._dsn = dsn
         self._names = schema_names(schema)
         self._application_name = application_name
         self._idle_in_transaction_timeout_s = idle_in_transaction_timeout_s
         self._statement_timeout_s = statement_timeout_s
+        self._timeout_s = timeout_s
         self._enum_oids: tuple[int, ...] = ()
         # Resolved from the server in open(): PostGIS puts `geometry` in whatever
         # schema it was installed into, and a search_path holding only this
@@ -160,6 +165,15 @@ class PostgresConnections:
             # each checkout means it happens once per physical connection, and a
             # connection that fails setup never enters the pool.
             configure=self._configure,
+            # How long a caller blocks for a free connection — the configured
+            # knob (`pool.timeout_s`), which was previously never wired.
+            timeout=timeout_s,
+            # A connection broken while idle (server restart, network cut) is
+            # detected and replaced AT CHECKOUT instead of surfacing to the
+            # caller; the replacement runs `configure` like any new one. The
+            # probe is an empty-statement round trip, which the recording
+            # cursor deliberately does not count.
+            check=ConnectionPool.check_connection,
             open=False,
         )
 
@@ -173,7 +187,7 @@ class PostgresConnections:
             ).fetchone()
         if found is not None:
             self._extension_schema = str(found[0])
-        self._pool.open(wait=True, timeout=30.0)
+        self._pool.open(wait=True, timeout=self._timeout_s)
         # The process's liveness token: a random 64-bit key locked as a SESSION
         # advisory lock on a connection of its own, held for the process's
         # whole lifetime. On a DEDICATED connection, never the pool — a pooled
@@ -184,16 +198,26 @@ class PostgresConnections:
         # the role the baseline's `flock` sidecars play. Runs opened by this
         # process are stamped with the key; reconciliation sweeps only rows
         # whose key nobody holds.
-        self._liveness_conn = psycopg.connect(
-            self._dsn, autocommit=True, application_name="ghsci-liveness"
-        )
-        key_row = self._liveness_conn.execute(
-            "SELECT key FROM (SELECT (random() * 9223372036854775807)::bigint "
-            "AS key) k WHERE pg_try_advisory_lock(k.key)"
-        ).fetchone()
-        if key_row is None:  # pragma: no cover - a random 64-bit collision
-            raise RuntimeError("could not acquire a launcher liveness lock")
-        self._launcher_lock_key = int(key_row[0])
+        #
+        # Exception-safe: from here on this object owns an open pool, so a
+        # failure to establish liveness must close it — a crash-looping
+        # startup otherwise leaks `max_size` server connections per attempt.
+        try:
+            self._liveness_conn = psycopg.connect(
+                self._dsn,
+                autocommit=True,
+                application_name=f"{self._application_name}-liveness",
+            )
+            key_row = self._liveness_conn.execute(
+                "SELECT key FROM (SELECT (random() * 9223372036854775807)::bigint "
+                "AS key) k WHERE pg_try_advisory_lock(k.key)"
+            ).fetchone()
+            if key_row is None:  # pragma: no cover - a random 64-bit collision
+                raise RuntimeError("could not acquire a launcher liveness lock")
+            self._launcher_lock_key = int(key_row[0])
+        except BaseException:
+            self.close()
+            raise
 
     @property
     def launcher_lock_key(self) -> int:

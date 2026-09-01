@@ -138,6 +138,7 @@ class PostgresBackend:
         application_name: str = "ghsci",
         idle_in_transaction_timeout_s: int = 300,
         statement_timeout_s: int = 0,
+        timeout_s: float = 30.0,
         deployment: DeploymentConfig | None = None,
     ) -> None:
         self._connections = PostgresConnections(
@@ -148,9 +149,17 @@ class PostgresBackend:
             application_name=application_name,
             idle_in_transaction_timeout_s=idle_in_transaction_timeout_s,
             statement_timeout_s=statement_timeout_s,
+            timeout_s=timeout_s,
         )
         self._connections.open()
-        self._connections.bootstrap()
+        # From here the object owns an open pool and a liveness connection. A
+        # bootstrap failure (checksum drift, migration error) used to leak
+        # both on every attempt of a crash-looping startup.
+        try:
+            self._connections.bootstrap()
+        except BaseException:
+            self._connections.close()
+            raise
         # A project's artifacts live on the filesystem whichever engine holds
         # its rows, so this is the same neutral helper the baseline uses. It
         # needs the deployment for the paths; a handle built without one (the
