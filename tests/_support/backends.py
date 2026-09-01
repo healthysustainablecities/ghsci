@@ -91,7 +91,21 @@ def open_backend(kind: str, tmp_path: Path | Any) -> Iterator[Any]:
                 "the Postgres storage adapter is not importable "
                 "(ghsci_server.storage_postgres.PostgresBackend)"
             )
-        backend = PostgresBackend(dsn=dsn, schema=_unique_schema(tmp_path))
+        # The same tmp-path deployment the DuckDB leg builds, so
+        # `project_lifecycle` is real and the filesystem stages of resumable
+        # deletion are exercised rather than skipped as deployment-less no-ops.
+        deployment = DeploymentConfig.model_validate(
+            {
+                "storage": {
+                    "data_dir": str(tmp_path),
+                    "global_db_path": str(tmp_path / "global.duckdb"),
+                    "project_db_dir": str(tmp_path / "projects"),
+                }
+            }
+        )
+        backend = PostgresBackend(
+            dsn=dsn, schema=_unique_schema(tmp_path), deployment=deployment
+        )
         try:
             yield backend
         finally:

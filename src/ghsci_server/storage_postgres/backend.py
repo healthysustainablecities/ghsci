@@ -18,7 +18,8 @@ Nothing here mirrors `DuckdbBackend`'s shape, and the differences are the point:
 
 from __future__ import annotations
 
-from contextlib import AbstractContextManager
+from collections.abc import Iterator
+from contextlib import AbstractContextManager, contextmanager
 from datetime import datetime
 
 from psycopg import sql
@@ -40,7 +41,11 @@ from ghsci.storage.interfaces.incident import (
     IncidentWrite,
 )
 from ghsci.storage.interfaces.incident import IncidentRepository as _IncidentRepo
-from ghsci.storage.interfaces.project_config import ProjectConfigRepository
+from ghsci.storage.interfaces.project_config import (
+    ProjectConfigRepository,
+    ProjectInUseError,
+    UnknownProjectError,
+)
 from ghsci.storage.interfaces.project_layers_manifest import (
     ProjectLayersManifestRepository,
 )
@@ -366,13 +371,106 @@ class PostgresBackend:
         owns no connection and no file, so there is no cache to evict — the
         same reason `close_project_backend` has nothing to release."""
 
+    # --- Resumable deletion primitives -------------------------------
+    #
+    # The same split the baseline documents: `delete_project` above is one
+    # existence-checked orchestration, unusable as a resumable stage because a
+    # retry after the authoritative row is gone raises `UnknownProjectError`.
+    # These pieces each treat an absent target as done.
+
+    @contextmanager
+    def exclusive_project_files(self, project_id: ProjectId) -> Iterator[None]:
+        """Refuse on evidence of a live launcher, then yield.
+
+        The baseline's claim is a `flock` on the project database file. Under
+        D1 there is no file, so the evidence is the same witness
+        `reconcile_orphaned` consults in reverse: a non-terminal run whose
+        launcher's advisory lock is still granted in `pg_locks` means a live
+        process may write project rows, and the deletion parks (`blocked`)
+        instead of racing it.
+        """
+        # ponytail: check-then-yield, no lock held for the block. The delete
+        # transaction + FKs arbitrate any race; a per-project advisory lock is
+        # the upgrade if one is ever observed.
+        with self._connections.connection() as conn:
+            cur = conn.execute(
+                "SELECT id FROM runs WHERE project_id = %s "
+                "AND status IN ('pending', 'running') "
+                "AND launcher_lock_key IS NOT NULL AND EXISTS ("
+                "  SELECT 1 FROM pg_locks l WHERE l.locktype = 'advisory' "
+                "  AND l.granted AND l.objsubid = 1 "
+                "  AND l.classid = ((launcher_lock_key >> 32) & x'FFFFFFFF'::bigint)::oid "
+                "  AND l.objid = (launcher_lock_key & x'FFFFFFFF'::bigint)::oid) "
+                "LIMIT 1",
+                (project_id,),
+            )
+            row = cur.fetchone()
+        if row is not None:
+            raise ProjectInUseError(
+                str(project_id), reason=f"run {row[0]} has a live launcher"
+            )
+        yield
+
+    def delete_project_records_if_present(self, project_id: ProjectId) -> bool:
+        """Every global-tier row for the project; absent rows are success.
+
+        One transaction where the baseline needs two (Postgres checks FKs
+        against the transaction's own view), so a crash leaves either
+        everything or nothing of this stage.
+        """
+        with self.unit_of_work():
+            return self._delete_project_rows(project_id, if_present=True)
+
+    def remove_project_storage_if_present(self, project_id: ProjectId) -> None:
+        """Project directory contents and artifacts, keeping lease sidecars.
+
+        `project_lifecycle` is None only for deployment-less handles (tests
+        constructing `PostgresBackend(dsn=...)` directly); then there is no
+        directory to remove and this is the idempotent no-op the stage allows.
+        """
+        if self.project_lifecycle is not None:
+            self.project_lifecycle.remove_all(project_id)
+
+    def remove_project_directory_if_present(self, project_id: ProjectId) -> None:
+        """Drop the now lock-only directory, after the claim is released."""
+        if self.project_lifecycle is not None:
+            self.project_lifecycle.remove_project_dir(project_id)
+
+    def verify_project_absent(self, project_id: ProjectId) -> list[str]:
+        """What, if anything, this tier still holds for the project."""
+        remaining: list[str] = []
+        try:
+            self.project_config.get_project(project_id)
+        except UnknownProjectError:
+            pass
+        else:
+            remaining.append("projects row")
+        with self._connections.connection() as conn:
+            cur = conn.execute(
+                "SELECT count(*) FROM runs WHERE project_id = %s", (project_id,)
+            )
+            row = cur.fetchone()
+        if row is not None and int(row[0]):
+            remaining.append(f"{int(row[0])} runs")
+        if self.project_lifecycle is not None:
+            if self.project_lifecycle.project_dir(project_id).exists():
+                remaining.append("project directory")
+            if self.project_lifecycle.artifacts_dir(project_id).exists():
+                remaining.append("artifacts directory")
+        return remaining
+
     def _delete_project_rows(
-        self, project_id: ProjectId, *, keep_identity: bool = False
-    ) -> None:
-        """The ordered deletes both lifecycle methods share.
+        self,
+        project_id: ProjectId,
+        *,
+        keep_identity: bool = False,
+        if_present: bool = False,
+    ) -> bool:
+        """The ordered deletes the lifecycle methods share.
 
         `tasks` is first and is keyed through `runs` rather than `project_id`,
-        because it does not carry one — it is reached by its run.
+        because it does not carry one — it is reached by its run. Returns
+        whether the authoritative row existed (meaningful under `if_present`).
         """
         with self._connections.connection() as conn:
             self.task.delete_for_project(project_id)
@@ -385,8 +483,12 @@ class PostgresBackend:
                     ),
                     (project_id,),
                 )
-        if not keep_identity:
-            self.project_config.delete_project(project_id)
+        if keep_identity:
+            return True
+        if if_present:
+            return self.project_config.delete_project_if_present(project_id)
+        self.project_config.delete_project(project_id)
+        return True
 
     # -- lifecycle ----------------------------------------------------
 
