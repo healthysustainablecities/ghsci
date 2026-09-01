@@ -3,32 +3,37 @@ from __future__ import annotations
 import pytest
 
 from ghsci.orchestration.network_rollout import select_network_backend
+from ghsci.settings import DeploymentConfig
 
 pytestmark = pytest.mark.unit
 
 
-def test_explicit_modes_and_configured_mode() -> None:
-    common = {"project_id": "rome", "canary_percent": 50, "salt": "release-1"}
+def test_configured_mode_respects_the_project() -> None:
     assert (
-        select_network_backend(configured="columnar_v1", mode="configured", **common)
+        select_network_backend(configured="columnar_v1", mode="configured")
         == "columnar_v1"
     )
+
+
+def test_force_modes_override_the_project() -> None:
     assert (
-        select_network_backend(
-            configured="columnar_v1", mode="legacy_osmnx_xml", **common
-        )
+        select_network_backend(configured="columnar_v1", mode="legacy_osmnx_xml")
         == "legacy_osmnx_xml"
+    )
+    assert (
+        select_network_backend(configured="legacy_osmnx_xml", mode="columnar_v1")
+        == "columnar_v1"
     )
 
 
-def test_canary_boundaries_and_assignment_are_stable() -> None:
-    kwargs = {
-        "project_id": "same-project",
-        "configured": "legacy_osmnx_xml",
-        "mode": "canary",
-        "salt": "release-1",
-    }
-    assert select_network_backend(canary_percent=0, **kwargs) == "legacy_osmnx_xml"
-    assert select_network_backend(canary_percent=100, **kwargs) == "columnar_v1"
-    first = select_network_backend(canary_percent=37, **kwargs)
-    assert select_network_backend(canary_percent=37, **kwargs) == first
+def test_retired_canary_keys_are_dropped_not_fatal() -> None:
+    """A .env still carrying the finished rollout's knobs must load."""
+    config = DeploymentConfig.model_validate(
+        {
+            "executor": {
+                "network_backend_canary_percent": 25,
+                "network_backend_canary_salt": "old-release",
+            }
+        }
+    )
+    assert config.executor.network_backend_rollout_mode == "configured"

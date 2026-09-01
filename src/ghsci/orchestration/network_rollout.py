@@ -1,27 +1,20 @@
-"""Deterministic, dependency-free street-network backend rollout policy."""
+"""Street-network backend selection: per-project, or a box-wide force.
+
+The percent-based canary machinery this module once carried finished its job
+— ``columnar_v1`` shipped as the certified default — and was retired; the two
+force modes remain as the documented emergency rollback.
+"""
 
 from __future__ import annotations
 
-import hashlib
 from typing import Literal
 
 NetworkBackend = Literal["legacy_osmnx_xml", "columnar_v1"]
-RolloutMode = Literal["configured", "legacy_osmnx_xml", "columnar_v1", "canary"]
+RolloutMode = Literal["configured", "legacy_osmnx_xml", "columnar_v1"]
 
 
 def select_network_backend(
-    *,
-    project_id: str,
-    configured: NetworkBackend,
-    mode: RolloutMode,
-    canary_percent: int,
-    salt: str,
+    *, configured: NetworkBackend, mode: RolloutMode
 ) -> NetworkBackend:
-    """Select a stable backend; canary assignment is independent of Python hash."""
-    if mode == "configured":
-        return configured
-    if mode in ("legacy_osmnx_xml", "columnar_v1"):
-        return mode
-    digest = hashlib.sha256(f"{salt}:{project_id}".encode()).digest()
-    bucket = int.from_bytes(digest[:8], "big") % 100
-    return "columnar_v1" if bucket < canary_percent else "legacy_osmnx_xml"
+    """The project's configured backend, unless the deployment forces one."""
+    return configured if mode == "configured" else mode

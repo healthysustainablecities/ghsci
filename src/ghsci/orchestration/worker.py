@@ -127,11 +127,8 @@ def _resolve_worker_apply_args(
     street_network = getattr(config, "street_network", None)
     backend = (
         select_network_backend(
-            project_id=str(job.project_id),
             configured=street_network.builder_backend,
             mode=rollout.network_backend_rollout_mode,
-            canary_percent=rollout.network_backend_canary_percent,
-            salt=rollout.network_backend_canary_salt,
         )
         if street_network is not None
         else None

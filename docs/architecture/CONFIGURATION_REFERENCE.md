@@ -392,9 +392,7 @@ environment variables prefixed `GHSCI_` with `__` for nested keys.
 | `host_memory_reserve_bytes` | `int >= 0` | `2147483648` | RAM withheld for the API, readers, and OS. Effective apply capacity is `min(max_concurrent_applies, floor((installed RAM - reserve) / worker limit))`. |
 | `worker_scratch_limit_bytes` | `int >= 0` | `42949672960` | Hard 40 GiB ceiling on allocated scratch growth during one worker. Sparse logical bytes do not count; symlinks are not followed. Free space also derives a stricter live worker-slot limit, so a worker is not admitted when its full allowance cannot fit. `0` disables both enforcement and disk-derived admission. |
 | `resource_poll_interval_s` | `float` (0.25–60) | `2.0` | Parent-side memory and scratch sampling interval. |
-| `network_backend_rollout_mode` | `configured \| legacy_osmnx_xml \| columnar_v1 \| canary` | `configured` | Execution-time deployment override. `configured` respects project intent; named modes force the box; `canary` uses stable project assignment. |
-| `network_backend_canary_percent` | `int` (0–100) | `0` | Percentage of stable project buckets assigned to `columnar_v1` in canary mode. |
-| `network_backend_canary_salt` | `str` | `ghsci-columnar-v1` | Release-specific salt for deterministic SHA-256 project bucketing. Keep fixed during a rollout. |
+| `network_backend_rollout_mode` | `configured \| legacy_osmnx_xml \| columnar_v1` | `configured` | Execution-time deployment override. `configured` respects project intent; the named modes force the box (the emergency rollback). |
 | `reconcile_orphaned_at_startup` | `bool` | `True` | Run orphan reconciliation pass during app construction. **Set `False`** for multi-worker uvicorn deployments to avoid split-brain. |
 | `apply_in_subprocess` | `bool` | `True` | Run each apply in a separate OS process rather than a thread in the API process. The apply loads a heavy native stack (DuckDB-spatial, GDAL, GEOS, PROJ, osmium/OSMnx, rasterio, Arrow); in-process alongside concurrent reads it caused native heap corruption that crashed the server. The worker owns the project DB exclusively for the run (DuckDB is single-writer per file), so Explore for that project is briefly unavailable. `False` is for tests that stub the loader chain in-process. |
 | `admission_marker_path` | `Path \| None` | `None` | Deploy-time drain barrier. While this file exists the API refuses **new** mutating work with `503` while existing leases drain to zero; reads are unaffected. Unset (default) the barrier is inert. Production sets `/opt/ghsci/.apply-blocked` — deliberately **outside** `data_dir`, so a factory reset cannot clear it. Assumes single-worker uvicorn (the lease count lives in one process's memory). See `docs/DEPLOY.md`. |
@@ -850,8 +848,6 @@ startup failure rather than a default.
 | `GHSCI_EXECUTOR__WORKER_SCRATCH_LIMIT_BYTES` | `executor.worker_scratch_limit_bytes` |
 | `GHSCI_EXECUTOR__RESOURCE_POLL_INTERVAL_S` | `executor.resource_poll_interval_s` |
 | `GHSCI_EXECUTOR__NETWORK_BACKEND_ROLLOUT_MODE` | `executor.network_backend_rollout_mode` |
-| `GHSCI_EXECUTOR__NETWORK_BACKEND_CANARY_PERCENT` | `executor.network_backend_canary_percent` |
-| `GHSCI_EXECUTOR__NETWORK_BACKEND_CANARY_SALT` | `executor.network_backend_canary_salt` |
 | `GHSCI_MAIL__MODE` | `mail.mode` (`manual` \| `smtp`) |
 | `GHSCI_MAIL__TRANSPORT` | `mail.transport` (`tls` \| `starttls` \| `plain_dev`) |
 | `GHSCI_MAIL__HOST` | `mail.host` |

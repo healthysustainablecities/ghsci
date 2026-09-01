@@ -2028,7 +2028,7 @@
           "projects"
         ],
         "summary": "Delete Project",
-        "description": "Delete a project and ALL its state \u2014 global rows (snapshots/runs/tasks),\nthe per-project spatial DB, and on-disk artifacts. **Irreversible, and once\nstarted, uncancellable.**\n\n``202`` with an operation to follow, ``404`` if the project is unknown,\n``409`` if a workflow is running or another process owns the project's\ndatabase. Both refusals are answered *before* a ledger row exists, so the\ninteractive caller still gets its interactive answer.\n\n202 rather than 204 for the same reason account deletion is: the work spans\nDuckDB, the filesystem and the control plane, it is recorded in a durable\nledger, and it survives a restart. A 204 claimed the whole thing had\nfinished when the caller's connection happened to outlive it \u2014 and gave a\ndeletion that *did* stop half-way no surface at all to see or resume from.\n``GET /api/v1/project-deletions/{operation_id}`` is that surface.\n\nNo fixture is protected any more: a project instantiated from a template is an\nordinary user-owned project, and must be as deletable as any other. The\nprotected-fixture guard existed only because the server seeded and reconciled a\nshared row it then had to defend from its own users.",
+        "description": "Delete a project and ALL its state \u2014 global rows (snapshots/runs/tasks),\nthe per-project spatial DB, and on-disk artifacts. **Irreversible, and once\nstarted, uncancellable.**\n\n``202`` with an operation to follow, ``404`` if the project is unknown,\n``409`` if a workflow is running or another process owns the project's\ndatabase. Both refusals are answered *before* a ledger row exists, so the\ninteractive caller still gets its interactive answer.\n\n202 rather than 204 for the same reason account deletion is: the work spans\nDuckDB, the filesystem and the control plane, it is recorded in a durable\nledger, and it survives a restart. A 204 claimed the whole thing had\nfinished when the caller's connection happened to outlive it \u2014 and gave a\ndeletion that *did* stop half-way no surface at all to see or resume from.\n``GET /api/v1/project-deletions/{operation_id}`` is that surface.\n\n``403`` for the SERVER-SEEDED built-in example \u2014 the unowned row the startup\nreconcile maintains. The guard keys on ownership, not on the codename alone:\na project instantiated from a template, and a user's own copy of an example,\nare ordinary owned projects and must be as deletable as any other. Only the\nrow the server seeds and then has to defend from its own users is refused,\nand a fresh startup would re-seed it regardless.\n\nThe guard lives HERE, not in ``backend.delete_project`` \u2014 the reconcile's own\nreset path calls the backend directly and MUST still be able to remove it.",
         "operationId": "delete_project_api_v1_projects__project_id__delete",
         "security": [
           {
@@ -9799,10 +9799,6 @@
             "type": "string",
             "title": "Rollout Mode"
           },
-          "canary_percent": {
-            "type": "integer",
-            "title": "Canary Percent"
-          },
           "workers": {
             "items": {
               "$ref": "#/components/schemas/WorkerResourceState"
@@ -9826,7 +9822,6 @@
           "worker_memory_limit_bytes",
           "worker_scratch_limit_bytes",
           "rollout_mode",
-          "canary_percent",
           "workers"
         ],
         "title": "WorkerCapacityState",
