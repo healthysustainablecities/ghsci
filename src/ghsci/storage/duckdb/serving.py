@@ -1,8 +1,8 @@
 """DuckDB-backed ``ServingRepository``.
 
-Reads ``serving.feature_v`` directly for baseline; routes scenario_id
-through the canonical FeatureRepository (which already applies scenario
-overlay) so the v1 view-vs-overlay split stays consistent.
+Both baseline and scenario reads route through the canonical
+FeatureRepository (which already applies the scenario overlay), so the v1
+view-vs-overlay split stays consistent.
 
 For indicator results we read ``serving.indicator_result_current_v``;
 for comparison ``serving.indicator_result_compare_v``.

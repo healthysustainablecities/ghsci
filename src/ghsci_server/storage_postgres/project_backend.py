@@ -5,11 +5,8 @@ no file and no lock. It is a `project_id` plus the repositories that carry it,
 which is why opening one is free and closing one has nothing to release — both
 are meaningfully different from the DuckDB handle, which owns a file lease.
 
-Built in slices, and the slices are done: every port the DuckDB handle
-exposes is a real repository here. While that was in progress the missing ones
-were properties raising `NotImplementedTier`, which the contract harness turned
-into skips naming the slice; the mechanism stays available in `backend` for the
-next port the interface grows.
+Every port the DuckDB handle exposes is a real repository here; the contract
+suite's ``[postgres]`` leg is the completeness check.
 """
 
 from __future__ import annotations
