@@ -20,7 +20,6 @@ from ghsci.storage.ids import (
 )
 from ghsci.storage.interfaces import (
     ConfigSnapshot,
-    DatasetPresetRow,
     DataSourceRow,
     FileAssetRow,
     IngestionRunRow,
@@ -112,17 +111,6 @@ def test_catalog_row_json_round_trip(factory: Any, cls: type[BaseModel]) -> None
 
 
 @pytest.mark.unit
-def test_dataset_preset_row_round_trip() -> None:
-    row = DatasetPresetRow(
-        id="ghs_pop_2023a",
-        loader="raster_grid_loader",
-        default_params_json={"resolution_m": 100, "year": 2020},
-        metadata_json={"title": "GHS-POP", "license": "CC-BY-4.0"},
-        display_order=10,
-    )
-    assert _round_trip(row, DatasetPresetRow) == row
-
-
 @pytest.mark.unit
 def test_quarantine_summary_round_trip() -> None:
     summary = QuarantineSummary(

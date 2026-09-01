@@ -43,29 +43,6 @@ def project_backend(backend_kind: str, tmp_path: Path) -> Iterator[Any]:
         yield fixture.backend
 
 
-# ---- DatasetPresetRepository ----
-
-
-@pytest.mark.contract
-def test_dataset_preset_get(project_backend: Any) -> None:
-    row = project_backend.dataset_preset.get("ghs_pop_2023a")
-    assert row.id == "ghs_pop_2023a"
-    assert row.loader == "raster_grid_loader"
-
-
-@pytest.mark.contract
-def test_dataset_preset_unknown_id_raises(project_backend: Any) -> None:
-    with pytest.raises(NotFoundError):
-        project_backend.dataset_preset.get("not_a_real_preset")
-
-
-@pytest.mark.contract
-def test_dataset_preset_list_filterable_by_loader(project_backend: Any) -> None:
-    rows = project_backend.dataset_preset.list(loader="raster_grid_loader")
-    assert all(r.loader == "raster_grid_loader" for r in rows)
-    assert any(r.id == "ghs_pop_2023a" for r in rows)
-
-
 # ---- SourceCatalogRepository ----
 
 

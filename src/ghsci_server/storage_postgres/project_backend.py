@@ -17,9 +17,7 @@ from __future__ import annotations
 from contextlib import AbstractContextManager
 from typing import Any
 
-from ghsci.storage.catalog_registry import RegistryDatasetPresetRepository
 from ghsci.storage.ids import ProjectId
-from ghsci.storage.interfaces.dataset_preset import DatasetPresetRepository
 from ghsci.storage.interfaces.feature import FeatureRepository
 from ghsci.storage.interfaces.feature_relationship import FeatureRelationshipRepository
 from ghsci.storage.interfaces.feature_type import FeatureTypeRepository
@@ -83,13 +81,6 @@ class PostgresProjectBackend:
         self.project_id = project_id
         self._connections = connections
 
-        # dataset_preset reads the in-process registry on every backend: the
-        # presets are Layer A reference data derived from code, not project data.
-        # The baseline notes the catalog.dataset_preset table is "reserved for
-        # the future PostgreSQL backend" — it exists in the schema, and this
-        # adapter still does not use it, because a table that duplicates the
-        # registry would be a second source of truth for the same values.
-        self.dataset_preset: DatasetPresetRepository = RegistryDatasetPresetRepository()
         self.indicator_catalog: IndicatorCatalogRepository = (
             PostgresIndicatorCatalogRepository(connections)
         )
