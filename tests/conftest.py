@@ -40,7 +40,6 @@ and creates the same coupling the legacy conftest had.
 # silent skip. Orthogonal markers (network, slow, sweep, asyncio) are untouched.
 
 import pathlib  # noqa: E402
-from typing import Any
 
 import pytest  # noqa: E402
 
@@ -85,34 +84,6 @@ def pytest_collection_modifyitems(
         raise pytest.UsageError(
             "tier marker disagrees with directory:\n  " + "\n  ".join(mismarked)
         )
-
-
-@pytest.hookimpl(wrapper=True)
-def pytest_runtest_makereport(item: pytest.Item, call: pytest.CallInfo[Any]) -> Any:
-    """Turn "this adapter slice does not exist yet" into a precise skip.
-
-    The Postgres adapter is being built in slices, and every contract test is
-    parametrised over it (``tests/_support/backends.py``). Without this, the day
-    the adapter became importable ~370 tests flipped from a skip that says what
-    is missing to an ERROR that says ``NotImplementedTier`` — and the suite stops
-    being usable as a progress signal while the work is unfinished.
-
-    This hook rather than ``pytest_pyfunc_call``: the backend is built in a
-    FIXTURE, so most of these are raised during setup, which a call-phase hook
-    never sees. Reported at whichever phase raised.
-
-    The type check is deliberately narrow and by name, because ``tests/`` must
-    not import ``ghsci_server`` to run. A bare ``NotImplementedError`` from
-    anywhere else is a real failure and still fails; only the adapter's own
-    ``NotImplementedTier``, which names the slice it lacks, becomes a skip — so a
-    skip line in the summary is a work item rather than noise.
-    """
-    report = yield
-    excinfo = call.excinfo
-    if excinfo is not None and type(excinfo.value).__name__ == "NotImplementedTier":
-        report.outcome = "skipped"
-        report.longrepr = (str(item.path), 0, f"Skipped: {excinfo.value}")
-    return report
 
 
 # --- local Postgres auto-detection -------------------------------------------

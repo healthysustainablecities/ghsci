@@ -8,7 +8,8 @@ config switch that selects one (``StorageSettings.backend``) would have been a
 promise no test kept.
 
 Adding a backend is one entry in ``CONTRACT_BACKENDS`` plus one branch in
-``open_backend``. Everything else — 727 contract tests — comes along.
+``open_backend``. Everything else — the entire contract tier, ~1,250 tests
+at last count — comes along.
 
 An adapter that needs a service the machine does not have SKIPS rather than
 fails: a contributor without a PostGIS server still gets a meaningful contract
