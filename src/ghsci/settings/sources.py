@@ -6,7 +6,7 @@
 processing knobs), and ``metadata`` (citation/attribution/coverage that
 reports read directly).
 
-Resolution against ``catalog.dataset_preset`` happens in M1+ once the
+Resolution against the in-process ``PresetRegistry`` happens once the
 preset registry lands; until then, ``SourceSelection`` validates only
 the fields here. Custom selections (``preset is None``) must carry
 ``metadata`` with ``title``, ``attribution``, ``license``, and at least
