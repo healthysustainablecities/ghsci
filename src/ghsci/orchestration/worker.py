@@ -236,6 +236,11 @@ def main() -> int:
     # here can't strand the lock.
     _install_parent_death_watch()
 
+    # Identify this process's ROLE before any backend opens a pool: the
+    # Postgres adapter stamps it into application_name, which is how
+    # pg_stat_activity tells an apply worker's load apart from the API's.
+    os.environ.setdefault("GHSCI_PROCESS_ROLE", "worker")
+
     import traceback
 
     from ghsci.orchestration.worker_ipc import (

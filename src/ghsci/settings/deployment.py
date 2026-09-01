@@ -106,7 +106,12 @@ class ConnectionPoolSettings(BaseModel):
     """Connections opened eagerly and kept. Non-zero avoids paying connection
     setup on the first request after an idle period."""
     max_size: int = Field(default=10, ge=1)
-    """Ceiling on concurrent connections from this process."""
+    """Ceiling on POOLED connections from this process.
+
+    The process's true server-connection ceiling is ``max_size + 1``: the
+    Postgres adapter holds one dedicated liveness session (its launcher
+    advisory lock) outside the pool for its whole lifetime. Budget against
+    the server's ``max_connections`` accordingly."""
     timeout_s: float = Field(default=30.0, gt=0)
     """How long a caller waits for a free connection before failing.
 

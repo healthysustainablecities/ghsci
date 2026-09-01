@@ -9,6 +9,7 @@ multi-tenancy. It is removing the single-writer ceiling").
 
 from __future__ import annotations
 
+import logging
 import re
 import time
 from collections.abc import Iterator
@@ -31,6 +32,8 @@ from ghsci.storage._migrations import (
     discover_migrations,
 )
 
+_log = logging.getLogger(__name__)
+
 _MIGRATIONS = (
     "0001_orchestration.sql",
     "0002_project.sql",
@@ -46,8 +49,9 @@ class _RecordingCursor(psycopg.Cursor[Any]):
     """Counts statements into the bound ``TaskPerformanceRecorder``, mirroring
     what the DuckDB threadsafe wrapper records. Installed as the connection's
     ``cursor_factory`` so both ``conn.execute`` and explicit cursors go through
-    it. ``wait_seconds`` stays 0: there is no in-process connection lock to
-    queue on here — waiting happens inside the server, inside execute."""
+    it. Per-statement ``wait_seconds`` stays 0 — server-side queueing happens
+    inside execute — while POOL checkout wait is measured at the checkout seam
+    (``PostgresConnections._checked_out``) and attributed as wait time."""
 
     def execute(self, *args: Any, **kwargs: Any) -> _RecordingCursor:
         recorder = current_task_performance()
@@ -61,6 +65,23 @@ class _RecordingCursor(psycopg.Cursor[Any]):
         try:
             super().execute(*args, **kwargs)
             return self
+        finally:
+            recorder.record_db(
+                wait_seconds=0.0,
+                execute_seconds=time.perf_counter() - started,
+            )
+
+    def executemany(self, *args: Any, **kwargs: Any) -> None:
+        # The task bulk inserts (tasks, catalog sync, scenario deltas) go
+        # through executemany; without this override they were invisible to
+        # the recorder — statement counts and DB time both undercounted.
+        recorder = current_task_performance()
+        if recorder is None:
+            super().executemany(*args, **kwargs)
+            return
+        started = time.perf_counter()
+        try:
+            super().executemany(*args, **kwargs)
         finally:
             recorder.record_db(
                 wait_seconds=0.0,
@@ -239,6 +260,12 @@ class PostgresConnections:
         return self._launcher_lock_key
 
     def close(self) -> None:
+        # The pool's lifetime counters are the cheapest saturation telemetry
+        # there is; surfacing them at close costs one log line per process.
+        try:
+            _log.info("pool stats at close: %s", self.pool_stats())
+        except Exception:  # pragma: no cover - telemetry must never block close
+            pass
         self._pool.close()
         liveness = getattr(self, "_liveness_conn", None)
         if liveness is not None:
@@ -436,7 +463,7 @@ class PostgresConnections:
         """
         if _ACTIVE.get() is not None:
             return
-        with self._pool.connection() as conn:
+        with self._checked_out() as conn:
             conn.execute(
                 sql.SQL("ANALYZE {}").format(
                     sql.SQL(", ").join(sql.Identifier(t) for t in tables)
@@ -472,6 +499,29 @@ class PostgresConnections:
         return _ACTIVE.get() is not None
 
     @contextmanager
+    def _checked_out(self) -> Iterator[psycopg.Connection[Any]]:
+        """A pooled checkout with the WAIT measured.
+
+        Queueing for a free connection is where saturation shows first, and
+        the recorder used to report it as zero by construction. The wait is
+        attributed via ``record_db_wait`` — time, not a phantom statement.
+        """
+        recorder = current_task_performance()
+        started = time.perf_counter()
+        with self._pool.connection() as conn:
+            if recorder is not None:
+                recorder.record_db_wait(time.perf_counter() - started)
+            yield conn
+
+    def pool_stats(self) -> dict[str, Any]:
+        """psycopg_pool's counters (requests, waits, usage) plus this
+        adapter's effective connection ceiling — ``max_size`` pooled plus the
+        dedicated liveness session."""
+        stats = dict(self._pool.get_stats())
+        stats["ceiling"] = int(stats.get("pool_max", 0)) + 1
+        return stats
+
+    @contextmanager
     def connection(self) -> Iterator[psycopg.Connection[Any]]:
         """A connection to run one statement on.
 
@@ -489,7 +539,7 @@ class PostgresConnections:
         if active is not None:
             yield active
             return
-        with self._pool.connection() as conn:
+        with self._checked_out() as conn:
             principal = current_principal()
             if principal is None:
                 yield conn
@@ -516,7 +566,7 @@ class PostgresConnections:
             with active.transaction():
                 yield
             return
-        with self._pool.connection() as conn:
+        with self._checked_out() as conn:
             principal = current_principal()
             token = _ACTIVE.set(conn)
             try:

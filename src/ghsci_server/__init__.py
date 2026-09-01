@@ -27,6 +27,7 @@ default edition.
 
 from __future__ import annotations
 
+import os
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -84,11 +85,14 @@ def open_postgres_backend(deployment: DeploymentConfig) -> GlobalBackend:
         schema=storage.schema_name,
         min_size=storage.pool.min_size,
         max_size=storage.pool.max_size,
-        # The process ROLE, not the product name: an API worker and an
-        # orchestration worker share a pool configuration but are worth telling
-        # apart in `pg_stat_activity`, which is the whole reason the field is
-        # set at all.
-        application_name=f"ghsci-{deployment.edition}",
+        # Edition plus process ROLE: an API process and an apply worker share
+        # a pool configuration but are worth telling apart in
+        # `pg_stat_activity`, which is the whole reason the field is set at
+        # all. The worker entrypoint sets GHSCI_PROCESS_ROLE before opening
+        # its backend; anything else is the API.
+        application_name=(
+            f"ghsci-{deployment.edition}-{os.environ.get('GHSCI_PROCESS_ROLE', 'api')}"
+        ),
         idle_in_transaction_timeout_s=storage.pool.idle_in_transaction_timeout_s,
         statement_timeout_s=storage.pool.statement_timeout_s,
         timeout_s=storage.pool.timeout_s,
