@@ -24,8 +24,6 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
-from ghsci.storage.errors import DbLockedError
-
 # ADR 0003 D1. ``synchronous = FULL`` rather than the more common WAL pairing of
 # NORMAL: this database is the record of what executed, a phase costs ~15
 # minutes, and losing the tail of a commit on power loss is worth more than the
@@ -86,16 +84,6 @@ def is_lock_error(exc: sqlite3.Error) -> bool:
     )
 
 
-def translate_error(exc: sqlite3.Error) -> Exception:
-    """Map a driver error onto the storage taxonomy, or return it unchanged."""
-
-    if is_lock_error(exc):
-        return DbLockedError(
-            "the control-plane database is locked by another writer; retry shortly"
-        )
-    return exc
-
-
 def close_connection(con: sqlite3.Connection) -> None:
     """Checkpoint, serialize, close, and release lock bookkeeping safely."""
 
@@ -118,5 +106,4 @@ __all__ = [
     "is_lock_error",
     "open_connection",
     "open_in_memory",
-    "translate_error",
 ]

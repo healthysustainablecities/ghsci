@@ -787,12 +787,6 @@ validation error rather than a silently ignored one.
 | `threshold_m` | `int` | `500` | The access threshold. |
 | `slope` | `float` | `5.0` | Steepness of the logistic decay; `soft_threshold` only. |
 
-### `AggregationOutputParams` — 9 slugs (`pct_access_500m_*_score`)
-
-| Field | Type | Default | Description |
-|---|---|---|---|
-| `output` | `Literal["percent","fraction"]` | `"percent"` | Whether the aggregate is reported as 0–100 or 0–1. |
-
 ### `IntersectionCountParams` — 2 slugs (`intersection_count`, `intersections_per_sqkm`)
 
 `src/ghsci/indicators/builtins/covariates.py`
