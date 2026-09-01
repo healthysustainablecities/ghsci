@@ -4,7 +4,7 @@
 
 .PHONY: help
 .PHONY: test-decorator test-unit test-contract test-integration test-network test-e2e
-.PHONY: test-fast test-pre-merge test-all test-perf test-perf-compare test-perf-certify test-perf-certify-compare
+.PHONY: test-fast test-pre-merge test-all test-perf test-perf-compare test-perf-certify test-perf-certify-compare test-perf-certify-apply
 .PHONY: lint type-check install-dev py shell build-previews reset-data rebaseline
 .PHONY: build dev run stop mail-dev migration-checksums dump-openapi generate-api test-web-e2e check-api-port
 .PHONY: network-deployment-preflight network-recovery-drill network-deployment-gate

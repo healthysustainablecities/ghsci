@@ -811,10 +811,12 @@ the deployed values unless overridden.
 | `GHSCI_STORAGE__POOL__IDLE_IN_TRANSACTION_TIMEOUT_S` | `300` | Kills sessions parked IDLE IN TRANSACTION. An abandoned transaction pins xmin and stops autovacuum across the whole database while nothing in the application looks wrong. `0` disables. |
 | `GHSCI_STORAGE__POOL__STATEMENT_TIMEOUT_S` | `0` (off) | Off deliberately: a metro-scale apply legitimately runs statements for minutes, and a timeout short enough to catch a runaway read would kill those writes. An operator's knob for a deployment that has separated the workloads. |
 
-Every session identifies itself as `application_name=ghsci-server` (the
-edition name) from the moment it exists, so on a shared cluster
-`pg_stat_activity` attributes load, lock waits and runaway queries to this
-deployment instead of to an anonymous client.
+Every session identifies itself from the moment it exists — pooled
+connections as `application_name=ghsci-server-api` (or `-worker` in the
+apply worker process), plus one dedicated `…-liveness` session per process —
+so on a shared cluster `pg_stat_activity` attributes load, lock waits and
+runaway queries to this deployment and the process role that caused them,
+instead of to an anonymous client.
 
 ### Switching is not migrating
 

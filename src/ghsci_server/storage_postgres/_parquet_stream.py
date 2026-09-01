@@ -3,9 +3,9 @@
 A snapshot's observation file is one row per current observation — millions at
 metro scale — so these exports never call ``fetchall``. A server-side cursor
 feeds ``ParquetWriter`` one row group at a time, which keeps peak memory at the
-batch rather than the table. (The layer exports do materialise, matching what
-the FlatGeobuf export already does: a layer is bounded by its feature count,
-and its geometry has to be handed to the writer as one array anyway.)
+batch rather than the table. The layer exports stream through the same
+primitive (GeoParquet) or through GDAL's Arrow write path in the same batch
+shape (FlatGeobuf) — see ``tile.py``.
 """
 
 from __future__ import annotations
