@@ -140,3 +140,75 @@ def test_list_for_project_kind_filter(backend: Any) -> None:
         pid, limit=1, kind="indicator_computation"
     )
     assert [r.id for r in indicator_computation] == [failed_indicator.id]
+
+
+# ---- terminal-state guards (runs and tasks) -------------------------
+#
+# Terminal states are terminal on BOTH engines: a late writer cannot
+# overwrite a settled result, and repeating the SAME terminal status is the
+# crashed completer's idempotent retry. The concurrent lost-update proof
+# lives in tests/integration/test_postgres_orchestration_guards.py; these
+# are the sequential port semantics.
+
+
+@pytest.mark.contract
+def test_a_settled_run_refuses_a_different_terminal_status(backend: Any) -> None:
+    from ghsci.storage.errors import PreconditionFailedError
+
+    pid, snap = _seed_project(backend)
+    run = _run(backend, pid, snap.id, "succeeded")
+    with pytest.raises(PreconditionFailedError):
+        backend.run.complete_run(
+            run.id, status="failed", completed_at=datetime.now(UTC), error="late"
+        )
+    assert backend.run.get(run.id).status == "succeeded"
+
+
+@pytest.mark.contract
+def test_repeating_the_same_run_completion_is_idempotent(backend: Any) -> None:
+    pid, snap = _seed_project(backend)
+    run = _run(backend, pid, snap.id, "failed")
+    again = backend.run.complete_run(
+        run.id, status="failed", completed_at=datetime.now(UTC), error="retry"
+    )
+    assert again.status == "failed"
+
+
+@pytest.mark.contract
+def test_a_completed_run_cannot_restart(backend: Any) -> None:
+    from ghsci.storage.errors import PreconditionFailedError
+
+    pid, snap = _seed_project(backend)
+    run = _run(backend, pid, snap.id, "cancelled")
+    with pytest.raises(PreconditionFailedError):
+        backend.run.mark_run_running(run.id, started_at=datetime.now(UTC))
+    # ...while re-marking an already-running run is the idempotent retry.
+    live = _run(backend, pid, snap.id, "running")
+    marked = backend.run.mark_run_running(live.id, started_at=datetime.now(UTC))
+    assert marked.status == "running"
+
+
+@pytest.mark.contract
+def test_a_settled_task_refuses_a_different_terminal_status(backend: Any) -> None:
+    from ghsci.storage.errors import PreconditionFailedError
+    from ghsci.storage.ids import TaskId
+    from ghsci.storage.interfaces.task import TaskWrite
+
+    pid, snap = _seed_project(backend)
+    run = _run(backend, pid, snap.id, "running")
+    [task] = backend.task.bulk_insert_tasks(
+        [TaskWrite(id=TaskId(uuid4()), run_id=run.id, kind="loader_step", node_ref="a")]
+    )
+    backend.task.complete_task(
+        task.id, status="cancelled", completed_at=datetime.now(UTC)
+    )
+    with pytest.raises(PreconditionFailedError):
+        backend.task.complete_task(
+            task.id, status="succeeded", completed_at=datetime.now(UTC)
+        )
+    assert backend.task.get(task.id).status == "cancelled"
+    # The SAME terminal status repeats as idempotent success.
+    again = backend.task.complete_task(
+        task.id, status="cancelled", completed_at=datetime.now(UTC)
+    )
+    assert again.status == "cancelled"

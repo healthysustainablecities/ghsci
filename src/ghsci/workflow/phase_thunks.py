@@ -29,6 +29,7 @@ from ghsci.orchestration.resolver import resolve_indicator_run_args
 from ghsci.settings import ProjectConfig
 from ghsci.settings.draft import normalize_draft, project_config_from_stored_json
 from ghsci.storage.ids import ProjectId, RunId
+from ghsci.storage.interfaces.project_config import UnknownProjectError
 from ghsci.storage.interfaces.workflow import PhaseRunRow, WorkflowRepository
 from ghsci.uploads import rewrite_legacy_upload_paths
 from ghsci.workflow.progress import WorkflowProgressBackend
@@ -286,6 +287,11 @@ def _config_for(
                 return ProjectConfig.model_validate(normalize_draft(raw))
         return project_config_from_stored_json(snapshot.config_json)
     draft = backend.project_config.get_draft(project_id)
+    if draft is None:
+        # Unknown project or no draft yet — same guard as WorkflowService.create.
+        # Without it, model_validate(None) surfaces as a pydantic ValidationError
+        # that reads like a corrupt config rather than a missing one.
+        raise UnknownProjectError(str(project_id))
     return ProjectConfig.model_validate(draft)
 
 

@@ -17,6 +17,7 @@ wrote it.
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
 
@@ -207,3 +208,39 @@ def test_finalization_never_raises_when_the_durable_write_fails() -> None:
         retry_as_failed=True,
     )
     assert final == "failed", "a failed terminal write still leaves the run terminal"
+
+
+def test_a_landed_first_write_wins_over_the_failed_retry() -> None:
+    """The first complete_run can PERSIST and still raise (a failure after the
+    UPDATE, e.g. reading RETURNING). The retry then hits the terminal-state
+    guard — which used to be the moment a landed success got silently
+    corrupted to failed. The row is the record of record: finalize reports
+    what it holds."""
+    from ghsci.storage.errors import PreconditionFailedError
+
+    class _LandedButRaised:
+        def __init__(self) -> None:
+            self.status = "pending"
+
+        def complete_run(self, run_id: Any, **kwargs: Any) -> None:
+            if self.status == "pending":
+                self.status = kwargs["status"]  # the write LANDS...
+                raise RuntimeError("connection dropped reading RETURNING")
+            raise PreconditionFailedError(
+                f"run is already {self.status!r}"
+            )  # the guard refuses the different-status retry
+
+        def get(self, run_id: Any) -> Any:
+            return SimpleNamespace(status=self.status)
+
+    repo = _LandedButRaised()
+    final = finalize_run(
+        run_repo=repo,  # type: ignore[arg-type]
+        bus=None,
+        run_id=RunId(uuid4()),
+        status="succeeded",
+        error=None,
+        retry_as_failed=True,
+    )
+    assert repo.status == "succeeded", "the landed result is never overwritten"
+    assert final == "succeeded", "finalize reports the row, not the retry"

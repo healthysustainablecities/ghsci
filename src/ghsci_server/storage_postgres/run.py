@@ -7,7 +7,7 @@ from typing import Any
 
 from psycopg.types.json import Jsonb
 
-from ghsci.storage.errors import NotFoundError
+from ghsci.storage.errors import NotFoundError, PreconditionFailedError
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId, RunId, ScenarioId, new_row_id
 from ghsci.storage.interfaces.run import RunKind, RunRow, RunStatus
 from ghsci.storage.row_mapping import run_row
@@ -68,8 +68,14 @@ class PostgresRunRepository:
             return _row(_one(cur))
 
     def mark_run_running(self, run_id: RunId, *, started_at: datetime) -> RunRow:
-        return self._update(
-            "status = 'running', started_at = %s", (started_at,), run_id
+        # Guarded like the task claim: only a pending run starts, an already-
+        # running one is the idempotent retry, anything terminal refuses.
+        return self._guarded_transition(
+            "status = 'running', started_at = %s",
+            (started_at,),
+            run_id,
+            allowed_from=("pending",),
+            idempotent_status="running",
         )
 
     def complete_run(
@@ -80,10 +86,15 @@ class PostgresRunRepository:
         completed_at: datetime,
         error: str | None = None,
     ) -> RunRow:
-        return self._update(
+        # Terminal states are terminal: a late worker cannot overwrite a
+        # settled result; repeating the SAME terminal status is the crashed
+        # completer's idempotent retry.
+        return self._guarded_transition(
             "status = %s, completed_at = %s, error = %s",
             (status, completed_at, error),
             run_id,
+            allowed_from=("pending", "running"),
+            idempotent_status=status,
         )
 
     def get(self, run_id: RunId) -> RunRow:
@@ -171,6 +182,41 @@ class PostgresRunRepository:
         if row is None:
             raise NotFoundError(f"run {run_id} not found")
         return _row(row)
+
+    def _guarded_transition(
+        self,
+        assignments: str,
+        params: tuple[Any, ...],
+        run_id: RunId,
+        *,
+        allowed_from: tuple[str, ...],
+        idempotent_status: str,
+    ) -> RunRow:
+        """`_update` with the state machine in the WHERE clause.
+
+        Zero rows means the run is absent (NotFound), already at
+        `idempotent_status` (return it unchanged — a retry), or settled at
+        some other status (PreconditionFailed — the late-writer case).
+        """
+        with self._connections.connection() as conn, dict_cursor(conn) as cur:
+            cur.execute(
+                f"UPDATE runs SET {assignments} WHERE id = %s "
+                f"AND status::text = ANY(%s) RETURNING {_COLUMNS}",
+                (*params, run_id, list(allowed_from)),
+            )
+            row = cur.fetchone()
+            if row is not None:
+                return _row(row)
+            cur.execute(f"SELECT {_COLUMNS} FROM runs WHERE id = %s", (run_id,))
+            existing = cur.fetchone()
+        if existing is None:
+            raise NotFoundError(f"run {run_id} not found")
+        if existing["status"] == idempotent_status:
+            return _row(existing)
+        raise PreconditionFailedError(
+            f"run {run_id} is already {existing['status']!r}; expected one of "
+            f"{', '.join(allowed_from)}"
+        )
 
 
 def _one(cur: Any) -> dict[str, Any]:
