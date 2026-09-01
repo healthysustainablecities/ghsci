@@ -38,7 +38,7 @@ This document defines how a GHSCI project apply executes end-to-end: the run mod
 - **Run state lives in the global orchestration DB** (`runs` and `tasks` tables); canonical task outputs live in the project spatial DB. Tasks reference their `ingestion_run` or `indicator_result_set` record via foreign key.
 - **DAG built at apply time** from typed loader/indicator metadata. Cycles defended in depth (sync should already reject).
 - **Loader DAG runs to completion before indicator DAG** in v1; v2 may interleave.
-- **Bounded concurrency.** As built, this is not a `ProcessPoolExecutor`: a data-preparation phase runs in **one isolated subprocess** (`executor.apply_in_subprocess`, default on — the native geospatial stack corrupted the server's heap when run in-process), and the indicator phase runs over a **bounded in-process thread pool** (`executor.indicator_workers`, default `min(4, cpu-1)`). `executor.io_concurrency` (16) bounds I/O fan-out.
+- **Bounded concurrency.** As built, this is not a `ProcessPoolExecutor`: a data-preparation phase runs in **one isolated subprocess** (`executor.apply_in_subprocess`, default on — the native geospatial stack corrupted the server's heap when run in-process), and the indicator phase runs over a **bounded in-process thread pool** (`executor.indicator_workers`, default `min(4, cpu-1)`).
 - **Idempotency at task dispatch.** Indicator tasks that match an existing `succeeded` result-set can reuse it without invoking the runtime. Loader tasks open or reuse a deterministic `ingestion_run` identity; current v1 still runs the loader body so downstream loaders receive in-memory results, while the idempotency key preserves lineage correctness and stale-reuse protection.
 - **Failure propagates downward.** A failed task marks descendants `skipped`; independent branches continue. **Critical task** = one whose output any indicator transitively requires; failed critical task → run goes to `failed`. Otherwise `partial_success`.
 - **Cancellation is cooperative.** Workers honor a token at boundaries (between transformation steps, between bulk-write batches).
@@ -482,7 +482,6 @@ Each loader task / indicator declares its profile with a `worker_profile: "io" |
 
 Bounded concurrency:
 
-- `io_concurrency` (default: 16) — max in-flight asyncio tasks.
 - `cpu_workers` (default: `os.cpu_count() - 1`) — process pool size.
 
 Both are configurable per-deployment; defaults are conservative for laptop deployment.
@@ -607,7 +606,7 @@ Each event:
 
 ### Per-task emission (opt-in)
 
-Per-task OpenLineage events (one per `ingestion_run` and one per `indicator_result_set`) are emitted only when `DeploymentConfig.lineage.emit_per_task = true`. Default is `false` for v1's single-machine deployment, where the higher event volume has no consumer (no lineage UI, no audit dashboard ships in v1). When enabled, per-task events carry a `parentRun` facet pointing at the run-level event — the canonical OpenLineage parent/child mechanism — and the ingestion / indicator contracts in [`10_INDICATOR_EXECUTION.md`](10_INDICATOR_EXECUTION.md) and [`05_DATA_PIPELINE.md`](05_DATA_PIPELINE.md) apply.
+Per-task OpenLineage events (one per `ingestion_run` and one per `indicator_result_set`) are a **reserved v1.x slice — not implemented**; v1 emits run-level events only (the higher event volume has no consumer: no lineage UI, no audit dashboard ships in v1). When built, per-task events will carry a `parentRun` facet pointing at the run-level event — the canonical OpenLineage parent/child mechanism — and the ingestion / indicator contracts in [`10_INDICATOR_EXECUTION.md`](10_INDICATOR_EXECUTION.md) and [`05_DATA_PIPELINE.md`](05_DATA_PIPELINE.md) apply.
 
 Operators running GHSCI behind an OpenLineage HTTP collector (Marquez, OpenLineage Proxy, etc.) flip the flag and get full per-task lineage; the single-laptop default keeps emission cheap.
 

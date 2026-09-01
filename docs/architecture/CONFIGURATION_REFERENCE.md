@@ -383,8 +383,6 @@ environment variables prefixed `GHSCI_` with `__` for nested keys.
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `cpu_workers` | `int` | `max(1, (os.cpu_count() or 2) - 1)` | Worker thread count. |
-| `io_concurrency` | `int` | `16` | Max concurrent I/O operations. |
-| `apply_concurrency_per_project` | `int` | `1` | Parallel applies per project. Defaults to 1 for single-tenant safety. |
 | `max_concurrent_applies` | `int >= 1` | `3` | Operator ceiling on simultaneous apply subprocesses. RAM-derived capacity may reduce this; excess phases remain queued. |
 | `indicator_workers` | `int` | `1` | Max indicator kernels computed concurrently within one indicator run. Sequential is the measured optimum because the shared density computation and process-wide DuckDB lock dominate; raising it increases queued DB time and RSS without improving the certified workload. |
 | `run_timeout_s` | `int` | `7200` | Wall-clock ceiling on one data-preparation subprocess; `0` disables. Two hours is a crude outer bound, not an expected duration — a full chain is ~15 min on a city-sized region, and a slow-but-progressing large region must not be killed for being slow. Without it, a loader wedged on a socket with no read deadline hangs its run forever. |
@@ -401,11 +399,6 @@ environment variables prefixed `GHSCI_` with `__` for nested keys.
 
 | Field | Type | Default | Description |
 |---|---|---|---|
-| `host` | `str` | `"0.0.0.0"` | **Inert.** Nothing reads it — the bind address is uvicorn's `--host` flag. Kept as a declared knob; setting it has no effect. |
-| `port` | `int` | `8000` | **Inert**, on the same terms as `host`. Use uvicorn's `--port`. |
-| `timeout_keep_alive_s` | `int` | `2` | TCP keep-alive timeout. |
-| `timeout_graceful_shutdown_s` | `int` | `10` | Graceful shutdown timeout. |
-| `request_timeout_default_s` | `int` | `30` | Default per-request timeout. |
 | `body_size_limit_mb` | `int` | `10` | Request body size cap. Uploads need this raised **and** nginx's `client_max_body_size`, or they silently `413`. |
 | `db_max_pending_requests` | `int` | `16` | Max DB requests admitted and queued at the execution gate; excess gets `503` immediately rather than queueing. |
 | `db_admission_timeout_s` | `float` | `2.0` | Bounded wait for an execution slot; exceeded before starting ⇒ `503`. |
@@ -428,8 +421,6 @@ environment variables prefixed `GHSCI_` with `__` for nested keys.
 |---|---|---|---|
 | `transport` | `Literal["file", "http"]` | `"file"` | Where OpenLineage events go. |
 | `file_path` | `Path \| None` | `<storage.data_dir>/logs/openlineage` | Lineage log path for file transport. It follows `storage.data_dir` unless explicitly configured, so relocating the application data tree also relocates lineage output. |
-| `endpoint_url` | `AnyUrl \| None` | `None` | OpenLineage HTTP endpoint (http transport). |
-| `emit_per_task` | `bool` | `False` | When `True`, emit one event per task; `False` emits run-level only (default). Per `12_ORCHESTRATION.md`. |
 
 ### 4.7 `LoggingSettings`
 
@@ -876,8 +867,9 @@ startup failure rather than a default.
 | `GHSCI_SPATIAL_SERVING__SNAPSHOTS_ENABLED` | `spatial_serving.snapshots_enabled` |
 | `GHSCI_SPATIAL_SERVING__SNAPSHOT_RETENTION` | `spatial_serving.snapshot_retention` |
 
-`GHSCI_SERVER__HOST` and `GHSCI_SERVER__PORT` are accepted but **inert** — the
-bind address is uvicorn's `--host` / `--port` (§4.4).
+The former `server.host` / `server.port` settings are **retired** — a `.env`
+still carrying them warns and loads; the bind address is uvicorn's
+`--host` / `--port` (§4.4).
 
 ### 8.1 Identity (`GHSCI_AUTH__*`)
 

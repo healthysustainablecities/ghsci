@@ -202,10 +202,7 @@ def test_create_app_from_deployment_rejects_http_transport_until_implemented(
                 # safety check doesn't fire first.
                 "allow_unrestricted_uploads": True,
             },
-            "lineage": {
-                "transport": "http",
-                "endpoint_url": "https://lineage.example.com",
-            },
+            "lineage": {"transport": "http"},
         }
     )
     with pytest.raises(NotImplementedError, match="http"):
