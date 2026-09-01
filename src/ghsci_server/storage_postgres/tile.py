@@ -63,6 +63,11 @@ _SCRATCH_DUCK_LOCK = threading.Lock()
 
 
 def _scratch_duckdb() -> Any:
+    # Callers hold _SCRATCH_DUCK_LOCK for the whole query, which also
+    # serialises this lazy init; the assertion trips a future caller that
+    # forgets (the lock is not reentrant, so taking it here would deadlock
+    # the current callers instead).
+    assert _SCRATCH_DUCK_LOCK.locked(), "call under _SCRATCH_DUCK_LOCK"
     global _SCRATCH_DUCK
     if _SCRATCH_DUCK is None:
         from ghsci.storage.duckdb.tile import scratch_spatial_connection

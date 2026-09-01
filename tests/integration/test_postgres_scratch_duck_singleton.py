@@ -48,8 +48,9 @@ def test_two_readers_share_one_scratch_connection(
         first = backend.open_project_backend(pid)
         second = backend.open_project_backend(pid)
         assert first is not second, "handles are deliberately uncached"
-        # Reach the lazy connection through both readers.
-        assert pg_tile._scratch_duckdb() is pg_tile._scratch_duckdb()
+        # Reach the lazy connection the way the readers do: under the lock.
+        with pg_tile._SCRATCH_DUCK_LOCK:
+            assert pg_tile._scratch_duckdb() is pg_tile._scratch_duckdb()
         assert calls["n"] == 1, "one process-wide connection, however many readers"
     finally:
         monkeypatch.setattr(pg_tile, "_SCRATCH_DUCK", None)
