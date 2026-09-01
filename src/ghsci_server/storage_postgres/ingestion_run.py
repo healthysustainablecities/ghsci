@@ -91,18 +91,27 @@ class PostgresIngestionRunRepository:
                     ),
                 )
                 inserted = cur.fetchone()
+                duplicate: UniqueViolation | None = None
             except UniqueViolation as exc:
-                existing = self.find_by_idempotency_key(idempotency_key)
-                raise DuplicateIngestionError(
-                    f"ingestion_run with idempotency_key {idempotency_key!r} "
-                    f"already in status "
-                    f"{existing.status if existing else 'running'!r}",
-                    context={
-                        "idempotency_key": idempotency_key,
-                        "existing_run_id": str(existing.id) if existing else "",
-                        "existing_status": existing.status if existing else "",
-                    },
-                ) from exc
+                # The read for the error context happens OUTSIDE this block:
+                # the connection's transaction is in a failed state after the
+                # violation, and `find_by_idempotency_key` would otherwise
+                # check out a SECOND pooled connection while this one is held
+                # — a deadlock at max_size=1.
+                inserted = None
+                duplicate = exc
+        if duplicate is not None:
+            existing = self.find_by_idempotency_key(idempotency_key)
+            raise DuplicateIngestionError(
+                f"ingestion_run with idempotency_key {idempotency_key!r} "
+                f"already in status "
+                f"{existing.status if existing else 'running'!r}",
+                context={
+                    "idempotency_key": idempotency_key,
+                    "existing_run_id": str(existing.id) if existing else "",
+                    "existing_status": existing.status if existing else "",
+                },
+            ) from duplicate
         assert inserted is not None, "RETURNING on a successful INSERT yields a row"
         return _row(inserted)
 

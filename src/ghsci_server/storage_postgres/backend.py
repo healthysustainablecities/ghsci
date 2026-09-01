@@ -481,6 +481,13 @@ class PostgresBackend:
         because it does not carry one — it is reached by its run. Returns
         whether the authoritative row existed (meaningful under `if_present`).
         """
+        # `task.delete_for_project` and `project_config.delete_project*` check
+        # out their own connections; only the unit-of-work context variable
+        # makes those the SAME connection as `conn` below. Every caller wraps
+        # one — this makes the requirement explicit instead of conventional.
+        assert self._connections.in_unit_of_work, (
+            "_delete_project_rows must run inside unit_of_work()"
+        )
         with self._connections.connection() as conn:
             self.task.delete_for_project(project_id)
             for table in _PROJECT_TABLES_CHILD_FIRST:
