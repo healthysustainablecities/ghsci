@@ -61,7 +61,10 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -e .[test]
+          # [server] as well: tests/unit/test_server_edition_overlay.py
+          # imports the overlay, which imports psycopg. Without it the tier
+          # dies on an import error instead of testing what that file is for.
+          pip install -e .[test,server]
 
       - name: Create test-results directory
         run: mkdir -p reports/test-results
