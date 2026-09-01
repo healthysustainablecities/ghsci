@@ -213,26 +213,39 @@ and must be green — alongside the DuckDB run it already passes — before the 
 authenticated user. The community (DuckDB) edition has **no RLS** at all — single user, and DuckDB has no such
 feature; this section is entirely a cloud/Postgres concern.
 
-**Mechanism.**
-- Every tenant-scoped table: `ENABLE ROW LEVEL SECURITY` **and** `FORCE ROW LEVEL SECURITY` (FORCE ⇒ even the
-  table owner is filtered; the runtime app role never sees across tenants).
-- **Three DB roles:** `ghsci_migrator` (owns DDL, `BYPASSRLS`, migrations only), `ghsci_app` (runtime pool
-  role, `NOSUPERUSER`, subject to RLS), plus a read-only role as needed. The pool connects as `ghsci_app`.
-- **Per-transaction tenant GUC:** the overlay's `SessionContext` hook runs
-  `SELECT set_config('app.current_user_id', :uid, true)` as the **first statement inside the port's
-  transaction**. `is_local = true` ⇒ transaction-scoped, cleared at COMMIT/ROLLBACK — the critical distinction
-  from session-level, which leaks across pooled connections (psycopg3's pool does **not** `DISCARD ALL` on
-  return). **Hard invariant:** every RLS-scoped port call runs inside an explicit transaction with the GUC as
-  its first statement; **autocommit is forbidden on the app pool** (an implicit-transaction path silently
-  defeats `is_local`).
+**Mechanism** (migration `0006_rls_roles_policies.sql` implements the first slice; deltas noted inline).
+- Every tenant-scoped table: `ENABLE ROW LEVEL SECURITY`. `FORCE ROW LEVEL SECURITY` (FORCE ⇒ even the
+  table owner is filtered) is the **multi-user go-live flip**, not applied yet: current single-tenant
+  deployments connect as the owning role and would go dark under FORCE. `ghsci_app` is a non-owner, so
+  ENABLE already fully filters it. Serving views carry `security_invoker = true` so a view query runs as
+  the querying role rather than the RLS-exempt owner.
+- **DB roles:** the privileged role that runs bootstrap IS the migrator (a migration cannot mint a login
+  role's password, so migrator provisioning stays a deploy step); `ghsci_app` (runtime pool role,
+  `NOSUPERUSER NOBYPASSRLS`, no DDL, subject to RLS) is created by 0006. The app pool connects as
+  `ghsci_app` via `storage.app_dsn`.
+- **Per-transaction tenant GUC:** the adapter runs
+  `SELECT set_config('ghsci.principal', %s, true)` as the **first statement inside the port's
+  transaction** (`_connection.py`). `is_local = true` ⇒ transaction-scoped, cleared at COMMIT/ROLLBACK — the
+  critical distinction from session-level, which leaks across pooled connections (psycopg3's pool does
+  **not** `DISCARD ALL` on return). **Hard invariant:** every RLS-scoped port call runs inside an explicit
+  transaction with the GUC as its first statement; **autocommit is forbidden on the app pool** (an
+  implicit-transaction path silently defeats `is_local`).
 - **Failure-closed, and blank-safe:** policies use
-  `NULLIF(current_setting('app.current_user_id', true), '')::uuid` — unset (missing_ok `true` → NULL) *or*
-  empty string both yield NULL → `owner_id = NULL` is never true → **zero rows** (deny by default), and a
-  blank-but-set GUC never raises `22P02 invalid_uuid`.
-- **Policy shape (global `projects`):** SELECT/UPDATE/DELETE `USING (owner_id = <guc> OR EXISTS (SELECT 1 FROM
-  orchestration.project_acl a WHERE a.project_id = projects.id AND a.user_id = <guc>))`; INSERT `WITH CHECK
-  (owner_id = <guc>)`, where `<guc>` is the `NULLIF(...)::uuid` expression. Spatial tables scope by
-  `project_id ∈ (visible projects)` — one policy pattern all layer tables inherit.
+  `(SELECT NULLIF(current_setting('ghsci.principal', true), ''))` — the scalar subquery makes it one
+  InitPlan evaluation per statement; unset (missing_ok `true` → NULL) *or* empty string both yield NULL →
+  `owner_id = NULL` is never true → **zero rows** (deny by default). Principals are TEXT (auth user ids),
+  matching `projects.owner_id TEXT CHECK (length = 36)` — no `::uuid` cast, no `22P02`.
+- **Policy shape (global `projects`):** `USING (owner_id = <guc> OR (owner_id IS NULL AND <guc> IS NOT
+  NULL))` — unowned disabled-auth-era rows stay adoptable by any authenticated principal
+  (`adopt_unowned_projects`), invisible to a principal-less connection; `WITH CHECK (owner_id = <guc> OR
+  owner_id IS NULL)`. A `project_acl` EXISTS arm joins the policy when shared projects land (go-live).
+  Every other tenant table scopes by `project_id IN (SELECT id FROM projects)` — policy subqueries run as
+  the querying role, so the `projects` policy is the whole tenancy decision; `tasks` (no `project_id`)
+  scopes through `runs`.
+- **System principals are unresolved (§11.G):** the deletion reconciler, orphan sweeps, and workers act
+  across tenants with no request principal; under `app_dsn` fail-closed RLS makes their reads/deletes
+  silently match zero rows. Until the system-principal design lands, `app_dsn` is unsupported for any
+  deployment that deletes projects, and workers stay on the privileged DSN.
 - **Core repositories stay tenancy-agnostic:** they never look up "the current user"; the overlay resolves the
   user and sets the GUC; the SQL is unchanged; RLS does the filtering. This is why the *same* core ports run in
   both editions and RLS is an overlay concern the core is oblivious to.

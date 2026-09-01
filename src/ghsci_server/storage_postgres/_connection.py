@@ -37,6 +37,7 @@ _MIGRATIONS = (
     "0003_feature_pagination.sql",
     "0004_drop_unused_ingestion_run_indexes.sql",
     "0005_run_launcher_lock.sql",
+    "0006_rls_roles_policies.sql",
 )
 
 
