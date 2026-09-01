@@ -329,7 +329,7 @@ def _build_accessibility(
             unit="score_0_100",
             valid_min=0.0,
             valid_max=100.0,
-            aggregation_method="mean",
+            aggregation_method="weighted_mean",
             metric_family=f"sp_access_{spec.key}_score",
             inputs={
                 "network": FeatureInput(feature_type_slug="network"),
@@ -373,7 +373,7 @@ _REGISTERED = register_from_table(
     unit="score_0_100",
     valid_min=0.0,
     valid_max=100.0,
-    aggregation_method="mean",
+    aggregation_method="weighted_mean",
     metric_family="sp_access_pt_any_score",
     inputs={
         "osm": IndicatorResultInput(

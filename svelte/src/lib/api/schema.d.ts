@@ -2912,7 +2912,9 @@ export interface components {
             /** Value Type */
             value_type: string;
             /** Unit */
-            unit?: string | null;
+            unit: string | null;
+            /** Aggregation Method */
+            aggregation_method?: string | null;
             /** Execution Order */
             execution_order: number;
             /**

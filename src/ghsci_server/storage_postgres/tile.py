@@ -40,10 +40,7 @@ from ghsci.spatial.geoparquet import (
     PARQUET_ROW_GROUP_SIZE,
     geo_metadata_json,
 )
-from ghsci.storage.duckdb.tile import (
-    POP_WEIGHTED_UNITS,
-    pop_weighted_block_agg_sql,
-)
+from ghsci.storage.duckdb.tile import pop_weighted_block_agg_sql
 from ghsci.storage.errors import NotFoundError
 from ghsci.storage.ids import ProjectId, ScenarioId
 from ghsci_server.storage_postgres._connection import PostgresConnections
@@ -484,19 +481,21 @@ class PostgresTileReader:
         )
 
     def _pop_weighted_slugs(self, slugs: tuple[str, ...]) -> frozenset[str]:
-        """Which of ``slugs`` carry a population-share unit — the DuckDB twin's
-        policy (POP_WEIGHTED_UNITS), against this project's definition base
-        table (not the status-filtered view, so a deprecated-but-baked slug
-        keeps its weighting)."""
+        """Which of ``slugs`` declare ``aggregation_method = 'weighted_mean'``
+        — the DuckDB twin's policy (its docstring carries the rationale),
+        against this project's definition base table (not the status-filtered
+        view, so a deprecated-but-baked slug keeps its weighting). The column
+        is a Postgres ENUM; the quoted literal coerces, a text parameter
+        would need a cast."""
         if not slugs:
             return frozenset()
         slug_ph = ", ".join("%s" for _ in slugs)
-        unit_ph = ", ".join("%s" for _ in POP_WEIGHTED_UNITS)
         with self._connections.connection() as conn:
             rows = conn.execute(
                 "SELECT slug FROM indicator_definition "
-                f"WHERE slug IN ({slug_ph}) AND unit IN ({unit_ph})",
-                [*slugs, *sorted(POP_WEIGHTED_UNITS)],
+                f"WHERE slug IN ({slug_ph}) "
+                "AND aggregation_method = 'weighted_mean'",
+                [*slugs],
             ).fetchall()
         return frozenset(str(r[0]) for r in rows)
 
