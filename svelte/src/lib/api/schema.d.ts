@@ -984,10 +984,15 @@ export interface paths {
          *     deletion that *did* stop half-way no surface at all to see or resume from.
          *     ``GET /api/v1/project-deletions/{operation_id}`` is that surface.
          *
-         *     No fixture is protected any more: a project instantiated from a template is an
-         *     ordinary user-owned project, and must be as deletable as any other. The
-         *     protected-fixture guard existed only because the server seeded and reconciled a
-         *     shared row it then had to defend from its own users.
+         *     ``403`` for the SERVER-SEEDED built-in example — the unowned row the startup
+         *     reconcile maintains. The guard keys on ownership, not on the codename alone:
+         *     a project instantiated from a template, and a user's own copy of an example,
+         *     are ordinary owned projects and must be as deletable as any other. Only the
+         *     row the server seeds and then has to defend from its own users is refused,
+         *     and a fresh startup would re-seed it regardless.
+         *
+         *     The guard lives HERE, not in ``backend.delete_project`` — the reconcile's own
+         *     reset path calls the backend directly and MUST still be able to remove it.
          */
         delete: operations["delete_project_api_v1_projects__project_id__delete"];
         options?: never;
@@ -4217,8 +4222,6 @@ export interface components {
             worker_scratch_limit_bytes: number;
             /** Rollout Mode */
             rollout_mode: string;
-            /** Canary Percent */
-            canary_percent: number;
             /** Workers */
             workers: components["schemas"]["WorkerResourceState"][];
         };

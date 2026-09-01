@@ -74,3 +74,16 @@ def test_explicit_columnar_rollout_is_recorded_as_pass() -> None:
     )
     assert rollout["status"] == "pass"
     assert rollout["observed"]["mode"] == "columnar_v1"
+
+
+def test_unforced_rollout_modes_warn_but_do_not_fail() -> None:
+    """`configured` (and the legacy force) are safe operator choices — the
+    gate flags them as unproven for a columnar deployment, nothing more."""
+    for mode in ("configured", "legacy_osmnx_xml"):
+        config = DeploymentConfig(executor={"network_backend_rollout_mode": mode})
+        rollout = next(
+            item
+            for item in _evaluate(config)["checks"]
+            if item["name"] == "network_rollout_mode"
+        )
+        assert rollout["status"] == "warn"
