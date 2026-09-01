@@ -121,6 +121,19 @@ class PostgresProjectConfigRepository:
         ).fetchone()
         return row is not None
 
+    def _lock_codename_namespace(self, conn: Any, owner_id: str | None) -> None:
+        """Serialise codename allocation for one owner's namespace.
+
+        Transaction-scoped advisory lock, keyed by deployment schema + owner:
+        released at commit, so the next allocator reads the winner's committed
+        row and picks the next free suffix instead of the same one.
+        """
+        conn.execute(
+            "SELECT pg_advisory_xact_lock(hashtextextended("
+            "current_schema() || ':codename:' || COALESCE(%s, ''), 0))",
+            (owner_id,),
+        )
+
     # --- protocol ---------------------------------------------------
 
     def save_intent(
@@ -190,9 +203,15 @@ class PostgresProjectConfigRepository:
         resolved_sources_json = resolve_project_sources_json(config)
 
         with self._connections.connection() as conn, conn.transaction():
+            # FOR UPDATE, not a bare existence probe: the row lock serialises
+            # every snapshot writer for this project, so two concurrent
+            # snapshots with DIFFERENT hashes cannot read the same
+            # MAX(config_version). The lock costs nothing extra — the probe
+            # already read the row.
             if (
                 conn.execute(
-                    "SELECT 1 FROM projects WHERE id = %s", (project_id,)
+                    "SELECT 1 FROM projects WHERE id = %s FOR UPDATE",
+                    (project_id,),
                 ).fetchone()
                 is None
             ):
@@ -204,34 +223,53 @@ class PostgresProjectConfigRepository:
             # config both see no row and both insert. ON CONFLICT makes the
             # index the arbiter, and the version number is computed inside the
             # same statement so it cannot be read stale either.
+            #
+            # The retry exists for the version constraint
+            # (ux_project_config_snapshot_version), not the hash one: with the
+            # row lock above it is a backstop expected never to fire. Each
+            # attempt runs in a SAVEPOINT (`conn.transaction()`), because a
+            # UniqueViolation aborts the enclosing transaction and a bare
+            # retry would raise InFailedSqlTransaction.
+            for attempt in range(3):
+                try:
+                    with conn.transaction(), dict_cursor(conn) as cur:
+                        cur.execute(
+                            "INSERT INTO project_config_snapshot (id, "
+                            "project_id, config_version, config_hash, "
+                            "config_json, resolved_sources_json, source, "
+                            "code_version, created_by, created_at) "
+                            "SELECT %s, %s, "
+                            "COALESCE(MAX(config_version), 0) + 1, "
+                            "%s, %s, %s, %s, %s, %s, %s "
+                            "FROM project_config_snapshot WHERE project_id = %s "
+                            "ON CONFLICT (project_id, config_hash) DO NOTHING "
+                            f"RETURNING {_SNAPSHOT_COLUMNS}",
+                            (
+                                new_row_id(),
+                                project_id,
+                                config_hash,
+                                Jsonb(json.loads(canonical_json)),
+                                Jsonb(json.loads(resolved_sources_json)),
+                                source,
+                                code_version,
+                                created_by,
+                                datetime.now(UTC),
+                                project_id,
+                            ),
+                        )
+                        inserted = cur.fetchone()
+                    break
+                except UniqueViolation as exc:
+                    if (
+                        exc.diag.constraint_name != "ux_project_config_snapshot_version"
+                        or attempt == 2
+                    ):
+                        raise
+            if inserted is not None:
+                return _snapshot(inserted)
+            # DO NOTHING fired: the row already exists, which is the
+            # idempotent case the port promises to return rather than raise.
             with dict_cursor(conn) as cur:
-                cur.execute(
-                    "INSERT INTO project_config_snapshot (id, project_id, "
-                    "config_version, config_hash, config_json, "
-                    "resolved_sources_json, source, code_version, created_by, "
-                    "created_at) SELECT %s, %s, "
-                    "COALESCE(MAX(config_version), 0) + 1, %s, %s, %s, %s, %s, %s, %s "
-                    "FROM project_config_snapshot WHERE project_id = %s "
-                    "ON CONFLICT (project_id, config_hash) DO NOTHING "
-                    f"RETURNING {_SNAPSHOT_COLUMNS}",
-                    (
-                        new_row_id(),
-                        project_id,
-                        config_hash,
-                        Jsonb(json.loads(canonical_json)),
-                        Jsonb(json.loads(resolved_sources_json)),
-                        source,
-                        code_version,
-                        created_by,
-                        datetime.now(UTC),
-                        project_id,
-                    ),
-                )
-                inserted = cur.fetchone()
-                if inserted is not None:
-                    return _snapshot(inserted)
-                # DO NOTHING fired: the row already exists, which is the
-                # idempotent case the port promises to return rather than raise.
                 cur.execute(
                     f"SELECT {_SNAPSHOT_COLUMNS} FROM project_config_snapshot "
                     "WHERE project_id = %s AND config_hash = %s",
@@ -334,32 +372,52 @@ class PostgresProjectConfigRepository:
         """
         now = datetime.now(UTC)
         with self._connections.connection() as conn, conn.transaction():
-            assigned = free_codename(
-                codename,
-                is_taken=lambda c: self._codename_taken_by_other(
-                    conn, c, project_id, owner_id
-                ),
-            )
-            conn.execute(
-                "INSERT INTO projects (id, codename, name, created_at, owner_id, "
-                "draft_config_json, origin_template_id, origin_template_version, "
-                "origin_template_hash, creation_idempotency_key, "
-                "creation_request_fingerprint) "
-                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
-                (
-                    project_id,
-                    assigned,
-                    name,
-                    now,
-                    owner_id,
-                    Jsonb({**config, "codename": assigned}),
-                    origin.template_id,
-                    origin.template_version,
-                    origin.template_hash,
-                    origin.idempotency_key,
-                    origin.request_fingerprint,
-                ),
-            )
+            # `free_codename` is a read-then-insert with nothing to lock (the
+            # row does not exist yet), so N concurrent creations for one owner
+            # all read the same committed state, all pick the same free name,
+            # and lose one round per retry — a thundering herd 3 attempts
+            # cannot outlast. The owner-namespace advisory lock serialises
+            # allocation instead (released at commit, so each waiter sees the
+            # winner's row); the savepoint retry stays as the backstop and
+            # `ux_projects_owner_codename` stays the final arbiter.
+            self._lock_codename_namespace(conn, owner_id)
+            for attempt in range(3):
+                assigned = free_codename(
+                    codename,
+                    is_taken=lambda c: self._codename_taken_by_other(
+                        conn, c, project_id, owner_id
+                    ),
+                )
+                try:
+                    with conn.transaction():
+                        conn.execute(
+                            "INSERT INTO projects (id, codename, name, "
+                            "created_at, owner_id, draft_config_json, "
+                            "origin_template_id, origin_template_version, "
+                            "origin_template_hash, creation_idempotency_key, "
+                            "creation_request_fingerprint) "
+                            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                            (
+                                project_id,
+                                assigned,
+                                name,
+                                now,
+                                owner_id,
+                                Jsonb({**config, "codename": assigned}),
+                                origin.template_id,
+                                origin.template_version,
+                                origin.template_hash,
+                                origin.idempotency_key,
+                                origin.request_fingerprint,
+                            ),
+                        )
+                    break
+                except UniqueViolation as exc:
+                    if (
+                        exc.diag.constraint_name != "ux_projects_owner_codename"
+                        or attempt == 2
+                    ):
+                        raise codename_conflict(assigned) from exc
         return ProjectRecord(
             id=project_id,
             codename=assigned,
@@ -437,31 +495,54 @@ class PostgresProjectConfigRepository:
 
             if existing is None:
                 # Creation must not fail on a name clash: several blank projects
-                # share the default codename. Uniquify instead. The row lock the
-                # transaction takes is what serialises check-then-insert, where
-                # the baseline needs DuckDB's process-wide lock.
-                assigned = free_codename(
-                    codename,
-                    is_taken=lambda c: self._codename_taken_by_other(
-                        conn, c, project_id, owner_id
-                    ),
-                )
-                payload = (
-                    config
-                    if assigned == codename
-                    else {
-                        **config,
-                        "codename": assigned,
-                    }
-                )
-                # owner_id is stamped on INSERT only: never rewritten by a later
-                # autosave, so ownership cannot be silently reassigned through
-                # the draft path.
-                conn.execute(
-                    "INSERT INTO projects (id, codename, name, created_at, "
-                    "draft_config_json, owner_id) VALUES (%s, %s, %s, %s, %s, %s)",
-                    (project_id, assigned, name, now, Jsonb(payload), owner_id),
-                )
+                # share the default codename. Uniquify instead. NOTE the FOR
+                # UPDATE above locked NOTHING on this path — the row does not
+                # exist — so `free_codename`'s read-then-insert is unprotected.
+                # The owner-namespace advisory lock serialises concurrent
+                # creations (see `create_from_template` for the thundering-herd
+                # reasoning); the savepoint retry is the backstop and
+                # `ux_projects_owner_codename` the final arbiter.
+                self._lock_codename_namespace(conn, owner_id)
+                for attempt in range(3):
+                    assigned = free_codename(
+                        codename,
+                        is_taken=lambda c: self._codename_taken_by_other(
+                            conn, c, project_id, owner_id
+                        ),
+                    )
+                    payload = (
+                        config
+                        if assigned == codename
+                        else {
+                            **config,
+                            "codename": assigned,
+                        }
+                    )
+                    try:
+                        # owner_id is stamped on INSERT only: never rewritten
+                        # by a later autosave, so ownership cannot be silently
+                        # reassigned through the draft path.
+                        with conn.transaction():
+                            conn.execute(
+                                "INSERT INTO projects (id, codename, name, "
+                                "created_at, draft_config_json, owner_id) "
+                                "VALUES (%s, %s, %s, %s, %s, %s)",
+                                (
+                                    project_id,
+                                    assigned,
+                                    name,
+                                    now,
+                                    Jsonb(payload),
+                                    owner_id,
+                                ),
+                            )
+                        break
+                    except UniqueViolation as exc:
+                        if (
+                            exc.diag.constraint_name != "ux_projects_owner_codename"
+                            or attempt == 2
+                        ):
+                            raise codename_conflict(assigned) from exc
                 return ProjectRecord(
                     id=project_id,
                     codename=assigned,
