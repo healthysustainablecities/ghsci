@@ -69,6 +69,33 @@ _RETIRED_SETTINGS: dict[str, frozenset[str]] = {
             # assignment retired with it.
             "network_backend_canary_percent",
             "network_backend_canary_salt",
+            # Declared limits nothing ever enforced — the same hazard the
+            # body_size_limit_mb fix closed: a knob that reads as a bound
+            # and bounds nothing.
+            "io_concurrency",
+            "apply_concurrency_per_project",
+        }
+    ),
+    "server": frozenset(
+        {
+            # The bind address is uvicorn's --host/--port; these were
+            # documented as inert, which is what retirement is for.
+            "host",
+            "port",
+            # Unenforced timeouts (uvicorn is launched by CLI, no flag is
+            # derived from these).
+            "timeout_keep_alive_s",
+            "timeout_graceful_shutdown_s",
+            "request_timeout_default_s",
+        }
+    ),
+    "lineage": frozenset(
+        {
+            # Per-task emission was never implemented; the HTTP transport
+            # (which endpoint_url would configure) is a reserved v1.x slice
+            # that raises at startup.
+            "emit_per_task",
+            "endpoint_url",
         }
     ),
 }
@@ -290,12 +317,10 @@ class ExecutorSettings(BaseModel):
         return _drop_retired("executor", data)
 
     cpu_workers: int = Field(default_factory=lambda: max(1, (os.cpu_count() or 2) - 1))
-    io_concurrency: int = 16
-    apply_concurrency_per_project: int = 1
     max_concurrent_applies: int = Field(default=3, ge=1)
     """Box-wide ceiling on simultaneously executing apply workers (§8.4).
 
-    ``apply_concurrency_per_project`` bounds one project; nothing bounded the
+    The apply queue serialises each project on its own; nothing bounded the
     *host*. That was tolerable while one shared unauthenticated instance meant
     one person at a keyboard, and stops being tolerable the moment several
     users each start a workflow: every apply loads GDAL/GEOS/PROJ/OSMnx and
@@ -445,11 +470,11 @@ class ExecutorSettings(BaseModel):
 class ServerSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    host: str = "0.0.0.0"  # noqa: S104 — operator-controlled bind address
-    port: int = 8000
-    timeout_keep_alive_s: int = 2
-    timeout_graceful_shutdown_s: int = 10
-    request_timeout_default_s: int = 30
+    @model_validator(mode="before")
+    @classmethod
+    def _ignore_retired(cls, data: Any) -> Any:
+        return _drop_retired("server", data)
+
     body_size_limit_mb: int = 10
     # API-request admission to the process-serialized DuckDB execution gate
     # (ghsci.api.db_gate). These govern request admission, not the executor.
@@ -514,10 +539,13 @@ class CorsSettings(BaseModel):
 class LineageSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    @model_validator(mode="before")
+    @classmethod
+    def _ignore_retired(cls, data: Any) -> Any:
+        return _drop_retired("lineage", data)
+
     transport: Literal["file", "http"] = "file"
     file_path: Path | None = Path("logs/openlineage")
-    endpoint_url: AnyUrl | None = None
-    emit_per_task: bool = False
 
 
 class LoggingSettings(BaseModel):
