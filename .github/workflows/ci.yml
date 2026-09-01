@@ -237,10 +237,47 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  # One job, two backends (ADR 0007 invariant 5: the server edition carries
+  # its OWN certification). Same HEAD-vs-merge-base, same-runner design in
+  # both cells; the postgres cell differs only in the PostGIS service, the
+  # [server] extra, CERT_BACKEND, a schema-drop before the base seeds, and
+  # report names. The service container is skipped on the duckdb cell via the
+  # empty-image expression.
   indicator-perf:
-    name: Indicator performance (city-scale certification)
+    name: Indicator performance (${{ matrix.backend }} certification)
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: ${{ matrix.timeout }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - backend: duckdb
+            timeout: 20
+            extras: test
+            prefix: ""
+            artifact: indicator-certification-melbourne
+          - backend: postgres
+            timeout: 25
+            extras: test,server
+            prefix: pg-
+            artifact: indicator-certification-melbourne-postgres
+            pg-image: postgis/postgis:17-3.5
+    services:
+      postgis:
+        image: ${{ matrix.pg-image || '' }}
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: ghsci_cert
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      GHSCI_TEST_POSTGRES_DSN: ${{ matrix.backend == 'postgres' && 'postgresql://postgres:postgres@127.0.0.1:5432/ghsci_cert' || '' }}
     steps:
       # Full history: the timing gate compares this commit against its merge
       # base, and a shallow clone has no merge base to find.
@@ -263,7 +300,7 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -e .[test]
+          pip install -e .[${{ matrix.extras }}]
 
       # Machine-independent, and therefore the part that always gates: this runs
       # the production IndicatorWorker path end to end and asserts the canonical
@@ -277,19 +314,21 @@ jobs:
       # does not apply.
       - name: Certify HEAD (both relational classes)
         run: |
-          make test-perf-certify CERT_SCALE=melbourne CERT_TRIALS=3 \
-            CERT_SLUG=local_walkability CERT_OUTPUT=reports/certification/head-mean.json
-          make test-perf-certify CERT_SCALE=melbourne CERT_TRIALS=3 \
-            CERT_SLUG=pop_walkability CERT_OUTPUT=reports/certification/head-weighted.json
+          make test-perf-certify CERT_BACKEND=${{ matrix.backend }} \
+            CERT_SCALE=melbourne CERT_TRIALS=3 CERT_SLUG=local_walkability \
+            CERT_OUTPUT=reports/certification/head-${{ matrix.prefix }}mean.json
+          make test-perf-certify CERT_BACKEND=${{ matrix.backend }} \
+            CERT_SCALE=melbourne CERT_TRIALS=3 CERT_SLUG=pop_walkability \
+            CERT_OUTPUT=reports/certification/head-${{ matrix.prefix }}weighted.json
 
       # Timing is a RATIO against the base, so both measurements must come from
       # the same runner — a stored baseline from another machine would fail every
       # comparison regardless of what changed (see docs/architecture/BENCHMARKS.md).
       # The base is measured from a worktree with PYTHONPATH pointing at its own
       # src/, so it runs its own code rather than the editable install of HEAD.
-      # It builds its OWN fixture rather than sharing HEAD's: the fixture now
-      # ships a seeded upstream that only the current harness knows to clear, so
-      # an older harness handed HEAD's fixture would hit the duplicate guard and
+      # It builds its OWN fixture rather than sharing HEAD's (postgres: seeds its
+      # own schema, dropped first so the deterministic name is free): an older
+      # harness handed HEAD's fixture would hit the duplicate guard and
       # "certify" a stored result without running a kernel.
       - name: Measure the merge base on this same runner
         id: base
@@ -300,11 +339,22 @@ jobs:
           echo "base commit: $BASE"
           git worktree add /tmp/base-tree "$BASE"
           cd /tmp/base-tree
+          if [ "${{ matrix.backend }}" = "postgres" ]; then
+            PYTHONPATH=/tmp/base-tree/src python - <<'PYEOF'
+          import os, psycopg
+          with psycopg.connect(os.environ["GHSCI_TEST_POSTGRES_DSN"], autocommit=True) as conn:
+              for suffix in ("", "_catalog", "_curated", "_serving"):
+                  conn.execute(f'DROP SCHEMA IF EXISTS "ghsci_cert_melbourne{suffix}" CASCADE')
+          PYEOF
+            FIXTURE=/tmp/base-cert/melbourne_pg
+          else
+            FIXTURE=/tmp/base-cert/melbourne.duckdb
+          fi
           PYTHONPATH=/tmp/base-tree/src python -m tests.perf.certify_indicator_execution \
-            prepare --scale melbourne --fixture /tmp/base-cert/melbourne.duckdb
+            prepare --backend ${{ matrix.backend }} --scale melbourne --fixture "$FIXTURE"
           PYTHONPATH=/tmp/base-tree/src python -m tests.perf.certify_indicator_execution \
-            run --fixture /tmp/base-cert/melbourne.duckdb \
-            --output "$GITHUB_WORKSPACE/reports/certification/base-mean.json" --trials 3
+            run --fixture "$FIXTURE" \
+            --output "$GITHUB_WORKSPACE/reports/certification/base-${{ matrix.prefix }}mean.json" --trials 3
 
       # A regression gate, not an improvement gate: parity passes, a slowdown
       # does not. Skipped (loudly) when the base could not be measured or the
@@ -314,136 +364,29 @@ jobs:
       - name: Gate against the merge base
         run: |
           set -euo pipefail
-          if [ ! -f reports/certification/base-mean.json ]; then
-            echo "::warning::perf timing gate SKIPPED — the merge base could not be"
-            echo "::warning::measured (harness changed, or base predates it)."
+          if [ ! -f reports/certification/base-${{ matrix.prefix }}mean.json ]; then
+            echo "::warning::${{ matrix.backend }} perf timing gate SKIPPED — the merge base"
+            echo "::warning::could not be measured (harness changed, or base predates it)."
             echo "::warning::HEAD certification still ran and passed."
             exit 0
           fi
-          BASE_ID=$(python -c "import json,sys; print(json.load(open(sys.argv[1]))['fixture_identity'])" reports/certification/base-mean.json)
-          HEAD_ID=$(python -c "import json,sys; print(json.load(open(sys.argv[1]))['fixture_identity'])" reports/certification/head-mean.json)
+          BASE_ID=$(python -c "import json,sys; print(json.load(open(sys.argv[1]))['fixture_identity'])" reports/certification/base-${{ matrix.prefix }}mean.json)
+          HEAD_ID=$(python -c "import json,sys; print(json.load(open(sys.argv[1]))['fixture_identity'])" reports/certification/head-${{ matrix.prefix }}mean.json)
           if [ "$BASE_ID" != "$HEAD_ID" ]; then
-            echo "::warning::perf timing gate SKIPPED — fixture identity differs, so the"
-            echo "::warning::two measurements are not comparable. This PR changed the"
-            echo "::warning::seeder or the harness."
+            echo "::warning::${{ matrix.backend }} perf timing gate SKIPPED — fixture identity"
+            echo "::warning::differs, so the two measurements are not comparable. This PR"
+            echo "::warning::changed the seeder or the harness."
             exit 0
           fi
           make test-perf-certify-compare CERT_MODE=regression \
-            BASELINE=reports/certification/base-mean.json \
-            CANDIDATE=reports/certification/head-mean.json
+            BASELINE=reports/certification/base-${{ matrix.prefix }}mean.json \
+            CANDIDATE=reports/certification/head-${{ matrix.prefix }}mean.json
 
       - name: Upload certification reports
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: indicator-certification-melbourne
-          path: reports/certification/*.json
-          if-no-files-found: warn
-          retention-days: 14
-
-  # ADR 0007 invariant 5: the server edition carries its OWN certification.
-  # Same HEAD-vs-merge-base, same-runner design as the DuckDB job above; the
-  # fixture is a schema in the job's PostGIS service rather than a file, and
-  # each side seeds its own schema (the identities must match to compare).
-  indicator-perf-postgres:
-    name: Indicator performance (server edition certification)
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    services:
-      postgis:
-        image: postgis/postgis:17-3.5
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: ghsci_cert
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 12
-    env:
-      GHSCI_TEST_POSTGRES_DSN: postgresql://postgres:postgres@127.0.0.1:5432/ghsci_cert
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-
-      - name: Cache pip
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/pip
-          key: ${{ runner.os }}-pip-${{ hashFiles('pyproject.toml') }}
-          restore-keys: ${{ runner.os }}-pip-
-
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -e .[test,server]
-
-      - name: Certify HEAD (both relational classes, server edition)
-        run: |
-          make test-perf-certify CERT_BACKEND=postgres CERT_SCALE=melbourne \
-            CERT_TRIALS=3 CERT_SLUG=local_walkability \
-            CERT_OUTPUT=reports/certification/head-pg-mean.json
-          make test-perf-certify CERT_BACKEND=postgres CERT_SCALE=melbourne \
-            CERT_TRIALS=3 CERT_SLUG=pop_walkability \
-            CERT_OUTPUT=reports/certification/head-pg-weighted.json
-
-      - name: Measure the merge base on this same runner
-        id: base
-        continue-on-error: true
-        run: |
-          set -euo pipefail
-          BASE=$(git merge-base HEAD "origin/${{ github.base_ref || 'main' }}")
-          echo "base commit: $BASE"
-          git worktree add /tmp/base-tree "$BASE"
-          cd /tmp/base-tree
-          # The base seeds its OWN schema (its seeder defines its identity);
-          # drop HEAD's first so the deterministic schema name is free.
-          PYTHONPATH=/tmp/base-tree/src python - <<'PYEOF'
-          import os, psycopg
-          with psycopg.connect(os.environ["GHSCI_TEST_POSTGRES_DSN"], autocommit=True) as conn:
-              for suffix in ("", "_catalog", "_curated", "_serving"):
-                  conn.execute(f'DROP SCHEMA IF EXISTS "ghsci_cert_melbourne{suffix}" CASCADE')
-          PYEOF
-          PYTHONPATH=/tmp/base-tree/src python -m tests.perf.certify_indicator_execution \
-            prepare --backend postgres --scale melbourne --fixture /tmp/base-cert/melbourne_pg
-          PYTHONPATH=/tmp/base-tree/src python -m tests.perf.certify_indicator_execution \
-            run --fixture /tmp/base-cert/melbourne_pg \
-            --output "$GITHUB_WORKSPACE/reports/certification/base-pg-mean.json" --trials 3
-
-      - name: Gate against the merge base
-        run: |
-          set -euo pipefail
-          if [ ! -f reports/certification/base-pg-mean.json ]; then
-            echo "::warning::server-edition perf gate SKIPPED — the merge base could"
-            echo "::warning::not be measured (harness changed, or base predates it)."
-            echo "::warning::HEAD certification still ran and passed."
-            exit 0
-          fi
-          BASE_ID=$(python -c "import json,sys; print(json.load(open(sys.argv[1]))['fixture_identity'])" reports/certification/base-pg-mean.json)
-          HEAD_ID=$(python -c "import json,sys; print(json.load(open(sys.argv[1]))['fixture_identity'])" reports/certification/head-pg-mean.json)
-          if [ "$BASE_ID" != "$HEAD_ID" ]; then
-            echo "::warning::server-edition perf gate SKIPPED — fixture identity"
-            echo "::warning::differs; this PR changed the seeder or the harness."
-            exit 0
-          fi
-          make test-perf-certify-compare CERT_MODE=regression \
-            BASELINE=reports/certification/base-pg-mean.json \
-            CANDIDATE=reports/certification/head-pg-mean.json
-
-      - name: Upload certification reports
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: indicator-certification-melbourne-postgres
+          name: ${{ matrix.artifact }}
           path: reports/certification/*.json
           if-no-files-found: warn
           retention-days: 14
