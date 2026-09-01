@@ -15,8 +15,6 @@ stand-in below.
 
 from __future__ import annotations
 
-from typing import get_protocol_members
-
 import pytest
 
 from ghsci.orchestration.events import (
@@ -34,14 +32,18 @@ pytestmark = pytest.mark.unit
 def _offers(obj: object, protocol: type) -> bool:
     """Whether ``obj`` provides every member the protocol declares.
 
-    `get_protocol_members` keeps the protocol definition as the single source of
+    `__protocol_attrs__` keeps the protocol definition as the single source of
     truth, so adding a method to a port cannot leave this test asserting the old
     shape. Deliberately not `isinstance`: that needs `@runtime_checkable`, and
     decorating production types to suit a test is the wrong direction — mypy
     already verifies conformance at the annotated slots in `events.py` and
     `worker_adapters.py`, including signatures, which `isinstance` never checks.
     """
-    return all(callable(getattr(obj, m, None)) for m in get_protocol_members(protocol))
+    # `__protocol_attrs__`, not `typing.get_protocol_members`: that helper is
+    # 3.13+ while `requires-python` is >=3.12, so importing it fails on the
+    # version CI actually runs. Same set of names — it is what the 3.13 helper
+    # reads under the hood.
+    return all(callable(getattr(obj, m, None)) for m in protocol.__protocol_attrs__)
 
 
 def test_the_in_process_bus_offers_all_three_capabilities() -> None:
