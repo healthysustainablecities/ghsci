@@ -153,16 +153,6 @@ CREATE TYPE generation_domain AS ENUM (
 
 -- ---- Shared registries (no project_id — see [D1] above) -----------
 
-CREATE TABLE @catalog@.dataset_preset (
-    id                       TEXT     PRIMARY KEY,  -- snake_case slug
-    loader                   TEXT     NOT NULL,
-    default_params_json      JSONB    NOT NULL DEFAULT '{}',
-    metadata_json            JSONB    NOT NULL DEFAULT '{}',
-    display_order            INTEGER  NOT NULL DEFAULT 0,
-    available_from           DATE,
-    available_to             DATE
-);
-
 CREATE TABLE @curated@.indicator_definition (
     slug                    TEXT     PRIMARY KEY,
     name                    TEXT     NOT NULL,
@@ -253,10 +243,7 @@ CREATE TABLE @catalog@.data_source (
     storage_type                source_storage_type     NOT NULL,
     integration_role            source_integration_role NOT NULL,
     loader                      TEXT NOT NULL,
-    -- [UNMIRROR] A real foreign key. The baseline calls this "FK-style by slug"
-    -- and leaves it unenforced because DuckDB has no cross-schema foreign keys;
-    -- catalog.dataset_preset is in another schema. Postgres has them.
-    preset_id                   TEXT REFERENCES @catalog@.dataset_preset(id),
+    preset_id                   TEXT,
     title                       TEXT NOT NULL,
     short_name                  TEXT,
     citations_json              JSONB NOT NULL DEFAULT '[]',

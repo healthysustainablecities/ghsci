@@ -43,7 +43,6 @@ _ALL_MIGRATIONS = tuple(_MIGRATIONS / name for name in MIGRATION_ORDER)
 # Copied from tests/contract/duckdb/test_schema_invariants.py so that a table
 # dropped in translation fails here rather than being silently absent.
 _BASELINE_TABLES = {
-    "catalog.dataset_preset",
     "catalog.data_source",
     "catalog.ingestion_run",
     "catalog.ingestion_quarantine",
@@ -75,7 +74,6 @@ _BASELINE_TABLES = {
 # which manifest was last synced (a hash of the same code).
 _SHARED_REGISTRIES = {
     "catalog.indicator_catalog_sync",
-    "catalog.dataset_preset",
     "curated.indicator_definition",
     "curated.indicator_input",
     "curated.indicator_dependency",
