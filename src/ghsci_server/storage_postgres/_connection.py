@@ -431,6 +431,18 @@ class PostgresConnections:
                 )
 
     # -- use ---------------------------------------------------------
+    #
+    # The reentrancy rule for everything below: a PRIVATE helper takes the
+    # caller's `conn`; only public methods may check one out. A helper that
+    # borrows a second pooled connection while its caller holds one deadlocks
+    # a (perfectly valid) max_size=1 pool and reads a different snapshot.
+    # `unit_of_work` is the sanctioned exception — `connection()` inside one
+    # reuses the claimed connection via the context variable.
+
+    @property
+    def in_unit_of_work(self) -> bool:
+        """Whether this context is inside an open unit of work."""
+        return _ACTIVE.get() is not None
 
     @contextmanager
     def connection(self) -> Iterator[psycopg.Connection[Any]]:

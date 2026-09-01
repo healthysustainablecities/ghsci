@@ -122,7 +122,10 @@ class PostgresIndicatorResultRepository:
         lineage_json: dict[str, Any] | None = None,
     ) -> IndicatorResultSetRow:
         with self._connections.connection() as conn, conn.transaction():
-            existing = self.find_active_result_set(
+            # On the held connection: a second checkout here deadlocks a
+            # max_size=1 pool, and would read a different snapshot besides.
+            existing = self._find_active(
+                conn,
                 indicator_slug=indicator_slug,
                 input_fingerprint=input_fingerprint,
                 scenario_id=scenario_id,
@@ -279,8 +282,26 @@ class PostgresIndicatorResultRepository:
         scenario_id: ScenarioId | None,
         network_mode: str | None = None,
     ) -> IndicatorResultSetRow | None:
+        with self._connections.connection() as conn:
+            return self._find_active(
+                conn,
+                indicator_slug=indicator_slug,
+                input_fingerprint=input_fingerprint,
+                scenario_id=scenario_id,
+                network_mode=network_mode,
+            )
+
+    def _find_active(
+        self,
+        conn: Any,
+        *,
+        indicator_slug: str,
+        input_fingerprint: str,
+        scenario_id: ScenarioId | None,
+        network_mode: str | None = None,
+    ) -> IndicatorResultSetRow | None:
         scen_clause, scen_params = _scenario_predicate(scenario_id)
-        with self._connections.connection() as conn, dict_cursor(conn) as cur:
+        with dict_cursor(conn) as cur:
             cur.execute(
                 f"SELECT {_SET_COLUMNS} FROM indicator_result_set "
                 "WHERE project_id = %s AND indicator_slug = %s "
