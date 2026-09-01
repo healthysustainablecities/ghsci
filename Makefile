@@ -42,7 +42,7 @@ help:
 	@echo "  test-network     live upstream smoke tests (explicit / scheduled)"
 	@echo "  test-e2e         Tier 5 only — apply smoke / E2E"
 	@echo "  test-perf        performance / benchmark tests"
-	@echo "  test-web-e2e     frontend Playwright suite (manual, pre-release; needs live API + analysed project)"
+	@echo "  test-web-e2e     frontend Playwright suite (local dev, or GHSCI_E2E_BASE_URL=https://... for a deployment)"
 	@echo ""
 	@echo "  lint             ruff + check formatting"
 	@echo "  type-check       mypy"
