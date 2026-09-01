@@ -109,19 +109,30 @@ def rig(tmp_path: Any) -> Iterator[tuple[Any, Any]]:
         backend.close()
 
 
-@pytest.mark.parametrize("slug", ["cell", "sparse_cell"])
-def test_the_tile_intersect_reads_the_gist_index(rig: Any, slug: str) -> None:
+def test_the_dense_tile_intersect_reads_the_gist_index(rig: Any) -> None:
     backend, pid = rig
     with backend._connections.connection() as conn:  # noqa: SLF001 - test rig
         plan = "\n".join(
             str(row[0])
             for row in conn.execute(
                 "EXPLAIN (COSTS OFF) " + _TILE_PREDICATE,
-                (pid, slug, 13, 4096, 4096, 4326),
+                (pid, "cell", 13, 4096, 4096, 4326),
             ).fetchall()
         )
     assert "gix_feature_geometry" in plan, plan
     assert "Seq Scan on feature" not in plan, plan
+
+
+def test_the_sparse_tile_query_executes(rig: Any) -> None:
+    """No plan-shape assertion at five rows — a planner is free to prefer a
+    sequential scan on a tiny table, and that choice is correct. The dense
+    fixture above is where the index requirement is load-bearing."""
+    backend, pid = rig
+    with backend._connections.connection() as conn:  # noqa: SLF001 - test rig
+        rows = conn.execute(
+            _TILE_PREDICATE, (pid, "sparse_cell", 13, 4096, 4096, 4326)
+        ).fetchall()
+    assert isinstance(rows, list)
 
 
 def test_dense_tile_explain_analyze_smoke(rig: Any) -> None:
