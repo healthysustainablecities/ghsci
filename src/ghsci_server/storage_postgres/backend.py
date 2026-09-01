@@ -139,6 +139,7 @@ class PostgresBackend:
         idle_in_transaction_timeout_s: int = 300,
         statement_timeout_s: int = 0,
         timeout_s: float = 30.0,
+        app_dsn: str | None = None,
         deployment: DeploymentConfig | None = None,
     ) -> None:
         self._connections = PostgresConnections(
@@ -150,6 +151,7 @@ class PostgresBackend:
             idle_in_transaction_timeout_s=idle_in_transaction_timeout_s,
             statement_timeout_s=statement_timeout_s,
             timeout_s=timeout_s,
+            app_dsn=app_dsn,
         )
         # open() bootstraps on a direct connection BEFORE the pool exists, so
         # a migration failure leaks nothing and the first pooled connection is
