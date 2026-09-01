@@ -3,8 +3,8 @@
 
 1. ``values_at`` == the curated grid's containment-derived stamp for 100 % of
    probes — including deliberately constructed pixel-edge and corner ties,
-   where both must pick the lowest row-major cell (the STRtree oracle is
-   SamplePointLoader's own ``_find_container_via_tree``).
+   where both must pick the lowest row-major cell (the oracle is
+   SamplePointLoader's own ``_covering_cells`` containment kernel).
 2. ``regional_total`` == ``sum(population_total x
    analysis_region_overlap_fraction)`` over the array-ops grid output within
    1e-9 relative.
@@ -55,9 +55,10 @@ def test_values_at_matches_containment_stamp_everywhere(
     cells = _grid(raster_4326, tmp_path)
     polys = [shapely.from_wkb(bytes.fromhex(c.geometry_wkb_hex)) for c in cells]
     pops = [c.attributes_json["population_total"] for c in cells]
-    loader = SamplePointLoader()
-    tree = loader._build_cell_tree(list(zip(range(len(polys)), polys, strict=True)))
-    cell_polygons = list(zip(range(len(polys)), polys, strict=True))
+    from shapely.strtree import STRtree
+
+    geoms = np.array(polys, dtype=object)
+    tree = STRtree(polys)
 
     by_rowcol = {
         (c.attributes_json["row"], c.attributes_json["col"]): c.attributes_json[
@@ -107,13 +108,14 @@ def test_values_at_matches_containment_stamp_everywhere(
 
     surface = PopulationSurface(raster_4326)
     got = surface.values_at(np.asarray(probes))
+    oracle = SamplePointLoader._covering_cells(  # noqa: SLF001
+        np.array([sg.Point(x, y) for x, y in probes], dtype=object), geoms
+    )
 
     n_checked = n_tie_checked = 0
     for i, (x, y) in enumerate(probes):
-        oracle_idx = loader._find_container_via_tree(
-            sg.Point(x, y), tree, cell_polygons
-        )
-        if oracle_idx is None:
+        oracle_idx = int(oracle[i])
+        if oracle_idx < 0:
             continue  # outside the emitted grid
         is_tie_probe = i >= n_random
         if not is_tie_probe:
