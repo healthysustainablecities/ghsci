@@ -5,7 +5,6 @@
 // read beside, and keeping the noun ("Prepare data") away from the gerund
 // ("Preparing data") is what let three spellings of each appear.
 import type { WorkflowPhase } from '$lib/api/workflow';
-import { phaseActivity } from './vocabulary';
 
 const EXECUTING = new Set(['ready', 'running', 'cancelling']);
 
