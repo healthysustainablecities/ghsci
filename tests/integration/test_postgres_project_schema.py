@@ -94,7 +94,9 @@ def _render(ddl: str) -> str:
     """
     for token in ("catalog", "curated", "serving"):
         ddl = ddl.replace(f"@{token}@", token)
-    return ddl
+    # The global tier is unqualified DDL (0001) that lands in the default
+    # search_path; later migrations that NAME it (0006) mean the same place.
+    return ddl.replace("@global@", "public")
 
 
 @pytest.fixture(scope="module")
