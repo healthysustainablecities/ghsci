@@ -151,33 +151,34 @@ class PostgresBackend:
             statement_timeout_s=statement_timeout_s,
             timeout_s=timeout_s,
         )
+        # open() bootstraps on a direct connection BEFORE the pool exists, so
+        # a migration failure leaks nothing and the first pooled connection is
+        # born with the enum loaders configured.
         self._connections.open()
-        # From here the object owns an open pool and a liveness connection. A
-        # bootstrap failure (checksum drift, migration error) used to leak
-        # both on every attempt of a crash-looping startup.
+        # From here the object owns an open pool and a liveness connection;
+        # any construction failure must close them (a crash-looping startup
+        # otherwise leaks max_size + 1 server connections per attempt).
         try:
-            self._connections.bootstrap()
+            # A project's artifacts live on the filesystem whichever engine
+            # holds its rows, so this is the same neutral helper the baseline
+            # uses. It needs the deployment for the paths; a handle built
+            # without one (the contract fixtures) deletes rows only — which is
+            # all there is to delete when nothing has written an artifact.
+            self.project_lifecycle = (
+                ProjectLifecycle(deployment) if deployment is not None else None
+            )
+            self.project_config: ProjectConfigRepository = (
+                PostgresProjectConfigRepository(self._connections)
+            )
+            self.run: RunRepository = PostgresRunRepository(self._connections)
+            self.task: TaskRepository = PostgresTaskRepository(self._connections)
+            self.incident: _IncidentRepo = PostgresIncidentRepository(self._connections)
+            self.project_layers_manifest: ProjectLayersManifestRepository = (
+                PostgresProjectLayersManifestRepository(self._connections)
+            )
         except BaseException:
             self._connections.close()
             raise
-        # A project's artifacts live on the filesystem whichever engine holds
-        # its rows, so this is the same neutral helper the baseline uses. It
-        # needs the deployment for the paths; a handle built without one (the
-        # contract fixtures) deletes rows only — which is all there is to
-        # delete when nothing has written an artifact.
-        self.project_lifecycle = (
-            ProjectLifecycle(deployment) if deployment is not None else None
-        )
-
-        self.project_config: ProjectConfigRepository = PostgresProjectConfigRepository(
-            self._connections
-        )
-        self.run: RunRepository = PostgresRunRepository(self._connections)
-        self.task: TaskRepository = PostgresTaskRepository(self._connections)
-        self.incident: _IncidentRepo = PostgresIncidentRepository(self._connections)
-        self.project_layers_manifest: ProjectLayersManifestRepository = (
-            PostgresProjectLayersManifestRepository(self._connections)
-        )
 
     def open_project_backend(self, project_id: ProjectId) -> ProjectBackend:
         """A project-scoped view, built fresh each call.
