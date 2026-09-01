@@ -23,8 +23,6 @@ export const OPENFREEMAP_STYLES: BasemapStyleOption[] = [
 	{ id: 'fiord', label: 'Fiord', url: 'https://tiles.openfreemap.org/styles/fiord' }
 ];
 
-export const DEFAULT_BASEMAP_STYLE = OPENFREEMAP_STYLES[0];
-
 /** The basemap a map opens with for a given app theme. Callers pass the resolved
  *  theme rather than reading the store, so this module stays free of Svelte
  *  runtime and its unit tests can run in the node project. */

@@ -5,7 +5,7 @@ import { HeldFrame } from './heldFrame.svelte';
 // so no $effect/flushSync is needed — drive it directly and assert the held frame.
 describe('HeldFrame', () => {
 	it('commits the first ready frame', () => {
-		const hf = new HeldFrame<string, string>();
+		const hf = new HeldFrame<string>();
 		hf.sync('a', true, () => 'A');
 		expect(hf.current).toBe('A');
 		expect(hf.isLoading).toBe(false);
@@ -13,7 +13,7 @@ describe('HeldFrame', () => {
 	});
 
 	it('holds the previous frame until the next is ready, then swaps atomically', () => {
-		const hf = new HeldFrame<string, string>();
+		const hf = new HeldFrame<string>();
 		hf.sync('a', true, () => 'A');
 
 		// switch to 'b' before it's ready → keep showing A, but flag loading + stale
@@ -30,7 +30,7 @@ describe('HeldFrame', () => {
 	});
 
 	it('first load is loading but NOT stale (no previous frame to keep)', () => {
-		const hf = new HeldFrame<string, string>();
+		const hf = new HeldFrame<string>();
 		hf.sync('a', false, () => 'A');
 		expect(hf.current).toBe(null);
 		expect(hf.isLoading).toBe(true);
@@ -38,7 +38,7 @@ describe('HeldFrame', () => {
 	});
 
 	it('builds at most once per key (idempotent commit)', () => {
-		const hf = new HeldFrame<string, number>();
+		const hf = new HeldFrame<number>();
 		let builds = 0;
 		hf.sync('a', true, () => ++builds);
 		hf.sync('a', true, () => ++builds); // same key, already committed → no rebuild
@@ -47,7 +47,7 @@ describe('HeldFrame', () => {
 	});
 
 	it('reset() drops the held frame and target', () => {
-		const hf = new HeldFrame<string, string>();
+		const hf = new HeldFrame<string>();
 		hf.sync('a', true, () => 'A');
 		hf.reset();
 		expect(hf.current).toBe(null);
