@@ -251,11 +251,16 @@ def test_save_draft_overwrites_and_syncs_identity(repo: Any) -> None:
 
 
 @pytest.mark.contract
-def test_save_draft_keeps_codename_on_clash_instead_of_erroring(repo: Any) -> None:
+def test_save_draft_keeps_codename_on_clash_and_rewrites_the_draft(
+    repo: Any,
+) -> None:
     """A permissive draft autosave must NEVER fail when its codename collides
-    with another project (the prior 500). It keeps the project's own codename
-    and still saves the config — the intended codename rides in the draft and is
-    resolved at apply."""
+    with another project (the prior 500). It keeps the project's own codename —
+    and the stored draft says so too. The row and the draft agreeing on
+    identity is the invariant: the apply path refuses a codename the row does
+    not hold (``codenames.py`` documents the refusal), so a draft carrying the
+    clashing request verbatim made the project permanently unrunnable. The rest
+    of the config is saved untouched."""
     p1, p2 = uuid4(), uuid4()
     repo.save_draft(
         p1,
@@ -281,8 +286,8 @@ def test_save_draft_keeps_codename_on_clash_instead_of_erroring(repo: Any) -> No
     # p2 keeps its own codename...
     assert record.codename == "two"
     assert repo.get_project(p2).codename == "two"
-    # ...but the (permissive) config IS saved, intended codename and all.
-    assert repo.get_draft(p2) == updated
+    # ...and the draft agrees with the row, with the rest of the config saved.
+    assert repo.get_draft(p2) == {**updated, "codename": "two"}
     # p1 is untouched.
     assert repo.get_project(p1).codename == "shared"
 

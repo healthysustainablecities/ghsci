@@ -486,6 +486,11 @@ class DuckdbProjectConfigRepository:
             codename, project_id, existing.owner_id
         ):
             new_codename = existing.codename
+            # The rewrite the comment above promises: the draft must carry the
+            # codename the row KEPT, not the clashing one the caller sent.
+            # Storing the request verbatim made the two permanently disagree,
+            # which the apply path refuses on every later run.
+            payload = json.dumps({**config, "codename": new_codename})
         self._con.execute(
             "UPDATE projects SET codename = ?, name = ?, draft_config_json = ? "
             "WHERE id = ?",
