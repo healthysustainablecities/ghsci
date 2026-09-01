@@ -18,17 +18,3 @@ export function isAuthPath(pathname: string): boolean {
 export function loginUrl(next: string): string {
 	return `/login?next=${encodeURIComponent(next)}`;
 }
-
-// Routes where the first-run onboarding surfaces must not appear. They all
-// offer the same thing — create a project, open the example, continue setup —
-// and that is the wrong job to interrupt someone with while they are
-// administering accounts.
-//
-// Separate from AUTH_PATHS: those render outside the app shell entirely, while
-// /admin is inside it and simply has nothing to onboard.
-const NO_ONBOARDING_PATHS = ['/admin'] as const;
-
-export function isOnboardingSuppressed(pathname: string): boolean {
-	if (isAuthPath(pathname)) return true;
-	return NO_ONBOARDING_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`));
-}

@@ -1,6 +1,7 @@
 <script lang="ts">
 	// Collapsed-by-default disclosure for advanced (x-ui.advanced) settings.
 	// ponytail: native <details> — free collapse/toggle/keyboard/a11y, no JS state.
+	// No upgrade path: a native element has no ceiling to outgrow.
 	import type { Snippet } from 'svelte';
 
 	let { title = 'Advanced settings', children }: { title?: string; children: Snippet } = $props();

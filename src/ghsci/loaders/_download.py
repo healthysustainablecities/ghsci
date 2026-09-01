@@ -34,6 +34,8 @@ _DOWNLOAD_CHUNK = 1024 * 1024
 # duplicate downloads (two projects fetching the same country raster) are
 # pre-existing and already safe via .part + atomic rename. Lock entries are
 # never evicted; bounded by distinct sources per process (a handful).
+# upgrade: a file lock beside the .part, only if duplicate cross-process
+# fetches of the same source ever cost measurable bandwidth or wall time.
 _INFLIGHT_GUARD = threading.Lock()
 _INFLIGHT_LOCKS: dict[str, threading.Lock] = {}
 

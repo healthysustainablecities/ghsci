@@ -11,8 +11,7 @@
 		type StageSummary
 	} from '$lib/components/project/home/ProjectStateBlock.svelte';
 	import { projectPath, settingsHref } from '$lib/nav/paths';
-	import { ONBOARDING_STEPS } from '$lib/onboarding/manifest';
-	import type { OnboardingSignals } from '$lib/onboarding/signals';
+	import { ONBOARDING_STEPS, stepDone, stepHref } from '$lib/onboarding/manifest';
 	import * as m from '$lib/paraglide/messages';
 	import { regionPreviewable } from '$lib/region/previewable';
 	import { getProjectReadiness } from '$lib/settings/readiness';
@@ -136,18 +135,14 @@
 
 	const t = (k: keyof typeof m) => (m[k] as () => string)();
 
-	// The setup steps read `readiness` only, so the run/results signals they never
-	// consult are stated rather than computed from queries this page no longer makes.
-	const setupSignals = $derived<OnboardingSignals>({ readiness, run: 'todo', results: 'todo' });
 	const setupSteps = $derived.by<SetupStep[]>(() => {
-		const steps = ONBOARDING_STEPS.filter((step) => step.group === 'setup');
-		const nextId = steps.find((step) => step.state(setupSignals) !== 'done')?.id;
-		return steps.map((step) => ({
+		const nextId = ONBOARDING_STEPS.find((step) => !stepDone(readiness, step.id))?.id;
+		return ONBOARDING_STEPS.map((step) => ({
 			id: step.id,
 			label: t(step.labelKey),
 			desc: t(step.descKey),
-			href: projectPath(projectStore.id, step.href(setupSignals)),
-			done: step.state(setupSignals) === 'done',
+			href: projectPath(projectStore.id, stepHref(readiness, step.id)),
+			done: stepDone(readiness, step.id),
 			next: step.id === nextId
 		}));
 	});
