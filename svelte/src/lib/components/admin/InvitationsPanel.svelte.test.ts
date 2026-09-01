@@ -7,7 +7,7 @@ const LIVE = {
 	role: 'member',
 	purpose: 'invite',
 	created_at: '2026-08-01T09:00:00Z',
-	expires_at: '2026-09-01T09:00:00Z',
+	expires_at: '2126-09-01T09:00:00Z',
 	accepted_at: null as string | null,
 	revoked_at: null as string | null,
 	delivery_state: 'manual',
@@ -60,7 +60,7 @@ beforeEach(() => {
 			id: 'i-1',
 			invite_url: 'https://x/invite#token=t',
 			delivery: 'manual',
-			expires_at: '2026-09-01T09:00:00Z'
+			expires_at: '2126-09-01T09:00:00Z'
 		})
 	);
 	mocks.del.mockReset().mockResolvedValue(ok({}));
@@ -89,7 +89,7 @@ test('a failed relay still yields the link, because the old one is already dead'
 			id: 'i-1',
 			invite_url: 'https://x/invite#token=fresh',
 			delivery: 'relay_failed',
-			expires_at: '2026-09-01T09:00:00Z'
+			expires_at: '2126-09-01T09:00:00Z'
 		})
 	);
 	const screen = render(InvitationsPanel);
@@ -286,7 +286,7 @@ test('the current row is the newest attempt when none is live', async () => {
 			...LIVE,
 			id: 'newest',
 			created_at: '2026-08-05T09:00:00Z',
-			expires_at: '2026-08-06T09:00:00Z',
+			expires_at: '2126-08-06T09:00:00Z',
 			revoked_at: '2026-08-06T09:00:00Z'
 		}
 	];

@@ -11,8 +11,9 @@ Registered here:
 
 Still to come:
 
-- a run launcher, via ``ghsci.launch.run_launcher.register_run_launcher``
-  (selected by ``queue.backend``).
+- (reserved) a run launcher via
+  ``ghsci.launch.run_launcher.register_run_launcher`` — not yet registered;
+  ``queue.backend`` currently selects only ``local``.
 
 Selecting the server edition selects Postgres: ``storage.backend`` defaults to
 ``postgres`` when ``edition == "server"`` (a decided reversal of the earlier

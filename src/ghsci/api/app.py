@@ -220,7 +220,6 @@ _ALLOW_HEADERS = [
     "X-Request-ID",
     "If-None-Match",
     "If-Modified-Since",
-    "Prefer",
 ]
 _EXPOSE_HEADERS = [
     "ETag",

@@ -57,15 +57,6 @@ router = APIRouter(prefix="/api/v1/projects", tags=["projects"])
 # and the create path live in the route bodies below.
 _OWN = Depends(require_project("write"))
 
-RunStatus = Literal[
-    "pending",
-    "running",
-    "succeeded",
-    "partial_success",
-    "failed",
-    "cancelled",
-]
-
 
 class ProjectSummary(BaseModel):
     """A project's identity row: both the ``GET /api/v1/projects`` list item
@@ -108,19 +99,6 @@ class DraftBody(BaseModel):
 
     name: str = Field(min_length=1)
     codename: str = Field(min_length=1)
-
-
-class DataPreparationRunResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    project_id: UUID
-    snapshot_id: UUID
-    config_hash: str
-    config_version: int
-    code_version: str
-    run_id: UUID
-    status: RunStatus
-    idempotent_replayed: bool = False
 
 
 @router.get("", status_code=status.HTTP_200_OK)

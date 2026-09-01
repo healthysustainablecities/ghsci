@@ -5,8 +5,10 @@ These modules used to live under ``ghsci.api``, which inverted the layering:
 launch path, not two", so the domain could not be reasoned about — or tested —
 without the HTTP package. The reuse rationale was sound; the address was not.
 ``ghsci.launch`` is that neutral address: no FastAPI imports, consumed by
-``api`` (route wiring), ``workflow`` (phase thunks + relaunch), and another
-edition's launcher registration (``ghsci_server``).
+``api`` (route wiring) and ``workflow`` (phase thunks + relaunch). The
+``RunLauncher`` registry is the ADR-0007 edition seam ``queue.backend``
+selects from; today only ``local`` registers (``ghsci_server`` adds its queue
+launcher when that lands).
 
 Contents:
 
