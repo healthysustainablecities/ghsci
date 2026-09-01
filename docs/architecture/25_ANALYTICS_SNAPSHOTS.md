@@ -60,8 +60,8 @@ rewrites only values.
 
 **The long tables are long, not pivoted**, because attribute keys and indicator
 slugs are open-ended. A wide file would need columns discovered at write time
-and would change shape between generations of the same project. Pivot at read
-time instead — `GenerationSnapshot.wide()` does it.
+and would change shape between generations of the same project. Consumers pivot
+at read time (a one-line DuckDB `PIVOT` over the long table).
 
 **`network` is referenced, not copied.** Its geometry already lives in an
 immutable, content-addressed GeoParquet artifact written by the loader. The

@@ -112,32 +112,6 @@ class GenerationSnapshot:
                 )
             yield con
 
-    def wide(self, con: Any, type_slug: str) -> Any:
-        """One row per feature of ``type_slug``, one column per indicator.
-
-        The long results table pivoted back for the shape most analyses want.
-        Done here rather than stored wide because the pivot depends on which
-        indicators the caller cares about, and the stored file must not change
-        shape between generations.
-        """
-        slugs = [
-            str(row[0])
-            for row in con.execute(
-                "SELECT DISTINCT indicator_slug FROM indicator_results "
-                "ORDER BY indicator_slug"
-            ).fetchall()
-        ]
-        pivot = "".join(
-            f", max(CASE WHEN r.indicator_slug = '{slug}' "
-            f'THEN r.value_numeric END) AS "{slug}"'
-            for slug in slugs
-        )
-        return con.execute(
-            f'SELECT f.*{pivot} FROM "{type_slug}" f '  # noqa: S608 - see below
-            "LEFT JOIN indicator_results r ON r.feature_id = f.id "
-            "GROUP BY f.* ORDER BY f.id"
-        )
-
 
 def open_generation_snapshot(
     artifact_root: Path, data_generation: str | None = None
