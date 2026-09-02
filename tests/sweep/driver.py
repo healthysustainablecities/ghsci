@@ -57,6 +57,7 @@ import httpx
 import yaml
 
 from ghsci.api.app import create_app_from_deployment
+from ghsci.indicators.metrics import PORTAL_GRAINS
 from tests._support.live_server import live_server
 from tests._support.workflow_http import seed_draft, start_workflow, wait_for_workflow
 from tests.sweep.deployment import sweep_deployment
@@ -344,12 +345,16 @@ def _fill_values(client: httpx.Client, pid: str, summary: IndicatorSummary) -> N
     keeping every value would multiply the artifact by four orders of magnitude
     to answer the same question.
     """
-    payload = _get_json(
-        client,
-        f"/api/v1/projects/{pid}/indicator-results/{summary.result_set_id}/values",
-        retry_409=True,
-    )
+    url = f"/api/v1/projects/{pid}/indicator-results/{summary.result_set_id}/values"
+    payload = _get_json(client, url, retry_409=True)
     if payload is None:
+        # A compute intermediate answers 404 by design: it kept no rows (see
+        # ``indicators/_ephemeral``). The rule is *imported*, not restated, so
+        # promoting a grain to the portal cannot leave a stale copy here. Under
+        # GHSCI_PERSIST_SAMPLE_GRAIN=1 the rows exist and this never runs.
+        if summary.result_grain not in PORTAL_GRAINS:
+            summary.intermediate = True
+            return
         summary.error = "values unavailable"
         return
     raw = payload.get("values") or {}
