@@ -31,7 +31,7 @@
 -- per-project in the baseline by construction; here it has to say so.
 --
 -- The exception, and the rule for applying it: five tables hold NO project data.
--- `curated.indicator_definition`, `.indicator_input`,
+-- `catalog.dataset_preset`, `curated.indicator_definition`, `.indicator_input`,
 -- `.indicator_dependency` and `curated.report_definition` are synced from the
 -- in-process Python registries and are byte-identical for every project running
 -- the same code. The baseline replicates them into each project file because an
@@ -153,6 +153,16 @@ CREATE TYPE generation_domain AS ENUM (
 
 -- ---- Shared registries (no project_id — see [D1] above) -----------
 
+CREATE TABLE @catalog@.dataset_preset (
+    id                       TEXT     PRIMARY KEY,  -- snake_case slug
+    loader                   TEXT     NOT NULL,
+    default_params_json      JSONB    NOT NULL DEFAULT '{}',
+    metadata_json            JSONB    NOT NULL DEFAULT '{}',
+    display_order            INTEGER  NOT NULL DEFAULT 0,
+    available_from           DATE,
+    available_to             DATE
+);
+
 CREATE TABLE @curated@.indicator_definition (
     slug                    TEXT     PRIMARY KEY,
     name                    TEXT     NOT NULL,
@@ -243,7 +253,10 @@ CREATE TABLE @catalog@.data_source (
     storage_type                source_storage_type     NOT NULL,
     integration_role            source_integration_role NOT NULL,
     loader                      TEXT NOT NULL,
-    preset_id                   TEXT,
+    -- [UNMIRROR] A real foreign key. The baseline calls this "FK-style by slug"
+    -- and leaves it unenforced because DuckDB has no cross-schema foreign keys;
+    -- catalog.dataset_preset is in another schema. Postgres has them.
+    preset_id                   TEXT REFERENCES @catalog@.dataset_preset(id),
     title                       TEXT NOT NULL,
     short_name                  TEXT,
     citations_json              JSONB NOT NULL DEFAULT '[]',

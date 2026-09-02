@@ -119,6 +119,19 @@ _FORBIDDEN_FORWARD_ONLY = re.compile(
     re.IGNORECASE | re.DOTALL,
 )
 
+#: Reviewed exemptions, one file at a time. A forward migration that DROPs is
+#: the legal way to remove a table — forbidding it everywhere is what pushed
+#: #293 into editing an applied baseline instead, which bricked databases.
+#: Adding a file here is a deliberate review event: name the file, and the
+#: drop must target something demonstrably safe to destroy.
+_FORWARD_DROP_ALLOWED = frozenset(
+    {
+        # Empty registry table (no rows anywhere, readers deleted in #288);
+        # forward re-expression of #293's baseline edit.
+        "project/0013_drop_dataset_preset.sql",
+    }
+)
+
 
 @pytest.mark.unit
 def test_migrations_never_rewrite_history() -> None:
@@ -127,6 +140,8 @@ def test_migrations_never_rewrite_history() -> None:
 
     root = Path(__file__).resolve().parents[3] / "src/ghsci/migrations/v1"
     for path in sorted(root.rglob("*.sql")):
+        if path.relative_to(root).as_posix() in _FORWARD_DROP_ALLOWED:
+            continue
         forbidden = _FORBIDDEN_FORWARD_ONLY
         body = "\n".join(
             line

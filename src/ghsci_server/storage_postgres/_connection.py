@@ -42,6 +42,7 @@ _MIGRATIONS = (
     "0005_run_launcher_lock.sql",
     "0006_rls_roles_policies.sql",
     "0007_snapshot_version_unique.sql",
+    "0008_drop_dataset_preset.sql",
 )
 
 
