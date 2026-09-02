@@ -336,9 +336,7 @@ def _bake_inputs(
     }
 
 
-def _baked_archive_is_current(
-    sidecar: Path, inputs: dict[str, Any]
-) -> bool:
+def _baked_archive_is_current(sidecar: Path, inputs: dict[str, Any]) -> bool:
     """True only when the sidecar exists and equals ``inputs`` exactly.
     Missing, unreadable, or different → rebuild (conservative by design)."""
     try:
