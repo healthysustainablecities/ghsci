@@ -1262,3 +1262,58 @@ def test_the_aoi_preclip_does_not_change_the_standardized_rows(
         f"only-clipped={clipped - whole}"
     )
     assert whole, "fixture produced no rows — the comparison would be vacuous"
+
+
+# ---- validate_prepared_osm_asset: warm path is metadata-only ----
+
+
+def _asset_for(path: Path, content: bytes, sha: str) -> PreparedOsmAsset:
+    from ghsci.loaders.builtins.osm_assets import PreparedOsmAsset
+
+    return PreparedOsmAsset(
+        path=path,
+        content_sha256=sha,
+        raw_content_sha256="a" * 64,
+        requested_bounds=None,
+        source_bounds=None,
+        source_replication_timestamp=None,
+        extractor_version="test",
+        completeness_strategy="source_passthrough",
+        input_bytes=len(content),
+        output_bytes=len(content),
+        seeded_nodes=None,
+    )
+
+
+def test_prepared_asset_warm_validation_is_metadata_only(tmp_path: Path) -> None:
+    """Default validation checks existence + size + raw identity but does NOT
+    stream the PBF: warm applies used to re-hash the same bytes twice per run
+    (OSM loader + network loader), hidden inside derive_and_filter."""
+    import hashlib
+
+    from ghsci.loaders.builtins.osm_assets import validate_prepared_osm_asset
+
+    content = b"pbf-bytes"
+    good_sha = hashlib.sha256(content).hexdigest()
+    path = tmp_path / "prepared.osm.pbf"
+    path.write_bytes(content)
+
+    asset = _asset_for(path, content, good_sha)
+    validate_prepared_osm_asset(asset, raw_content_sha256=asset.raw_content_sha256)
+
+    # Same-size corruption: invisible to the metadata checks (by design)…
+    path.write_bytes(b"pbf-bytEs")
+    validate_prepared_osm_asset(asset, raw_content_sha256=asset.raw_content_sha256)
+    # …but caught by the deep check publication and the periodic cache
+    # full-verify run.
+    with pytest.raises(ValueError, match="checksum does not match"):
+        validate_prepared_osm_asset(
+            asset,
+            raw_content_sha256=asset.raw_content_sha256,
+            verify_content=True,
+        )
+
+    # Size drift stays a hard failure on every path.
+    path.write_bytes(b"different-length")
+    with pytest.raises(ValueError, match="size does not match"):
+        validate_prepared_osm_asset(asset, raw_content_sha256=asset.raw_content_sha256)

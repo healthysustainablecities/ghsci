@@ -388,7 +388,11 @@ def _prepare_osm_asset(
         path=landing / PREPARED_OSM_PBF_NAME,
         **manifest.model_dump(),
     )
+    verify_started = time.perf_counter()
     validate_prepared_osm_asset(asset, raw_content_sha256=raw.content_sha256)
+    recorder = current_task_performance()
+    if recorder is not None:
+        recorder.add_phase("osm.prepare_verify", time.perf_counter() - verify_started)
     logging.getLogger("ghsci.loaders.osm").info(
         "OSM prepared PBF: %s -> %s (cache_hit=%s)",
         raw.path.name,
