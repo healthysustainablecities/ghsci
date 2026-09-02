@@ -21,7 +21,7 @@ This directory defines the target architecture for GHSCI's canonical spatial dat
 15. `15_TESTING.md` - layered test architecture (decorator / kernel-unit / repository-contract / loader-integration / apply-smoke / data-quality).
 16. `16_SECURITY_AND_DEPLOYMENT.md` - deployment model, security posture, what v1 reserves vs implements vs defers.
 17. `17_API_DESIGN.md` - unified HTTP API contract: versioning, error shape (RFC 9457), pagination, idempotency, SSE conventions, OpenAPI generation, v1 endpoint catalog.
-18. `18_FRONTEND_ARCHITECTURE.md` - SvelteKit route structure, state management (Svelte 5 runes), generated SDK, SSE consumption, components, MapLibre, JSON-Schema forms, i18n, accessibility, testing.
+18. `18_FRONTEND_ARCHITECTURE.md` - SvelteKit route structure, state management (Svelte 5 runes), generated API contract, terminal-aware query polling, components, MapLibre, JSON-Schema forms, i18n, accessibility, testing.
 19. `19_POPULATION_VERTICAL_SLICE.md` - first end-to-end canonical workflow.
 20. `20_MIGRATION_STRATEGY.md` - phased transition from the current codebase.
 21. `21_MULTI_USER.md` - invite-only identity, opaque sessions, administrator MFA,
@@ -36,6 +36,10 @@ This directory defines the target architecture for GHSCI's canonical spatial dat
 24. `24_INDICATOR_PERFORMANCE.md` - normative shared performance architecture
     for storage pushdown, run-scoped derived artifacts, vectorized kernels,
     columnar results, telemetry, and catalog-wide qualification.
+25. `25_ANALYTICS_SNAPSHOTS.md` - snapshot export contracts and analytical
+    interoperability.
+26. `26_FRONTEND_PERFORMANCE.md` - Svelte route-weight, interaction, memory,
+    accessibility and release-qualification contracts.
 
 ## Target system
 
@@ -86,9 +90,9 @@ flowchart TD
 | `12_ORCHESTRATION.md` | Run + task DAG model, dispatch, status aggregation, API surface, OpenLineage at run level; v1 in-process reference implementation; refactoring plan for existing orchestrator code |
 | `13_REPORTS.md` | Reports as a typed transformation; `@report` decorator; multilingual rendering; reference benchmarks |
 | `15_TESTING.md` | Six-tier test architecture: decorator / kernel-unit / repository-contract / loader-integration / apply-smoke / data-quality |
-| `16_SECURITY_AND_DEPLOYMENT.md` | v1 single-tenant single-user posture; v2 multi-tenancy reservations; deployment artifacts; explicitly-deferred items |
+| `16_SECURITY_AND_DEPLOYMENT.md` | Deployment security posture, multi-user boundaries, release artifacts and explicitly deferred infrastructure |
 | `17_API_DESIGN.md` | Unified HTTP API contract: conventions, RFC 9457 errors, pagination, idempotency, SSE, OpenAPI generation, full v1 endpoint catalog |
-| `18_FRONTEND_ARCHITECTURE.md` | SvelteKit (Svelte 5 runes) architecture: routes, state, generated SDK, SSE, components, MapLibre, JSON-Schema forms, i18n, accessibility, testing |
+| `18_FRONTEND_ARCHITECTURE.md` | SvelteKit (Svelte 5 runes) architecture: routes, state, generated API contract, query polling, components, MapLibre, JSON-Schema forms, i18n, accessibility and testing |
 | `14_SCENARIO_ARCHITECTURE.md` | Scenario data model + delta tables, scenario-aware repository overlays, worker propagation, fingerprint participation, comparison endpoints; v1 implements core behavior, Phase 9 covers UX polish |
 | `19_POPULATION_VERTICAL_SLICE.md` | First implementation slice after docs approval |
 | `20_MIGRATION_STRATEGY.md` | Rollout order and compatibility constraints |
@@ -96,6 +100,8 @@ flowchart TD
 | `22_PRODUCTION_READINESS.md` | Controlled-pilot and resilient-production release gates, threat model, invariants, operational evidence and phase sequence |
 | `23_VECTORIZED_LOADER_ARCHITECTURE.md` | Required architecture and review checklist for new or materially changed vector loaders |
 | `24_INDICATOR_PERFORMANCE.md` | Required execution tiers, shared-artifact contract, result transport, geospatial rules, and automatic performance qualification for indicators |
+| `25_ANALYTICS_SNAPSHOTS.md` | Analytical snapshot formats, provenance and interoperability contracts |
+| `26_FRONTEND_PERFORMANCE.md` | Frontend bundle, network, interaction, memory, correctness and CI qualification rules |
 
 ## Design decisions already fixed
 

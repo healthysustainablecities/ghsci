@@ -1,57 +1,81 @@
-# sv
+# GHSCI web application
 
-Everything you need to build a Svelte project, powered by [`sv`](https://github.com/sveltejs/cli).
+The GHSCI web client is a SvelteKit 2 application written for Svelte 5 runes,
+with an owned shadcn-svelte UI layer, TanStack Svelte Query server state,
+generated OpenAPI types, MapLibre and PMTiles.
 
-## Creating a project
+Production uses `@sveltejs/adapter-static`: FastAPI/nginx serves the generated
+SPA and its precompressed immutable assets. There is no Node production server.
 
-If you're seeing this, you've probably already done this step. Congrats!
+## Required runtime
 
-```sh
-# create a new project in the current directory
-npx sv create
+Use the Node major pinned in `.node-version`. Bundle comparisons are valid only
+when baseline and candidate use the same Node major and run on the same machine.
 
-# create a new project in my-app
-npx sv create my-app
-```
+## Development
 
-## Developing
+Start the API through the repository development workflow, then from this
+directory run:
 
-Once you've created a project and installed dependencies with `npm install` (or `pnpm install` or `yarn`), start a development server:
-
-```sh
+```bash
+npm install
 npm run dev
-
-# or start the server and open the app in a new browser tab
-npm run dev -- --open
 ```
 
-## Building
+Vite listens on `127.0.0.1:5180` and proxies relative `/api` requests to
+`GHSCI_API_PROXY_TARGET` or `http://127.0.0.1:8000`.
 
-To create a production version of your app:
+## Verification
 
-```sh
+```bash
+npm run check
+npm run lint
+npm test
 npm run build
+npm run test:e2e
 ```
 
-You can preview the production build with `npm run preview`.
+The E2E suite requires its documented backend fixture. A release result in which
+required product journeys were skipped is not a successful qualification.
 
-> To deploy your app, you may need to install an [adapter](https://svelte.dev/docs/kit/adapters) for your target environment.
+## Bundle profiling
 
-## User-facing strings (i18n)
+```bash
+npm run profile:bundle
+```
 
-Paraglide is wired in (`project.inlang/`, `messages/en.json`, compiled to
-`$lib/paraglide` by Vite and by `npm run check`). Adoption is incremental,
-with one rule:
+The profiler builds the production client and reports recursive initial bytes for
+the principal routes. Architecture, budgets and baseline interpretation are in
+[`docs/architecture/26_FRONTEND_PERFORMANCE.md`](../docs/architecture/26_FRONTEND_PERFORMANCE.md).
 
-**Any user-facing string in a file you touch becomes a paraglide message.**
+## OpenAPI types
 
-- Add the key to `messages/en.json` (snake_case, prefixed by surface, e.g.
-  `error_page_reload`, `tour_next`); `{placeholders}` for interpolation.
-- Use it via `import * as m from '$lib/paraglide/messages';` →
-  `m.error_page_reload()`.
-- Not user-facing (leave alone): `data-*`/test ids, `aria-*` values that
-  mirror an adjacent visible message, log/console text, API enum values.
-- The only locale is `en` until a second one lands; do not machine-translate.
+`src/lib/api/schema.d.ts` is generated from the repository's committed
+`openapi.json`:
 
-Converted so far: onboarding (welcome, checklist, tours, help menu), the
-route error page, and the render-failure boundaries.
+```bash
+npm run generate:api
+```
+
+Do not hand-author endpoint schemas. Thin typed query and command wrappers are
+the supported application boundary.
+
+## User-facing strings
+
+Paraglide is configured in `project.inlang/`; `messages/en.json` is the source
+catalog and `$lib/paraglide` is generated output.
+
+Any user-facing string in a file being changed should become a Paraglide message:
+
+- use a snake-case key prefixed by surface;
+- use placeholders for interpolation;
+- import the generated message from `$lib/paraglide/messages`;
+- do not translate API enum values, test IDs or internal diagnostic codes.
+
+The single current locale is English. Do not machine-translate a second locale.
+
+## Architecture
+
+- [`docs/architecture/18_FRONTEND_ARCHITECTURE.md`](../docs/architecture/18_FRONTEND_ARCHITECTURE.md)
+- [`docs/architecture/26_FRONTEND_PERFORMANCE.md`](../docs/architecture/26_FRONTEND_PERFORMANCE.md)
+- [`ADR 0009`](../docs/adr/0009-svelte5-artifact-driven-frontend.md)
