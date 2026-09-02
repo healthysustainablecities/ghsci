@@ -278,6 +278,14 @@ class FeatureRepository(Protocol):
         its tiles as attributes. Empty when the layer has no numeric results."""
         ...
 
+    def baked_result_set_ids(self, slugs: tuple[str, ...]) -> dict[str, list[str]]:
+        """Current succeeded baseline result_set ids per slug (all network
+        modes, sorted) — the exact rows ``/values`` serves. The bake-key
+        material: any supersession of a baked slug's results changes it, so an
+        unchanged key proves an existing baked archive still agrees with
+        ``/values``. Empty input → empty dict."""
+        ...
+
     def export_layer_flatgeobuf(
         self,
         *,

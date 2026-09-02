@@ -7,7 +7,9 @@ instead of rescanning/reprojecting canonical tables for every viewport tile.
 
 from __future__ import annotations
 
+import json
 import logging
+import os
 import re
 import shutil
 import subprocess
@@ -15,7 +17,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 from uuid import uuid4
 
 from ghsci.spatial._publish import durable_replace as _durable_replace
@@ -306,6 +308,88 @@ def layer_log_extra(
     }
 
 
+#: Bumped when the tile plan itself changes shape (zoom pyramid, budgets,
+#: encoding) in a way that must invalidate existing baked archives even
+#: though their input result sets are unchanged.
+_BAKE_PLAN_VERSION = 1
+
+
+def _bake_inputs(
+    project_backend: Any, spec: TileBuildSpec, baked: tuple[str, ...]
+) -> dict[str, Any]:
+    """Everything a baked archive's contents depend on, as a comparable dict.
+
+    ``result_sets`` is the exact serving identity ``/values`` reads (current
+    succeeded baseline sets per slug), so key equality proves an existing
+    archive still agrees with ``/values`` — the guarantee the unconditional
+    rebuild used to buy with a ~50 s tippecanoe pass per indicator-only rerun.
+    """
+    return {
+        "plan_version": _BAKE_PLAN_VERSION,
+        "pyramid_native_z": PYRAMID_NATIVE_Z,
+        "pyramid_divisor": PYRAMID_DIVISOR,
+        "minzoom": spec.minzoom,
+        "maxzoom": spec.maxzoom,
+        "max_tile_bytes": spec.max_tile_bytes,
+        "baked_slugs": sorted(baked),
+        "result_sets": project_backend.feature.baked_result_set_ids(baked),
+    }
+
+
+def _baked_archive_is_current(sidecar: Path, inputs: dict[str, Any]) -> bool:
+    """True only when the sidecar exists and equals ``inputs`` exactly.
+    Missing, unreadable, or different → rebuild (conservative by design)."""
+    try:
+        return bool(json.loads(sidecar.read_text()) == inputs)
+    except (OSError, ValueError):
+        return False
+
+
+def _prune_old_generations(
+    tiles_root: Path, *, current: str, keep: int = 2
+) -> tuple[int, int]:
+    """Delete all but the newest ``keep`` generation directories.
+
+    ``keep=2`` is the floor, not a tunable ambition: the API serves the
+    PREVIOUS generation while a rebuild is in flight (``layers.py``), so the
+    current one plus one predecessor must survive. Archives carry long-lived
+    immutable URLs, which is why nothing pruned them before — 2.9 GB of stale
+    generations on one dev checkout is what that bought. Returns
+    ``(dirs_pruned, bytes_pruned)``.
+    """
+    if not tiles_root.is_dir():
+        return (0, 0)
+    generations = sorted(
+        (p for p in tiles_root.iterdir() if p.is_dir()),
+        key=lambda p: p.stat().st_mtime,
+        reverse=True,
+    )
+    keep_set = {p for p in generations[:keep]}
+    keep_set |= {p for p in generations if p.name == current}
+    pruned_dirs = 0
+    pruned_bytes = 0
+    for gen in generations:
+        if gen in keep_set:
+            continue
+        size = sum(f.stat().st_size for f in gen.rglob("*") if f.is_file())
+        shutil.rmtree(gen, ignore_errors=True)
+        pruned_dirs += 1
+        pruned_bytes += size
+    if pruned_dirs:
+        _log.info(
+            "pruned %d stale tile generation(s), %.1f MiB",
+            pruned_dirs,
+            pruned_bytes / 2**20,
+            extra={
+                "event": "pmtiles_generations_pruned",
+                "component": "pmtiles",
+                "dirs": pruned_dirs,
+                "bytes": pruned_bytes,
+            },
+        )
+    return (pruned_dirs, pruned_bytes)
+
+
 def _sweep_stale_temps(generation_dir: Path) -> None:
     """Remove staged temps a crashed or timed-out earlier build left behind."""
     for pattern in (".*.fgb", ".*.pmtiles", ".*.pmtiles-journal"):
@@ -502,16 +586,54 @@ def materialize_pmtiles(
         if not project_backend.feature.exists_current_feature_type(spec.type_slug):
             return None
         destination = generation_dir / f"{spec.type_slug}.pmtiles"
+        sidecar = generation_dir / f"{spec.type_slug}.pmtiles.inputs.json"
         try:
-            # Reusing an existing archive is only sound while the archive is pure
-            # GEOMETRY, which does not change within a generation. Once values are
-            # baked in, the archive is derived data: the same generation can be
-            # re-run with different indicator results, and the file's mere existence
-            # says nothing about which values it holds. So a baked layer always
-            # rebuilds. That costs a tippecanoe pass on every indicator-only rerun
-            # (~50 s on London) and buys the guarantee that the tiles and /values
-            # never disagree — an unbaked rebuild stays the near-no-op it was.
-            if not destination.is_file() or baked:
+            # Reusing an existing archive is only sound while its contents are
+            # provably unchanged. Geometry does not change within a generation,
+            # so an unbaked archive's existence is proof enough. A BAKED archive
+            # is derived data — the same generation can be re-run with different
+            # indicator results — so it is keyed by a sidecar recording exactly
+            # what /values serves (current result_set ids per baked slug, plus
+            # the plan constants): key equality keeps the tiles-never-disagree-
+            # with-/values guarantee WITHOUT the unconditional tippecanoe pass
+            # (~50 s on London) every indicator-only rerun used to pay. Any
+            # doubt — missing/unreadable/different sidecar, key computation
+            # failure, GHSCI_TILES_FORCE_REBUILD=1 — rebuilds.
+            rebuild = not destination.is_file()
+            bake_inputs: dict[str, Any] | None = None
+            if baked:
+                # Key computed strictly BEFORE the export. If results are
+                # superseded DURING the build, the sidecar then holds the
+                # pre-build ids, which no longer match the serving state —
+                # so the next materialize rebuilds. Recording a post-build
+                # key would have the opposite (unsafe) failure: a sidecar
+                # newer than the exported values, silently skipping forever.
+                try:
+                    bake_inputs = _bake_inputs(project_backend, spec, baked)
+                    if not rebuild:
+                        rebuild = not _baked_archive_is_current(sidecar, bake_inputs)
+                except Exception:  # noqa: BLE001 - key failure must not skip
+                    _log.warning(
+                        "bake-key computation failed for %s; rebuilding",
+                        spec.type_slug,
+                        exc_info=True,
+                    )
+                    bake_inputs = None
+                    rebuild = True
+            if os.environ.get("GHSCI_TILES_FORCE_REBUILD") == "1":
+                rebuild = True
+            if not rebuild and baked:
+                _log.info(
+                    "baked PMTiles layer %s is current (inputs unchanged); "
+                    "skipping rebuild",
+                    spec.type_slug,
+                    extra={
+                        "event": "pmtiles_bake_skip",
+                        "component": "pmtiles",
+                        "type_slug": spec.type_slug,
+                    },
+                )
+            if rebuild:
                 export_s, build_s = _build_archive(
                     project_backend=project_backend,
                     spec=spec,
@@ -521,6 +643,13 @@ def materialize_pmtiles(
                     timeout_s=timeout_s,
                     baked=baked,
                 )
+                if baked and bake_inputs is not None:
+                    # Written AFTER the archive exists (a crash in between
+                    # leaves no sidecar → "rebuild", never "current"), but
+                    # holding the PRE-build key — see above. When the key
+                    # computation itself failed, no sidecar is written and
+                    # the next materialize rebuilds again.
+                    sidecar.write_text(json.dumps(bake_inputs, sort_keys=True))
                 _log.info(
                     "PMTiles layer built",
                     extra=layer_log_extra(
@@ -568,6 +697,7 @@ def materialize_pmtiles(
         thread_name_prefix="pmtiles-build",
     ) as pool:
         results = list(pool.map(build_one, specs))
+    _prune_old_generations(artifact_root / "tiles", current=data_generation)
     return [asset for asset in results if asset is not None]
 
 

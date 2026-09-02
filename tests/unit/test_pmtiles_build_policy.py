@@ -15,6 +15,7 @@ resolve at every zoom.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -250,3 +251,64 @@ def test_an_unreadable_version_banner_does_not_block_a_working_box(tmp_path) -> 
     fake.chmod(0o755)
 
     _require_pmtiles_support(str(fake))  # must not raise
+
+
+# ---- bake keying + generation retention ----
+
+
+def test_baked_archive_currency_is_conservative(tmp_path: Path) -> None:
+    """Sidecar equality is the ONLY pass; missing, corrupt, or different all
+    read as rebuild — any doubt costs a tippecanoe pass, never a stale tile."""
+    from ghsci.spatial.pmtiles import _baked_archive_is_current
+
+    inputs = {"plan_version": 1, "result_sets": {"walkability": ["rs-1"]}}
+    sidecar = tmp_path / "grid_cell.pmtiles.inputs.json"
+
+    assert _baked_archive_is_current(sidecar, inputs) is False  # missing
+    sidecar.write_text(json.dumps(inputs, sort_keys=True))
+    assert _baked_archive_is_current(sidecar, inputs) is True
+    changed = {**inputs, "result_sets": {"walkability": ["rs-2"]}}
+    assert _baked_archive_is_current(sidecar, changed) is False
+    sidecar.write_text("{not json")
+    assert _baked_archive_is_current(sidecar, inputs) is False  # corrupt
+
+
+def test_prune_keeps_current_plus_previous_generation(tmp_path: Path) -> None:
+    """keep=2 is the serving floor: the API reads the PREVIOUS generation
+    while a rebuild is in flight, so current + one predecessor survive and
+    everything older is deleted (with sizes reported)."""
+    import os as _os
+
+    from ghsci.spatial.pmtiles import _prune_old_generations
+
+    tiles = tmp_path / "tiles"
+    for i, name in enumerate(["gen-old", "gen-mid", "gen-prev", "gen-cur"]):
+        d = tiles / name
+        d.mkdir(parents=True)
+        (d / "layer.pmtiles").write_bytes(b"x" * 10)
+        _os.utime(d, (1000 + i, 1000 + i))
+
+    dirs, size = _prune_old_generations(tiles, current="gen-cur", keep=2)
+    assert dirs == 2 and size == 20
+    assert sorted(p.name for p in tiles.iterdir()) == ["gen-cur", "gen-prev"]
+
+    # Idempotent + safe on missing root.
+    assert _prune_old_generations(tiles, current="gen-cur", keep=2) == (0, 0)
+    assert _prune_old_generations(tmp_path / "absent", current="x") == (0, 0)
+
+
+def test_prune_never_deletes_the_current_generation_even_if_old(
+    tmp_path: Path,
+) -> None:
+    import os as _os
+
+    from ghsci.spatial.pmtiles import _prune_old_generations
+
+    tiles = tmp_path / "tiles"
+    for i, name in enumerate(["gen-current-but-old", "gen-a", "gen-b", "gen-c"]):
+        d = tiles / name
+        d.mkdir(parents=True)
+        _os.utime(d, (1000 + i, 1000 + i))
+
+    _prune_old_generations(tiles, current="gen-current-but-old", keep=2)
+    assert (tiles / "gen-current-but-old").is_dir()

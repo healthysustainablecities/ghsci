@@ -478,6 +478,9 @@ class PostgresFeatureRepository:
     def baked_indicator_slugs(self, type_slug: str) -> tuple[str, ...]:
         return self._tiles.baked_indicator_slugs(type_slug)
 
+    def baked_result_set_ids(self, slugs: tuple[str, ...]) -> dict[str, list[str]]:
+        return self._tiles.baked_result_set_ids(slugs)
+
     def export_layer_geoparquet(self, **kwargs: Any) -> None:
         self._tiles.export_layer_geoparquet(**kwargs)
 
