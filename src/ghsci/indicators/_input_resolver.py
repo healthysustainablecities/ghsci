@@ -15,6 +15,10 @@ from dataclasses import dataclass, field
 from typing import Any, Literal, cast
 
 from ghsci._hashing import canonical_digest
+from ghsci.indicators._ephemeral import (
+    EPHEMERAL_LINEAGE_KEY,
+    RunScopedEphemeralResults,
+)
 from ghsci.indicators._worker_errors import IndicatorWorkerError
 from ghsci.indicators.decorator import IndicatorSpec
 from ghsci.indicators.execution_class import (
@@ -94,6 +98,22 @@ class _ResolvedInput:
     strategy: InputStrategy = field(kw_only=True)
 
 
+@dataclass(frozen=True, slots=True)
+class _EphemeralResultRow:
+    """A compute intermediate's value, in the shape the grouping paths read.
+
+    Deliberately NOT an ``IndicatorResultRow``: an intermediate's store keeps
+    values, not the quality flags, confidence or lineage the storage row
+    carries, and a full-looking row with those fields silently blanked is how a
+    consumer ends up branching on a ``quality_flag`` that was never asked for.
+    Two attributes, so a kernel that needs more fails loudly at the attribute it
+    wanted rather than quietly reading a default.
+    """
+
+    feature_id: Any
+    value_numeric: float | None
+
+
 def _empty_ir_container(input_obj: IndicatorResultInput) -> Any:
     """Empty data in the shape the kernel expects for an ``IndicatorResultInput``
     whose optional (``required=False``) dependency never ran.
@@ -122,7 +142,12 @@ class InputResolver:
     its full query signature (scenario included), values are immutable
     (tuples / read-only dict proxies), and the current-result-set *lookup* is
     deliberately never cached (result sets are created during the phase).
-    ``None`` keeps the resolver fully stateless (direct worker use, tests)."""
+    ``None`` keeps the resolver fully stateless (direct worker use, tests).
+
+    ``ephemeral_results`` (a ``RunScopedEphemeralResults``) holds the values of
+    compute-intermediate result sets, which have no rows on disk to read. When
+    an upstream is one of those, every projection below is served from that
+    store instead of the repository — see ``_ephemeral.py``."""
 
     def __init__(
         self,
@@ -130,10 +155,12 @@ class InputResolver:
         registry: IndicatorRegistry,
         *,
         input_cache: Any | None = None,
+        ephemeral_results: RunScopedEphemeralResults | None = None,
     ) -> None:
         self._backend = project_backend
         self._registry = registry
         self._cache = input_cache
+        self._ephemeral = ephemeral_results
 
     def _cached[T](self, key: tuple[Any, ...], load: Callable[[], T]) -> T:
         # Generic rather than ``-> Any``: every caller returns the loader's own
@@ -563,6 +590,23 @@ class InputResolver:
         child_type_slug = self._lookup_indicator_result_grain(
             input_obj.dependency_indicator_slug
         )
+        # ``getattr``: the resolver is exercised against hand-built result-set
+        # doubles that carry only the fields the path under test reads. A real
+        # ``IndicatorResultSetRow`` always has ``lineage_json`` (defaulting to
+        # ``{}``), so an absent attribute can only mean a double — and a double
+        # never stands for a compute intermediate.
+        if EPHEMERAL_LINEAGE_KEY in (getattr(upstream_rs, "lineage_json", None) or {}):
+            # A compute intermediate: the set completed successfully but wrote
+            # no rows, so every repository projection below would read zero and
+            # return a confidently empty container. Serve from the run store.
+            return self._resolve_ephemeral_result(
+                alias,
+                input_obj,
+                spec=spec,
+                upstream_rs=upstream_rs,
+                child_type_slug=child_type_slug,
+                scenario_id=scenario_id,
+            )
         # SQL-pushdown fast path (Slice 2): when the input declares both
         # ``grouped_by`` AND ``aggregation``, skip the full row
         # materialisation and run the aggregate as a single SQL query.
@@ -700,6 +744,99 @@ class InputResolver:
             ("ir_rows", str(upstream_rs.id)),
             lambda: self._backend.indicator_result.list_results(upstream_rs.id),
         )
+        return self._grouped_or_flat(
+            rows,
+            spec=spec,
+            alias=alias,
+            input_obj=input_obj,
+            child_type_slug=child_type_slug,
+            upstream_rs=upstream_rs,
+            scenario_id=scenario_id,
+            kind="result",
+        )
+
+    def _resolve_ephemeral_result(
+        self,
+        alias: str,
+        input_obj: IndicatorResultInput,
+        *,
+        spec: IndicatorSpec,
+        upstream_rs: Any,
+        child_type_slug: str,
+        scenario_id: ScenarioId | None,
+    ) -> _ResolvedInput:
+        """Serve an ``IndicatorResultInput`` whose upstream kept no rows.
+
+        Every declaration shape below reaches the same code the persisted path
+        would have reached — the values projection a composite consumes, and,
+        for anything grouped, the Python aggregation the scenario path already
+        uses (``rollup_python``). Only the *source* of the rows differs: the run
+        store instead of ``curated.indicator_result``. That is deliberate. A
+        second aggregation implementation written to match a SQL ``AVG`` would
+        be a third definition of the grid rollup, and the one nobody re-checks.
+        """
+        if self._ephemeral is None:
+            raise IndicatorWorkerError(
+                f"IndicatorResultInput {alias!r} on indicator {spec.slug!r}: "
+                f"dependency {input_obj.dependency_indicator_slug!r} produced a "
+                "compute-intermediate result_set, but this resolver has no "
+                "run-scoped store to read it from"
+            )
+        values = self._ephemeral.values_for(
+            upstream_rs.id, slug=input_obj.dependency_indicator_slug
+        )
+        if (
+            input_obj.projection in ("values", "values_with_nulls")
+            and input_obj.grouped_by is None
+            and input_obj.aggregation is None
+        ):
+            include_nulls = input_obj.projection == "values_with_nulls"
+            return _ResolvedInput(
+                data=(
+                    dict(values)
+                    if include_nulls
+                    else {
+                        feature_id: value
+                        for feature_id, value in values.items()
+                        if value is not None
+                    }
+                ),
+                relationships=[],
+                upstream_result_set=upstream_rs,
+                strategy="ephemeral_values",
+            )
+        rows: list[Any] = [
+            _EphemeralResultRow(feature_id, value)
+            for feature_id, value in values.items()
+        ]
+        if input_obj.grouped_by is not None and input_obj.aggregation is not None:
+            self._validate_direct_grouping(
+                alias=alias,
+                indicator_slug=spec.slug,
+                child_type_slug=child_type_slug,
+                parent_type_slug=input_obj.grouped_by,
+            )
+            value_grouped, relationships = self._group_rows_by_parent(
+                rows,
+                child_type_slug=child_type_slug,
+                parent_type_slug=input_obj.grouped_by,
+                scenario_id=scenario_id,
+            )
+            agg_data, weight_obs_rows, multipliers = self._aggregate_grouped_python(
+                spec=spec,
+                alias=alias,
+                input_obj=input_obj,
+                value_grouped=value_grouped,
+                scenario_id=scenario_id,
+            )
+            return _ResolvedInput(
+                data=agg_data,
+                relationships=relationships,
+                weight_observations=weight_obs_rows,
+                weight_multipliers=multipliers,
+                upstream_result_set=upstream_rs,
+                strategy="ephemeral_rollup",
+            )
         return self._grouped_or_flat(
             rows,
             spec=spec,
