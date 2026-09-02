@@ -1,0 +1,271 @@
+import type { Page, Route } from '@playwright/test';
+
+export const FIXTURE_PROJECT_ID = '00000000-0000-4000-8000-000000000001';
+
+type Status = 'missing' | 'current' | 'stale' | 'running' | 'failed' | 'incomplete';
+type Reason =
+	| 'missing_map_layers'
+	| 'missing_indicator_results'
+	| 'settings_changed'
+	| 'region_changed'
+	| 'indicator_settings_changed'
+	| 'previous_run_failed';
+
+export type ArtifactScenario = {
+	configured: boolean;
+	overall: Status;
+	mapLayers: Status;
+	indicators: Status;
+	results: Status;
+	reasons?: Reason[];
+	hasLayers: boolean;
+	hasRenderableResults: boolean;
+	hasComputedResults?: boolean;
+	expectedHeading: RegExp;
+};
+
+const artifactScenario = (
+	expectedHeading: RegExp,
+	overrides: Partial<Omit<ArtifactScenario, 'expectedHeading'>> = {}
+): ArtifactScenario => ({
+	configured: true,
+	overall: 'missing',
+	mapLayers: 'missing',
+	indicators: 'missing',
+	results: 'missing',
+	hasLayers: false,
+	hasRenderableResults: false,
+	expectedHeading,
+	...overrides
+});
+
+/** The release state matrix. Each entry is a complete server snapshot, not a
+ * sequence of mutable browser mocks, so a test is reproducible and order-free. */
+export const ARTIFACT_SCENARIOS = {
+	unconfigured: artifactScenario(/set up the project/i, { configured: false }),
+	ready_to_run: artifactScenario(/ready to run/i),
+	preparation_running: artifactScenario(/running the workflow/i, {
+		overall: 'running',
+		mapLayers: 'running'
+	}),
+	prepared_only: artifactScenario(/results are out of date/i, {
+		overall: 'incomplete',
+		mapLayers: 'current',
+		reasons: ['missing_indicator_results'],
+		hasLayers: true
+	}),
+	indicator_computation_running: artifactScenario(/running the workflow/i, {
+		overall: 'running',
+		mapLayers: 'current',
+		indicators: 'running',
+		results: 'running',
+		hasLayers: true
+	}),
+	current: artifactScenario(/results are up to date/i, {
+		overall: 'current',
+		mapLayers: 'current',
+		indicators: 'current',
+		results: 'current',
+		hasLayers: true,
+		hasRenderableResults: true
+	}),
+	settings_stale: artifactScenario(/results are out of date/i, {
+		overall: 'stale',
+		mapLayers: 'stale',
+		indicators: 'stale',
+		results: 'stale',
+		reasons: ['settings_changed'],
+		hasLayers: true,
+		hasRenderableResults: true
+	}),
+	region_stale: artifactScenario(/results are out of date/i, {
+		overall: 'stale',
+		mapLayers: 'stale',
+		indicators: 'stale',
+		results: 'stale',
+		reasons: ['region_changed'],
+		hasLayers: true,
+		hasRenderableResults: true
+	}),
+	preparation_failed: artifactScenario(/last run stopped/i, {
+		overall: 'failed',
+		mapLayers: 'failed',
+		reasons: ['previous_run_failed']
+	}),
+	indicator_computation_failed: artifactScenario(/last run stopped/i, {
+		overall: 'failed',
+		mapLayers: 'current',
+		indicators: 'failed',
+		results: 'failed',
+		reasons: ['previous_run_failed'],
+		hasLayers: true
+	}),
+	replacement_running: artifactScenario(/running the workflow/i, {
+		overall: 'running',
+		mapLayers: 'current',
+		indicators: 'running',
+		results: 'running',
+		hasLayers: true,
+		hasRenderableResults: true
+	}),
+	current_without_map_results: artifactScenario(/results are up to date/i, {
+		overall: 'current',
+		mapLayers: 'current',
+		indicators: 'current',
+		results: 'current',
+		hasLayers: true,
+		hasComputedResults: true
+	})
+} satisfies Record<string, ArtifactScenario>;
+
+const component = (status: Status, reasons: readonly Reason[] = []) => ({
+	status,
+	run_id: status === 'running' || status === 'failed' ? 'run-fixture' : null,
+	completed_at: status === 'current' ? '2026-01-01T12:00:00Z' : null,
+	reason_codes: reasons
+});
+
+function json(route: Route, body: unknown, status = 200) {
+	return route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
+}
+
+/** Replace the same-origin API and remote basemap with bounded deterministic
+ * responses while leaving routing, stores, queries and components untouched. */
+export async function installArtifactFixture(
+	page: Page,
+	scenario: ArtifactScenario
+): Promise<void> {
+	await page.addInitScript(() => {
+		localStorage.clear();
+		localStorage.setItem('ghsci_onboarding', JSON.stringify({ welcomeSeen: true }));
+	});
+
+	await page.route('https://tiles.openfreemap.org/styles/**', (route) =>
+		json(route, { version: 8, name: 'Deterministic test style', sources: {}, layers: [] })
+	);
+
+	await page.route('**/api/v1/**', async (route) => {
+		const url = new URL(route.request().url());
+		const path = url.pathname;
+		if (path === '/api/v1/auth/me') return json(route, { detail: 'Auth disabled' }, 404);
+		if (path === '/api/v1/projects') {
+			return json(route, [
+				{
+					project_id: FIXTURE_PROJECT_ID,
+					codename: 'deterministic-city',
+					name: 'Deterministic City',
+					created_at: '2026-01-01T00:00:00Z',
+					origin_template_id: null
+				}
+			]);
+		}
+		if (path === `/api/v1/projects/${FIXTURE_PROJECT_ID}/draft`) {
+			return json(route, {
+				name: 'Deterministic City',
+				codename: 'deterministic-city',
+				description: 'Stable browser-test fixture',
+				target_year: 2025,
+				country: scenario.configured ? { code: 'IT' } : null,
+				region: scenario.configured
+					? {
+							kind: 'place',
+							query: 'Deterministic City, Italy',
+							country_code: 'IT',
+							osm_type: 'relation',
+							osm_id: 1
+						}
+					: { kind: 'place' }
+			});
+		}
+		if (path.endsWith('/analysis/state')) {
+			return json(route, {
+				project_id: FIXTURE_PROJECT_ID,
+				map_layers: component(scenario.mapLayers, scenario.reasons),
+				indicators: component(scenario.indicators, scenario.reasons),
+				results: component(scenario.results, scenario.reasons),
+				overall_status: scenario.overall,
+				reasons: scenario.reasons ?? [],
+				active_run_id: scenario.overall === 'running' ? 'run-fixture' : null,
+				last_failed_phase_run_id: scenario.overall === 'failed' ? 'run-fixture' : null
+			});
+		}
+		if (path.endsWith('/workflow-state')) return json(route, null);
+		if (path.endsWith('/layers')) {
+			return json(route, {
+				project_id: FIXTURE_PROJECT_ID,
+				scenario_id: null,
+				version: 'fixture-generation-1',
+				has_data: scenario.hasLayers,
+				pipeline_running: scenario.mapLayers === 'running',
+				compute_running: scenario.indicators === 'running',
+				data_state: scenario.mapLayers,
+				last_run: null,
+				layers: scenario.hasLayers
+					? [
+							{
+								type_slug: 'grid_cell',
+								name: 'Population',
+								transport: 'geojson',
+								count: 4,
+								render_as: 'fill',
+								color: '#6366f1',
+								z_index: 1,
+								minzoom: 0,
+								cluster: false,
+								default_visible: true,
+								scenario_aware: false,
+								choropleth_attribute: 'population_total',
+								geojson_url: `/api/v1/projects/${FIXTURE_PROJECT_ID}/layers/grid_cell/geojson`,
+								tile_url_template: null
+							}
+						]
+					: []
+			});
+		}
+		if (path.endsWith('/indicators')) {
+			const computed = scenario.hasComputedResults ?? scenario.hasRenderableResults;
+			return json(route, {
+				ingested: scenario.hasLayers,
+				network_mode: 'walking',
+				items: [
+					{
+						slug: 'access_to_fresh_food',
+						name: 'Access to fresh food',
+						result_grain: scenario.hasRenderableResults ? 'grid_cell' : 'region',
+						computation_kind: 'accessibility',
+						value_type: 'numeric',
+						unit: 'percent',
+						execution_order: 1,
+						parameters_schema: {},
+						computed,
+						result_set_id: computed ? 'result-fixture' : null,
+						completed_at: computed ? '2026-01-01T12:00:00Z' : null,
+						network_mode: 'walking'
+					}
+				]
+			});
+		}
+		if (path === '/api/v1/catalog/metrics') return json(route, { items: [] });
+		if (path === '/api/v1/catalog/enums') return json(route, { countries: [] });
+		if (path === '/api/v1/regions/preview') {
+			return json(route, {
+				area_sqkm: 100,
+				bbox: [7.6, 45.0, 7.7, 45.1],
+				geometry_geojson: {
+					type: 'Polygon',
+					coordinates: [
+						[
+							[7.6, 45.0],
+							[7.7, 45.0],
+							[7.7, 45.1],
+							[7.6, 45.1],
+							[7.6, 45.0]
+						]
+					]
+				},
+				buffer_geojson: null
+			});
+		}
+		return json(route, { detail: `Unhandled deterministic endpoint: ${path}` }, 501);
+	});
+}

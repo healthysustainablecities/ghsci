@@ -266,7 +266,7 @@ test.describe('Analysis workspace', () => {
 			failed: /^Run again$/
 		};
 		const label = expected[state];
-		test.skip(!label, `no primary-action contract for overall_status='${state}'`);
+		if (!label) throw new Error(`No primary-action contract for overall_status='${state}'`);
 
 		const action = page.getByRole('button', { name: label });
 		await expect(action).toBeVisible();

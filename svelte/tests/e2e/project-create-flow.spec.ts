@@ -21,11 +21,12 @@ async function openBlankProjectForm(page: import('@playwright/test').Page) {
 }
 
 test.describe('Creating a project', () => {
-	test.beforeEach(async ({ page }, testInfo) => {
-		testInfo.skip(
-			!(await apiAvailable()),
-			`No API at ${API}. Start it with \`make dev\` — this spec creates a real project.`
-		);
+	test.beforeEach(async ({ page }) => {
+		if (!(await apiAvailable())) {
+			throw new Error(
+				`No API at ${API}. Start it with \`make dev\` — this spec creates a real project.`
+			);
+		}
 		await suppressOnboarding(page);
 	});
 
