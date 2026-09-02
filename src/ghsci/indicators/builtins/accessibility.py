@@ -99,6 +99,7 @@ from ghsci.indicators.idl import (
     IndicatorResultRow,
     ObservationInput,
 )
+from ghsci.storage.interfaces.observation import QualityFlag
 
 _log = logging.getLogger("ghsci.indicators.accessibility")
 
@@ -471,6 +472,7 @@ def _filter_destinations(
     *,
     edge_index: _EdgeIndex,
     policy: Any = None,
+    stats: dict[str, int] | None = None,
 ) -> Iterable[shapely.geometry.Point]:
     """Yield destination points (in network CRS) matching the category criterion.
 
@@ -486,7 +488,20 @@ def _filter_destinations(
     748 reachable Las Palmas parks.
 
     Entry points are generated in the METRIC network CRS (the 20 m spacing and the 30 m gate
-    must be metres; the stored open_space polygons are geographic 4326)."""
+    must be metres; the stored open_space polygons are geographic 4326).
+
+    Under a methodology with ``entrance_first`` a polygon's access is modelled
+    entrance-first: where routable edges CROSS its boundary, those crossing
+    points are its entrances (a park is entered where a path or street meets its
+    edge, not at every 20 m of fence); only a polygon no edge crosses falls back
+    to the sampled boundary, and ``stats`` records how many polygons took each
+    route so the caller can flag the fallback as low-confidence. Mapped
+    ``entrance=*`` / ``barrier=gate`` nodes are the intended next tier; they do
+    not yet survive the OSM prefilter, so they are a recorded follow-up rather
+    than a silent no-op here."""
+    entrance_first = bool(
+        policy is not None and getattr(policy, "entrance_first", False)
+    )
     for feat in destination_rows:
         if feat.type_slug != dest.type_slug:
             continue
@@ -497,11 +512,59 @@ def _filter_destinations(
             yield _reproject(geom, src_crs=src_crs, dst_crs=network_crs)
             continue
         metric_geom = _reproject(geom, src_crs=src_crs, dst_crs=network_crs)
+        if entrance_first:
+            crossings = _boundary_crossings(edge_index, metric_geom)
+            if stats is not None:
+                stats["entry_polygons"] = stats.get("entry_polygons", 0) + 1
+            if crossings:
+                if stats is not None:
+                    stats["entry_crossing_polygons"] = (
+                        stats.get("entry_crossing_polygons", 0) + 1
+                    )
+                yield from crossings
+                continue
+            if stats is not None:
+                stats["entry_fallback_polygons"] = (
+                    stats.get("entry_fallback_polygons", 0) + 1
+                )
         yield from _points_near_network(
             edge_index,
             list(_polygon_entry_points(metric_geom)),
             _POLYGON_ENTRY_NETWORK_GATE_M,
         )
+
+
+def _boundary_crossings(
+    edge_index: _EdgeIndex, polygon: Any
+) -> list[shapely.geometry.Point]:
+    """Points where routable edges cross ``polygon``'s boundary — every ring,
+    holes included (an inner courtyard reached by a path is an entrance too).
+
+    Candidate edges come from the edge STRtree; each candidate's geometry is
+    intersected with the boundary and the resulting point(s) collected. An edge
+    running ALONG the boundary contributes its overlap's endpoints. Empty when
+    no edge touches the boundary, which is the caller's fallback signal."""
+    if edge_index.tree is None:
+        return []
+    boundary = polygon.boundary
+    if boundary.is_empty:
+        return []
+    import numpy as np
+
+    candidates = np.atleast_1d(edge_index.tree.query(boundary, predicate="intersects"))
+    points: list[shapely.geometry.Point] = []
+    for ei in candidates:
+        crossing = edge_index.geoms[int(ei)].intersection(boundary)
+        if crossing.is_empty:
+            continue
+        for part in getattr(crossing, "geoms", [crossing]):
+            if part.geom_type == "Point":
+                points.append(part)
+            elif part.geom_type == "LineString":
+                coords = part.coords
+                points.append(shapely.geometry.Point(coords[0]))
+                points.append(shapely.geometry.Point(coords[-1]))
+    return points
 
 
 def _matches_predicate(feat: Any, dest: _DestSpec, policy: Any = None) -> bool:
@@ -569,6 +632,7 @@ def _distance_kernel(
     if ctx is None:
         return
 
+    stats: dict[str, int] = {}
     destinations = list(
         _filter_destinations(
             inputs["destinations"],
@@ -577,7 +641,12 @@ def _distance_kernel(
             ctx.net_crs,
             edge_index=ctx.edge_index,
             policy=policy,
+            stats=stats,
         )
+    )
+    entry_lineage = _entry_model_lineage(stats)
+    entry_quality: QualityFlag = (
+        "low_coverage" if _entry_model_all_fallback(stats) else "ok"
     )
     if not destinations:
         # No destinations of this category in the AOI (e.g. a no-GTFS project
@@ -586,7 +655,6 @@ def _distance_kernel(
             yield _null_row(sp_id, reason="no_destination_in_aoi")
         return
 
-    stats: dict[str, int] = {}
     distances = _batch_nearest_distance(
         rx_graph=ctx.rx_graph,
         edge_index=ctx.edge_index,
@@ -615,14 +683,38 @@ def _distance_kernel(
             yield IndicatorResultRow(
                 feature_id=sp_id,
                 value=float(d),
-                quality_flag="ok",
+                quality_flag=entry_quality,
                 lineage_json={
                     "category": dest.criterion or dest.predicate_kind,
                     "max_distance_m": params.accessibility_distance_m,
                     "snap": params.sample_point_snap,
                     **({"unsnapped_destinations": unsnapped} if unsnapped else {}),
+                    **entry_lineage,
                 },
             )
+
+
+def _entry_model_lineage(stats: dict[str, int] | None) -> dict[str, Any]:
+    """Per-category entry-model counts for row lineage (v1 polygon
+    destinations only; empty otherwise)."""
+    if not stats or not stats.get("entry_polygons"):
+        return {}
+    return {
+        "entry_model": {
+            "crossing": stats.get("entry_crossing_polygons", 0),
+            "sampled_boundary": stats.get("entry_fallback_polygons", 0),
+        }
+    }
+
+
+def _entry_model_all_fallback(stats: dict[str, int] | None) -> bool:
+    """True when EVERY polygon destination of the category took the sampled-
+    boundary fallback — no routable edge crosses any of them, so the category's
+    access is entirely the low-confidence model and its rows say so."""
+    if not stats:
+        return False
+    total = stats.get("entry_polygons", 0)
+    return total > 0 and stats.get("entry_fallback_polygons", 0) == total
 
 
 def _null_row(sp_id: Any, *, reason: str) -> IndicatorResultRow:
