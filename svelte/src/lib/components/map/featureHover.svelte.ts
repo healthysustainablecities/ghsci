@@ -6,6 +6,8 @@
 // (`feature-state.hover`, see `explore/paint.ts`) applied via a `<FeatureState>`.
 import type { Map as MlMap, MapMouseEvent } from 'maplibre-gl';
 
+import { isAggregateAtZoom } from './aggregateZoom';
+
 export interface HoveredFeature {
 	slug: string;
 	source: string;
@@ -30,6 +32,11 @@ export interface FeatureHoverOptions {
 	interactiveLayerIds: () => string[];
 	/** Map a queried feature's `source` id to a layer slug, or `null` to ignore it. */
 	sourceToSlug: (source: string) => string | null;
+	/** A slug's `native_min_zoom` (pyramid layers), or null/undefined. Below it the
+	 *  tiles carry aggregate blocks that reuse ONE member's real id, so per-feature
+	 *  hover would present one member as the whole block — the hit is dropped
+	 *  instead (see `aggregateZoom.ts`). */
+	nativeMinZoom?: (slug: string) => number | null | undefined;
 }
 
 export interface FeatureHover {
@@ -85,6 +92,13 @@ export function createFeatureHover(
 				const hits = ids.length ? map.queryRenderedFeatures(e.point, { layers: ids }) : [];
 				const picked = pickTopmost(hits, opts.sourceToSlug);
 				if (!picked) {
+					clear();
+					return;
+				}
+				// Zoom is consulted only for layers that declare a native zoom;
+				// everything else never pays the call.
+				const nativeMinZoom = opts.nativeMinZoom?.(picked.slug);
+				if (nativeMinZoom != null && isAggregateAtZoom(nativeMinZoom, map.getZoom())) {
 					clear();
 					return;
 				}

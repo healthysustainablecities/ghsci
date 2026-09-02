@@ -38,6 +38,7 @@
 	import FeatureTooltip from '$lib/components/map/FeatureTooltip.svelte';
 	import ManifestLayers from '$lib/components/layers/ManifestLayers.svelte';
 	import type { LayerManifestEntry } from '$lib/api/layers';
+	import { isAggregateAtZoom } from '$lib/components/map/aggregateZoom';
 	import type { FeatureProps, TooltipDescriptor } from '$lib/components/map/tooltip';
 
 	let {
@@ -376,6 +377,14 @@
 		// the reporting scope that `/values` omits, plus empty-population cells when
 		// `hideBelowValue` is set. Treat those as a miss, or the tooltip lights up over
 		// nothing AND `suppressTooltip` silences the input layer underneath.
+		// Aggregate zooms: overview blocks reuse ONE member's real id, so a
+		// per-cell hover would present that member's value as the block's. The
+		// legend's overview note explains the aggregation; interaction waits
+		// for native cells.
+		if (map && isAggregateAtZoom(grainLayer?.native_min_zoom, map.getZoom())) {
+			onLeave();
+			return;
+		}
 		const v = (f?.state as { [k: string]: unknown } | undefined)?.[ATTR];
 		const value = typeof v === 'number' && Number.isFinite(v) ? v : null;
 		if (!f || value === null || (hideBelowValue != null && value < hideBelowValue)) {
