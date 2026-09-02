@@ -62,6 +62,13 @@ def persist_sample_grain_override() -> bool:
     the legacy tool's sample-point CSV) legitimately wants the rows. An env
     var rather than a config field: it changes nothing about the project's
     identity or its results, only how much of the working set is kept.
+
+    Read fresh on every call, and deliberately NOT part of any fingerprint —
+    which means it must not be changed while a run is in flight, or two
+    indicators of the same phase will disagree about whether their grain is
+    durable. Turning it on between runs is fine: a set already written rowless
+    stays rowless, and its consumers still get the rebuild hook (see the
+    duplicate-guard branch in ``worker.py``).
     """
     return os.environ.get(_OVERRIDE_ENV, "").strip().lower() in {"1", "true", "yes"}
 
@@ -101,6 +108,13 @@ class RunScopedEphemeralResults:
         self._values: dict[str, dict[Any, float | None]] = {}
         self._thunks: dict[str, Callable[[], dict[Any, float | None]]] = {}
         self._guard = threading.Lock()
+        # Single-flight per result_set, the same shape RunScopedInputCache uses:
+        # sibling indicators of one phase run concurrently, so two consumers can
+        # reach the same reused intermediate at the same moment. Without this
+        # they both force the thunk and both pay for a full re-run of the
+        # producer's kernel — a bounded Dijkstra, for the second one to throw
+        # its answer away.
+        self._flights: dict[str, threading.Lock] = {}
 
     def put(self, result_set_id: Any, values: dict[Any, float | None]) -> None:
         with self._guard:
@@ -138,27 +152,44 @@ class RunScopedEphemeralResults:
             cached = self._values.get(key)
             if cached is not None:
                 return cached
-            thunk = self._thunks.get(key)
-        if thunk is None:
-            raise EphemeralValuesUnavailableError(
-                f"indicator {slug!r} has a rowless (compute-intermediate) "
-                f"result_set {key} whose values are not available in this run "
-                "and cannot be recomputed here. Re-run the indicator phase so "
-                f"the producer runs alongside its consumer, or set "
-                f"{_OVERRIDE_ENV}=1 to persist sample-grain results."
-            )
-        # Computed outside the lock: the thunk re-enters the resolver, which
-        # takes its own locks on the shared input cache.
-        computed = thunk()
-        with self._guard:
-            self._values[key] = computed
-            self._thunks.pop(key, None)
-        return computed
+            if key not in self._thunks:
+                raise EphemeralValuesUnavailableError(
+                    f"indicator {slug!r} has a rowless (compute-intermediate) "
+                    f"result_set {key} whose values are not available in this "
+                    "run and cannot be recomputed here. Re-run the indicator "
+                    "phase so the producer runs alongside its consumer, or set "
+                    f"{_OVERRIDE_ENV}=1 to persist sample-grain results."
+                )
+            flight = self._flights.setdefault(key, threading.Lock())
+        # The thunk runs OUTSIDE ``_guard``: it re-enters the resolver, which
+        # takes its own locks on the shared input cache, and holding the store's
+        # lock across a whole kernel would serialise every other indicator's
+        # reads behind it. ``flight`` is what makes that safe — the second
+        # caller waits here and then finds the landed value below.
+        with flight:
+            with self._guard:
+                landed = self._values.get(key)
+                if landed is not None:
+                    return landed
+                thunk = self._thunks.get(key)
+            if thunk is None:  # pragma: no cover - a thunk is only ever
+                # replaced by its own landed value, which the check above
+                # returned.
+                raise EphemeralValuesUnavailableError(
+                    f"indicator {slug!r}: compute-intermediate result_set {key} "
+                    "lost its recompute hook while another caller held it"
+                )
+            computed = thunk()
+            with self._guard:
+                self._values[key] = computed
+                self._thunks.pop(key, None)
+            return computed
 
     def clear(self) -> None:
         with self._guard:
             self._values.clear()
             self._thunks.clear()
+            self._flights.clear()
 
 
 __all__ = [

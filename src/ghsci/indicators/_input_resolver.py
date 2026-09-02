@@ -590,12 +590,21 @@ class InputResolver:
         child_type_slug = self._lookup_indicator_result_grain(
             input_obj.dependency_indicator_slug
         )
+        # Two ways to know an upstream is rowless, because the first one can be
+        # erased. The stored lineage flag is the durable answer and the only one
+        # that survives the process — but the row mapper turns a NULL
+        # ``lineage_json`` into ``{}`` (``json_of(d["lineage_json"], {})``), so a
+        # set whose lineage was lost would read as an ordinary published result
+        # and be served as zero rows. The run store is the second: if this run
+        # produced or hooked those values, it knows, whatever the ledger says.
+        #
         # ``getattr``: the resolver is exercised against hand-built result-set
-        # doubles that carry only the fields the path under test reads. A real
-        # ``IndicatorResultSetRow`` always has ``lineage_json`` (defaulting to
-        # ``{}``), so an absent attribute can only mean a double — and a double
-        # never stands for a compute intermediate.
-        if EPHEMERAL_LINEAGE_KEY in (getattr(upstream_rs, "lineage_json", None) or {}):
+        # doubles carrying only the fields the path under test reads. A real
+        # row always has the attribute, so an absent one means a double — and a
+        # double never stands for a compute intermediate.
+        if EPHEMERAL_LINEAGE_KEY in (
+            getattr(upstream_rs, "lineage_json", None) or {}
+        ) or (self._ephemeral is not None and self._ephemeral.has(upstream_rs.id)):
             # A compute intermediate: the set completed successfully but wrote
             # no rows, so every repository projection below would read zero and
             # return a confidently empty container. Serve from the run store.

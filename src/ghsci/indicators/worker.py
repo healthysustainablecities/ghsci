@@ -257,13 +257,21 @@ class IndicatorWorker:
         ephemeral = is_ephemeral_spec(spec)
         if existing is not None:
             if existing.status == "succeeded":
-                if ephemeral:
+                if EPHEMERAL_LINEAGE_KEY in (existing.lineage_json or {}):
                     # The guard skipped the kernel, so this run holds none of
                     # the intermediate's values — and the set on disk has no
                     # rows to fall back on. Leave behind the means to rebuild
                     # them, forced only if a consumer actually resolves this
                     # upstream (a downstream that reuses its own result_set
                     # never will).
+                    #
+                    # Keyed on what the STORED set actually is, not on what
+                    # this run would produce: the two disagree the moment
+                    # GHSCI_PERSIST_SAMPLE_GRAIN is turned on over a project
+                    # whose intermediates were written without it. The set is
+                    # still rowless — its identity is fixed — so its consumers
+                    # still need the rebuild hook, and keying on the spec would
+                    # strand them behind an exception until a forced re-run.
                     self._ephemeral.put_thunk(
                         existing.id,
                         lambda: self._recompute_ephemeral_values(

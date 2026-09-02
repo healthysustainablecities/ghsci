@@ -10,6 +10,7 @@ intermediate silently reappearing as a published surface.
 
 from __future__ import annotations
 
+import time
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import Any
@@ -336,6 +337,85 @@ def test_unavailable_intermediate_values_raise_instead_of_aggregating_nothing(
     # producer's values or a way to recompute them.
     with pytest.raises(EphemeralValuesUnavailableError, match=_SP_SLUG):
         _worker(backend, project_id, snap_id).run_indicator(_ROLLUP_SLUG)
+
+
+def test_concurrent_consumers_recompute_a_reused_intermediate_once(
+    project_backend: tuple[Any, ProjectId, ConfigSnapshotId],
+) -> None:
+    """Sibling indicators of one phase run concurrently and can reach the same
+    reused intermediate at the same moment. Both must get the same values, and
+    the producer's kernel — a bounded Dijkstra in the real catalog — must run
+    once, not once per consumer."""
+    import threading
+
+    from ghsci.indicators._ephemeral import RunScopedEphemeralResults
+
+    store = RunScopedEphemeralResults()
+    calls = 0
+    started = threading.Barrier(2)
+
+    def thunk() -> dict[Any, float | None]:
+        nonlocal calls
+        calls += 1
+        time.sleep(0.05)  # widen the window both threads race through
+        return {"a": float(calls)}
+
+    store.put_thunk("rs-1", thunk)
+    results: list[dict[Any, float | None]] = []
+
+    def consume() -> None:
+        started.wait()
+        results.append(store.values_for("rs-1", slug=_SP_SLUG))
+
+    threads = [threading.Thread(target=consume) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    assert calls == 1
+    assert results == [{"a": 1.0}, {"a": 1.0}]
+
+
+def test_turning_persistence_back_on_does_not_strand_existing_intermediates(
+    project_backend: tuple[Any, ProjectId, ConfigSnapshotId],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A project whose intermediates were written rowless keeps working when the
+    override is switched on later.
+
+    The stored result_set is still rowless — its identity is fixed — so its
+    consumers still need the rebuild hook even though this run would now choose
+    to persist. Keying the hook on the spec instead of on the stored set left
+    them raising until someone forced a re-run.
+    """
+    backend, project_id, snap_id = project_backend
+    grids, sps, run_id = _seed(backend)
+    _worker(backend, project_id, snap_id).run_indicator(_SP_SLUG)
+
+    monkeypatch.setenv("GHSCI_PERSIST_SAMPLE_GRAIN", "1")
+    backend.feature_relationship.bulk_upsert_current_relationships(
+        [
+            RelationshipWrite(
+                parent_feature_id=grids[1].id,
+                child_feature_id=sps[1].id,
+                relationship_kind="spatial_containment",
+                derived_from_ingestion_run_id=run_id,
+                valid_from=_now(),
+            )
+        ]
+    )
+
+    worker = _worker(backend, project_id, snap_id)
+    worker.run_indicator(_SP_SLUG)
+    rs = worker.run_indicator(_ROLLUP_SLUG)
+
+    by_cell = _values(backend, rs)
+    assert by_cell[grids[0].id] == _METRIC_VALUES[0]
+    assert (
+        by_cell[grids[1].id]
+        == (_METRIC_VALUES[1] + _METRIC_VALUES[2] + _METRIC_VALUES[3]) / 3
+    )
 
 
 def test_values_route_refuses_to_serve_an_intermediate() -> None:
