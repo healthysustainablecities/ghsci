@@ -159,6 +159,9 @@ def _resolve_run_phases(
     ``resolve_indicator_run_args``). Extracted so the branch is
     unit-testable without the stdin/subprocess harness (cf.
     ``_resolve_worker_apply_args``)."""
+    # The project's science version rides every branch the same way
+    # network_mode does; the worker stamps it into result-set parameters.
+    methodology = getattr(config, "methodology", "legacy_v0")
     if job.run_kind == "indicator_computation":
         if job.indicator_slugs is not None:
             return {
@@ -169,6 +172,7 @@ def _resolve_run_phases(
                 "params_by_slug": job.indicator_params_by_slug or {},
                 "disabled_slugs": set(job.disabled_indicator_slugs or []),
                 "network_mode": job.network_mode or "ghsci_pedestrian",
+                "methodology": methodology,
             }
         from ghsci.orchestration.resolver import resolve_indicator_run_args
 
@@ -181,6 +185,7 @@ def _resolve_run_phases(
             "params_by_slug": ind_args.params_by_slug,
             "disabled_slugs": set(ind_args.disabled_slugs),
             "network_mode": ind_args.network_mode,
+            "methodology": methodology,
         }
     args = _resolve_worker_apply_args(deployment, config, project_backend, job)
     return {
@@ -191,6 +196,7 @@ def _resolve_run_phases(
         "params_by_slug": {},
         "disabled_slugs": set(),
         "network_mode": args.network_mode,
+        "methodology": methodology,
     }
 
 
@@ -388,6 +394,7 @@ def main() -> int:
             disabled_slugs=phases["disabled_slugs"],
             indicator_max_workers=deployment.executor.indicator_workers,
             network_mode=phases["network_mode"],
+            methodology=phases["methodology"],
             force_refresh=(
                 job.run_kind == "data_preparation"
                 and job.source_update_mode == "force_redownload"

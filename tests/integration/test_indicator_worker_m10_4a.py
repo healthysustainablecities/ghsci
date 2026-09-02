@@ -1701,3 +1701,77 @@ def test_weighted_mean_fingerprint_changes_when_weights_change(
     }
     # Recomputed with the new weights: (4*3 + 6*1) / (3+1) = 4.5 (was 5.5).
     assert v2[grids[0].id] == 4.5
+
+
+def test_methodology_stamps_only_non_default_versions(
+    project_backend: tuple[Any, ProjectId, ConfigSnapshotId],
+) -> None:
+    """legacy_v0 result sets stay byte-identical to the pre-versioning era
+    (no key, unchanged fingerprints, reuse intact); v1 mints NEW result sets
+    with the version in parameters_json; kernels see the resolved policy."""
+    backend, project_id, snap_id = project_backend
+    _, _, grids, _, src_id, run_id = _seed_minimal_project(backend)
+    backend.observation.bulk_upsert_current_observations(
+        [
+            ObservationWrite(
+                feature_id=grids[0].id,
+                attribute_key="raw",
+                value_type="numeric",
+                value_numeric=10.0,
+                source_id=src_id,
+                ingestion_run_id=run_id,
+                valid_from=_now(),
+            ),
+        ]
+    )
+    _register_test_indicators()
+    seen_policies: list[Any] = []
+
+    @indicator(
+        slug="m10test_policy_probe",
+        name="probe",
+        computation_kind="direct",
+        result_grain="grid_cell",
+        value_type="numeric",
+        unit="x",
+        valid_min=0.0,
+        valid_max=1000.0,
+        aggregation_method="mean",
+        inputs={
+            "obs": ObservationInput(attribute_key="raw", feature_type_slug="grid_cell"),
+        },
+    )
+    def probe(
+        ctx: IndicatorContext, inputs: dict, params: Any
+    ) -> Iterable[IndicatorResultRow]:
+        seen_policies.append(ctx.methodology)
+        for obs in inputs["obs"]:
+            yield IndicatorResultRow(
+                feature_id=obs.feature_id, value=float(obs.value_numeric or 0.0)
+            )
+
+    backend.indicator_catalog.sync(indicator_registry.to_manifest())
+    worker = IndicatorWorker(
+        project_backend=backend,
+        project_id=project_id,
+        config_snapshot_id=snap_id,
+        registry=indicator_registry,
+        scratch_dir=Path("/tmp"),
+    )
+
+    rs_v0 = worker.run_indicator("m10test_policy_probe")
+    assert "methodology" not in (rs_v0.parameters_json or {})
+    assert seen_policies[-1].version == "legacy_v0"
+
+    # Same default run: reused, no new result set.
+    assert worker.run_indicator("m10test_policy_probe").id == rs_v0.id
+
+    rs_v1 = worker.run_indicator("m10test_policy_probe", methodology="v1")
+    assert rs_v1.id != rs_v0.id
+    assert (rs_v1.parameters_json or {})["methodology"] == "v1"
+    assert rs_v1.input_fingerprint != rs_v0.input_fingerprint
+    assert seen_policies[-1].version == "v1"
+    assert seen_policies[-1].connector_charging is True
+
+    # v0 rerun after v1 still lands on the original v0 result set.
+    assert worker.run_indicator("m10test_policy_probe").id == rs_v0.id
