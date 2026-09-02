@@ -52,6 +52,18 @@ jobs:
       - name: Unit tests (vitest, browser mode)
         run: npx vitest run
 
+      - name: Deterministic product journeys (Playwright)
+        run: npm run test:e2e
+
+      - name: Upload browser qualification evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: deterministic-browser-evidence
+          path: svelte/test-results
+          if-no-files-found: error
+          retention-days: 14
+
       - name: Production build (adapter-static)
         run: npm run build
 

@@ -17,9 +17,11 @@
 		"test:unit": "vitest",
 		"test": "npm run test:unit -- --run",
 		"test:e2e": "playwright test",
+		"test:e2e:live": "GHSCI_E2E_MODE=live playwright test",
 		"test:e2e:install": "playwright install chromium"
 	},
 	"devDependencies": {
+		"@axe-core/playwright": "^4.13.0",
 		"@eslint/compat": "^2.1.0",
 		"@eslint/js": "^9.39.5",
 		"@playwright/test": "^1.62.1",
