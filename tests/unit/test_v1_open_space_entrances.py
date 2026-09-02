@@ -147,15 +147,29 @@ def test_mixed_categories_are_not_flagged_as_all_fallback() -> None:
     assert _entry_model_all_fallback(stats) is False
 
 
-def test_boundary_crossings_include_holes_and_along_boundary_overlaps() -> None:
+def test_boundary_crossings_include_holes_and_sample_along_frontages() -> None:
     ring_park = sg.Polygon(
         SQUARE.exterior.coords, [sg.box(150, 150, 250, 250).exterior.coords]
     )
     into_courtyard = sg.LineString([(200, 100), (200, 200)])  # crosses the hole ring
-    along_south = sg.LineString([(100, 0), (300, 0)])  # runs ALONG the boundary
+    along_south = sg.LineString([(100, 0), (300, 0)])  # 200 m FRONTAGE
     pts = _boundary_crossings(_index([into_courtyard, along_south]), ring_park)
     got = sorted((round(p.x), round(p.y)) for p in pts)
-    assert got == [(100, 0), (200, 150), (300, 0)]
+
+    # The courtyard crossing, plus the frontage sampled every 20 m (0..200
+    # inclusive = 11 points): a street along the boundary is enterable
+    # anywhere along it, so reducing it to its corners would charge a walk of
+    # up to half the frontage from its middle.
+    assert (200, 150) in got
+    frontage = [(x, y) for x, y in got if y == 0]
+    assert frontage == [(x, 0) for x in range(100, 301, 20)]
+
+
+def test_a_short_frontage_overlap_yields_its_two_ends() -> None:
+    park = sg.box(0, 0, 100, 100)
+    stub = sg.LineString([(40, 0), (50, 0)])  # 10 m, under one interval
+    pts = _boundary_crossings(_index([stub]), park)
+    assert sorted((round(p.x), round(p.y)) for p in pts) == [(40, 0), (50, 0)]
 
 
 def test_poi_classification_counts_report_completeness() -> None:

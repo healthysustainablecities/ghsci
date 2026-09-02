@@ -541,9 +541,14 @@ def _boundary_crossings(
     holes included (an inner courtyard reached by a path is an entrance too).
 
     Candidate edges come from the edge STRtree; each candidate's geometry is
-    intersected with the boundary and the resulting point(s) collected. An edge
-    running ALONG the boundary contributes its overlap's endpoints. Empty when
-    no edge touches the boundary, which is the caller's fallback signal."""
+    intersected with the boundary and the resulting point(s) collected.
+
+    An edge running ALONG the boundary — a street on a park's frontage, one of
+    the commonest layouts — is entered ANYWHERE on that frontage, so its
+    overlap is sampled at the same published 20 m interval rather than reduced
+    to its two endpoints: reducing it would charge a walk to the nearest corner
+    (up to half the frontage) for someone standing opposite its middle. Empty
+    when no edge touches the boundary, which is the caller's fallback signal."""
     if edge_index.tree is None:
         return []
     boundary = polygon.boundary
@@ -561,10 +566,29 @@ def _boundary_crossings(
             if part.geom_type == "Point":
                 points.append(part)
             elif part.geom_type == "LineString":
-                coords = part.coords
-                points.append(shapely.geometry.Point(coords[0]))
-                points.append(shapely.geometry.Point(coords[-1]))
+                points.extend(_sample_along(part, _POLYGON_ENTRY_INTERVAL_M))
     return points
+
+
+def _sample_along(line: Any, interval_m: float) -> list[shapely.geometry.Point]:
+    """Points every ``interval_m`` along ``line``, both ends included. A line
+    shorter than one interval yields its two endpoints."""
+    length = float(line.length)
+    if length <= interval_m:
+        return [
+            shapely.geometry.Point(line.coords[0]),
+            shapely.geometry.Point(line.coords[-1]),
+        ]
+    out = [line.interpolate(distance) for distance in _frange(0.0, length, interval_m)]
+    out.append(shapely.geometry.Point(line.coords[-1]))
+    return out
+
+
+def _frange(start: float, stop: float, step: float) -> Iterable[float]:
+    value = start
+    while value < stop:
+        yield value
+        value += step
 
 
 def _matches_predicate(feat: Any, dest: _DestSpec, policy: Any = None) -> bool:
