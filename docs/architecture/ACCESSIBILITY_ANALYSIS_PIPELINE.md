@@ -126,6 +126,61 @@ more valid grid rows, and removes the persisted-origin read plus the separate
 distance-result and sample-to-grid rollup tasks. Timing is a local reference,
 not a universal deployment SLA; CI performance certification remains the gate.
 
+## Supported contract and scientific limitations
+
+What this engine claims, and what it does not. Stated plainly because an
+accessibility number carries none of this on its face, and a reader who
+assumes the missing half will misread the result.
+
+### Supported
+
+- **Pedestrian accessibility** on a symmetric network: distance to the nearest
+  destination of a category, bounded by an explicit search radius, scored
+  binary at a threshold (or by a soft threshold when configured).
+- **Two methodology versions**, selected per project by `methodology`.
+  `legacy_v0` reproduces the published pipeline exactly and is frozen by a
+  committed sweep baseline of per-value digests. `v1` applies the reviewed
+  corrections: symmetric charged connectors with a snap cap, offsets converted
+  into the routing metric, small-component retention, edge-intersection AOI
+  truncation, junction dedup, GTFS service-coverage gating, entrance-first open
+  space, and all-origins grid support. Changing the version mints new result
+  sets rather than mutating old ones.
+- **Directed distance routing** for cycling and driving: one-way arcs are kept,
+  destination-seeded searches run on the transpose, and a mid-edge snap cannot
+  be approached against the arrow. This engine exists but is **not reachable**:
+  directed profiles are refused until the validation harness certifies them.
+
+### Limitations
+
+- **Impedance is distance, not time.** There are no mode speeds, no travel-time
+  matrices and no departure-time modelling. A cycling result would be "network
+  metres by a legal route", not "minutes by bicycle". For travel-time or
+  multimodal transit routing, an R5-class engine is the appropriate tool.
+- **No turn restrictions or junction penalties.** A directed route may make a
+  turn a vehicle legally cannot.
+- **No barrier data.** Fences, walls, waterways and gated parcels are not
+  modelled. The connector snap cap is a bounded proxy: it refuses an
+  implausibly long hop onto the network, but it cannot tell a 20 m walk across
+  grass from a 20 m walk through a wall.
+- **Open-space entrances are inferred, not mapped.** Entrances are where
+  routable edges cross a boundary (frontages sampled along the overlap);
+  mapped `entrance=*` / `barrier=gate` nodes do not survive the OSM prefilter
+  today, and a polygon no edge touches falls back to boundary sampling with a
+  `low_coverage` flag.
+- **GTFS is a scheduled-service proximity model.** It answers "is there a stop
+  nearby whose timetable is frequent enough across enough of the analysis
+  window", not "can this trip be made". There is no transfer modelling, no
+  in-vehicle time and no realtime data. Feed-declared service spans are
+  reported, not enforced.
+- **The published access threshold is 500 m and binary by default.** The slug
+  names encode it; a project may override `threshold_m` or select
+  `soft_threshold` scoring, and the catalog records what was used. No distance
+  decay function is fitted to local behaviour.
+- **Resolution sensitivity is a property of the grid, not of the method.** Cell
+  size changes which origins share a cell and therefore the aggregate; the
+  methodology report quantifies this for the reference corpus rather than
+  claiming invariance.
+
 ## Configuration
 
 New projects default to a 100 m `metric_regular` grid. Population counts are
