@@ -159,7 +159,9 @@ def test_no_tracked_migration_was_modified_since_merge_base() -> None:
         line
         for line in diff.stdout.splitlines()
         if line.strip()
-        and line.split("\t", 1)[1].endswith(".sql")
+        # A rename/copy line carries two paths; flag when EITHER side is a
+        # .sql (renaming a migration away is as forbidden as editing it).
+        and any(p.endswith(".sql") for p in line.split("\t")[1:])
         and not line.startswith("A")
     ]
     assert not modified, (
