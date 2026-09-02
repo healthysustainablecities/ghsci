@@ -8,16 +8,19 @@
 	let {
 		map,
 		layerIds,
-		sourceToSlug
+		sourceToSlug,
+		nativeMinZoom
 	}: {
 		map: MlMap;
 		layerIds: string[];
 		sourceToSlug: (s: string) => string | null;
+		nativeMinZoom?: (slug: string) => number | null | undefined;
 	} = $props();
 
 	const hover: FeatureHover = createFeatureHover(() => map, {
 		interactiveLayerIds: () => layerIds,
-		sourceToSlug: (s) => sourceToSlug(s)
+		sourceToSlug: (s) => sourceToSlug(s),
+		nativeMinZoom: (s) => nativeMinZoom?.(s)
 	});
 </script>
 

@@ -51,10 +51,12 @@ describe('createFeatureHover', () => {
 			off: () => {},
 			getLayer: (id: string) => ({ id }),
 			queryRenderedFeatures: () => features,
-			getCanvas: () => canvas
+			getCanvas: () => canvas,
+			getZoom: () => zoom.value
 		} as unknown as import('maplibre-gl').Map;
-		return { map, canvas, fire: (ev: string, e: unknown) => handlers[ev]?.(e) };
+		return { map, canvas, zoom, fire: (ev: string, e: unknown) => handlers[ev]?.(e) };
 	}
+	const zoom = { value: 14 };
 
 	it('sets the hovered feature + pointer on a hit, clears on mouseout', async () => {
 		// Run the rAF callback synchronously so the hit-test resolves in-test.
@@ -78,6 +80,38 @@ describe('createFeatureHover', () => {
 		fire('mouseout', {});
 		await expect.element(screen.getByTestId('slug')).toHaveTextContent('none');
 		expect(canvas.style.cursor).toBe('');
+
+		vi.unstubAllGlobals();
+	});
+
+	it('drops hits on a pyramid layer below its native zoom (aggregate blocks)', async () => {
+		// Returns 0 (not 1) so the controller's per-frame coalescing flag resets
+		// and a SECOND mousemove is hit-tested too.
+		vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+			cb(0);
+			return 0;
+		});
+		vi.stubGlobal('cancelAnimationFrame', () => {});
+
+		const { map, canvas, zoom, fire } = fakeMap([
+			{ source: 'mvt-grid_cell', id: 'cell-1', properties: {} }
+		]);
+		const screen = render(FeatureHoverHarness, {
+			map,
+			layerIds: ['grid_cell:fill'],
+			sourceToSlug,
+			nativeMinZoom: (slug: string) => (slug === 'grid_cell' ? 12 : null)
+		});
+
+		zoom.value = 8; // overview blocks: one member's id stands for the block
+		fire('mousemove', { point: { x: 1, y: 1 }, lngLat: { lng: 5, lat: 6 } });
+		await expect.element(screen.getByTestId('slug')).toHaveTextContent('none');
+		expect(canvas.style.cursor).toBe('');
+
+		zoom.value = 12; // native cells: interaction resumes
+		fire('mousemove', { point: { x: 1, y: 1 }, lngLat: { lng: 5, lat: 6 } });
+		await expect.element(screen.getByTestId('slug')).toHaveTextContent('grid_cell');
+		expect(canvas.style.cursor).toBe('pointer');
 
 		vi.unstubAllGlobals();
 	});
