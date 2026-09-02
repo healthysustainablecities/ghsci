@@ -1,0 +1,13 @@
+# SHA-256 of every Postgres migration as released. An applied migration is
+# history: editing one bricks every database that already ran it (the runner
+# records this hash in _migration and refuses on drift). Enforced by
+# tests/unit/storage/test_migration_checksums.py; new rows are appended by
+# scripts/record_migration_checksums.py — never restamp an existing row.
+dc324cd36d429fae33646bcc1bdff14b7f8c04b800ce56177a9b07cf63ab077d  0001_orchestration.sql
+aae4a4a8f2665c5fe9773dd64cc6587ff5eb13436e8fc1acc8d3dc1585930276  0002_project.sql
+eac61d9947334f8c2239c21b339643dd50db5f9811b4006d4c5427c8bf9af690  0003_feature_pagination.sql
+3749b7301b378e0ff8745a6950ddaf64983e83bb1ced786ee363e4f847188a18  0004_drop_unused_ingestion_run_indexes.sql
+7744cb0dccfc97cd1bd70ef501dc19fe4a12be041cd0cfc2fb48fee58ba30828  0005_run_launcher_lock.sql
+194172377676479063a471ed4c41926424dea848c8426672c01825a93ec0a625  0006_rls_roles_policies.sql
+5221f8eb543dcc06b81ff1557cee56365474cdba130961afc682ce973fa69961  0007_snapshot_version_unique.sql
+3ae7d4f139b6f25382a2b4a3060b00750009be24edaa7a9d4b87131fab0b2bf9  0008_drop_dataset_preset.sql
