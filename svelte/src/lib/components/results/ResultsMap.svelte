@@ -184,7 +184,11 @@
 		if (samePainted === next) return;
 		if (samePainted !== null) {
 			clearFeatureValues(m, SRC, grain);
-			if (hoveredId != null) {
+			// A hover that survived a zoom-out (no mouseleave fires) must not be
+			// re-applied onto an aggregate block: honour the same gate onMove does.
+			if (hoveredId != null && isAggregateAtZoom(grainLayer?.native_min_zoom, m.getZoom())) {
+				onLeave();
+			} else if (hoveredId != null) {
 				m.setFeatureState({ source: SRC, sourceLayer: grain, id: hoveredId }, { hover: true });
 			}
 		}
@@ -413,6 +417,21 @@
 	// exist" channel nobody watches. Drop it with the layer.
 	$effect(() => {
 		if (!visible) onLeave();
+	});
+
+	// Zooming out past the native zoom with the pointer still over the surface
+	// fires no mouseleave; drop the hover there so no per-cell highlight or
+	// tooltip lingers over an aggregate block.
+	$effect(() => {
+		const m = map;
+		if (!m) return;
+		const drop = () => {
+			if (isAggregateAtZoom(grainLayer?.native_min_zoom, m.getZoom())) onLeave();
+		};
+		m.on('zoomend', drop);
+		return () => {
+			m.off('zoomend', drop);
+		};
 	});
 
 	// Report the live camera zoom so the page can gate the overview legend
