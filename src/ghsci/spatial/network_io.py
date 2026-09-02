@@ -180,6 +180,24 @@ def require_target_crs(attributes_json: dict[str, Any]) -> str:
     return str(crs)
 
 
+def network_profile_is_bidirectional(attributes_json: dict[str, Any]) -> bool:
+    """Whether this artifact's profile is symmetric.
+
+    The same reading ``require_bidirectional_profile`` guards on, exposed so
+    the routing builders can construct a DIRECTED graph for a directed profile
+    instead of only refusing one. A sentinel with no profile at all predates
+    profiles and was pedestrian by construction, so it reads as symmetric."""
+    bidirectional = attributes_json.get("profile_bidirectional")
+    if bidirectional is not None:
+        return bool(bidirectional)
+    profile_name = attributes_json.get("profile")
+    if profile_name is None:
+        return True
+    from ghsci.loaders.builtins.network_profiles import resolve_profile
+
+    return bool(resolve_profile(str(profile_name)).bidirectional)
+
+
 def require_bidirectional_profile(attributes_json: dict[str, Any]) -> None:
     """Refuse to build symmetric routing structures on a directed network.
 
