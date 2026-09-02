@@ -124,8 +124,14 @@ def _routing_structures(
     NetworkX dictionaries are built. The rustworkx graph, KDTree, and edge
     STRtree are constructed once in the shared routing-prep cache.
     """
-    from ghsci.spatial.network_io import load_network_tables_from_feature
+    from ghsci.spatial.network_io import (
+        load_network_tables_from_feature,
+        require_bidirectional_profile,
+    )
 
+    require_bidirectional_profile(
+        getattr(sentinel_feature, "attributes_json", None) or {}
+    )
     tables = load_network_tables_from_feature(sentinel_feature, shared_artifacts)
     rx_graph, kdtree, nid_to_idx = _build_rx_network_tables(tables)
     edge_index = _build_edge_index_tables(tables, nid_to_idx)
@@ -191,6 +197,10 @@ def shared_network_routing(
     shared_artifacts: RunScopedArtifactCache | None = None,
 ) -> SharedNetworkRouting | None:
     """Build the immutable routing substrate once per network artifact."""
+
+    from ghsci.spatial.network_io import require_bidirectional_profile
+
+    require_bidirectional_profile(getattr(sentinel, "attributes_json", None) or {})
 
     def compute() -> SharedNetworkRouting | None:
         rx_template, kdtree, nid_to_idx = _build_rx_network_tables(network)

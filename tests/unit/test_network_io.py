@@ -316,3 +316,28 @@ def test_table_native_intersection_clusters_match_osmnx(tmp_path: Path) -> None:
     assert len(table_sorted) == len(graph_sorted)
     for table_point, graph_point in zip(table_sorted, graph_sorted, strict=True):
         assert table_point == pytest.approx(graph_point)
+
+
+# ---- require_bidirectional_profile (fail-closed directed-profile guard) ----
+
+
+def test_bidirectional_guard_passes_pedestrian_and_legacy_sentinels() -> None:
+    from ghsci.spatial.network_io import require_bidirectional_profile
+
+    require_bidirectional_profile({})  # pre-profile artifact
+    require_bidirectional_profile({"profile": "ghsci_pedestrian"})
+    require_bidirectional_profile(
+        {"profile": "cycling", "profile_bidirectional": True}
+    )  # explicit flag wins over the name
+
+
+def test_bidirectional_guard_rejects_directed_profiles() -> None:
+    from ghsci.spatial.network_io import require_bidirectional_profile
+
+    with pytest.raises(ValueError, match="DIRECTED profile 'cycling'"):
+        require_bidirectional_profile(
+            {"profile": "cycling", "profile_bidirectional": False}
+        )
+    # Profile-era sentinel without the explicit flag: resolved by name.
+    with pytest.raises(ValueError, match="DIRECTED profile 'driving'"):
+        require_bidirectional_profile({"profile": "driving"})

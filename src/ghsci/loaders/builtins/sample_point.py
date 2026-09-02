@@ -908,14 +908,26 @@ class SamplePointLoader:
 
     def _load_region_polygon(
         self, region_result: LoaderRunResult, record_ref: str
-    ) -> BaseGeometry | None:
+    ) -> BaseGeometry:
         """Polygon (canonical EPSG:4326) of the upstream region feature whose
-        ``source_record_ref == record_ref`` (e.g. ``project_region``), or ``None``
-        when absent. Used to clip origins to the unbuffered analysis region."""
+        ``source_record_ref == record_ref`` (e.g. ``project_region``). Used to
+        clip origins to the unbuffered analysis region.
+
+        Fails closed: a configured ``record_ref`` that resolves to nothing is a
+        broken upstream reference, and returning ``None`` here used to be
+        indistinguishable from "no clip configured" — the run would silently
+        proceed with buffered origins outside the analysis region polluting
+        every downstream indicator. Configured-but-missing must stop the run.
+        """
         for feat in region_result.applied.get("features", []):
             if feat.type_slug == "region" and feat.source_record_ref == record_ref:
                 return decode_wkb_hex(feat.geometry_wkb_hex)
-        return None
+        raise ValueError(
+            f"analysis_region_record_ref={record_ref!r} is configured but no "
+            "region feature with that source_record_ref exists upstream — "
+            "refusing to run unclipped. Fix the reference or remove the "
+            "setting to disable clipping explicitly."
+        )
 
     def _analysis_region_prepared(
         self,
@@ -924,14 +936,14 @@ class SamplePointLoader:
         network_crs: str,
     ) -> Any | None:
         """Prepared analysis-region polygon (in ``network_crs``) for fast
-        ``covers()`` origin clipping, or ``None`` when no clip is configured /
-        the region feature is absent. The region polygon is canonical EPSG:4326;
-        reproject into the network's metric CRS where sample points live."""
+        ``covers()`` origin clipping, or ``None`` only when no clip is
+        configured. A configured-but-unresolvable region raises in
+        ``_load_region_polygon`` (fail closed). The region polygon is canonical
+        EPSG:4326; reproject into the network's metric CRS where sample points
+        live."""
         if record_ref is None:
             return None
         region_polygon_4326 = self._load_region_polygon(upstreams["region"], record_ref)
-        if region_polygon_4326 is None:
-            return None
         from shapely.prepared import prep
 
         return prep(
