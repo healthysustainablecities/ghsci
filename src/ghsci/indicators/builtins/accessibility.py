@@ -470,6 +470,7 @@ def _filter_destinations(
     network_crs: str,
     *,
     edge_index: _EdgeIndex,
+    policy: Any = None,
 ) -> Iterable[shapely.geometry.Point]:
     """Yield destination points (in network CRS) matching the category criterion.
 
@@ -489,7 +490,7 @@ def _filter_destinations(
     for feat in destination_rows:
         if feat.type_slug != dest.type_slug:
             continue
-        if not _matches_predicate(feat, dest):
+        if not _matches_predicate(feat, dest, policy):
             continue
         geom = shapely.wkb.loads(bytes.fromhex(feat.geometry_wkb_hex))
         if geom.geom_type == "Point":
@@ -503,8 +504,16 @@ def _filter_destinations(
         )
 
 
-def _matches_predicate(feat: Any, dest: _DestSpec) -> bool:
-    """Apply the destination spec's predicate against ``attributes_json``."""
+def _matches_predicate(feat: Any, dest: _DestSpec, policy: Any = None) -> bool:
+    """Apply the destination spec's predicate against ``attributes_json``.
+
+    Under a methodology with ``gtfs_coverage_gate`` the frequent-service
+    predicates also require the stop's ``service_coverage`` (share of requested
+    analysis dates with in-window service) to reach the gate — a stop served two
+    days in ten used to pass on its served-days headway alone. A stop whose
+    record predates the coverage attribute (``None``) passes on headway only
+    and is left to the loader's re-derive to fill in; the gate never invents a
+    coverage it cannot read."""
     attrs = getattr(feat, "attributes_json", {}) or {}
     if dest.predicate_kind == "all":
         return True
@@ -521,9 +530,17 @@ def _matches_predicate(feat: Any, dest: _DestSpec) -> bool:
         if hw is None:
             return False
         try:
-            return float(hw) <= float(dest.criterion)
+            frequent = float(hw) <= float(dest.criterion)
         except (TypeError, ValueError):
             return False
+        gate = getattr(policy, "gtfs_coverage_gate", None)
+        coverage = attrs.get("service_coverage")
+        if frequent and gate is not None and coverage is not None:
+            try:
+                return float(coverage) >= float(gate)
+            except (TypeError, ValueError):
+                return False
+        return frequent
     raise ValueError(f"unknown predicate_kind {dest.predicate_kind!r}")
 
 
@@ -559,6 +576,7 @@ def _distance_kernel(
             _CURATED_CRS,
             ctx.net_crs,
             edge_index=ctx.edge_index,
+            policy=policy,
         )
     )
     if not destinations:

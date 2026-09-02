@@ -241,6 +241,7 @@ def _accessibility_kernel(
             _CURATED_CRS,
             routing.network_crs,
             edge_index=routing.edge_index,
+            policy=ctx.methodology,
         )
     )
     if not destinations:
