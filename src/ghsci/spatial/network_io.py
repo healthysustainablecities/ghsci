@@ -180,6 +180,43 @@ def require_target_crs(attributes_json: dict[str, Any]) -> str:
     return str(crs)
 
 
+def require_bidirectional_profile(attributes_json: dict[str, Any]) -> None:
+    """Refuse to build symmetric routing structures on a directed network.
+
+    The accessibility engine folds every edge into an unordered node pair
+    (``_build_rx_network_tables``), which is correct only when the profile is
+    deliberately symmetric. For a directed profile (cycling/driving,
+    ``bidirectional=false``) that fold silently discards one-way semantics and
+    produces scientifically wrong distances — so it must fail loud here, at
+    routing-structure build, not in the published numbers.
+
+    A sentinel with NO ``profile`` attribute predates network profiles
+    entirely; those artifacts were pedestrian-only by construction, so the
+    symmetric fold is correct for them and they pass. Newer sentinels carry
+    ``profile_bidirectional`` directly; older profile-era ones carry only the
+    profile NAME, which is resolved through the loader registry (function-local
+    import — spatial must not depend on loaders at module level).
+    """
+    bidirectional = attributes_json.get("profile_bidirectional")
+    profile_name = attributes_json.get("profile")
+    if bidirectional is None:
+        if profile_name is None:
+            return  # pre-profile artifact: pedestrian-era, symmetric
+        from ghsci.loaders.builtins.network_profiles import resolve_profile
+
+        bidirectional = resolve_profile(str(profile_name)).bidirectional
+    if not bidirectional:
+        raise ValueError(
+            "accessibility routing is undirected — every edge is folded into "
+            "a symmetric pair — and this network artifact was built from the "
+            f"DIRECTED profile {profile_name!r} (bidirectional=false). "
+            "Routing on it would silently ignore one-way restrictions. "
+            "Directed profiles stay ingest-only until the directed routing "
+            "engine lands; set street_network.profile to a pedestrian "
+            "profile for indicator runs."
+        )
+
+
 def network_crs(graph: Any) -> str:
     """The CRS a rebuilt graph is stored in (``graph.graph["crs"]``, which
     the sentinel build path stamps from ``target_crs``). The single reader of

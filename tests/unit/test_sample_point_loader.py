@@ -1025,11 +1025,13 @@ def test_derive_clips_origins_to_analysis_region(
 
 
 @pytest.mark.unit
-def test_derive_analysis_clip_absent_region_keeps_all(
+def test_derive_analysis_clip_absent_region_fails_closed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """If ``analysis_region_record_ref`` names a region that isn't present, the
-    clip is skipped (no silent total drop) — every origin is kept."""
+    derive STOPS. The old contract silently skipped the clip, which let
+    buffered origins outside the analysis region pollute every downstream
+    indicator whenever an upstream reference broke."""
     g = nx.MultiDiGraph()
     g.graph["crs"] = "EPSG:4326"
     g.add_node(1, x=0, y=0)
@@ -1053,15 +1055,15 @@ def test_derive_analysis_clip_absent_region_keeps_all(
         ).model_dump(),
         started_at=datetime.now(UTC),
     )
-    batch = SamplePointLoader().derive(
-        ctx,
-        {
-            "region": _make_region_upstream_box(sg.box(-10, -50, 500, 50)),
-            "network": _make_network_upstream(g, tmp_path),
-            "raster_grid": _make_grid_upstream(num_cells=4),
-        },
-    )
-    assert len(batch.features) == 34
+    with pytest.raises(ValueError, match="refusing to run unclipped"):
+        SamplePointLoader().derive(
+            ctx,
+            {
+                "region": _make_region_upstream_box(sg.box(-10, -50, 500, 50)),
+                "network": _make_network_upstream(g, tmp_path),
+                "raster_grid": _make_grid_upstream(num_cells=4),
+            },
+        )
 
 
 # ---------------------------------------------------------------------
@@ -1359,3 +1361,25 @@ def test_exclude_open_space_off_never_reads_upstream(
         tmp_path, monkeypatch, exclude=False, open_space_upstream=None
     )
     assert len(batch.features) == 16
+
+
+# ---- configured-but-missing analysis region fails closed ----
+
+
+def test_missing_configured_region_record_fails_closed() -> None:
+    """A configured analysis_region_record_ref that resolves to nothing must
+    stop the run, not silently skip clipping: unclipped buffered origins would
+    pollute every downstream indicator. Not-configured (None) stays legal."""
+    loader = SamplePointLoader()
+    region_upstream = _make_region_upstream()
+
+    with pytest.raises(ValueError, match="refusing to run unclipped"):
+        loader._load_region_polygon(region_upstream, "no_such_record")
+
+    # The configured record still resolves normally…
+    assert loader._load_region_polygon(region_upstream, "project_region") is not None
+    # …and the not-configured path still means "no clip".
+    assert (
+        loader._analysis_region_prepared({"region": region_upstream}, None, "EPSG:3857")
+        is None
+    )

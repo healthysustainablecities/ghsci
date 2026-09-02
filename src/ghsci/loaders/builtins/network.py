@@ -593,6 +593,12 @@ class NetworkLoader:
                         "semantic_network_sha256"
                     ]
                 }
+                # Per-stage node/edge counts (guarded_raw → guarded_component →
+                # guarded_simplified → final_truncated → final_component): the
+                # only record of how much network each filter discarded.
+                # Computed all along and previously thrown away here, which
+                # left component/truncation losses invisible to users.
+                stage_counts = columnar_metadata["stage_counts"]
                 builder_version = COLUMNAR_NETWORK_BUILDER_VERSION
                 stage_seconds = dict(sorted(columnar_result.stage_seconds.items()))
                 core_total = stage_seconds.pop("total")
@@ -606,6 +612,7 @@ class NetworkLoader:
                 scientific_identity = {
                     "semantic_graph_sha256": semantic_graph_sha256(graph)
                 }
+                stage_counts = None  # legacy builder does not stage-count
                 builder_version = NETWORK_BUILDER_VERSION
                 stage_seconds = {"legacy_build": legacy_build_seconds}
                 core_total = legacy_build_seconds
@@ -640,10 +647,12 @@ class NetworkLoader:
                 "input_pbf_sha256": input_pbf_sha256,
                 "prepared_osm": prepared_osm.model_dump(mode="json"),
                 "profile": params.profile,
+                "profile_bidirectional": profile.bidirectional,
                 "filter_version": profile.filter_version,
                 "target_crs": target_crs,
                 "n_nodes": built_nodes,
                 "n_edges": built_edges,
+                "stage_counts": stage_counts,
                 **scientific_identity,
                 "artifact_sha256": artifact_digest.hexdigest(),
                 "extraction": extraction_payload,

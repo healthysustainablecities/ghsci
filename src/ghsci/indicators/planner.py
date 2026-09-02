@@ -312,6 +312,21 @@ def resolve_indicator_run_args(
     is ``[]``).
     """
     from ghsci.indicators.config import disabled_slugs, indicator_params_by_slug
+    from ghsci.loaders.builtins.network_profiles import resolve_profile
+
+    # Fail at submit, not 40 minutes into routing: the accessibility engine is
+    # undirected, so a directed profile (cycling/driving) would have its
+    # one-way semantics silently discarded. Ingest of such networks is legal;
+    # computing indicators on them is not, until the directed engine lands.
+    profile = project_config.street_network.profile
+    if not resolve_profile(profile).bidirectional:
+        raise ValueError(
+            f"indicator run rejected: street_network.profile={profile!r} is a "
+            "DIRECTED profile and the accessibility engine routes undirected — "
+            "one-way restrictions would be silently ignored. Directed profiles "
+            "are ingest-only until the directed routing engine lands; switch "
+            "the project to a pedestrian profile for indicator computation."
+        )
 
     disabled = disabled_slugs(project_config)
     slugs = _resolve_schedulable_indicator_slugs(

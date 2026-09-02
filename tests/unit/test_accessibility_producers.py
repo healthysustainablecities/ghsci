@@ -1719,3 +1719,21 @@ def test_indicator_override_wins_over_access_scores_seed() -> None:
     )
     assert by_slug["sp_access_convenience_score"]["scoring"] == "binary"
     assert by_slug["pct_access_500m_convenience_score"]["scoring"] == "soft_threshold"
+
+
+# ---- directed-profile guard at both routing-prep chokepoints ----
+
+
+def test_routing_structures_reject_directed_sentinel() -> None:
+    from ghsci.indicators.builtins.accessibility import (
+        _routing_structures,
+        shared_network_routing,
+    )
+
+    directed = SimpleNamespace(
+        attributes_json={"profile": "cycling", "profile_bidirectional": False}
+    )
+    with pytest.raises(ValueError, match="DIRECTED profile"):
+        _routing_structures(directed)
+    with pytest.raises(ValueError, match="DIRECTED profile"):
+        shared_network_routing(directed, network=None)

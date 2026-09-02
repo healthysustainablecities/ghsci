@@ -883,6 +883,12 @@ def test_columnar_backend_writes_contract_and_telemetry(
     assert performance["peak_rss_bytes"] >= 1024
     assert performance["spill_bytes"] == 128
     assert len(attrs["semantic_network_sha256"]) == 64
+    # Stage counts must survive into the manifest (they were computed and
+    # discarded before): the only user-visible record of filter losses.
+    final_component = attrs["stage_counts"]["final_component"]
+    assert isinstance(final_component["nodes"], int)
+    assert isinstance(final_component["edges"], int)
+    assert attrs["profile_bidirectional"] is True
     assert Path(attrs["nodes_path"]).is_file()
     assert Path(attrs["edges_path"]).is_file()
     from ghsci.spatial.network_io import network_tables_from_sentinel_attrs
