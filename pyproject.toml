@@ -84,7 +84,7 @@ dependencies = [
     # OSMnx-compatible endpoint/chain semantics, certified on Rome at 0.13.0.
     # Upgrade only with the representative-city semantic parity gate:
     # scripts/certify_columnar_network_matrix.py (+ its .example.json matrix).
-    "pyrosm==0.13.0",
+    "pyrosm==0.13.1",
     "rustworkx>=0.17.0",               # M7 graph algorithms
     "scipy>=1.13.0",                   # M10.2 AccessibilityLoader: KDTree spatial index
     # Compiles the bounded Dijkstra the neighbourhood searches run on. scipy's
