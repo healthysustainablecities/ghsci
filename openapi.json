@@ -4257,6 +4257,55 @@
           }
         ]
       }
+    },
+    "/api/v1/projects/{project_id}/workspace": {
+      "get": {
+        "tags": [
+          "workspace"
+        ],
+        "summary": "Get Workspace Manifest",
+        "description": "Return the project's artifact and action capabilities in one stable read.",
+        "operationId": "get_workspace_manifest_api_v1_projects__project_id__workspace_get",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectWorkspaceManifest"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -10167,6 +10216,449 @@
           "role"
         ],
         "title": "UserOut"
+      },
+      "ProjectWorkspaceManifest": {
+        "properties": {
+          "schema_version": {
+            "type": "integer",
+            "title": "Schema Version",
+            "default": 1
+          },
+          "project_id": {
+            "type": "string",
+            "title": "Project Id"
+          },
+          "condition": {
+            "type": "string",
+            "enum": [
+              "missing",
+              "current",
+              "stale",
+              "running",
+              "failed",
+              "incomplete"
+            ],
+            "title": "Condition"
+          },
+          "reason_codes": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "missing_map_layers",
+                "missing_indicator_results",
+                "settings_changed",
+                "region_changed",
+                "population_source_changed",
+                "indicator_settings_changed",
+                "upstream_output_changed",
+                "previous_run_failed"
+              ]
+            },
+            "type": "array",
+            "title": "Reason Codes"
+          },
+          "active_workflow_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Workflow Id"
+          },
+          "failed_phase_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failed Phase Run Id"
+          },
+          "readiness": {
+            "$ref": "#/components/schemas/WorkspaceReadiness"
+          },
+          "phases": {
+            "items": {
+              "$ref": "#/components/schemas/WorkspacePhase"
+            },
+            "type": "array",
+            "title": "Phases"
+          },
+          "actions": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "run_workflow",
+                "update_workflow",
+                "rerun_workflow",
+                "view_progress",
+                "cancel_workflow",
+                "inspect_failure",
+                "retry_workflow"
+              ]
+            },
+            "type": "array",
+            "title": "Actions"
+          },
+          "prepared_layers": {
+            "$ref": "#/components/schemas/WorkspaceLayerArtifacts"
+          },
+          "map_indicators": {
+            "$ref": "#/components/schemas/WorkspaceIndicatorArtifacts"
+          },
+          "city_indicators": {
+            "$ref": "#/components/schemas/WorkspaceIndicatorArtifacts"
+          },
+          "reports": {
+            "$ref": "#/components/schemas/WorkspaceReportArtifacts"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "project_id",
+          "condition",
+          "readiness",
+          "phases",
+          "actions",
+          "prepared_layers",
+          "map_indicators",
+          "city_indicators",
+          "reports"
+        ],
+        "title": "ProjectWorkspaceManifest",
+        "description": "The complete, lightweight capability contract for one project workspace."
+      },
+      "WorkspaceIndicatorArtifacts": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "absent",
+              "available",
+              "updating",
+              "stale",
+              "failed"
+            ],
+            "title": "Status"
+          },
+          "reason_codes": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "missing_map_layers",
+                "missing_indicator_results",
+                "settings_changed",
+                "region_changed",
+                "population_source_changed",
+                "indicator_settings_changed",
+                "upstream_output_changed",
+                "previous_run_failed"
+              ]
+            },
+            "type": "array",
+            "title": "Reason Codes"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/WorkspaceIndicatorDescriptor"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "title": "WorkspaceIndicatorArtifacts"
+      },
+      "WorkspaceIndicatorDescriptor": {
+        "properties": {
+          "slug": {
+            "type": "string",
+            "title": "Slug"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
+          "result_grain": {
+            "type": "string",
+            "title": "Result Grain"
+          },
+          "computation_kind": {
+            "type": "string",
+            "title": "Computation Kind"
+          },
+          "value_type": {
+            "type": "string",
+            "title": "Value Type"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit"
+          },
+          "aggregation_method": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Aggregation Method"
+          },
+          "result_set_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Result Set Id"
+          },
+          "completed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completed At"
+          },
+          "network_mode": {
+            "type": "string",
+            "title": "Network Mode"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "slug",
+          "name",
+          "result_grain",
+          "computation_kind",
+          "value_type",
+          "result_set_id",
+          "network_mode"
+        ],
+        "title": "WorkspaceIndicatorDescriptor"
+      },
+      "WorkspaceLayerArtifacts": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "absent",
+              "available",
+              "updating",
+              "stale",
+              "failed"
+            ],
+            "title": "Status"
+          },
+          "generation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Generation"
+          },
+          "reason_codes": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "missing_map_layers",
+                "missing_indicator_results",
+                "settings_changed",
+                "region_changed",
+                "population_source_changed",
+                "indicator_settings_changed",
+                "upstream_output_changed",
+                "previous_run_failed"
+              ]
+            },
+            "type": "array",
+            "title": "Reason Codes"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/LayerManifestEntry"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "title": "WorkspaceLayerArtifacts"
+      },
+      "WorkspacePhase": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "display_name": {
+            "type": "string",
+            "title": "Display Name"
+          },
+          "available": {
+            "type": "boolean",
+            "title": "Available"
+          },
+          "unavailable_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unavailable Reason"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "key",
+          "display_name",
+          "available"
+        ],
+        "title": "WorkspacePhase"
+      },
+      "WorkspaceReadiness": {
+        "properties": {
+          "configured": {
+            "type": "boolean",
+            "title": "Configured"
+          },
+          "runnable": {
+            "type": "boolean",
+            "title": "Runnable"
+          },
+          "blockers": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Blockers"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "configured",
+          "runnable"
+        ],
+        "title": "WorkspaceReadiness"
+      },
+      "WorkspaceReportArtifacts": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "absent",
+              "available",
+              "updating",
+              "stale",
+              "failed"
+            ],
+            "title": "Status"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/WorkspaceReportDescriptor"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "title": "WorkspaceReportArtifacts"
+      },
+      "WorkspaceReportDescriptor": {
+        "properties": {
+          "report_id": {
+            "type": "string",
+            "title": "Report Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "format": {
+            "type": "string",
+            "title": "Format"
+          },
+          "download_url": {
+            "type": "string",
+            "title": "Download Url"
+          },
+          "completed_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Completed At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "report_id",
+          "name",
+          "format",
+          "download_url",
+          "completed_at"
+        ],
+        "title": "WorkspaceReportDescriptor"
       }
     },
     "securitySchemes": {
