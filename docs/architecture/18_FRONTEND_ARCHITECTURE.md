@@ -8,9 +8,10 @@ This document is the architectural commitment for GHSCI's web client. It complem
 application and the constraints new frontend work must preserve. The next
 architectural programme is ADR
 [`0009-svelte5-artifact-driven-frontend.md`](../adr/0009-svelte5-artifact-driven-frontend.md):
-it adds an authoritative artifact read model, atomic result-generation
-publication, focused runes controllers and measurable frontend release gates.
-Those items are accepted decisions but are not described as already delivered.
+the deterministic release gates and authoritative artifact read model are now
+implemented. Atomic result-generation publication, focused runes controllers and
+the artifact-driven workspace migration remain subsequent independently
+qualified phases.
 
 ## Why this doc exists
 
@@ -146,6 +147,28 @@ Surfaces that can't read the CSS tokens take the resolved theme explicitly: the 
 - **Authentication rides on a cookie, so the wrapper injects no header.** The session is `HttpOnly` (`21_MULTI_USER.md`) — deliberately unreadable from JavaScript, which is exactly what makes an XSS unable to exfiltrate it. What the wrapper does own is the **401 policy**: a 401 from a normal route redirects to `/login?next=<validated app-relative path>` exactly once, while a 401 from `/api/v1/auth/*` is passed through — `/me` answering 401 means "anonymous", and redirecting on it would loop the login page against itself.
 - **Errors are typed** by mapping `code` field per `17_API_DESIGN.md`'s error vocabulary to TypeScript discriminated union types. Components match on `error.code === "duplicate_run"` to render context-aware UI.
 - **Retry semantics**: idempotent reads retry on 5xx; non-idempotent writes retry only with the same `Idempotency-Key` (handled centrally in the wrapper).
+
+### Project workspace manifest
+
+`GET /api/v1/projects/{id}/workspace` is the lightweight capability boundary for
+the Analysis workspace. It composes the existing workflow freshness projection,
+phase registry, materialized layer manifest and current indicator result sets;
+it does not introduce a second state store. The response distinguishes transport
+failure from artifact status and provides closed vocabularies for:
+
+- readiness and blockers;
+- supported workflow phases and semantic actions;
+- prepared-layer, map-indicator, city-indicator and report artifact collections;
+- artifact status (`absent`, `available`, `updating`, `stale`, `failed`).
+
+The manifest is ETag revalidated and opens the project analytical database only
+when an artifact descriptor cannot be answered from the materialized projection.
+An unknown project is a `404`, and an unexpected projection/storage failure is a
+typed server error; neither is represented as an empty workspace. Detailed data,
+tiles and workflow task rows remain separate on-demand queries enabled by the
+manifest. Until atomic indicator-generation publication is implemented, the
+manifest withholds indicator descriptors while computation is active rather than
+exposing a mixed per-slug frontier.
 
 ## Live progress (polling)
 

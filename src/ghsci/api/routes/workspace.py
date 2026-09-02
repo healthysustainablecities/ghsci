@@ -1,0 +1,58 @@
+"""Project workspace capability manifest endpoint."""
+
+from __future__ import annotations
+
+from uuid import UUID
+
+from fastapi import APIRouter, Request, status
+from starlette.responses import Response
+
+from ghsci.api.dependencies import BackendDep, DbGateDep
+from ghsci.api.etag import etagged_json
+from ghsci.api.project_db import open_project_backend_or_404, project_db_locked
+from ghsci.api.workspace import ProjectWorkspaceManifest, build_workspace_manifest
+from ghsci.storage.ids import ProjectId
+
+router = APIRouter(prefix="/api/v1/projects", tags=["workspace"])
+
+_CACHE_CONTROL = "private, max-age=0, must-revalidate"
+
+
+@router.get(
+    "/{project_id}/workspace",
+    status_code=status.HTTP_200_OK,
+    response_model=ProjectWorkspaceManifest,
+)
+async def get_workspace_manifest(
+    project_id: UUID,
+    request: Request,
+    backend: BackendDep,
+    gate: DbGateDep,
+) -> Response:
+    """Return the project's artifact and action capabilities in one stable read."""
+
+    def _build() -> Response:
+        plane = request.app.state.control_plane
+        registry = request.app.state.phase_registry
+        locked = project_db_locked(request, project_id)
+        manifest = build_workspace_manifest(
+            backend=backend,
+            control_plane=plane,
+            registry=registry,
+            project_id=ProjectId(project_id),
+            project_backend_factory=(
+                None
+                if locked
+                else lambda: open_project_backend_or_404(request, project_id)
+            ),
+        )
+        return etagged_json(
+            manifest.model_dump(mode="json"),
+            request,
+            cache_control=_CACHE_CONTROL,
+        )
+
+    return await gate.run(_build, label="workspace:manifest")
+
+
+__all__ = ["router"]

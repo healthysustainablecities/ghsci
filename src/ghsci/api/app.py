@@ -87,6 +87,7 @@ from ghsci.api.routes.templates import router as templates_router
 from ghsci.api.routes.uploads import router as uploads_router
 from ghsci.api.routes.workflow import router as workflow_router
 from ghsci.api.routes.workflow import runs_router as workflow_runs_router
+from ghsci.api.routes.workspace import router as workspace_router
 from ghsci.api.usage_sweep import SweepState, sweep_forever
 from ghsci.auth.activation import check_startup_invariants, check_store_marker
 from ghsci.auth.deployment_security import validate_auth_deployment
@@ -560,6 +561,7 @@ def create_app(
     app.include_router(assets_router, dependencies=project_scoped)
     app.include_router(analysis_router, dependencies=project_scoped)
     app.include_router(layers_router, dependencies=project_scoped)
+    app.include_router(workspace_router, dependencies=project_scoped)
     app.include_router(system_router, dependencies=system_protected)
 
     # KEEP LAST among normal routes. Any router included below this point would be

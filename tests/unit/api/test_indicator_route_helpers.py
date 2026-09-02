@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from ghsci.api.routes.indicators import _draft_profile_or_default
+from ghsci.api.indicator_service import _draft_profile_or_default
 from ghsci.settings import StreetNetworkConfig
 
 
