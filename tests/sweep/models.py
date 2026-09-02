@@ -152,6 +152,12 @@ class IndicatorSummary(BaseModel):
     non_null: int = 0
     min_value: float | None = None
     max_value: float | None = None
+    values_sha256: str | None = None
+    """SHA-256 over the canonical ``(feature_ref, value)`` items, computed at
+    collection time from the payload the driver already fetched. min/max prove
+    bounds; this proves BIT-IDENTITY — it is what lets an archived sweep serve
+    as the frozen methodology baseline (``tests.sweep.baseline_diff``) without
+    storing four orders of magnitude more artifact."""
     error: str | None = None
 
 

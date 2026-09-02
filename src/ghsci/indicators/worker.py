@@ -37,6 +37,11 @@ from ghsci.indicators._reuse_key import compute_reuse_key
 from ghsci.indicators._worker_errors import IndicatorWorkerError
 from ghsci.indicators.decorator import IndicatorSpec
 from ghsci.indicators.idl import IndicatorContext, IndicatorResultBatch
+from ghsci.indicators.methodology import (
+    DEFAULT_METHODOLOGY,
+    MethodologyPolicy,
+    resolve_methodology,
+)
 from ghsci.indicators.registry import IndicatorRegistry
 from ghsci.performance import current_task_performance, task_performance_phase
 from ghsci.storage.duckdb.scratch import DuckdbAnalyticalScratch
@@ -99,11 +104,21 @@ class IndicatorWorker:
         network_mode: str | None = None,
         parameters_json: dict[str, Any] | None = None,
         unavailable_upstreams: set[str] | None = None,
+        methodology: str = DEFAULT_METHODOLOGY,
     ) -> Any:
         """Run a single indicator end-to-end. Returns the
         ``IndicatorResultSetRow`` for the (running or freshly completed)
         result_set. A matching active result_set for ``(slug, fingerprint,
         scenario_id, network_mode)`` is reused without re-running the kernel.
+
+        ``methodology``: the project's science version. Non-default versions
+        are merged into ``params_json`` AFTER model validation (param models
+        are ``extra="forbid"``), which carries the version into the reuse key,
+        the input fingerprint, ``parameters_hash`` and the persisted
+        ``parameters_json`` in one move — a methodology change mints new
+        result sets. ``legacy_v0`` adds nothing, so pre-versioning result
+        sets, hashes and fingerprints stay byte-identical; the ABSENT key
+        means ``legacy_v0`` by definition.
 
         ``unavailable_upstreams``: slugs whose result_sets must not be consumed
         this run (project-disabled + failed earlier in the run) — enforced by
@@ -123,6 +138,9 @@ class IndicatorWorker:
                 if hasattr(params, "model_dump")
                 else dict(params)
             )
+            policy = resolve_methodology(methodology)
+            if policy.version != DEFAULT_METHODOLOGY:
+                params_json["methodology"] = policy.version
         # Cheap structural reuse key FIRST: the same change signals as the
         # detailed fingerprint, derived from per-alias SQL digests without
         # materialising any input rows. ``None`` (scenario runs, undigestable
@@ -225,6 +243,7 @@ class IndicatorWorker:
                     scenario_id,
                     network_mode,
                     scratch=scratch,
+                    methodology_policy=policy,
                 )
             phase = "kernel"
             kernel_inputs = {
@@ -358,6 +377,7 @@ class IndicatorWorker:
         scenario_id: ScenarioId | None,
         network_mode: str | None = None,
         scratch: Any | None = None,
+        methodology_policy: MethodologyPolicy | None = None,
     ) -> IndicatorContext:
         return IndicatorContext(
             project_id=self._project_id,
@@ -372,6 +392,7 @@ class IndicatorWorker:
             artifacts_dir=self._scratch_dir / spec.slug / "artifacts",
             shared_artifacts=self._artifact_cache,
             scratch=scratch,
+            methodology=methodology_policy or resolve_methodology(DEFAULT_METHODOLOGY),
         )
 
 
