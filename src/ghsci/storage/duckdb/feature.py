@@ -874,6 +874,10 @@ class DuckdbFeatureRepository:
         """Indicator slugs available to bake as tile attributes for a layer."""
         return self._tiles.baked_indicator_slugs(type_slug)
 
+    def baked_result_set_ids(self, slugs: tuple[str, ...]) -> dict[str, list[str]]:
+        """Bake-key material: current succeeded result_set ids per baked slug."""
+        return self._tiles.baked_result_set_ids(slugs)
+
     def export_layer_flatgeobuf(
         self,
         *,
