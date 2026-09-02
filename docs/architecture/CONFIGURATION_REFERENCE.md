@@ -88,6 +88,7 @@ The user-facing project definition. Everything the analyst chooses lives here.
 | `name` | `str` (min 1) | required | Human-readable project name shown in UI and reports. |
 | `codename` | `str` | required | Lowercase machine slug; validated against `^[a-z][a-z0-9-]*[a-z0-9]$\|^[a-z]$`. Must start with a letter, contain only `[a-z0-9-]`, end with letter or digit. Used in file paths (`data/projects/<codename>/project.duckdb`), URL routes (`/projects/<codename>`), and as the partition key in the global DB. **Immutable after first apply.** |
 | `description` | `str \| None` | `None` | Optional long-form narrative. Surfaces in reports' methodology section. |
+| `methodology` | `Literal["legacy_v0","v1"]` | `"legacy_v0"` | Science version for every derived layer and indicator. `legacy_v0` reproduces the pre-review pipeline exactly (frozen by the sweep baseline); `v1` enables the reviewed corrections — symmetric charged connectors with a 500 m snap cap, offset unit scaling, small-component retention (`component_min_nodes=20`), edge-intersection AOI truncation, junction dedup, GTFS service-coverage gating, entrance-first open-space access, all-origins grid support. Non-default versions are stamped into result-set `parameters_json`, so changing it mints new result sets and supersedes old ones. Resolved to per-behavior switches in `ghsci.indicators.methodology`. |
 | `region` | `RegionDefinition` | required | Discriminated union — see §2.2. Defines the analysis polygon. |
 | `metric_crs` | `CRSReference` | required | Operator-declared **projected (metric)** operation CRS (§2.3). Used as the street network's `target_crs` (graph projection + consolidation tolerances in metres) and the region-buffer CRS — so apply **rejects a geographic CRS** (e.g. EPSG:4326) via `pyproj.CRS(...).is_projected`. v2 raster-native indicators compute areas via `pyproj.Geod` directly on EPSG:4326, so `metric_crs` is **not** used in the indicator math and is **not** used to interpret source files. Use a local UTM zone or EPSG:3857. |
 | `default_source_crs` | `CRSReference \| None` | `None` | Optional fallback CRS for source files that carry no embedded CRS metadata. Explicit source-level CRS wins, and embedded file metadata wins over both. This is not a project CRS. |
@@ -203,6 +204,14 @@ this into `NetworkLoaderParams` (§5.4), supplying identity + `target_crs` itsel
 | `fallback_to_legacy_on_compatibility_error` | `bool` | `False` | If explicitly enabled, retry legacy only when the columnar runtime/dependency is unavailable. Scientific, source, projection, and resource failures never fall back. |
 | `retain_all` | `bool` | `False` | `False` keeps only the largest weakly-connected component; `True` keeps every island. |
 | `connection_threshold` | `PositiveInt \| None` | `None` | Drop weakly-connected components below this node count. |
+
+Under `methodology: v1` the resolver additionally sets the loader-side shape
+policies from the version, not from this section: every weakly-connected
+component with at least 20 nodes is retained at the final stage (in place of
+the second largest-only pass; `connection_threshold` still applies afterwards),
+AOI truncation keeps edges whose geometry intersects the region with their
+outside endpoints as boundary nodes, and coincident junction sample points are
+deduplicated. `legacy_v0` keeps the documented behaviour above bit-for-bit.
 
 The concrete mode-specific edge rules live in the declarative profile registry
 `ghsci.loaders.builtins.network_profiles.NETWORK_PROFILES`. Network construction
@@ -630,6 +639,8 @@ configure `street_network`, not this model directly.
 | `profile` | `Literal["ghsci_pedestrian","walking","cycling","driving"]` | `"ghsci_pedestrian"` | Versioned tag/direction profile. From `street_network.profile`. |
 | `retain_all` | `bool` | `False` | `False`: keep largest weakly-connected component (default). `True`: keep every island. |
 | `connection_threshold` | `int \| None` | `None` | Drop weakly-connected components below this node count. |
+| `component_min_nodes` | `PositiveInt \| None` | `None` | Methodology v1 (resolver-owned): retain every weak component with at least this many nodes at the final stage instead of the largest only. Requires `builder_backend="columnar_v1"`. |
+| `edge_intersection_truncation` | `bool` | `False` | Methodology v1 (resolver-owned): AOI truncation keeps edges whose geometry intersects the region, with boundary nodes, instead of both-endpoints-inside. Requires `builder_backend="columnar_v1"`. |
 | `target_crs` | `str \| None` | `None` (normally resolver-set) | Metric CRS for the graph; inferred from the region when omitted. |
 | `apply_osmnx_simplify` | `bool` | `True` | Run `osmnx.simplify_graph` before projection, collapsing degree-2 chain nodes into edge geometry — the standard routable graph. |
 | `builder_backend` | `Literal["legacy_osmnx_xml","columnar_v1"]` | `"columnar_v1"` | Explicit construction backend selector. |

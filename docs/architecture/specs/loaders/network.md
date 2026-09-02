@@ -10,7 +10,7 @@ produces_feature_types: [network]
 produces_relationship_kinds: []
 produces_observation_keys: []
 parameters_model: NetworkLoaderParams
-parameters_fields: [apply_osmnx_simplify, builder_backend, connection_threshold, fallback_to_legacy_on_compatibility_error, feature_type_id, profile, region_record_ref, retain_all, target_crs]
+parameters_fields: [apply_osmnx_simplify, builder_backend, component_min_nodes, connection_threshold, edge_intersection_truncation, fallback_to_legacy_on_compatibility_error, feature_type_id, profile, region_record_ref, retain_all, target_crs]
 expectation_set: NetworkExpectations
 expectation_fields: [expected_min_edges, expected_min_features, expected_min_nodes, expected_min_observations, expected_min_relationships]
 ---

@@ -43,10 +43,26 @@ class ColumnarNetworkOptions:
     simplify: bool = True
     retain_all: bool = False
     connection_threshold: int | None = None
+    component_min_nodes: int | None = None
+    """Methodology v1 final-stage component policy: keep every weakly
+    connected component with at least this many nodes instead of the largest
+    one only. A ferry-severed district or a footpath network detached from
+    the drivable grid is real; a six-node parking-lot fragment is an artifact.
+    ``None`` = legacy largest-only (when ``retain_all`` is False). The guarded
+    stage keeps its largest-only pass either way — it protects the
+    simplifier, not the science."""
+    edge_intersection_truncation: bool = False
+    """Methodology v1 AOI truncation: keep every edge whose GEOMETRY intersects
+    the region, with both endpoints retained as boundary nodes, instead of
+    requiring both endpoints inside (which severed every street crossing the
+    boundary and then manufactured the fragments the component pass
+    deleted)."""
 
     def __post_init__(self) -> None:
         if self.connection_threshold is not None and self.connection_threshold < 1:
             raise ValueError("connection_threshold must be positive")
+        if self.component_min_nodes is not None and self.component_min_nodes < 1:
+            raise ValueError("component_min_nodes must be positive")
 
 
 @dataclass(frozen=True, slots=True)
@@ -155,13 +171,26 @@ def _filter_components(
 
 
 def _truncate_polygon(
-    nodes: gpd.GeoDataFrame, edges: gpd.GeoDataFrame, polygon: Any
+    nodes: gpd.GeoDataFrame,
+    edges: gpd.GeoDataFrame,
+    polygon: Any,
+    *,
+    edge_intersection: bool = False,
 ) -> tuple[gpd.GeoDataFrame, gpd.GeoDataFrame]:
-    kept_nodes = nodes[nodes.geometry.intersects(polygon)].reset_index(drop=True)
-    kept = set(kept_nodes["id"].tolist())
-    kept_edges = edges[edges["u"].isin(kept) & edges["v"].isin(kept)].reset_index(
-        drop=True
-    )
+    if edge_intersection:
+        # v1: an edge that crosses the region belongs to it; its outside
+        # endpoint stays as a boundary node so the crossing street is routable
+        # up to (and across) the line. Origins/outputs are clipped to the
+        # analysis region downstream, so boundary nodes never become results.
+        kept_edges = edges[edges.geometry.intersects(polygon)].reset_index(drop=True)
+        kept = set(kept_edges["u"].tolist()) | set(kept_edges["v"].tolist())
+        kept_nodes = nodes[nodes["id"].isin(kept)].reset_index(drop=True)
+    else:
+        kept_nodes = nodes[nodes.geometry.intersects(polygon)].reset_index(drop=True)
+        kept = set(kept_nodes["id"].tolist())
+        kept_edges = edges[edges["u"].isin(kept) & edges["v"].isin(kept)].reset_index(
+            drop=True
+        )
     if kept_nodes.empty or kept_edges.empty:
         raise ColumnarNetworkBuildError(
             "No selected OSM network falls inside the analysis region.",
@@ -286,11 +315,21 @@ def build_columnar_network(
         street_counts.reindex(nodes["id"]).fillna(0).to_numpy(dtype=np.int64)
     )
     stage_started = time.perf_counter()
-    nodes, edges = _truncate_polygon(nodes, edges, region_polygon)
+    nodes, edges = _truncate_polygon(
+        nodes,
+        edges,
+        region_polygon,
+        edge_intersection=options.edge_intersection_truncation,
+    )
     stage_seconds["truncate"] = time.perf_counter() - stage_started
     stages["final_truncated"] = NetworkStageCount(nodes=len(nodes), edges=len(edges))
     stage_started = time.perf_counter()
-    if not options.retain_all:
+    if options.component_min_nodes is not None:
+        # v1: size-threshold retention replaces the second largest-only pass.
+        nodes, edges = _filter_components(
+            nodes, edges, largest_only=False, minimum_size=options.component_min_nodes
+        )
+    elif not options.retain_all:
         nodes, edges = _filter_components(nodes, edges, largest_only=True)
     if options.connection_threshold is not None:
         nodes, edges = _filter_components(
