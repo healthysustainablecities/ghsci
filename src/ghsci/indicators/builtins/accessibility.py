@@ -541,7 +541,9 @@ def _distance_kernel(
     """Shared body for every distance producer: load the shared routing graph,
     snap sample points, run that category's multi-source Dijkstra, yield one
     numeric (or null) ``IndicatorResultRow`` per sample point."""
-    policy = None if kernel_ctx is None else kernel_ctx.methodology
+    # getattr, not attribute access: direct kernel calls pass partial context
+    # fakes (a supported test pattern) and a missing policy means legacy_v0.
+    policy = getattr(kernel_ctx, "methodology", None)
     ctx = _prepare_routing(
         inputs,
         None if kernel_ctx is None else kernel_ctx.shared_artifacts,
@@ -1277,7 +1279,7 @@ def _density_kernel(
     # built ONCE per run (its cache key carries the version). Density itself
     # is scale-invariant — its endpoint weights are offset RATIOS — so this is
     # consistency and cost, not science.
-    policy = None if kernel_ctx is None else kernel_ctx.methodology
+    policy = getattr(kernel_ctx, "methodology", None)
     ctx = _prepare_routing(inputs, shared_artifacts, policy=policy)
     if ctx is None:
         return
