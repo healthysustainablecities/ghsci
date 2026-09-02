@@ -134,6 +134,7 @@ class Orchestrator:
         indicator_max_workers: int = 1,
         scenario_id: ScenarioId | None = None,
         network_mode: str | None = None,
+        methodology: str = "legacy_v0",
         created_by: str = "api",
         trace_context: str | None = None,
         event_bus: OrchestratorBus | None = None,
@@ -240,6 +241,7 @@ class Orchestrator:
         self._indicator_max_workers = max(1, indicator_max_workers)
         self._scenario_id = scenario_id
         self._network_mode = network_mode
+        self._methodology = methodology
         self._created_by = created_by
         self._trace_context = trace_context
         self._plan: ApplyDagPlan | None = None
@@ -916,6 +918,7 @@ class Orchestrator:
                     network_mode=self._network_mode,
                     parameters_json=self._params_by_slug.get(slug),
                     unavailable_upstreams=unavailable,
+                    methodology=self._methodology,
                 )
 
         def _settle(fut: _cf.Future[Any], slug: str) -> None:

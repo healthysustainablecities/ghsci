@@ -18,6 +18,11 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from pydantic.json_schema import SkipJsonSchema
 
 from ghsci.indicators._artifact_cache import RunScopedArtifactCache
+from ghsci.indicators.methodology import (
+    DEFAULT_METHODOLOGY,
+    MethodologyPolicy,
+    resolve_methodology,
+)
 from ghsci.storage.ids import (
     ConfigSnapshotId,
     FeatureId,
@@ -355,6 +360,14 @@ class IndicatorContext(BaseModel):
     protocol and never import a database driver. ``None`` for direct kernel unit
     calls, so any user must fall back to an in-process path.
     """
+    methodology: SkipJsonSchema[MethodologyPolicy] = Field(
+        default_factory=lambda: resolve_methodology(DEFAULT_METHODOLOGY),
+        exclude=True,
+    )
+    """Resolved science-methodology switches for this run (frozen policy, see
+    ``ghsci.indicators.methodology``). Kernels branch on the per-behavior
+    fields, never on the version string. Defaults to ``legacy_v0`` so direct
+    kernel unit calls reproduce the frozen baseline."""
 
 
 # ---- Kernel-yielded result row --------------------------------------

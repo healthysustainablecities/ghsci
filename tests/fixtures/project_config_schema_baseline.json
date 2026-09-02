@@ -1117,6 +1117,16 @@
       },
       "description": "Per-indicator method/parameter configuration (``overrides`` + ``disabled``)\n\u2014 a separate surface from the loader sections above because these knobs are\nper *indicator*. Accessibility routing radius, density buffer,\nsample-point snap, per-slug threshold tweaks, etc. live here as per-slug\noverrides; modern defaults apply when omitted. The access-score *method*\nhas a project-level knob (``access_scores``) seeded under these overrides.\nSee ``ghsci.settings.indicators.IndicatorSettings``."
     },
+    "methodology": {
+      "default": "legacy_v0",
+      "description": "Science-methodology version for every derived layer and indicator.\n``legacy_v0`` (default) reproduces the pre-review pipeline exactly and is\nfrozen by parity fixtures. ``v1`` switches on the reviewed corrections\n(symmetric charged connectors with a snap cap, offset unit scaling,\nsmall-component retention, edge-intersection AOI truncation, junction\ndedup, GTFS service-coverage gating, entrance-first open-space access,\nall-origins grid support). Changing it mints NEW indicator result sets \u2014\nthe version is stamped into ``parameters_json`` for non-default versions \u2014\nso v0 and v1 results coexist and old ones are superseded, never mutated.\nResolved to per-behavior switches in ``ghsci.indicators.methodology``.",
+      "enum": [
+        "legacy_v0",
+        "v1"
+      ],
+      "title": "Methodology",
+      "type": "string"
+    },
     "metric_crs": {
       "anyOf": [
         {

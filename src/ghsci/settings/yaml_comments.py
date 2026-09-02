@@ -83,6 +83,11 @@ CONFIG_YAML_COMMENTS: dict[str, str] = {
         "Merge intersections within this distance in m before counting "
         "(12 = published); null = degree>=3."
     ),
+    # --- Methodology --------------------------------------------------------
+    "methodology": (
+        "Science version: legacy_v0 (frozen; default) / v1 (reviewed fixes). "
+        "Mints new result sets."
+    ),
     # --- Documentation ------------------------------------------------------
     "documentation": "Authorship / contact metadata (optional).",
 }

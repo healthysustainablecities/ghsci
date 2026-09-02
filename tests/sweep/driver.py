@@ -42,6 +42,7 @@ handle this; a cron entry must ``cd`` first.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import sys
 import time
@@ -351,12 +352,19 @@ def _fill_values(client: httpx.Client, pid: str, summary: IndicatorSummary) -> N
     if payload is None:
         summary.error = "values unavailable"
         return
-    values = [v for v in (payload.get("values") or {}).values() if v is not None]
+    raw = payload.get("values") or {}
+    values = [v for v in raw.values() if v is not None]
     summary.count = int(payload.get("count") or 0)
     summary.non_null = len(values)
     if values:
         summary.min_value = min(values)
         summary.max_value = max(values)
+    # Bit-identity digest over the full payload (already in hand): the frozen
+    # methodology baseline compares THIS, not just the extremes.
+    canonical = json.dumps(
+        sorted((str(k), v) for k, v in raw.items()), separators=(",", ":")
+    )
+    summary.values_sha256 = hashlib.sha256(canonical.encode()).hexdigest()
 
 
 def _collect_layers(client: httpx.Client, pid: str) -> list[LayerSummary]:

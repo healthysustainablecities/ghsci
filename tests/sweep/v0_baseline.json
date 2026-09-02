@@ -1,0 +1,8 @@
+{
+  "methodology": "legacy_v0",
+  "commit": "9f358c5d",
+  "path": "data/baselines/v0_sweep_9f358c5d/run.jsonl",
+  "sha256": "2c6223b0087b3f4604bb07217c087dcf3576fc3bb6f9be4093eb0b77bd917828",
+  "cases": 9,
+  "note": "Archived from a clean detached worktree at the named commit (tracked tree byte-clean; the server's '-dirty' stamp reflects only an untracked sweep log). 8 cases in one driver run, vaduz re-run alone after a transient 2h OSM-fetch hang hit the 7200s worker wall-clock; the retried record is spliced in. The artifact is gitignored; this pointer lets tests.sweep.baseline_diff locate and digest-verify it on the machine that holds it."
+}
