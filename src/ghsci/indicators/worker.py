@@ -26,6 +26,11 @@ from ghsci._hashing import canonical_digest
 from ghsci._params import validate_params
 from ghsci.indicators._abort import IndicatorAbortedError
 from ghsci.indicators._artifact_cache import RunScopedArtifactCache
+from ghsci.indicators._ephemeral import (
+    EPHEMERAL_LINEAGE_KEY,
+    RunScopedEphemeralResults,
+    is_ephemeral_spec,
+)
 from ghsci.indicators._input_fingerprint import compute_input_fingerprint
 from ghsci.indicators._input_resolver import InputResolver
 from ghsci.indicators._result_writer import (
@@ -47,6 +52,7 @@ from ghsci.performance import current_task_performance, task_performance_phase
 from ghsci.storage.duckdb.scratch import DuckdbAnalyticalScratch
 from ghsci.storage.ids import (
     ConfigSnapshotId,
+    FeatureId,
     IndicatorResultSetId,
     ProjectId,
     ScenarioId,
@@ -55,6 +61,58 @@ from ghsci.storage.ids import (
 )
 
 _log = logging.getLogger("ghsci.indicators.worker")
+
+
+def _materialize_kernel_output(
+    spec: IndicatorSpec, kernel_output: Any
+) -> tuple[IndicatorResultBatch | list[Any], str]:
+    """Drain a kernel's return into the shape persistence consumes, and say which.
+
+    Draining here (rather than leaving the generator lazy) keeps the kernel body
+    out of the write transaction: a lazy iterator would run the whole producer
+    inside ``write_results_and_complete``, holding a write transaction for the
+    producer's full runtime and serialising indicators that are meant to
+    overlap.
+    """
+    if isinstance(kernel_output, IndicatorResultBatch):
+        return kernel_output, "columnar_explicit"
+    materialized = list(kernel_output)
+    adapted = auto_columnar_batch(spec, materialized)
+    return (adapted or materialized), ("columnar_adapted" if adapted else "rows")
+
+
+def _values_from_kernel_output(
+    spec: IndicatorSpec,
+    result_set_id: IndicatorResultSetId,
+    kernel_rows: IndicatorResultBatch | list[Any],
+) -> dict[Any, float | None]:
+    """A compute intermediate's values, validated exactly as if they were stored.
+
+    Both branches go through the same ``_result_writer`` mapping the persisted
+    path uses, so the declared-contract checks (numeric shape, finiteness,
+    integrality) still raise and the out-of-range warning still fires. Skipping
+    the disk write must not also skip the validation that write performed —
+    that is how a NaN would reach a grid rollup unannounced.
+    """
+    if spec.value_type not in {"numeric", "integer"}:
+        raise IndicatorWorkerError(
+            f"indicator {spec.slug!r} reports at the compute-intermediate grain "
+            f"{spec.result_grain!r} but declares value_type={spec.value_type!r}; "
+            "only numeric intermediates can be held in memory for downstream "
+            "aggregation"
+        )
+    if isinstance(kernel_rows, IndicatorResultBatch):
+        persisted = to_persisted_batch(spec, result_set_id, kernel_rows)
+        return {
+            FeatureId(feature_id): float(value)
+            for feature_id, value in zip(
+                persisted.feature_ids, persisted.values, strict=True
+            )
+        }
+    return {
+        row.feature_id: row.value_numeric
+        for row in iter_persisted_rows(spec, result_set_id, kernel_rows)
+    }
 
 
 class IndicatorWorker:
@@ -77,6 +135,7 @@ class IndicatorWorker:
         code_version: str = "v1",
         input_cache: Any | None = None,
         artifact_cache: RunScopedArtifactCache | None = None,
+        ephemeral_results: RunScopedEphemeralResults | None = None,
     ) -> None:
         self._backend = project_backend
         self._project_id = project_id
@@ -91,8 +150,17 @@ class IndicatorWorker:
         # once per phase.
         self._input_cache = input_cache
         self._artifact_cache = artifact_cache or RunScopedArtifactCache()
+        # Compute intermediates (sample-grain results) live here for the run
+        # instead of on disk; the resolver reads the same store when a consumer
+        # asks for one. Owned by the worker rather than the orchestrator
+        # because the worker is what a direct caller (tests, a single-indicator
+        # invocation) already constructs.
+        self._ephemeral = ephemeral_results or RunScopedEphemeralResults()
         self._resolver = InputResolver(
-            project_backend, registry, input_cache=input_cache
+            project_backend,
+            registry,
+            input_cache=input_cache,
+            ephemeral_results=self._ephemeral,
         )
 
     def run_indicator(
@@ -186,8 +254,38 @@ class IndicatorWorker:
                 scenario_id=scenario_id,
                 network_mode=network_mode,
             )
+        ephemeral = is_ephemeral_spec(spec)
         if existing is not None:
             if existing.status == "succeeded":
+                if EPHEMERAL_LINEAGE_KEY in (existing.lineage_json or {}):
+                    # The guard skipped the kernel, so this run holds none of
+                    # the intermediate's values — and the set on disk has no
+                    # rows to fall back on. Leave behind the means to rebuild
+                    # them, forced only if a consumer actually resolves this
+                    # upstream (a downstream that reuses its own result_set
+                    # never will).
+                    #
+                    # Keyed on what the STORED set actually is, not on what
+                    # this run would produce: the two disagree the moment
+                    # GHSCI_PERSIST_SAMPLE_GRAIN is turned on over a project
+                    # whose intermediates were written without it. The set is
+                    # still rowless — its identity is fixed — so its consumers
+                    # still need the rebuild hook, and keying on the spec would
+                    # strand them behind an exception until a forced re-run.
+                    self._ephemeral.put_thunk(
+                        existing.id,
+                        lambda: self._recompute_ephemeral_values(
+                            spec,
+                            kernel,
+                            params,
+                            result_set_id=existing.id,
+                            task_id=effective_task_id,
+                            scenario_id=scenario_id,
+                            network_mode=network_mode,
+                            unavailable_upstreams=unavailable_upstreams,
+                            policy=policy,
+                        ),
+                    )
                 return existing
             # A previous worker can die after opening a result_set but before
             # completing it. Reusing that ``running`` row as task success makes
@@ -256,17 +354,9 @@ class IndicatorWorker:
             # test_parallel_dispatch_runs_independent_producers_concurrently
             # deadlocks on exactly that. Only the row *mapping* streams.
             with task_performance_phase("kernel"):
-                kernel_output = kernel(ctx, kernel_inputs, params)
-                kernel_rows: IndicatorResultBatch | list[Any]
-                output_mode: str
-                if isinstance(kernel_output, IndicatorResultBatch):
-                    kernel_rows = kernel_output
-                    output_mode = "columnar_explicit"
-                else:
-                    materialized = list(kernel_output)
-                    adapted = auto_columnar_batch(spec, materialized)
-                    kernel_rows = adapted or materialized
-                    output_mode = "columnar_adapted" if adapted else "rows"
+                kernel_rows, output_mode = _materialize_kernel_output(
+                    spec, kernel(ctx, kernel_inputs, params)
+                )
                 recorder = current_task_performance()
                 if recorder is not None:
                     recorder.increment(f"result_mode_{output_mode}")
@@ -289,6 +379,13 @@ class IndicatorWorker:
                         )
                     }
             with task_performance_phase("persist_results"):
+                if ephemeral:
+                    return self._complete_ephemeral(
+                        spec,
+                        rs.id,
+                        kernel_rows,
+                        completion_lineage=completion_lineage,
+                    )
                 if isinstance(kernel_rows, IndicatorResultBatch):
                     return self._backend.indicator_result.write_batch_and_complete(
                         rs.id,
@@ -350,6 +447,96 @@ class IndicatorWorker:
                     "failed to mark result_set %s failed after kernel error", rs.id
                 )
             raise
+        finally:
+            scratch.close()
+
+    # ---- compute intermediates --------------------------------------
+
+    def _complete_ephemeral(
+        self,
+        spec: IndicatorSpec,
+        result_set_id: IndicatorResultSetId,
+        kernel_rows: IndicatorResultBatch | list[Any],
+        *,
+        completion_lineage: dict[str, Any] | None,
+    ) -> Any:
+        """Complete a compute intermediate: values to the run store, no rows.
+
+        The result_set is still opened, fingerprinted and completed exactly as a
+        persisted one — the duplicate guard, the supersede chain and the
+        lineage ledger all keep working. Only ``curated.indicator_result``
+        stays empty, and the lineage says so.
+        """
+        values = _values_from_kernel_output(spec, result_set_id, kernel_rows)
+        self._ephemeral.put(result_set_id, values)
+        recorder = current_task_performance()
+        if recorder is not None:
+            recorder.increment("ephemeral_row_count", len(values))
+        lineage = dict(completion_lineage or {})
+        lineage[EPHEMERAL_LINEAGE_KEY] = spec.result_grain
+        # The count the rows would have had: the only trace of the intermediate's
+        # size once it is not on disk, and what a certify run compares.
+        lineage["ephemeral_row_count"] = len(values)
+        return self._backend.indicator_result.complete_result_set(
+            result_set_id,
+            status="succeeded",
+            completed_at=datetime.now(UTC),
+            lineage_json=lineage,
+        )
+
+    def _recompute_ephemeral_values(
+        self,
+        spec: IndicatorSpec,
+        kernel: Any,
+        params: Any,
+        *,
+        result_set_id: IndicatorResultSetId,
+        task_id: TaskId,
+        scenario_id: ScenarioId | None,
+        network_mode: str | None,
+        unavailable_upstreams: set[str] | None,
+        policy: MethodologyPolicy,
+    ) -> dict[Any, float | None]:
+        """Re-run a reused intermediate's kernel because a consumer needs it.
+
+        Deliberately NOT a second ``run_indicator``: the result_set already
+        exists and its identity is what every downstream fingerprint was built
+        from. Opening a new one to hold values that are thrown away again would
+        supersede a set the consumer is mid-way through resolving. So this
+        resolves, computes and returns — no lifecycle, no writes.
+        """
+        _log.info(
+            "recomputing compute-intermediate values for %s (result_set %s): "
+            "a consumer needs them and this run reused the producer",
+            spec.slug,
+            result_set_id,
+        )
+        resolved = self._resolver.resolve(
+            spec,
+            scenario_id=scenario_id,
+            network_mode=network_mode,
+            unavailable_upstreams=unavailable_upstreams,
+        )
+        scratch = DuckdbAnalyticalScratch()
+        try:
+            ctx = self._build_context(
+                spec,
+                result_set_id,
+                task_id,
+                scenario_id,
+                network_mode,
+                scratch=scratch,
+                methodology_policy=policy,
+            )
+            kernel_rows, _mode = _materialize_kernel_output(
+                spec,
+                kernel(
+                    ctx,
+                    {alias: r.data for alias, r in resolved.items()},
+                    params,
+                ),
+            )
+            return _values_from_kernel_output(spec, result_set_id, kernel_rows)
         finally:
             scratch.close()
 

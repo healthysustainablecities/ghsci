@@ -696,10 +696,17 @@ class Orchestrator:
         # ×12, population ×18, containment edges per grouped input on the
         # Turin catalog); each shared projection is now queried once.
         from ghsci.indicators._artifact_cache import RunScopedArtifactCache
+        from ghsci.indicators._ephemeral import RunScopedEphemeralResults
         from ghsci.indicators._input_cache import RunScopedInputCache
 
         input_cache = RunScopedInputCache()
         artifact_cache = RunScopedArtifactCache()
+        # Compute intermediates (sample-grain results) are held here for the
+        # phase instead of written to disk. Constructed alongside the other
+        # run-scoped caches so it is released on the same `finally` — it is the
+        # largest of the three, and the tile build that follows must not hold a
+        # city's worth of per-sample-point values.
+        ephemeral_results = RunScopedEphemeralResults()
         worker = IndicatorWorker(
             project_backend=self._project,
             project_id=self._project_id,
@@ -709,6 +716,7 @@ class Orchestrator:
             code_version=self._code_version,
             input_cache=input_cache,
             artifact_cache=artifact_cache,
+            ephemeral_results=ephemeral_results,
         )
 
         try:
@@ -721,6 +729,7 @@ class Orchestrator:
             # serving assets against this backend.
             input_cache.clear()
             artifact_cache.clear()
+            ephemeral_results.clear()
             publisher.join_overlapped()
 
         # Value-carrying artifacts (baked tiles, results snapshots) — the
