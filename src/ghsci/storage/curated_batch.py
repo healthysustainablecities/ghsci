@@ -39,6 +39,10 @@ def apply_row_batch(backend: Any, batch: Any) -> dict[str, list[Any]]:
         feature_writes = list(batch.features)
         features = backend.feature.bulk_insert_features(feature_writes)
         ref_map = build_feature_reference_map(feature_writes, features)
+        # ponytail: full-database sweeps on the ROW path (the columnar apply
+        # scopes to its own retirements). Row batches are the small/legacy
+        # loaders; scope these too if a profile ever shows them hot — needs
+        # bulk_insert_features to surface which ids it retired.
         backend.observation.retire_current_for_retired_features()
         backend.feature_relationship.retire_current_for_retired_features()
         observations = backend.observation.bulk_upsert_current_observations(

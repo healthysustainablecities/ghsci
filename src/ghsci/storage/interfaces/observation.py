@@ -116,8 +116,12 @@ class ObservationRepository(Protocol):
         backend) enforces the invariant.
         """
 
-    def retire_current_for_retired_features(self) -> None:
-        """Retire current observations whose feature was retired in the same
+    def retire_current_for_retired_features(self) -> int:
+        """Retire current observations whose feature is no longer current;
+        returns the number retired (0 == the zero-orphan invariant holds).
+        The columnar apply retires its own batch's dependents scoped, so this
+        full sweep is the audit path (startup reconcile, row-path hygiene,
+        contract tests) — it retires rows whose feature was retired in the same
         curated write batch — the apply write path (``apply_curated_write_batch``)
         calls this between the feature write and the observation write so orphaned
         observations don't outlive their feature. Idempotent."""

@@ -131,7 +131,7 @@ class PostgresObservationRepository:
                 by_id = {str(d["id"]): d for d in cur.fetchall()}
         return [_row(by_id[i]) for i in new_ids]
 
-    def retire_current_for_retired_features(self) -> None:
+    def retire_current_for_retired_features(self) -> int:
         """Retire current observations whose feature is no longer current.
 
         `NOT EXISTS` rather than the baseline's `NOT IN` subquery: the two differ
@@ -139,13 +139,14 @@ class PostgresObservationRepository:
         planner can drive from the index either way.
         """
         with self._connections.connection() as conn:
-            conn.execute(
+            cur = conn.execute(
                 "UPDATE observation o SET valid_to = %s, is_current = false "
                 "WHERE o.project_id = %s AND o.is_current AND NOT EXISTS ("
                 "  SELECT 1 FROM feature f WHERE f.id = o.feature_id AND f.is_current"
                 ")",
                 (datetime.now(UTC), self._project_id),
             )
+            return int(cur.rowcount or 0)
 
     # -- reads -------------------------------------------------------
 

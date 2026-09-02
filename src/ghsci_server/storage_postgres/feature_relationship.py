@@ -164,9 +164,9 @@ class PostgresFeatureRelationshipRepository:
                 by_id = {str(r["id"]): r for r in cur.fetchall()}
         return [_row(by_id[i]) for i in inserted]
 
-    def retire_current_for_retired_features(self) -> None:
+    def retire_current_for_retired_features(self) -> int:
         with self._connections.connection() as conn:
-            self._retire_orphan_endpoints(conn, datetime.now(UTC), kind=None)
+            return self._retire_orphan_endpoints(conn, datetime.now(UTC), kind=None)
 
     # -- single-level reads ------------------------------------------
 
@@ -520,7 +520,7 @@ class PostgresFeatureRelationshipRepository:
 
     def _retire_orphan_endpoints(
         self, conn: Any, now: datetime, *, kind: RelationshipKind | None
-    ) -> None:
+    ) -> int:
         """Retire baseline edges whose parent OR child is no longer current.
 
         `NOT EXISTS` twice rather than the baseline's two `NOT IN` subqueries:
@@ -529,7 +529,7 @@ class PostgresFeatureRelationshipRepository:
         """
         clause = "AND relationship_kind = %s " if kind is not None else ""
         params: list[Any] = [now, self._project_id, *([kind] if kind else [])]
-        conn.execute(
+        cur = conn.execute(
             "UPDATE feature_relationship r SET valid_to = %s, is_current = false "
             "WHERE r.project_id = %s AND r.is_current AND r.scenario_id IS NULL "
             f"{clause}AND ("
@@ -539,6 +539,7 @@ class PostgresFeatureRelationshipRepository:
             "                 WHERE f.id = r.child_feature_id AND f.is_current))",
             params,
         )
+        return int(cur.rowcount or 0)
 
     def _insert(
         self, conn: Any, rows: list[tuple[str, RelationshipWrite]], now: datetime
