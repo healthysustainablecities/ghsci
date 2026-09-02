@@ -114,11 +114,14 @@ def test_phase2_grid_promotions_register_as_scores() -> None:
         assert spec.result_grain == "grid_cell"
         assert spec.unit == "score_0_100"
         assert spec.valid_max == 100.0
+        # ``sample_points`` is the optional all-origins support (methodology
+        # v1); it carries no population and never gates schedulability.
         assert set(spec.inputs) == {
             "network",
             "grid_cells",
             "regions",
             "destinations",
+            "sample_points",
         }
 
 
