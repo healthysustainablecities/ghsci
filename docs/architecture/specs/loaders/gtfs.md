@@ -113,7 +113,17 @@ The single `derive` step:
    the region polygon, with a deterministic UUID5 feature id and an
    `attributes_json` recording `headway_min`, `num_trips` (the in-window
    count), `route_types`, `agency_ids`, `time_window`, `interpolated`, and
-   `split_directions`.
+   `split_directions` — plus, since the methodology-v1 work,
+   `service_coverage` (the share of REQUESTED analysis dates with in-window
+   service; `headway_min` alone averages over served dates only, so a stop
+   served two days in ten looked exactly as frequent as a daily one),
+   `headway_p85` (85th percentile of the per-date mean headways; reported,
+   not gated) and `dates_outside_feed_span` (requested dates the feed's
+   declared calendar span could not have answered — a data-quality signal,
+   never an error). Under `methodology: v1` the frequent-service predicates
+   (`headway_le_{20,30}`) also require `service_coverage >= 0.8`; a record
+   without the attribute (pre-coverage artifact) passes on headway alone
+   until the loader re-derives it.
 
    **No frequency cutoff is applied and none is recorded.** Every stop is emitted with
    its measured `headway_min`; the threshold belongs to the consumer. The producers
