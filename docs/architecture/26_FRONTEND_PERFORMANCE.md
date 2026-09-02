@@ -22,8 +22,8 @@ four independent classes:
    browser exposes them separately.
 
 Build weight is deterministic enough for every change. Network, interaction and
-memory require the deterministic browser fixtures introduced by the next phase;
-they must not be inferred from a production project that can change between runs.
+memory use the frozen scenarios in `svelte/tests/e2e/deterministic`; they must not
+be inferred from a production project that can change between runs.
 
 ## Bundle profiler
 
@@ -48,8 +48,10 @@ must still build baseline and candidate under the same pinned Node major in one
 CI job; a stored report from another machine is evidence, not a relative gate.
 The companion
 [`baselines/frontend-phase0-94c9bb8684c0.md`](baselines/frontend-phase0-94c9bb8684c0.md)
-records checks, warnings, structural observations and measurements that remain
-blocked until deterministic browser fixtures exist.
+records the pre-fixture checks, warnings and structural observations. Browser
+evidence is now attached to every deterministic Playwright result as
+`browser-performance.json`; its paired automated WCAG evidence is
+`accessibility.json`.
 
 ## Initial budgets
 

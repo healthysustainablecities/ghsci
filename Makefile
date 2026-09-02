@@ -344,6 +344,14 @@ mail-dev:
 # refusal is the point (tests/unit/storage/test_migration_checksums.py). The
 # old inline regenerator rewrote the whole manifest from the files, which made
 # edit-and-restamp a one-command bypass; #293 used exactly that.
+# Independent validation of the routing engine (tests/validation): answers
+# derived by hand, an independent shortest-path implementation, and — only when
+# the optional `validation` extra and a JDK that can load R5 are both present —
+# a third-party engine. The third-party tier SKIPS with its reason otherwise,
+# so this target is meaningful on a community install with no Java at all.
+test-validation:
+	$(PY) -m pytest tests/validation -m validation
+
 migration-checksums:
 	@$(PY) scripts/record_migration_checksums.py
 
@@ -355,7 +363,6 @@ generate-api: dump-openapi
 	npm --prefix svelte run generate:api
 
 test-web-e2e:
-	@# Frontend Tier 3 (docs/architecture/18_FRONTEND_ARCHITECTURE.md). Needs the API
-	@# up and one project already analysed — it checks against real run output, and
-	@# skips with a clear reason otherwise. Vite is started by playwright itself.
-	npm --prefix svelte run test:e2e
+	@# Live frontend tier (docs/architecture/18_FRONTEND_ARCHITECTURE.md). Needs the
+	@# API and one analysed project; missing release evidence is a failure.
+	npm --prefix svelte run test:e2e:live
