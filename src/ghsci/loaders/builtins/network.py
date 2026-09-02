@@ -300,6 +300,9 @@ def _network_pbf_from_upstream(
             error_code="osm_prepared_artifact_missing",
         )
 
+    from ghsci.performance import current_task_performance
+
+    verify_started = time.perf_counter()
     try:
         prepared = PreparedOsmAsset.model_validate(payload)
         validate_prepared_osm_asset(
@@ -307,6 +310,11 @@ def _network_pbf_from_upstream(
             raw_content_sha256=raw_sha256,
             required_bounds=required_bounds,
         )
+        recorder = current_task_performance()
+        if recorder is not None:
+            recorder.add_phase(
+                "network.pbf_verify", time.perf_counter() - verify_started
+            )
     except (TypeError, ValueError) as exc:
         raise NetworkExtractionError(
             f"Prepared OSM artifact is invalid: {exc}",

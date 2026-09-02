@@ -22,7 +22,12 @@ def feature_id_for(
 
     Byte-identical to the prior per-loader inline
     ``FeatureId(uuid5(NAMESPACE_DNS, f"ghsci.feature|{feature_type_id}|{source_id}|{record_ref}"))``
-    — callers pass the same three values they used to interpolate."""
+    — callers pass the same three values they used to interpolate.
+
+    ponytail: one SHA-1 + f-string per emitted feature (~1.6M/apply at metro
+    scale, attributed to derive_and_filter). It is the identity contract, so
+    leave it; if a profile ever shows it hot, batch-vectorize the digest over
+    columnar arrays rather than caching per-row."""
     return FeatureId(
         uuid5(
             NAMESPACE_DNS,

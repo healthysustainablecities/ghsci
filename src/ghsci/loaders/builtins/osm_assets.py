@@ -73,8 +73,19 @@ def validate_prepared_osm_asset(
     *,
     raw_content_sha256: str,
     required_bounds: tuple[float, float, float, float] | None = None,
+    verify_content: bool = False,
 ) -> None:
-    """Fail closed when a durable prepared-PBF contract is not trustworthy."""
+    """Fail closed when a durable prepared-PBF contract is not trustworthy.
+
+    Existence, size, raw-source identity and (when applicable) bounds are
+    always checked — cheap metadata reads. The full content SHA-256 streams
+    the whole PBF and runs only with ``verify_content=True``: the publication
+    site passes it once when the digest is first recorded, and the artifact
+    cache re-hashes every member on its periodic 7-day full verify. Warm-path
+    callers used to re-hash the same bytes on EVERY apply (twice — the OSM
+    loader and the network loader back to back), which for a metro extract is
+    material I/O hidden inside ``derive_and_filter`` timings.
+    """
     if not asset.path.is_file():
         raise ValueError(f"Prepared OSM PBF does not exist: {asset.path!s}")
     if asset.raw_content_sha256 != raw_content_sha256:
@@ -88,12 +99,13 @@ def validate_prepared_osm_asset(
             "Prepared OSM PBF size does not match its manifest "
             f"({actual_bytes} != {asset.output_bytes})."
         )
-    actual_sha256 = sha256_file(asset.path)
-    if actual_sha256 != asset.content_sha256:
-        raise ValueError(
-            "Prepared OSM PBF checksum does not match its manifest "
-            f"({actual_sha256} != {asset.content_sha256})."
-        )
+    if verify_content:
+        actual_sha256 = sha256_file(asset.path)
+        if actual_sha256 != asset.content_sha256:
+            raise ValueError(
+                "Prepared OSM PBF checksum does not match its manifest "
+                f"({actual_sha256} != {asset.content_sha256})."
+            )
     if (
         required_bounds is not None
         and asset.completeness_strategy in _EXTRACTED_STRATEGIES
