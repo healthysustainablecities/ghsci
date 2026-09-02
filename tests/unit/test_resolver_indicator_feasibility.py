@@ -449,15 +449,17 @@ def test_indicator_run_args_carries_network_mode_from_config(
     empty_backend: Any,
 ) -> None:
     """The run dimension stamped on every result_set comes from the
-    config's ``street_network.profile``."""
+    config's ``street_network.profile``. Uses ``walking`` (bidirectional,
+    non-default): directed profiles are rejected at submit now, so cycling
+    can no longer carry this passthrough assertion."""
     import ghsci.indicators.builtins  # noqa: F401
     from ghsci.orchestration.resolver import resolve_indicator_run_args
     from ghsci.settings import StreetNetworkConfig
     from ghsci.testing import make_project_config
 
-    cfg = make_project_config(street_network=StreetNetworkConfig(profile="cycling"))
+    cfg = make_project_config(street_network=StreetNetworkConfig(profile="walking"))
     args = resolve_indicator_run_args(cfg, empty_backend)
-    assert args.network_mode == "cycling"
+    assert args.network_mode == "walking"
 
 
 def test_disabled_producer_cascades_to_dependent_composite(
@@ -674,3 +676,17 @@ def test_catalog_execution_order_places_producers_before_dependents() -> None:
                     assert rank[dep] < rank[spec.slug], (
                         f"{dep} must run before {spec.slug}"
                     )
+
+
+def test_indicator_run_args_reject_directed_profile(empty_backend: Any) -> None:
+    """A directed street_network.profile fails at submit — the accessibility
+    engine is undirected, and 40 minutes of ingest must not end in silently
+    wrong one-way routing. Ingest-only applies stay legal for these profiles."""
+    import ghsci.indicators.builtins  # noqa: F401
+    from ghsci.orchestration.resolver import resolve_indicator_run_args
+    from ghsci.settings import StreetNetworkConfig
+    from ghsci.testing import make_project_config
+
+    config = make_project_config(street_network=StreetNetworkConfig(profile="cycling"))
+    with pytest.raises(ValueError, match="DIRECTED profile"):
+        resolve_indicator_run_args(config, empty_backend)
