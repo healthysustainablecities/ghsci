@@ -562,6 +562,13 @@ class DuckdbBackend:
             if self._deployment.executor.reconcile_orphaned_at_startup:
                 backend.ingestion_run.reconcile_orphaned()
                 backend.indicator_result.reconcile_orphaned()
+                # Full-database orphan audit for curated rows. The per-apply
+                # sweeps are scoped to each batch's own retirements, so this is
+                # the belt-and-braces pass that catches residue from applies
+                # that failed mid-transaction under OLD code (a scoped apply
+                # cannot leave any: its sweep and retirements commit together).
+                backend.observation.retire_current_for_retired_features()
+                backend.feature_relationship.retire_current_for_retired_features()
         except BaseException:
             # Close before release, the same order ``DuckdbProjectBackend.close``
             # keeps: advertising the file as free while DuckDB still holds it is

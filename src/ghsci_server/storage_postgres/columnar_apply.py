@@ -47,14 +47,13 @@ def apply_columnar_batch(
     project_id = project_backend.project_id
 
     with connections.unit_of_work(), connections.connection() as conn:
-        applied_ids, applied_features, features_changed = _apply_features(
+        applied_ids, applied_features, features_changed, retired_ids = _apply_features(
             conn, project_id, batch, now
         )
-        # The same inter-repo hygiene ordering as the row path: an observation
-        # or edge whose feature was just retired must not outlive it, and the
-        # sweeps can only see which features survived after they are written.
-        project_backend.observation.retire_current_for_retired_features()
-        project_backend.feature_relationship.retire_current_for_retired_features()
+        # The same inter-repo hygiene ordering as the row path — scoped to the
+        # features THIS batch retired, so the sweeps cost follows the batch
+        # rather than project history (the startup reconcile audits residue).
+        _retire_dependents_of_retired_features(conn, project_id, retired_ids, now)
         applied_obs = _apply_observations(conn, project_id, batch, applied_ids, now)
         applied_rels = _apply_relationships(
             project_backend, conn, project_id, batch, applied_ids, now
@@ -102,9 +101,31 @@ def _layer_srid(conn: Any, project_id: Any, type_slug: str) -> int:
     return _srid(str(row[0]))
 
 
+def _retire_dependents_of_retired_features(
+    conn: Any, project_id: Any, retired_ids: list[str], now: datetime
+) -> None:
+    """Retire current observations and relationships referencing features this
+    batch just retired. Scoped: cost follows the batch, not project history."""
+    if not retired_ids:
+        return
+    conn.execute(
+        "UPDATE observation SET valid_to = %s, is_current = false "
+        "WHERE project_id = %s AND is_current "
+        "AND feature_id = ANY(%s::uuid[])",
+        (now, project_id, retired_ids),
+    )
+    conn.execute(
+        "UPDATE feature_relationship SET valid_to = %s, is_current = false "
+        "WHERE project_id = %s AND is_current AND scenario_id IS NULL AND ("
+        " parent_feature_id = ANY(%s::uuid[])"
+        " OR child_feature_id = ANY(%s::uuid[]))",
+        (now, project_id, retired_ids, retired_ids),
+    )
+
+
 def _apply_features(
     conn: Any, project_id: Any, batch: ColumnarCuratedBatch, now: datetime
-) -> tuple[list[str], list[LiteRow], bool]:
+) -> tuple[list[str], list[LiteRow], bool, list[str]]:
     f = batch.features
     n = len(f)
     ftype, src, run_id = (
@@ -155,14 +176,19 @@ def _apply_features(
         )
 
     # Run-scoped orphan retirement over the same array.
-    orphan = conn.execute(
-        "UPDATE feature SET valid_to = %s, is_current = false "
-        "WHERE project_id = %s AND is_current AND feature_type_id = %s "
-        "AND source_id = %s AND source_record_ref <> ALL(%s) "
-        "AND ingestion_run_id <> %s",
-        (now, project_id, ftype, src, refs, run_id),
-    )
-    orphan_changed = bool(orphan.rowcount)
+    # RETURNING collects the retired ids so the dependent-row sweeps stay
+    # scoped to this batch instead of anti-joining the whole project.
+    retired_ids = [
+        str(row[0])
+        for row in conn.execute(
+            "UPDATE feature SET valid_to = %s, is_current = false "
+            "WHERE project_id = %s AND is_current AND feature_type_id = %s "
+            "AND source_id = %s AND source_record_ref <> ALL(%s) "
+            "AND ingestion_run_id <> %s RETURNING id",
+            (now, project_id, ftype, src, refs, run_id),
+        ).fetchall()
+    ]
+    orphan_changed = bool(retired_ids)
 
     applied_ids: list[str] = []
     insert_pos: list[int] = []
@@ -177,6 +203,7 @@ def _apply_features(
             continue
         if prior is not None:
             retire_refs.append(refs[i])  # branch 3: retire, fresh id
+            retired_ids.append(prior)
             new_id = str(new_row_id())
         else:
             new_id = str(f.ids[i])  # branch 2: first insert by IDENTITY
@@ -260,7 +287,7 @@ def _apply_features(
             )
             for i in range(n)
         ]
-    return applied_ids, applied_rows, bool(insert_pos) or orphan_changed
+    return applied_ids, applied_rows, bool(insert_pos) or orphan_changed, retired_ids
 
 
 def _apply_observations(
@@ -435,7 +462,6 @@ def _apply_relationships(
             ),
         )
     if not materialize:
-        project_backend.feature_relationship.retire_current_for_retired_features()
         return []
     return [
         LiteRow(

@@ -182,16 +182,18 @@ class DuckdbObservationRepository:
         by_id = {str(d["id"]): d for d in dicts}
         return [_row_from_dict(by_id[i]) for i in new_ids]
 
-    def retire_current_for_retired_features(self) -> None:
-        """Retire current observations whose feature row is no longer current."""
-        self._con.execute(
+    def retire_current_for_retired_features(self) -> int:
+        """Retire current observations whose feature row is no longer current;
+        returns the count (0 == zero-orphan invariant holds)."""
+        row = self._con.execute(
             "UPDATE curated.observation "
             "SET valid_to = ?, is_current = FALSE "
             "WHERE is_current = TRUE "
             "AND feature_id NOT IN "
             "(SELECT id FROM curated.feature WHERE is_current = TRUE)",
             [datetime.now(UTC)],
-        )
+        ).fetchone()
+        return int(row[0]) if row else 0
 
     def exists_current_observation(
         self,
