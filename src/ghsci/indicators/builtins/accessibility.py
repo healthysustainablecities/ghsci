@@ -127,15 +127,20 @@ def _routing_structures(
     """
     from ghsci.spatial.network_io import (
         load_network_tables_from_feature,
+        network_profile_is_bidirectional,
         require_bidirectional_profile,
     )
 
-    require_bidirectional_profile(
-        getattr(sentinel_feature, "attributes_json", None) or {}
-    )
+    attrs = getattr(sentinel_feature, "attributes_json", None) or {}
+    require_bidirectional_profile(attrs)
+    bidirectional = network_profile_is_bidirectional(attrs)
     tables = load_network_tables_from_feature(sentinel_feature, shared_artifacts)
-    rx_graph, kdtree, nid_to_idx = _build_rx_network_tables(tables)
-    edge_index = _build_edge_index_tables(tables, nid_to_idx)
+    rx_graph, kdtree, nid_to_idx = _build_rx_network_tables(
+        tables, bidirectional=bidirectional
+    )
+    edge_index = _build_edge_index_tables(
+        tables, nid_to_idx, bidirectional=bidirectional
+    )
     return tables, rx_graph, kdtree, nid_to_idx, edge_index
 
 
@@ -199,19 +204,28 @@ def shared_network_routing(
 ) -> SharedNetworkRouting | None:
     """Build the immutable routing substrate once per network artifact."""
 
-    from ghsci.spatial.network_io import require_bidirectional_profile
+    from ghsci.spatial.network_io import (
+        network_profile_is_bidirectional,
+        require_bidirectional_profile,
+    )
 
-    require_bidirectional_profile(getattr(sentinel, "attributes_json", None) or {})
+    attrs = getattr(sentinel, "attributes_json", None) or {}
+    require_bidirectional_profile(attrs)
+    bidirectional = network_profile_is_bidirectional(attrs)
 
     def compute() -> SharedNetworkRouting | None:
-        rx_template, kdtree, nid_to_idx = _build_rx_network_tables(network)
+        rx_template, kdtree, nid_to_idx = _build_rx_network_tables(
+            network, bidirectional=bidirectional
+        )
         if kdtree is None:
             return None
         return SharedNetworkRouting(
             rx_template=rx_template,
             kdtree=kdtree,
             nid_to_idx=FrozenDict(nid_to_idx),
-            edge_index=_build_edge_index_tables(network, nid_to_idx),
+            edge_index=_build_edge_index_tables(
+                network, nid_to_idx, bidirectional=bidirectional
+            ),
             net_crs=_network_crs(network),
         )
 
