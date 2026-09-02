@@ -16,11 +16,10 @@ const isDark = (page: import('@playwright/test').Page) =>
 	page.evaluate(() => document.documentElement.classList.contains('dark'));
 
 test.describe('Appearance', () => {
-	test.beforeEach(async ({ page }, testInfo) => {
-		testInfo.skip(
-			!(await apiAvailable()),
-			`No API at ${API}. Start it with \`make dev\` — without it the app shell never renders.`
-		);
+	test.beforeEach(async ({ page }) => {
+		if (!(await apiAvailable())) {
+			throw new Error(`No API at ${API}. Start it with \`make dev\` — the live shell is required.`);
+		}
 		await suppressOnboarding(page);
 	});
 

@@ -355,7 +355,6 @@ generate-api: dump-openapi
 	npm --prefix svelte run generate:api
 
 test-web-e2e:
-	@# Frontend Tier 3 (docs/architecture/18_FRONTEND_ARCHITECTURE.md). Needs the API
-	@# up and one project already analysed — it checks against real run output, and
-	@# skips with a clear reason otherwise. Vite is started by playwright itself.
-	npm --prefix svelte run test:e2e
+	@# Live frontend tier (docs/architecture/18_FRONTEND_ARCHITECTURE.md). Needs the
+	@# API and one analysed project; missing release evidence is a failure.
+	npm --prefix svelte run test:e2e:live

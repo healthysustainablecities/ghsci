@@ -35,8 +35,10 @@ npm run build
 npm run test:e2e
 ```
 
-The E2E suite requires its documented backend fixture. A release result in which
-required product journeys were skipped is not a successful qualification.
+`test:e2e` is the deterministic artifact-state suite and starts Vite itself; it
+needs no API or external tile server. `npm run test:e2e:live` exercises a running
+deployment and requires an analysed project. In either tier, a skipped product
+journey fails qualification.
 
 ## Bundle profiling
 

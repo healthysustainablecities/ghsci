@@ -136,14 +136,15 @@ export const test = base.extend<{ project: AnalysedProject; cspGuard: void }>({
 		{ auto: true }
 	],
 
-	project: async ({ page }, use, testInfo) => {
+	project: async ({ page }, use) => {
 		await suppressOnboarding(page);
 		const project = await discoverAnalysedProject();
-		testInfo.skip(
-			project === null,
-			`No analysed project available at ${API}. Start the API (\`make dev\`) and run an ` +
-				`analysis once — this tier checks the app against real run output, not a fixture.`
-		);
+		if (project === null) {
+			throw new Error(
+				`No analysed project available at ${API}. Start the API (\`make dev\`) and run an ` +
+					`analysis once — the live tier requires real published output.`
+			);
+		}
 		await use(project as AnalysedProject);
 	}
 });

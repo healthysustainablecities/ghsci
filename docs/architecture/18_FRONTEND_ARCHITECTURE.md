@@ -247,7 +247,10 @@ i18n runtime.
 - Run progress updates announced via `aria-live="polite"` for screen readers.
 - Map and chart components: keyboard navigation alternatives (table view of map data; data table per chart).
 - Reduced-motion preference honored (no animations beyond fades).
-- Automated axe checks are **not yet wired** (see the testing section); contrast and focus rules are reviewed manually.
+- Every deterministic product journey runs `@axe-core/playwright`; serious and
+  critical WCAG 2 A/AA findings fail CI. Keyboard flow, focus order and visual
+  contrast still require targeted assertions or manual review because an
+  automated scanner cannot prove them.
 
 ## Build and deployment
 
@@ -261,13 +264,14 @@ i18n runtime.
 
 ## Frontend testing strategy
 
-**Three tiers**, complementary to the backend's six-tier model in `15_TESTING.md`:
+**Four tiers**, complementary to the backend's six-tier model in `15_TESTING.md`:
 
 | Tier | Scope | Tools | When |
 |---|---|---|---|
 | Component unit | One component, mocked dependencies | Vitest, browser mode (`@vitest/browser-playwright`) | Every commit |
 | Component integration | Component tree over mocked fetch/query layers (no MSW) | Vitest, browser mode | Every commit |
-| End-to-end | Full app against a running backend + an analysed project | Playwright (`svelte/tests/e2e`, `make test-web-e2e`) | Post-deploy on the self-hosted runner (`web-e2e.yml`) + manual dispatch; locally against dev, or remotely via `GHSCI_E2E_BASE_URL` |
+| Deterministic journey | Production Svelte routes over frozen, OpenAPI-shaped artifact states | Playwright (`npm run test:e2e`) + axe + browser performance capture | Every frontend CI run |
+| Live end-to-end | Full app against a running backend + an analysed project | Playwright (`npm run test:e2e:live`, `make test-web-e2e`) | Post-deploy on the self-hosted runner (`web-e2e.yml`) + manual dispatch; locally against dev, or remotely via `GHSCI_E2E_BASE_URL` |
 
 End-to-end tests cover the user-visible counterparts of the backend's apply smoke test (Tier 5 of `15_TESTING.md`):
 - Apply a project config; watch polled progress reach `succeeded`; navigate to results.
@@ -281,16 +285,16 @@ Tailwind emitting nothing for `routes/projects/[project_id]/**` (v4 reads the
 brackets as glob syntax) so the map got zero width; a CSP violation from a
 dependency fetching a stylesheet off a CDN; a route load firing a mutation.
 
-It runs **serially**: every test mounts a MapLibre map, and parallel workers
+The live tier runs **serially**: every test mounts a MapLibre map, and parallel workers
 exhaust headless Chromium's WebGL context limit, which presents as a missing
 canvas rather than as contention.
 
-It reads a project that has already been analysed rather than seeding a fixture —
+The live tier reads a project that has already been analysed rather than seeding a fixture —
 the defects it guards only appear against real geometry and real values — and
-skips with an explicit reason when the API or such a project is absent.
-
-Accessibility tests via `@axe-core/playwright` are **not yet wired**; the tier is
-the prerequisite and now exists.
+fails when the API or such a project is absent. The deterministic tier covers a
+twelve-state artifact matrix, replaces only the HTTP boundary and external
+basemap, and fails on any skipped journey. Each run attaches the complete axe
+result plus navigation, LCP, CLS, long-task, resource-count and DOM-size evidence.
 
 ## Project structure (current)
 
@@ -314,7 +318,7 @@ svelte/
       paraglide/                   # generated i18n output (messages/ is the source)
       async/ utils.ts test/
   messages/en.json                 # paraglide source catalog
-  tests/e2e/                       # Playwright (manual tier)
+  tests/e2e/                       # deterministic CI + live Playwright tiers
 ```
 
 The structure grew from the workspace consolidation; there is no pending
