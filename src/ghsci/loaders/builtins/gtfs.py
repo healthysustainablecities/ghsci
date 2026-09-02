@@ -351,6 +351,21 @@ class _StopRecord(BaseModel):
     agency_ids: list[str]
     interpolated: bool
     split_directions: bool | None = None
+    service_coverage: float | None = None
+    """Fraction of the requested analysis dates on which the stop has in-window
+    service (1.0 for a single-date reduction). ``headway_min`` alone averages
+    over SERVED dates only, so a stop served two days in ten looked exactly as
+    frequent as one served daily; methodology v1 gates frequent-service
+    predicates on this too. ``None`` on records from a pre-coverage cache."""
+    headway_p85: float | None = None
+    """85th-percentile mean headway across the served analysis dates (equals
+    ``headway_min`` for a single date) — the representative-service reading the
+    review asked for beside the mean; reported, not gated."""
+    dates_outside_feed_span: int = 0
+    """How many requested analysis dates fall outside the feed's declared
+    calendar span (calendar.txt + calendar_dates.txt). A data-quality signal
+    per GTFS best practice, not an error: the stop is emitted, and this says
+    how much of the window the feed could not have answered."""
 
 
 def _stop_record_to_json(rec: _StopRecord) -> dict[str, Any]:
@@ -367,6 +382,9 @@ def _stop_record_to_json(rec: _StopRecord) -> dict[str, Any]:
         "agency_ids": rec.agency_ids,
         "interpolated": rec.interpolated,
         "split_directions": rec.split_directions,
+        "service_coverage": rec.service_coverage,
+        "headway_p85": rec.headway_p85,
+        "dates_outside_feed_span": rec.dates_outside_feed_span,
     }
 
 
@@ -383,6 +401,9 @@ def _stop_record_from_json(d: dict[str, Any]) -> _StopRecord:
         agency_ids=d["agency_ids"],
         interpolated=d["interpolated"],
         split_directions=d.get("split_directions"),
+        service_coverage=d.get("service_coverage"),
+        headway_p85=d.get("headway_p85"),
+        dates_outside_feed_span=int(d.get("dates_outside_feed_span", 0)),
     )
 
 
@@ -558,7 +579,9 @@ class GtfsLoader:
             artifact_key=key,
             artifact_kind="gtfs_stop_statistics",
             producer="ghsci.loaders.gtfs",
-            producer_version="1",
+            # "2": records carry service_coverage / headway_p85 / feed-span
+            # counts; a "1" cache would round-trip them as None.
+            producer_version="2",
             input_manifest={"loader_input_fingerprint": ctx.input_fingerprint},
             force=ctx.force_refresh,
         )
@@ -594,6 +617,9 @@ class GtfsLoader:
                         "namespaced_stop_id": rec.namespaced_stop_id,
                         "feed_id": rec.feed_id,
                         "headway_min": rec.headway_min,
+                        "headway_p85": rec.headway_p85,
+                        "service_coverage": rec.service_coverage,
+                        "dates_outside_feed_span": rec.dates_outside_feed_span,
                         "num_trips": rec.num_trips,
                         "route_types": rec.route_types,
                         "agency_ids": rec.agency_ids,
@@ -732,28 +758,18 @@ class GtfsLoader:
                 f"({dates[0]}…{dates[-1]}): {type(exc).__name__}: {exc}"
             ) from exc
 
-        # Multi-date (``date_range``) → collapse the per-date rows by taking the
-        # MEAN headway across dates, per (stop[, direction]). Mirrors v0
-        # ``get_hlc_stop_frequency``'s ``groupby(['stop_id','direction_id']).mean()``
-        # over its date-service table. A stop with no service on a given date has
-        # no row for it, so — as in v0 — the mean is over SERVED dates only.
-        if len(dates) > 1 and "date" in stats.columns:
-            keys = ["stop_id"]
-            if split_directions and "direction_id" in stats.columns:
-                keys.append("direction_id")
-            stats = stats.groupby(keys, as_index=False)["mean_headway"].mean()
-
-        # Per-direction split → aggregate mean_headway to one row per
-        # stop by taking MIN across directions (Conveyal R5 /
-        # OpenTripPlanner convention).
-        if split_directions and "direction_id" in stats.columns:
-            stats = stats.groupby("stop_id", as_index=False).agg(
-                mean_headway=("mean_headway", "min"),
+        stats = reduce_stop_stats(stats, dates=dates, split_directions=split_directions)
+        outside_span = dates_outside_feed_span(feed, dates)
+        if outside_span:
+            _LOG.warning(
+                "GTFS feed %s: %d of %d requested analysis date(s) fall outside the "
+                "feed's declared calendar span — headways over those dates reflect "
+                "absence of data, not absence of service. Recorded per stop as "
+                "dates_outside_feed_span.",
+                feed_path,
+                outside_span,
+                len(dates),
             )
-        elif "mean_headway" in stats.columns:
-            stats = stats[["stop_id", "mean_headway"]].copy()
-        else:
-            stats = stats.assign(mean_headway=None)[["stop_id", "mean_headway"]]
 
         # Codex M9 review round 2 #1 (MEDIUM): gtfs-kit's
         # ``num_trips`` from compute_stop_stats counts all-day
@@ -802,10 +818,18 @@ class GtfsLoader:
             namespaced = f"{feed_id}:{stop_id}"
             stop_stats_row = stats[stats["stop_id"].astype(str) == stop_id]
             headway_min: float | None = None
+            headway_p85: float | None = None
+            service_coverage: float | None = None
             if not stop_stats_row.empty:
                 hw = stop_stats_row["mean_headway"].iloc[0]
                 if hw == hw:  # not NaN
                     headway_min = float(hw)
+                p85 = stop_stats_row["headway_p85"].iloc[0]
+                if p85 == p85:
+                    headway_p85 = float(p85)
+                cov = stop_stats_row["service_coverage"].iloc[0]
+                if cov == cov:
+                    service_coverage = float(cov)
             # num_trips is the IN-WINDOW count we computed above —
             # NOT gtfs-kit's all-day reading. Indicator-relevant
             # semantics; matches the headway window.
@@ -822,6 +846,9 @@ class GtfsLoader:
                 agency_ids=sorted(meta["agency_ids"]),
                 interpolated=interpolated,
                 split_directions=split_directions,
+                service_coverage=service_coverage,
+                headway_p85=headway_p85,
+                dates_outside_feed_span=outside_span,
             )
 
 
@@ -955,6 +982,81 @@ def _compute_in_window_trip_counts(
             if count > folded.get(stop_id, 0):
                 folded[stop_id] = count
     return folded
+
+
+def reduce_stop_stats(stats: Any, *, dates: list[str], split_directions: bool) -> Any:
+    """Collapse gtfs-kit's per-date stop stats to one row per stop with
+    ``mean_headway``, ``headway_p85`` and ``service_coverage``.
+
+    ``mean_headway`` keeps the v0 reduction exactly: the MEAN across dates per
+    (stop[, direction]) — over SERVED dates only, because a stop with no
+    service on a date has no row for it (mirrors v0 ``get_hlc_stop_frequency``'s
+    ``groupby(['stop_id','direction_id']).mean()``) — then the MIN across
+    directions (Conveyal R5 / OpenTripPlanner convention).
+
+    The two additions make intermittent service visible instead of laundering
+    it into a good headway: ``service_coverage`` is the share of REQUESTED
+    dates on which the stop has any in-window row, and ``headway_p85`` the
+    85th percentile of the per-date mean headways (min across directions).
+    A single-date reduction has coverage 1.0 and p85 == mean.
+    """
+    import pandas as pd
+
+    if "mean_headway" not in stats.columns:
+        empty = stats[["stop_id"]].drop_duplicates().copy()
+        return empty.assign(mean_headway=None, headway_p85=None, service_coverage=None)
+
+    multi = len(dates) > 1 and "date" in stats.columns
+    keys = ["stop_id"]
+    if split_directions and "direction_id" in stats.columns:
+        keys.append("direction_id")
+
+    if multi:
+        coverage = stats.groupby("stop_id")["date"].nunique().rename(
+            "service_coverage"
+        ) / float(len(dates))
+        per_key = stats.groupby(keys, as_index=False).agg(
+            mean_headway=("mean_headway", "mean"),
+            headway_p85=("mean_headway", lambda v: v.quantile(0.85)),
+        )
+    else:
+        coverage = pd.Series(
+            1.0, index=stats["stop_id"].unique(), name="service_coverage"
+        )
+        per_key = stats[keys + ["mean_headway"]].copy()
+        per_key["headway_p85"] = per_key["mean_headway"]
+
+    if len(keys) > 1:
+        per_key = per_key.groupby("stop_id", as_index=False).agg(
+            mean_headway=("mean_headway", "min"),
+            headway_p85=("headway_p85", "min"),
+        )
+    per_key = per_key.merge(
+        coverage.rename_axis("stop_id").reset_index(), on="stop_id", how="left"
+    )
+    return per_key[["stop_id", "mean_headway", "headway_p85", "service_coverage"]]
+
+
+def dates_outside_feed_span(feed: Any, dates: list[str]) -> int:
+    """How many of ``dates`` (YYYYMMDD) fall outside the feed's declared
+    service span — the union of ``calendar.txt`` ``start_date``..``end_date``
+    and every ``calendar_dates.txt`` date. Zero when the feed declares no
+    span at all (nothing to check against)."""
+    lo: str | None = None
+    hi: str | None = None
+    calendar = getattr(feed, "calendar", None)
+    if calendar is not None and len(calendar) > 0:
+        starts = calendar["start_date"].astype(str)
+        ends = calendar["end_date"].astype(str)
+        lo, hi = starts.min(), ends.max()
+    calendar_dates = getattr(feed, "calendar_dates", None)
+    if calendar_dates is not None and len(calendar_dates) > 0:
+        cd = calendar_dates["date"].astype(str)
+        lo = cd.min() if lo is None else min(lo, cd.min())
+        hi = cd.max() if hi is None else max(hi, cd.max())
+    if lo is None or hi is None:
+        return 0
+    return sum(1 for d in dates if d < lo or d > hi)
 
 
 def _in_window_trip_counts_on_date(
