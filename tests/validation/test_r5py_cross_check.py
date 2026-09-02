@@ -206,15 +206,23 @@ def test_walking_distances_agree_with_r5(
     ours = _ghsci_distances(ghsci_network, [(a, b) for a, b, _o, _d in pairs])
     theirs = _r5_distances(clipped_pbf, pairs)
 
+    routed_by_r5 = [other for other in theirs if other is not None and other > 0]
+    if len(routed_by_r5) < 4:
+        pytest.skip(f"R5 routed only {len(routed_by_r5)} of {len(pairs)} pairs")
+
     comparable = [
         (mine, other)
         for mine, other in zip(ours, theirs, strict=True)
         if mine is not None and other is not None and other > 0
     ]
-    if len(comparable) < 4:
-        pytest.skip(
-            f"only {len(comparable)} of {len(pairs)} pairs routed in BOTH engines"
-        )
+    # A skip here would hide the very failure this tier exists to catch: if R5
+    # routed these pairs and GHSCI did not, the engine under test is broken,
+    # not the environment.
+    assert len(comparable) >= 4, (
+        f"R5 routed {len(routed_by_r5)} pairs but GHSCI routed only "
+        f"{sum(1 for value in ours if value is not None)} — the engine failed "
+        f"to find journeys a third-party engine finds on the same network"
+    )
 
     relative = [abs(mine - other) / other for mine, other in comparable]
     median = statistics.median(relative)
@@ -246,13 +254,20 @@ def test_the_two_engines_rank_routes_the_same_way(
     pairs = _sample_pairs(ghsci_network)
     ours = _ghsci_distances(ghsci_network, [(a, b) for a, b, _o, _d in pairs])
     theirs = _r5_distances(clipped_pbf, pairs)
+    routed_by_r5 = [other for other in theirs if other is not None and other > 0]
+    if len(routed_by_r5) < 5:
+        pytest.skip(f"R5 routed only {len(routed_by_r5)} pairs")
     comparable = [
         (mine, other)
         for mine, other in zip(ours, theirs, strict=True)
         if mine is not None and other is not None and other > 0
     ]
-    if len(comparable) < 5:
-        pytest.skip(f"only {len(comparable)} comparable routes")
+    # Assert rather than skip, for the same reason as the test above: an
+    # engine that finds nothing must fail this tier, not opt out of it.
+    assert len(comparable) >= 5, (
+        f"R5 routed {len(routed_by_r5)} pairs but only {len(comparable)} were "
+        f"comparable — the engine under test failed to route them"
+    )
 
     mine = [a for a, _ in comparable]
     other = [b for _, b in comparable]

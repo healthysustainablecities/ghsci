@@ -45,8 +45,16 @@ V1 = resolve_methodology("v1")
 _SEED = 20260902
 
 
-def _grid_tables(rows: int, cols: int, spacing: float = 100.0):
-    """A rectilinear grid, one row per ARC (both directions), planar lengths."""
+def _grid_tables(
+    rows: int, cols: int, spacing: float = 100.0, length_scale: float = 1.0
+):
+    """A rectilinear grid, one row per ARC (both directions).
+
+    ``length_scale`` divorces the stored routing ``length`` from the geometry's
+    planar length, which is the real network's situation: lengths are geodesic
+    while offsets are measured on a projected geometry. With the default of 1.0
+    the two agree and v1's unit scaling is a no-op — which is why the callers
+    below also exercise a scale that is not 1."""
     xy = {
         r * cols + c: (c * spacing, r * spacing)
         for r in range(rows)
@@ -73,7 +81,7 @@ def _grid_tables(rows: int, cols: int, spacing: float = 100.0):
                 "u": u,
                 "v": v,
                 "key": 0,
-                "length": math.dist(xy[u], xy[v]),
+                "length": math.dist(xy[u], xy[v]) * length_scale,
                 "geometry": LineString([xy[u], xy[v]]),
             }
             for u, v in arcs
@@ -102,6 +110,7 @@ def _reference_distances(
     *,
     cutoff: float,
     charge_connector: bool,
+    scale_offsets: bool = False,
 ) -> dict[int, float]:
     """Distance from every node to its nearest destination, derived from the
     DEFINITION: each destination becomes a virtual node joined to the two ends
@@ -123,8 +132,12 @@ def _reference_distances(
         name = f"virtual-{i}"
         virtual.append(name)
         connector = perpendicular if charge_connector else 0.0
-        graph.add_edge(name, u, weight=along + connector)
-        graph.add_edge(name, v, weight=(length - along) + connector)
+        # Under the scaling methodology the along-edge legs are expressed in
+        # the ROUTING metric; the perpendicular connector is a straight line
+        # off the network and stays planar.
+        scale = (graph[u][v]["weight"] / length) if scale_offsets else 1.0
+        graph.add_edge(name, u, weight=along * scale + connector)
+        graph.add_edge(name, v, weight=(length - along) * scale + connector)
 
     lengths = nx.multi_source_dijkstra_path_length(graph, virtual, cutoff=cutoff)
     return {
@@ -195,6 +208,45 @@ def test_mid_edge_and_off_network_destinations_match_the_reference(
         assert set(engine) == set(reference), destinations
         for node, value in reference.items():
             assert engine[node] == pytest.approx(value, abs=1e-6), (node, destinations)
+
+
+@pytest.mark.parametrize("policy_name", ["legacy_v0", "v1"])
+def test_offsets_are_converted_into_the_routing_metric(policy_name: str) -> None:
+    """The unit fix, on a network where the two metrics genuinely differ.
+
+    Every other case here uses a grid whose stored ``length`` equals its planar
+    geometry, so the scaling is a no-op and would pass whether or not it
+    worked. Here the routing metric is 1.15x the planar one — the real
+    geodesic/projected mismatch, exaggerated — so v0 (planar offsets against
+    geodesic weights) and v1 (converted offsets) must give different answers,
+    and each must match its own reference."""
+    policy = resolve_methodology(policy_name)
+    tables, xy = _grid_tables(5, 5, length_scale=1.15)
+    destinations = [Point(150.0, 30.0), Point(310.0, 210.0)]
+
+    engine = _engine_distances(tables, destinations, cutoff=1500.0, policy=policy)
+    reference = _reference_distances(
+        tables,
+        xy,
+        destinations,
+        cutoff=1500.0,
+        charge_connector=policy.connector_charging,
+        scale_offsets=policy.offset_unit_scaling,
+    )
+    assert set(engine) == set(reference)
+    for node, value in reference.items():
+        assert engine[node] == pytest.approx(value, abs=1e-6), node
+
+
+def test_scaling_actually_moves_the_numbers() -> None:
+    """Guards the test above from being vacuous: if the scale were ignored,
+    the two methodologies would agree once the connector is accounted for."""
+    tables, _xy = _grid_tables(5, 5, length_scale=1.15)
+    destination = [Point(150.0, 0.0)]  # ON the network, so no connector at all
+    v0 = _engine_distances(tables, destination, cutoff=1500.0, policy=V0)
+    v1 = _engine_distances(tables, destination, cutoff=1500.0, policy=V1)
+    differing = [node for node in v0 if abs(v0[node] - v1[node]) > 1e-6]
+    assert differing, "unit scaling changed nothing on a network where it must"
 
 
 def test_the_connector_is_the_only_difference_between_the_methodologies() -> None:

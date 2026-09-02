@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import functools
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -66,8 +67,12 @@ def _candidate_java_homes() -> list[str]:
         # `java_home -V` writes its inventory to stderr, one JDK per line,
         # each ending in the home path.
         for line in probe.stderr.splitlines():
-            path = line.strip().rsplit(" ", 1)[-1]
-            if path.startswith("/") and Path(path, "bin", "java").is_file():
+            # The path is the tail of the line and MAY CONTAIN SPACES
+            # ("/Library/Java Home/..."), so anchor on the last field that
+            # starts a path rather than splitting on whitespace.
+            found = re.search(r"\s(/\S.*)$", line)
+            path = found.group(1).strip() if found else ""
+            if path and Path(path, "bin", "java").is_file():
                 candidates.append(path)
     existing = os.environ.get("JAVA_HOME")
     if existing:
@@ -102,23 +107,30 @@ def working_java_home() -> str | None:
 
 
 @functools.cache
-def source_pbf() -> Path | None:
-    """A local OSM extract to clip the cross-check AOI from."""
+def source_pbfs() -> tuple[Path, ...]:
+    """Local OSM extracts to clip the cross-check AOI from, best first.
+
+    Smallest first: the clip reads the whole file, and every candidate covers
+    far more ground than the AOI needs. All of them are returned rather than
+    just the best guess, because a cache can hold a truncated download that
+    only reveals itself part-way through the read — the caller tries the next
+    one instead of failing the tier.
+    """
     override = os.environ.get(PBF_ENV)
     if override:
         path = Path(override)
-        return path if path.is_file() else None
-    candidates = sorted(
-        (p for p in (_REPO / "data" / "cache" / "osm").rglob("*.osm.pbf")),
-        key=lambda p: p.stat().st_size,
+        return (path,) if path.is_file() else ()
+    return tuple(
+        sorted(
+            (
+                p
+                for p in (_REPO / "data" / "cache" / "osm").rglob("*.osm.pbf")
+                # Staging files are partial downloads by definition.
+                if ".staging" not in str(p)
+            ),
+            key=lambda p: p.stat().st_size,
+        )
     )
-    # Smallest first: the clip reads the whole file, and every candidate covers
-    # far more ground than the AOI needs. Staging files are partial downloads
-    # that raise "unexpected EOF" halfway through, so they are skipped.
-    for path in candidates:
-        if ".staging" not in str(path):
-            return path
-    return None
 
 
 @pytest.fixture(scope="session")
@@ -138,15 +150,15 @@ def r5py_environment() -> str:
 
 
 @pytest.fixture(scope="session")
-def validation_pbf() -> Path:
-    """A local OSM extract, or skip: R5 will not snap onto a synthetic grid."""
-    path = source_pbf()
-    if path is None:
+def validation_pbf() -> tuple[Path, ...]:
+    """Local OSM extracts, or skip: R5 will not snap onto a synthetic grid."""
+    paths = source_pbfs()
+    if not paths:
         pytest.skip(
             "no local .osm.pbf to cross-check against — set "
             f"{PBF_ENV} to one (any region; a small AOI is clipped out of it)"
         )
-    return path
+    return paths
 
 
 def _clip(source: Path, destination: Path) -> None:
@@ -180,12 +192,27 @@ def _clip(source: Path, destination: Path) -> None:
 
 
 @pytest.fixture(scope="session")
-def clipped_pbf(validation_pbf: Path, tmp_path_factory: pytest.TempPathFactory) -> Path:
-    destination = tmp_path_factory.mktemp("r5-cross-check") / "aoi.osm.pbf"
-    _clip(validation_pbf, destination)
-    if destination.stat().st_size < 10_000:
-        pytest.skip(
-            f"the AOI {AOI} is empty in {validation_pbf.name} — set "
-            "GHSCI_VALIDATION_PBF to an extract that covers it"
-        )
-    return destination
+def clipped_pbf(
+    validation_pbf: tuple[Path, ...], tmp_path_factory: pytest.TempPathFactory
+) -> Path:
+    """The AOI clipped out of the first extract that can supply it.
+
+    Session-scoped, so both the third-party tier and the directed tier share
+    one clip of what may be a several-hundred-megabyte read.
+    """
+    root = tmp_path_factory.mktemp("validation-aoi")
+    tried: list[str] = []
+    for index, source in enumerate(validation_pbf):
+        destination = root / f"aoi-{index}.osm.pbf"
+        try:
+            _clip(source, destination)
+        except RuntimeError as error:  # truncated download, unreadable PBF
+            tried.append(f"{source.name}: {error}")
+            continue
+        if destination.stat().st_size >= 10_000:
+            return destination
+        tried.append(f"{source.name}: AOI {AOI} is empty in it")
+    pytest.skip(
+        "no local extract could supply the cross-check AOI — set "
+        f"{PBF_ENV} to one that covers it. Tried: {'; '.join(tried) or 'none'}"
+    )
