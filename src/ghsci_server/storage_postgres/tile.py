@@ -298,6 +298,24 @@ class PostgresTileReader:
     #: columns against the 500 KB budget).
     MAX_BAKED_INDICATORS = 24
 
+    def baked_result_set_ids(self, slugs: tuple[str, ...]) -> dict[str, list[str]]:
+        """Current succeeded baseline result_set ids per baked slug — the bake
+        key. Sorted rows; any supersession changes the mapping."""
+        if not slugs:
+            return {}
+        with self._connections.connection() as conn:
+            rows = conn.execute(
+                "SELECT indicator_slug, id::text "
+                "FROM indicator_result_set_v "
+                "WHERE project_id = %s AND scenario_id IS NULL "
+                "AND indicator_slug = ANY(%s) ORDER BY 1, 2",
+                (self._project_id, list(slugs)),
+            ).fetchall()
+        out: dict[str, list[str]] = {}
+        for slug, set_id in rows:
+            out.setdefault(str(slug), []).append(str(set_id))
+        return out
+
     def baked_indicator_slugs(self, type_slug: str) -> tuple[str, ...]:
         with self._connections.connection() as conn:
             rows = conn.execute(
