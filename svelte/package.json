@@ -7,6 +7,7 @@
 		"dev": "vite dev",
 		"build": "vite build",
 		"preview": "vite preview",
+		"profile:bundle": "npm run build && node scripts/profile-bundle.mjs",
 		"generate:api": "openapi-typescript ../openapi.json -o src/lib/api/schema.d.ts",
 		"prepare": "svelte-kit sync || echo ''",
 		"check": "paraglide-js compile --project ./project.inlang --outdir ./src/lib/paraglide && svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",

@@ -4,9 +4,13 @@ This document is the architectural commitment for GHSCI's web client. It complem
 
 ## Status
 
-**Implementation is post-backend-stability** in the migration roadmap. The frontend code already exists in `svelte/` and is incrementally aligned with this architecture during backend phases; the unified architectural pass — including a frontend buildout milestone — happens after the backend catalog is complete (see `20_MIGRATION_STRATEGY.md` Phase 7+ alignment).
-
-The architecture below is therefore the **target contract**, not the current state. Where the existing SvelteKit code already conforms, that is noted; where it diverges, alignment is the buildout milestone's work.
+**Implemented and normative.** This document describes the current Svelte
+application and the constraints new frontend work must preserve. The next
+architectural programme is ADR
+[`0009-svelte5-artifact-driven-frontend.md`](../adr/0009-svelte5-artifact-driven-frontend.md):
+it adds an authoritative artifact read model, atomic result-generation
+publication, focused runes controllers and measurable frontend release gates.
+Those items are accepted decisions but are not described as already delivered.
 
 ## Why this doc exists
 
@@ -23,15 +27,18 @@ The architecture set was backend-heavy until this addition. The frontend was men
 | UI kit | **shadcn-svelte** (bits-ui + tailwind-variants + `@lucide/svelte`) | Native Svelte 5 primitives; copy-in components owned in-repo. |
 | Map | **MapLibre GL** | Already a dep. Open-source, no API key, vector tile native. |
 | Charts | **D3 primitives only** (no Chart.js) | Bespoke charts composed from D3 scales/shapes; no off-the-shelf chart library. |
-| State management | **Svelte 5 runes-first** (`$state`, `$derived`, `$effect`); per-route loaders for server-fetched data; cross-route stores in `lib/stores/` only when state genuinely spans routes; **`@tanstack/svelte-query` v6** (runes-native) for server-read caching/dedup | No external state library (Redux, Zustand). Svelte 5 is sufficient. |
-| API client | **Generated from backend OpenAPI** via `openapi-typescript` (already in deps) | Single-source-of-truth IDL pipeline per `17_API_DESIGN.md`. Hand-written client code forbidden. |
+| State management | **Svelte 5 runes-first** (`$state`, `$derived`, `$effect`); cross-route stores in `lib/stores/` only when state genuinely spans routes; **`@tanstack/svelte-query` v6** for client-side server-read caching/dedup | This deployment is a client-only SPA, so API reads use typed query factories rather than SvelteKit server loaders. No external client-state library is needed. |
+| API client | OpenAPI-generated TypeScript schema + one thin typed `openapi-fetch` client; query/command wrappers compose endpoint calls | The IDL is generated rather than duplicated. Application-specific cache keys, cancellation, idempotency and problem mapping remain handwritten, typed boundary code. |
 | Form rendering | **JSON-Schema-driven** for project config + scenario authoring; **bespoke** for fixed UI (apply button, run viewer) | The Pydantic v2 → JSON Schema pipeline (per `04_CONFIGURATION_MANAGEMENT.md`) makes generated forms cheap. |
 | Testing | Vitest unit + Playwright e2e (already in deps); component tests via Vitest browser playwright | `15_TESTING.md` Tier 1–6 are backend; this doc owns frontend tests. |
-| i18n | **Svelte-i18n** or **Inlang/Paraglide** (decision deferred to first multilingual deliverable; see "i18n" below) | Coordinates with the report-rendering localization catalogs from `13_REPORTS.md`. |
+| i18n | **Inlang/Paraglide** (`project.inlang`, `messages/en.json`) | Type-safe generated messages are implemented; migration of remaining hardcoded product copy is incremental. |
 | Build target | **`@sveltejs/adapter-static`** with `fallback: 'index.html'` and `precompress: true` (`svelte.config.js`); client-only SPA (`ssr=false` in `+layout.ts`). FastAPI serves the build via `app.frontend()` | Single-machine deployment per `16_SECURITY_AND_DEPLOYMENT.md` / `docs/DEPLOY.md`; one origin ⇒ no CORS. `precompress` is explicit because adapter-static defaults it OFF where adapter-node defaulted it on. |
 | CSP | `kit.csp` in **hash** mode; the policy ships as a `<meta>` tag in `index.html` | A static shell has no per-request server to stamp a nonce. The API's own header keeps `default-src 'none'`; the SPA response carries only `frame-ancestors 'none'`, because browsers enforce the INTERSECTION of header and meta and any header fetch directive would block the shell's own hashed bootstrap script. |
 
-Anti-stack: no Next.js, no React, no Vue, no jQuery, no Bootstrap, no hand-written API client, no Redux-style stores when runes suffice, no WebSockets or SSE when polling through the query cache suffices.
+Anti-stack: no Next.js, no React, no Vue, no jQuery, no Bootstrap, no
+hand-authored endpoint schemas or untyped fetch calls, no Redux-style stores when
+runes suffice, and no WebSockets or SSE while terminal-aware query polling meets
+the workflow contract.
 
 ## Route structure
 
@@ -96,7 +103,8 @@ URL shape is encoded and prefixes them at render.
 - **`$state`** for component-local state. Forms, toggles, dialog open/closed.
 - **`$derived`** for computed views. Filtered lists, formatted strings, validation flags.
 - **`$effect`** for side effects (map lifecycle wiring, syncing with `localStorage`).
-- **Page loaders** (`+page.ts`) for server-fetched data. SvelteKit's `data` prop carries it into the page.
+- **TanStack Query factories** for server-fetched data. The app is client-only;
+  `+page.server.ts` and SSR loaders are not part of this deployment.
 - **Cross-route stores** in `src/lib/stores/` **only** when state genuinely spans routes: `projectStore` (`project.svelte.ts` — the current project and its draft config, see below), `themeStore`, `prefsStore` (map styling/classification preferences), the onboarding store, and small per-surface persistence helpers (`resultsSelection`, `exploreLayerVisibility`).
 
 **No Redux.** No `connect`/`mapStateToProps` patterns. Svelte 5's reactivity is sufficient for client state.
@@ -127,11 +135,14 @@ Surfaces that can't read the CSS tokens take the resolved theme explicitly: the 
 
 ## API client
 
-**Generated SDK only.** Contract:
+**Generated contract, typed application boundary.** Contract:
 
 - **Source of truth**: backend `openapi.json` (committed to the monorepo per `17_API_DESIGN.md`).
-- **Generator**: `openapi-typescript` + a thin typed `fetch` wrapper. Already configured: `npm run generate:api` produces typed clients under `src/lib/api/`.
-- **Hand-written API code is forbidden.** The thin wrapper (`src/lib/api/client.ts` or similar) handles base URL, idempotency-key generation per `17_API_DESIGN.md`, and error parsing (RFC 9457 problem+json → typed error objects).
+- **Generator**: `openapi-typescript` + a thin typed `openapi-fetch` wrapper.
+  `npm run generate:api` updates `src/lib/api/schema.d.ts`.
+- **Hand-written endpoint schemas and untyped fetches are forbidden.** Typed
+  query/command factories are required application code: they own cache keys,
+  enablement, cancellation, idempotency and RFC 9457 problem mapping.
 - **Authentication rides on a cookie, so the wrapper injects no header.** The session is `HttpOnly` (`21_MULTI_USER.md`) — deliberately unreadable from JavaScript, which is exactly what makes an XSS unable to exfiltrate it. What the wrapper does own is the **401 policy**: a 401 from a normal route redirects to `/login?next=<validated app-relative path>` exactly once, while a 401 from `/api/v1/auth/*` is passed through — `/me` answering 401 means "anonymous", and redirecting on it would loop the login page against itself.
 - **Errors are typed** by mapping `code` field per `17_API_DESIGN.md`'s error vocabulary to TypeScript discriminated union types. Components match on `error.code === "duplicate_run"` to render context-aware UI.
 - **Retry semantics**: idempotent reads retry on 5xx; non-idempotent writes retry only with the same `Idempotency-Key` (handled centrally in the wrapper).
@@ -215,19 +226,18 @@ GHSCI is a Global Observatory tool — multilingual is a real requirement, not a
 
 Two layers of i18n:
 
-1. **UI strings** (button labels, error messages, table headers) — handled at the SvelteKit layer via a Svelte i18n library.
+1. **UI strings** (button labels, error messages, table headers) — handled at the SvelteKit layer by Paraglide.
 2. **Indicator / report content** (units, indicator names, long-form descriptions) — handled at the backend layer via the localization catalogs declared in `13_REPORTS.md` ("loader-config assets" with `role='translation_catalog'`). The frontend reads the localized strings from the catalog API responses.
 
-UI string library — candidates evaluated at first localization deliverable:
-
-- **`svelte-i18n`** — well-established, message-format compatible.
-- **Inlang / Paraglide** — newer, type-safe, growing momentum.
-
-Architectural rule (committed): **the frontend never hardcodes user-visible strings outside the i18n catalog.** The lint check forbids string literals in JSX-like template contexts beyond small whitelisted cases (numbers, separators).
+Paraglide is implemented: `messages/en.json` is source and `$lib/paraglide` is
+generated output. English is currently the only locale. Migration is incremental:
+any user-facing string in a file being changed moves into the catalog. A future
+second locale reuses the same message identifiers; it does not introduce another
+i18n runtime.
 
 ## Accessibility
 
-**WCAG 2.1 AA target.** Specific commitments:
+**WCAG 2.2 AA target.** Specific commitments:
 
 - All interactive elements keyboard-accessible.
 - Visible focus indicators on every focusable element.
@@ -319,9 +329,9 @@ target-tree migration.
 | Live updates | TanStack Query polling (`refetchInterval`, terminal-aware) | SSE only if the server ever grows an event stream |
 | Maps | MapLibre GL | Same |
 | Charts library | D3 primitives only (no Chart.js) | Same |
-| i18n | Library decision per first multilingual deliverable | Same |
+| i18n | Paraglide, English catalog; remaining copy migrates when touched | Additional reviewed locale catalogs use the same Paraglide runtime |
 | SSR | Client-only SPA (`ssr=false`) on `@sveltejs/adapter-static`; FastAPI serves the build | Still client-only. SSR would re-break the localStorage fix documented at `routes/+layout.ts` — with SSR on, pages rendered with store defaults and persisted UI state reset on every reload — and it cannot render a WebGL map anyway. |
-| Authentication UI | None (single-tenant) | Login flow + project ACL UI per `16_SECURITY_AND_DEPLOYMENT.md` |
+| Authentication UI | Invite-only login, MFA and owner-scoped projects implemented | Additional identity providers remain deployment choices |
 | Storybook | None | Add when component library grows past ~30 |
 | Web Components export | None | Reserve if reusable components ever need to embed in third-party UIs |
 | Real-time collaboration (multi-user editing scenarios) | None | Optional; CRDT layer would be a substantial addition |
