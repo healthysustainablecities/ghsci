@@ -124,7 +124,10 @@ CREATE TABLE runs (
     created_at          TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     CHECK (kind IN (
         'data_preparation',
-        'indicator_computation'
+        'partial_data_preparation',
+        'indicator_computation',
+        'report_generation',
+        'analysis'
     )),
     CHECK (status IN (
         'pending', 'running', 'succeeded',
