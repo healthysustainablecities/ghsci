@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, model_validator
 from ghsci.storage.ids import (
     ConfigSnapshotId,
     FeatureId,
+    IndicatorResultGenerationId,
     IndicatorResultSetId,
     IngestionRunId,
     ScenarioId,
@@ -43,6 +44,19 @@ class IndicatorResultSetRow(BaseModel):
     lineage_json: dict[str, Any] = {}
     created_at: datetime
     completed_at: datetime | None = None
+
+
+class IndicatorResultGenerationRow(BaseModel):
+    """One atomically published collection of indicator result sets."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    id: IndicatorResultGenerationId
+    scenario_id: ScenarioId | None = None
+    network_mode: str | None = None
+    config_snapshot_id: ConfigSnapshotId
+    result_set_ids: dict[str, IndicatorResultSetId]
+    published_at: datetime
 
 
 class IndicatorResultRow(BaseModel):
@@ -176,6 +190,24 @@ class IndicatorResultRepository(Protocol):
     ) -> IndicatorResultSetRow:
         """Atomic transition out of ``running``."""
 
+    def publish_generation(
+        self,
+        *,
+        generation_id: IndicatorResultGenerationId,
+        scenario_id: ScenarioId | None,
+        network_mode: str | None,
+        config_snapshot_id: ConfigSnapshotId,
+        result_set_ids: Sequence[IndicatorResultSetId],
+        published_at: datetime,
+    ) -> IndicatorResultGenerationRow:
+        """Atomically replace the serving generation for one scenario/mode.
+
+        Every member must be a succeeded result set with the requested
+        scenario/mode and each indicator slug may appear at most once. A failed
+        validation or transaction leaves the previous publication untouched.
+        Repeating the exact generation is idempotent.
+        """
+
     def get_result_set(
         self, result_set_id: IndicatorResultSetId
     ) -> IndicatorResultSetRow:
@@ -198,14 +230,19 @@ class IndicatorResultRepository(Protocol):
         scenario_id: ScenarioId | None,
         network_mode: str | None = None,
     ) -> IndicatorResultSetRow | None:
-        """Most-recently-completed ``succeeded`` result_set for
-        ``(indicator_slug, scenario_id, network_mode)``, by ``completed_at``
-        desc.
+        """The published result set for one indicator/scenario/mode."""
 
-        Used by ``IndicatorResultInput`` resolution in the worker: composite /
-        aggregation indicators read the *current* upstream output for the same
-        scenario **and travel mode**. Returns ``None`` if no successful
-        result_set exists yet — the caller then knows the upstream has not run.
+    def find_latest_succeeded_result_set(
+        self,
+        *,
+        indicator_slug: str,
+        scenario_id: ScenarioId | None,
+        network_mode: str | None = None,
+    ) -> IndicatorResultSetRow | None:
+        """Newest succeeded set, including an unpublished build generation.
+
+        Planner and in-run dependency resolution use this private-build view;
+        API, tile and export surfaces must use the published current view.
         """
 
     def current_succeeded_sets_by_slug(

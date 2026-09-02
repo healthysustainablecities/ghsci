@@ -198,7 +198,7 @@ def test_find_current_succeeded_result_set_returns_none_when_empty(
     assert rs is None
 
 
-def test_find_current_succeeded_result_set_returns_most_recent(
+def test_find_latest_succeeded_result_set_returns_most_recent(
     project_backend: tuple[Any, ProjectId, ConfigSnapshotId],
 ) -> None:
     backend, _, snap_id = project_backend
@@ -235,7 +235,7 @@ def test_find_current_succeeded_result_set_returns_most_recent(
     backend.indicator_result.complete_result_set(
         newer.id, status="succeeded", completed_at=_now()
     )
-    found = backend.indicator_result.find_current_succeeded_result_set(
+    found = backend.indicator_result.find_latest_succeeded_result_set(
         indicator_slug="m10test_upstream", scenario_id=None
     )
     assert found is not None

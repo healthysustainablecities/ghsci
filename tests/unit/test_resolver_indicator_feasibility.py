@@ -256,7 +256,7 @@ def test_filter_returns_topological_order(empty_backend: Any) -> None:
     """When multiple indicators are schedulable, composites must
     appear AFTER their dependencies. The orchestrator runs the
     list in order, so this property is load-bearing for the
-    duplicate-run guard / find_current_succeeded_result_set
+    duplicate-run guard / find_latest_succeeded_result_set
     contract used by IndicatorResultInput resolution."""
     import ghsci.indicators.builtins  # noqa: F401
 

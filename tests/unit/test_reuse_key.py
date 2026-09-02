@@ -71,7 +71,7 @@ class _Backend:
                 return backend.state["rels"]
 
         class _IndicatorResult:
-            def find_current_succeeded_result_set(
+            def find_latest_succeeded_result_set(
                 self, *, indicator_slug, scenario_id, network_mode
             ):
                 pair = backend.state["upstream"]

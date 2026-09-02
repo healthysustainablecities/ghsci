@@ -210,6 +210,24 @@
   value_text	VARCHAR	NULL
   value_type	VARCHAR	NOT NULL
 
+# TABLE curated.indicator_result_generation
+  config_snapshot_id	UUID	NOT NULL
+  id	UUID	NOT NULL
+  network_mode	VARCHAR	NULL
+  published_at	TIMESTAMP	NOT NULL
+  scenario_id	UUID	NULL
+
+# TABLE curated.indicator_result_generation_member
+  generation_id	UUID	NOT NULL
+  indicator_slug	VARCHAR	NOT NULL
+  result_set_id	UUID	NOT NULL
+
+# TABLE curated.indicator_result_publication
+  generation_id	UUID	NOT NULL
+  network_mode	VARCHAR	NULL
+  published_at	TIMESTAMP	NOT NULL
+  scenario_id	UUID	NULL
+
 # TABLE curated.indicator_result_set
   code_version	VARCHAR	NOT NULL
   completed_at	TIMESTAMP	NULL
@@ -587,7 +605,7 @@
   baseline_value_numeric	DOUBLE	NULL
   delta_numeric	DOUBLE	NULL
   feature_id	UUID	NOT NULL
-  indicator_slug	VARCHAR	NULL
+  indicator_slug	VARCHAR	NOT NULL
   network_mode	VARCHAR	NULL
   scenario_id	UUID	NULL
   scenario_value_json	JSON	NULL
@@ -596,10 +614,10 @@
 # VIEW serving.indicator_result_current_v
   computed_at	TIMESTAMP	NOT NULL
   feature_id	UUID	NOT NULL
-  indicator_slug	VARCHAR	NULL
+  indicator_slug	VARCHAR	NOT NULL
   network_mode	VARCHAR	NULL
   quality_flag	VARCHAR	NOT NULL
-  result_set_id	UUID	NULL
+  result_set_id	UUID	NOT NULL
   scenario_id	UUID	NULL
   unit	VARCHAR	NULL
   value_json	JSON	NULL
@@ -607,21 +625,21 @@
   value_text	VARCHAR	NULL
 
 # VIEW serving.indicator_result_set_v
-  code_version	VARCHAR	NULL
+  code_version	VARCHAR	NOT NULL
   completed_at	TIMESTAMP	NULL
-  config_snapshot_id	UUID	NULL
-  created_at	TIMESTAMP	NULL
-  id	UUID	NULL
-  indicator_slug	VARCHAR	NULL
-  input_fingerprint	VARCHAR	NULL
-  lineage_json	JSON	NULL
+  config_snapshot_id	UUID	NOT NULL
+  created_at	TIMESTAMP	NOT NULL
+  id	UUID	NOT NULL
+  indicator_slug	VARCHAR	NOT NULL
+  input_fingerprint	VARCHAR	NOT NULL
+  lineage_json	JSON	NOT NULL
   network_mode	VARCHAR	NULL
-  parameters_hash	VARCHAR	NULL
-  parameters_json	JSON	NULL
+  parameters_hash	VARCHAR	NOT NULL
+  parameters_json	JSON	NOT NULL
   scenario_id	UUID	NULL
   source_ingestion_run_id	UUID	NULL
-  status	VARCHAR	NULL
-  task_run_id	UUID	NULL
+  status	VARCHAR	NOT NULL
+  task_run_id	UUID	NOT NULL
 
 # VIEW serving.observation_current_v
   attribute_key	VARCHAR	NOT NULL

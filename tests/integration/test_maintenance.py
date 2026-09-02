@@ -614,6 +614,6 @@ def test_delete_all_indicator_results_blocked_by_live_workflow(
     assert response.status_code == 409, response.text
     # Results untouched — guard fired first.
     pb = backend.open_project_backend(pid)
-    assert pb.indicator_result.find_current_succeeded_result_set(
+    assert pb.indicator_result.find_latest_succeeded_result_set(
         indicator_slug="pop_per_sqkm", scenario_id=None, network_mode=None
     )

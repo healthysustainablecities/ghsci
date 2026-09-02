@@ -53,6 +53,9 @@ _PROJECT_TABLES = {
     "curated.indicator_dependency",
     "curated.indicator_result_set",
     "curated.indicator_result",
+    "curated.indicator_result_generation",
+    "curated.indicator_result_generation_member",
+    "curated.indicator_result_publication",
     "curated.report_definition",
     "curated.report_run",
 }
@@ -404,6 +407,24 @@ _EXPECTED_COLUMNS: dict[tuple[str, str], set[str]] = {
         "lineage_json",
         "created_at",
         "completed_at",
+    },
+    ("curated", "indicator_result_generation"): {
+        "id",
+        "scenario_id",
+        "network_mode",
+        "config_snapshot_id",
+        "published_at",
+    },
+    ("curated", "indicator_result_generation_member"): {
+        "generation_id",
+        "indicator_slug",
+        "result_set_id",
+    },
+    ("curated", "indicator_result_publication"): {
+        "scenario_id",
+        "network_mode",
+        "generation_id",
+        "published_at",
     },
     ("curated", "indicator_result"): {
         "id",
@@ -905,6 +926,22 @@ def test_schema_baseline_diff() -> None:
         "Schema diverged from the committed baseline. Inspect the diff "
         "and regenerate tests/fixtures/schema_baseline.txt if intentional."
     )
+
+
+@pytest.mark.contract
+def test_indicator_serving_view_uses_publication_pointer_not_history_rank(
+    project_db: duckdb.DuckDBPyConnection,
+) -> None:
+    """Serving cost scales with the published manifest, not result history."""
+    [definition] = project_db.execute(
+        "SELECT sql FROM duckdb_views() "
+        "WHERE schema_name = 'serving' AND view_name = 'indicator_result_set_v'"
+    ).fetchone()
+    normalized = definition.lower()
+    assert "indicator_result_publication" in normalized
+    assert "indicator_result_generation_member" in normalized
+    assert "row_number" not in normalized
+    assert "rank(" not in normalized
 
 
 # ---- Closed-enum CHECK constraints (parametrized) -----------------

@@ -139,7 +139,7 @@ def test_an_aborted_kernel_lands_cancelled_not_failed() -> None:
     )
 
     assert repo.statuses["slow_density"] == "cancelled"
-    assert (succeeded, any_failed) == (0, False)
+    assert (len(succeeded), any_failed) == (0, False)
     assert repo.failures == {}, "an abort must not file a failure envelope"
     # The run-level flag must come from the settle path itself: when the
     # aborted kernel is the LAST outstanding task (this plan), the dispatch

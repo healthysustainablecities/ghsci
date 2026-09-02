@@ -285,15 +285,11 @@ def build_workspace_manifest(
         project_backend_factory=project_backend_factory,
     )
 
-    # The current indicator table is per-slug and can be a mixed frontier during
-    # replacement. Until atomic generation publication lands, expose descriptors
-    # only when the result projection is current. Stale retained rows are storage,
-    # not permission to present them as selectable analytical output.
-    computed = (
-        [item for item in indicators.items if item.computed]
-        if state.results.status == "current"
-        else []
-    )
+    # ``computed`` is backed exclusively by the atomically published generation.
+    # During replacement it therefore remains one coherent prior snapshot while
+    # artifact status communicates ``updating``; failure never masquerades as
+    # absence and never exposes the private partial build.
+    computed = [item for item in indicators.items if item.computed]
     descriptors = [
         _indicator_descriptor(item, default_network_mode=indicators.network_mode)
         for item in computed

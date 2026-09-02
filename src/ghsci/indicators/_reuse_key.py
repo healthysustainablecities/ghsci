@@ -304,7 +304,7 @@ def _indicator_result_terms(
         return None
     # Same lookup the resolver performs; NOT cached in the run-scoped cache —
     # result sets are created during the phase and this must see them.
-    upstream_rs = backend.indicator_result.find_current_succeeded_result_set(
+    upstream_rs = backend.indicator_result.find_latest_succeeded_result_set(
         indicator_slug=input_obj.dependency_indicator_slug,
         scenario_id=None,
         network_mode=network_mode,

@@ -617,7 +617,32 @@ Rules:
 - One result set represents one logical execution of one indicator.
 - Result sets can be `running`, `succeeded`, `failed`, `stale`, or `cancelled`.
 - Result rows reference the result set.
-- Recomputing an indicator creates a new result set; old results are marked stale or superseded rather than overwritten silently.
+- Recomputing an indicator creates a new result set. Result sets are immutable
+  compute/cache records; serving state changes only through generation
+  publication rather than per-set mutation.
+
+### Atomic result publication
+
+Three small relations separate build state from serving state:
+
+- `indicator_result_generation` identifies one successful analysis generation
+  for a scenario/network-mode scope;
+- `indicator_result_generation_member` is its immutable slug-to-result-set
+  manifest;
+- `indicator_result_publication` is the single mutable pointer for that scope.
+
+The orchestrator validates that every manifest member succeeded, belongs to the
+same scenario/network-mode scope, and has a unique indicator slug. It then writes
+the immutable manifest and replaces the pointer in one transaction. API, tile,
+export, and workspace reads join from this pointer, so they observe either the
+complete previous generation or the complete replacement—never a per-indicator
+mixture. A failed or cancelled replacement leaves the pointer unchanged.
+
+Planner, cache-reuse, and in-run dependency resolution deliberately use the
+newest succeeded *build* result set, which may not yet be published. Serving
+surfaces use only the published view. This explicit split prevents private
+sibling results from being invisible to downstream indicators without leaking
+them to users.
 
 ### Scenario semantics
 
@@ -738,7 +763,8 @@ Minimum v1 serving views:
 - `serving.observation_current_v`: current observations joined to feature type.
 - `serving.indicator_definition_v`: synced indicator definitions.
 - `serving.indicator_input_v`: indicator input contracts.
-- `serving.indicator_result_set_v`: result-set metadata.
+- `serving.indicator_result_set_v`: result-set metadata for the one atomically
+  published generation in each scenario/network-mode scope.
 - `serving.indicator_result_current_v`: current indicator results with feature metadata.
 - `serving.indicator_result_compare_v`: per-`(scenario_id, indicator_slug)` comparison view + `ServingRepository.list_indicator_compare`. The HTTP scenario-compare endpoint that wrapped it was parked in slice 2c (the view/repository remain); see `14_SCENARIO_ARCHITECTURE.md` "Status".
 
@@ -752,7 +778,7 @@ The logical model is backend-neutral, but every backend must guarantee acceptabl
 |---|---|---|
 | Resolve current observations for an indicator input | `(attribute_key, feature_type_slug)` filtered by `is_current = true` | Index-supported point/range lookup; not a full scan. |
 | Resolve current features by type | `feature_type_id` (or `type_slug`) filtered by `is_current = true` | Index-supported. Spatial filters (when used) must use a spatial index. |
-| Look up upstream indicator results for a composite | `(result_set_id)` and `(indicator_slug, status='succeeded', latest)` | Index-supported. The "latest succeeded result_set per slug" is read often enough that a serving view or expression index is required. |
+| Look up upstream indicator results for a composite | `(result_set_id)` and private-build `(indicator_slug, status='succeeded', latest)` | Index-supported. Serving lookup starts at the constant-size publication pointer and immutable manifest; it does not rank result history. |
 | Fingerprint hit-check at plan time | `(indicator_slug, input_fingerprint, scenario_id)` filtered by `status IN ('running','succeeded')` | Index-supported; this is also the duplicate-run guard composite key. |
 | Materialization cache hit | `(role='materialization', source_indicator_result_set_id)` on `file_asset` | Index-supported. |
 | Resolve children of a parent feature for `grouped_by` (single level) | `(parent_feature_id, relationship_kind)` filtered by `is_current = true` on `feature_relationship`; equivalent reverse lookup on `(child_feature_id, relationship_kind)` | Index-supported. |

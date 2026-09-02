@@ -882,7 +882,7 @@ def test_failed_producer_skips_dependent_composite(
         IndicatorResultInput,
         IndicatorResultRow,
     )
-    from ghsci.storage.ids import TaskId
+    from ghsci.storage.ids import IndicatorResultGenerationId, TaskId
 
     global_backend, project_backend, project_id = backends
 
@@ -952,6 +952,14 @@ def test_failed_producer_skips_dependent_composite(
         project_backend.indicator_result.complete_result_set(
             prior.id, status="succeeded", completed_at=datetime.now(UTC)
         )
+        project_backend.indicator_result.publish_generation(
+            generation_id=IndicatorResultGenerationId(_uuid4()),
+            scenario_id=None,
+            network_mode=None,
+            config_snapshot_id=snap.id,
+            result_set_ids=[prior.id],
+            published_at=datetime.now(UTC),
+        )
 
         orch = Orchestrator(
             global_backend=global_backend,
@@ -982,6 +990,13 @@ def test_failed_producer_skips_dependent_composite(
     assert tasks["orchtest_producer"].id in dependent.depends_on_task_ids
     # The composite kernel never executed and no result_set was opened for it.
     assert not composite_ran
+    # A failed replacement never advances the serving pointer.
+    assert (
+        project_backend.indicator_result.find_current_succeeded_result_set(
+            indicator_slug="orchtest_producer", scenario_id=None
+        ).id
+        == prior.id
+    )
     assert (
         project_backend.indicator_result.find_current_succeeded_result_set(
             indicator_slug="orchtest_dependent", scenario_id=None

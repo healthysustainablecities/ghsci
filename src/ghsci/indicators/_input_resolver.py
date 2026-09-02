@@ -538,7 +538,7 @@ class InputResolver:
                 "this run (disabled or failed upstream); refusing to "
                 "serve its prior result_set (stale-epoch guard)"
             )
-        upstream_rs = self._backend.indicator_result.find_current_succeeded_result_set(
+        upstream_rs = self._backend.indicator_result.find_latest_succeeded_result_set(
             indicator_slug=input_obj.dependency_indicator_slug,
             scenario_id=scenario_id,
             network_mode=network_mode,
