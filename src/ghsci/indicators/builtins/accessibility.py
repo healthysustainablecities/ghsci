@@ -233,8 +233,13 @@ def _shared_routing_prep(
     network: Any,
     sample_point_rows: Any,
     shared_artifacts: RunScopedArtifactCache | None = None,
+    policy: Any = None,
 ) -> _SharedRoutingPrep | None:
-    """Build or reuse the routing prep through the engine's shared tier."""
+    """Build or reuse the routing prep through the engine's shared tier.
+
+    ``policy`` (``MethodologyPolicy``) decides whether persisted sample-point
+    offsets are rescaled into the edge-weight metric; it is part of the cache
+    key because the prep is shared across sibling producers."""
 
     def compute() -> _SharedRoutingPrep | None:
         routing = shared_network_routing(sentinel, network, shared_artifacts)
@@ -255,7 +260,12 @@ def _shared_routing_prep(
                 _map_sample_points_to_nodes(routing.kdtree, sample_points)
             ),
             sp_endpoints=FrozenDict(
-                _load_sample_point_endpoints(sample_point_rows, routing.nid_to_idx)
+                _load_sample_point_endpoints(
+                    sample_point_rows,
+                    routing.nid_to_idx,
+                    rx_graph=routing.rx_template,
+                    policy=policy,
+                )
             ),
             net_crs=routing.net_crs,
         )
@@ -268,6 +278,7 @@ def _shared_routing_prep(
     key = (
         str(sentinel.attributes_json.get("artifact_sha256", "")),
         id(sample_point_rows),
+        getattr(policy, "version", None),
     )
     return shared_artifacts.get_or_compute("routing_prep", key, compute)
 
@@ -283,6 +294,7 @@ def _network_crs(network: Any) -> str:
 def _prepare_routing(
     inputs: dict[str, Any],
     shared_artifacts: RunScopedArtifactCache | None = None,
+    policy: Any = None,
 ) -> _RoutingCtx | None:
     """Shared kernel prologue for both the distance and density producers:
     locate the ``network`` sentinel, reuse (or build once) the shared routing
@@ -304,6 +316,7 @@ def _prepare_routing(
             network,
             inputs["sample_points"],
             shared_artifacts,
+            policy=policy,
         )
         if shared is None:
             return None
@@ -348,16 +361,46 @@ def _map_sample_points_to_nodes(
     return [(sp_id, idx) for (sp_id, _pt), idx in zip(sample_points, idxs, strict=True)]
 
 
+def _endpoint_unit_scale(
+    rx_graph: Any, n1_idx: int | None, n2_idx: int | None, planar_sum: float
+) -> float:
+    """``edge_weight / (n1_off + n2_off)`` for a persisted sample point — the
+    sum of its two planar offsets IS the planar edge length, and the folded
+    graph's weight is that edge's geodesic length (parallel edges fold to the
+    shortest, so this is the min-length edge's scale — acceptable, documented).
+    Degenerate cases pin to 1.0: loop edges (sampled by the loader, skipped by
+    the graph build), an endpoint missing from the graph, no folded edge
+    between the two, or a zero offset sum."""
+    if rx_graph is None or n1_idx is None or n2_idx is None or n1_idx == n2_idx:
+        return 1.0
+    if planar_sum <= 0.0:
+        return 1.0
+    try:
+        weight = float(rx_graph.get_edge_data(n1_idx, n2_idx))
+    except Exception:  # noqa: BLE001 - rustworkx raises its own NoEdge error
+        return 1.0
+    return weight / planar_sum if weight > 0.0 else 1.0
+
+
 def _load_sample_point_endpoints(
-    sample_point_rows: list[Any], nid_to_idx: dict[Any, int]
+    sample_point_rows: list[Any],
+    nid_to_idx: dict[Any, int],
+    rx_graph: Any = None,
+    policy: Any = None,
 ) -> dict[Any, _SPEndpoints]:
     """``{sample_point_id: _SPEndpoints}`` from the ``n1``/``n2``/``*_distance``
     keys SamplePointLoader stores in ``attributes_json`` (street-sample-points
     origin model). Sample points without those keys (e.g. the ``grid`` origin
     model) get no entry — the two-node path falls back to the nearest-node snap
     for them. The stored node ids are strings (``str(osmid)``); ``nid_to_idx`` is
-    keyed by the graph's native node id, so we match on string form."""
+    keyed by the graph's native node id, so we match on string form.
+
+    The persisted offsets are PLANAR metres. Under a methodology with
+    ``offset_unit_scaling`` they are rescaled at load into the geodesic
+    edge-weight metric (see ``_endpoint_unit_scale``); ``legacy_v0`` keeps them
+    as stored, bit-for-bit."""
     idx_by_str = {str(nid): idx for nid, idx in nid_to_idx.items()}
+    rescale = bool(policy is not None and policy.offset_unit_scaling)
     out: dict[Any, _SPEndpoints] = {}
     for feat in sample_point_rows:
         if feat.type_slug != "sample_point":
@@ -365,11 +408,19 @@ def _load_sample_point_endpoints(
         attrs = getattr(feat, "attributes_json", None) or {}
         if "n1" not in attrs or "n2" not in attrs:
             continue
+        n1_idx = idx_by_str.get(str(attrs["n1"]))
+        n2_idx = idx_by_str.get(str(attrs["n2"]))
+        n1_off = float(attrs.get("n1_distance", 0.0))
+        n2_off = float(attrs.get("n2_distance", 0.0))
+        if rescale:
+            k = _endpoint_unit_scale(rx_graph, n1_idx, n2_idx, n1_off + n2_off)
+            n1_off *= k
+            n2_off *= k
         out[feat.id] = _SPEndpoints(
-            n1_idx=idx_by_str.get(str(attrs["n1"])),
-            n2_idx=idx_by_str.get(str(attrs["n2"])),
-            n1_distance=float(attrs.get("n1_distance", 0.0)),
-            n2_distance=float(attrs.get("n2_distance", 0.0)),
+            n1_idx=n1_idx,
+            n2_idx=n2_idx,
+            n1_distance=n1_off,
+            n2_distance=n2_off,
         )
     return out
 
@@ -490,9 +541,11 @@ def _distance_kernel(
     """Shared body for every distance producer: load the shared routing graph,
     snap sample points, run that category's multi-source Dijkstra, yield one
     numeric (or null) ``IndicatorResultRow`` per sample point."""
+    policy = None if kernel_ctx is None else kernel_ctx.methodology
     ctx = _prepare_routing(
         inputs,
         None if kernel_ctx is None else kernel_ctx.shared_artifacts,
+        policy=policy,
     )
     if ctx is None:
         return
@@ -513,12 +566,16 @@ def _distance_kernel(
             yield _null_row(sp_id, reason="no_destination_in_aoi")
         return
 
+    stats: dict[str, int] = {}
     distances = _batch_nearest_distance(
         rx_graph=ctx.rx_graph,
         edge_index=ctx.edge_index,
         destinations=destinations,
         max_distance_m=params.accessibility_distance_m,
+        policy=policy,
+        stats=stats,
     )
+    unsnapped = stats.get("unsnapped_destinations", 0)
     two_node = params.sample_point_snap == "two_node_interpolation"
     for sp_id, node_id in ctx.sp_node_ids:
         # Two-node interpolation uses the sample point's stored edge endpoints +
@@ -543,6 +600,7 @@ def _distance_kernel(
                     "category": dest.criterion or dest.predicate_kind,
                     "max_distance_m": params.accessibility_distance_m,
                     "snap": params.sample_point_snap,
+                    **({"unsnapped_destinations": unsnapped} if unsnapped else {}),
                 },
             )
 
@@ -1215,7 +1273,12 @@ def _density_kernel(
     by ``_density_per_sample`` (memoized — the second producer reuses the first's
     single pass); ``attribute_kind`` selects which to emit."""
     shared_artifacts = None if kernel_ctx is None else kernel_ctx.shared_artifacts
-    ctx = _prepare_routing(inputs, shared_artifacts)
+    # Same policy as the distance producers so the shared routing prep is
+    # built ONCE per run (its cache key carries the version). Density itself
+    # is scale-invariant — its endpoint weights are offset RATIOS — so this is
+    # consistency and cost, not science.
+    policy = None if kernel_ctx is None else kernel_ctx.methodology
+    ctx = _prepare_routing(inputs, shared_artifacts, policy=policy)
     if ctx is None:
         return
     per_sample = _density_per_sample(

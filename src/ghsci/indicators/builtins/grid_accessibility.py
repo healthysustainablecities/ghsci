@@ -183,6 +183,7 @@ def _prepare_grid_routing(
         locations = connect_points_to_network(
             routing.edge_index,
             [point for _feature_id, point in point_rows],
+            ctx.methodology,
         )
         return tuple(
             (feature_id, location)
@@ -200,6 +201,7 @@ def _prepare_grid_routing(
                 str(sentinel.attributes_json.get("artifact_sha256", "")),
                 id(inputs["grid_cells"]),
                 id(inputs["regions"]),
+                ctx.methodology.version,
             ),
             compute_origins,
         )
@@ -250,13 +252,16 @@ def _accessibility_kernel(
                 lineage_json={"reason": "no_destination_in_aoi"},
             )
         return
+    stats: dict[str, int] = {}
     node_distances = _batch_nearest_distance(
         rx_graph=routing.rx_graph,
         edge_index=routing.edge_index,
         destinations=destinations,
         max_distance_m=params.accessibility_distance_m,
+        policy=ctx.methodology,
+        stats=stats,
     )
-    yield from _score_rows(routing, node_distances, params, spec)
+    yield from _score_rows(routing, node_distances, params, spec, stats=stats)
 
 
 def _score_rows(
@@ -264,6 +269,7 @@ def _score_rows(
     node_distances: dict[int, float],
     params: GridAccessibilityParams,
     spec: GridAccessibilitySpec,
+    stats: dict[str, int] | None = None,
 ) -> Iterable[IndicatorResultRow]:
     """Score every origin against the finished search — the kernel's tail.
 
@@ -274,6 +280,20 @@ def _score_rows(
         # Keeps the tail responsive on metro-scale origin sets.
         if i % 1024 == 0:
             raise_if_aborted()
+        if location.unconnected:
+            # v1 snap cap: no defensible walk onto the network from this cell's
+            # origin. An explicit low-confidence state, distinct from a routed
+            # zero and from "no destination".
+            yield IndicatorResultRow(
+                feature_id=feature_id,
+                value=0.0,
+                quality_flag="low_coverage",
+                lineage_json={
+                    "reason": "origin_unconnected",
+                    "connector_distance_m": location.connector_distance,
+                },
+            )
+            continue
         distance = distance_from_network_location(location, node_distances)
         if distance is None or math.isinf(distance):
             yield IndicatorResultRow(
@@ -294,6 +314,11 @@ def _score_rows(
                 "connector": "nearest_routable_edge",
                 "connector_distance_m": location.connector_distance,
                 "max_distance_m": params.accessibility_distance_m,
+                **(
+                    {"unsnapped_destinations": stats["unsnapped_destinations"]}
+                    if stats and stats.get("unsnapped_destinations")
+                    else {}
+                ),
             },
         )
 

@@ -74,6 +74,17 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     baseline = _load(baseline_path)
 
+    # A candidate is usually a SUBSET sweep (the per-PR two-case parity run);
+    # cases it never ran are not differences. Slug-level one-sidedness within
+    # a case the candidate DID run still is.
+    candidate_cases = {case for case, _slug in candidate}
+    baseline = {k: v for k, v in baseline.items() if k[0] in candidate_cases}
+    skipped_cases = sorted({case for case, _ in _load(baseline_path)} - candidate_cases)
+    if skipped_cases:
+        print(
+            f"note: {len(skipped_cases)} baseline case(s) not in candidate, not compared: {', '.join(skipped_cases)}"
+        )
+
     differences: list[str] = []
     for key in sorted(set(baseline) | set(candidate)):
         b, c = baseline.get(key), candidate.get(key)
