@@ -382,6 +382,12 @@ def _shape_osm_chain(
     # ``metric_crs`` — no baked-in EPSG:3857). The network always consumes the
     # fingerprinted raw PBF produced by OsmLoader.
     sn = project_config.street_network
+    # The project's science version decides the loader-side shape policies
+    # (component retention, AOI truncation, junction dedup). Resolver-owned
+    # keys, spread after the typed sections so they always win.
+    from ghsci.indicators.methodology import resolve_methodology
+
+    policy = resolve_methodology(getattr(project_config, "methodology", "legacy_v0"))
     params_by_role["network"] = {
         "feature_type_id": str(ft["network"]),
         "region_record_ref": acquisition_region_record_ref,
@@ -394,6 +400,8 @@ def _shape_osm_chain(
         "apply_osmnx_simplify": sn.simplify,
         "retain_all": sn.retain_all,
         "connection_threshold": sn.connection_threshold,
+        "component_min_nodes": policy.component_min_nodes,
+        "edge_intersection_truncation": policy.edge_intersection_truncation,
         # A deployment rollout override is resolved at execution time. It is
         # present in the ordinary loader params, so manifests/cache identity
         # remain truthful and a rollback cannot reuse candidate artifacts.
@@ -426,6 +434,9 @@ def _shape_osm_chain(
             if project_config.street_network.pedestrian_sample_model == "network"
             else "grid"
         ),
+        # v1 drops geometrically-coincident junction samples so high-degree
+        # junctions stop being weighted k times in every rollup.
+        "dedup_coincident": policy.dedup_junctions,
     }
     params_by_role["poi"] = {
         **project_config.poi.model_dump(mode="json"),
