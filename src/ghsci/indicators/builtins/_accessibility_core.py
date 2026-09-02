@@ -94,19 +94,36 @@ def _build_rx_network(graph: Any) -> tuple[Any, Any, dict[Any, int]]:
     return rx_graph, kdtree, nid_to_idx
 
 
-def _build_rx_network_tables(tables: Any) -> tuple[Any, Any, dict[Any, int]]:
+def _build_rx_network_tables(
+    tables: Any, *, bidirectional: bool = True
+) -> tuple[Any, Any, dict[Any, int]]:
     """Build routing primitives directly from canonical ``network_v1`` tables.
 
-    This is scientifically equivalent to :func:`_build_rx_network` but avoids
-    the intermediate OSMnx/NetworkX object, which duplicates every node and
-    directed edge into Python dictionaries before they are immediately folded
-    into the undirected rustworkx graph.
+    ``bidirectional=True`` (pedestrian profiles) folds every edge into an
+    unordered pair in an undirected ``PyGraph``: a walk is symmetric, so the
+    fold is the model, and parallel edges collapse to the shortest.
+
+    ``bidirectional=False`` (cycling / driving) builds a ``PyDiGraph`` and
+    keeps the table's rows AS DIRECTED EDGES. The canonical tables already
+    encode direction structurally — a two-way street is two rows, a one-way
+    street is one — so the fold is precisely what used to destroy one-way
+    restrictions, and refusing to fold is the whole correction. Parallel arcs
+    in the SAME direction still collapse to the shortest.
+
+    This is scientifically equivalent to :func:`_build_rx_network` for the
+    symmetric case but avoids the intermediate OSMnx/NetworkX object, which
+    duplicates every node and directed edge into Python dictionaries before
+    they are immediately folded into the undirected rustworkx graph.
     """
     import numpy as np
     import rustworkx as rx
     from scipy.spatial import KDTree
 
-    rx_graph = rx.PyGraph(multigraph=False)
+    rx_graph = (
+        rx.PyGraph(multigraph=False)
+        if bidirectional
+        else rx.PyDiGraph(multigraph=False)
+    )
     nid_to_idx: dict[Any, int] = {}
     coords: list[tuple[float, float]] = []
     node_xy: dict[Any, tuple[float, float]] = {}
@@ -123,7 +140,7 @@ def _build_rx_network_tables(tables: Any) -> tuple[Any, Any, dict[Any, int]]:
         vi = nid_to_idx.get(row.v)
         if ui is None or vi is None or ui == vi:
             continue
-        key = (min(ui, vi), max(ui, vi))
+        key = (min(ui, vi), max(ui, vi)) if bidirectional else (ui, vi)
         length = float(row.length or 0.0)
         if length == 0.0:
             u_xy = node_xy[row.u]
@@ -206,6 +223,11 @@ class _EdgeIndex:
     geoms: list[Any]
     endpoints: list[tuple[int, int]]
     lengths: list[float]
+    forward_ok: list[bool] = field(default_factory=list)
+    """Whether traversal n1 → n2 is legal on each edge. Empty (the symmetric
+    pedestrian index) reads as legal everywhere."""
+    backward_ok: list[bool] = field(default_factory=list)
+    """Whether traversal n2 → n1 is legal on each edge."""
     scales: list[float] = field(default_factory=list)
     """Per-edge ``routing_length / planar_length`` — the factor that converts a
     PLANAR along-edge offset (``geom.project``) into the GEODESIC metric the
@@ -216,6 +238,14 @@ class _EdgeIndex:
 
 def _edge_scale(edge_index: _EdgeIndex, i: int) -> float:
     return edge_index.scales[i] if i < len(edge_index.scales) else 1.0
+
+
+def _edge_traversal(edge_index: _EdgeIndex, i: int) -> tuple[bool, bool]:
+    """``(n1→n2 legal, n2→n1 legal)`` for edge ``i``; both legal on an index
+    built without direction (every pedestrian index, and every legacy one)."""
+    if i < len(edge_index.forward_ok) and i < len(edge_index.backward_ok):
+        return edge_index.forward_ok[i], edge_index.backward_ok[i]
+    return True, True
 
 
 def _unit_scale(routing_length: float, planar_length: float) -> float:
@@ -298,8 +328,17 @@ def _build_edge_index(graph: Any, nid_to_idx: dict[Any, int]) -> _EdgeIndex:
     return index
 
 
-def _build_edge_index_tables(tables: Any, nid_to_idx: dict[Any, int]) -> _EdgeIndex:
-    """Build the destination-snap STRtree directly from network tables."""
+def _build_edge_index_tables(
+    tables: Any, nid_to_idx: dict[Any, int], *, bidirectional: bool = True
+) -> _EdgeIndex:
+    """Build the destination-snap STRtree directly from network tables.
+
+    With ``bidirectional=False`` the index is grouped by the UNORDERED node
+    pair rather than per table row, and each entry records which way it may be
+    travelled. Grouping is what makes a two-way street correct: it is two rows
+    (u→v and v→u) whose geometries coincide, so a per-row index would let the
+    STRtree pick either arc and then snap a destination as if only that arc's
+    direction existed. One entry with two flags cannot lose the other way."""
     import shapely
     from shapely.geometry import LineString
 
@@ -311,6 +350,9 @@ def _build_edge_index_tables(tables: Any, nid_to_idx: dict[Any, int]) -> _EdgeIn
     endpoints: list[tuple[int, int]] = []
     lengths: list[float] = []
     scales: list[float] = []
+    forward_ok: list[bool] = []
+    backward_ok: list[bool] = []
+    pair_position: dict[tuple[int, int], int] = {}
     for row in tables.edges.itertuples(index=False):
         ui = nid_to_idx.get(row.u)
         vi = nid_to_idx.get(row.v)
@@ -324,13 +366,44 @@ def _build_edge_index_tables(tables: Any, nid_to_idx: dict[Any, int]) -> _EdgeIn
         first = geom.coords[0]
         if math.dist(first, u_xy) > math.dist(first, v_xy):
             ui, vi = vi, ui
-        geoms.append(geom)
-        endpoints.append((ui, vi))
-        lengths.append(float(geom.length))
-        scales.append(_unit_scale(float(row.length or 0.0), float(geom.length)))
+        if bidirectional:
+            geoms.append(geom)
+            endpoints.append((ui, vi))
+            lengths.append(float(geom.length))
+            scales.append(_unit_scale(float(row.length or 0.0), float(geom.length)))
+            continue
+        # Directed: one entry per unordered pair, carrying both legalities.
+        # Legality is expressed against the STORED entry's orientation, never
+        # against the row's own: a two-way street's second row carries the
+        # mirrored geometry, so reading its direction from its own coordinates
+        # marks the same way legal twice and leaves the other way forbidden —
+        # a two-way street silently becomes one-way.
+        key = (min(ui, vi), max(ui, vi))
+        arc_tail = nid_to_idx.get(row.u)
+        position = pair_position.get(key)
+        if position is None:
+            pair_position[key] = len(geoms)
+            geoms.append(geom)
+            endpoints.append((ui, vi))
+            lengths.append(float(geom.length))
+            scales.append(_unit_scale(float(row.length or 0.0), float(geom.length)))
+            forward_ok.append(arc_tail == ui)
+            backward_ok.append(arc_tail != ui)
+            continue
+        stored_n1, _stored_n2 = endpoints[position]
+        if arc_tail == stored_n1:
+            forward_ok[position] = True
+        else:
+            backward_ok[position] = True
     tree = shapely.STRtree(geoms) if geoms else None
     return _EdgeIndex(
-        tree=tree, geoms=geoms, endpoints=endpoints, lengths=lengths, scales=scales
+        tree=tree,
+        geoms=geoms,
+        endpoints=endpoints,
+        lengths=lengths,
+        scales=scales,
+        forward_ok=forward_ok,
+        backward_ok=backward_ok,
     )
 
 
@@ -385,8 +458,20 @@ def _snap_points_to_edges(
         if charge:
             n1_off += connector
             n2_off += connector
+        # One-way legality for a MID-EDGE destination. Reaching it from n1
+        # means travelling the n1→n2 way; from n2, the n2→n1 way. Seeding an
+        # illegal endpoint would let the search arrive against the arrow — the
+        # error is bounded by the edge, but an edge can be hundreds of metres
+        # against a 500 m threshold. An illegal side is dropped by seeding it
+        # at infinity, which the per-node MIN fold then ignores.
+        forward_ok, backward_ok = _edge_traversal(edge_index, i)
         snaps.append(
-            _DestSnap(n1_idx=n1, n2_idx=n2, n1_distance=n1_off, n2_distance=n2_off)
+            _DestSnap(
+                n1_idx=n1,
+                n2_idx=n2,
+                n1_distance=n1_off if forward_ok else math.inf,
+                n2_distance=n2_off if backward_ok else math.inf,
+            )
         )
     return snaps
 
@@ -429,12 +514,15 @@ def connect_points_to_network(
             n1_off *= k
             n2_off *= k
         connector = float(point.distance(projected))
+        # Mirror of the destination rule, from the other end: LEAVING the
+        # projection toward n1 travels the n2→n1 way, toward n2 the n1→n2 way.
+        forward_ok, backward_ok = _edge_traversal(edge_index, index)
         locations.append(
             NetworkLocation(
                 n1_idx=n1,
                 n2_idx=n2,
-                n1_distance=n1_off,
-                n2_distance=n2_off,
+                n1_distance=n1_off if backward_ok else math.inf,
+                n2_distance=n2_off if forward_ok else math.inf,
                 connector_distance=connector,
                 unconnected=bool(cap is not None and connector > cap),
             )
@@ -449,10 +537,10 @@ def distance_from_network_location(
     """Shortest destination distance from a connected analytical origin."""
     candidates: list[float] = []
     n1_distance = node_distances.get(location.n1_idx)
-    if n1_distance is not None:
+    if n1_distance is not None and not math.isinf(location.n1_distance):
         candidates.append(n1_distance + location.n1_distance)
     n2_distance = node_distances.get(location.n2_idx)
-    if n2_distance is not None:
+    if n2_distance is not None and not math.isinf(location.n2_distance):
         candidates.append(n2_distance + location.n2_distance)
     if not candidates:
         return None
@@ -594,23 +682,51 @@ def _batch_nearest_distance(
             (snap.n1_idx, snap.n1_distance),
             (snap.n2_idx, snap.n2_distance),
         ):
+            if math.isinf(offset):
+                continue  # illegal approach on a one-way edge
             current = seed_offsets.get(node_idx)
             if current is None or offset < current:
                 seed_offsets[node_idx] = offset
 
-    super_idx = rx_graph.add_node({"super_source": True})
+    # A destination-seeded search answers "how far is a destination FROM each
+    # node" — which on a directed graph is the wrong question: the journey runs
+    # origin → destination. Searching the TRANSPOSE from the same seeds answers
+    # the right one, because a path on the transpose is its original reversed.
+    # For the symmetric pedestrian graph the two coincide, so nothing changes.
+    search_graph = _reverse_graph(rx_graph) if is_directed_graph(rx_graph) else rx_graph
+
+    super_idx = search_graph.add_node({"super_source": True})
     super_edge_indices: list[int] = []
     for node_idx, offset in seed_offsets.items():
-        super_edge_indices.append(rx_graph.add_edge(super_idx, node_idx, offset))
+        super_edge_indices.append(search_graph.add_edge(super_idx, node_idx, offset))
     try:
-        distances = _bounded_dijkstra_distances(rx_graph, [super_idx], max_distance_m)
+        distances = _bounded_dijkstra_distances(
+            search_graph, [super_idx], max_distance_m
+        )
     finally:
         for eidx in super_edge_indices:
-            rx_graph.remove_edge_from_index(eidx)
-        rx_graph.remove_node(super_idx)
+            search_graph.remove_edge_from_index(eidx)
+        search_graph.remove_node(super_idx)
 
     distances.pop(super_idx, None)
     return distances
+
+
+def _reverse_graph(rx_graph: Any) -> Any:
+    """The transpose of a directed routing graph, node indices preserved.
+
+    Built per call rather than cached on the graph: each producer already
+    routes on its own ``rx_template.copy()``, and an O(E) rebuild is far
+    cheaper than reasoning about a mutable cache shared with the super-source
+    surgery the caller performs."""
+    import rustworkx as rx
+
+    reversed_graph = rx.PyDiGraph(multigraph=False)
+    reversed_graph.add_nodes_from([None] * rx_graph.num_nodes())
+    reversed_graph.add_edges_from(
+        [(v, u, weight) for u, v, weight in rx_graph.weighted_edge_list()]
+    )
+    return reversed_graph
 
 
 def _reachable_nodes(
@@ -685,6 +801,17 @@ def _reachable_nodes_batch(
     return out
 
 
+def is_directed_graph(rx_graph: Any) -> bool:
+    """Whether the routing graph keeps arc direction.
+
+    rustworkx has no ``is_directed`` on either class, so the type IS the
+    predicate: ``PyDiGraph`` for a directed profile, ``PyGraph`` for the
+    symmetric pedestrian fold."""
+    import rustworkx as rx
+
+    return isinstance(rx_graph, rx.PyDiGraph)
+
+
 def _reach_edge_arrays(rx_graph: Any) -> tuple[Any, Any, Any] | None:
     """``(rows, cols, weights)`` for the graph's edges, or ``None`` if it has
     none. One entry per edge — the direction the PyGraph stored it in."""
@@ -744,8 +871,17 @@ def _reach_worker_count(max_workers: int | None, task_count: int) -> int:
 _REACH_CSR_CACHE_KEY = "_ghsci_reach_csr"
 
 
-def _reach_csr_arrays(rx_graph: Any) -> tuple[Any, Any, Any] | None:
-    """Symmetric CSR ``(indptr, indices, weights)``, or ``None`` for no edges.
+def _reach_csr_arrays(
+    rx_graph: Any, *, reverse: bool = False
+) -> tuple[Any, Any, Any] | None:
+    """CSR ``(indptr, indices, weights)``, or ``None`` for no edges.
+
+    Symmetric (both directions materialised) for the undirected pedestrian
+    graph. For a DIRECTED graph the arcs are kept as stored, and ``reverse``
+    transposes them: a search seeded at DESTINATIONS must run on the transpose,
+    or it computes distance FROM each destination instead of TO it — the two
+    differ by exactly the one-way restrictions the directed graph exists to
+    honour.
 
     Duplicate entries are collapsed by MINIMUM weight, which is what a shortest
     path means by a parallel edge. ``coo_matrix(...).tocsr()`` sums them
@@ -760,12 +896,16 @@ def _reach_csr_arrays(rx_graph: Any) -> tuple[Any, Any, Any] | None:
     import numpy as np
     from scipy.sparse import coo_matrix
 
-    signature = (rx_graph.num_nodes(), rx_graph.num_edges())
+    directed = is_directed_graph(rx_graph)
+    # The cache key carries the orientation: forward and reverse CSRs of the
+    # same graph share (num_nodes, num_edges) and would otherwise alias.
+    signature = (rx_graph.num_nodes(), rx_graph.num_edges(), directed, reverse)
     cache = (
         rx_graph.attrs if isinstance(getattr(rx_graph, "attrs", None), dict) else None
     )
+    cache_key = (_REACH_CSR_CACHE_KEY, reverse)
     if cache is not None:
-        entry = cache.get(_REACH_CSR_CACHE_KEY)
+        entry = cache.get(cache_key)
         if entry is not None and entry[0] == signature:
             return entry[1]  # type: ignore[no-any-return]
 
@@ -774,12 +914,18 @@ def _reach_csr_arrays(rx_graph: Any) -> tuple[Any, Any, Any] | None:
         return None
     rows, cols, data = arrays
     n_nodes = rx_graph.num_nodes()
-    # Both directions: the pedestrian network is an undirected PyGraph, and
-    # ``_reach_edge_arrays`` returns one entry per edge in whichever direction
-    # it happened to be stored.
-    rows_both = np.concatenate([rows, cols])
-    cols_both = np.concatenate([cols, rows])
-    weights_both = np.concatenate([data, data])
+    if directed:
+        # Arcs as stored — folding them is what discarded one-way restrictions.
+        rows_both, cols_both = (cols, rows) if reverse else (rows, cols)
+        weights_both = data
+    else:
+        # Both directions: the pedestrian network is an undirected PyGraph, and
+        # ``_reach_edge_arrays`` returns one entry per edge in whichever
+        # direction it happened to be stored. Reversing a symmetric graph is a
+        # no-op, so ``reverse`` is ignored here by construction.
+        rows_both = np.concatenate([rows, cols])
+        cols_both = np.concatenate([cols, rows])
+        weights_both = np.concatenate([data, data])
 
     shape = (n_nodes, n_nodes)
     occurrences = coo_matrix(
@@ -816,7 +962,7 @@ def _reach_csr_arrays(rx_graph: Any) -> tuple[Any, Any, Any] | None:
         except Exception:  # noqa: BLE001 - caching is an optimisation, never a need
             cache = None
     if isinstance(cache, dict):
-        cache[_REACH_CSR_CACHE_KEY] = (signature, built)
+        cache[cache_key] = (signature, built)
     return built
 
 
