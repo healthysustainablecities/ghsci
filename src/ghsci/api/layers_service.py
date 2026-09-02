@@ -137,6 +137,15 @@ class LayersManifestResponse(BaseModel):
     identity + manifest-schema identity. It changes on every data rebuild,
     including source refreshes whose project configuration is unchanged."""
     has_data: bool
+    attributions: list[str] = []
+    """Attribution lines for every source this project's map was derived from,
+    deduplicated and sorted.
+
+    A legal obligation, not decoration: OpenStreetMap is ODbL, which requires
+    produced works to credit it, and GTFS feeds carry their own terms. The
+    strings come from each source's registered citation block, so a project
+    that adds a source cannot forget to credit it — and a client that renders
+    this list is compliant without knowing which sources exist."""
     layers: list[LayerManifestEntry]
     pipeline_running: bool = False
     """True while an **apply** (ingest) is in flight for this project: the worker
@@ -313,6 +322,27 @@ def resolve_transport(style: LayerStyle, count: int) -> TransportHint:
     return style.transport_hint
 
 
+def _source_attributions(project_backend: ProjectBackend) -> list[str]:
+    """Deduplicated attribution lines for every registered source.
+
+    Falls back to the source title when a row predates the citation block, and
+    tolerates a catalog read failing outright: a map that cannot list its
+    sources must still render (with whatever credit it does have), because the
+    alternative — refusing to serve — helps nobody and credits nobody."""
+    try:
+        rows = project_backend.source_catalog.list()
+    except Exception:  # noqa: BLE001 - the map must still render
+        _log.warning("could not read the source catalog for attribution", exc_info=True)
+        return []
+    lines = {
+        str(
+            getattr(row, "attribution", None) or getattr(row, "title", None) or ""
+        ).strip()
+        for row in rows
+    }
+    return sorted(line for line in lines if line)
+
+
 def build_layers_manifest(
     project_backend: ProjectBackend,
     *,
@@ -334,6 +364,7 @@ def build_layers_manifest(
         )
     }
     version = generation.version if generation is not None else None
+    attributions = _source_attributions(project_backend)
     # slug → the archive's own registered metadata (zoom range, builder), so the
     # manifest advertises what was BUILT rather than a constant that happens to
     # match today's build settings.
@@ -429,6 +460,7 @@ def build_layers_manifest(
         scenario_id=str(scenario_id) if scenario_id is not None else None,
         version=version,
         has_data=has_data,
+        attributions=attributions,
         layers=layers,
         data_state=data_state,
         last_run=last_run,

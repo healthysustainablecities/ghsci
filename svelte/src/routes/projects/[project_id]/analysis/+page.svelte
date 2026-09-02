@@ -1079,6 +1079,7 @@
 						hideBelowValue={emptyBelow}
 						metricLabel={paintedLabel}
 						metricUnit={paintedUnit}
+						dataAttributions={manifest.data?.attributions ?? []}
 						onZoom={(z) => (mapZoom = z)}
 						pending={switching}
 						{regionBounds}
