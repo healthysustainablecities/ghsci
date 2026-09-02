@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 1,
+  "commit": "94c9bb8684c0aedc1cb8c332c8e58728c98f7712",
+  "node": "v22.18.0",
+  "pinnedNode": "22",
+  "runtimeMatchesPin": true,
+  "build": {
+    "client": {
+      "raw": 3043199,
+      "gzip": 927526,
+      "brotli": 790379
+    }
+  },
+  "routes": {
+    "home": {
+      "path": "/",
+      "initial": { "files": 71, "raw": 690377, "gzip": 209281, "brotli": 184055 },
+      "deferredEntryCount": 1
+    },
+    "project_overview": {
+      "path": "/projects/[project_id]",
+      "initial": { "files": 72, "raw": 650388, "gzip": 198651, "brotli": 174424 },
+      "deferredEntryCount": 2
+    },
+    "analysis": {
+      "path": "/projects/[project_id]/analysis",
+      "initial": { "files": 85, "raw": 1984320, "gzip": 577598, "brotli": 489121 },
+      "deferredEntryCount": 1
+    },
+    "data": {
+      "path": "/projects/[project_id]/data",
+      "initial": { "files": 64, "raw": 637307, "gzip": 192918, "brotli": 169534 },
+      "deferredEntryCount": 2
+    },
+    "settings_config": {
+      "path": "/projects/[project_id]/settings/config",
+      "initial": { "files": 66, "raw": 1070715, "gzip": 334676, "brotli": 291954 },
+      "deferredEntryCount": 1
+    },
+    "settings_gtfs": {
+      "path": "/projects/[project_id]/settings/gtfs",
+      "initial": { "files": 79, "raw": 747497, "gzip": 227942, "brotli": 200421 },
+      "deferredEntryCount": 1
+    },
+    "settings_open_space": {
+      "path": "/projects/[project_id]/settings/open-space",
+      "initial": { "files": 88, "raw": 1031585, "gzip": 303013, "brotli": 263609 },
+      "deferredEntryCount": 1
+    }
+  }
+}

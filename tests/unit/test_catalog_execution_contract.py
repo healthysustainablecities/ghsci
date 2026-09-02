@@ -198,12 +198,18 @@ def test_catalog_pushdown_coverage_does_not_erode() -> None:
         for strategy in _strategies(spec).values():
             counts[strategy] = counts.get(strategy, 0) + 1
     # Direct grid accessibility replaces nine relational mean rollups. Eight
-    # destination families each read network + grid + region + destination;
-    # pt_any reads the two already-pushed-down result maps. Weight and coverage
-    # multiplier aliases are consumed by aggregation and not resolved alone.
+    # destination families each read network + grid + region + destination +
+    # the optional sample-point support (methodology v1's all-origins
+    # aggregation); pt_any reads the two already-pushed-down result maps.
+    # Weight and coverage multiplier aliases are consumed by aggregation and
+    # not resolved alone.
+    #
+    # 40 -> 48 is the eight new ``sample_points`` aliases, and each is a
+    # ``projection="spatial"`` PUSHDOWN, not a row materialisation — a RISE in
+    # a ``*_pushdown`` count is the direction this test wants.
     assert counts == {
         "rollup_pushdown": 17,
-        "feature_spatial_pushdown": 40,
+        "feature_spatial_pushdown": 48,
         "feature_rows_flat": 24,
         "result_values_pushdown": 16,
         "feature_attribute_grouped": 2,

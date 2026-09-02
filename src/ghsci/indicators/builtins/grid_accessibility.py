@@ -119,6 +119,109 @@ class _GridRoutingContext:
     edge_index: Any
     origins: tuple[tuple[Any, NetworkLocation], ...]
     network_crs: str
+    origin_support: str = "representative_point"
+    """Which spatial support the origins are: ``representative_point`` (one
+    ``point_on_surface`` per cell — the v0 fast mode) or ``street_samples``
+    (every on-network sample point, aggregated to its covering cell)."""
+    cell_ids: tuple[Any, ...] = ()
+    """Cells to emit, in output order. Only used by ``street_samples``, where
+    many origins map to one cell and cells with no origin still emit a row."""
+    origin_cell_index: tuple[int, ...] = ()
+    """Position in ``cell_ids`` of each origin's covering cell."""
+
+
+def _derive_street_origins(
+    sample_points: list[Any],
+    grid_cells: list[Any],
+    region_rows: list[Any],
+    *,
+    network_crs: str,
+) -> tuple[tuple[Any, ...], tuple[int, ...], tuple[Any, ...]] | None:
+    """``(cell_ids, origin_cell_index, origin_points)`` for the all-origins
+    support, or ``None`` when the project has no usable sample points.
+
+    Origins are the persisted street sample points: population-independent, on
+    the network by construction, at the loader's fixed spacing. Each is mapped
+    to the cell that covers it, so a cell's score is a mean over the sampled
+    length of its own streets rather than a reading at one representative
+    point. Cells with no sample point are still emitted (the caller scores them
+    ``no_on_network_origins``), so the published cell set never changes with
+    the support."""
+    cells = [cell for cell in grid_cells if cell.type_slug == "grid_cell"]
+    points = [
+        feature for feature in sample_points if feature.type_slug == "sample_point"
+    ]
+    if not cells or not points:
+        return None
+    region_geometries = shapely.from_wkb(
+        [
+            bytes.fromhex(feature.geometry_wkb_hex)
+            for feature in region_rows
+            if feature.type_slug == "region"
+            and not (feature.attributes_json or {}).get("buffered_from")
+        ]
+    )
+    if len(region_geometries) == 0:
+        return None
+    analysis_region = shapely.union_all(region_geometries)
+
+    cell_geoms = shapely.from_wkb(
+        [bytes.fromhex(cell.geometry_wkb_hex) for cell in cells]
+    )
+    keep = ~shapely.is_empty(shapely.intersection(cell_geoms, analysis_region))
+    if not bool(keep.any()):
+        return None
+    cell_ids = tuple(
+        cell.id for cell, wanted in zip(cells, keep, strict=True) if wanted
+    )
+    kept_geoms = cell_geoms[keep]
+
+    # Sample points are stored in the NETWORK's metric CRS (SamplePointLoader
+    # contract); the cells are canonical 4326, so the containment test runs in
+    # the cells' CRS and the routing points are reprojected after it.
+    origin_geoms = shapely.from_wkb(
+        [bytes.fromhex(feature.geometry_wkb_hex) for feature in points]
+    )
+    origins_curated = reproject_many(
+        origin_geoms, src_crs=network_crs, dst_crs=_CURATED_CRS
+    )
+    covering = _covering_cell_index(origins_curated, kept_geoms)
+    inside = covering >= 0
+    if not bool(inside.any()):
+        return None
+    return (
+        cell_ids,
+        tuple(int(i) for i in covering[inside]),
+        tuple(origin_geoms[inside]),
+    )
+
+
+def _covering_cell_index(points: Any, cell_geoms: Any) -> Any:
+    """For each point, the LOWEST index of a cell covering it, ``-1`` when
+    none does — the same contract (and STRtree prefilter + ``covers`` verify)
+    the sample-point loader's containment kernel uses."""
+    import numpy as np
+
+    out = np.full(len(points), -1, dtype=np.int64)
+    if len(cell_geoms) == 0 or len(points) == 0:
+        return out
+    tree = shapely.STRtree(cell_geoms)
+    # ``covered_by``, not ``within``: shapely applies the predicate as
+    # ``input.predicate(tree_geometry)``, and ``within`` excludes a point lying
+    # ON a cell boundary — the exact rejection that once dropped ~30 % of
+    # points at 30 m spacing (see the loader's containment kernel). Returns
+    # ``(input_indices, tree_indices)`` — points, then cells.
+    point_idx, cell_idx = tree.query(points, predicate="covered_by")
+    if point_idx.size == 0:
+        return out
+    # Lowest cell index wins for a point on a shared boundary, so a re-run
+    # resolves it identically regardless of tree ordering.
+    order = np.lexsort((cell_idx, point_idx))
+    points_sorted = point_idx[order]
+    cells_sorted = cell_idx[order]
+    first = np.concatenate([[True], points_sorted[1:] != points_sorted[:-1]])
+    out[points_sorted[first]] = cells_sorted[first]
+    return out
 
 
 def _derive_grid_origins(
@@ -174,7 +277,25 @@ def _prepare_grid_routing(
     if routing is None:
         return None
 
+    all_origin = bool(getattr(ctx.methodology, "all_origin_grid", False))
+    street = (
+        _derive_street_origins(
+            inputs.get("sample_points") or [],
+            inputs["grid_cells"],
+            inputs["regions"],
+            network_crs=routing.net_crs,
+        )
+        if all_origin
+        else None
+    )
+
     def compute_origins() -> tuple[tuple[Any, NetworkLocation], ...]:
+        if street is not None:
+            _cell_ids, _cell_index, origin_points = street
+            locations = connect_points_to_network(
+                routing.edge_index, list(origin_points), ctx.methodology
+            )
+            return tuple((None, location) for location in locations)
         point_rows = _derive_grid_origins(
             inputs["grid_cells"],
             inputs["regions"],
@@ -203,6 +324,7 @@ def _prepare_grid_routing(
                 str(sentinel.attributes_json.get("artifact_sha256", "")),
                 id(inputs["grid_cells"]),
                 id(inputs["regions"]),
+                id(inputs.get("sample_points")),
                 ctx.methodology.version,
             ),
             compute_origins,
@@ -213,6 +335,11 @@ def _prepare_grid_routing(
         rx_graph=routing.rx_template.copy(),
         edge_index=routing.edge_index,
         origins=origins,
+        origin_support=(
+            "street_samples" if street is not None else "representative_point"
+        ),
+        cell_ids=(street[0] if street is not None else ()),
+        origin_cell_index=(street[1] if street is not None else ()),
         network_crs=routing.net_crs,
     )
 
@@ -279,7 +406,16 @@ def _score_rows(
 
     A separate seam so the abort contract on the sweep is testable without a
     routing context; the Dijkstra itself honours cancellation in its visitor.
+
+    With the all-origins support this delegates to ``_score_cells_from_origins``:
+    many origins score independently and are then aggregated to their covering
+    cell, so the emitted row set stays one row per cell either way.
     """
+    if routing.origin_support == "street_samples":
+        yield from _score_cells_from_origins(
+            routing, node_distances, params, spec, stats
+        )
+        return
     for i, (feature_id, location) in enumerate(routing.origins):
         # Keeps the tail responsive on metro-scale origin sets.
         if i % 1024 == 0:
@@ -328,6 +464,90 @@ def _score_rows(
         )
 
 
+def _score_cells_from_origins(
+    routing: _GridRoutingContext,
+    node_distances: dict[int, float],
+    params: GridAccessibilityParams,
+    spec: GridAccessibilitySpec,
+    stats: dict[str, int] | None = None,
+) -> Iterable[IndicatorResultRow]:
+    """Score every street-sample origin, then aggregate to its covering cell.
+
+    A cell's value is the UNWEIGHTED MEAN over its own origins. Those origins
+    sit at the loader's fixed spacing along the streets, so that mean IS a
+    street-length weighting of the cell's routable space — the explicit
+    aggregation rule the review asked for, and the reason population never
+    enters here (population weighting belongs to the regional rollups).
+
+    An origin the network could not accept (connector beyond the snap cap) is
+    excluded from its cell's mean rather than scored zero: it is a measurement
+    the support could not make, not a place without access. A cell left with no
+    usable origin says so explicitly.
+    """
+    import numpy as np
+
+    scores = np.zeros(len(routing.cell_ids), dtype=np.float64)
+    counts = np.zeros(len(routing.cell_ids), dtype=np.int64)
+    unconnected = np.zeros(len(routing.cell_ids), dtype=np.int64)
+    for i, ((_ignored, location), cell_position) in enumerate(
+        zip(routing.origins, routing.origin_cell_index, strict=True)
+    ):
+        if i % 1024 == 0:
+            raise_if_aborted()
+        if location.unconnected:
+            unconnected[cell_position] += 1
+            continue
+        distance = distance_from_network_location(location, node_distances)
+        value = (
+            0.0
+            if distance is None or math.isinf(distance)
+            else _score(float(distance), params)
+        )
+        scores[cell_position] += value
+        counts[cell_position] += 1
+
+    entry_lineage = _entry_model_lineage(stats)
+    unsnapped = (stats or {}).get("unsnapped_destinations", 0)
+    for position, cell_id in enumerate(routing.cell_ids):
+        origins_here = int(counts[position])
+        if origins_here == 0:
+            yield IndicatorResultRow(
+                feature_id=cell_id,
+                value=0.0,
+                quality_flag="low_coverage",
+                lineage_json={
+                    "reason": (
+                        "origin_unconnected"
+                        if unconnected[position]
+                        else "no_on_network_origins"
+                    ),
+                    "origin_support": "street_samples",
+                },
+            )
+            continue
+        yield IndicatorResultRow(
+            feature_id=cell_id,
+            value=float(scores[position] / origins_here),
+            quality_flag=("low_coverage" if _entry_model_all_fallback(stats) else "ok"),
+            lineage_json={
+                "destination": spec.key,
+                "origin_support": "street_samples",
+                "origin_location": "on_network_sample_points",
+                "aggregation": "unweighted_mean_over_cell_origins",
+                "origins": origins_here,
+                **(
+                    {"origins_unconnected": int(unconnected[position])}
+                    if unconnected[position]
+                    else {}
+                ),
+                "connector": "nearest_routable_edge",
+                "max_distance_m": params.accessibility_distance_m,
+                **({"unsnapped_destinations": unsnapped} if unsnapped else {}),
+                **entry_lineage,
+            },
+        )
+
+
 def _build_accessibility(
     spec: GridAccessibilitySpec,
 ) -> tuple[dict[str, Any], KernelBody]:
@@ -372,6 +592,16 @@ def _build_accessibility(
                 "destinations": FeatureInput(
                     feature_type_slug=spec.destination.type_slug,
                     required=spec.destination.dest_required,
+                    projection="spatial",
+                ),
+                # Optional: the all-origins support (methodology v1) scores
+                # every on-network sample point and aggregates to cells. A
+                # project without them (grid origin model) keeps the
+                # representative-point support, so this must not gate
+                # schedulability.
+                "sample_points": FeatureInput(
+                    feature_type_slug="sample_point",
+                    required=False,
                     projection="spatial",
                 ),
             },

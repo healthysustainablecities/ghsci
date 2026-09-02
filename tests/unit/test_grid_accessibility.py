@@ -84,7 +84,15 @@ def test_origin_connector_charges_off_network_and_along_edge_legs() -> None:
 
 
 @pytest.mark.unit
-def test_grid_accessibility_specs_have_no_population_or_sample_point_input() -> None:
+def test_grid_accessibility_specs_take_no_population_input() -> None:
+    """No population input, ever: these are PURE accessibility scores and
+    population weighting belongs to the regional rollups.
+
+    ``sample_points`` is present but OPTIONAL — the methodology-v1 all-origins
+    support scores every on-network sample point and aggregates to cells, while
+    a project without that layer keeps the representative-point support. It is
+    population-independent spatial support, not a population input, and being
+    optional means it never gates schedulability."""
     for declaration in GRID_ACCESSIBILITY:
         score = indicator_registry.get_spec(declaration.result_slug)
         assert score.result_grain == "grid_cell"
@@ -93,7 +101,10 @@ def test_grid_accessibility_specs_have_no_population_or_sample_point_input() -> 
             "grid_cells",
             "regions",
             "destinations",
+            "sample_points",
         }
+        assert score.inputs["sample_points"].required is False
+        assert not any("population" in alias for alias in score.inputs)
 
 
 @pytest.mark.unit
