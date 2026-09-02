@@ -202,6 +202,10 @@ def _network_artifact_key(
             "simplify": params.apply_osmnx_simplify,
             "retain_all": params.retain_all,
             "connection_threshold": params.connection_threshold,
+            # v1 shape policies are part of the artifact's scientific
+            # identity: a v1 project must never reuse a cached v0 network.
+            "component_min_nodes": params.component_min_nodes,
+            "edge_intersection_truncation": params.edge_intersection_truncation,
         },
         "builder_backend": params.builder_backend,
         "fallback_to_legacy_on_compatibility_error": (
