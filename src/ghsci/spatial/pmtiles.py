@@ -601,16 +601,24 @@ def materialize_pmtiles(
             # failure, GHSCI_TILES_FORCE_REBUILD=1 — rebuilds.
             rebuild = not destination.is_file()
             bake_inputs: dict[str, Any] | None = None
-            if baked and not rebuild:
+            if baked:
+                # Key computed strictly BEFORE the export. If results are
+                # superseded DURING the build, the sidecar then holds the
+                # pre-build ids, which no longer match the serving state —
+                # so the next materialize rebuilds. Recording a post-build
+                # key would have the opposite (unsafe) failure: a sidecar
+                # newer than the exported values, silently skipping forever.
                 try:
                     bake_inputs = _bake_inputs(project_backend, spec, baked)
-                    rebuild = not _baked_archive_is_current(sidecar, bake_inputs)
+                    if not rebuild:
+                        rebuild = not _baked_archive_is_current(sidecar, bake_inputs)
                 except Exception:  # noqa: BLE001 - key failure must not skip
                     _log.warning(
                         "bake-key computation failed for %s; rebuilding",
                         spec.type_slug,
                         exc_info=True,
                     )
+                    bake_inputs = None
                     rebuild = True
             if os.environ.get("GHSCI_TILES_FORCE_REBUILD") == "1":
                 rebuild = True
@@ -635,12 +643,12 @@ def materialize_pmtiles(
                     timeout_s=timeout_s,
                     baked=baked,
                 )
-                if baked:
-                    # Record what went in AFTER the archive exists; a crash
-                    # between build and sidecar leaves a missing sidecar,
-                    # which reads as "rebuild" — never as "current".
-                    if bake_inputs is None:
-                        bake_inputs = _bake_inputs(project_backend, spec, baked)
+                if baked and bake_inputs is not None:
+                    # Written AFTER the archive exists (a crash in between
+                    # leaves no sidecar → "rebuild", never "current"), but
+                    # holding the PRE-build key — see above. When the key
+                    # computation itself failed, no sidecar is written and
+                    # the next materialize rebuilds again.
                     sidecar.write_text(json.dumps(bake_inputs, sort_keys=True))
                 _log.info(
                     "PMTiles layer built",
