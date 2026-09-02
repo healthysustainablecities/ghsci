@@ -80,6 +80,14 @@ class NetworkLoaderParams(BaseModel):
     profile: NetworkProfile = "ghsci_pedestrian"
     retain_all: bool = False
     connection_threshold: PositiveInt | None = None
+    component_min_nodes: PositiveInt | None = None
+    """Methodology v1: retain every weak component with at least this many
+    nodes at the final stage (``None`` = legacy largest-only). Resolver-owned
+    from ``ProjectConfig.methodology``; the explicit ``connection_threshold``
+    knob still applies afterwards."""
+    edge_intersection_truncation: bool = False
+    """Methodology v1: AOI truncation keeps edges whose geometry intersects the
+    region, with boundary nodes, instead of both-endpoints-inside."""
     target_crs: str | None = None
     apply_osmnx_simplify: bool = True
     builder_backend: NetworkBuilderBackend = "columnar_v1"
@@ -94,6 +102,20 @@ class NetworkLoaderParams(BaseModel):
             raise ValueError(
                 "fallback_to_legacy_on_compatibility_error requires "
                 "builder_backend='columnar_v1'"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _v1_shape_requires_columnar(self) -> Self:
+        # The legacy OSMnx builder cannot express either policy; silently
+        # building the v0 shape under a v1 methodology would be exactly the
+        # kind of quiet science drift the versioning exists to prevent.
+        if self.builder_backend != "columnar_v1" and (
+            self.component_min_nodes is not None or self.edge_intersection_truncation
+        ):
+            raise ValueError(
+                "component_min_nodes / edge_intersection_truncation (methodology "
+                "v1 network shape) require builder_backend='columnar_v1'"
             )
         return self
 
@@ -864,6 +886,8 @@ class NetworkLoader:
                     simplify=params.apply_osmnx_simplify,
                     retain_all=params.retain_all,
                     connection_threshold=params.connection_threshold,
+                    component_min_nodes=params.component_min_nodes,
+                    edge_intersection_truncation=params.edge_intersection_truncation,
                 ),
             )
         except (ColumnarNetworkBuildError, OsmPbfNetworkReadError) as exc:
