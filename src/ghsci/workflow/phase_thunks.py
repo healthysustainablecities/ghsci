@@ -178,6 +178,12 @@ def indicator_thunks(
                     else 1
                 ),
                 network_mode=args.network_mode,
+                # The project's science version rides beside network_mode on
+                # every path that runs indicators (the subprocess worker
+                # threads it through its phases dict; this is the in-process
+                # workflow twin). Ingest phases carry no indicators and do
+                # not need it.
+                methodology=getattr(config, "methodology", "legacy_v0"),
                 created_by="workflow",
                 trace_context=workflow.trace_context,
                 event_bus=context.event_bus,
