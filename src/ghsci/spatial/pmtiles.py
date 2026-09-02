@@ -538,6 +538,20 @@ def materialize_pmtiles(
     in one optional layer is logged and leaves the dynamic MVT fallback
     available; successfully published siblings remain usable.
     """
+    try:
+        attributions = sorted(
+            {
+                str(
+                    getattr(row, "attribution", None)
+                    or getattr(row, "title", None)
+                    or ""
+                ).strip()
+                for row in project_backend.source_catalog.list()
+            }
+            - {""}
+        )
+    except Exception:  # noqa: BLE001 - never fail a tile build over metadata
+        attributions = []
     executable = shutil.which(tippecanoe_path)
     if executable is None:
         raise TippecanoeUnavailableError(
@@ -671,6 +685,9 @@ def materialize_pmtiles(
                 metadata_json={
                     "kind": "vector_tiles",
                     "type_slug": spec.type_slug,
+                    # Travels WITH the archive: an immutable tile URL can be
+                    # embedded anywhere, and ODbL credit has to go with it.
+                    "attributions": attributions,
                     "data_generation": data_generation,
                     "minzoom": spec.minzoom,
                     "maxzoom": spec.maxzoom,

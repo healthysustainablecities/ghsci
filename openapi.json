@@ -5514,6 +5514,28 @@
             ],
             "title": "Preview Hash"
           },
+          "estimated_grid_cells": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimated Grid Cells"
+          },
+          "grid_cell_warning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Grid Cell Warning"
+          },
           "feature_id": {
             "type": "string",
             "title": "Feature Id"
@@ -7267,6 +7289,14 @@
             "type": "boolean",
             "title": "Has Data"
           },
+          "attributions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Attributions",
+            "default": []
+          },
           "layers": {
             "items": {
               "$ref": "#/components/schemas/LayerManifestEntry"
@@ -7726,6 +7756,28 @@
               }
             ],
             "title": "Preview Hash"
+          },
+          "estimated_grid_cells": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimated Grid Cells"
+          },
+          "grid_cell_warning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Grid Cell Warning"
           },
           "display_name": {
             "type": "string",
@@ -8359,6 +8411,18 @@
               }
             ],
             "title": "Simplify Tolerance"
+          },
+          "grid_size_m": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Grid Size M"
           }
         },
         "additionalProperties": false,
@@ -8456,6 +8520,28 @@
               }
             ],
             "title": "Preview Hash"
+          },
+          "estimated_grid_cells": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimated Grid Cells"
+          },
+          "grid_cell_warning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Grid Cell Warning"
           }
         },
         "additionalProperties": false,

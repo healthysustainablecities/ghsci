@@ -2473,6 +2473,10 @@ export interface components {
             } | null;
             /** Preview Hash */
             preview_hash?: string | null;
+            /** Estimated Grid Cells */
+            estimated_grid_cells?: number | null;
+            /** Grid Cell Warning */
+            grid_cell_warning?: string | null;
             /** Feature Id */
             feature_id: string;
             /** Source Record Ref */
@@ -3139,6 +3143,11 @@ export interface components {
             version?: string | null;
             /** Has Data */
             has_data: boolean;
+            /**
+             * Attributions
+             * @default []
+             */
+            attributions: string[];
             /** Layers */
             layers: components["schemas"]["LayerManifestEntry"][];
             /**
@@ -3306,6 +3315,10 @@ export interface components {
             } | null;
             /** Preview Hash */
             preview_hash?: string | null;
+            /** Estimated Grid Cells */
+            estimated_grid_cells?: number | null;
+            /** Grid Cell Warning */
+            grid_cell_warning?: string | null;
             /** Display Name */
             display_name: string;
             /** Osm Type */
@@ -3606,6 +3619,8 @@ export interface components {
             include_geometry: boolean;
             /** Simplify Tolerance */
             simplify_tolerance?: number | null;
+            /** Grid Size M */
+            grid_size_m?: number | null;
         };
         /** RegionSummary */
         RegionSummary: {
@@ -3644,6 +3659,10 @@ export interface components {
             } | null;
             /** Preview Hash */
             preview_hash?: string | null;
+            /** Estimated Grid Cells */
+            estimated_grid_cells?: number | null;
+            /** Grid Cell Warning */
+            grid_cell_warning?: string | null;
         };
         /**
          * RunDiagnosticsResponse
