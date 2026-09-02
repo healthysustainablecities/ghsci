@@ -339,16 +339,13 @@ mail-dev:
 # The canonical ENFORCED surface (21_MULTI_USER.md §4.0): auth routes are
 # conditionally mounted, so the published schema comes from the hermetic
 # documentation app, never from whatever mode the developer's env is in.
-# Regenerate src/ghsci/migrations/CHECKSUMS.txt. Run this when ADDING a
-# migration; never to "fix" a failure on an existing one — that failure is the
-# point (tests/unit/storage/test_migration_checksums.py).
+# Record NEW migrations into every series' CHECKSUMS.txt. Append-only: the
+# recorder refuses to restamp an edited row or drop a recorded one — that
+# refusal is the point (tests/unit/storage/test_migration_checksums.py). The
+# old inline regenerator rewrote the whole manifest from the files, which made
+# edit-and-restamp a one-command bypass; #293 used exactly that.
 migration-checksums:
-	@$(PY) -c "import hashlib,pathlib; \
-root=pathlib.Path('src/ghsci/migrations'); v1=root/'v1'; \
-head=[l for l in (root/'CHECKSUMS.txt').read_text().splitlines() if l.startswith('#') or not l.strip()]; \
-rows=[f\"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.relative_to(v1)}\" for p in sorted(v1.rglob('*.sql'))]; \
-(root/'CHECKSUMS.txt').write_text(chr(10).join(head+rows)+chr(10)); \
-print(f'recorded {len(rows)} migrations')"
+	@$(PY) scripts/record_migration_checksums.py
 
 dump-openapi:
 	.venv/bin/python -c "import json,sys; from ghsci.api.docs_app import build_documentation_app; sys.stdout.write(json.dumps(build_documentation_app().openapi(), indent=2)+chr(10))" > openapi.json
