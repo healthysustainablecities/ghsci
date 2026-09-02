@@ -40,6 +40,8 @@ from ghsci.indicators.builtins._kernels import (
 )
 from ghsci.indicators.builtins._params import AccessScoreParams
 from ghsci.indicators.builtins.accessibility import (
+    _entry_model_all_fallback,
+    _entry_model_lineage,
     _filter_destinations,
     shared_network_routing,
 )
@@ -234,6 +236,7 @@ def _accessibility_kernel(
     routing = _prepare_grid_routing(ctx, inputs)
     if routing is None:
         return
+    stats: dict[str, int] = {}
     destinations = list(
         _filter_destinations(
             inputs["destinations"],
@@ -242,6 +245,7 @@ def _accessibility_kernel(
             routing.network_crs,
             edge_index=routing.edge_index,
             policy=ctx.methodology,
+            stats=stats,
         )
     )
     if not destinations:
@@ -253,7 +257,6 @@ def _accessibility_kernel(
                 lineage_json={"reason": "no_destination_in_aoi"},
             )
         return
-    stats: dict[str, int] = {}
     node_distances = _batch_nearest_distance(
         rx_graph=routing.rx_graph,
         edge_index=routing.edge_index,
@@ -307,7 +310,7 @@ def _score_rows(
         yield IndicatorResultRow(
             feature_id=feature_id,
             value=_score(float(distance), params),
-            quality_flag="ok",
+            quality_flag=("low_coverage" if _entry_model_all_fallback(stats) else "ok"),
             lineage_json={
                 "destination": spec.key,
                 "origin_support": "grid_cell",
@@ -320,6 +323,7 @@ def _score_rows(
                     if stats and stats.get("unsnapped_destinations")
                     else {}
                 ),
+                **_entry_model_lineage(stats),
             },
         )
 

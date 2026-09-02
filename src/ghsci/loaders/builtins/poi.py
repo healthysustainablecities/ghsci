@@ -278,6 +278,37 @@ class OsmRecord(BaseModel):
     (that is exactly the discredited blind-radius rule)."""
 
 
+def classification_counts(
+    records: list[OsmRecord],
+    matches: list[tuple[_CategorySpec, OsmRecord]],
+    kept: list[tuple[_CategorySpec, OsmRecord]],
+) -> dict[str, Any]:
+    """Per-category acceptance plus the two rejection channels.
+
+    ``matched_by_category`` / ``kept_by_category`` count classifier matches and
+    post-conflation survivors per category id; ``conflation_dropped`` is their
+    difference; ``unmatched_candidates`` is how many prefiltered source records
+    matched no category at all (the SQL prefilter is deliberately wider than
+    the Python rules, so this is the honest measure of what the taxonomy
+    rejected)."""
+    matched: dict[str, int] = {}
+    for cat, _rec in matches:
+        matched[cat.id] = matched.get(cat.id, 0) + 1
+    kept_counts: dict[str, int] = {}
+    for cat, _rec in kept:
+        kept_counts[cat.id] = kept_counts.get(cat.id, 0) + 1
+    matched_refs = {(rec.element_type, rec.element_id) for _cat, rec in matches}
+    unmatched = sum(
+        1 for rec in records if (rec.element_type, rec.element_id) not in matched_refs
+    )
+    return {
+        "matched_by_category": dict(sorted(matched.items())),
+        "kept_by_category": dict(sorted(kept_counts.items())),
+        "conflation_dropped": len(matches) - len(kept),
+        "unmatched_candidates": unmatched,
+    }
+
+
 def _classify(
     records: Iterable[OsmRecord], categories: list[_CategorySpec]
 ) -> list[tuple[_CategorySpec, OsmRecord]]:
@@ -553,7 +584,11 @@ class PoiLoader:
                         "category_matches": len(matches),
                         "features": len(features),
                     },
-                }
+                },
+                # Completeness by category: what the classifier accepted, what
+                # conflation then dropped, and how many candidates matched
+                # nothing — the review's rejection/completeness statistics.
+                "classification": classification_counts(records, matches, deduped),
             },
         )
 
