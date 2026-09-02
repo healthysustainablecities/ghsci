@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import json
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
@@ -43,6 +43,7 @@ from ghsci.storage.errors import (
 from ghsci.storage.ids import (
     ConfigSnapshotId,
     FeatureId,
+    IndicatorResultGenerationId,
     IndicatorResultSetId,
     IngestionRunId,
     ProjectId,
@@ -52,6 +53,7 @@ from ghsci.storage.ids import (
 )
 from ghsci.storage.interfaces.indicator_result import (
     IndicatorResultBatch,
+    IndicatorResultGenerationRow,
     IndicatorResultRow,
     IndicatorResultSetRow,
 )
@@ -319,7 +321,200 @@ class PostgresIndicatorResultRepository:
             row = cur.fetchone()
         return _set_row(row) if row is not None else None
 
+    def publish_generation(
+        self,
+        *,
+        generation_id: IndicatorResultGenerationId,
+        scenario_id: ScenarioId | None,
+        network_mode: str | None,
+        config_snapshot_id: ConfigSnapshotId,
+        result_set_ids: Sequence[IndicatorResultSetId],
+        published_at: datetime,
+    ) -> IndicatorResultGenerationRow:
+        """Validate an immutable manifest, then swap one serving pointer."""
+        ids = [str(value) for value in result_set_ids]
+        if len(ids) != len(set(ids)):
+            raise PreconditionFailedError(
+                "indicator result generation contains duplicate result_set_ids"
+            )
+        with self._connections.connection() as conn, conn.transaction():
+            existing = self._generation(conn, generation_id)
+            if existing is not None:
+                if (
+                    existing.scenario_id != scenario_id
+                    or existing.network_mode != network_mode
+                    or existing.config_snapshot_id != config_snapshot_id
+                    or {str(value) for value in existing.result_set_ids.values()}
+                    != set(ids)
+                ):
+                    raise PreconditionFailedError(
+                        f"indicator result generation {generation_id} already exists "
+                        "with different metadata or members"
+                    )
+                self._point_generation(
+                    conn,
+                    generation_id=generation_id,
+                    scenario_id=scenario_id,
+                    network_mode=network_mode,
+                    published_at=existing.published_at,
+                )
+                return existing
+
+            members: list[IndicatorResultSetRow] = []
+            if ids:
+                with dict_cursor(conn) as cur:
+                    cur.execute(
+                        f"SELECT {_SET_COLUMNS} FROM indicator_result_set "
+                        "WHERE project_id = %s AND id = ANY(%s::uuid[])",
+                        (self._project_id, ids),
+                    )
+                    members = [_set_row(row) for row in cur.fetchall()]
+            if len(members) != len(ids):
+                raise NotFoundError(
+                    "indicator result generation references unknown set"
+                )
+            if len({member.indicator_slug for member in members}) != len(members):
+                raise PreconditionFailedError(
+                    "indicator result generation has more than one set for an indicator"
+                )
+            if any(
+                member.status != "succeeded"
+                or member.scenario_id != scenario_id
+                or member.network_mode != network_mode
+                for member in members
+            ):
+                raise PreconditionFailedError(
+                    "indicator result generation members must be succeeded and match "
+                    "its scenario/network mode"
+                )
+
+            conn.execute(
+                "INSERT INTO indicator_result_generation "
+                "(id, project_id, scenario_id, network_mode, config_snapshot_id, "
+                "published_at) VALUES (%s, %s, %s, %s, %s, %s)",
+                (
+                    str(generation_id),
+                    self._project_id,
+                    str(scenario_id) if scenario_id is not None else None,
+                    network_mode,
+                    str(config_snapshot_id),
+                    published_at,
+                ),
+            )
+            if members:
+                with conn.cursor() as cur:
+                    cur.executemany(
+                        "INSERT INTO indicator_result_generation_member "
+                        "(project_id, generation_id, indicator_slug, result_set_id) "
+                        "VALUES (%s, %s, %s, %s)",
+                        [
+                            (
+                                self._project_id,
+                                str(generation_id),
+                                member.indicator_slug,
+                                str(member.id),
+                            )
+                            for member in members
+                        ],
+                    )
+            self._point_generation(
+                conn,
+                generation_id=generation_id,
+                scenario_id=scenario_id,
+                network_mode=network_mode,
+                published_at=published_at,
+            )
+            published = self._generation(conn, generation_id)
+            assert published is not None
+            return published
+
+    def _point_generation(
+        self,
+        conn: Any,
+        *,
+        generation_id: IndicatorResultGenerationId,
+        scenario_id: ScenarioId | None,
+        network_mode: str | None,
+        published_at: datetime,
+    ) -> None:
+        conn.execute(
+            "DELETE FROM indicator_result_publication "
+            "WHERE project_id = %s AND scenario_id IS NOT DISTINCT FROM %s "
+            "AND network_mode IS NOT DISTINCT FROM %s",
+            (
+                self._project_id,
+                str(scenario_id) if scenario_id is not None else None,
+                network_mode,
+            ),
+        )
+        conn.execute(
+            "INSERT INTO indicator_result_publication "
+            "(project_id, scenario_id, network_mode, generation_id, published_at) "
+            "VALUES (%s, %s, %s, %s, %s)",
+            (
+                self._project_id,
+                str(scenario_id) if scenario_id is not None else None,
+                network_mode,
+                str(generation_id),
+                published_at,
+            ),
+        )
+
+    def _generation(
+        self, conn: Any, generation_id: IndicatorResultGenerationId
+    ) -> IndicatorResultGenerationRow | None:
+        with dict_cursor(conn) as cur:
+            cur.execute(
+                "SELECT id, scenario_id, network_mode, config_snapshot_id, "
+                "published_at FROM indicator_result_generation "
+                "WHERE project_id = %s AND id = %s",
+                (self._project_id, str(generation_id)),
+            )
+            row = cur.fetchone()
+        if row is None:
+            return None
+        members = conn.execute(
+            "SELECT indicator_slug, result_set_id "
+            "FROM indicator_result_generation_member "
+            "WHERE project_id = %s AND generation_id = %s ORDER BY indicator_slug",
+            (self._project_id, str(generation_id)),
+        ).fetchall()
+        return IndicatorResultGenerationRow(
+            id=IndicatorResultGenerationId(row["id"]),
+            scenario_id=(
+                ScenarioId(row["scenario_id"])
+                if row["scenario_id"] is not None
+                else None
+            ),
+            network_mode=row["network_mode"],
+            config_snapshot_id=ConfigSnapshotId(row["config_snapshot_id"]),
+            result_set_ids={
+                str(slug): IndicatorResultSetId(result_set_id)
+                for slug, result_set_id in members
+            },
+            published_at=aware_identity(row["published_at"]),
+        )
+
     def find_current_succeeded_result_set(
+        self,
+        *,
+        indicator_slug: str,
+        scenario_id: ScenarioId | None,
+        network_mode: str | None = None,
+    ) -> IndicatorResultSetRow | None:
+        scen_clause, scen_params = _scenario_predicate(scenario_id)
+        with self._connections.connection() as conn, dict_cursor(conn) as cur:
+            cur.execute(
+                f"SELECT {_SET_COLUMNS} FROM indicator_result_set_v "
+                f"WHERE project_id = %s AND indicator_slug = %s AND {scen_clause} "
+                "AND network_mode IS NOT DISTINCT FROM %s "
+                "LIMIT 1",
+                (self._project_id, indicator_slug, *scen_params, network_mode),
+            )
+            row = cur.fetchone()
+        return _set_row(row) if row is not None else None
+
+    def find_latest_succeeded_result_set(
         self,
         *,
         indicator_slug: str,
@@ -374,6 +569,18 @@ class PostgresIndicatorResultRepository:
         # Children first — the FK is real here, not merely "semantically
         # correct" ordering as on the baseline.
         with self._connections.connection() as conn, conn.transaction():
+            conn.execute(
+                "DELETE FROM indicator_result_publication WHERE project_id = %s",
+                (self._project_id,),
+            )
+            conn.execute(
+                "DELETE FROM indicator_result_generation_member WHERE project_id = %s",
+                (self._project_id,),
+            )
+            conn.execute(
+                "DELETE FROM indicator_result_generation WHERE project_id = %s",
+                (self._project_id,),
+            )
             conn.execute(
                 "DELETE FROM indicator_result WHERE project_id = %s",
                 (self._project_id,),

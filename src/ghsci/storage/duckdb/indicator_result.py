@@ -16,7 +16,7 @@ referential integrity guarantee.
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
@@ -42,6 +42,7 @@ from ghsci.storage.errors import (
 from ghsci.storage.ids import (
     ConfigSnapshotId,
     FeatureId,
+    IndicatorResultGenerationId,
     IndicatorResultSetId,
     IngestionRunId,
     ScenarioId,
@@ -50,6 +51,7 @@ from ghsci.storage.ids import (
 )
 from ghsci.storage.interfaces.indicator_result import (
     IndicatorResultBatch,
+    IndicatorResultGenerationRow,
     IndicatorResultRow,
     IndicatorResultSetRow,
 )
@@ -422,6 +424,169 @@ class DuckdbIndicatorResultRepository:
             )
         return self.get_result_set(result_set_id)
 
+    def publish_generation(
+        self,
+        *,
+        generation_id: IndicatorResultGenerationId,
+        scenario_id: ScenarioId | None,
+        network_mode: str | None,
+        config_snapshot_id: ConfigSnapshotId,
+        result_set_ids: Sequence[IndicatorResultSetId],
+        published_at: datetime,
+    ) -> IndicatorResultGenerationRow:
+        """Validate an immutable manifest, then swap one serving pointer."""
+        ids = [str(value) for value in result_set_ids]
+        if len(ids) != len(set(ids)):
+            raise PreconditionFailedError(
+                "indicator result generation contains duplicate result_set_ids"
+            )
+        with atomic(self._con):
+            existing = self._generation(generation_id)
+            if existing is not None:
+                requested = set(ids)
+                actual = {str(value) for value in existing.result_set_ids.values()}
+                if (
+                    existing.scenario_id != scenario_id
+                    or existing.network_mode != network_mode
+                    or existing.config_snapshot_id != config_snapshot_id
+                    or actual != requested
+                ):
+                    raise PreconditionFailedError(
+                        f"indicator result generation {generation_id} already exists "
+                        "with different metadata or members"
+                    )
+                self._point_generation(
+                    generation_id=generation_id,
+                    scenario_id=scenario_id,
+                    network_mode=network_mode,
+                    published_at=existing.published_at,
+                )
+                return existing
+
+            members: list[IndicatorResultSetRow] = []
+            if ids:
+                placeholders = ", ".join("?" for _ in ids)
+                rows = fetch_all_dicts(
+                    self._con.execute(
+                        f"SELECT {_SET_COLUMNS} FROM curated.indicator_result_set "
+                        f"WHERE id IN ({placeholders})",
+                        ids,
+                    )
+                )
+                members = [_set_from_dict(row) for row in rows]
+            if len(members) != len(ids):
+                raise NotFoundError(
+                    "indicator result generation references unknown set"
+                )
+            by_slug = {member.indicator_slug: member for member in members}
+            if len(by_slug) != len(members):
+                raise PreconditionFailedError(
+                    "indicator result generation has more than one set for an indicator"
+                )
+            invalid = [
+                member
+                for member in members
+                if member.status != "succeeded"
+                or member.scenario_id != scenario_id
+                or member.network_mode != network_mode
+            ]
+            if invalid:
+                raise PreconditionFailedError(
+                    "indicator result generation members must be succeeded and match "
+                    "its scenario/network mode"
+                )
+
+            self._con.execute(
+                "INSERT INTO curated.indicator_result_generation "
+                "(id, scenario_id, network_mode, config_snapshot_id, published_at) "
+                "VALUES (?, ?, ?, ?, ?)",
+                [
+                    str(generation_id),
+                    str(scenario_id) if scenario_id is not None else None,
+                    network_mode,
+                    str(config_snapshot_id),
+                    published_at,
+                ],
+            )
+            if members:
+                self._con.executemany(
+                    "INSERT INTO curated.indicator_result_generation_member "
+                    "(generation_id, indicator_slug, result_set_id) VALUES (?, ?, ?)",
+                    [
+                        (str(generation_id), member.indicator_slug, str(member.id))
+                        for member in members
+                    ],
+                )
+            self._point_generation(
+                generation_id=generation_id,
+                scenario_id=scenario_id,
+                network_mode=network_mode,
+                published_at=published_at,
+            )
+            published = self._generation(generation_id)
+            assert published is not None
+            return published
+
+    def _point_generation(
+        self,
+        *,
+        generation_id: IndicatorResultGenerationId,
+        scenario_id: ScenarioId | None,
+        network_mode: str | None,
+        published_at: datetime,
+    ) -> None:
+        self._con.execute(
+            "DELETE FROM curated.indicator_result_publication "
+            "WHERE scenario_id IS NOT DISTINCT FROM ? "
+            "AND network_mode IS NOT DISTINCT FROM ?",
+            [str(scenario_id) if scenario_id is not None else None, network_mode],
+        )
+        self._con.execute(
+            "INSERT INTO curated.indicator_result_publication "
+            "(scenario_id, network_mode, generation_id, published_at) "
+            "VALUES (?, ?, ?, ?)",
+            [
+                str(scenario_id) if scenario_id is not None else None,
+                network_mode,
+                str(generation_id),
+                published_at,
+            ],
+        )
+
+    def _generation(
+        self, generation_id: IndicatorResultGenerationId
+    ) -> IndicatorResultGenerationRow | None:
+        row = fetch_one_dict(
+            self._con.execute(
+                "SELECT id, scenario_id, network_mode, config_snapshot_id, "
+                "published_at FROM curated.indicator_result_generation WHERE id = ?",
+                [str(generation_id)],
+            )
+        )
+        if row is None:
+            return None
+        members = self._con.execute(
+            "SELECT indicator_slug, result_set_id "
+            "FROM curated.indicator_result_generation_member "
+            "WHERE generation_id = ? ORDER BY indicator_slug",
+            [str(generation_id)],
+        ).fetchall()
+        return IndicatorResultGenerationRow(
+            id=IndicatorResultGenerationId(row["id"]),
+            scenario_id=(
+                ScenarioId(row["scenario_id"])
+                if row["scenario_id"] is not None
+                else None
+            ),
+            network_mode=row["network_mode"],
+            config_snapshot_id=ConfigSnapshotId(row["config_snapshot_id"]),
+            result_set_ids={
+                str(slug): IndicatorResultSetId(result_set_id)
+                for slug, result_set_id in members
+            },
+            published_at=_aware(row["published_at"]),
+        )
+
     def get_result_set(
         self, result_set_id: IndicatorResultSetId
     ) -> IndicatorResultSetRow:
@@ -467,11 +632,31 @@ class DuckdbIndicatorResultRepository:
         scen_clause, scen_params = _scenario_predicate(scenario_id)
         row = fetch_one_dict(
             self._con.execute(
+                f"SELECT {_SET_COLUMNS} FROM serving.indicator_result_set_v "
+                f"WHERE indicator_slug = ? AND {scen_clause} "
+                "AND network_mode IS NOT DISTINCT FROM ? "
+                "LIMIT 1",
+                [indicator_slug, *scen_params, network_mode],
+            )
+        )
+        return _set_from_dict(row) if row is not None else None
+
+    def find_latest_succeeded_result_set(
+        self,
+        *,
+        indicator_slug: str,
+        scenario_id: ScenarioId | None,
+        network_mode: str | None = None,
+    ) -> IndicatorResultSetRow | None:
+        scen_clause, scen_params = _scenario_predicate(scenario_id)
+        row = fetch_one_dict(
+            self._con.execute(
                 f"SELECT {_SET_COLUMNS} FROM curated.indicator_result_set "
                 f"WHERE indicator_slug = ? AND {scen_clause} "
                 "AND network_mode IS NOT DISTINCT FROM ? "
                 "AND status = 'succeeded' "
-                "ORDER BY completed_at DESC NULLS LAST LIMIT 1",
+                "ORDER BY completed_at DESC NULLS LAST, created_at DESC, id DESC "
+                "LIMIT 1",
                 [indicator_slug, *scen_params, network_mode],
             )
         )
@@ -518,6 +703,9 @@ class DuckdbIndicatorResultRepository:
         # Child rows first (FKs were dropped in migration 0006, but keep the
         # delete order semantically correct). Both statements in one transaction.
         with atomic(self._con):
+            self._con.execute("DELETE FROM curated.indicator_result_publication")
+            self._con.execute("DELETE FROM curated.indicator_result_generation_member")
+            self._con.execute("DELETE FROM curated.indicator_result_generation")
             self._con.execute("DELETE FROM curated.indicator_result")
             self._con.execute("DELETE FROM curated.indicator_result_set")
         return count

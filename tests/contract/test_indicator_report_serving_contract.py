@@ -34,6 +34,7 @@ from ghsci.storage.ids import (
     DataSourceId,
     FeatureId,
     FeatureTypeId,
+    IndicatorResultGenerationId,
     IndicatorResultSetId,
     IngestionRunId,
     ScenarioDeltaId,
@@ -300,6 +301,18 @@ def _open_set(backend: Any, *, mode: str, fp: str = "fp") -> Any:
     )
 
 
+def _publish(backend: Any, *sets: Any, mode: str) -> Any:
+    assert sets
+    return backend.indicator_result.publish_generation(
+        generation_id=IndicatorResultGenerationId(uuid4()),
+        scenario_id=sets[0].scenario_id,
+        network_mode=mode,
+        config_snapshot_id=sets[0].config_snapshot_id,
+        result_set_ids=[result_set.id for result_set in sets],
+        published_at=datetime.now(UTC),
+    )
+
+
 @pytest.mark.contract
 def test_result_sets_coexist_per_network_mode(project_backend: Any) -> None:
     """Slice 2a: same slug + same fingerprint under DIFFERENT travel modes are
@@ -351,6 +364,8 @@ def test_find_current_succeeded_is_per_network_mode(project_backend: Any) -> Non
     repo.complete_result_set(
         bike.id, status="succeeded", completed_at=datetime.now(UTC)
     )
+    _publish(project_backend, walk, mode="walking")
+    _publish(project_backend, bike, mode="cycling")
 
     cur_walk = repo.find_current_succeeded_result_set(
         indicator_slug="pop_per_sqkm", scenario_id=None, network_mode="walking"
@@ -360,6 +375,118 @@ def test_find_current_succeeded_is_per_network_mode(project_backend: Any) -> Non
     )
     assert cur_walk is not None and cur_walk.id == walk.id
     assert cur_bike is not None and cur_bike.id == bike.id
+
+
+@pytest.mark.contract
+def test_indicator_generation_publication_is_atomic(project_backend: Any) -> None:
+    """A replacement remains private until its complete manifest is swapped."""
+    project_backend.indicator_catalog.sync(
+        _manifest(defs=[_def("indicator_a"), _def("indicator_b")], h="generation")
+    )
+    repo = project_backend.indicator_result
+    snapshot = ConfigSnapshotId(uuid4())
+
+    def open_succeeded(slug: str, fingerprint: str) -> Any:
+        result_set = repo.open_result_set(
+            indicator_slug=slug,
+            task_run_id=TaskId(uuid4()),
+            scenario_id=None,
+            network_mode="walking",
+            config_snapshot_id=snapshot,
+            parameters_hash="h",
+            parameters_json={},
+            input_fingerprint=fingerprint,
+            code_version="test",
+        )
+        repo.complete_result_set(
+            result_set.id, status="succeeded", completed_at=datetime.now(UTC)
+        )
+        return result_set
+
+    old_a = open_succeeded("indicator_a", "old-a")
+    old_b = open_succeeded("indicator_b", "old-b")
+    first = repo.publish_generation(
+        generation_id=IndicatorResultGenerationId(uuid4()),
+        scenario_id=None,
+        network_mode="walking",
+        config_snapshot_id=snapshot,
+        result_set_ids=[old_a.id, old_b.id],
+        published_at=datetime.now(UTC),
+    )
+    assert set(first.result_set_ids) == {"indicator_a", "indicator_b"}
+
+    new_a = open_succeeded("indicator_a", "new-a")
+    new_b = repo.open_result_set(
+        indicator_slug="indicator_b",
+        task_run_id=TaskId(uuid4()),
+        scenario_id=None,
+        network_mode="walking",
+        config_snapshot_id=snapshot,
+        parameters_hash="h",
+        parameters_json={},
+        input_fingerprint="new-b",
+        code_version="test",
+    )
+
+    # A partial or invalid generation cannot disturb the published pair.
+    with pytest.raises(PreconditionFailedError):
+        repo.publish_generation(
+            generation_id=IndicatorResultGenerationId(uuid4()),
+            scenario_id=None,
+            network_mode="walking",
+            config_snapshot_id=snapshot,
+            result_set_ids=[new_a.id, new_b.id],
+            published_at=datetime.now(UTC),
+        )
+    assert (
+        repo.find_current_succeeded_result_set(
+            indicator_slug="indicator_a", scenario_id=None, network_mode="walking"
+        ).id
+        == old_a.id
+    )
+    assert (
+        repo.find_current_succeeded_result_set(
+            indicator_slug="indicator_b", scenario_id=None, network_mode="walking"
+        ).id
+        == old_b.id
+    )
+
+    repo.complete_result_set(
+        new_b.id, status="succeeded", completed_at=datetime.now(UTC)
+    )
+    generation_id = IndicatorResultGenerationId(uuid4())
+    replacement = repo.publish_generation(
+        generation_id=generation_id,
+        scenario_id=None,
+        network_mode="walking",
+        config_snapshot_id=snapshot,
+        result_set_ids=[new_a.id, new_b.id],
+        published_at=datetime.now(UTC),
+    )
+    assert replacement.id == generation_id
+    assert (
+        repo.find_current_succeeded_result_set(
+            indicator_slug="indicator_a", scenario_id=None, network_mode="walking"
+        ).id
+        == new_a.id
+    )
+    assert (
+        repo.find_current_succeeded_result_set(
+            indicator_slug="indicator_b", scenario_id=None, network_mode="walking"
+        ).id
+        == new_b.id
+    )
+
+    # Exact retry is idempotent and retains the same immutable manifest.
+    retried = repo.publish_generation(
+        generation_id=generation_id,
+        scenario_id=None,
+        network_mode="walking",
+        config_snapshot_id=snapshot,
+        result_set_ids=[new_b.id, new_a.id],
+        published_at=datetime.now(UTC),
+    )
+    assert retried.result_set_ids == replacement.result_set_ids
 
 
 @pytest.mark.contract
@@ -747,6 +874,7 @@ def test_serving_indicator_results_baseline(project_backend: Any) -> None:
     project_backend.indicator_result.complete_result_set(
         rs.id, status="succeeded", completed_at=datetime.now(UTC)
     )
+    _publish(project_backend, rs, mode="walking")
     rows = project_backend.serving.list_current_indicator_results(
         indicator_slug="pop_per_sqkm", network_mode="walking"
     )
@@ -787,6 +915,7 @@ def test_serving_indicator_results_pagination(project_backend: Any) -> None:
     project_backend.indicator_result.complete_result_set(
         rs.id, status="succeeded", completed_at=datetime.now(UTC)
     )
+    _publish(project_backend, rs, mode="walking")
 
     # limit=10 alone returns the row.
     rows = project_backend.serving.list_current_indicator_results(
@@ -836,6 +965,7 @@ def test_serving_indicator_results_are_filtered_by_network_mode(
         repo.complete_result_set(
             rs.id, status="succeeded", completed_at=datetime.now(UTC)
         )
+        _publish(project_backend, rs, mode=mode)
 
     walking = project_backend.serving.list_current_indicator_results(
         indicator_slug="pop_per_sqkm", network_mode="walking"
@@ -884,6 +1014,7 @@ def test_serving_indicator_compare_baseline_vs_scenario(
     project_backend.indicator_result.complete_result_set(
         rs_b.id, status="succeeded", completed_at=datetime.now(UTC)
     )
+    _publish(project_backend, rs_b, mode="walking")
 
     # Scenario run.
     sid = project_backend.scenario.create_scenario(
@@ -917,6 +1048,7 @@ def test_serving_indicator_compare_baseline_vs_scenario(
     project_backend.indicator_result.complete_result_set(
         rs_s.id, status="succeeded", completed_at=datetime.now(UTC)
     )
+    _publish(project_backend, rs_s, mode="walking")
 
     rows = project_backend.serving.list_indicator_compare(
         indicator_slug="pop_per_sqkm", scenario_id=sid, network_mode="walking"
@@ -970,6 +1102,7 @@ def test_serving_indicator_compare_is_filtered_by_network_mode(
         repo.complete_result_set(
             rs_b.id, status="succeeded", completed_at=datetime.now(UTC)
         )
+        _publish(project_backend, rs_b, mode=mode)
 
         rs_s = repo.open_result_set(
             indicator_slug="pop_per_sqkm",
@@ -997,6 +1130,7 @@ def test_serving_indicator_compare_is_filtered_by_network_mode(
         repo.complete_result_set(
             rs_s.id, status="succeeded", completed_at=datetime.now(UTC)
         )
+        _publish(project_backend, rs_s, mode=mode)
 
     walking = project_backend.serving.list_indicator_compare(
         indicator_slug="pop_per_sqkm", scenario_id=sid, network_mode="walking"
@@ -1093,6 +1227,7 @@ def test_serving_results_dedup_to_latest_succeeded_set(
     project_backend.indicator_result.complete_result_set(
         rs2.id, status="succeeded", completed_at=t2
     )
+    _publish(project_backend, rs2, mode="walking")
 
     rows = project_backend.serving.list_current_indicator_results(
         indicator_slug="pop_per_sqkm", network_mode="walking"
@@ -1172,6 +1307,7 @@ def test_current_succeeded_sets_by_slug(project_backend: Any) -> None:
     repo.complete_result_set(
         walk.id, status="succeeded", completed_at=datetime.now(UTC)
     )
+    _publish(project_backend, walk, mode="walking")
     # A cycling set left RUNNING — must NOT count as computed for cycling.
     _open_set(project_backend, mode="cycling", fp="b")
 

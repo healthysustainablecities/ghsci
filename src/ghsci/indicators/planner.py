@@ -235,7 +235,7 @@ def _resolve_schedulable_indicator_slugs(
         result_set in the project **for this run's travel mode** — matches the
         worker's own resolution path for ``IndicatorResultInput``."""
         try:
-            rs = project_backend.indicator_result.find_current_succeeded_result_set(
+            rs = project_backend.indicator_result.find_latest_succeeded_result_set(
                 indicator_slug=slug,
                 scenario_id=None,
                 network_mode=network_mode,

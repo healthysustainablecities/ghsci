@@ -23,7 +23,7 @@ import pytest
 
 from ghsci.orchestration.dag import ApplyDagPlan
 from ghsci.orchestration.orchestrator import Orchestrator
-from ghsci.storage.ids import RunId, TaskId
+from ghsci.storage.ids import IndicatorResultSetId, RunId, TaskId
 from ghsci.storage.interfaces.task import TaskRow, TaskWrite
 
 pytestmark = pytest.mark.unit
@@ -55,8 +55,13 @@ class _FakeTaskRepo:
     """Records terminal statuses by node_ref; returns rows the orchestrator
     can publish."""
 
-    def __init__(self, tasks: list[TaskWrite]) -> None:
+    def __init__(
+        self,
+        tasks: list[TaskWrite],
+        resumed: dict[TaskId, IndicatorResultSetId] | None = None,
+    ) -> None:
         self._by_id = {t.id: t for t in tasks}
+        self._resumed = resumed or {}
         self.statuses: dict[str, str] = {}
 
     def _row(self, tid: TaskId, status: str, **kwargs: Any) -> TaskRow:
@@ -77,6 +82,12 @@ class _FakeTaskRepo:
             self.statuses[self._by_id[tid].node_ref] = "ready"
 
     def get(self, tid: TaskId) -> TaskRow:
+        if tid in self._resumed:
+            return self._row(
+                tid,
+                "succeeded",
+                indicator_result_set_id=self._resumed[tid],
+            )
         return self._row(tid, "ready")
 
     def mark_task_running(self, tid: TaskId, *, started_at: Any) -> TaskRow:
@@ -106,14 +117,53 @@ class _FakeWorker:
 
     def run_indicator(self, slug: str, **kwargs: Any) -> Any:
         self.ran.append(slug)
-        return type("_ResultSet", (), {"id": uuid4()})()
+        return type("_ResultSet", (), {"id": IndicatorResultSetId(uuid4())})()
+
+
+class _FakeIndicatorResultRepo:
+    def __init__(
+        self,
+        resumed: dict[TaskId, IndicatorResultSetId],
+        tasks: list[TaskWrite],
+    ) -> None:
+        slug_by_task = {task.id: task.node_ref for task in tasks}
+        self._slug_by_result = {
+            result_set_id: slug_by_task[task_id]
+            for task_id, result_set_id in resumed.items()
+        }
+
+    def get_result_set(self, result_set_id: IndicatorResultSetId) -> Any:
+        return type(
+            "_ResultSet",
+            (),
+            {
+                "id": result_set_id,
+                "status": "succeeded",
+                "indicator_slug": self._slug_by_result[result_set_id],
+                "scenario_id": None,
+                "network_mode": None,
+            },
+        )()
+
+
+class _FakeProject:
+    def __init__(
+        self, resumed: dict[TaskId, IndicatorResultSetId], tasks: list[TaskWrite]
+    ) -> None:
+        self.indicator_result = _FakeIndicatorResultRepo(resumed, tasks)
 
 
 def _orchestrator(plan: ApplyDagPlan, **kwargs: Any) -> tuple[Orchestrator, Any]:
-    repo = _FakeTaskRepo(list(plan.tasks))
+    completed = set(kwargs.get("completed_task_keys", ()))
+    resumed = {
+        task.id: IndicatorResultSetId(uuid4())
+        for task in plan.tasks
+        if task.node_ref in completed
+    }
+    repo = _FakeTaskRepo(list(plan.tasks), resumed)
     orch = Orchestrator(
         global_backend=_FakeGlobal(repo),  # type: ignore[arg-type]
-        project_backend=object(),  # type: ignore[arg-type]
+        project_backend=_FakeProject(resumed, list(plan.tasks)),  # type: ignore[arg-type]
         project_id=uuid4(),  # type: ignore[arg-type]
         config_snapshot_id=uuid4(),  # type: ignore[arg-type]
         scratch_dir=Path("/nonexistent-scratch"),
@@ -142,7 +192,7 @@ def test_a_fully_resumed_generation_still_releases_its_dependents() -> None:
 
     assert worker.ran == ["sp_access_x_score"]
     assert repo.statuses["sp_access_x_score"] == "succeeded"
-    assert (succeeded, any_failed, cancelled) == (2, False, False)
+    assert (len(succeeded), any_failed, cancelled) == (2, False, False)
 
 
 def test_a_generation_skipped_by_a_failed_upstream_still_releases_its_dependents() -> (
@@ -166,4 +216,4 @@ def test_a_generation_skipped_by_a_failed_upstream_still_releases_its_dependents
     )
 
     assert repo.statuses == {"a": "failed", "b": "skipped", "c": "skipped"}
-    assert (succeeded, any_failed, cancelled) == (0, True, False)
+    assert (len(succeeded), any_failed, cancelled) == (0, True, False)

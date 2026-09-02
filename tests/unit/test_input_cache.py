@@ -378,7 +378,7 @@ def test_grouped_indicator_result_uses_database_proofs_not_lineage_rows() -> Non
             raise AssertionError("relationship lineage must not materialize")
 
     class _Results:
-        def find_current_succeeded_result_set(self, **kwargs):
+        def find_latest_succeeded_result_set(self, **kwargs):
             return upstream
 
         def aggregate_by_parent(self, *args, **kwargs):

@@ -100,8 +100,18 @@ The `input_fingerprint` automatically captures relationship state because the re
    `curated.feature` (app-layer FK), and commit atomically. The normative
    selection and performance rules are in
    [`24_INDICATOR_PERFORMANCE.md`](24_INDICATOR_PERFORMANCE.md).
-7. **Close the result set** via `IndicatorResultRepository.complete_result_set(...)`: update to `status='succeeded'`, record `completed_at`, and (if applicable) mark superseded prior result sets as `stale`.
+7. **Close the result set** via
+   `IndicatorResultRepository.complete_result_set(...)`: update to
+   `status='succeeded'` and record `completed_at`. The set remains a private,
+   immutable build record.
 8. **Optionally trigger materializers** declared in `materializations_json`. V1 is lazy-on-request only — see "Materialization" below.
+
+After every scheduled indicator task succeeds, the orchestrator collects the
+exact result-set IDs (including valid reused/resumed sets) and calls
+`publish_generation(...)`. That transaction publishes the complete manifest at
+once. Value-carrying tiles and snapshots are built only after this commit. Any
+task failure, cancellation, or publication validation error leaves the previous
+generation serving unchanged.
 
 If any step after the result-set insert fails, the worker:
 

@@ -65,6 +65,9 @@ _BASELINE_TABLES = {
     "curated.indicator_dependency",
     "curated.indicator_result_set",
     "curated.indicator_result",
+    "curated.indicator_result_generation",
+    "curated.indicator_result_generation_member",
+    "curated.indicator_result_publication",
     "curated.report_definition",
     "curated.report_run",
 }
@@ -595,15 +598,8 @@ def test_travel_mode_is_part_of_the_duplicate_run_guard(conn: Any) -> None:
 # ---- Serving views --------------------------------------------------
 
 
-def test_the_result_set_view_picks_the_newest_completed_per_mode(conn: Any) -> None:
-    """[PG] DISTINCT ON, replacing `SELECT * EXCLUDE (_dedup_rank)` over a
-    ROW_NUMBER subquery — EXCLUDE is DuckDB syntax with no Postgres equivalent.
-
-    Two things a naive rewrite gets wrong. Postgres defaults `DESC` to NULLS
-    FIRST, so a set that has not completed would outrank every set that has; and
-    dropping network_mode from the partition would collapse the travel modes into
-    one group and hide all but the newest.
-    """
+def test_the_result_set_view_reads_the_published_set_per_mode(conn: Any) -> None:
+    """Private build history stays hidden until each mode's pointer moves."""
     ids = _seed_indicator(conn)
     _insert_result_set(
         conn,
@@ -641,6 +637,41 @@ def test_the_result_set_view_picks_the_newest_completed_per_mode(conn: Any) -> N
         completed="2026-01-15",
         created="2026-01-15",
     )
+    conn.execute(
+        "INSERT INTO curated.indicator_result_generation "
+        "(id, project_id, scenario_id, network_mode, config_snapshot_id, "
+        "published_at) VALUES "
+        "(%s, %s, NULL, 'walking', %s, now()), "
+        "(%s, %s, NULL, 'cycling', %s, now())",
+        (
+            _P.format(77),
+            ids["project"],
+            ids["snapshot"],
+            _P.format(78),
+            ids["project"],
+            ids["snapshot"],
+        ),
+    )
+    conn.execute(
+        "INSERT INTO curated.indicator_result_generation_member "
+        "(project_id, generation_id, indicator_slug, result_set_id) VALUES "
+        "(%s, %s, 'walkability', %s), (%s, %s, 'walkability', %s)",
+        (
+            ids["project"],
+            _P.format(77),
+            _P.format(74),
+            ids["project"],
+            _P.format(78),
+            _P.format(76),
+        ),
+    )
+    conn.execute(
+        "INSERT INTO curated.indicator_result_publication "
+        "(project_id, scenario_id, network_mode, generation_id, published_at) "
+        "VALUES (%s, NULL, 'walking', %s, now()), "
+        "(%s, NULL, 'cycling', %s, now())",
+        (ids["project"], _P.format(77), ids["project"], _P.format(78)),
+    )
 
     picked = conn.execute(
         "SELECT network_mode, input_fingerprint FROM serving.indicator_result_set_v "
@@ -650,21 +681,19 @@ def test_the_result_set_view_picks_the_newest_completed_per_mode(conn: Any) -> N
     assert picked == [("cycling", "fp-cyc"), ("walking", "fp-new")]
 
 
-def test_the_result_set_view_reads_its_index_without_sorting(conn: Any) -> None:
-    """The reason ix_result_set_serving spells out `completed_at DESC NULLS LAST`
-    rather than plain DESC: a btree declared DESC is NULLS FIRST, and the
-    mismatch left an Incremental Sort on top of the index scan (measured). The
-    index and the view have to agree on NULL ordering or the index only half
-    works."""
-    plan = "\n".join(
-        r[0]
-        for r in conn.execute(
-            "EXPLAIN (COSTS OFF) SELECT * FROM serving.indicator_result_set_v"
-        ).fetchall()
+def test_the_result_set_view_does_not_rank_result_history(conn: Any) -> None:
+    definition = (
+        conn.execute(
+            "SELECT pg_get_viewdef('serving.indicator_result_set_v'::regclass, true)"
+        )
+        .fetchone()[0]
+        .lower()
     )
 
-    assert "ix_result_set_serving" in plan, plan
-    assert "Sort" not in plan, plan
+    assert "indicator_result_publication" in definition
+    assert "indicator_result_generation_member" in definition
+    assert "distinct on" not in definition
+    assert "row_number" not in definition
 
 
 def test_the_comparison_view_keeps_travel_modes_apart(conn: Any) -> None:

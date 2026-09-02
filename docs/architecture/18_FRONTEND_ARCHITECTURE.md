@@ -8,10 +8,10 @@ This document is the architectural commitment for GHSCI's web client. It complem
 application and the constraints new frontend work must preserve. The next
 architectural programme is ADR
 [`0009-svelte5-artifact-driven-frontend.md`](../adr/0009-svelte5-artifact-driven-frontend.md):
-the deterministic release gates and authoritative artifact read model are now
-implemented. Atomic result-generation publication, focused runes controllers and
-the artifact-driven workspace migration remain subsequent independently
-qualified phases.
+the deterministic release gates, authoritative artifact read model, and atomic
+result-generation publication are implemented. Focused runes controllers and the
+artifact-driven workspace migration remain subsequent independently qualified
+phases.
 
 ## Why this doc exists
 
@@ -166,9 +166,10 @@ when an artifact descriptor cannot be answered from the materialized projection.
 An unknown project is a `404`, and an unexpected projection/storage failure is a
 typed server error; neither is represented as an empty workspace. Detailed data,
 tiles and workflow task rows remain separate on-demand queries enabled by the
-manifest. Until atomic indicator-generation publication is implemented, the
-manifest withholds indicator descriptors while computation is active rather than
-exposing a mixed per-slug frontier.
+manifest. Indicator descriptors come only from the published generation. During
+a replacement, the coherent previous generation remains selectable with
+`status="updating"`; a first run has no descriptors until publication, and a
+failed replacement never exposes its partial private build.
 
 ## Live progress (polling)
 

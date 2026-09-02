@@ -77,6 +77,8 @@ _PROJECT_TABLES_CHILD_FIRST: tuple[str, ...] = (
     # Leaves: rows nothing else references.
     "scenario_delta",
     "indicator_result",
+    "indicator_result_generation_member",
+    "indicator_result_publication",
     "observation",
     "feature_relationship",
     "ingestion_quarantine",
@@ -88,6 +90,7 @@ _PROJECT_TABLES_CHILD_FIRST: tuple[str, ...] = (
     "incidents",
     # Then the rows those referenced.
     "runs",
+    "indicator_result_generation",
     "indicator_result_set",
     "file_asset",
     "ingestion_run",

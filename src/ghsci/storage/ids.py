@@ -38,6 +38,7 @@ ScenarioId = NewType("ScenarioId", UUID)
 ScenarioDeltaId = NewType("ScenarioDeltaId", UUID)
 
 IndicatorResultSetId = NewType("IndicatorResultSetId", UUID)
+IndicatorResultGenerationId = NewType("IndicatorResultGenerationId", UUID)
 ReportRunId = NewType("ReportRunId", UUID)
 
 # Identity tier (21_MULTI_USER.md). AuthSessionId is deliberately NOT here:
@@ -53,6 +54,7 @@ __all__ = [
     "FeatureId",
     "FeatureTypeId",
     "FileAssetId",
+    "IndicatorResultGenerationId",
     "IndicatorResultSetId",
     "IngestionRunId",
     "PhaseRunId",

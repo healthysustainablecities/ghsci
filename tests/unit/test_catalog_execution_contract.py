@@ -127,7 +127,7 @@ class _IndicatorResultRepo:
     def __init__(self, *, result_set: Any = None) -> None:
         self._rs = result_set
 
-    def find_current_succeeded_result_set(self, **_: Any) -> Any:
+    def find_latest_succeeded_result_set(self, **_: Any) -> Any:
         return self._rs
 
     def aggregate_by_parent(self, *a: Any, **k: Any) -> dict[Any, float]:

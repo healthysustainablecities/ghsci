@@ -33,6 +33,7 @@ from ghsci.storage.ids import (
     DataSourceId,
     FeatureId,
     FeatureTypeId,
+    IndicatorResultGenerationId,
     IngestionRunId,
     TaskId,
 )
@@ -965,6 +966,18 @@ def _seed_indicator_values(
             for feature_id, value in values
         ],
         completed_at=datetime.now(UTC),
+    )
+    published = backend.indicator_result.current_succeeded_sets_by_slug(
+        network_mode="walking"
+    )
+    published[slug] = rs
+    backend.indicator_result.publish_generation(
+        generation_id=IndicatorResultGenerationId(uuid4()),
+        scenario_id=None,
+        network_mode="walking",
+        config_snapshot_id=rs.config_snapshot_id,
+        result_set_ids=[item.id for item in published.values()],
+        published_at=datetime.now(UTC),
     )
 
 

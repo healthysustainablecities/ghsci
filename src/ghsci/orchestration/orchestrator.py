@@ -88,6 +88,8 @@ from ghsci.storage.errors import (
 from ghsci.storage.ids import (
     ConfigSnapshotId,
     DataSourceId,
+    IndicatorResultGenerationId,
+    IndicatorResultSetId,
     ProjectId,
     RunId,
     ScenarioId,
@@ -712,7 +714,7 @@ class Orchestrator:
         )
 
         try:
-            indicators_succeeded, indicators_failed, cancelled = (
+            indicator_result_sets, indicators_failed, cancelled = (
                 self._dispatch_indicators(run_id, plan, worker)
             )
         finally:
@@ -723,8 +725,25 @@ class Orchestrator:
             artifact_cache.clear()
             publisher.join_overlapped()
 
+        # Result sets are private build records until the complete manifest is
+        # known. One transaction now moves every API/export/tile reader from
+        # the previous generation to this one; failure and cancellation leave
+        # the previous pointer untouched.
+        if not indicators_failed and not cancelled:
+            self._project.indicator_result.publish_generation(
+                generation_id=IndicatorResultGenerationId(run_id),
+                scenario_id=self._scenario_id,
+                network_mode=self._network_mode,
+                config_snapshot_id=self._config_snapshot_id,
+                result_set_ids=[
+                    indicator_result_sets[slug]
+                    for slug in sorted(indicator_result_sets)
+                ],
+                published_at=datetime.now(UTC),
+            )
+
         # Value-carrying artifacts (baked tiles, results snapshots) — the
-        # publisher owns the ordering rule (strictly after the indicator join).
+        # publisher owns the ordering rule (strictly after atomic publication).
         publisher.finish(cancelled=cancelled)
         if indicators_failed:
             any_failed = True
@@ -735,7 +754,7 @@ class Orchestrator:
             # ``partial_success`` means "the loader chain completed but some
             # indicators failed". An indicator-only run has no loader phase:
             # if EVERY indicator failed it produced nothing → ``failed``.
-            if not plan.loader_classes and indicators_succeeded == 0:
+            if not plan.loader_classes and not indicator_result_sets:
                 return "failed"
             return "partial_success"
         return "succeeded"
@@ -849,10 +868,12 @@ class Orchestrator:
 
     def _dispatch_indicators(
         self, run_id: RunId, plan: ApplyDagPlan, worker: IndicatorWorker
-    ) -> tuple[int, bool, bool]:
+    ) -> tuple[dict[str, IndicatorResultSetId], bool, bool]:
         """Indicator phase: ready-set scheduling over a bounded thread pool.
 
-        Returns ``(succeeded_count, any_failed, cancelled)``.
+        Returns ``(succeeded_sets_by_slug, any_failed, cancelled)``. The exact
+        result-set identities are the immutable generation manifest; counting
+        successes alone is insufficient for atomic publication.
 
         - **Ordering**: ``graphlib.TopologicalSorter`` releases a slug only when
           every ``IndicatorResultInput`` dependency scheduled in this run is
@@ -887,7 +908,7 @@ class Orchestrator:
             1, min(self._indicator_max_workers, len(plan.indicator_slugs) or 1)
         )
 
-        succeeded = 0
+        succeeded: dict[str, IndicatorResultSetId] = {}
         any_failed = False
         cancelled = False
         failed_slugs: set[str] = set()
@@ -923,7 +944,7 @@ class Orchestrator:
 
         def _settle(fut: _cf.Future[Any], slug: str) -> None:
             """Record one finished future's outcome (dispatch thread only)."""
-            nonlocal succeeded, any_failed, cancelled
+            nonlocal any_failed, cancelled
             try:
                 rs = fut.result()
                 self._complete(
@@ -932,7 +953,7 @@ class Orchestrator:
                     indicator_result_set_id=rs.id,
                     performance=performance_by_slug[slug].snapshot(),
                 )
-                succeeded += 1
+                succeeded[slug] = rs.id
             except DatabaseInvalidatedError as exc:
                 any_failed = True
                 failed_slugs.add(slug)
@@ -1013,7 +1034,26 @@ class Orchestrator:
                 while ready and len(in_flight) < max_workers:
                     slug = ready.popleft()
                     if slug in self._completed_task_keys:
-                        succeeded += 1
+                        task = self._global.task.get(tid_by_slug[slug])
+                        if task.indicator_result_set_id is None:
+                            raise OrchestrationInvariantError(
+                                "completed indicator task has no succeeded result set: "
+                                f"{slug} ({tid_by_slug[slug]})"
+                            )
+                        resumed = self._project.indicator_result.get_result_set(
+                            task.indicator_result_set_id
+                        )
+                        if (
+                            resumed.status != "succeeded"
+                            or resumed.indicator_slug != slug
+                            or resumed.scenario_id != self._scenario_id
+                            or resumed.network_mode != self._network_mode
+                        ):
+                            raise OrchestrationInvariantError(
+                                "completed indicator task references an incompatible "
+                                f"result set: {slug} ({resumed.id})"
+                            )
+                        succeeded[slug] = resumed.id
                         terminal.add(slug)
                         sorter.done(slug)
                         continue
