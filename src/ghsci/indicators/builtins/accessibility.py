@@ -1273,7 +1273,12 @@ def _density_kernel(
     by ``_density_per_sample`` (memoized — the second producer reuses the first's
     single pass); ``attribute_kind`` selects which to emit."""
     shared_artifacts = None if kernel_ctx is None else kernel_ctx.shared_artifacts
-    ctx = _prepare_routing(inputs, shared_artifacts)
+    # Same policy as the distance producers so the shared routing prep is
+    # built ONCE per run (its cache key carries the version). Density itself
+    # is scale-invariant — its endpoint weights are offset RATIOS — so this is
+    # consistency and cost, not science.
+    policy = None if kernel_ctx is None else kernel_ctx.methodology
+    ctx = _prepare_routing(inputs, shared_artifacts, policy=policy)
     if ctx is None:
         return
     per_sample = _density_per_sample(
