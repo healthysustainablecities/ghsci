@@ -263,17 +263,33 @@ For a future PostgreSQL/PostGIS backend, the same logical schemas and repository
 
 There are four migration sets: SQLite control state, the temporary global DuckDB
 executor store, per-project analytical DuckDB — and the identity store. The
-first three are **disposable** (a reset destroys and rebuilds them, which is
-what authorises rewriting their baselines); `auth.sqlite` is not, because
-identity survives every data reset by construction (§5.2).
+first three are **disposable for reset purposes** (a reset destroys and
+rebuilds them); `auth.sqlite` is not, because identity survives every data
+reset by construction (§5.2). Disposability authorises *resetting a database*.
+It no longer authorises anything about migration files: that reading — "the
+databases are disposable, so the baseline may be rewritten" — produced two
+production-grade outages (the codename-scoping edit, then #293/#294) because
+deployments holding real work had applied the original bytes.
 
 Rules:
 
-- **Final-state baselines, for the disposable sets:** their baseline files state the schema directly and contain no historical `ALTER`, `DROP`, backup-table rebuild, or data-backfill sequence.
-- **The identity set migrates forward instead.** It is applied on running deployments from the first release, so it has no pre-release window in which to restate a shape. Additive `ALTER TABLE … ADD COLUMN` is permitted there and nothing else is — `RENAME`, `DROP COLUMN` and the other rewrites stay forbidden, enforced per path in `tests/unit/storage/test_migration_runner.py`.
+- **Every series is forward-only, uniformly.** An applied migration is
+  history: never edited, never deleted, no down-migrations. A schema change —
+  including a removal — is the next numbered forward migration. Destructive
+  statements are lint-forbidden except through the reviewed per-file allowlist
+  (`_FORWARD_DROP_ALLOWED` in `tests/unit/storage/test_migration_runner.py`),
+  and `ALTER TABLE … ADD COLUMN` is the one permitted alteration form.
+- **Baselines are final-state as a historical artifact:** the `0001` files
+  state their schema directly, with no historical `ALTER`/`DROP` sequence,
+  because they were authored before deployment. That is a property of how they
+  were written, not a licence to rewrite them.
+- **Enforced three ways, per series (DuckDB/SQLite and Postgres):** a
+  `CHECKSUMS.txt` manifest records every migration's hash as released;
+  `scripts/record_migration_checksums.py` appends new rows and refuses to
+  restamp existing ones; and a git tripwire fails when a tracked migration
+  `*.sql` changes with a non-addition status
+  (`tests/unit/storage/test_migration_checksums.py`).
 - **Four sets while the executor cutover remains:** `control_sqlite`, `global`, `project` and `auth`. The `global` set is removed when the remaining legacy executor callers are gone.
-- **Forward-only.** No down-migrations. Schema removal / column rename is reserved for v2.
-- **Published migrations are immutable.** This repository's pre-deployment databases are disposable, which authorised the baseline rewrite. After deployment, every change receives a new forward migration.
 - **Tracked in a `_migration` table per DB** (`id`, `applied_at`, `checksum`). The migration runner refuses to re-apply a migration whose checksum has changed.
 - **Ledger-owned idempotency.** Baseline DDL uses unguarded `CREATE`; `IF NOT EXISTS` would hide a malformed partial schema. Reopening a valid database is a no-op because the ledger skips applied files.
 - **Atomic pristine bootstrap.** When the ledger is empty, the complete migration directory commits or rolls back as one unit.
