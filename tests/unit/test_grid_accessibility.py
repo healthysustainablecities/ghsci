@@ -22,6 +22,7 @@ from ghsci.indicators.builtins.grid_accessibility import (
     _derive_grid_origins,
     _GridRoutingContext,
 )
+from ghsci.indicators.methodology import resolve_methodology
 
 
 def _feature(type_slug: str, geometry: object, **attributes: object) -> object:
@@ -135,7 +136,7 @@ def test_fused_kernel_emits_one_score_for_every_grid_origin(
 
     rows = list(
         _accessibility_kernel(
-            SimpleNamespace(),
+            SimpleNamespace(methodology=resolve_methodology("legacy_v0")),
             {"destinations": []},
             GridAccessibilityParams(),
             declaration,
