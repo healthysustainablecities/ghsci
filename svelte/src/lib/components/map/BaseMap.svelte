@@ -115,10 +115,15 @@
 		{center}
 		{zoom}
 		autoloadGlobalCss={false}
+		attributionControl={false}
 		onerror={onMapError}
 	>
-		<!-- `compact` so a phone keeps its map; the credit is one tap away and
-		     always present, which is what the licence asks for. -->
+		<!-- The ONLY attribution control: maplibre adds one by default, which is
+		     why the default is disabled above — two would simply stack. This one
+		     renders the basemap style's own credit (maplibre reads it from the
+		     style's sources) PLUS the project's data sources. `compact` so a
+		     phone keeps its map; the credit is one tap away and always present,
+		     which is what the licence asks for. -->
 		<AttributionControl compact customAttribution={dataAttributions} />
 		{@render children?.()}
 	</MapLibre>
