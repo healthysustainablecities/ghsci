@@ -75,6 +75,10 @@ _ORPHAN_ENDPOINT_PREDICATE = (
     " OR child_feature_id NOT IN "
     "   (SELECT id FROM curated.feature WHERE is_current = TRUE))"
 )
+# NOTE: the per-apply sweep in ``columnar_apply._retire_dependents_of_retired_features``
+# deliberately uses the INVERSE formulation (endpoint IN this batch's retired
+# ids) so its cost follows the batch. The two must stay semantically paired:
+# a change to what counts as an orphan here must be mirrored there.
 
 
 def _retire_relationships_with_retired_endpoints(
