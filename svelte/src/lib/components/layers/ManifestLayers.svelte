@@ -70,9 +70,15 @@
 	// already limited to our layers, so every source here is one of ours.)
 	const sourceToSlug = (s: string) => (s.startsWith('mvt-') ? s.slice(4) : s);
 
+	// Pyramid layers' aggregate zooms must not hover per-feature (blocks reuse a
+	// member's real id); the manifest says where native features begin.
+	const nativeBySlug = $derived(
+		new Map(layers.map((l) => [l.type_slug, l.native_min_zoom ?? null]))
+	);
 	const hover = createFeatureHover(() => map, {
 		interactiveLayerIds: () => interactiveLayerIds,
-		sourceToSlug
+		sourceToSlug,
+		nativeMinZoom: (slug) => nativeBySlug.get(slug)
 	});
 </script>
 
