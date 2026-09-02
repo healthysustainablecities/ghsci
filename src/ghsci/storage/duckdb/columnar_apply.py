@@ -98,25 +98,48 @@ def _validate_feature_ids_current_bulk(con: Any, ids: list[str], entity: str) ->
         )
 
 
+def _retire_dependents_of_retired_features(
+    con: Any, retired_ids: list[str], now: datetime
+) -> None:
+    """Retire current observations and relationships referencing features this
+    batch just retired. Scoped: cost follows the batch, not project history."""
+    if not retired_ids:
+        return
+    _register_ids(con, "_retired_feat_ids", retired_ids)
+    try:
+        con.execute(
+            "UPDATE curated.observation SET valid_to = ?, is_current = FALSE "
+            "WHERE is_current = TRUE AND feature_id IN "
+            "(SELECT CAST(id AS UUID) FROM _retired_feat_ids)",
+            [now],
+        )
+        con.execute(
+            "UPDATE curated.feature_relationship "
+            "SET valid_to = ?, is_current = FALSE "
+            "WHERE is_current = TRUE AND scenario_id IS NULL AND ("
+            " parent_feature_id IN (SELECT CAST(id AS UUID) FROM _retired_feat_ids)"
+            " OR child_feature_id IN (SELECT CAST(id AS UUID) FROM _retired_feat_ids)"
+            ")",
+            [now],
+        )
+    finally:
+        con.unregister("_retired_feat_ids")
+
+
 def apply_columnar_batch(con: Any, batch: ColumnarCuratedBatch) -> dict[str, list[Any]]:
     """Apply the columnar batch atomically; return applied lite rows."""
     now = datetime.now(UTC)
     with atomic(con):
-        applied_ids, applied_features, features_changed = _apply_features(
+        applied_ids, applied_features, features_changed, retired_ids = _apply_features(
             con, batch, now
         )
-        # Same inter-repo hygiene ordering as the row path.
-        con.execute(
-            "UPDATE curated.observation SET valid_to = ?, is_current = FALSE "
-            "WHERE is_current = TRUE AND feature_id NOT IN "
-            "(SELECT id FROM curated.feature WHERE is_current = TRUE)",
-            [now],
-        )
-        from ghsci.storage.duckdb.feature_relationship import (
-            _retire_relationships_with_retired_endpoints,
-        )
-
-        _retire_relationships_with_retired_endpoints(con, now=now)
+        # Same inter-repo hygiene ordering as the row path — but scoped to the
+        # features THIS batch retired. The former whole-database anti-joins
+        # made every apply's cost grow with project history rather than batch
+        # size; within one transaction the only rows they could ever catch are
+        # this batch's own retirements (earlier applies swept their own, and
+        # the startup reconcile audits the residue).
+        _retire_dependents_of_retired_features(con, retired_ids, now)
         applied_obs = _apply_observations(con, batch, applied_ids, now)
         applied_rels = _apply_relationships(con, batch, applied_ids, now)
         generation_terms = []
@@ -144,7 +167,7 @@ def apply_columnar_batch(con: Any, batch: ColumnarCuratedBatch) -> dict[str, lis
 
 def _apply_features(
     con: Any, batch: ColumnarCuratedBatch, now: datetime
-) -> tuple[list[str], list[LiteRow], bool]:
+) -> tuple[list[str], list[LiteRow], bool, list[str]]:
     f = batch.features
     n = len(f)
     ftype = str(f.feature_type_id)
@@ -202,16 +225,19 @@ def _apply_features(
 
         # Run-scoped orphan retirement uses the same registered relation; no
         # second deduplicated Python list or Arrow table is allocated.
-        orphan_result = con.execute(
+        # RETURNING collects the retired ids so the dependent-row sweeps stay
+        # scoped to this batch instead of anti-joining the whole project.
+        orphan_rows = con.execute(
             "UPDATE curated.feature SET valid_to = ?, is_current = FALSE "
             "WHERE is_current = TRUE AND feature_type_id = ? AND source_id = ? "
             "AND source_record_ref NOT IN "
             "(SELECT source_record_ref FROM _feat_input_refs) "
-            "AND ingestion_run_id::VARCHAR <> ?",
+            "AND ingestion_run_id::VARCHAR <> ? "
+            "RETURNING id",
             [now, ftype, src, run_id],
-        )
-        orphan_count = orphan_result.fetchone()
-        orphan_changed = orphan_count is not None and int(orphan_count[0]) > 0
+        ).fetchall()
+        retired_ids = [str(row[0]) for row in orphan_rows]
+        orphan_changed = bool(retired_ids)
     finally:
         con.unregister("_feat_input_refs")
 
@@ -229,6 +255,7 @@ def _apply_features(
             continue
         if existing_id is not None:
             retire_refs.append(refs[i])  # branch 3: retire + fresh id
+            retired_ids.append(existing_id)
             new_id = str(new_row_id())
         else:
             new_id = str(f.ids[i])  # branch 2: first insert
@@ -317,7 +344,7 @@ def _apply_features(
                     created_at=now,
                 )
             )
-    return applied_ids, applied_rows, bool(insert_pos) or orphan_changed
+    return applied_ids, applied_rows, bool(insert_pos) or orphan_changed, retired_ids
 
 
 def _apply_observations(
@@ -404,10 +431,6 @@ def _apply_relationships(
     r = batch.relationships
     if r is None or len(r) == 0:
         return []
-    from ghsci.storage.duckdb.feature_relationship import (
-        _retire_relationships_with_retired_endpoints,
-    )
-
     kind = r.relationship_kind
     parents = [str(p) for p in r.parent_ids]
     children = [applied_ids[int(i)] for i in r.child_idx]
@@ -552,7 +575,6 @@ def _apply_relationships(
             )
         finally:
             con.unregister("_rel_bulk_edges")
-        _retire_relationships_with_retired_endpoints(con, now=now, kind=kind)
         return []
 
     new_ids = [str(new_row_id()) for _ in range(m)]
@@ -588,7 +610,6 @@ def _apply_relationships(
             "FROM _rel_bulk_insert"
         ),
     )
-    _retire_relationships_with_retired_endpoints(con, now=now, kind=kind)
     return [
         LiteRow(
             id=new_ids[i],

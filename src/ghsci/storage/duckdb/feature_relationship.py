@@ -82,19 +82,21 @@ def _retire_relationships_with_retired_endpoints(
     *,
     now: datetime,
     kind: RelationshipKind | None = None,
-) -> None:
+) -> int:
     """Retire current baseline relationships whose parent OR child feature is no
-    longer current. ``kind`` scopes to one relationship_kind (the per-batch sweep
-    after a re-apply); ``None`` sweeps every kind (the standalone reconciliation)."""
+    longer current; returns the count. ``kind`` scopes to one relationship_kind
+    (the per-batch sweep after a re-apply); ``None`` sweeps every kind (the
+    standalone reconciliation / audit)."""
     kind_clause = "AND relationship_kind = ? " if kind is not None else ""
     kind_params: list[Any] = [kind] if kind is not None else []
-    con.execute(
+    row = con.execute(
         "UPDATE curated.feature_relationship "
         "SET valid_to = ?, is_current = FALSE "
         "WHERE is_current = TRUE AND scenario_id IS NULL "
         f"{kind_clause}AND {_ORPHAN_ENDPOINT_PREDICATE}",
         [now, *kind_params],
-    )
+    ).fetchone()
+    return int(row[0]) if row else 0
 
 
 _REL_COLUMNS = (
@@ -215,9 +217,12 @@ class DuckdbFeatureRelationshipRepository:
         by_id = {str(r["id"]): r for r in rows}
         return [_row_from_dict(by_id[i]) for i in inserted_ids]
 
-    def retire_current_for_retired_features(self) -> None:
-        """Retire current baseline relationships with retired endpoints."""
-        _retire_relationships_with_retired_endpoints(self._con, now=datetime.now(UTC))
+    def retire_current_for_retired_features(self) -> int:
+        """Retire current baseline relationships with retired endpoints;
+        returns the count (0 == zero-orphan invariant holds)."""
+        return _retire_relationships_with_retired_endpoints(
+            self._con, now=datetime.now(UTC)
+        )
 
     # ---- Bulk transitive (containment) path ------------------------
     #

@@ -113,6 +113,13 @@ def _run(
             )
         }
         extra.update({"rels": rels, "cells": cells})
+        # Zero-orphan audit material: the full-sweep ports return how many
+        # rows they retired. A scoped per-batch sweep that missed any of its
+        # own retirements would leave residue for these to find.
+        extra["audit_orphans"] = (
+            backend.observation.retire_current_for_retired_features(),
+            backend.feature_relationship.retire_current_for_retired_features(),
+        )
         return (rows, digest, extra)
 
 
@@ -307,3 +314,20 @@ def test_columnar_relationship_cycle_check_stays_set_based(
 
         with pytest.raises(CycleDetectedError):
             backend.apply_curated_write_batch(cycle)
+
+
+def test_scoped_sweeps_leave_zero_orphans(backend_kind: str, tmp_path: Path) -> None:
+    """The per-batch dependent retirement is scoped to the features the batch
+    itself retired (cost follows the batch, not project history). The
+    invariant that keeps that safe: after a changed re-apply — branch-3
+    retirement plus orphan retirement both exercised — the full-sweep audit
+    finds NOTHING left to retire, on both engines."""
+    _, _, extra = _run(
+        backend_kind,
+        tmp_path,
+        "zeroorphan",
+        columnar=True,
+        reapply=True,
+        change_first=True,
+    )
+    assert extra["audit_orphans"] == (0, 0)
