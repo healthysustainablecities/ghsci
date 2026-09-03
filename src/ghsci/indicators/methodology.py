@@ -73,6 +73,31 @@ class MethodologyPolicy:
     all_origin_grid: bool
     """Grid accessibility from ALL on-network street-sample origins with
     explicit cell aggregation, instead of one representative point per cell."""
+    open_space_entry_interval_m: float
+    """Spacing of pseudo entry points along an open-space boundary, and of the
+    samples taken along an edge that runs ALONG that boundary.
+
+    The published method generates one every 20 m (legacy ``_06``:
+    ``ST_LineInterpolatePoint`` over ``ST_ExteriorRing`` at fractions
+    ``0, 20/length, …``). Named here rather than buried in the kernel because
+    it is a methodology parameter, not an implementation detail: it sets how
+    finely a park's perimeter is resolved, and the literature is explicit that
+    the distance threshold and the destination model matter more to the answer
+    than most other choices."""
+    open_space_network_gate_m: float
+    """How far from a street an open-space boundary point may be and still
+    count as a usable entrance.
+
+    The published method uses 30 m (legacy ``_06``:
+    ``ST_DWithin(n.geom, l.geom, 30)``, whence ``aos_public_*_nodes_30m_line``).
+    This tolerance is doing real work and is easy to mistake for slop: a road
+    CENTRELINE never coincides with a park boundary — carriageway width,
+    footway offset and digitisation put metres between them — so a strict
+    geometric test would find a park with a road along its whole frontage
+    unreachable. 30 m is the published allowance for that gap.
+
+    Raise it where boundaries are drawn loosely, lower it where the data are
+    precise and a stricter entrance model is wanted."""
 
 
 _POLICIES: dict[str, MethodologyPolicy] = {
@@ -87,6 +112,8 @@ _POLICIES: dict[str, MethodologyPolicy] = {
         gtfs_coverage_gate=None,
         entrance_first=False,
         all_origin_grid=False,
+        open_space_entry_interval_m=20.0,
+        open_space_network_gate_m=30.0,
     ),
     "v1": MethodologyPolicy(
         version="v1",
@@ -99,6 +126,12 @@ _POLICIES: dict[str, MethodologyPolicy] = {
         gtfs_coverage_gate=0.8,
         entrance_first=True,
         all_origin_grid=True,
+        # Unchanged from the published method: v1 changes WHICH boundary points
+        # count as entrances, not how finely the boundary is sampled or how far
+        # a street may be. Moving these at the same time would make the two
+        # effects impossible to separate in the comparison report.
+        open_space_entry_interval_m=20.0,
+        open_space_network_gate_m=30.0,
     ),
 }
 

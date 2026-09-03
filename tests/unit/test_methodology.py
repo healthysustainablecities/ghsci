@@ -99,3 +99,20 @@ def test_settings_literal_matches_resolvable_versions() -> None:
     # And nothing resolvable is hidden from config: probing the two known
     # names is exact as long as this test names them all.
     assert literal_versions == {"legacy_v0", "v1"} == resolvable
+
+
+def test_open_space_entry_geometry_is_tunable_and_published_by_default() -> None:
+    """The 20 m sampling interval and the 30 m street gate are methodology
+    parameters, not kernel trivia, so they live on the policy where a
+    deployment can find and change them.
+
+    Both versions ship the published values. The 30 m gate in particular is
+    load-bearing and easy to mistake for slop: a road CENTRELINE never
+    coincides with a park boundary, so it is the published allowance for that
+    offset — and v1 deliberately does not move it, or its entrance change and a
+    tolerance change would be inseparable in the comparison.
+    """
+    for version in ("legacy_v0", "v1"):
+        policy = resolve_methodology(version)
+        assert policy.open_space_entry_interval_m == 20.0
+        assert policy.open_space_network_gate_m == 30.0
