@@ -231,3 +231,29 @@ def test_an_index_score_is_not_ranked_by_percentage(tmp_path: Path) -> None:
     # And it is ranked in its own table, not against the ratio-scale ones.
     assert "Index scores — absolute change" in report
     assert "Ratio-scale indicators — percentage change" in report
+
+
+def test_an_unknown_slug_falls_back_but_a_broken_registry_does_not(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A slug the registry does not know falls back to a percentage, matching
+    the old behaviour. A registry that cannot be READ must not.
+
+    The catch here was a bare ``Exception``, so an import failure or an empty
+    registry would have returned True for every slug — silently reinstating
+    percentages on the index scores this function exists to protect, with no
+    signal that anything was wrong.
+    """
+    from tests.sweep import methodology_report as mod
+
+    assert mod.has_meaningful_zero("not_a_real_slug") is True
+
+    class _Broken:
+        def get(self, slug: str):
+            raise RuntimeError("registry unavailable")
+
+    monkeypatch.setattr(
+        "ghsci.indicators.registry.indicator_registry", _Broken(), raising=True
+    )
+    with pytest.raises(RuntimeError, match="registry unavailable"):
+        mod.has_meaningful_zero("pop_walkability")

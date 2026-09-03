@@ -446,17 +446,29 @@ _POLYGON_ENTRY_INTERVAL_M = 20.0
 _POLYGON_ENTRY_NETWORK_GATE_M = 30.0
 
 
+def _policy_metres(policy: Any, field: str, fallback: float) -> float:
+    """A tunable distance from the policy, or the fallback when unset.
+
+    ``is None``, not ``or``: these are now operator-tunable, and ``0.0`` is a
+    meaningful setting rather than an accident. A gate of 0 means "the edge must
+    actually touch the boundary" — precisely the strict entrance semantics
+    someone would reach for when revisiting the open-space question — and
+    ``0.0 or 30.0`` would have silently handed them the published tolerance
+    instead, making the experiment look like it changed nothing.
+    """
+    value = getattr(policy, field, None)
+    return fallback if value is None else float(value)
+
+
 def _entry_interval_m(policy: Any) -> float:
-    return float(
-        getattr(policy, "open_space_entry_interval_m", None)
-        or _POLYGON_ENTRY_INTERVAL_M
+    return _policy_metres(
+        policy, "open_space_entry_interval_m", _POLYGON_ENTRY_INTERVAL_M
     )
 
 
 def _entry_gate_m(policy: Any) -> float:
-    return float(
-        getattr(policy, "open_space_network_gate_m", None)
-        or _POLYGON_ENTRY_NETWORK_GATE_M
+    return _policy_metres(
+        policy, "open_space_network_gate_m", _POLYGON_ENTRY_NETWORK_GATE_M
     )
 
 

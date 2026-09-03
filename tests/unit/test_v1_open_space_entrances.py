@@ -195,3 +195,31 @@ def test_poi_classification_counts_report_completeness() -> None:
         "conflation_dropped": 1,
         "unmatched_candidates": 1,
     }
+
+
+def test_a_zero_gate_is_honoured_rather_than_read_as_unset() -> None:
+    """0 metres is a meaningful setting, not an accident.
+
+    These knobs are operator-tunable, and a gate of 0 means "the edge must
+    actually touch the boundary" — the strict entrance semantics someone would
+    reach for when revisiting the open-space question. The helper read them with
+    ``or``, so ``0.0 or 30.0`` handed back the published 30 m tolerance and the
+    experiment would have looked like it changed nothing.
+    """
+    from ghsci.indicators.builtins.accessibility import (
+        _entry_gate_m,
+        _entry_interval_m,
+    )
+
+    strict = replace(V0, open_space_network_gate_m=0.0, open_space_entry_interval_m=0.0)
+    assert _entry_gate_m(strict) == 0.0
+    assert _entry_interval_m(strict) == 0.0
+
+    # Unset (a double with neither field) still falls back to the published
+    # values, which is what the module-level constants are for.
+    class _Bare:
+        pass
+
+    assert _entry_gate_m(_Bare()) == 30.0
+    assert _entry_interval_m(_Bare()) == 20.0
+    assert _entry_gate_m(V0) == 30.0
