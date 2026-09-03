@@ -129,6 +129,9 @@
 		get values() {
 			return results.values;
 		},
+		get distributionCount() {
+			return results.distributionCount;
+		},
 		get scale() {
 			return scale;
 		},

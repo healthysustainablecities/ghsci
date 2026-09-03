@@ -32,3 +32,15 @@ for (const [name, scenario] of Object.entries(ARTIFACT_SCENARIOS)) {
 		);
 	});
 }
+
+test('a tile-baked result never downloads whole-city value columns', async ({ page }) => {
+	const requests: string[] = [];
+	await installArtifactFixture(page, ARTIFACT_SCENARIOS.current, requests);
+	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/analysis`);
+	await expect(page.getByTestId('distribution-panel')).toHaveAttribute('aria-busy', 'false');
+
+	const valueRequests = requests.filter((request) => request.includes('/indicator-results/'));
+	expect(valueRequests.some((request) => request.includes('format=summary'))).toBe(true);
+	expect(valueRequests.some((request) => request.includes('format=arrays'))).toBe(false);
+	expect(valueRequests.some((request) => request.includes('/feature-ids'))).toBe(false);
+});

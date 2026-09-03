@@ -1655,6 +1655,10 @@ export interface paths {
          *     the map) — e.g. a no-GTFS project's transit-distance rows; the default omits
          *     them so the distribution + scale see only real numbers.
          *
+         *     ``format=summary`` returns a bounded 101-quantile distribution for a metric
+         *     already carried by vector tiles. ``minimum`` applies the same inclusive
+         *     display floor before summarising; it is rejected for the other formats.
+         *
          *     ``format=arrays`` returns binary instead of the JSON model: ``u32le
          *     header-length + header JSON {result_set_id, indicator_slug, grain, count,
          *     ids_digest, generation} + count × float64le``, positional against the id
@@ -2966,6 +2970,31 @@ export interface components {
             ingested: boolean;
             /** Network Mode */
             network_mode: string;
+        };
+        /**
+         * IndicatorValueSummaryResponse
+         * @description Bounded global distribution for an indicator carried by vector tiles.
+         */
+        IndicatorValueSummaryResponse: {
+            /**
+             * Result Set Id
+             * Format: uuid
+             */
+            result_set_id: string;
+            /** Indicator Slug */
+            indicator_slug: string;
+            /** Grain */
+            grain: string;
+            /** Count */
+            count: number;
+            /** Finite Count */
+            finite_count: number;
+            /** Min */
+            min: number | null;
+            /** Max */
+            max: number | null;
+            /** Percentiles */
+            percentiles: number[];
         };
         /**
          * IndicatorValuesResponse
@@ -6676,7 +6705,8 @@ export interface operations {
         parameters: {
             query?: {
                 include_nulls?: boolean;
-                format?: "json" | "arrays";
+                format?: "json" | "arrays" | "summary";
+                minimum?: number | null;
             };
             header?: never;
             path: {
@@ -6693,7 +6723,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["IndicatorValuesResponse"];
+                    "application/json": components["schemas"]["IndicatorValuesResponse"] | components["schemas"]["IndicatorValueSummaryResponse"];
                 };
             };
             /** @description Validation Error */

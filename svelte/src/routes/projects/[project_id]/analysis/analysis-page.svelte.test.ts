@@ -11,7 +11,10 @@ vi.mock('$lib/api/client', () => ({
 // openapi client — mock it at the module seam and keep driving it from the same
 // Record fixtures via `wireGet`.
 const { fetchColumns } = vi.hoisted(() => ({ fetchColumns: vi.fn() }));
-vi.mock('$lib/api/valuesTransport', () => ({ fetchValueColumns: fetchColumns }));
+vi.mock('$lib/api/valuesTransport', () => ({
+	fetchValueColumns: fetchColumns,
+	fetchValueSummary: fetchColumns
+}));
 const { goto, replaceState } = vi.hoisted(() => ({ goto: vi.fn(), replaceState: vi.fn() }));
 vi.mock('$app/navigation', () => ({ goto, replaceState }));
 // A real, drivable address. This page reads `page.url.searchParams` for the
@@ -303,6 +306,7 @@ function wireGet(
 		const ids = Object.keys(record).sort();
 		const values = Float64Array.from(ids, (id) => record[id]);
 		return {
+			representation: 'columns',
 			resultSetId: rsid,
 			indicatorSlug: 'x',
 			grain: 'grid_cell',

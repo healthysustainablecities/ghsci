@@ -116,6 +116,13 @@ At the 75th percentile on the supported production device/network profile:
 - ten alternating metric switches do not produce monotonically retained heap;
 - a baked metric transfers no whole-city value column.
 
+The result transport enforces that last budget structurally. A tile-baked metric
+uses `format=summary` (at most 101 float values, plus exact counts); only a dynamic
+feature-state join may use `format=arrays`. TanStack Query cancellation reaches
+both transports through `AbortSignal`, binary frames fail closed on malformed
+lengths, and decoded UUID sidecars use a fixed eight-entry LRU rather than growing
+for the lifetime of the tab.
+
 Fixture dimensions and browser flags are part of the report. Results without the
 fixture identity, commit, runtime and trial count are not comparable.
 

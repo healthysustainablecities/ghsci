@@ -19,6 +19,7 @@
 
 /** One metric's values in canonical (server-sorted) feature order. */
 export type ValueColumns = {
+	representation: 'columns';
 	resultSetId: string;
 	indicatorSlug: string;
 	grain: string;
@@ -36,19 +37,44 @@ export type ValueColumns = {
 	finiteCount: number;
 };
 
+/** Fixed-size distribution used when the tile already carries feature values. */
+export type ValueSummary = {
+	representation: 'summary';
+	resultSetId: string;
+	indicatorSlug: string;
+	grain: string;
+	/** Features in reporting scope, including missing/non-finite values. */
+	count: number;
+	/** Exact finite population represented by the percentile sample. */
+	finiteCount: number;
+	/** R-7 quantiles from 0% through 100%; at most 101 values. */
+	values: Float64Array;
+};
+
 type FramedHeader = Record<string, unknown>;
 
 export function decodeFramed(buf: ArrayBuffer): { header: FramedHeader; payload: Uint8Array } {
+	if (buf.byteLength < 4) throw new Error('values transport: truncated frame prefix');
 	const view = new DataView(buf);
 	const hlen = view.getUint32(0, true);
-	const header = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, hlen)));
-	return { header, payload: new Uint8Array(buf, 4 + hlen) };
+	if (hlen > buf.byteLength - 4) throw new Error('values transport: truncated frame header');
+	let header: unknown;
+	try {
+		header = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, hlen)));
+	} catch {
+		throw new Error('values transport: invalid frame header');
+	}
+	if (header === null || Array.isArray(header) || typeof header !== 'object')
+		throw new Error('values transport: frame header must be an object');
+	return { header: header as FramedHeader, payload: new Uint8Array(buf, 4 + hlen) };
 }
 
 const HEX = Array.from({ length: 256 }, (_, i) => i.toString(16).padStart(2, '0'));
 
 /** 16-byte uuids → canonical lowercase string form. */
 export function decodeUuidList(bytes: Uint8Array): string[] {
+	if (bytes.length % 16 !== 0)
+		throw new Error('values transport: UUID payload is not a multiple of 16 bytes');
 	const n = Math.floor(bytes.length / 16);
 	const out = new Array<string>(n);
 	for (let i = 0; i < n; i++) {
@@ -78,8 +104,11 @@ export function decodeUuidList(bytes: Uint8Array): string[] {
 	return out;
 }
 
-async function fetchOctets(url: string): Promise<{ header: FramedHeader; payload: Uint8Array }> {
-	const resp = await fetch(url); // same-origin: session cookie rides along
+async function fetchOctets(
+	url: string,
+	signal?: AbortSignal
+): Promise<{ header: FramedHeader; payload: Uint8Array }> {
+	const resp = await fetch(url, { signal }); // same-origin: session cookie rides along
 	if (!resp.ok) {
 		let code = `http_${resp.status}`;
 		try {
@@ -96,26 +125,37 @@ async function fetchOctets(url: string): Promise<{ header: FramedHeader; payload
 // dedupes the bytes across sessions, this dedupes the uuid-string decode
 // (~25 ms for 200k ids) across metric switches. Bounded by generations seen
 // in one page lifetime (a handful).
+const MAX_ID_LISTS = 8;
 const idListCache = new Map<string, string[]>();
+
+function cacheIdList(key: string, ids: string[]): void {
+	idListCache.delete(key);
+	idListCache.set(key, ids);
+	while (idListCache.size > MAX_ID_LISTS) idListCache.delete(idListCache.keys().next().value!);
+}
 
 async function fetchIdList(
 	projectId: string,
 	grain: string,
 	generation: string | null,
-	expectedDigest: string
+	expectedDigest: string,
+	signal?: AbortSignal
 ): Promise<string[]> {
 	const cacheKey = `${projectId}:${grain}:${expectedDigest}`;
 	const hit = idListCache.get(cacheKey);
-	if (hit) return hit;
+	if (hit) {
+		cacheIdList(cacheKey, hit);
+		return hit;
+	}
 
 	const base = `/api/v1/projects/${projectId}/indicator-results/feature-ids?grain=${encodeURIComponent(grain)}`;
 	const versioned = generation ? `${base}&v=${encodeURIComponent(generation)}` : base;
-	let { header, payload } = await fetchOctets(versioned);
+	let { header, payload } = await fetchOctets(versioned, signal);
 	if (header.digest !== expectedDigest) {
 		// A rebuild published between the values fetch and this one, or the browser
 		// held a stale immutable entry for a URL the server refused to pin. One
 		// fresh fetch past the cache; a second mismatch is a real inconsistency.
-		({ header, payload } = await fetchOctets(`${base}&fresh=${Date.now()}`));
+		({ header, payload } = await fetchOctets(`${base}&fresh=${Date.now()}`, signal));
 		if (header.digest !== expectedDigest) {
 			throw new Error(
 				`values transport: feature-ids digest ${String(header.digest)} != values ids_digest ${expectedDigest}`
@@ -123,7 +163,7 @@ async function fetchIdList(
 		}
 	}
 	const ids = decodeUuidList(payload);
-	idListCache.set(cacheKey, ids);
+	cacheIdList(cacheKey, ids);
 	return ids;
 }
 
@@ -131,18 +171,23 @@ async function fetchIdList(
 export async function fetchValueColumns(
 	projectId: string,
 	resultSetId: string,
-	withIds: boolean
+	withIds: boolean,
+	signal?: AbortSignal
 ): Promise<ValueColumns> {
 	const { header, payload } = await fetchOctets(
-		`/api/v1/projects/${projectId}/indicator-results/${resultSetId}/values?format=arrays`
+		`/api/v1/projects/${projectId}/indicator-results/${resultSetId}/values?format=arrays`,
+		signal
 	);
+	if (payload.byteLength % Float64Array.BYTES_PER_ELEMENT !== 0)
+		throw new Error('values transport: float64 payload is not 8-byte aligned in length');
 	const grain = String(header.grain);
 	const ids = withIds
 		? await fetchIdList(
 				projectId,
 				grain,
 				(header.generation as string | null) ?? null,
-				String(header.ids_digest)
+				String(header.ids_digest),
+				signal
 			)
 		: null;
 	// The payload's byteOffset is 4 + header length — not 8-aligned in general,
@@ -155,6 +200,8 @@ export async function fetchValueColumns(
 	// whether or not the sidecar was fetched. It used to compare against
 	// `ids.length`, which meant skipping the sidecar would have dropped the check.
 	const count = Number(header.count);
+	if (String(header.result_set_id) !== resultSetId)
+		throw new Error('values transport: result-set identity mismatch');
 	if (values.length !== count) {
 		throw new Error(
 			`values transport: ${values.length} values against a declared count of ${count} for ${resultSetId}`
@@ -168,11 +215,58 @@ export async function fetchValueColumns(
 	let finiteCount = 0;
 	for (let i = 0; i < values.length; i++) if (Number.isFinite(values[i])) finiteCount++;
 	return {
+		representation: 'columns',
 		resultSetId: String(header.result_set_id),
 		indicatorSlug: String(header.indicator_slug),
 		grain,
 		ids,
 		values,
 		finiteCount
+	};
+}
+
+/** Fetch the bounded distribution for a value already present in map tiles. */
+export async function fetchValueSummary(
+	projectId: string,
+	resultSetId: string,
+	minimum: number | null,
+	signal?: AbortSignal
+): Promise<ValueSummary> {
+	const params = new URLSearchParams({ format: 'summary' });
+	if (minimum !== null) params.set('minimum', String(minimum));
+	const response = await fetch(
+		`/api/v1/projects/${projectId}/indicator-results/${resultSetId}/values?${params}`,
+		{ signal }
+	);
+	if (!response.ok) throw new Error(`values summary: request failed with ${response.status}`);
+	const body = (await response.json()) as Record<string, unknown>;
+	if (String(body.result_set_id) !== resultSetId)
+		throw new Error('values summary: result-set identity mismatch');
+	const raw = body.percentiles;
+	if (!Array.isArray(raw) || raw.length > 101 || raw.some((value) => !Number.isFinite(value)))
+		throw new Error('values summary: invalid percentile sample');
+	const count = Number(body.count);
+	const finiteCount = Number(body.finite_count);
+	if (
+		!Number.isSafeInteger(count) ||
+		!Number.isSafeInteger(finiteCount) ||
+		count < 0 ||
+		finiteCount < 0 ||
+		finiteCount > count ||
+		(finiteCount === 0 ? raw.length !== 0 : raw.length !== 101)
+	)
+		throw new Error('values summary: invalid counts');
+	for (let index = 1; index < raw.length; index += 1) {
+		if (Number(raw[index]) < Number(raw[index - 1]))
+			throw new Error('values summary: percentile sample is not monotonic');
+	}
+	return {
+		representation: 'summary',
+		resultSetId: String(body.result_set_id),
+		indicatorSlug: String(body.indicator_slug),
+		grain: String(body.grain),
+		count,
+		finiteCount,
+		values: Float64Array.from(raw as number[])
 	};
 }

@@ -8,9 +8,15 @@
 import { browser } from '$app/environment';
 import { createQuery } from '@tanstack/svelte-query';
 import { queryKeys } from '$lib/api/queryKeys';
-import { fetchValueColumns, type ValueColumns } from '$lib/api/valuesTransport';
+import {
+	fetchValueColumns,
+	fetchValueSummary,
+	type ValueColumns,
+	type ValueSummary
+} from '$lib/api/valuesTransport';
 
-export type { ValueColumns };
+export type { ValueColumns, ValueSummary };
+export type ResultValues = ValueColumns | ValueSummary;
 
 /** One result_set's per-feature values, as canonical-order columns.
  *  Gated on a non-null `resultSetId` so an unselected/uncomputed metric never fetches. */
@@ -20,20 +26,23 @@ export function resultValuesQuery(
 	/** Whether the caller needs the feature-id sidecar. False for a metric baked
 	 *  into the tiles (the map paints from the tile, nothing is joined by id) and
 	 *  for the single-row city figure. */
-	withIds: () => boolean
+	withIds: () => boolean,
+	mode: () => 'columns' | 'summary' = () => 'columns',
+	minimum: () => number | null = () => null
 ) {
 	return createQuery(() => ({
-		queryKey: queryKeys.resultValues(projectId(), resultSetId(), withIds()),
+		queryKey: queryKeys.resultValues(projectId(), resultSetId(), mode(), withIds(), minimum()),
 		enabled: browser && !!projectId() && !!resultSetId(),
 		// The rows are immutable, but the endpoint filters them through the current
 		// reporting-region generation, so the representation must revalidate.
 		staleTime: 30_000,
-		// `staleTime: Infinity` with the default 5-minute `gcTime` contradicts itself:
-		// the bytes are declared eternally fresh and then evicted, so switching back to
-		// a metric after a short detour refetches it. Bounded rather than Infinity —
-		// a session accumulates one entry per metric viewed.
-		gcTime: 60 * 60_000,
-		queryFn: (): Promise<ValueColumns> =>
-			fetchValueColumns(projectId(), resultSetId() as string, withIds())
+		// Summaries are ~1 KiB and safe to retain for navigation. Dynamic full columns
+		// scale with the city, so expire inactive entries promptly instead of retaining
+		// one large Float64Array per metric for the whole tab session.
+		gcTime: mode() === 'summary' ? 60 * 60_000 : 2 * 60_000,
+		queryFn: ({ signal }): Promise<ResultValues> =>
+			mode() === 'summary'
+				? fetchValueSummary(projectId(), resultSetId() as string, minimum(), signal)
+				: fetchValueColumns(projectId(), resultSetId() as string, withIds(), signal)
 	}));
 }
