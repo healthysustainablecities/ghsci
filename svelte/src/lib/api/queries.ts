@@ -201,6 +201,19 @@ export function catalogEnumsQuery() {
 	}));
 }
 
+/** The registered canonical lattices (the aggregation resolution ladder) —
+ *  the registry is the single source of truth, so the Aggregation editor's
+ *  resolution selector renders from this rather than hardcoding grains.
+ *  Changes only on app release. */
+export function catalogGridsQuery() {
+	return createQuery(() => ({
+		queryKey: queryKeys.catalogGrids(),
+		enabled: browser,
+		staleTime: 60 * 60_000,
+		queryFn: async () => unwrap(await api.GET('/api/v1/catalog/grids'))
+	}));
+}
+
 /** Upload profiles (accepted types + size caps per kind) — the single source of
  *  truth `FileUploadField` configures itself from. Changes only on release. */
 export function uploadProfilesQuery() {
