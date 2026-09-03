@@ -30,8 +30,8 @@ from ghsci.indicators.builtins.accessibility import (
     DistanceProducerParams,
     _batch_nearest_distance,
     _build_density_node_attrs,
-    _build_edge_index,
-    _build_rx_network,
+    _build_edge_index_tables,
+    _build_rx_network_tables,
     _density_kernel,
     _DestSpec,
     _distance_kernel,
@@ -260,53 +260,83 @@ def test_reproject_4326_to_3857_changes_coords() -> None:
 # ---------------------------------------------------------------------
 
 
-def _line_graph(coords_lengths: list[tuple[int, float]]) -> Any:
-    """Build a line MultiDiGraph: nodes at (x,0), consecutive edges of the given
-    lengths. ``coords_lengths`` is ``[(x, edge_len_to_next), ...]``.
+def _tables(
+    nodes: list[tuple[Any, float, float]],
+    edges: list[tuple[Any, Any, float, Any]],
+) -> Any:
+    """Canonical ``network_v1`` tables — the shape the engine actually routes on.
 
-    Edges carry NO ``geometry``, so ``_build_edge_index`` synthesizes a straight u→v line
-    for each — always forward. Anything testing the geometry-orientation branch must build
-    its own edges (see ``_ring_graph`` and the reversed-geometry test)."""
-    import networkx as nx
+    These fixtures used to build an OSMnx ``MultiDiGraph`` and feed it to a
+    graph-shaped builder that production stopped calling when routing moved to
+    the canonical tables. Same numbers, different code path: the suite was
+    certifying a build nothing shipped. ``geometry`` may be ``None``, which is
+    how the straight u→v synthesis branch gets exercised.
+    """
+    import pandas as pd
 
-    graph = nx.MultiDiGraph()
-    graph.graph["crs"] = "EPSG:3857"
-    for nid, (x, _len) in enumerate(coords_lengths, start=1):
-        graph.add_node(nid, x=x, y=0)
-    for nid in range(1, len(coords_lengths)):
-        graph.add_edge(nid, nid + 1, length=coords_lengths[nid - 1][1])
-    return graph
+    return SimpleNamespace(
+        nodes=pd.DataFrame(
+            {
+                "osmid": [n for n, _x, _y in nodes],
+                "x": [x for _n, x, _y in nodes],
+                "y": [y for _n, _x, y in nodes],
+            }
+        ),
+        edges=pd.DataFrame(
+            [
+                {"u": u, "v": v, "key": 0, "length": length, "geometry": geom}
+                for u, v, length, geom in edges
+            ]
+        ),
+    )
 
 
-def _ring_graph(poly: Any) -> Any:
-    """A MultiDiGraph whose edges ARE the polygon's exterior sides, each with a real
+def _line_tables(coords_lengths: list[tuple[int, float]]) -> Any:
+    """A line network: nodes at (x, 0), consecutive edges of the given lengths.
+    ``coords_lengths`` is ``[(x, edge_len_to_next), ...]``.
+
+    Edges carry NO ``geometry``, so the edge index synthesizes a straight u→v
+    line for each — always forward. Anything testing the geometry-orientation
+    branch must build its own edges (see ``_ring_tables``)."""
+    return _tables(
+        [(nid, x, 0.0) for nid, (x, _len) in enumerate(coords_lengths, start=1)],
+        [
+            (nid, nid + 1, coords_lengths[nid - 1][1], None)
+            for nid in range(1, len(coords_lengths))
+        ],
+    )
+
+
+def _ring_tables(poly: Any) -> Any:
+    """A network whose edges ARE the polygon's exterior sides, each with a real
     ``geometry``. Every entry point ``_polygon_entry_points`` generates then lies ON the
     network, so the 30 m gate in ``_filter_destinations`` keeps all of them — letting the
     entry-point-expansion tests assert spacing without the gate confounding the count."""
-    import networkx as nx
-
-    graph = nx.MultiDiGraph()
-    graph.graph["crs"] = "EPSG:3857"
     corners = list(poly.exterior.coords)[:-1]  # drop the closing repeat
-    for nid, (x, y) in enumerate(corners, start=1):
-        graph.add_node(nid, x=x, y=y)
-    for i in range(1, len(corners) + 1):
-        j = i % len(corners) + 1
-        u, v = corners[i - 1], corners[j - 1]
-        graph.add_edge(i, j, length=math.dist(u, v), geometry=sg.LineString([u, v]))
-    return graph
+    return _tables(
+        [(nid, x, y) for nid, (x, y) in enumerate(corners, start=1)],
+        [
+            (
+                i,
+                i % len(corners) + 1,
+                math.dist(corners[i - 1], corners[i % len(corners)]),
+                sg.LineString([corners[i - 1], corners[i % len(corners)]]),
+            )
+            for i in range(1, len(corners) + 1)
+        ],
+    )
 
 
-def _edge_index_for(graph: Any) -> Any:
-    _rx, _kdtree, nid_to_idx = _build_rx_network(graph)
-    return _build_edge_index(graph, nid_to_idx)
+def _edge_index_for(tables: Any) -> Any:
+    _rx, _kdtree, nid_to_idx = _build_rx_network_tables(tables)
+    return _build_edge_index_tables(tables, nid_to_idx)
 
 
 @pytest.mark.unit
 def test_batch_nearest_distance_uses_multi_source_dijkstra() -> None:
-    graph = _line_graph([(0, 100.0), (100, 100.0), (200, 100.0), (300, 0.0)])
-    rx_graph, _kdtree, nid_to_idx = _build_rx_network(graph)
-    edge_index = _build_edge_index(graph, nid_to_idx)
+    tables = _line_tables([(0, 100.0), (100, 100.0), (200, 100.0), (300, 0.0)])
+    rx_graph, _kdtree, nid_to_idx = _build_rx_network_tables(tables)
+    edge_index = _build_edge_index_tables(tables, nid_to_idx)
     distances = _batch_nearest_distance(
         rx_graph=rx_graph,
         edge_index=edge_index,
@@ -322,9 +352,9 @@ def test_batch_nearest_distance_uses_multi_source_dijkstra() -> None:
 
 @pytest.mark.unit
 def test_batch_nearest_distance_returns_min_across_sources() -> None:
-    graph = _line_graph([(0, 50.0), (50, 50.0), (100, 50.0), (150, 50.0), (200, 0.0)])
-    rx_graph, _kdtree, nid_to_idx = _build_rx_network(graph)
-    edge_index = _build_edge_index(graph, nid_to_idx)
+    tables = _line_tables([(0, 50.0), (50, 50.0), (100, 50.0), (150, 50.0), (200, 0.0)])
+    rx_graph, _kdtree, nid_to_idx = _build_rx_network_tables(tables)
+    edge_index = _build_edge_index_tables(tables, nid_to_idx)
     distances = _batch_nearest_distance(
         rx_graph=rx_graph,
         edge_index=edge_index,
@@ -340,11 +370,11 @@ def test_batch_nearest_distance_returns_min_across_sources() -> None:
 
 @pytest.mark.unit
 def test_batch_nearest_distance_respects_cutoff() -> None:
-    graph = _line_graph(
+    tables = _line_tables(
         [(0, 200.0), (200, 200.0), (400, 200.0), (600, 200.0), (800, 0.0)]
     )
-    rx_graph, _kdtree, nid_to_idx = _build_rx_network(graph)
-    edge_index = _build_edge_index(graph, nid_to_idx)
+    rx_graph, _kdtree, nid_to_idx = _build_rx_network_tables(tables)
+    edge_index = _build_edge_index_tables(tables, nid_to_idx)
     distances = _batch_nearest_distance(
         rx_graph=rx_graph,
         edge_index=edge_index,
@@ -362,9 +392,9 @@ def test_batch_nearest_distance_respects_cutoff() -> None:
 def test_batch_nearest_distance_restores_graph_between_calls() -> None:
     """The mutate-restore super-source pattern leaves the shared graph clean so
     the sibling producers reusing one rx_graph see no pollution."""
-    graph = _line_graph([(0, 100.0), (100, 100.0), (200, 0.0)])
-    rx_graph, _kdtree, nid_to_idx = _build_rx_network(graph)
-    edge_index = _build_edge_index(graph, nid_to_idx)
+    tables = _line_tables([(0, 100.0), (100, 100.0), (200, 0.0)])
+    rx_graph, _kdtree, nid_to_idx = _build_rx_network_tables(tables)
+    edge_index = _build_edge_index_tables(tables, nid_to_idx)
     n_nodes, n_edges = rx_graph.num_nodes(), rx_graph.num_edges()
     for _ in range(3):
         _batch_nearest_distance(
@@ -381,16 +411,12 @@ def test_batch_nearest_distance_restores_graph_between_calls() -> None:
 def test_batch_nearest_distance_dijkstra_is_bounded() -> None:
     """Bounded search via PruneSearch — a 50-node chain with a 200m cutoff must
     examine only a handful of edges, not the whole component."""
-    import networkx as nx
-
-    graph = nx.MultiDiGraph()
-    graph.graph["crs"] = "EPSG:3857"
-    for i in range(50):
-        graph.add_node(i, x=i * 100, y=0)
-    for i in range(49):
-        graph.add_edge(i, i + 1, length=100.0)
-    rx_graph, _kdtree, nid_to_idx = _build_rx_network(graph)
-    edge_index = _build_edge_index(graph, nid_to_idx)
+    tables = _tables(
+        [(i, i * 100.0, 0.0) for i in range(50)],
+        [(i, i + 1, 100.0, None) for i in range(49)],
+    )
+    rx_graph, _kdtree, nid_to_idx = _build_rx_network_tables(tables)
+    edge_index = _build_edge_index_tables(tables, nid_to_idx)
 
     import rustworkx as rx_mod
 
@@ -422,15 +448,11 @@ def test_batch_nearest_distance_dijkstra_is_bounded() -> None:
 @pytest.mark.unit
 def test_intersection_flag_uses_degree_ge_3() -> None:
     """An "intersection" is a node where ≥3 edges meet (Higgs et al. 2019)."""
-    import networkx as nx
-
-    graph = nx.MultiDiGraph()
-    graph.graph["crs"] = "EPSG:3857"
-    for nid, x, y in [(0, 0, 0), (1, 100, 0), (2, -100, 0), (3, 0, 100)]:
-        graph.add_node(nid, x=x, y=y)
-    for u, v in [(0, 1), (0, 2), (0, 3)]:
-        graph.add_edge(u, v, length=100.0)
-    rx_graph, _, _ = _build_rx_network(graph)
+    tables = _tables(
+        [(0, 0.0, 0.0), (1, 100.0, 0.0), (2, -100.0, 0.0), (3, 0.0, 100.0)],
+        [(0, 1, 100.0, None), (0, 2, 100.0, None), (0, 3, 100.0, None)],
+    )
+    rx_graph, _, _ = _build_rx_network_tables(tables)
     flags = {
         int(idx): (1 if rx_graph.degree(idx) >= 3 else 0)
         for idx in rx_graph.node_indices()
@@ -459,7 +481,9 @@ def test_build_density_node_attrs_maps_nodes_and_cell_density() -> None:
         graph.add_node(nid, x=x, y=y)
     for u, v in [(0, 1), (0, 2), (0, 3), (0, 4)]:
         graph.add_edge(u, v, length=100.0)
-    rx_graph, kdtree, _nid_to_idx = _build_rx_network(graph)
+    from tests._support.network_graphs import rx_primitives_from_graph
+
+    rx_graph, kdtree, _nid_to_idx = rx_primitives_from_graph(graph)
 
     cell_id = uuid4()
     cell = _grid_cell_feat(cell_id, sg.box(-200, -200, 200, 200), area_km2=0.16)
@@ -486,10 +510,13 @@ def test_intersection_points_consolidates_clusters_to_centroids() -> None:
     CENTROID point (legacy consolidation), not two; ``None`` falls back to the
     degree-≥3 node coordinates."""
     from ghsci.indicators.builtins.accessibility import _intersection_points
-    from tests._support.network_graphs import two_centre_cluster_graph
+    from tests._support.network_graphs import (
+        rx_primitives_from_graph,
+        two_centre_cluster_graph,
+    )
 
     graph = two_centre_cluster_graph()
-    rx_graph, kdtree, _nid_to_idx = _build_rx_network(graph)
+    rx_graph, kdtree, _nid_to_idx = rx_primitives_from_graph(graph)
 
     consolidated = _intersection_points(
         rx_graph=rx_graph,
@@ -516,10 +543,13 @@ def test_cell_intersection_density_counts_centroid_points_per_cell() -> None:
     counted in the cell that contains it — even when the cluster's member
     nodes straddle a cell boundary. (The former snap-to-node counting could
     misattribute the cluster to a neighbouring cell.)"""
-    from tests._support.network_graphs import two_centre_cluster_graph
+    from tests._support.network_graphs import (
+        rx_primitives_from_graph,
+        two_centre_cluster_graph,
+    )
 
     graph = two_centre_cluster_graph()
-    rx_graph, kdtree, _nid_to_idx = _build_rx_network(graph)
+    rx_graph, kdtree, _nid_to_idx = rx_primitives_from_graph(graph)
 
     # Boundary at x = 3: centre A (x=0) sits in cell_a, centre B (x=8) in
     # cell_b, the cluster centroid (x≈4) in cell_b only.
@@ -1163,7 +1193,7 @@ def test_polygon_destination_expands_to_boundary_entry_points() -> None:
             spec,
             "EPSG:3857",
             "EPSG:3857",
-            edge_index=_edge_index_for(_ring_graph(square)),
+            edge_index=_edge_index_for(_ring_tables(square)),
         )
     )
 
@@ -1187,7 +1217,7 @@ def test_polygon_entry_points_are_gated_by_the_30m_network_proximity_rule() -> N
 
     square = sg.box(0.0, 0.0, 400.0, 400.0)
     spec = _spec(type_slug="open_space", predicate_kind="all", criterion="")
-    street = _line_graph([(0, 400.0), (400, 0.0)])  # y=0, spanning the south side
+    street = _line_tables([(0, 400.0), (400, 0.0)])  # y=0, spanning the south side
 
     pts = list(
         _filter_destinations(
@@ -1222,7 +1252,7 @@ def test_small_polygon_destination_yields_single_entry_point() -> None:
             spec,
             "EPSG:3857",
             "EPSG:3857",
-            edge_index=_edge_index_for(_ring_graph(tiny)),
+            edge_index=_edge_index_for(_ring_tables(tiny)),
         )
     )
     assert len(pts) == 1
@@ -1237,7 +1267,7 @@ def test_point_destinations_pass_through_unexpanded() -> None:
     from ghsci.indicators.builtins.accessibility import _filter_destinations
 
     spec = _spec(type_slug="poi", predicate_kind="all", criterion="")
-    far_network = _line_graph([(1000, 100.0), (1100, 0.0)])
+    far_network = _line_tables([(1000, 100.0), (1100, 0.0)])
 
     pts = list(
         _filter_destinations(
@@ -1269,9 +1299,9 @@ def test_a_destination_off_the_network_charges_the_walk_along_the_street() -> No
 
     Nodes at x = 0, 100, 200 on the x-axis. A destination at (150, 10) projects onto the
     100→200 edge at x=150 — 50 m from each endpoint. That 50 m is now charged."""
-    graph = _line_graph([(0, 100.0), (100, 100.0), (200, 0.0)])
-    rx_graph, _kdtree, nid_to_idx = _build_rx_network(graph)
-    edge_index = _build_edge_index(graph, nid_to_idx)
+    tables = _line_tables([(0, 100.0), (100, 100.0), (200, 0.0)])
+    rx_graph, _kdtree, nid_to_idx = _build_rx_network_tables(tables)
+    edge_index = _build_edge_index_tables(tables, nid_to_idx)
 
     distances = _batch_nearest_distance(
         rx_graph=rx_graph,
@@ -1296,9 +1326,9 @@ def test_a_destination_off_the_network_charges_the_walk_along_the_street() -> No
 def test_a_destination_on_a_node_still_costs_nothing() -> None:
     """The charge must be the along-edge walk, not a constant. A destination sitting
     exactly on a node projects to offset 0 there."""
-    graph = _line_graph([(0, 100.0), (100, 100.0), (200, 0.0)])
-    rx_graph, _kdtree, nid_to_idx = _build_rx_network(graph)
-    edge_index = _build_edge_index(graph, nid_to_idx)
+    tables = _line_tables([(0, 100.0), (100, 100.0), (200, 0.0)])
+    rx_graph, _kdtree, nid_to_idx = _build_rx_network_tables(tables)
+    edge_index = _build_edge_index_tables(tables, nid_to_idx)
 
     distances = _batch_nearest_distance(
         rx_graph=rx_graph,
@@ -1319,9 +1349,9 @@ def test_polygon_entry_points_further_than_30m_from_a_street_are_dropped() -> No
     "reached" from there."""
     from ghsci.indicators.builtins._accessibility_core import _points_near_network
 
-    graph = _line_graph([(0, 100.0), (100, 100.0), (200, 0.0)])
-    _rx, _kdtree, nid_to_idx = _build_rx_network(graph)
-    edge_index = _build_edge_index(graph, nid_to_idx)
+    tables = _line_tables([(0, 100.0), (100, 100.0), (200, 0.0)])
+    _rx, _kdtree, nid_to_idx = _build_rx_network_tables(tables)
+    edge_index = _build_edge_index_tables(tables, nid_to_idx)
 
     kept = _points_near_network(
         edge_index,
@@ -1333,26 +1363,22 @@ def test_polygon_entry_points_further_than_30m_from_a_street_are_dropped() -> No
 
 @pytest.mark.unit
 def test_a_reversed_edge_geometry_does_not_swap_the_two_offsets() -> None:
-    """``_build_edge_index`` orients each edge's geometry to its u→v endpoints, because a
+    """``_build_edge_index_tables`` orients each edge's geometry to its u→v endpoints, because a
     v→u LineString would swap n1/n2 and charge a destination the walk from the FAR endpoint.
     OSMnx normally emits u→v but does not guarantee it.
 
-    Guarded because the branch is otherwise unreachable in this file: ``_line_graph`` adds no
-    ``geometry`` at all, so ``_build_edge_index`` synthesizes a forward u→v line every time
-    and the swap never fires — a regression there would be invisible.
+    Guarded because the branch is otherwise unreachable in this file: ``_line_tables`` adds
+    no ``geometry`` at all, so the index synthesizes a forward u→v line every time and the
+    swap never fires — a regression there would be invisible.
 
     Node 1 at x=0, node 2 at x=100, geometry written BACKWARDS as (100,0)→(0,0). A
     destination at (10, 5) projects 10 m from node 1 and 90 m from node 2."""
-    import networkx as nx
-
-    graph = nx.MultiDiGraph()
-    graph.graph["crs"] = "EPSG:3857"
-    graph.add_node(1, x=0, y=0)
-    graph.add_node(2, x=100, y=0)
-    graph.add_edge(1, 2, length=100.0, geometry=sg.LineString([(100, 0), (0, 0)]))
-
-    rx_graph, _kdtree, nid_to_idx = _build_rx_network(graph)
-    edge_index = _build_edge_index(graph, nid_to_idx)
+    tables = _tables(
+        [(1, 0.0, 0.0), (2, 100.0, 0.0)],
+        [(1, 2, 100.0, sg.LineString([(100, 0), (0, 0)]))],
+    )
+    rx_graph, _kdtree, nid_to_idx = _build_rx_network_tables(tables)
+    edge_index = _build_edge_index_tables(tables, nid_to_idx)
 
     distances = _batch_nearest_distance(
         rx_graph=rx_graph,
@@ -1376,21 +1402,19 @@ def test_a_multilinestring_edge_geometry_falls_back_to_the_straight_line() -> No
 
     Unreachable today (NetworkLoader never runs ``rebuild_graph=True``, and the real Las
     Palmas artifact is 62,554/62,554 LineString) — which is exactly why it needs a test."""
-    import networkx as nx
-
-    graph = nx.MultiDiGraph()
-    graph.graph["crs"] = "EPSG:3857"
-    graph.add_node(1, x=0, y=0)
-    graph.add_node(2, x=100, y=0)
-    graph.add_edge(
-        1,
-        2,
-        length=100.0,
-        geometry=sg.MultiLineString([[(0, 0), (50, 0)], [(50, 0), (100, 0)]]),
+    tables = _tables(
+        [(1, 0.0, 0.0), (2, 100.0, 0.0)],
+        [
+            (
+                1,
+                2,
+                100.0,
+                sg.MultiLineString([[(0, 0), (50, 0)], [(50, 0), (100, 0)]]),
+            )
+        ],
     )
-
-    rx_graph, _kdtree, nid_to_idx = _build_rx_network(graph)
-    edge_index = _build_edge_index(graph, nid_to_idx)  # must not raise
+    rx_graph, _kdtree, nid_to_idx = _build_rx_network_tables(tables)
+    edge_index = _build_edge_index_tables(tables, nid_to_idx)  # must not raise
 
     distances = _batch_nearest_distance(
         rx_graph=rx_graph,
@@ -1401,24 +1425,6 @@ def test_a_multilinestring_edge_geometry_falls_back_to_the_straight_line() -> No
     osmnx_to_rx = {rx_graph[idx]["osmnx_id"]: idx for idx in rx_graph.node_indices()}
     assert distances[osmnx_to_rx[1]] == pytest.approx(25.0)
     assert distances[osmnx_to_rx[2]] == pytest.approx(75.0)
-
-
-@pytest.mark.unit
-def test_the_edge_index_is_memoized_on_the_graph() -> None:
-    """~10 accessibility producers share one compute run and each calls
-    ``_routing_structures``. An STRtree over a city's ~62k edges costs ~0.35s to build, so
-    rebuilding it per producer added 3.5s of pure waste to a 56s indicator run. The graph
-    is already memoized upstream; the index derives purely from it, so it caches there.
-
-    Guarded because the cache is invisible: losing it re-introduces a silent 6% regression
-    that no correctness test would catch."""
-    graph = _line_graph([(0, 100.0), (100, 100.0), (200, 0.0)])
-    _rx, _kdtree, nid_to_idx = _build_rx_network(graph)
-
-    first = _build_edge_index(graph, nid_to_idx)
-    second = _build_edge_index(graph, nid_to_idx)
-
-    assert second is first, "the edge index must be reused, not rebuilt per producer"
 
 
 # ---------------------------------------------------------------------
@@ -1432,7 +1438,16 @@ def test_prepare_routing_shares_prep_but_privatizes_the_rx_graph(
 ) -> None:
     """Two producers over the same network + sample set reuse one KDTree /
     snap / endpoint prep, while each gets a PRIVATE rustworkx copy — the
-    super-source mutation in one kernel can never leak into a sibling."""
+    super-source mutation in one kernel can never leak into a sibling.
+
+    The ``edge_index`` assertion is load-bearing and easy to read past. About
+    ten accessibility producers share one compute run, and an STRtree over a
+    city's ~62k edges costs ~0.35 s to build: rebuilding it per producer put
+    3.5 s of pure waste into a 56 s indicator run. This is the only place that
+    reuse is checked — the graph-shaped builder used to memoize on the graph
+    object itself and had its own test, but the tables builder is a pure
+    function and the memo now lives here, in the run-scoped prep cache. Losing
+    it re-introduces a silent 6 % regression no correctness test would catch."""
     from ghsci.indicators.builtins.accessibility import _prepare_routing
 
     graph = _crs4326_line_graph([(0, 100.0), (100, 100.0), (200, 0.0)])

@@ -48,52 +48,6 @@ def _edge_length(graph: Any, u: Any, v: Any) -> float:
     return math.hypot(u_data["x"] - v_data["x"], u_data["y"] - v_data["y"])
 
 
-def _build_rx_network(graph: Any) -> tuple[Any, Any, dict[Any, int]]:
-    """Convert the OSMnx MultiDiGraph into an undirected ``rustworkx.PyGraph``
-    plus a KDTree over node coordinates for nearest-node lookup. Returns
-    ``(rx_graph, kdtree, nid_to_idx)``, where ``nid_to_idx`` maps the OSMnx node id to
-    its rustworkx index (used by the two-node interpolation to resolve a sample point's
-    stored ``n1``/``n2`` to graph indices).
-
-    The node-coordinate array is NOT returned: it exists only to build the KDTree, no
-    caller ever consumed it, and the same coordinates stay reachable as ``kdtree.data``
-    (which is how ``_intersection_points`` reads them).
-
-    Undirected because pedestrian distances are symmetric. Edge weights are the
-    OSMnx ``length`` attribute (metres in the network's metric CRS); parallel
-    edges fold to the shortest length (a pedestrian wouldn't pick the longer
-    parallel). Ported verbatim from the former AccessibilityLoader."""
-    import numpy as np
-    import rustworkx as rx
-    from scipy.spatial import KDTree
-
-    rx_graph = rx.PyGraph(multigraph=False)
-    nid_to_idx: dict[Any, int] = {}
-    coords: list[tuple[float, float]] = []
-    for nid, data in graph.nodes(data=True):
-        idx = rx_graph.add_node({"osmnx_id": nid})
-        nid_to_idx[nid] = idx
-        coords.append((data["x"], data["y"]))
-
-    edge_min_len: dict[tuple[int, int], float] = {}
-    for u, v, data in graph.edges(data=True):
-        ui = nid_to_idx[u]
-        vi = nid_to_idx[v]
-        if ui == vi:
-            continue
-        key = (min(ui, vi), max(ui, vi))
-        length = float(data.get("length", 0.0)) or _edge_length(graph, u, v)
-        cur = edge_min_len.get(key)
-        if cur is None or length < cur:
-            edge_min_len[key] = length
-    for (a, b), length in edge_min_len.items():
-        rx_graph.add_edge(a, b, length)
-
-    coords_arr = np.array(coords, dtype=float)
-    kdtree = KDTree(coords_arr) if len(coords_arr) > 0 else None
-    return rx_graph, kdtree, nid_to_idx
-
-
 def _build_rx_network_tables(
     tables: Any, *, bidirectional: bool = True
 ) -> tuple[Any, Any, dict[Any, int]]:
@@ -110,10 +64,10 @@ def _build_rx_network_tables(
     restrictions, and refusing to fold is the whole correction. Parallel arcs
     in the SAME direction still collapse to the shortest.
 
-    This is scientifically equivalent to :func:`_build_rx_network` for the
-    symmetric case but avoids the intermediate OSMnx/NetworkX object, which
-    duplicates every node and directed edge into Python dictionaries before
-    they are immediately folded into the undirected rustworkx graph.
+    Builds straight from the tables, with no intermediate OSMnx/NetworkX
+    object: the graph-shaped builder this replaced duplicated every node and
+    directed edge into Python dictionaries before folding them into the
+    undirected rustworkx graph anyway.
     """
     import numpy as np
     import rustworkx as rx
@@ -256,76 +210,6 @@ def _unit_scale(routing_length: float, planar_length: float) -> float:
     if routing_length > 0.0 and planar_length > 0.0:
         return routing_length / planar_length
     return 1.0
-
-
-#: Where the per-graph edge index is cached (see ``_build_edge_index``).
-_EDGE_INDEX_CACHE_KEY = "_ghsci_edge_index"
-
-
-def _build_edge_index(graph: Any, nid_to_idx: dict[Any, int]) -> _EdgeIndex:
-    """Index the network's edges by geometry, for nearest-EDGE destination snapping.
-
-    Each entry records the edge's geometry (the true polyline — OSMnx keeps it on
-    simplified edges; a straight u→v line otherwise), its two endpoint node indices, and
-    its length. Geometry is oriented so that ``endpoints[i][0]`` is the node the
-    LINESTRING starts at — OSMnx normally emits u→v but does not guarantee it, and a
-    reversed geometry would silently swap the two offsets.
-
-    **Offsets are PLANAR metres in the network's stored CRS; the routing weights are the
-    OSMnx GEODESIC ``length`` attribute.** The two units differ — ``ox.project_graph`` does
-    not recompute ``length`` after projecting. On Las Palmas (EPSG:5635, an equal-area LAEA
-    ~3000 km off its origin) ``geom.length / length`` spans 0.963–1.037, so a 23 m offset
-    carries ~±0.9 m of projection error. This is DELIBERATE: legacy mixes the identical two
-    units (``ghsci.py`` takes offsets from ``ST_LineSubstring`` in the project SRID while
-    pgRouting costs edges on ``e.length``), and reproducing its numbers means reproducing
-    its unit system. Recomputing ``length`` from the projected geometry is the obvious
-    "cleanup" and would silently move every distance in the study.
-
-    **Memoized on the graph.** ``_routing_structures`` runs once per producer (~10 of
-    them share one compute run), and an STRtree over a city's ~62k edges costs ~0.35 s to
-    build — 3.5 s of pure rebuild on a 56 s indicator run. The graph object is already
-    memoized at the artifact-content level (``ghsci.spatial.network_io``), and the node indices
-    ``_build_rx_network`` assigns are deterministic (``graph.nodes()`` iteration order),
-    so one index stays valid for every rebuild over that graph."""
-    cached = graph.graph.get(_EDGE_INDEX_CACHE_KEY)
-    if cached is not None:
-        return cached  # type: ignore[no-any-return]
-
-    import shapely
-    from shapely.geometry import LineString
-
-    geoms: list[Any] = []
-    endpoints: list[tuple[int, int]] = []
-    lengths: list[float] = []
-    scales: list[float] = []
-    for u, v, data in graph.edges(data=True):
-        ui = nid_to_idx.get(u)
-        vi = nid_to_idx.get(v)
-        if ui is None or vi is None or ui == vi:
-            continue
-        u_xy = (graph.nodes[u]["x"], graph.nodes[u]["y"])
-        v_xy = (graph.nodes[v]["x"], graph.nodes[v]["y"])
-        geom = data.get("geometry")
-        # A multi-part geometry has no ``.coords`` (osmnx's
-        # ``consolidate_intersections`` can emit MultiLineString — ``spatial.network_io`` already
-        # guards its WRITE path against the same shape), so fall back to the straight u→v
-        # line exactly as for a missing or degenerate geometry.
-        if geom is None or geom.geom_type != "LineString" or geom.length == 0:
-            geom = LineString([u_xy, v_xy])
-        # Orient: whichever endpoint the geometry actually starts at is n1.
-        first = geom.coords[0]
-        if math.dist(first, u_xy) > math.dist(first, v_xy):
-            ui, vi = vi, ui
-        geoms.append(geom)
-        endpoints.append((ui, vi))
-        lengths.append(float(geom.length))
-        scales.append(_unit_scale(float(data.get("length") or 0.0), float(geom.length)))
-    tree = shapely.STRtree(geoms) if geoms else None
-    index = _EdgeIndex(
-        tree=tree, geoms=geoms, endpoints=endpoints, lengths=lengths, scales=scales
-    )
-    graph.graph[_EDGE_INDEX_CACHE_KEY] = index
-    return index
 
 
 def _build_edge_index_tables(
@@ -863,8 +747,7 @@ def _reach_worker_count(max_workers: int | None, task_count: int) -> int:
 
 
 #: Where the per-graph symmetric CSR is cached (see ``_reach_csr_arrays``),
-#: alongside the signature that invalidates it. Same idiom as
-#: ``_EDGE_INDEX_CACHE_KEY``, and needed for the same reason: the searches are
+#: alongside the signature that invalidates it. The searches are
 #: called once per producer, and rebuilding the adjacency each time was 31 ms
 #: on a 90k-node graph — invisible next to London's search, most of the wall
 #: clock on a small region.
@@ -1361,9 +1244,7 @@ __all__ = [
     "_SPEndpoints",
     "_batch_nearest_distance",
     "_bounded_dijkstra_distances",
-    "_build_edge_index",
     "_build_edge_index_tables",
-    "_build_rx_network",
     "_build_rx_network_tables",
     "_edge_length",
     "_interpolate_density",

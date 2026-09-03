@@ -86,12 +86,6 @@ from ghsci.indicators.builtins._accessibility_core import (
     _SPEndpoints,
     iter_reachable_pair_blocks,
 )
-from ghsci.indicators.builtins._accessibility_core import (
-    _build_edge_index as _build_edge_index,
-)
-from ghsci.indicators.builtins._accessibility_core import (
-    _build_rx_network as _build_rx_network,
-)
 from ghsci.indicators.builtins._factory import KernelBody, register_from_table
 from ghsci.indicators.idl import (
     FeatureInput,
