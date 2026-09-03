@@ -313,3 +313,26 @@ def test_deferred_grains_must_stay_congruent_with_a_100m_source() -> None:
         .congruence(crs, transform)
         .ok
     ), "250 m does not nest in 100 m — it must not be offered as a grain"
+
+
+def test_the_g1_grain_ladder_nests_exactly(  # ADR 0009
+) -> None:
+    """The ladder shares g1's CRS and origin at integer multiples of 100 m, so
+    every coarse cell is an exact k x k block of 100 m cells — the nesting rule
+    ADR 0002 requires of deferred grains. Distinct geometry ⇒ distinct ids."""
+    ladder = {
+        "g1_mollweide_100m": 100.0,
+        "g1_mollweide_200m": 200.0,
+        "g1_mollweide_500m": 500.0,
+        "g1_mollweide_1000m": 1000.0,
+    }
+    registered = registered_grids()
+    ids = set()
+    for name, size in ladder.items():
+        grid = registered[name]
+        assert grid.crs == "ESRI:54009"
+        assert grid.cell_size_m == size
+        assert (grid.origin_x_m, grid.origin_y_m) == (0.0, 0.0)
+        assert size % 100.0 == 0.0
+        ids.add(grid.grid_id)
+    assert len(ids) == len(ladder)
