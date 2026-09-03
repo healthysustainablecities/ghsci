@@ -18,6 +18,7 @@
 	import { getProjectReadiness } from '$lib/settings/readiness';
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { activePhase, progressPct } from '$lib/workflow/phase';
+	import { formatDateTime, formatNumber } from '$lib/utils';
 	import {
 		freshnessLabel,
 		phaseActivity,
@@ -128,7 +129,7 @@
 		// request. Formatted exactly as Settings→Region formats it — the same fact
 		// must not appear in two roundings.
 		...(previewData
-			? [`${previewData.area_sqkm.toLocaleString(undefined, { maximumFractionDigits: 1 })} km²`]
+			? [`${formatNumber(previewData.area_sqkm, { maximumFractionDigits: 1 })} km²`]
 			: [])
 	]);
 
@@ -206,9 +207,8 @@
 
 	function when(iso: string | null | undefined): string {
 		if (!iso) return '';
-		const at = new Date(iso);
-		if (Number.isNaN(at.getTime())) return '';
-		return at.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+		const formatted = formatDateTime(iso);
+		return formatted === '—' ? '' : formatted;
 	}
 
 	const state = $derived.by<OverviewState>(() => {
@@ -319,7 +319,7 @@
 	loading={previewLoading}
 />
 
-<main class="mx-auto w-full max-w-5xl space-y-6 px-6 pb-10">
+<div class="mx-auto w-full max-w-5xl space-y-6 px-6 pb-10">
 	{#if cfg.description}
 		<p class="text-muted-foreground max-w-2xl text-sm">{cfg.description}</p>
 	{/if}
@@ -332,4 +332,4 @@
 		steps={state.steps ?? []}
 		stages={readiness.complete && stateKnown ? stages : []}
 	/>
-</main>
+</div>

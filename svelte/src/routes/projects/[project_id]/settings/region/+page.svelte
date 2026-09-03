@@ -14,7 +14,7 @@
 	import RegionEditor from '$lib/components/region/RegionEditor.svelte';
 	import MapPreview from '$lib/components/widgets/MapPreview.svelte';
 	import { StatusPill } from '$lib/components/ui/status-pill';
-	import { cn } from '$lib/utils';
+	import { cn, formatNumber } from '$lib/utils';
 	import { regionPreviewable as previewable } from '$lib/region/previewable';
 	import * as m from '$lib/paraglide/messages';
 
@@ -193,7 +193,7 @@
 					<dt class="text-muted-foreground">Kind</dt>
 					<dd>{data.kind}</dd>
 					<dt class="text-muted-foreground">Area</dt>
-					<dd>{data.area_sqkm.toLocaleString(undefined, { maximumFractionDigits: 1 })} km²</dd>
+					<dd>{formatNumber(data.area_sqkm, { maximumFractionDigits: 1 })} km²</dd>
 					<dt class="text-muted-foreground">Centroid</dt>
 					<dd>{fmt(data.centroid[0])}, {fmt(data.centroid[1])}</dd>
 					<dt class="text-muted-foreground">BBox</dt>

@@ -19,6 +19,8 @@
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
 	import { shouldRetryQuery } from '$lib/api/submit';
+	import { getLocale, getTextDirection } from '$lib/paraglide/runtime';
+	import * as m from '$lib/paraglide/messages';
 
 	let { children }: { children: Snippet } = $props();
 
@@ -65,6 +67,8 @@
 	// the login redirect) before we know who the user is.
 	const identityBoundary = new IdentityBoundaryTracker();
 	onMount(() => {
+		document.documentElement.lang = getLocale();
+		document.documentElement.dir = getTextDirection();
 		void authStore.hydrate();
 		const onVisible = () => {
 			if (document.visibilityState === 'visible') void authStore.hydrate();
@@ -134,21 +138,21 @@
 			 already in flight, and a spinner that outlives it is the indefinite one a
 			 logged-out visitor used to sit in front of. Render nothing then. -->
 		{#if authStore.phase === 'unknown'}
-			<div class="bg-background fixed inset-0 flex items-center justify-center">
-				<Spinner />
-			</div>
+			<main class="bg-background fixed inset-0 flex items-center justify-center">
+				<Spinner aria-label={m.app_loading()} />
+			</main>
 		{:else if authStore.phase === 'unavailable'}
-			<div class="bg-background fixed inset-0 flex items-center justify-center p-6">
+			<main class="bg-background fixed inset-0 flex items-center justify-center p-6">
 				<InlineMessage
 					class="w-full max-w-lg"
 					variant="error"
-					title="Authentication is temporarily unavailable"
-					description="The application could not verify your session. Your project data remains hidden until the connection is restored."
-					actionLabel={authStore.hydrating ? 'Trying again…' : 'Try again'}
+					title={m.auth_unavailable_title()}
+					description={m.auth_unavailable_description()}
+					actionLabel={authStore.hydrating ? m.trying_again() : m.try_again()}
 					actionDisabled={authStore.hydrating}
 					onAction={() => void authStore.hydrate()}
 				/>
-			</div>
+			</main>
 		{/if}
 	{:else}
 		<!-- App shell: a fixed top bar over a single scroll/fill region. The content
@@ -156,10 +160,20 @@
 			 `h-full`) fill exactly with no page scroll, while tall pages scroll inside
 			 it — the bar stays pinned either way (the `min-h-0` is load-bearing). -->
 		<div class="bg-background fixed inset-0 flex flex-col overflow-hidden">
+			<a
+				href="#main-content"
+				class="bg-background text-foreground focus:ring-ring fixed top-2 left-2 z-[100] -translate-y-16 rounded-md px-3 py-2 text-sm font-medium shadow-lg focus:translate-y-0 focus:ring-2 focus:outline-none"
+			>
+				{m.skip_to_main()}
+			</a>
 			<AppTopBar />
-			<div class="min-h-0 flex-1 overflow-auto overscroll-contain">
+			<main
+				id="main-content"
+				tabindex="-1"
+				class="min-h-0 flex-1 overflow-auto overscroll-contain focus:outline-none"
+			>
 				{@render children()}
-			</div>
+			</main>
 		</div>
 	{/if}
 	<Toaster position="bottom-right" closeButton />

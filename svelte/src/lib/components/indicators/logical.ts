@@ -12,6 +12,7 @@
 import type { Component } from 'svelte';
 import type { IndicatorListItem } from '$lib/api/indicators';
 import { familyKey, familyLabel, familyIcon, familyRank } from './families';
+import { compareText } from '$lib/utils';
 
 export type FamilyGroup = {
 	key: string;
@@ -46,8 +47,8 @@ export function groupByFamily(items: IndicatorListItem[]): FamilyGroup[] {
 		.map(([key, rows]) => {
 			// Run order: producers before the composites/rollups that consume them
 			// (backend `execution_order`), tie-broken by name.
-			rows.sort((a, b) => a.execution_order - b.execution_order || a.name.localeCompare(b.name));
+			rows.sort((a, b) => a.execution_order - b.execution_order || compareText(a.name, b.name));
 			return { key, label: familyLabel(key), icon: familyIcon(key), rows };
 		})
-		.sort((a, b) => familyRank(a.key) - familyRank(b.key) || a.label.localeCompare(b.label));
+		.sort((a, b) => familyRank(a.key) - familyRank(b.key) || compareText(a.label, b.label));
 }

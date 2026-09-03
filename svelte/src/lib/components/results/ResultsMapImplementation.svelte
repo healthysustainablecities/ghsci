@@ -33,6 +33,7 @@
 	import { choroplethOpacityExpr, type ValueRange } from './choroplethOpacity';
 	import { type ChoroplethScale } from '$lib/choropleth';
 	import { prefsStore } from '$lib/stores/preferences.svelte';
+	import { formatNumber } from '$lib/utils';
 	import { themeStore } from '$lib/stores/theme.svelte';
 	import type { ResultsSelection } from '$lib/stores/resultsSelection.svelte';
 	import FeatureTooltip from '$lib/components/map/FeatureTooltip.svelte';
@@ -372,7 +373,7 @@
 				format: (value) => {
 					const n = Number(value);
 					if (!Number.isFinite(n)) return 'No data';
-					const formatted = n.toLocaleString(undefined, {
+					const formatted = formatNumber(n, {
 						maximumFractionDigits: Math.abs(n) < 10 ? 2 : 0
 					});
 					return metricUnit ? `${formatted} ${metricUnit}` : formatted;

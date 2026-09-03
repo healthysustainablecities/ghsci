@@ -1,5 +1,6 @@
 import { render } from 'vitest-browser-svelte';
 import { expect, test } from 'vitest';
+import { userEvent } from 'vitest/browser';
 import DistributionChart from './DistributionChart.svelte';
 import { choroplethScale } from '$lib/choropleth';
 import { paletteRamp } from '$lib/components/layers/palettes';
@@ -67,4 +68,26 @@ test('mass at the domain maximum gets a full-width bar, not a hairline', async (
 	expect(bars.length).toBeGreaterThan(1);
 	// The 0.5px floor in the bar template is what a zero-width bin collapses to.
 	expect(bars.every((w) => w > 1)).toBe(true);
+});
+
+test('offers keyboard filtering and a screen-reader data table', async () => {
+	document.body.style.width = '640px';
+	const selection = new ResultsSelection();
+	const scale = choroplethScale(
+		[0, 10, 20, 30],
+		{ method: 'equal', classes: 4 },
+		paletteRamp('viridis')
+	);
+	const screen = render(DistributionChart, { values: [0, 10, 20, 30], scale, selection, bins: 4 });
+
+	const filter = screen.getByRole('slider', { name: 'Filter the map by value range' });
+	await expect.element(filter).toBeInTheDocument();
+	await expect
+		.element(screen.getByRole('table', { name: 'Value distribution data' }))
+		.toBeInTheDocument();
+	await filter.click();
+	await userEvent.keyboard('{ArrowRight}');
+	expect(selection.brushedRange).not.toBeNull();
+	await userEvent.keyboard('{Escape}');
+	expect(selection.brushedRange).toBeNull();
 });

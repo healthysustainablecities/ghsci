@@ -274,7 +274,9 @@ Paraglide is implemented: `messages/en.json` is source and `$lib/paraglide` is
 generated output. English is currently the only locale. Migration is incremental:
 any user-facing string in a file being changed moves into the catalog. A future
 second locale reuses the same message identifiers; it does not introduce another
-i18n runtime.
+i18n runtime. The root shell synchronizes the document's `lang` and `dir` from
+Paraglide, and shared number/date/collation helpers use that same application
+locale rather than the browser's unrelated operating-system default.
 
 ## Accessibility
 
@@ -284,12 +286,17 @@ i18n runtime.
 - Visible focus indicators on every focusable element.
 - Color contrast ≥ 4.5:1 for body text (Tailwind palette tested).
 - ARIA roles on custom components; landmark regions on layouts.
+- The application shell owns one main landmark and a first-focus skip link;
+  nested pages do not create competing main landmarks.
 - Forms have associated `<label>` elements and inline error messages announced via `aria-live`.
 - Run progress updates announced via `aria-live="polite"` for screen readers.
-- Map and chart components: keyboard navigation alternatives (table view of map data; data table per chart).
+- Map and chart components: keyboard/export alternatives. The distribution
+  chart exposes its bins as a screen-reader table and its map filter as an ARIA
+  slider supporting arrows, Home/End and Escape; spatial result rows remain
+  available through the keyboard-operated export control.
 - Reduced-motion preference honored (no animations beyond fades).
-- Every deterministic product journey runs `@axe-core/playwright`; serious and
-  critical WCAG 2 A/AA findings fail CI. Keyboard flow, focus order and visual
+- Every deterministic product journey runs `@axe-core/playwright`; every
+  automated WCAG 2 A/AA finding fails CI. Keyboard flow, focus order and visual
   contrast still require targeted assertions or manual review because an
   automated scanner cannot prove them.
 

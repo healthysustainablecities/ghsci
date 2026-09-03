@@ -18,6 +18,7 @@
 	import { colorForValue, type ChoroplethScale } from '$lib/choropleth';
 	import type { ResultsSelection } from '$lib/stores/resultsSelection.svelte';
 	import { compact } from '$lib/utils';
+	import * as m from '$lib/paraglide/messages';
 
 	let {
 		values,
@@ -297,6 +298,42 @@
 		}
 	}
 
+	function selectedBinIndex(): number {
+		const range = selection.brushedRange;
+		if (!range) return -1;
+		const midpoint = (range[0] + range[1]) / 2;
+		return bars.findIndex((bar) => midpoint >= (bar.x0 ?? 0) && midpoint <= (bar.x1 ?? 0));
+	}
+
+	/** Keyboard equivalent of the pointer brush. One key selects one complete
+	 *  statistical bin; repeated arrows traverse the distribution without
+	 *  requiring pixel-precise interaction. */
+	function onChartKeydown(event: KeyboardEvent): void {
+		if (event.key === 'Escape') {
+			if (selection.brushedRange) {
+				event.preventDefault();
+				clearBrush();
+			}
+			return;
+		}
+		if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key) || bars.length === 0)
+			return;
+		event.preventDefault();
+		const current = selectedBinIndex();
+		const index =
+			event.key === 'Home'
+				? 0
+				: event.key === 'End'
+					? bars.length - 1
+					: event.key === 'ArrowLeft'
+						? Math.max(0, current < 0 ? bars.length - 1 : current - 1)
+						: Math.min(bars.length - 1, current < 0 ? 0 : current + 1);
+		const bar = bars[index];
+		selection.setBrush([bar.x0 ?? domain[0], bar.x1 ?? domain[1]]);
+		selection.setHoverRange(null);
+		clearDraftRanges();
+	}
+
 	const brush = $derived(selection.brushedRange);
 	const activeLabel = $derived.by(() => {
 		const r = displayRange;
@@ -311,134 +348,190 @@
 		const labelX = Math.max(0, Math.min(innerW - labelWidth, mid - labelWidth / 2));
 		return { label, labelX, labelWidth };
 	});
+	const filterAnnouncement = $derived(
+		brush
+			? m.distribution_filter_active({ minimum: compact(brush[0]), maximum: compact(brush[1]) })
+			: m.distribution_filter_cleared()
+	);
 </script>
 
 <div class="w-full" bind:clientWidth={width} data-testid="distribution-chart" data-kind={kind}>
 	{#if bars.length === 0}
-		<p class="text-muted-foreground py-6 text-center text-xs">No distribution to show.</p>
+		<p class="text-muted-foreground py-6 text-center text-xs">{m.distribution_empty()}</p>
 	{:else}
-		<svg {width} {height} role="img" aria-label="Value distribution" class="block">
-			<g transform={`translate(${MARGIN.left},${MARGIN.top})`}>
-				{#if kind === 'violin'}
-					<!-- Tokens, not literals: SVG presentation attributes can't take
+		<div
+			role="slider"
+			tabindex="0"
+			aria-label={m.distribution_filter_label()}
+			aria-describedby="distribution-keyboard-help"
+			aria-keyshortcuts="ArrowLeft ArrowRight Home End Escape"
+			aria-orientation="horizontal"
+			aria-valuemin="0"
+			aria-valuemax={Math.max(0, bars.length - 1)}
+			aria-valuenow={Math.max(0, selectedBinIndex())}
+			aria-valuetext={filterAnnouncement}
+			class="focus-visible:ring-ring rounded-sm focus-visible:ring-2 focus-visible:outline-none"
+			onkeydown={onChartKeydown}
+		>
+			<p id="distribution-keyboard-help" class="sr-only">
+				{m.distribution_filter_instructions()}
+			</p>
+			<p class="sr-only" role="status" aria-live="polite">{filterAnnouncement}</p>
+			<svg {width} {height} role="img" aria-label={m.distribution_label()} class="block">
+				<g transform={`translate(${MARGIN.left},${MARGIN.top})`}>
+					{#if kind === 'violin'}
+						<!-- Tokens, not literals: SVG presentation attributes can't take
 						 `var()`, so the theme-aware colours arrive as Tailwind fill-/stroke-
 						 utilities. `busy` is the app's blue status mark, which already has a
 						 light and a dark value. -->
-					<line
-						x1={0}
-						y1={innerH / 2}
-						x2={innerW}
-						y2={innerH / 2}
-						class="stroke-muted-foreground"
-						opacity="0.18"
-					/>
-					<path d={violin.area} class="fill-busy" opacity="0.36" />
-					<path d={violin.lineTop} fill="none" class="stroke-busy-foreground" stroke-width="1.6" />
-					<path
-						d={violin.lineBottom}
-						fill="none"
-						class="stroke-busy-foreground"
-						stroke-width="1.6"
-					/>
-				{:else}
-					{#each bars as b, i (i)}
-						{@const bx = x(b.x0 ?? 0)}
-						{@const bw = Math.max(0.5, x(b.x1 ?? 0) - x(b.x0 ?? 0) - 1)}
-						{@const by = y(b.length)}
-						<rect
-							data-testid="bar"
-							x={bx}
-							y={by}
-							width={bw}
-							height={Math.max(0, innerH - by)}
-							fill={colorForValue(scale, ((b.x0 ?? 0) + (b.x1 ?? 0)) / 2)}
-							opacity={inActive(b.x0 ?? 0, b.x1 ?? 0) ? 1 : 0.22}
-							class:stroke-foreground={isHoveredValue(b.x0 ?? 0, b.x1 ?? 0)}
-							stroke-width="1.5"
+						<line
+							x1={0}
+							y1={innerH / 2}
+							x2={innerW}
+							y2={innerH / 2}
+							class="stroke-muted-foreground"
+							opacity="0.18"
 						/>
-					{/each}
-				{/if}
+						<path d={violin.area} class="fill-busy" opacity="0.36" />
+						<path
+							d={violin.lineTop}
+							fill="none"
+							class="stroke-busy-foreground"
+							stroke-width="1.6"
+						/>
+						<path
+							d={violin.lineBottom}
+							fill="none"
+							class="stroke-busy-foreground"
+							stroke-width="1.6"
+						/>
+					{:else}
+						{#each bars as b, i (i)}
+							{@const bx = x(b.x0 ?? 0)}
+							{@const bw = Math.max(0.5, x(b.x1 ?? 0) - x(b.x0 ?? 0) - 1)}
+							{@const by = y(b.length)}
+							<rect
+								data-testid="bar"
+								x={bx}
+								y={by}
+								width={bw}
+								height={Math.max(0, innerH - by)}
+								fill={colorForValue(scale, ((b.x0 ?? 0) + (b.x1 ?? 0)) / 2)}
+								opacity={inActive(b.x0 ?? 0, b.x1 ?? 0) ? 1 : 0.22}
+								class:stroke-foreground={isHoveredValue(b.x0 ?? 0, b.x1 ?? 0)}
+								stroke-width="1.5"
+							/>
+						{/each}
+					{/if}
 
-				<!-- Hover preview band (the sticky selection itself is rendered by d3-brush
+					<!-- Hover preview band (the sticky selection itself is rendered by d3-brush
 					 with move/resize handles). -->
-				{#if displayRange && !brush && !brushing}
-					{@const lo = Math.max(domain[0], displayRange[0])}
-					{@const hi = Math.min(domain[1], displayRange[1])}
-					{@const bx0 = Math.round(x(lo)) + 0.5}
-					{@const bx1 = Math.round(x(hi)) + 0.5}
-					{@const bw = Math.max(1, bx1 - bx0)}
-					<rect
-						x={bx0}
-						y={brushTop}
-						width={bw}
-						height={brushHeight}
-						class="fill-foreground/15 stroke-foreground/55"
-						stroke-width="1.5"
-						stroke-dasharray="3 2"
-						vector-effect="non-scaling-stroke"
-					/>
-				{/if}
-
-				<g
-					bind:this={brushEl}
-					class="results-brush"
-					role="group"
-					aria-label="Selected value range"
-					onmousemove={onBrushHover}
-					onmouseleave={onBrushLeave}
-				></g>
-
-				{#if activeLabel}
-					<g class="pointer-events-none" transform={`translate(${activeLabel.labelX}, -13)`}>
-						<!-- Opaque chip + opaque text: the old 54%-alpha slate was legible only
-							 because it sat on a dark card, and it read as a smudge in light mode. -->
+					{#if displayRange && !brush && !brushing}
+						{@const lo = Math.max(domain[0], displayRange[0])}
+						{@const hi = Math.min(domain[1], displayRange[1])}
+						{@const bx0 = Math.round(x(lo)) + 0.5}
+						{@const bx1 = Math.round(x(hi)) + 0.5}
+						{@const bw = Math.max(1, bx1 - bx0)}
 						<rect
-							width={activeLabel.labelWidth}
-							height="14"
-							rx="3"
-							class="fill-popover stroke-border"
+							x={bx0}
+							y={brushTop}
+							width={bw}
+							height={brushHeight}
+							class="fill-foreground/15 stroke-foreground/55"
+							stroke-width="1.5"
+							stroke-dasharray="3 2"
+							vector-effect="non-scaling-stroke"
 						/>
-						<text
-							x={activeLabel.labelWidth / 2}
-							y="10"
-							text-anchor="middle"
-							class="fill-popover-foreground text-[9px] tabular-nums"
-						>
-							{activeLabel.label}
-						</text>
-					</g>
-				{/if}
+					{/if}
 
-				<!-- Baseline -->
-				<line x1={0} y1={innerH} x2={innerW} y2={innerH} stroke="currentColor" opacity="0.15" />
-			</g>
-			<!-- Min / max bounds -->
-			<text x={MARGIN.left} y={height - 6} class="fill-muted-foreground text-[10px] tabular-nums">
-				{compact(domain[0])}
-			</text>
-			<text
-				x={width - MARGIN.right}
-				y={height - 6}
-				text-anchor="end"
-				class="fill-muted-foreground text-[10px] tabular-nums"
-			>
-				{compact(domain[1])}
-			</text>
-		</svg>
+					<g
+						bind:this={brushEl}
+						class="results-brush"
+						role="group"
+						aria-label="Selected value range"
+						onmousemove={onBrushHover}
+						onmouseleave={onBrushLeave}
+					></g>
+
+					{#if activeLabel}
+						<g class="pointer-events-none" transform={`translate(${activeLabel.labelX}, -13)`}>
+							<!-- Opaque chip + opaque text: the old 54%-alpha slate was legible only
+							 because it sat on a dark card, and it read as a smudge in light mode. -->
+							<rect
+								width={activeLabel.labelWidth}
+								height="14"
+								rx="3"
+								class="fill-popover stroke-border"
+							/>
+							<text
+								x={activeLabel.labelWidth / 2}
+								y="10"
+								text-anchor="middle"
+								class="fill-popover-foreground text-[9px] tabular-nums"
+							>
+								{activeLabel.label}
+							</text>
+						</g>
+					{/if}
+
+					<!-- Baseline -->
+					<line x1={0} y1={innerH} x2={innerW} y2={innerH} stroke="currentColor" opacity="0.15" />
+				</g>
+				<!-- Min / max bounds -->
+				<text x={MARGIN.left} y={height - 6} class="fill-muted-foreground text-[10px] tabular-nums">
+					{compact(domain[0])}
+				</text>
+				<text
+					x={width - MARGIN.right}
+					y={height - 6}
+					text-anchor="end"
+					class="fill-muted-foreground text-[10px] tabular-nums"
+				>
+					{compact(domain[1])}
+				</text>
+			</svg>
+		</div>
+		<table class="sr-only">
+			<caption>
+				{distributionCount === null
+					? m.distribution_table_caption()
+					: m.distribution_table_caption_approximate()}
+			</caption>
+			<thead>
+				<tr>
+					<th scope="col">{m.distribution_range()}</th>
+					<th scope="col">
+						{distributionCount === null
+							? m.distribution_frequency()
+							: m.distribution_sample_frequency()}
+					</th>
+				</tr>
+			</thead>
+			<tbody>
+				{#each bars as bar (`${bar.x0}:${bar.x1}`)}
+					<tr>
+						<td>{compact(bar.x0 ?? 0)} – {compact(bar.x1 ?? 0)}</td>
+						<td>{compact(bar.length)}</td>
+					</tr>
+				{/each}
+			</tbody>
+		</table>
 
 		<div class="text-muted-foreground flex h-4 items-center justify-between gap-2 text-[10px]">
 			{#if brush}
-				<button class="hover:text-foreground underline" onclick={clearBrush}>Clear</button>
+				<button class="hover:text-foreground underline" onclick={clearBrush}
+					>{m.distribution_clear()}</button
+				>
 			{:else}
-				<span class="truncate">Drag to filter the map · hover a bar to preview</span>
+				<span class="truncate">{m.distribution_pointer_help()}</span>
 			{/if}
 			<!-- The only y reference the chart has — the bars carry no axis, so without it
 				 a bimodal indicator is two spikes of unknown weight. -->
 			<span class="shrink-0 tabular-nums">
 				{#if distributionCount === null}
-					peak {compact(yMax)} of {compact(finiteValues.length)}
+					{m.distribution_peak({ peak: compact(yMax), total: compact(finiteValues.length) })}
 				{:else}
-					Approximate distribution · {compact(distributionCount)} values
+					{m.distribution_approximate({ total: compact(distributionCount) })}
 				{/if}
 			</span>
 		</div>

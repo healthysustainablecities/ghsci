@@ -1,9 +1,13 @@
 import { type ClassValue, clsx } from 'clsx';
 import { twMerge } from 'tailwind-merge';
+import { getLocale } from '$lib/paraglide/runtime';
 
 export function cn(...inputs: ClassValue[]) {
 	return twMerge(clsx(inputs));
 }
+
+const numberFormats = new Map<string, Intl.NumberFormat>();
+const collators = new Map<string, Intl.Collator>();
 
 /** Human-readable byte size (e.g. `2.3 MB`, `11.8 MB`, `—` for nullish). The single
  *  canonical formatter — used by the file-upload UI and the /data inventory alike. */
@@ -18,7 +22,33 @@ export function formatBytes(size: number | null | undefined): string {
 		value /= 1024;
 		unit = next;
 	}
-	return `${value.toFixed(value >= 100 ? 0 : 1)} ${unit}`;
+	const digits = value >= 100 ? 0 : 1;
+	return `${formatNumber(value, { minimumFractionDigits: digits, maximumFractionDigits: digits })} ${unit}`;
+}
+
+/** Number/date formatting follows the UI locale, not the browser's unrelated
+ *  OS locale. This prevents an English interface from silently using Italian
+ *  separators and becomes automatically correct when another catalog ships. */
+export function formatNumber(value: number, options?: Intl.NumberFormatOptions): string {
+	const locale = getLocale();
+	const key = `${locale}:${JSON.stringify(options ?? {})}`;
+	let formatter = numberFormats.get(key);
+	if (!formatter) {
+		formatter = new Intl.NumberFormat(locale, options);
+		numberFormats.set(key, formatter);
+	}
+	return formatter.format(value);
+}
+
+/** Locale-aware presentation ordering with one cached collator per UI locale. */
+export function compareText(a: string, b: string): number {
+	const locale = getLocale();
+	let collator = collators.get(locale);
+	if (!collator) {
+		collator = new Intl.Collator(locale, { sensitivity: 'base' });
+		collators.set(locale, collator);
+	}
+	return collator.compare(a, b);
 }
 
 /** An instant as a date and a TIME. `—` for nullish or unparseable.
@@ -30,7 +60,7 @@ export function formatBytes(size: number | null | undefined): string {
 export function formatDateTime(value: string | null | undefined): string {
 	const parsed = value == null ? null : new Date(value);
 	return parsed && !Number.isNaN(parsed.getTime())
-		? parsed.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+		? parsed.toLocaleString(getLocale(), { dateStyle: 'medium', timeStyle: 'short' })
 		: '—';
 }
 
@@ -39,7 +69,11 @@ export function formatDateTime(value: string | null | undefined): string {
 export function formatDate(value: string | null | undefined): string {
 	const parsed = value == null ? null : new Date(value);
 	return parsed && !Number.isNaN(parsed.getTime())
-		? parsed.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })
+		? parsed.toLocaleDateString(getLocale(), {
+				year: 'numeric',
+				month: 'short',
+				day: 'numeric'
+			})
 		: '—';
 }
 
@@ -53,7 +87,7 @@ export function formatDate(value: string | null | undefined): string {
 export function formatTime(value: string | null | undefined): string {
 	const parsed = value == null ? null : new Date(value);
 	return parsed && !Number.isNaN(parsed.getTime())
-		? parsed.toLocaleTimeString(undefined, { timeStyle: 'short' })
+		? parsed.toLocaleTimeString(getLocale(), { timeStyle: 'short' })
 		: '';
 }
 
@@ -64,7 +98,7 @@ export function formatCalendarDate(value: string | null | undefined): string {
 	if (!value) return '—';
 	const [y, m, d] = value.split('-').map(Number);
 	if (!y || !m || !d) return value;
-	return new Date(y, m - 1, d).toLocaleDateString(undefined, {
+	return new Date(y, m - 1, d).toLocaleDateString(getLocale(), {
 		year: 'numeric',
 		month: 'short',
 		day: 'numeric'
@@ -77,9 +111,9 @@ export function formatCalendarDate(value: string | null | undefined): string {
 export function compact(n: number): string {
 	if (!Number.isFinite(n)) return '—';
 	const abs = Math.abs(n);
-	if (abs >= 1e6) return (n / 1e6).toFixed(1).replace(/\.0$/, '') + 'M';
-	if (abs >= 1e3) return (n / 1e3).toFixed(1).replace(/\.0$/, '') + 'k';
-	return Math.round(n).toLocaleString();
+	if (abs >= 1e6) return `${formatNumber(n / 1e6, { maximumFractionDigits: 1 })}M`;
+	if (abs >= 1e3) return `${formatNumber(n / 1e3, { maximumFractionDigits: 1 })}k`;
+	return formatNumber(Math.round(n));
 }
 
 /** Parse a number input's string value: blank ⇄ `null`, else `Number()`. The single

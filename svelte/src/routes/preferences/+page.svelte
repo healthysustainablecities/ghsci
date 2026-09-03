@@ -33,7 +33,7 @@
 		</ul>
 	</nav>
 
-	<main class="min-w-0 flex-1 space-y-6">
+	<div class="min-w-0 flex-1 space-y-6">
 		<header>
 			<h1 class="text-2xl font-semibold tracking-tight">Preferences</h1>
 			<p class="text-muted-foreground mt-1 text-sm">
@@ -50,5 +50,5 @@
 				</div>
 			{/each}
 		</div>
-	</main>
+	</div>
 </div>

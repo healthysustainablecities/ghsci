@@ -53,6 +53,11 @@ operational model.
    RFC 9457 bodies and HTTP status survive as one typed error, read retries are
    limited to one network/5xx retry, cancellation is terminal, and logout changes
    local identity only after the server confirms session invalidation.
+9. **Make accessibility and locale behavior structural.** The shell owns the
+   main landmark, skip navigation, document language and text direction. Shared
+   formatters and collators follow the Paraglide locale. Pointer-only analytical
+   controls provide keyboard interaction and an equivalent tabular description,
+   and every automated WCAG A/AA finding blocks the deterministic browser suite.
 
 ## State vocabulary
 
