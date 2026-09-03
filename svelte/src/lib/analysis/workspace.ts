@@ -5,11 +5,9 @@
 // needs. Adding a panel that reads something new means adding a field here — it
 // never changes an existing panel's signature, and it never touches the rail.
 //
-// It is an INTERFACE, not a class, deliberately. The page already derives all of
-// this (`metrics`, `scale`, `metricLabel`, …) via `$derived`; a class would
-// mean duplicating ~200 lines of derivation to own the same values. Instead the
-// page satisfies this shape with an object of GETTERS, which stay reactive
-// because each access re-reads the underlying `$derived`.
+// It is an INTERFACE, not a class, deliberately. Focused Svelte 5 controllers
+// own the result and layer state machines; the route composes their reactive
+// getters into this panel-facing capability boundary without copying state.
 //
 // Two fields are shared with the page rather than owned by a panel, and that is
 // why they are here: `scale` is painted by the map and the floating legend as

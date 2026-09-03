@@ -1,0 +1,320 @@
+import { catalogMetricsQuery } from '$lib/api/metrics';
+import type { LayerManifestEntry } from '$lib/api/layers';
+import { resultValuesQuery } from '$lib/api/results';
+import type { ValueColumns } from '$lib/api/valuesTransport';
+import type {
+	ArtifactStatus,
+	ProjectWorkspaceManifest,
+	WorkspaceIndicatorDescriptor
+} from '$lib/api/workspace';
+import { HeldFrame } from '$lib/async/heldFrame.svelte';
+import { choroplethScale, fixedScaleFor, scaleNote } from '$lib/choropleth';
+import { overviewNoteKind } from '$lib/choropleth/overviewNote';
+import { buildPickableMetrics, type PickableMetric } from '$lib/components/analysis/indicatorModel';
+import { paletteRamp } from '$lib/components/layers/palettes';
+import * as msg from '$lib/paraglide/messages';
+import { prefsStore } from '$lib/stores/preferences.svelte';
+import { ResultsSelection } from '$lib/stores/resultsSelection.svelte';
+import { SvelteMap } from 'svelte/reactivity';
+
+type PublishedIndicators = Pick<
+	ProjectWorkspaceManifest,
+	'map_indicators' | 'city_indicators' | 'prepared_layers'
+>;
+
+export type ResultFrame = {
+	item: WorkspaceIndicatorDescriptor;
+	grain: 'grid_cell';
+	columns: ValueColumns;
+};
+
+/** Pure classification input: map, legend and chart must exclude exactly the
+ * same non-finite/hidden values. Exported to lock that invariant in unit tests. */
+export function paintedValues(values: ArrayLike<number>, emptyBelow: number | null): number[] {
+	const output: number[] = [];
+	for (let index = 0; index < values.length; index += 1) {
+		const value = values[index];
+		if (Number.isFinite(value) && (emptyBelow == null || value >= emptyBelow)) output.push(value);
+	}
+	return output;
+}
+
+export interface AnalysisResultsController {
+	readonly metrics: PickableMetric[];
+	readonly selectedFamilyKey: string | null;
+	readonly selectedMetric: PickableMetric | null;
+	readonly selectedItem: WorkspaceIndicatorDescriptor | null;
+	readonly indicatorStatus: ArtifactStatus;
+	readonly hasMapIndicators: boolean;
+	readonly hasCityIndicators: boolean;
+	readonly indicatorVisible: boolean;
+	readonly metricLabel: string;
+	readonly metricLoading: boolean;
+	readonly cityValue: {
+		value: number;
+		label: string;
+		unitLabel: string;
+		basisNote: string;
+	} | null;
+	readonly values: number[];
+	readonly scale: ReturnType<typeof choroplethScale>;
+	readonly selection: ResultsSelection;
+	readonly frame: ResultFrame | null;
+	readonly grainLayer: LayerManifestEntry | null;
+	readonly bakedAttribute: string | null;
+	readonly switching: boolean;
+	readonly emptyBelow: number | null;
+	readonly paintedGrain: 'grid_cell';
+	readonly paintedLabel: string;
+	readonly paintedUnit: string;
+	readonly scaleCaveat: string | null;
+	selectFamily(key: string | null): void;
+	setIndicatorVisible(visible: boolean): void;
+	setMapZoom(zoom: number): void;
+}
+
+/** Owns the complete indicator-result state machine: catalog resolution, selection,
+ * immutable values queries, atomic frame swaps, and the single map/chart scale.
+ * Must be created during component initialisation because it registers effects and
+ * TanStack observers. Dependencies are getters so project/manifest changes remain live. */
+export function createAnalysisResultsController(
+	projectId: () => string,
+	manifest: () => PublishedIndicators | undefined
+): AnalysisResultsController {
+	const published = $derived([
+		...(manifest()?.map_indicators.items ?? []),
+		...(manifest()?.city_indicators.items ?? [])
+	]);
+	const metricsQuery = catalogMetricsQuery(() => published.length > 0);
+	const metrics = $derived(buildPickableMetrics(metricsQuery.data?.items ?? [], published));
+	const metricByKey = $derived(new SvelteMap(metrics.map((metric) => [metric.key, metric])));
+
+	const selection = new ResultsSelection();
+	const heldFrame = new HeldFrame<ResultFrame>();
+	let selectedFamilyKey = $state<string | null>(null);
+	let indicatorVisible = $state(true);
+	let mapZoom = $state<number | null>(null);
+	let lastProjectId: string | null = null;
+
+	const selectedMetric = $derived(
+		metrics.find((metric) => metric.key === selectedFamilyKey) ?? null
+	);
+	const selectedItem = $derived(selectedMetric?.paint?.item ?? null);
+	const prepared = $derived(manifest()?.prepared_layers);
+	const grain = 'grid_cell' as const;
+
+	function selectFamily(key: string | null): void {
+		const metric = key ? metricByKey.get(key) : null;
+		selectedFamilyKey = metric?.key ?? null;
+		if (metric?.paint)
+			selection.selectMetric(metric.paint.item.slug, metric.paint.item.result_set_id);
+		else {
+			selection.clear();
+			heldFrame.reset();
+		}
+	}
+
+	$effect(() => {
+		const id = projectId();
+		if (id === lastProjectId) return;
+		lastProjectId = id;
+		selectedFamilyKey = null;
+		selection.clear();
+		heldFrame.reset();
+	});
+
+	$effect(() => {
+		if (!selectedMetric) {
+			selectFamily(metrics[0]?.key ?? null);
+			return;
+		}
+		if (!selectedItem) {
+			if (selection.selectedSlug) selection.clear();
+			return;
+		}
+		if (selectedItem.result_set_id !== selection.selectedResultSetId) {
+			selection.refreshResultSetId(selectedItem.result_set_id);
+		}
+	});
+
+	const selectedLayer = $derived(
+		(prepared?.items ?? []).find((layer) => layer.type_slug === grain) ?? null
+	);
+	const selectionIsBaked = $derived(
+		!!selection.selectedSlug && !!selectedLayer?.baked_indicators?.includes(selection.selectedSlug)
+	);
+	const valuesQuery = resultValuesQuery(
+		projectId,
+		() => selection.selectedResultSetId,
+		() => !selectionIsBaked
+	);
+	const cityValueQuery = resultValuesQuery(
+		projectId,
+		() => selectedMetric?.kpi?.item.result_set_id ?? null,
+		() => false
+	);
+
+	$effect(() => {
+		const resultSetId = selection.selectedResultSetId;
+		const ready = !!selectedItem && valuesQuery.data?.resultSetId === resultSetId;
+		heldFrame.sync(resultSetId, ready, () => ({
+			item: selectedItem!,
+			grain,
+			columns: valuesQuery.data!
+		}));
+	});
+
+	const frame = $derived(heldFrame.current);
+	const grainLayer = $derived(
+		(prepared?.items ?? []).find((layer) => layer.type_slug === (frame?.grain ?? grain)) ?? null
+	);
+	const bakedAttribute = $derived(
+		selection.selectedSlug && grainLayer?.baked_indicators?.includes(selection.selectedSlug)
+			? selection.selectedSlug
+			: null
+	);
+	const emptyBelow = $derived(frame?.item.slug === 'population_per_sqkm' ? 1 : null);
+	const values = $derived.by(() => {
+		if (!frame) return [];
+		return paintedValues(frame.columns.values, emptyBelow);
+	});
+	const paintedLabel = $derived(
+		(frame
+			? (metrics.find((metric) => metric.paint?.item.slug === frame.item.slug)?.label ??
+				frame.item.name)
+			: '') || ''
+	);
+	const paintedUnit = $derived(
+		frame
+			? (metrics.find((metric) => metric.paint?.item.slug === frame.item.slug)?.paint?.unitLabel ??
+					'')
+			: ''
+	);
+	const fixed = $derived(fixedScaleFor(frame?.item.unit));
+	const classification = $derived(fixed?.classification ?? prefsStore.prefs.classification);
+	const scale = $derived(
+		choroplethScale(
+			values,
+			classification,
+			paletteRamp(prefsStore.prefs.palette, classification.classes),
+			fixed?.domain
+		)
+	);
+	const overviewNote = $derived.by(() => {
+		const kind = overviewNoteKind({
+			nativeMinZoom: grainLayer?.native_min_zoom,
+			mapZoom,
+			baked: Boolean(bakedAttribute),
+			aggregationMethod: frame?.item.aggregation_method
+		});
+		if (kind === null) return null;
+		return kind === 'pop_weighted'
+			? msg.legend_overview_pop_weighted()
+			: msg.legend_overview_averaged();
+	});
+	const scaleCaveat = $derived(
+		[
+			fixed ? `Fixed ${fixed.domain[0]}–${fixed.domain[1]} scale` : null,
+			scaleNote(scale, values, classification.classes),
+			overviewNote
+		]
+			.filter(Boolean)
+			.join(' · ') || null
+	);
+	const cityValue = $derived.by(() => {
+		const kpi = selectedMetric?.kpi;
+		const data = cityValueQuery.data;
+		if (!kpi || !data || data.resultSetId !== kpi.item.result_set_id) return null;
+		const value = data.values.find(Number.isFinite);
+		return value === undefined
+			? null
+			: {
+					value,
+					label: selectedMetric!.label,
+					unitLabel: selectedMetric!.unitLabel,
+					basisNote: kpi.basisNote
+				};
+	});
+	const indicatorStatus = $derived.by(() => {
+		const statuses = [manifest()?.map_indicators.status, manifest()?.city_indicators.status];
+		for (const status of ['updating', 'failed', 'stale', 'available'] as const) {
+			if (statuses.includes(status)) return status;
+		}
+		return 'absent' as const;
+	});
+
+	return {
+		get metrics() {
+			return metrics;
+		},
+		get selectedFamilyKey() {
+			return selectedMetric?.key ?? null;
+		},
+		get selectedMetric() {
+			return selectedMetric;
+		},
+		get selectedItem() {
+			return selectedItem;
+		},
+		get indicatorStatus() {
+			return indicatorStatus;
+		},
+		get hasMapIndicators() {
+			return (manifest()?.map_indicators.items?.length ?? 0) > 0;
+		},
+		get hasCityIndicators() {
+			return (manifest()?.city_indicators.items?.length ?? 0) > 0;
+		},
+		get indicatorVisible() {
+			return indicatorVisible;
+		},
+		get metricLabel() {
+			return selectedMetric?.label ?? selectedItem?.name ?? '';
+		},
+		get metricLoading() {
+			return heldFrame.isLoading;
+		},
+		get cityValue() {
+			return cityValue;
+		},
+		get values() {
+			return values;
+		},
+		get scale() {
+			return scale;
+		},
+		get selection() {
+			return selection;
+		},
+		get frame() {
+			return frame;
+		},
+		get grainLayer() {
+			return grainLayer;
+		},
+		get bakedAttribute() {
+			return bakedAttribute;
+		},
+		get switching() {
+			return heldFrame.isStale;
+		},
+		get emptyBelow() {
+			return emptyBelow;
+		},
+		get paintedGrain() {
+			return frame?.grain ?? grain;
+		},
+		get paintedLabel() {
+			return paintedLabel;
+		},
+		get paintedUnit() {
+			return paintedUnit;
+		},
+		get scaleCaveat() {
+			return scaleCaveat;
+		},
+		selectFamily,
+		setIndicatorVisible: (visible) => (indicatorVisible = visible),
+		setMapZoom: (zoom) => (mapZoom = zoom)
+	};
+}
