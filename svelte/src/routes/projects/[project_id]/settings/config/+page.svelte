@@ -10,12 +10,7 @@
 	import { Button } from '$lib/components/ui/button';
 	import { StatusPill } from '$lib/components/ui/status-pill';
 	import { FileDropzone } from '$lib/components/ui/file-dropzone';
-	import {
-		YamlEditor,
-		toYaml,
-		type YamlResult,
-		type YamlIssue
-	} from '$lib/components/ui/yaml-editor';
+	import { YamlEditor, type YamlResult, type YamlIssue } from '$lib/components/ui/yaml-editor';
 
 	// Edit the whole project draft as YAML — a view over the SAME draft the forms
 	// edit (single source of truth). On a valid parse the editor writes the parsed
@@ -29,7 +24,10 @@
 	// on mount with the server-rendered ANNOTATED YAML (blank-line section spacing
 	// + the single comment catalog). The annotate endpoint renders the CURRENT
 	// config, so what you see == what you download — no draft-lag.
-	let editorValue = $state(untrack(() => toYaml(projectStore.config)));
+	// JSON is valid YAML 1.2, so this dependency-free fallback is immediately
+	// editable while the annotated server representation is in flight. The full
+	// YAML parser/validator stays behind the editor's activation boundary.
+	let editorValue = $state(untrack(() => JSON.stringify(projectStore.config, null, 2)));
 
 	async function fetchAnnotated(): Promise<string> {
 		const { data, error } = await api.POST('/api/v1/config/annotate', {

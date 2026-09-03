@@ -11,7 +11,9 @@ architectural programme is ADR
 the deterministic release gates, authoritative artifact read model, atomic
 result-generation publication, artifact-driven workspace, focused runes controllers,
 locally owned UI primitive boundary, and typed project navigation registry are
-implemented. Measured bundle work remains a subsequent independently qualified phase.
+implemented. Heavy map, chart, editor, analysis-panel and notification renderers
+cross a shared, retryable client-activation boundary and are measured from Vite's
+emitted dependency graph rather than inferred from source imports.
 
 ## Why this doc exists
 

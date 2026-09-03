@@ -84,24 +84,44 @@ function fileMetrics(files) {
 	return { raw, gzip, brotli };
 }
 
-function routeMetrics(route) {
-	const entries = collectStaticEntries([appEntry, ...route.nodes.map(generatedNodeKey)]);
+function emittedFiles(entries) {
 	const files = new Set();
-	const dynamicEntries = new Set();
 	for (const key of entries) {
 		const entry = manifest[key];
 		files.add(entry.file);
 		for (const css of entry.css ?? []) files.add(css);
+	}
+	return files;
+}
+
+function routeMetrics(route) {
+	const entries = collectStaticEntries([appEntry, ...route.nodes.map(generatedNodeKey)]);
+	const files = emittedFiles(entries);
+	const dynamicEntries = new Set();
+	for (const key of entries) {
+		const entry = manifest[key];
 		// The app entry dynamically imports every SvelteKit route. Those are route
 		// discovery entries, not deferred work owned by the route being measured.
 		if (key !== appEntry) {
 			for (const dynamic of entry.dynamicImports ?? []) dynamicEntries.add(dynamic);
 		}
 	}
+	const deferred = [...dynamicEntries]
+		.map((key) => {
+			const activatedEntries = collectStaticEntries([key]);
+			const activatedFiles = emittedFiles(activatedEntries);
+			const incrementalFiles = new Set([...activatedFiles].filter((file) => !files.has(file)));
+			return {
+				entry: manifest[key].src ?? manifest[key].name ?? key,
+				incremental: { files: incrementalFiles.size, ...fileMetrics(incrementalFiles) }
+			};
+		})
+		.sort((a, b) => b.incremental.brotli - a.incremental.brotli);
 	return {
 		path: route.path,
 		initial: { files: files.size, ...fileMetrics(files) },
-		deferredEntryCount: dynamicEntries.size
+		deferredEntryCount: dynamicEntries.size,
+		deferred
 	};
 }
 
@@ -114,7 +134,7 @@ function git(args) {
 }
 
 const report = {
-	schemaVersion: 1,
+	schemaVersion: 2,
 	commit: git(['rev-parse', 'HEAD']),
 	node: process.version,
 	pinnedNode: readFileSync(resolve(root, '.node-version'), 'utf8').trim(),
