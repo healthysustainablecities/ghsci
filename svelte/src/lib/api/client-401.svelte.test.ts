@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { isAuthPath, loginUrl } from '$lib/nav/authPaths';
+import { unauthorizedRedirectUrl } from './client';
 
 // The 401 redirect policy, stated as the two predicates the middleware uses.
 // Tested here rather than through the interceptor because the interceptor
@@ -30,5 +31,26 @@ describe('401 redirect policy (21_MULTI_USER.md §9.3)', () => {
 		expect(loginUrl('/projects/db01b6a3?tab=region')).toBe(
 			'/login?next=%2Fprojects%2Fdb01b6a3%3Ftab%3Dregion'
 		);
+	});
+
+	it('applies one policy to generated and bespoke transports', () => {
+		expect(
+			unauthorizedRedirectUrl(
+				401,
+				'/api/v1/projects/p/results',
+				'/projects/p/analysis',
+				'?metric=walkability'
+			)
+		).toBe('/login?next=%2Fprojects%2Fp%2Fanalysis%3Fmetric%3Dwalkability');
+		expect(unauthorizedRedirectUrl(401, '/api/v1/auth/me', '/projects/p/analysis', '')).toBeNull();
+		expect(
+			unauthorizedRedirectUrl(401, '/api/v1/projects/p/results', '/invite', '?token=secret')
+		).toBeNull();
+		expect(
+			unauthorizedRedirectUrl(401, '/api/v1/projects/p/results', '/projects/p', '', true)
+		).toBeNull();
+		expect(
+			unauthorizedRedirectUrl(403, '/api/v1/projects/p/results', '/projects/p', '')
+		).toBeNull();
 	});
 });

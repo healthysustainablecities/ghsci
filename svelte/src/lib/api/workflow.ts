@@ -7,6 +7,7 @@
 import { createQuery } from '@tanstack/svelte-query';
 import { api } from '$lib/api/client';
 import { queryKeys } from '$lib/api/queryKeys';
+import { throwApiProblem } from '$lib/api/submit';
 import type { components } from '$lib/api/schema';
 
 export type WorkflowScope = 'required' | 'phase_only' | 'through_descendants';
@@ -91,10 +92,13 @@ export function projectWorkflowStateQuery(projectId: () => string | null) {
 			},
 			queryFn: async (): Promise<WorkflowState | null> => {
 				if (!id) return null;
-				const { data, error } = await api.GET('/api/v1/projects/{project_id}/workflow-state', {
-					params: { path: { project_id: id } }
-				});
-				if (error) throw error;
+				const { data, error, response } = await api.GET(
+					'/api/v1/projects/{project_id}/workflow-state',
+					{
+						params: { path: { project_id: id } }
+					}
+				);
+				if (error) throwApiProblem(error, response);
 				return data ?? null;
 			}
 		};
@@ -115,10 +119,10 @@ export function workflowRunDetailQuery(workflowRunId: () => string | null, open:
 				isWorkflowTerminal(query.state.data?.status ?? undefined) ? false : 1500,
 			queryFn: async (): Promise<WorkflowState | null> => {
 				if (!id) return null;
-				const { data, error } = await api.GET('/api/v1/workflow-runs/{workflow_run_id}', {
+				const { data, error, response } = await api.GET('/api/v1/workflow-runs/{workflow_run_id}', {
 					params: { path: { workflow_run_id: id } }
 				});
-				if (error) throw error;
+				if (error) throwApiProblem(error, response);
 				return data ?? null;
 			}
 		};

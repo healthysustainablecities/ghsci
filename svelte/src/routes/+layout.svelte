@@ -18,6 +18,7 @@
 	import { isAuthPath, loginUrl } from '$lib/nav/authPaths';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
+	import { shouldRetryQuery } from '$lib/api/submit';
 
 	let { children }: { children: Snippet } = $props();
 
@@ -32,7 +33,7 @@
 				staleTime: 30_000,
 				gcTime: 5 * 60_000,
 				refetchOnWindowFocus: false,
-				retry: 1
+				retry: shouldRetryQuery
 			}
 		}
 	});

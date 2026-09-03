@@ -1,7 +1,7 @@
 import type { QueryClient } from '@tanstack/svelte-query';
 import { api } from '$lib/api/client';
 import { queryKeys } from '$lib/api/queryKeys';
-import { problemMessage } from '$lib/api/submit';
+import { unwrap } from '$lib/api/submit';
 import { projectStore } from '$lib/stores/project.svelte';
 
 /**
@@ -26,10 +26,12 @@ export async function deleteProjectAndReconcile(
 	name: string,
 	queryClient: QueryClient
 ): Promise<string> {
-	const { data, error } = await api.DELETE('/api/v1/projects/{project_id}', {
-		params: { path: { project_id: id } }
-	});
-	if (error || !data) throw new Error(problemMessage(error, `Could not delete “${name}”.`));
+	const data = unwrap(
+		await api.DELETE('/api/v1/projects/{project_id}', {
+			params: { path: { project_id: id } }
+		}),
+		`Could not delete “${name}”.`
+	);
 	if (projectStore.id === id) projectStore.close();
 	await Promise.all([
 		queryClient.invalidateQueries({ queryKey: queryKeys.projects() }),

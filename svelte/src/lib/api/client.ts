@@ -26,28 +26,48 @@ function safeNext(pathname: string, search: string): string {
 
 let redirecting = false;
 
+/** Pure policy boundary, exported so every transport can share one tested
+ *  decision without needing to simulate browser navigation. */
+export function unauthorizedRedirectUrl(
+	status: number,
+	requestPathname: string,
+	currentPathname: string,
+	currentSearch: string,
+	alreadyRedirecting = false
+): string | null {
+	if (status !== 401 || requestPathname.startsWith(AUTH_PREFIX)) return null;
+	if (alreadyRedirecting || isAuthPath(currentPathname)) return null;
+	return loginUrl(safeNext(currentPathname, currentSearch));
+}
+
+function applyAuthPolicy(response: Response, requestUrl: string | URL): Response {
+	if (typeof window === 'undefined') return response;
+	const requestPathname = new URL(String(requestUrl), window.location.origin).pathname;
+	const destination = unauthorizedRedirectUrl(
+		response.status,
+		requestPathname,
+		window.location.pathname,
+		window.location.search,
+		redirecting
+	);
+	if (destination) {
+		redirecting = true;
+		window.location.assign(destination);
+	}
+	return response;
+}
+
 api.use({
 	onResponse({ response, request }) {
-		if (typeof window === 'undefined') return response;
-		if (response.status !== 401) return response;
-
-		const url = new URL(request.url);
-		// Auth endpoints render their own errors; never redirect on them.
-		if (url.pathname.startsWith(AUTH_PREFIX)) return response;
-		// Never navigate away from a pre-session page, and never twice.
-		//
-		// `isAuthPath`, not a bare '/login' check: /invite is mid-signup, and a
-		// 401 from ANY other request — the project store resuming the previous
-		// user's draft, say — used to throw the user off the invite page to the
-		// sign-in form before they could create their account. They then had a
-		// perfectly good invite link that appeared to "go to login", and asking
-		// for a new token reproduced it exactly. These pages render their own
-		// errors; nothing here should move them.
-		if (redirecting || isAuthPath(window.location.pathname)) return response;
-
-		redirecting = true;
-		const next = safeNext(window.location.pathname, window.location.search);
-		window.location.assign(loginUrl(next));
-		return response;
+		return applyAuthPolicy(response, request.url);
 	}
 });
+
+/** Same-origin transport for payloads that openapi-fetch cannot represent
+ *  (currently framed binary indicator columns). Session cookies still ride on
+ *  native fetch; this wrapper gives those requests the exact same 401 policy. */
+export async function apiFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+	const response = await fetch(input, init);
+	const requestUrl = input instanceof Request ? input.url : input;
+	return applyAuthPolicy(response, requestUrl);
+}

@@ -10,7 +10,7 @@ import { browser } from '$app/environment';
 import { createQuery } from '@tanstack/svelte-query';
 import { api } from '$lib/api/client';
 import { queryKeys } from '$lib/api/queryKeys';
-import { problemMessage } from '$lib/api/submit';
+import { unwrap } from '$lib/api/submit';
 import type { components } from '$lib/api/schema';
 
 export type Incident = components['schemas']['IncidentResponse'];
@@ -27,11 +27,11 @@ export function runDiagnosticsQuery(runId: () => string | null) {
 		enabled: browser && !!runId(),
 		staleTime: 60_000,
 		queryFn: async (): Promise<RunDiagnostics> => {
-			const { data, error } = await api.GET('/api/v1/runs/{run_id}/diagnostics', {
-				params: { path: { run_id: runId() as string } }
-			});
-			if (error || !data) throw new Error(problemMessage(error));
-			return data;
+			return unwrap(
+				await api.GET('/api/v1/runs/{run_id}/diagnostics', {
+					params: { path: { run_id: runId() as string } }
+				})
+			);
 		}
 	}));
 }

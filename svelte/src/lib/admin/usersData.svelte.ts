@@ -11,7 +11,7 @@ import { withRecentMfa } from '$lib/admin/recentMfa.svelte';
 import type { UserRow, UserSummary } from '$lib/admin/usersTable';
 import { api } from '$lib/api/client';
 import { queryKeys } from '$lib/api/queryKeys';
-import { problemMessage } from '$lib/api/submit';
+import { problemMessage, throwApiProblem } from '$lib/api/submit';
 
 export interface UsersSnapshot {
 	rows: UserRow[];
@@ -34,9 +34,9 @@ export function adminUsersQuery() {
 		queryKey: queryKeys.adminUsers(),
 		enabled: browser,
 		queryFn: async (): Promise<UsersSnapshot> => {
-			const { data, error } = await api.GET('/api/v1/admin/users', {});
+			const { data, error, response } = await api.GET('/api/v1/admin/users', {});
 			if (error || !data) {
-				throw new Error(problemMessage(error, 'Could not load users.'));
+				throwApiProblem(error, response, 'Could not load users.');
 			}
 			// Deploy-skew guard, deliberately BEYOND the generated type: assets
 			// outlive a deploy, so a new bundle can face an old server whose
@@ -62,7 +62,8 @@ export function sweepStatusQuery(enabled: () => boolean) {
 		queryKey: queryKeys.adminSweep(),
 		enabled: browser && enabled(),
 		queryFn: async (): Promise<SweepStatus | null> => {
-			const { data } = await api.GET('/api/v1/admin/users/usage/refresh', {});
+			const { data, error, response } = await api.GET('/api/v1/admin/users/usage/refresh', {});
+			if (error) throwApiProblem(error, response, 'Could not read storage measurement progress.');
 			return (data as SweepStatus | undefined) ?? null;
 		},
 		refetchInterval: (query) => (query.state.data?.running ? 2000 : false)
