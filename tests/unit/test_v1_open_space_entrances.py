@@ -5,6 +5,7 @@ to the sampled boundary, and the fallback is flagged. legacy_v0 keeps the
 
 from __future__ import annotations
 
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -23,7 +24,12 @@ from ghsci.indicators.methodology import resolve_methodology
 pytestmark = pytest.mark.unit
 
 V0 = resolve_methodology("legacy_v0")
-V1 = resolve_methodology("v1")
+V1 = replace(resolve_methodology("v1"), entrance_first=True)
+"""No SHIPPED methodology enables entrance-first — v1 keeps the published
+open-space model (see docs/architecture/METHODOLOGY_DECISIONS.md). The
+behaviour is implemented and stays covered here against an explicitly
+constructed policy, so it is ready if the entrance question is revisited with
+real entrance data, and so turning it on cannot land untested."""
 
 
 def _spec(type_slug: str = "open_space") -> SimpleNamespace:

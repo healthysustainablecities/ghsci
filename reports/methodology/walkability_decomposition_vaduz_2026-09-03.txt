@@ -1,0 +1,49 @@
+Walkability v0 -> v1 decomposition, Vaduz, 2026-09-03
+=====================================================
+
+pop_walkability is a sum of within-city z-scores, so the region figure
+decomposes exactly:
+
+    pop_walkability = sum_c (population-weighted mean_c - mu_c) / sigma_c
+
+Each component contributes one term; a term moves because the component's
+weighted mean moved, because the sample-point mean it is measured against
+moved, or because the spread it is divided by moved.
+
+mu and sigma are taken over SAMPLE POINTS, which is why this needed a run with
+GHSCI_PERSIST_SAMPLE_GRAIN=1 -- those results are compute intermediates and are
+not normally written. Both arms were run into one GHSCI_SWEEP_DIR against the
+same project, so the two are aligned per feature.
+
+The RECONSTRUCTED / STORED / check lines below verify the decomposition against
+the published figure before any of it is believed. Both arms match exactly.
+
+Reproducing it: run the two arms as above, then for each component take the
+sample-point result set's mean and stdev (ddof=1, matching pandas .std()) and
+the region-grain population-weighted value, and evaluate the formula. The v0
+arm's result sets survive as status='superseded' in the same database, so both
+arms are readable from the final project.duckdb -- distinguish them by
+parameters_json.methodology, which v1 stamps and v0 deliberately does not.
+
+component              arm          pop-wtd mean           mu        sigma      term  n
+pop_density            legacy_v0       1614.0499    1525.2745     368.3609   +0.2410  6357
+intersection_density   legacy_v0        162.1319     159.6821      12.6091   +0.1943  6357
+daily_living           legacy_v0          1.8179       1.6528       0.8656   +0.1907  6357
+                       legacy_v0                              RECONSTRUCTED   +0.6260
+                       legacy_v0                                    STORED     0.626
+                       legacy_v0                                     check MATCHES
+
+pop_density            v1              1602.6827    1475.7140     415.8690   +0.3053  4956
+intersection_density   v1               161.7990     158.1648      14.4814   +0.2510  4956
+daily_living           v1                 1.7780       1.5466       0.8781   +0.2635  4956
+                       v1                                     RECONSTRUCTED   +0.8198
+                       v1                                           STORED    0.8198
+                       v1                                            check MATCHES
+
+=== what moved ===
+pop_walkability shift: +0.1938
+
+component                d(term)  d(pop-wtd mean)      d(mu)   d(sigma)
+pop_density              +0.0643         -11.3672   -49.5605   +47.5081
+intersection_density     +0.0567          -0.3329    -1.5173    +1.8724
+daily_living             +0.0728          -0.0399    -0.1062    +0.0124

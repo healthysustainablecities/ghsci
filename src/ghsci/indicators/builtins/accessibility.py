@@ -434,19 +434,30 @@ def _load_sample_point_endpoints(
     return out
 
 
-#: Spacing of pseudo entry points along a polygon destination's boundary —
-#: the published GHSCI methodology (legacy v0 ``_06``: "Generate a point every
-#: 20m along a park outlines", ``ST_LineInterpolatePoint`` over the exterior
-#: ring). Access to a park is access to its EDGE, not its centroid: a
+#: Fallbacks for the open-space entry geometry when no policy is supplied
+#: (direct kernel use and unit tests). The values themselves — and the reasons
+#: they are what they are — live on ``MethodologyPolicy``
+#: (``open_space_entry_interval_m`` / ``open_space_network_gate_m``), so a
+#: deployment tunes them in one documented place rather than by editing a
+#: kernel. Access to a park is access to its EDGE, not its centroid: a
 #: centroid/representative-point collapse overstates distances in proportion
-#: to park size (measured on Las Palmas: large-park access 0.38× legacy).
+#: to park size (measured on Las Palmas: large-park access 0.38x legacy).
 _POLYGON_ENTRY_INTERVAL_M = 20.0
-
-#: A polygon entry point further than this from any street is not a usable entrance.
-#: Legacy's open-space gate (``_06``: ``ST_DWithin(n.geom, l.geom, 30)``, whence the
-#: ``aos_public_*_nodes_30m_line`` table names). Without it, a boundary point in the middle
-#: of a ravine still snaps to *some* edge and lets the park be "reached" from there.
 _POLYGON_ENTRY_NETWORK_GATE_M = 30.0
+
+
+def _entry_interval_m(policy: Any) -> float:
+    return float(
+        getattr(policy, "open_space_entry_interval_m", None)
+        or _POLYGON_ENTRY_INTERVAL_M
+    )
+
+
+def _entry_gate_m(policy: Any) -> float:
+    return float(
+        getattr(policy, "open_space_network_gate_m", None)
+        or _POLYGON_ENTRY_NETWORK_GATE_M
+    )
 
 
 def _polygon_entry_points(
@@ -521,7 +532,9 @@ def _filter_destinations(
             continue
         metric_geom = _reproject(geom, src_crs=src_crs, dst_crs=network_crs)
         if entrance_first:
-            crossings = _boundary_crossings(edge_index, metric_geom)
+            crossings = _boundary_crossings(
+                edge_index, metric_geom, _entry_interval_m(policy)
+            )
             if stats is not None:
                 stats["entry_polygons"] = stats.get("entry_polygons", 0) + 1
             if crossings:
@@ -537,13 +550,15 @@ def _filter_destinations(
                 )
         yield from _points_near_network(
             edge_index,
-            list(_polygon_entry_points(metric_geom)),
-            _POLYGON_ENTRY_NETWORK_GATE_M,
+            list(_polygon_entry_points(metric_geom, _entry_interval_m(policy))),
+            _entry_gate_m(policy),
         )
 
 
 def _boundary_crossings(
-    edge_index: _EdgeIndex, polygon: Any
+    edge_index: _EdgeIndex,
+    polygon: Any,
+    interval_m: float = _POLYGON_ENTRY_INTERVAL_M,
 ) -> list[shapely.geometry.Point]:
     """Points where routable edges cross ``polygon``'s boundary — every ring,
     holes included (an inner courtyard reached by a path is an entrance too).
@@ -574,7 +589,7 @@ def _boundary_crossings(
             if part.geom_type == "Point":
                 points.append(part)
             elif part.geom_type == "LineString":
-                points.extend(_sample_along(part, _POLYGON_ENTRY_INTERVAL_M))
+                points.extend(_sample_along(part, interval_m))
     return points
 
 
