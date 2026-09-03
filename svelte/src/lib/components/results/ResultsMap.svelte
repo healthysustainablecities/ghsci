@@ -61,7 +61,6 @@
 		visible = true,
 		manifestLayers = [],
 		manifestVersion = null,
-		dataAttributions = [],
 		onZoom
 	}: {
 		projectId: string;
@@ -119,10 +118,6 @@
 		 *  when the caller wants results alone. */
 		manifestLayers?: (LayerManifestEntry & { visible: boolean })[];
 		manifestVersion?: string | null;
-		/** Source credit for the data on this map (ODbL for OpenStreetMap, plus
-		 *  whatever each GTFS feed requires). Comes from the layers manifest, so
-		 *  adding a source cannot silently drop its attribution. */
-		dataAttributions?: string[];
 		/** Live camera zoom, reported on load and after every zoom movement —
 		 *  the legend uses it to say when overview blocks (z < native_min_zoom)
 		 *  are on screen. Optional: headless/test hosts omit it. */
@@ -463,7 +458,6 @@
 	loading={regionLoading}
 	showFitControl
 	showStyleControl
-	{dataAttributions}
 >
 	<!-- Inputs first: lower in the draw order, so the indicator surface paints on
 		 top of the context it was computed from. -->

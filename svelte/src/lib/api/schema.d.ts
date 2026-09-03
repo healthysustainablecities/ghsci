@@ -3143,11 +3143,6 @@ export interface components {
             version?: string | null;
             /** Has Data */
             has_data: boolean;
-            /**
-             * Attributions
-             * @default []
-             */
-            attributions: string[];
             /** Layers */
             layers: components["schemas"]["LayerManifestEntry"][];
             /**
