@@ -1,0 +1,98 @@
+"""Typed config for the project's aggregation support (the analysis lattice).
+
+The aggregation support is the polygon layer every grid-grain result reports
+on — the choropleth cells, the ``grid_cell`` grain of the indicator pyramid
+(``sample_point ⊂ grid_cell ⊂ region``). It is a project-level choice,
+independent of any single data source: population and every other gridded
+source are *allocated onto it* (area-weighted, mass-conserving), which is why
+these knobs live in their own section rather than under ``population`` where
+they historically started (the grid was born as "how to grid GHS-POP").
+
+A discriminated union keeps each method's knobs on its own variant, so
+impossible states (a cell size under ``canonical``, a lattice name under
+``metric_regular``) are unrepresentable rather than validated away.
+Discriminator values keep the legacy ``grid_method`` strings so stored drafts
+migrate by key moves alone (``settings/draft.py``), and field names keep the
+``RasterGridLoaderParams`` wire names so the resolver threads them by one
+``model_dump()`` spread plus a single ``method`` → ``grid_method`` rename.
+
+Future variant, deliberately not built yet: ``method="zones"`` — user-uploaded
+aggregation polygons (neighbourhoods, administrative areas) referencing an
+uploaded file plus its id/name fields. The downstream pipeline binds sample
+points to cells by spatial containment and walks stored relationships, so any
+polygon support slots in; only deterministic feature identity is zones-specific
+work.
+"""
+
+from __future__ import annotations
+
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+_CONFIG = ConfigDict(extra="forbid", use_attribute_docstrings=True)
+
+
+class RegularGridAggregation(BaseModel):
+    """A uniform metric fishnet, built per project (the default)."""
+
+    model_config = _CONFIG
+
+    method: Literal["metric_regular"] = "metric_regular"
+    """Uniform ``grid_size_m`` metric fishnet with area-weighted,
+    mass-conserving allocation. Its geometry is independent of any source
+    product."""
+
+    grid_size_m: float = Field(default=100.0, gt=0)
+    """Cell size in metres. The 100 m default matches the published GHSCI
+    method; ADR 0002 records 250–300 m as already inside the MAUP-insensitive
+    regime for population-weighted access indicators."""
+
+    grid_crs: str | None = Field(
+        default=None, json_schema_extra={"x-ui": {"advanced": True}}
+    )
+    """Metric CRS the fishnet is built in. Optional — unset falls back to the
+    region's auto-picked local UTM zone. Advanced setting."""
+
+
+class CanonicalGridAggregation(BaseModel):
+    """The registered, content-addressed lattice of record (ADR 0002)."""
+
+    model_config = _CONFIG
+
+    method: Literal["canonical"]
+    """Allocate onto the registered lattice named by ``active_grid_name`` —
+    cell identity is a property of the earth, not of this raster or this
+    project."""
+
+    active_grid_name: str = "g1_mollweide_100m"
+    """Name of the canonical lattice (the registry *name*, not the ``grid_id``
+    digest: the digest is derived from the named definition and stamped on
+    every emitted cell, so the data itself carries the identity and an operator
+    never pastes a hash; the registry is append-only, so a name resolves to the
+    same lattice forever). Defaults to ``g1``, the one registered lattice."""
+
+
+class NativeGridAggregation(BaseModel):
+    """The population product's own pixel lattice (legacy-parity mode)."""
+
+    model_config = _CONFIG
+
+    method: Literal["raster_pixels"]
+    """One cell per source pixel — native and lossless, but the spatial
+    support changes when the population product changes. This is the one
+    method that couples the aggregation support to a source."""
+
+
+AggregationConfig = Annotated[
+    RegularGridAggregation | CanonicalGridAggregation | NativeGridAggregation,
+    Field(discriminator="method"),
+]
+
+
+__all__ = [
+    "AggregationConfig",
+    "CanonicalGridAggregation",
+    "NativeGridAggregation",
+    "RegularGridAggregation",
+]

@@ -137,11 +137,11 @@ class AnalysisStateService:
             "target_year": config.target_year,
             "country": _model_dict(config.country),
             "sources": _model_dict(config.sources),
-            # Grid-processing knobs, not source identity — `sources.population`
-            # carries the dataset, `population` carries how its pixels become
-            # cells. Omitting this section let a lattice switch leave the digest
-            # byte-identical, and the map kept reporting "current" while built
-            # on the previous grid.
+            # The lattice (`aggregation`) and the value knobs (`population`,
+            # minus `threshold`) both feed `apply_resolution.raster_grid_params`
+            # — omitting either would let a lattice or rounding switch leave the
+            # digest byte-identical while the map reports "current" against the
+            # previous grid.
             #
             # `threshold` is excluded, matching the exclude= in
             # `apply_resolution.raster_grid_params` exactly: it is a client-side
@@ -150,6 +150,7 @@ class AnalysisStateService:
             # display toggle invalidate the build and force a full re-apply.
             # The rule for this payload is what ingestion consumes, not what the
             # section happens to contain.
+            "aggregation": _model_dict(config.aggregation),
             "population": config.population.model_dump(
                 mode="json", by_alias=True, exclude={"threshold"}
             ),

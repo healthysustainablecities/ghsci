@@ -21,6 +21,7 @@ from ghsci.settings.accessibility import (
     PoiConfig,
     SamplePointsConfig,
 )
+from ghsci.settings.aggregation import AggregationConfig, RegularGridAggregation
 from ghsci.settings.indicators import IndicatorSettings
 from ghsci.settings.population import PopulationConfig
 from ghsci.settings.region import RegionDefinition
@@ -157,12 +158,19 @@ class ProjectConfig(BaseModel):
     *definition* stays fixed-legacy and non-configurable; this exposes only the
     area threshold."""
 
+    aggregation: AggregationConfig = RegularGridAggregation()
+    """The project's aggregation support — the analysis lattice every
+    grid-grain result reports on (choropleth cells, the ``grid_cell`` grain of
+    the indicator pyramid). A project-level choice independent of any data
+    source; population and every other gridded source are allocated onto it.
+    Threaded to ``RasterGridLoader`` by the same typed channel as
+    ``sample_points`` / ``open_space``. See ``ghsci.settings.aggregation``."""
+
     population: PopulationConfig = PopulationConfig()
-    """Operator-facing population grid-processing knobs (cell construction + the
-    per-cell value filter). The dataset *source* (upload / auto-fetch) is on
-    ``sources.population``; these are the processing knobs, threaded to
-    ``RasterGridLoader`` by the same typed channel as ``sample_points`` /
-    ``open_space``."""
+    """Operator-facing population value knobs (``round_value`` + the map
+    display ``threshold``). The dataset *source* (upload / auto-fetch) is on
+    ``sources.population``; the analysis lattice is the ``aggregation``
+    section."""
 
     documentation: ProjectDocumentation = ProjectDocumentation()
 

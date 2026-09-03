@@ -41,13 +41,57 @@ _OBSOLETE_STREET_NETWORK_KEYS: frozenset[str] = frozenset(
     }
 )
 
+# The analysis-grid knobs moved from ``population`` to the top-level
+# ``aggregation`` discriminated union (the lattice is a project-level choice,
+# not a population-processing detail). Discriminator values kept the legacy
+# ``grid_method`` strings, so the move is a pure key relocation: only the keys
+# valid for the selected variant are carried, and only when non-None — an old
+# draft legitimately holds ``grid_size_m: null`` (the deleted validator nulled
+# it off-metric) where the new field is non-optional, and an orphan
+# ``active_grid_name`` under a non-canonical method was carried-but-unused.
+_LEGACY_POPULATION_GRID_KEYS: tuple[str, ...] = (
+    "grid_method",
+    "grid_size_m",
+    "grid_crs",
+    "active_grid_name",
+)
+_AGGREGATION_VARIANT_KEYS: dict[object, tuple[str, ...]] = {
+    "metric_regular": ("grid_size_m", "grid_crs"),
+    "canonical": ("active_grid_name",),
+    "raster_pixels": (),
+}
+
+
+def _migrate_population_grid(draft: dict[str, object]) -> None:
+    population = draft.get("population")
+    if not isinstance(population, dict):
+        return
+    legacy = {
+        key: population.pop(key)
+        for key in _LEGACY_POPULATION_GRID_KEYS
+        if key in population
+    }
+    if not legacy or "aggregation" in draft:
+        # Nothing to move, or the new section already exists (it wins).
+        return
+    method = legacy.get("grid_method")
+    if method is None:
+        method = "metric_regular"  # the old field's default
+    aggregation: dict[str, object] = {"method": method}
+    for key in _AGGREGATION_VARIANT_KEYS.get(method, ()):
+        if legacy.get(key) is not None:
+            aggregation[key] = legacy[key]
+    draft["aggregation"] = aggregation
+
 
 def normalize_draft(draft: dict[str, object]) -> dict[str, object]:
-    """Drop known obsolete keys so an older draft validates again.
+    """Heal known obsolete shapes so an older draft validates again.
 
     Malformed sections and unknown keys are intentionally preserved for strict
     validation to report; this is a versioned forward migration, not a general
-    sanitizer.
+    sanitizer. (A garbage legacy ``grid_method`` value flows through as a
+    ``method`` the aggregation union's tag rejects — a loud failure, by
+    design.)
 
     Returns the same dict (mutated) for convenience; a no-op when clean."""
     for key in _OBSOLETE_DRAFT_KEYS:
@@ -57,6 +101,8 @@ def normalize_draft(draft: dict[str, object]) -> dict[str, object]:
     if isinstance(street_network, dict):
         for key in _OBSOLETE_STREET_NETWORK_KEYS:
             street_network.pop(key, None)
+
+    _migrate_population_grid(draft)
 
     return draft
 
