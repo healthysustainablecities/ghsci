@@ -190,6 +190,95 @@ export async function installArtifactFixture(
 			});
 		}
 		if (path.endsWith('/workflow-state')) return json(route, null);
+		if (path.endsWith('/workspace')) {
+			const artifactStatus = (status: Status) =>
+				status === 'current'
+					? 'available'
+					: status === 'running'
+						? 'updating'
+						: status === 'stale' || status === 'failed'
+							? status
+							: 'absent';
+			const indicator = (grain: 'grid_cell' | 'region') => ({
+				slug: grain === 'grid_cell' ? 'access_to_fresh_food' : 'city_access_to_fresh_food',
+				name: 'Access to fresh food',
+				description: 'People with a fresh-food destination nearby.',
+				category: 'accessibility',
+				result_grain: grain,
+				computation_kind: 'accessibility',
+				value_type: 'numeric',
+				unit: 'percent',
+				aggregation_method: grain === 'region' ? 'population_weighted_mean' : 'mean',
+				result_set_id:
+					grain === 'region'
+						? '00000000-0000-4000-8000-000000000003'
+						: '00000000-0000-4000-8000-000000000002',
+				completed_at: '2026-01-01T12:00:00Z',
+				network_mode: 'walking'
+			});
+			const layerItems = scenario.hasLayers
+				? [
+						{
+							type_slug: 'grid_cell',
+							name: 'Population',
+							transport: 'geojson',
+							count: 4,
+							render_as: 'fill',
+							color: '#6366f1',
+							z_index: 1,
+							minzoom: 0,
+							cluster: false,
+							default_visible: true,
+							scenario_aware: false,
+							choropleth_attribute: 'population_total',
+							geojson_url: `/api/v1/projects/${FIXTURE_PROJECT_ID}/layers/grid_cell/geojson`,
+							tile_url_template: null
+						}
+					]
+				: [];
+			return json(route, {
+				schema_version: 1,
+				project_id: FIXTURE_PROJECT_ID,
+				condition: scenario.overall,
+				reason_codes: scenario.reasons ?? [],
+				active_workflow_id: scenario.overall === 'running' ? 'run-fixture' : null,
+				failed_phase_run_id: scenario.overall === 'failed' ? 'run-fixture' : null,
+				readiness: { configured: scenario.configured, runnable: scenario.configured, blockers: [] },
+				phases: [],
+				actions: !scenario.configured
+					? []
+					: scenario.overall === 'running'
+						? ['view_progress', 'cancel_workflow']
+						: scenario.overall === 'failed'
+							? ['inspect_failure', 'retry_workflow']
+							: scenario.overall === 'current'
+								? ['rerun_workflow']
+								: scenario.overall === 'stale' || scenario.overall === 'incomplete'
+									? ['update_workflow']
+									: ['run_workflow'],
+				prepared_layers: {
+					status: artifactStatus(scenario.mapLayers),
+					generation: scenario.hasLayers ? 'fixture-generation-1' : null,
+					reason_codes: scenario.reasons ?? [],
+					attributions: [],
+					items: layerItems
+				},
+				map_indicators: {
+					status: artifactStatus(scenario.results),
+					reason_codes: scenario.reasons ?? [],
+					items: scenario.hasRenderableResults ? [indicator('grid_cell')] : []
+				},
+				city_indicators: {
+					status: artifactStatus(scenario.results),
+					reason_codes: scenario.reasons ?? [],
+					items:
+						scenario.hasComputedResults && !scenario.hasRenderableResults
+							? [indicator('region')]
+							: []
+				},
+				reports: { status: 'absent', items: [] }
+			});
+		}
 		if (path.endsWith('/layers')) {
 			return json(route, {
 				project_id: FIXTURE_PROJECT_ID,
@@ -245,7 +334,43 @@ export async function installArtifactFixture(
 				]
 			});
 		}
-		if (path === '/api/v1/catalog/metrics') return json(route, { items: [] });
+		if (path === '/api/v1/catalog/metrics') {
+			const grains = scenario.hasRenderableResults
+				? [
+						{
+							grain: 'grid_cell',
+							slug: 'access_to_fresh_food',
+							label: 'Map grid',
+							unit_label: 'access score (0–100)',
+							basis_note: 'Mean across sample points.'
+						}
+					]
+				: scenario.hasComputedResults
+					? [
+							{
+								grain: 'region',
+								slug: 'city_access_to_fresh_food',
+								label: 'Whole city',
+								unit_label: '% with access',
+								basis_note: 'Population-weighted city result.'
+							}
+						]
+					: [];
+			return json(route, {
+				items: grains.length
+					? [
+							{
+								key: 'fresh_food_access',
+								label: 'Access to fresh food',
+								summary: 'People with a fresh-food destination nearby.',
+								unit_label: '% with access',
+								topic_label: 'Access to destinations',
+								grains
+							}
+						]
+					: []
+			});
+		}
 		if (path === '/api/v1/catalog/enums') return json(route, { countries: [] });
 		if (path === '/api/v1/regions/preview') {
 			return json(route, {

@@ -4077,6 +4077,55 @@
         }
       }
     },
+    "/api/v1/projects/{project_id}/workspace": {
+      "get": {
+        "tags": [
+          "workspace"
+        ],
+        "summary": "Get Workspace Manifest",
+        "description": "Return the project's artifact and action capabilities in one stable read.",
+        "operationId": "get_workspace_manifest_api_v1_projects__project_id__workspace_get",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectWorkspaceManifest"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/system/admission": {
       "get": {
         "tags": [
@@ -4256,55 +4305,6 @@
             "APIKeyCookie": []
           }
         ]
-      }
-    },
-    "/api/v1/projects/{project_id}/workspace": {
-      "get": {
-        "tags": [
-          "workspace"
-        ],
-        "summary": "Get Workspace Manifest",
-        "description": "Return the project's artifact and action capabilities in one stable read.",
-        "operationId": "get_workspace_manifest_api_v1_projects__project_id__workspace_get",
-        "security": [
-          {
-            "APIKeyCookie": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "project_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Project Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProjectWorkspaceManifest"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
       }
     }
   },
@@ -5562,28 +5562,6 @@
               }
             ],
             "title": "Preview Hash"
-          },
-          "estimated_grid_cells": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Estimated Grid Cells"
-          },
-          "grid_cell_warning": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Grid Cell Warning"
           },
           "feature_id": {
             "type": "string",
@@ -7806,28 +7784,6 @@
             ],
             "title": "Preview Hash"
           },
-          "estimated_grid_cells": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Estimated Grid Cells"
-          },
-          "grid_cell_warning": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Grid Cell Warning"
-          },
           "display_name": {
             "type": "string",
             "title": "Display Name"
@@ -8011,6 +7967,123 @@
         ],
         "title": "ProjectSummary",
         "description": "A project's identity row: both the ``GET /api/v1/projects`` list item\n(web selector) and the ``save_draft`` response \u2014 the same four identity\nfields."
+      },
+      "ProjectWorkspaceManifest": {
+        "properties": {
+          "schema_version": {
+            "type": "integer",
+            "title": "Schema Version",
+            "default": 1
+          },
+          "project_id": {
+            "type": "string",
+            "title": "Project Id"
+          },
+          "condition": {
+            "type": "string",
+            "enum": [
+              "missing",
+              "current",
+              "stale",
+              "running",
+              "failed",
+              "incomplete"
+            ],
+            "title": "Condition"
+          },
+          "reason_codes": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "missing_map_layers",
+                "missing_indicator_results",
+                "settings_changed",
+                "region_changed",
+                "population_source_changed",
+                "indicator_settings_changed",
+                "upstream_output_changed",
+                "previous_run_failed"
+              ]
+            },
+            "type": "array",
+            "title": "Reason Codes"
+          },
+          "active_workflow_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Workflow Id"
+          },
+          "failed_phase_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failed Phase Run Id"
+          },
+          "readiness": {
+            "$ref": "#/components/schemas/WorkspaceReadiness"
+          },
+          "phases": {
+            "items": {
+              "$ref": "#/components/schemas/WorkspacePhase"
+            },
+            "type": "array",
+            "title": "Phases"
+          },
+          "actions": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "run_workflow",
+                "update_workflow",
+                "rerun_workflow",
+                "view_progress",
+                "cancel_workflow",
+                "inspect_failure",
+                "retry_workflow"
+              ]
+            },
+            "type": "array",
+            "title": "Actions"
+          },
+          "prepared_layers": {
+            "$ref": "#/components/schemas/WorkspaceLayerArtifacts"
+          },
+          "map_indicators": {
+            "$ref": "#/components/schemas/WorkspaceIndicatorArtifacts"
+          },
+          "city_indicators": {
+            "$ref": "#/components/schemas/WorkspaceIndicatorArtifacts"
+          },
+          "reports": {
+            "$ref": "#/components/schemas/WorkspaceReportArtifacts"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "project_id",
+          "condition",
+          "readiness",
+          "phases",
+          "actions",
+          "prepared_layers",
+          "map_indicators",
+          "city_indicators",
+          "reports"
+        ],
+        "title": "ProjectWorkspaceManifest",
+        "description": "The complete, lightweight capability contract for one project workspace."
       },
       "ProvidersResponse": {
         "properties": {
@@ -8460,18 +8533,6 @@
               }
             ],
             "title": "Simplify Tolerance"
-          },
-          "grid_size_m": {
-            "anyOf": [
-              {
-                "type": "number",
-                "exclusiveMinimum": 0.0
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Grid Size M"
           }
         },
         "additionalProperties": false,
@@ -8569,28 +8630,6 @@
               }
             ],
             "title": "Preview Hash"
-          },
-          "estimated_grid_cells": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Estimated Grid Cells"
-          },
-          "grid_cell_warning": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Grid Cell Warning"
           }
         },
         "additionalProperties": false,
@@ -10086,254 +10125,6 @@
         "title": "WorkflowStateResponse",
         "description": "What a client polls while a workflow runs.\n\nCarries execution and freshness separately for every phase, and task counts\nrather than a single percentage: the phases measure different things (tasks\nfor data preparation, indicators for computation), so one bar spanning both\nwould be a fiction."
       },
-      "ghsci__api__routes__admin__users__UserOut": {
-        "properties": {
-          "id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Id"
-          },
-          "email": {
-            "type": "string",
-            "title": "Email"
-          },
-          "display_name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Display Name"
-          },
-          "role": {
-            "type": "string",
-            "title": "Role"
-          },
-          "status": {
-            "type": "string",
-            "title": "Status"
-          },
-          "email_verified": {
-            "type": "boolean",
-            "title": "Email Verified",
-            "default": false
-          },
-          "created_at": {
-            "type": "string",
-            "format": "date-time",
-            "title": "Created At"
-          },
-          "last_login_at": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date-time"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Last Login At"
-          },
-          "totp_confirmed": {
-            "type": "boolean",
-            "title": "Totp Confirmed",
-            "default": false
-          },
-          "deletion_stage": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Deletion Stage"
-          },
-          "usage": {
-            "$ref": "#/components/schemas/UserUsage"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "id",
-          "email",
-          "display_name",
-          "role",
-          "status",
-          "email_verified",
-          "created_at",
-          "last_login_at",
-          "totp_confirmed",
-          "deletion_stage",
-          "usage"
-        ],
-        "title": "UserOut"
-      },
-      "ghsci__api__routes__auth__UserOut": {
-        "properties": {
-          "id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Id"
-          },
-          "email": {
-            "type": "string",
-            "title": "Email"
-          },
-          "display_name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Display Name"
-          },
-          "role": {
-            "type": "string",
-            "title": "Role"
-          },
-          "mfa_required": {
-            "type": "boolean",
-            "title": "Mfa Required",
-            "default": false
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "id",
-          "email",
-          "display_name",
-          "role"
-        ],
-        "title": "UserOut"
-      },
-      "ProjectWorkspaceManifest": {
-        "properties": {
-          "schema_version": {
-            "type": "integer",
-            "title": "Schema Version",
-            "default": 1
-          },
-          "project_id": {
-            "type": "string",
-            "title": "Project Id"
-          },
-          "condition": {
-            "type": "string",
-            "enum": [
-              "missing",
-              "current",
-              "stale",
-              "running",
-              "failed",
-              "incomplete"
-            ],
-            "title": "Condition"
-          },
-          "reason_codes": {
-            "items": {
-              "type": "string",
-              "enum": [
-                "missing_map_layers",
-                "missing_indicator_results",
-                "settings_changed",
-                "region_changed",
-                "population_source_changed",
-                "indicator_settings_changed",
-                "upstream_output_changed",
-                "previous_run_failed"
-              ]
-            },
-            "type": "array",
-            "title": "Reason Codes"
-          },
-          "active_workflow_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Active Workflow Id"
-          },
-          "failed_phase_run_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Failed Phase Run Id"
-          },
-          "readiness": {
-            "$ref": "#/components/schemas/WorkspaceReadiness"
-          },
-          "phases": {
-            "items": {
-              "$ref": "#/components/schemas/WorkspacePhase"
-            },
-            "type": "array",
-            "title": "Phases"
-          },
-          "actions": {
-            "items": {
-              "type": "string",
-              "enum": [
-                "run_workflow",
-                "update_workflow",
-                "rerun_workflow",
-                "view_progress",
-                "cancel_workflow",
-                "inspect_failure",
-                "retry_workflow"
-              ]
-            },
-            "type": "array",
-            "title": "Actions"
-          },
-          "prepared_layers": {
-            "$ref": "#/components/schemas/WorkspaceLayerArtifacts"
-          },
-          "map_indicators": {
-            "$ref": "#/components/schemas/WorkspaceIndicatorArtifacts"
-          },
-          "city_indicators": {
-            "$ref": "#/components/schemas/WorkspaceIndicatorArtifacts"
-          },
-          "reports": {
-            "$ref": "#/components/schemas/WorkspaceReportArtifacts"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "project_id",
-          "condition",
-          "readiness",
-          "phases",
-          "actions",
-          "prepared_layers",
-          "map_indicators",
-          "city_indicators",
-          "reports"
-        ],
-        "title": "ProjectWorkspaceManifest",
-        "description": "The complete, lightweight capability contract for one project workspace."
-      },
       "WorkspaceIndicatorArtifacts": {
         "properties": {
           "status": {
@@ -10521,6 +10312,13 @@
             "type": "array",
             "title": "Reason Codes"
           },
+          "attributions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Attributions"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/LayerManifestEntry"
@@ -10659,6 +10457,137 @@
           "completed_at"
         ],
         "title": "WorkspaceReportDescriptor"
+      },
+      "ghsci__api__routes__admin__users__UserOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "email": {
+            "type": "string",
+            "title": "Email"
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "role": {
+            "type": "string",
+            "title": "Role"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "email_verified": {
+            "type": "boolean",
+            "title": "Email Verified",
+            "default": false
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "last_login_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Login At"
+          },
+          "totp_confirmed": {
+            "type": "boolean",
+            "title": "Totp Confirmed",
+            "default": false
+          },
+          "deletion_stage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deletion Stage"
+          },
+          "usage": {
+            "$ref": "#/components/schemas/UserUsage"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "email",
+          "display_name",
+          "role",
+          "status",
+          "email_verified",
+          "created_at",
+          "last_login_at",
+          "totp_confirmed",
+          "deletion_stage",
+          "usage"
+        ],
+        "title": "UserOut"
+      },
+      "ghsci__api__routes__auth__UserOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "email": {
+            "type": "string",
+            "title": "Email"
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "role": {
+            "type": "string",
+            "title": "Role"
+          },
+          "mfa_required": {
+            "type": "boolean",
+            "title": "Mfa Required",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "email",
+          "display_name",
+          "role"
+        ],
+        "title": "UserOut"
       }
     },
     "securitySchemes": {

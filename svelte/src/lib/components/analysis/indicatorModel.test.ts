@@ -1,24 +1,25 @@
 import { describe, expect, it } from 'vitest';
-import type { IndicatorListItem } from '$lib/api/indicators';
 import type { PublishedMetric } from '$lib/api/metrics';
+import type { WorkspaceIndicatorDescriptor } from '$lib/api/workspace';
 import { buildPickableMetrics } from './indicatorModel';
 
-function item(partial: Partial<IndicatorListItem> & { slug: string }): IndicatorListItem {
+function item(
+	partial: Partial<WorkspaceIndicatorDescriptor> & { slug: string }
+): WorkspaceIndicatorDescriptor {
 	return {
 		name: partial.slug,
 		description: null,
 		category: null,
 		result_grain: 'grid_cell',
+		computation_kind: 'accessibility',
 		value_type: 'numeric',
 		unit: null,
-		execution_order: 0,
-		parameters_schema: {},
-		computed: true,
-		result_set_id: null,
+		aggregation_method: null,
+		result_set_id: `00000000-0000-4000-8000-${partial.slug.padEnd(12, '0').slice(0, 12)}`,
 		completed_at: null,
-		network_mode: null,
+		network_mode: 'walking',
 		...partial
-	} as IndicatorListItem;
+	};
 }
 
 function metric(partial: Partial<PublishedMetric> & { key: string }): PublishedMetric {
@@ -78,10 +79,10 @@ describe('buildPickableMetrics', () => {
 		expect(built).toEqual([]);
 	});
 
-	it('drops a metric with no computed results at all', () => {
+	it('drops a metric with no published artifact', () => {
 		const built = buildPickableMetrics(
 			[metric({ key: 'access', grains: [gridGrain('pct_access')] })],
-			[item({ slug: 'pct_access', computed: false })]
+			[]
 		);
 		expect(built).toEqual([]);
 	});
@@ -89,10 +90,7 @@ describe('buildPickableMetrics', () => {
 	it('keeps a metric whose city figure resolved even when its map surface has not', () => {
 		const [resolved] = buildPickableMetrics(
 			[metric({ key: 'access', grains: [gridGrain('pct_access'), regionGrain('pop_pct_access')] })],
-			[
-				item({ slug: 'pct_access', computed: false }),
-				item({ slug: 'pop_pct_access', result_grain: 'region' })
-			]
+			[item({ slug: 'pop_pct_access', result_grain: 'region' })]
 		);
 		expect(resolved.paint).toBeNull();
 		expect(resolved.kpi?.item.slug).toBe('pop_pct_access');
