@@ -148,11 +148,20 @@ def has_meaningful_zero(slug: str) -> bool:
     Unknown slugs fall back to True, matching the old behaviour rather than
     silently suppressing a number.
     """
-    try:
-        from ghsci.indicators.registry import indicator_registry
+    from ghsci.indicators.registry import (
+        IndicatorRegistryError,
+        indicator_registry,
+    )
 
+    try:
         spec = indicator_registry.get(slug).__indicator_spec__
-    except Exception:
+    except (IndicatorRegistryError, AttributeError):
+        # An unrecognised slug ONLY: fall back to a percentage, matching the
+        # old behaviour rather than silently suppressing a number. Anything
+        # else — an import failure, an unreadable registry — propagates, because
+        # a registry that cannot be read would otherwise answer True for every
+        # slug and silently reinstate percentages on the index scores this
+        # function exists to protect.
         return True
     return getattr(spec, "valid_min", 0.0) is not None
 
