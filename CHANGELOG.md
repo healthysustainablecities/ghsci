@@ -10,6 +10,22 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
+- Methodology `v1` keeps the published open-space access model. `v1` previously
+  switched on an entrance-first model that defined a park's entrances as the
+  points where routable edges cross its boundary. Measured across the nine-city
+  sweep corpus, that moved `pop_pct_access_500m_public_open_space_large_score`
+  DOWN in eight of nine cities (median −12.4 %, Monaco −51.1 %) — from the
+  median of the published 25-city reference distribution to its bottom
+  quartile. The cause is the strictness of the test rather than the idea: a road
+  CENTRELINE never coincides with a park boundary, so the published method's
+  30 m tolerance is an allowance for that offset, and a strict geometric
+  intersection partly measures how the boundary was digitised instead. The
+  entrance model is retained, off by default in every version, and still
+  covered by tests. Reasoning and the evidence tables:
+  [`docs/architecture/METHODOLOGY_DECISIONS.md`](docs/architecture/METHODOLOGY_DECISIONS.md).
+  The open-space boundary sampling interval (20 m) and street gate (30 m) are
+  now tunable `MethodologyPolicy` fields rather than kernel constants.
+
 - Light / dark / system appearance, default system, switchable from the account
   menu or Preferences → Appearance. The app previously hardcoded `<html class="dark">`;
   the shadcn light palette existed all along but nothing could reach it. The choice is
