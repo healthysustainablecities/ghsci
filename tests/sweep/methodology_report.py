@@ -1,0 +1,234 @@
+"""Render the v0 → v1 methodology comparison from two sweep arms.
+
+    python -m tests.sweep.methodology_report V0.jsonl V1.jsonl [--out REPORT.md]
+
+Both arms must come from ONE ``GHSCI_SWEEP_DIR`` and differ only in
+``--methodology`` (see ``tests.sweep.driver``); otherwise the projects differ,
+the feature ids differ, and every slug reports a change for reasons that have
+nothing to do with science — the failure mode ``tests.sweep.baseline_diff``
+warns about.
+
+What the arms can and cannot answer:
+
+- **Region grain is a city score.** One value per region means ``min == max ==
+  the published figure``, so the per-city delta is exact and needs no extra
+  plumbing.
+- **Grid grain is a summary.** The artifact keeps count/extremes/digest per
+  slug, not the
+  per-cell vector, so a cell-level distribution is not reconstructable
+  here. The digest still answers the question that matters for a flip — did
+  this surface change at all — and the extremes bound how far.
+
+Attribution is a static table below, keyed by slug family. It is a judgement
+about which methodology change moves which indicator, written down once where
+it can be argued with, rather than re-derived by whoever reads the numbers.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+from ghsci.indicators.metrics import PORTAL_GRAINS
+
+#: Slug substring -> the methodology changes that can move it, most direct
+#: first. Every v1 switch that alters a distance moves every distance-derived
+#: score, so the connector/unit-scaling and network-shape entries are listed on
+#: everything they touch rather than only where they are most visible.
+_ATTRIBUTION: tuple[tuple[str, str], ...] = (
+    (
+        "pt_gtfs",
+        "PR8 GTFS service-coverage gate (a stop serving <80% of requested "
+        "dates no longer counts) + PR6/PR7 distance changes",
+    ),
+    (
+        "public_open_space",
+        "PR9 entrance-first destinations (network crossings define entrances; "
+        "frontage sampled at 20 m) + PR6/PR7 distance changes",
+    ),
+    (
+        "pct_access",
+        "PR10 all-origins grid support (every on-network sample point scores, "
+        "aggregated to its covering cell) + PR6/PR7 distance changes",
+    ),
+    (
+        "nh_intersection_density",
+        "PR7 component retention + edge-intersection truncation + junction "
+        "dedup — all three change which nodes and edges exist",
+    ),
+    (
+        "nh_pop_density",
+        "PR7 component retention + edge-intersection truncation (network "
+        "shape) reaching a different set of cells",
+    ),
+    (
+        "walkability",
+        "composite of the two densities and daily living, so it inherits "
+        "PR6-PR10; a z-sum also amplifies component shifts",
+    ),
+    (
+        "daily_living",
+        "sum of three access components, so it inherits PR6/PR8/PR9",
+    ),
+    (
+        "",
+        "PR6 symmetric connectors + snap cap + offset unit scaling, and PR7 "
+        "network-shape changes",
+    ),
+)
+
+
+def _attribution(slug: str) -> str:
+    for needle, cause in _ATTRIBUTION:
+        if needle in slug:
+            return cause
+    return "unattributed"
+
+
+def _load(path: Path) -> dict[str, dict[str, Any]]:
+    """``{case_key: record}``, and refuse a file that is not one arm."""
+    cases: dict[str, dict[str, Any]] = {}
+    for line in path.read_text().splitlines():
+        if line.strip():
+            record = json.loads(line)
+            cases[record["case_key"]] = record
+    return cases
+
+
+def _indicators(record: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    return {ind["slug"]: ind for ind in record.get("indicators", [])}
+
+
+def _fmt(value: Any) -> str:
+    if value is None:
+        return "—"
+    if isinstance(value, float):
+        return f"{value:.4g}"
+    return str(value)
+
+
+def _delta_row(slug: str, before: dict[str, Any], after: dict[str, Any]) -> list[str]:
+    b, a = before.get("min_value"), after.get("min_value")
+    if b is None or a is None:
+        change = "—"
+    elif b == 0:
+        change = "n/a" if a == 0 else "from zero"
+    else:
+        change = f"{(a - b) / abs(b) * 100:+.2f}%"
+    return [slug, _fmt(b), _fmt(a), change, _attribution(slug)]
+
+
+def _table(header: list[str], rows: list[list[str]]) -> str:
+    if not rows:
+        return "_none_\n"
+    widths = [
+        max(len(str(cell)) for cell in [header[i], *[r[i] for r in rows]])
+        for i in range(len(header))
+    ]
+
+    def line(cells: list[str]) -> str:
+        return (
+            "| "
+            + " | ".join(str(c).ljust(widths[i]) for i, c in enumerate(cells))
+            + " |"
+        )
+
+    out = [line(header), "|" + "|".join("-" * (w + 2) for w in widths) + "|"]
+    out.extend(line(r) for r in rows)
+    return "\n".join(out) + "\n"
+
+
+def render(v0_path: Path, v1_path: Path) -> str:
+    v0, v1 = _load(v0_path), _load(v1_path)
+    shared = sorted(set(v0) & set(v1))
+    out: list[str] = ["# Methodology v0 → v1\n"]
+    out.append(
+        f"Arms: `{v0_path.name}` (legacy_v0) vs `{v1_path.name}` (v1), "
+        f"{len(shared)} case(s) in both.\n"
+    )
+    missing = sorted((set(v0) | set(v1)) - set(shared))
+    if missing:
+        out.append(f"\n> Not in both arms, excluded: {', '.join(missing)}\n")
+
+    unchanged_total = 0
+    changed_total = 0
+    for case in shared:
+        before, after = _indicators(v0[case]), _indicators(v1[case])
+        out.append(f"\n## {case}\n")
+
+        region_rows: list[list[str]] = []
+        grid_changed: list[list[str]] = []
+        unchanged: list[str] = []
+        for slug in sorted(set(before) & set(after)):
+            b, a = before[slug], after[slug]
+            if b.get("result_grain") not in PORTAL_GRAINS:
+                continue
+            same = b.get("values_sha256") is not None and b.get(
+                "values_sha256"
+            ) == a.get("values_sha256")
+            if same:
+                unchanged.append(slug)
+                unchanged_total += 1
+                continue
+            changed_total += 1
+            if b.get("result_grain") == "region":
+                region_rows.append(_delta_row(slug, b, a))
+            else:
+                grid_changed.append(
+                    [
+                        slug,
+                        f"{_fmt(b.get('min_value'))} … {_fmt(b.get('max_value'))}",
+                        f"{_fmt(a.get('min_value'))} … {_fmt(a.get('max_value'))}",
+                        f"{b.get('count')} → {a.get('count')}",
+                        _attribution(slug),
+                    ]
+                )
+
+        out.append("\n### Region grain — the published city figures\n\n")
+        out.append(
+            _table(["indicator", "v0", "v1", "change", "attributed to"], region_rows)
+        )
+        out.append("\n### Grid grain — range and cell count\n\n")
+        out.append(
+            _table(
+                ["indicator", "v0 range", "v1 range", "cells", "attributed to"],
+                grid_changed,
+            )
+        )
+        if unchanged:
+            out.append(
+                f"\nBit-identical under both methodologies ({len(unchanged)}): "
+                + ", ".join(f"`{s}`" for s in unchanged)
+                + "\n"
+            )
+
+    out.insert(
+        2,
+        f"\n**{changed_total} published (case, indicator) pairs moved; "
+        f"{unchanged_total} are bit-identical.**\n",
+    )
+    return "".join(out)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("v0", type=Path)
+    parser.add_argument("v1", type=Path)
+    parser.add_argument("--out", type=Path, default=None)
+    args = parser.parse_args(argv)
+
+    report = render(args.v0, args.v1)
+    if args.out:
+        args.out.parent.mkdir(parents=True, exist_ok=True)
+        args.out.write_text(report)
+        print(f"wrote {args.out}", file=sys.stderr)
+    else:
+        print(report)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

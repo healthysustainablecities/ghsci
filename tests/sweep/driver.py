@@ -172,6 +172,7 @@ def run_case(
     deadline_s: float = DEFAULT_DEADLINE_S,
     force: bool = False,
     methodology: str | None = None,
+    grid_size_m: float | None = None,
 ) -> CaseRecord:
     """One (region, variant) through the workflow API."""
     key = case_key(region.key, variant)
@@ -198,7 +199,9 @@ def run_case(
         record.duration_s = round(time.monotonic() - started, 3)
         return record
 
-    config = build_config(region, variant, methodology=methodology)
+    config = build_config(
+        region, variant, methodology=methodology, grid_size_m=grid_size_m
+    )
     seed_draft(client, pid, config)
 
     # The CLI's `--force` maps to recompute_policy=always: it replans every phase
@@ -486,6 +489,17 @@ def main(argv: list[str] | None = None) -> int:
         ),
     )
     parser.add_argument(
+        "--grid-size-m",
+        type=float,
+        default=None,
+        help=(
+            "override PopulationConfig.grid_size_m (default 100). Re-tessellates "
+            "the region, so the cells are different features and no per-cell "
+            "delta exists across two runs — the region-grain city figures are "
+            "what is comparable."
+        ),
+    )
+    parser.add_argument(
         "--force",
         action="store_true",
         help=(
@@ -524,6 +538,7 @@ def main(argv: list[str] | None = None) -> int:
                         deadline_s=args.deadline_s,
                         force=args.force,
                         methodology=args.methodology,
+                        grid_size_m=args.grid_size_m,
                     )
                 except Exception as exc:  # noqa: BLE001 — isolation is the point
                     # One region that cannot resolve must not cost the other
