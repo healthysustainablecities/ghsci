@@ -84,6 +84,14 @@ test('project settings links to the settings workspace and highlights every sett
 		.toHaveAttribute('aria-current', 'page');
 });
 
+test('marks the global preferences destination current only on its own route', async () => {
+	pageState.url.pathname = '/preferences';
+	const screen = render(AppTopBarHarness, { client: new QueryClient() });
+	await expect
+		.element(screen.getByRole('link', { name: 'Preferences' }))
+		.toHaveAttribute('aria-current', 'page');
+});
+
 test('the project name is a link to that project’s Overview', async () => {
 	pageState.url.pathname = '/projects/p1/settings/network';
 	const screen = render(AppTopBarHarness, { client: new QueryClient() });

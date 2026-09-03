@@ -11,6 +11,7 @@
 		type StageSummary
 	} from '$lib/components/project/home/ProjectStateBlock.svelte';
 	import { projectPath, settingsHref } from '$lib/nav/paths';
+	import { projectSectionHref } from '$lib/nav/sections';
 	import { ONBOARDING_STEPS, stepDone, stepHref } from '$lib/onboarding/manifest';
 	import * as m from '$lib/paraglide/messages';
 	import { regionPreviewable } from '$lib/region/previewable';
@@ -61,7 +62,7 @@
 	// this app holds relative slugs and the consumer scopes them. Three call sites
 	// here used it raw, so "Continue setup" resolved to /projects/settings/region.
 	const continueHref = $derived(projectPath(projectStore.id, readiness.firstMissingHref));
-	const analysisHref = $derived(projectPath(projectStore.id, 'analysis'));
+	const analysisHref = $derived(projectSectionHref(projectStore.id, 'analysis'));
 	// The two branches whose CTA is a genuine run verb carry the command with them.
 	const runHref = $derived(`${analysisHref}?autorun=1`);
 
@@ -173,7 +174,7 @@
 				label: 'Prepared data',
 				status: freshnessLabel(dataStatus) || 'Not run',
 				detail: layerCount ? `${layerCount} map layer${layerCount === 1 ? '' : 's'}` : '',
-				href: projectPath(projectStore.id, 'data'),
+				href: projectSectionHref(projectStore.id, 'data'),
 				condition: statusCondition(dataStatus)
 			},
 			{

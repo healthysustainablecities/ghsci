@@ -19,6 +19,12 @@
 	import AccountMenu from '$lib/components/nav/AccountMenu.svelte';
 	import RunIndicator from '$lib/components/nav/RunIndicator.svelte';
 	import { projectPath, projectRouteOf } from '$lib/nav/paths';
+	import {
+		activeProjectSection,
+		projectSectionHref,
+		projectSectionStatesWorkflow,
+		projectSwitchHref
+	} from '$lib/nav/sections';
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { cn } from '$lib/utils';
 	import { workflowActivity } from '$lib/workflow/activity.svelte';
@@ -43,7 +49,7 @@
 		// put; the layout's URL→store effect then saw the address still naming the
 		// OLD project and re-opened it, so the switch silently undid itself. Same
 		// section, new project: Overview stays Overview, Analysis stays Analysis.
-		void goto(projectPath(projectId, route.section));
+		void goto(projectSwitchHref(page.url.pathname, projectId));
 	}
 
 	// The ONE workflow poll that survives navigation (same cache key as the
@@ -89,13 +95,9 @@
 	// state it themselves. Analysis owns progress; the Overview now states the run
 	// as its own condition, so on both the badge would be a second telling of one
 	// fact on one screen.
-	const onOverview = $derived(page.url.pathname === projectPath(projectStore.id));
-	const statesTheRun = $derived([
-		projectPath(projectStore.id),
-		projectPath(projectStore.id, 'analysis')
-	]);
+	const activeSection = $derived(activeProjectSection(page.url.pathname, projectStore.id));
 	const showRunBadge = $derived(
-		workflowActivity.running && !statesTheRun.includes(page.url.pathname)
+		workflowActivity.running && !projectSectionStatesWorkflow(page.url.pathname, projectStore.id)
 	);
 </script>
 
@@ -113,7 +115,7 @@
 			<div class="flex min-w-0 items-center">
 				<a
 					href={projectPath(projectStore.id)}
-					aria-current={onOverview ? 'page' : undefined}
+					aria-current={activeSection === 'overview' ? 'page' : undefined}
 					class="text-foreground hover:bg-accent focus-visible:ring-ring/50 max-w-[14rem] truncate rounded-md px-2 py-1 text-sm font-medium outline-none focus-visible:ring-2"
 				>
 					{projectStore.config.name || 'Unnamed Project'}
@@ -185,19 +187,17 @@
 					total={workflowActivity.phase?.tasks_total ?? 0}
 					data-testid="run-badge"
 					title="The analysis is running in the background — click to view progress"
-					onclick={() => goto(projectPath(projectStore.id, 'analysis'))}
+					onclick={() => goto(projectSectionHref(projectStore.id, 'analysis'))}
 				/>
 			{/if}
 			<a
-				href={projectPath(projectStore.id, 'settings/general')}
+				href={projectSectionHref(projectStore.id, 'settings')}
 				aria-label="Settings"
 				title="Project settings"
-				aria-current={page.url.pathname.startsWith(projectPath(projectStore.id, 'settings'))
-					? 'page'
-					: undefined}
+				aria-current={activeSection === 'settings' ? 'page' : undefined}
 				class={cn(
 					'inline-flex size-7 items-center justify-center rounded-md',
-					page.url.pathname.startsWith(projectPath(projectStore.id, 'settings'))
+					activeSection === 'settings'
 						? 'bg-primary text-primary-foreground'
 						: 'text-muted-foreground hover:bg-accent hover:text-accent-foreground'
 				)}
@@ -212,6 +212,7 @@
 			href="/preferences"
 			aria-label="Preferences"
 			title="Preferences"
+			aria-current={page.url.pathname === '/preferences' ? 'page' : undefined}
 			class="text-muted-foreground hover:bg-accent hover:text-accent-foreground inline-flex size-7 items-center justify-center rounded-md"
 		>
 			<SlidersHorizontal class="size-4" />
