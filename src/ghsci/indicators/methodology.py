@@ -32,6 +32,15 @@ MethodologyVersion = Literal["legacy_v0", "v1"]
 
 #: The version whose result sets carry NO ``methodology`` key (byte-identical
 #: to the pre-versioning era). Only non-default versions are stamped.
+#:
+#: **This is not the product default, and it never moves.** It is a statement
+#: about history: an absent key means ``legacy_v0`` by definition, so
+#: re-pointing this at ``v1`` would reinterpret every result set ever written
+#: under v0 as a v1 result, and would stop stamping the version onto the rows
+#: that actually need it. What a NEW project computes is
+#: ``ProjectConfig.methodology``'s default, which is free to move and is the
+#: only one of the two that should. The invariant is pinned by
+#: ``test_the_stamping_sentinel_is_not_the_product_default``.
 DEFAULT_METHODOLOGY: MethodologyVersion = "legacy_v0"
 
 

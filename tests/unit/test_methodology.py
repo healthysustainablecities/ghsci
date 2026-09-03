@@ -55,6 +55,35 @@ def test_policy_is_frozen() -> None:
         policy.connector_charging = False  # type: ignore[misc]
 
 
+def test_the_stamping_sentinel_is_not_the_product_default() -> None:
+    """``DEFAULT_METHODOLOGY`` and ``ProjectConfig.methodology``'s default are
+    two different facts that happen to have started life equal.
+
+    ``DEFAULT_METHODOLOGY`` names the version whose result sets carry NO
+    ``methodology`` key, so that pre-versioning rows stayed byte-identical and
+    an ABSENT key means ``legacy_v0`` by definition. It is a statement about
+    history and can never move: re-pointing it at ``v1`` would silently
+    reinterpret every result set ever written under v0 as a v1 result, and stop
+    stamping the version on the rows that actually need it.
+
+    ``ProjectConfig.methodology``'s default is a statement about what a NEW
+    project should compute, and is expected to move to ``v1``.
+
+    They look like the same constant and are not, so this pins the invariant
+    that only one of them is allowed to change.
+    """
+    from ghsci.settings import ProjectConfig
+
+    assert DEFAULT_METHODOLOGY == "legacy_v0", (
+        "DEFAULT_METHODOLOGY is the stamping sentinel, not the product "
+        "default — moving it rewrites the meaning of every historical "
+        "result set that omitted the key"
+    )
+    # Deliberately NOT asserted equal to the config default: that one is free
+    # to move, and the day it does this test must keep passing.
+    assert ProjectConfig.model_fields["methodology"].default in {"legacy_v0", "v1"}
+
+
 def test_settings_literal_matches_resolvable_versions() -> None:
     """ProjectConfig.methodology's Literal and the policy table must never
     drift: a version selectable in config must resolve, and every resolvable
