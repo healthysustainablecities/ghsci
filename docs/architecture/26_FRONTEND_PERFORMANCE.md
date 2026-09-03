@@ -38,8 +38,18 @@ The profiler reads SvelteKit's generated node map and Vite client manifest,
 verifies that every declared node still maps to the expected route, recursively
 deduplicates its static imports and compresses the emitted bytes. It includes the
 application entry and ancestor layouts. It excludes other route entries that the
-router can load later; feature-level dynamic imports are reported as deferred
-entries.
+router can load later. For each direct feature-level dynamic import it also
+reports the incremental raw, gzip and Brotli bytes needed to activate that
+feature, excluding files already present in the route's initial graph. This makes
+an activation boundary auditable: a higher deferred-entry count alone is not a
+performance result.
+
+Feature boundaries use the shared `DeferredComponent` host. It activates only
+after client mount, forwards typed props, reserves feature-appropriate loading
+space, contains import failures and supports an in-place retry. Domain imports
+continue to target the public component name; the heavy implementation is an
+internal `*Implementation.svelte` module. This keeps one loading/error contract
+without a registry, a second router or hand-written Rollup chunk rules.
 
 The committed baseline is
 [`baselines/frontend-bundle-94c9bb8684c0.json`](baselines/frontend-bundle-94c9bb8684c0.json).
@@ -68,10 +78,31 @@ prevent a succession of individually small regressions.
 | Data | 165.6 KiB | 140 KiB |
 | Advanced configuration | 285.1 KiB | 170 KiB before editor activation |
 
-Until the planned lazy boundaries exist, absolute budgets are targets rather
-than red gates. The regression gate begins immediately: no route may grow by
-more than 5% Brotli without an explicit architecture approval and updated
-evidence.
+Absolute budgets remain targets until a surface first meets them; once met, its
+budget becomes a red gate. The regression gate applies throughout: no route may
+grow by more than 5% Brotli without an explicit architecture approval and
+updated evidence.
+
+### Activation-boundary result
+
+The first boundary pass was measured before and after with Node 22.18.0 from the
+same lockfile and working tree lineage. It changes delivery only; the complete
+unit and deterministic product-journey suites are the result-parity gate.
+
+| Surface | Before | After | Change |
+|---|---:|---:|---:|
+| Analysis initial graph | 490,856 B | 177,969 B | −63.7% |
+| Advanced config before editor activation | 291,990 B | 180,377 B | −38.2% |
+| Home/shared shell | 184,827 B | 177,439 B | −4.0% |
+| Data | 169,631 B | 162,101 B | −4.4% |
+
+The Analysis initial graph is now below the 180 KiB no-map target. Activating
+the results map adds 253,869 B Brotli; opening the analysis rail adds 31,436 B;
+opening workflow diagnostics adds 2,451 B. Activating the YAML editor adds
+105,169 B. These are independently reported costs, not sums: separately
+activated features can share already-loaded chunks. The advanced-config initial
+graph remains 4.8% above its first target, so 170 KiB remains a target rather
+than being weakened to match the implementation.
 
 ## Browser budgets
 
