@@ -65,6 +65,11 @@ _ATTRIBUTION: tuple[tuple[str, str], ...] = (
         "shape) reaching a different set of cells",
     ),
     (
+        "sample_point_count",
+        "PR7 junction dedup (coincident sample points at a junction collapse "
+        "to one) — this is a change to the SUPPORT, not to anyone's access",
+    ),
+    (
         "walkability",
         "composite of the two densities and daily living, so it inherits "
         "PR6-PR10; a z-sum also amplifies component shifts",
@@ -74,18 +79,33 @@ _ATTRIBUTION: tuple[tuple[str, str], ...] = (
         "sum of three access components, so it inherits PR6/PR8/PR9",
     ),
     (
-        "",
+        "distance",
+        "PR6 symmetric connectors + snap cap + offset unit scaling, and PR7 "
+        "network-shape changes",
+    ),
+    (
+        "access",
         "PR6 symmetric connectors + snap cap + offset unit scaling, and PR7 "
         "network-shape changes",
     ),
 )
+
+_UNATTRIBUTED = "**UNATTRIBUTED — needs a hand check**"
+"""What an indicator gets when the table has no entry for it.
+
+Deliberately not a catch-all guess. This table used to end with an entry
+matching every slug, which meant an indicator nobody had thought about was
+confidently blamed on the connector and network-shape changes — and
+``region_area_sqkm`` moving has nothing to do with connectors. A wrong cause
+stated plainly is worse than an admission, because the reader stops looking.
+"""
 
 
 def _attribution(slug: str) -> str:
     for needle, cause in _ATTRIBUTION:
         if needle in slug:
             return cause
-    return "unattributed"
+    return _UNATTRIBUTED
 
 
 def _load(path: Path) -> dict[str, dict[str, Any]]:
@@ -155,6 +175,7 @@ def render(v0_path: Path, v1_path: Path) -> str:
 
     unchanged_total = 0
     changed_total = 0
+    movers: list[tuple[float, str, str, float, float]] = []
     for case in shared:
         before, after = _indicators(v0[case]), _indicators(v1[case])
         out.append(f"\n## {case}\n")
@@ -176,6 +197,17 @@ def render(v0_path: Path, v1_path: Path) -> str:
             changed_total += 1
             if b.get("result_grain") == "region":
                 region_rows.append(_delta_row(slug, b, a))
+                before_v, after_v = b.get("min_value"), a.get("min_value")
+                if before_v is not None and after_v is not None and before_v != 0:
+                    movers.append(
+                        (
+                            abs((after_v - before_v) / abs(before_v)) * 100,
+                            case,
+                            slug,
+                            before_v,
+                            after_v,
+                        )
+                    )
             else:
                 grid_changed.append(
                     [
@@ -205,11 +237,32 @@ def render(v0_path: Path, v1_path: Path) -> str:
                 + "\n"
             )
 
-    out.insert(
-        2,
+    summary = [
         f"\n**{changed_total} published (case, indicator) pairs moved; "
         f"{unchanged_total} are bit-identical.**\n",
-    )
+        "\n## Largest movers\n\n",
+        "The city figures that move most, biggest first. A flip is a decision "
+        "about these numbers, so they lead rather than sit inside a per-city "
+        "table — anything here is a published figure changing under readers "
+        "who did not ask for a new methodology.\n\n",
+        _table(
+            ["city", "indicator", "v0", "v1", "change", "attributed to"],
+            [
+                [
+                    case,
+                    slug,
+                    _fmt(before_v),
+                    _fmt(after_v),
+                    f"{(after_v - before_v) / abs(before_v) * 100:+.2f}%",
+                    _attribution(slug),
+                ]
+                for _pct, case, slug, before_v, after_v in sorted(movers, reverse=True)[
+                    :15
+                ]
+            ],
+        ),
+    ]
+    out[2:2] = summary
     return "".join(out)
 
 

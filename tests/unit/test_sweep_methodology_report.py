@@ -113,3 +113,18 @@ def test_the_largest_mover_leads_and_names_its_cause(tmp_path: Path) -> None:
 
     assert open_space < daily, "the 50% move must rank above the 1% one"
     assert "PR9 entrance-first" in movers
+
+
+def test_an_unknown_indicator_is_admitted_rather_than_guessed(tmp_path: Path) -> None:
+    """The attribution table used to end with a catch-all, so an indicator
+    nobody had considered came out confidently blamed on the connector and
+    network-shape changes — and ``region_area_sqkm`` moving has nothing to do
+    with connectors. A wrong cause stated plainly is worse than an admission,
+    because the reader stops looking."""
+    v0 = _arm(tmp_path / "v0.jsonl", [_ind("region_area_sqkm", "region", 79.8, "j")])
+    v1 = _arm(tmp_path / "v1.jsonl", [_ind("region_area_sqkm", "region", 80.9, "k")])
+
+    report = render(v0, v1)
+
+    assert "UNATTRIBUTED" in report
+    assert "symmetric connectors" not in report
