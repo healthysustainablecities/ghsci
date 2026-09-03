@@ -67,17 +67,32 @@ survive our OSM prefilter.
 **Evidence.** An entrance-first model was implemented (crossings of routable
 edges with the polygon boundary define entrances; frontage overlaps sampled at
 20 m; polygons with no crossing fall back to the sampled boundary and are
-flagged `low_coverage`). Measured on Monaco, v0 against that model:
+flagged `low_coverage`). Measured across the full nine-city sweep corpus, both
+arms run into one data directory against the same projects so the only
+difference is the methodology — `pop_pct_access_500m_public_open_space_large_score`:
 
-| indicator | published method | entrance-first |
-|---|---|---|
-| `pop_pct_access_500m_public_open_space_large_score` | 48.81 | **23.89** |
-| `pop_pct_access_500m_public_open_space_any_score` | 99.48 | 97.22 |
+| city | published method | entrance-first | change |
+|---|---|---|---|
+| monaco | 48.81 | 23.89 | **−51.1 %** |
+| port-louis | 1.29 | 0.93 | −28.1 % |
+| andorra-la-vella | 63.24 | 54.21 | −14.3 % |
+| vaduz | 80.00 | 69.83 | −12.7 % |
+| podgorica | 28.99 | 25.40 | −12.4 % |
+| ljubljana | 46.53 | 41.45 | −10.9 % |
+| reykjavik | 29.65 | 27.99 | −5.6 % |
+| nicosia | 33.87 | 32.31 | −4.6 % |
+| valletta | 93.56 | 93.87 | +0.3 % |
 
-The legacy config ships the 25-city reference distribution for that first
-indicator: **p25 = 24.60, p50 = 46.75, p75 = 62.81**. So the published method
-puts Monaco at the median of the reference distribution, and the entrance-first
-model puts it at the bottom quartile.
+**Eight of nine cities lose access, median −12.4 %.** The direction is
+essentially universal, so this is a systematic downward bias rather than
+per-city noise, and it is not explained by better data — the destination set is
+identical, only the test for which boundary points count changed.
+
+The legacy config ships the 25-city reference distribution for this indicator:
+**p25 = 24.60, p50 = 46.75, p75 = 62.81**. The published method puts Monaco at
+the median of that distribution; the entrance-first model puts it at the bottom
+quartile. A change that moves cities down a published reference distribution
+needs to be right for reasons better than plausibility.
 
 The mechanism is the strictness of the test rather than the idea. A crossing is
 a geometric intersection, so a road running *alongside* a park contributes
@@ -197,6 +212,54 @@ that indicator moving is not evidence of a science regression.
 **Consequence.** Sample-point counts are not comparable across methodology
 versions, and are not published (`sample_point` is not a portal grain — those
 results are compute intermediates and are no longer persisted at all).
+
+---
+
+## 6. Walkability is a within-city z-score, so the support moves it
+
+**What we do.** `sp_walkability_index` sums the z-scores of three components
+(population density, intersection density, daily living) against **this city's
+own** sample-point mean and standard deviation. `pop_walkability` is then the
+population-weighted mean of the grid-cell average of that.
+
+**Why.** It reproduces the published method
+(`_11_neighbourhood_analysis.calculate_sample_point_indicators`, formula
+`sum_of_z_scores`). A within-city z-score answers "which parts of this city are
+relatively walkable", which is the question the choropleth is for.
+
+**The consequence, which is easy to miss.** The z-score's reference is the
+distribution over sample points. Change *which points are in the support* and
+every z-score moves, even where nobody's actual environment changed. Population
+weighting then does not cancel it: a within-city z-score has mean zero over the
+support by construction, so a positive `pop_walkability` says the populated
+parts score above the support's mean — and shifting the support shifts that
+reading directly.
+
+**Evidence.** v0 against v1 across the nine-city corpus, with the open-space
+model held at the published one so it cannot confound:
+
+| indicator | median change | range |
+|---|---|---|
+| `pop_walkability` | **+20.2 %** | +5.2 % … +40.4 % |
+| `pop_daily_living` | −1.2 % | −2.2 % … −0.2 % |
+| `pop_pct_access_500m_public_open_space_large_score` | −0.2 % | −8.2 % … +4.5 % |
+
+The access indicators barely move; the index built from them moves 20 %. The
+driver is PR7's junction dedup, which removes roughly a quarter of sample
+points (`urban_sample_point_count` −22 % to −30 %) — the ones clustered at
+junctions, which sit disproportionately in dense areas. Removing them changes
+the reference distribution the z-scores are taken against.
+
+Dedup is the right call for the support: it should sample street length evenly
+rather than overweight junctions. But it means **walkability values are not
+comparable across methodology versions**, and a 20 % median shift on a headline
+index is a publication decision, not a refactor.
+
+**What would change our mind.** Nothing about dedup. What this argues for is
+either a fixed reference distribution for the index (so it stops depending on
+the support), or an explicit statement wherever walkability is published that
+its scale is city- and support-relative. The second is cheap and honest; the
+first changes what the index means.
 
 ---
 
