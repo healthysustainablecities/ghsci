@@ -1,7 +1,6 @@
 <script lang="ts">
-	// Always-reachable help entry point in the top bar. Reuses the same bits-ui
-	// DropdownMenu as the project switcher.
-	import { DropdownMenu } from 'bits-ui';
+	// Always-reachable help entry point in the top bar.
+	import * as DropdownMenu from '$lib/components/ui/dropdown-menu';
 	import { page } from '$app/state';
 	import { Bug, CircleHelp, Compass, ExternalLink } from '@lucide/svelte';
 	import { toast } from 'svelte-sonner';
@@ -57,36 +56,33 @@
 	>
 		<CircleHelp class="size-4" />
 	</DropdownMenu.Trigger>
-	<DropdownMenu.Portal>
-		<DropdownMenu.Content
-			align="end"
-			sideOffset={6}
-			class="bg-popover text-popover-foreground z-50 min-w-[14rem] rounded-lg border p-1 shadow-md outline-none"
+	<DropdownMenu.Content
+		align="end"
+		sideOffset={6}
+		class="bg-popover text-popover-foreground z-50 min-w-[14rem] rounded-lg border p-1 shadow-md outline-none"
+	>
+		{#if tourRoute}
+			<DropdownMenu.Item
+				onSelect={tourThisPage}
+				class="data-highlighted:bg-accent data-highlighted:text-accent-foreground flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm"
+			>
+				<Compass class="size-3.5" />
+				<span>{onboardingStore.analysisTourSeen ? m.help_tour_replay() : m.help_tour_page()}</span>
+			</DropdownMenu.Item>
+		{/if}
+		<DropdownMenu.Item
+			onSelect={() => report(emailReportUrl)}
+			class="data-highlighted:bg-accent data-highlighted:text-accent-foreground flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm"
 		>
-			{#if tourRoute}
-				<DropdownMenu.Item
-					onSelect={tourThisPage}
-					class="data-highlighted:bg-accent data-highlighted:text-accent-foreground flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm"
-				>
-					<Compass class="size-3.5" />
-					<span>{onboardingStore.analysisTourSeen ? m.help_tour_replay() : m.help_tour_page()}</span
-					>
-				</DropdownMenu.Item>
-			{/if}
-			<DropdownMenu.Item
-				onSelect={() => report(emailReportUrl)}
-				class="data-highlighted:bg-accent data-highlighted:text-accent-foreground flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm"
-			>
-				<Bug class="size-3.5" />
-				<span>{m.help_report_problem()}</span>
-			</DropdownMenu.Item>
-			<DropdownMenu.Item
-				onSelect={() => report(betaReportUrl)}
-				class="data-highlighted:bg-accent data-highlighted:text-accent-foreground flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm"
-			>
-				<ExternalLink class="size-3.5" />
-				<span>{m.help_report_github()}</span>
-			</DropdownMenu.Item>
-		</DropdownMenu.Content>
-	</DropdownMenu.Portal>
+			<Bug class="size-3.5" />
+			<span>{m.help_report_problem()}</span>
+		</DropdownMenu.Item>
+		<DropdownMenu.Item
+			onSelect={() => report(betaReportUrl)}
+			class="data-highlighted:bg-accent data-highlighted:text-accent-foreground flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm"
+		>
+			<ExternalLink class="size-3.5" />
+			<span>{m.help_report_github()}</span>
+		</DropdownMenu.Item>
+	</DropdownMenu.Content>
 </DropdownMenu.Root>

@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { Check, ChevronsUpDown, Search } from '@lucide/svelte';
-	import { Command, Popover } from 'bits-ui';
+	import * as Command from '$lib/components/ui/command';
+	import * as Popover from '$lib/components/ui/popover';
 	import { cn } from '$lib/utils';
 
 	export type CountryOption = {
@@ -95,46 +96,40 @@
 		<ChevronsUpDown class="text-muted-foreground size-3.5 shrink-0" />
 	</Popover.Trigger>
 
-	<Popover.Portal>
-		<Popover.Content
-			align="start"
-			sideOffset={6}
-			class="bg-popover text-popover-foreground z-50 w-[var(--bits-floating-anchor-width)] min-w-[18rem] overflow-hidden rounded-lg border shadow-md outline-none"
-		>
-			<Command.Root
-				class="flex max-h-[22rem] flex-col"
-				label="Choose a country"
-				shouldFilter={false}
-			>
-				<div class="flex items-center gap-2 border-b px-2.5">
-					<Search class="text-muted-foreground size-4 shrink-0" />
-					<Command.Input
-						bind:value={search}
-						placeholder="Search country or code..."
-						class="placeholder:text-muted-foreground h-9 w-full bg-transparent text-sm outline-none"
-					/>
-				</div>
+	<Popover.Content
+		align="start"
+		sideOffset={6}
+		class="bg-popover text-popover-foreground z-50 w-[var(--bits-floating-anchor-width)] min-w-[18rem] overflow-hidden rounded-lg border shadow-md outline-none"
+	>
+		<Command.Root class="flex max-h-[22rem] flex-col" label="Choose a country" shouldFilter={false}>
+			<div class="flex items-center gap-2 border-b px-2.5">
+				<Search class="text-muted-foreground size-4 shrink-0" />
+				<Command.Input
+					bind:value={search}
+					placeholder="Search country or code..."
+					class="placeholder:text-muted-foreground h-9 w-full bg-transparent text-sm outline-none"
+				/>
+			</div>
 
-				<Command.List class="overflow-y-auto p-1">
-					{#if filteredCountries.length === 0}
-						<p class="text-muted-foreground px-2 py-4 text-center text-xs">No country matches.</p>
-					{:else}
-						{#each filteredCountries as country (country.code)}
-							<Command.Item
-								value={`${country.code} ${country.name}`}
-								onSelect={() => choose(country.code)}
-								class="data-selected:bg-accent data-selected:text-accent-foreground flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm"
-							>
-								<span class="w-8 shrink-0 font-mono text-xs">{country.code}</span>
-								<span class="min-w-0 flex-1 truncate">{country.name}</span>
-								{#if normalizedValue === country.code.toUpperCase()}
-									<Check class="size-4 shrink-0" />
-								{/if}
-							</Command.Item>
-						{/each}
-					{/if}
-				</Command.List>
-			</Command.Root>
-		</Popover.Content>
-	</Popover.Portal>
+			<Command.List class="overflow-y-auto p-1">
+				{#if filteredCountries.length === 0}
+					<p class="text-muted-foreground px-2 py-4 text-center text-xs">No country matches.</p>
+				{:else}
+					{#each filteredCountries as country (country.code)}
+						<Command.Item
+							value={`${country.code} ${country.name}`}
+							onSelect={() => choose(country.code)}
+							class="data-selected:bg-accent data-selected:text-accent-foreground flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm"
+						>
+							<span class="w-8 shrink-0 font-mono text-xs">{country.code}</span>
+							<span class="min-w-0 flex-1 truncate">{country.name}</span>
+							{#if normalizedValue === country.code.toUpperCase()}
+								<Check class="size-4 shrink-0" />
+							{/if}
+						</Command.Item>
+					{/each}
+				{/if}
+			</Command.List>
+		</Command.Root>
+	</Popover.Content>
 </Popover.Root>

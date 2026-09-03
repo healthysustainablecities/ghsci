@@ -3,7 +3,8 @@
 	// only the minimum needed to switch the analytical layer and reveals the list
 	// on demand, following the combobox pattern used by map viewers.
 	import { Check, ChevronsUpDown, Grid2x2, Grid2x2X, Search } from '@lucide/svelte';
-	import { Command, Popover } from 'bits-ui';
+	import * as Command from '$lib/components/ui/command';
+	import * as Popover from '$lib/components/ui/popover';
 	import { TOUR_ANCHORS } from '$lib/onboarding/tourAnchors';
 	import type { AnalysisWorkspace } from '$lib/analysis/workspace';
 
@@ -79,61 +80,57 @@
 			<ChevronsUpDown class="text-muted-foreground size-3.5 shrink-0" />
 		</Popover.Trigger>
 
-		<Popover.Portal>
-			<Popover.Content
-				align="start"
-				sideOffset={6}
-				class="bg-popover text-popover-foreground z-50 w-[var(--bits-floating-anchor-width)] min-w-72 overflow-hidden rounded-lg border shadow-md outline-none"
-			>
-				<Command.Root class="flex max-h-80 flex-col" label="Select indicator" shouldFilter={false}>
-					<div class="flex items-center gap-2 border-b px-2.5">
-						<Search class="text-muted-foreground size-4 shrink-0" />
-						<Command.Input
-							bind:value={search}
-							placeholder="Search indicators…"
-							data-testid="indicator-search"
-							class="placeholder:text-muted-foreground h-9 w-full bg-transparent text-sm outline-none"
-						/>
-					</div>
-					<Command.List class="overflow-y-auto p-1">
-						{#if filtered.length === 0}
-							<p class="text-muted-foreground px-2 py-5 text-center text-xs">
-								No indicator matches.
-							</p>
-						{:else}
-							{#each filtered as option, index (option.key)}
-								{#if isFirstOfTopic(index)}
-									<p
-										class="text-muted-foreground px-2 pt-2 pb-1 text-[10px] font-semibold tracking-wide uppercase"
-									>
-										{option.topicLabel}
-									</p>
-								{/if}
-								<Command.Item
-									value={`${option.label} ${option.summary}`}
-									onSelect={() => choose(option.key)}
-									class="data-selected:bg-accent data-selected:text-accent-foreground flex cursor-pointer items-start gap-2 rounded-md px-2 py-1.5 text-sm"
+		<Popover.Content
+			align="start"
+			sideOffset={6}
+			class="bg-popover text-popover-foreground z-50 w-[var(--bits-floating-anchor-width)] min-w-72 overflow-hidden rounded-lg border shadow-md outline-none"
+		>
+			<Command.Root class="flex max-h-80 flex-col" label="Select indicator" shouldFilter={false}>
+				<div class="flex items-center gap-2 border-b px-2.5">
+					<Search class="text-muted-foreground size-4 shrink-0" />
+					<Command.Input
+						bind:value={search}
+						placeholder="Search indicators…"
+						data-testid="indicator-search"
+						class="placeholder:text-muted-foreground h-9 w-full bg-transparent text-sm outline-none"
+					/>
+				</div>
+				<Command.List class="overflow-y-auto p-1">
+					{#if filtered.length === 0}
+						<p class="text-muted-foreground px-2 py-5 text-center text-xs">No indicator matches.</p>
+					{:else}
+						{#each filtered as option, index (option.key)}
+							{#if isFirstOfTopic(index)}
+								<p
+									class="text-muted-foreground px-2 pt-2 pb-1 text-[10px] font-semibold tracking-wide uppercase"
 								>
-									<span class="min-w-0 flex-1">
-										<span class="block truncate">{option.label}</span>
-										<!-- Wraps rather than truncating: the summary is what tells a
+									{option.topicLabel}
+								</p>
+							{/if}
+							<Command.Item
+								value={`${option.label} ${option.summary}`}
+								onSelect={() => choose(option.key)}
+								class="data-selected:bg-accent data-selected:text-accent-foreground flex cursor-pointer items-start gap-2 rounded-md px-2 py-1.5 text-sm"
+							>
+								<span class="min-w-0 flex-1">
+									<span class="block truncate">{option.label}</span>
+									<!-- Wraps rather than truncating: the summary is what tells a
 											 reader which metric this is, and an ellipsis cuts it exactly
 											 where the distinguishing detail sits (the threshold, the
 											 source, the service frequency). -->
-										<span class="text-muted-foreground block text-[11px] leading-snug text-balance">
-											{option.summary}
-										</span>
+									<span class="text-muted-foreground block text-[11px] leading-snug text-balance">
+										{option.summary}
 									</span>
-									{#if option.key === workspace.selectedFamilyKey}
-										<Check class="size-4 shrink-0" />
-									{/if}
-								</Command.Item>
-							{/each}
-						{/if}
-					</Command.List>
-				</Command.Root>
-			</Popover.Content>
-		</Popover.Portal>
+								</span>
+								{#if option.key === workspace.selectedFamilyKey}
+									<Check class="size-4 shrink-0" />
+								{/if}
+							</Command.Item>
+						{/each}
+					{/if}
+				</Command.List>
+			</Command.Root>
+		</Popover.Content>
 	</Popover.Root>
 	{#if workspace.indicatorStatus === 'updating'}
 		<p class="text-muted-foreground text-[11px]" role="status">

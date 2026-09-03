@@ -24,7 +24,7 @@
 	import { workflowActivity } from '$lib/workflow/activity.svelte';
 	import { ChevronDown, FolderOpen, Settings, SlidersHorizontal, X } from '@lucide/svelte';
 	import { useQueryClient } from '@tanstack/svelte-query';
-	import { DropdownMenu } from 'bits-ui';
+	import * as DropdownMenu from '$lib/components/ui/dropdown-menu';
 
 	type ProjectRow = { project_id: string; codename: string; name: string; created_at: string };
 
@@ -126,48 +126,46 @@
 					<ChevronDown class="size-3.5" />
 				</DropdownMenu.Trigger>
 			</div>
-			<DropdownMenu.Portal>
-				<DropdownMenu.Content
-					align="end"
-					sideOffset={6}
-					class="bg-popover text-popover-foreground z-50 max-h-[70vh] min-w-[16rem] overflow-y-auto rounded-lg border p-1 shadow-md outline-none"
-				>
-					{#each rows as p (p.project_id)}
-						<DropdownMenu.Item
-							onSelect={() => switchTo(p.project_id)}
-							class={cn(
-								'data-highlighted:bg-accent data-highlighted:text-accent-foreground flex cursor-pointer flex-col rounded-md px-2 py-1.5 text-sm',
-								p.project_id === projectStore.id && 'font-semibold'
-							)}
-						>
-							<span class="truncate">{p.name}</span>
-						</DropdownMenu.Item>
-					{/each}
-					<DropdownMenu.Separator class="bg-border my-1 h-px" />
-					<!-- One entry, because there is one destination. "Switch project…"
+			<DropdownMenu.Content
+				align="end"
+				sideOffset={6}
+				class="bg-popover text-popover-foreground z-50 max-h-[70vh] min-w-[16rem] overflow-y-auto rounded-lg border p-1 shadow-md outline-none"
+			>
+				{#each rows as p (p.project_id)}
+					<DropdownMenu.Item
+						onSelect={() => switchTo(p.project_id)}
+						class={cn(
+							'data-highlighted:bg-accent data-highlighted:text-accent-foreground flex cursor-pointer flex-col rounded-md px-2 py-1.5 text-sm',
+							p.project_id === projectStore.id && 'font-semibold'
+						)}
+					>
+						<span class="truncate">{p.name}</span>
+					</DropdownMenu.Item>
+				{/each}
+				<DropdownMenu.Separator class="bg-border my-1 h-px" />
+				<!-- One entry, because there is one destination. "Switch project…"
 						 and "New project…" were two labels for the same screen back when
 						 that screen had a tab each; the picker carries projects, the
 						 template catalog and the blank-project form together now. -->
-					<DropdownMenu.Item
-						onSelect={() => goto('/?projects')}
-						class="data-highlighted:bg-accent data-highlighted:text-accent-foreground text-muted-foreground flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm"
-					>
-						<FolderOpen class="size-3.5" />
-						<span>All projects…</span>
-					</DropdownMenu.Item>
-					<DropdownMenu.Separator class="bg-border my-1 h-px" />
-					<DropdownMenu.Item
-						onSelect={() => {
-							projectStore.close();
-							goto('/');
-						}}
-						class="data-highlighted:bg-accent data-highlighted:text-accent-foreground text-muted-foreground flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm"
-					>
-						<X class="size-3.5" />
-						<span>Close project</span>
-					</DropdownMenu.Item>
-				</DropdownMenu.Content>
-			</DropdownMenu.Portal>
+				<DropdownMenu.Item
+					onSelect={() => goto('/?projects')}
+					class="data-highlighted:bg-accent data-highlighted:text-accent-foreground text-muted-foreground flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm"
+				>
+					<FolderOpen class="size-3.5" />
+					<span>All projects…</span>
+				</DropdownMenu.Item>
+				<DropdownMenu.Separator class="bg-border my-1 h-px" />
+				<DropdownMenu.Item
+					onSelect={() => {
+						projectStore.close();
+						goto('/');
+					}}
+					class="data-highlighted:bg-accent data-highlighted:text-accent-foreground text-muted-foreground flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm"
+				>
+					<X class="size-3.5" />
+					<span>Close project</span>
+				</DropdownMenu.Item>
+			</DropdownMenu.Content>
 		</DropdownMenu.Root>
 
 		<!-- Analysis and Data are intentionally reached from the project Overview. -->

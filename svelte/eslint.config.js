@@ -48,5 +48,25 @@ export default defineConfig(
 				svelteConfig
 			}
 		}
+	},
+	{
+		files: ['src/**/*.{ts,svelte}'],
+		ignores: ['src/lib/components/ui/**'],
+		rules: {
+			// bits-ui is the headless implementation detail of our owned shadcn-style
+			// layer. Keeping the import boundary executable prevents domain components
+			// from reintroducing one-off portal, focus and visual behaviour.
+			'no-restricted-imports': [
+				'error',
+				{
+					paths: [
+						{
+							name: 'bits-ui',
+							message: 'Import the locally owned component from $lib/components/ui instead.'
+						}
+					]
+				}
+			]
+		}
 	}
 );

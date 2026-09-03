@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { RadioGroup } from 'bits-ui';
+	import * as RadioGroup from '$lib/components/ui/radio-group';
 	import { Monitor, Moon, Sun } from '@lucide/svelte';
 	import { themeStore, type ThemeMode } from '$lib/stores/theme.svelte';
 	import { cn } from '$lib/utils';

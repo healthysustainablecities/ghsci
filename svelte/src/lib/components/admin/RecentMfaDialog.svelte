@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { AlertDialog } from 'bits-ui';
+	import * as AlertDialog from '$lib/components/ui/alert-dialog';
 	import { recentMfa } from '$lib/admin/recentMfa.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
@@ -43,61 +43,53 @@
 </script>
 
 <AlertDialog.Root bind:open={recentMfa.open}>
-	<AlertDialog.Portal>
-		<AlertDialog.Overlay
-			class="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm data-[state=closed]:animate-out data-[state=open]:animate-in data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0"
-		/>
-		<AlertDialog.Content
-			class="bg-card text-card-foreground fixed top-1/2 left-1/2 z-50 w-[calc(100%-2rem)] max-w-sm -translate-x-1/2 -translate-y-1/2 space-y-4 rounded-2xl border p-6 shadow-xl"
-		>
-			<AlertDialog.Title class="text-lg font-semibold tracking-tight">
-				Confirm it is you
-			</AlertDialog.Title>
-			<AlertDialog.Description class="text-muted-foreground text-sm">
-				This action changes accounts or access, so it needs a fresh check. You stay signed in, and
-				it retries by itself.
-			</AlertDialog.Description>
+	<AlertDialog.Overlay />
+	<AlertDialog.Content class="max-w-sm">
+		<AlertDialog.Title>Confirm it is you</AlertDialog.Title>
+		<AlertDialog.Description>
+			This action changes accounts or access, so it needs a fresh check. You stay signed in, and it
+			retries by itself.
+		</AlertDialog.Description>
 
-			<form class="space-y-4" onsubmit={submit}>
-				<div class="space-y-2">
-					<Label for="recent-mfa-code">
-						{useRecovery ? 'Recovery code' : 'Authentication code'}
-					</Label>
-					<!-- Focused on open: the dialog interrupted something, and the one
+		<form class="space-y-4" onsubmit={submit}>
+			<div class="space-y-2">
+				<Label for="recent-mfa-code">
+					{useRecovery ? 'Recovery code' : 'Authentication code'}
+				</Label>
+				<!-- Focused on open: the dialog interrupted something, and the one
 						 thing to do here is type a code. -->
-					<Input
-						id="recent-mfa-code"
-						bind:value={code}
-						autocomplete="one-time-code"
-						inputmode={useRecovery ? 'text' : 'numeric'}
-						placeholder={useRecovery ? '' : '123456'}
-						autofocus
-						required
-					/>
-					{#if recentMfa.error}
-						<p class="text-destructive text-xs" role="alert">{recentMfa.error}</p>
-					{/if}
-				</div>
+				<Input
+					id="recent-mfa-code"
+					bind:value={code}
+					autocomplete="one-time-code"
+					inputmode={useRecovery ? 'text' : 'numeric'}
+					placeholder={useRecovery ? '' : '123456'}
+					autofocus
+					required
+				/>
+				{#if recentMfa.error}
+					<p class="text-destructive text-xs" role="alert">{recentMfa.error}</p>
+				{/if}
+			</div>
 
-				<div class="flex items-center justify-between gap-2">
-					<button
-						type="button"
-						class="text-muted-foreground hover:text-foreground text-xs underline"
-						onclick={() => {
-							useRecovery = !useRecovery;
-							code = '';
-						}}
-					>
-						{useRecovery ? 'Use your authenticator' : 'Use a recovery code'}
-					</button>
-					<div class="flex gap-2">
-						<Button type="button" variant="outline" size="sm" onclick={cancel}>Cancel</Button>
-						<Button type="submit" size="sm" disabled={recentMfa.busy || !code.trim()}>
-							{recentMfa.busy ? 'Checking…' : 'Confirm'}
-						</Button>
-					</div>
+			<div class="flex items-center justify-between gap-2">
+				<button
+					type="button"
+					class="text-muted-foreground hover:text-foreground text-xs underline"
+					onclick={() => {
+						useRecovery = !useRecovery;
+						code = '';
+					}}
+				>
+					{useRecovery ? 'Use your authenticator' : 'Use a recovery code'}
+				</button>
+				<div class="flex gap-2">
+					<Button type="button" variant="outline" size="sm" onclick={cancel}>Cancel</Button>
+					<Button type="submit" size="sm" disabled={recentMfa.busy || !code.trim()}>
+						{recentMfa.busy ? 'Checking…' : 'Confirm'}
+					</Button>
 				</div>
-			</form>
-		</AlertDialog.Content>
-	</AlertDialog.Portal>
+			</div>
+		</form>
+	</AlertDialog.Content>
 </AlertDialog.Root>

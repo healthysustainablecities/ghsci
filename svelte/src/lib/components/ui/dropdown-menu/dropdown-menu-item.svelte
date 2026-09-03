@@ -7,6 +7,7 @@
 		variant = 'default',
 		disabled = false,
 		onSelect,
+		title,
 		class: className,
 		children
 	}: {
@@ -15,6 +16,7 @@
 		variant?: 'default' | 'destructive';
 		disabled?: boolean;
 		onSelect?: () => void;
+		title?: string;
 		class?: string;
 		children: Snippet;
 	} = $props();
@@ -23,6 +25,7 @@
 <DropdownMenuPrimitive.Item
 	{disabled}
 	{onSelect}
+	{title}
 	data-slot="dropdown-menu-item"
 	data-variant={variant}
 	class={cn(
