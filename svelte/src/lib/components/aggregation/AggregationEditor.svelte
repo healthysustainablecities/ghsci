@@ -5,7 +5,7 @@
 	import { InlineMessage } from '$lib/components/ui/inline-message';
 	import { numberOrNull } from '$lib/utils';
 	import { projectStore, disabledThreshold } from '$lib/stores/project.svelte';
-	import { regionGridEstimateQuery, type RegionInput } from '$lib/api/queries';
+	import { catalogGridsQuery, regionGridEstimateQuery, type RegionInput } from '$lib/api/queries';
 	import { regionPreviewable } from '$lib/region/previewable';
 
 	// The aggregation support — the analysis lattice every grid-grain result
@@ -49,8 +49,19 @@
 	const agg = $derived(projectStore.config.aggregation);
 	const region = $derived(projectStore.config.region as RegionInput | null | undefined);
 
-	// Debounce the grain so keystrokes in the input don't fire a request per
-	// digit; the server caches per (region, size) anyway.
+	// The registered canonical lattices — the resolution ladder the Standard
+	// grid renders (the grid registry is the single source of truth). The
+	// endpoint serves a plain payload (no generated response model), so this
+	// is the one documented boundary type for it.
+	type GridEntry = { name: string; cell_size_m: number; crs: string };
+	const grids = catalogGridsQuery();
+	const gridItems = $derived(
+		((grids.data as { items?: GridEntry[] } | undefined)?.items ?? []) as GridEntry[]
+	);
+	const selectedGrid = $derived(gridItems.find((g) => g.name === agg?.active_grid_name) ?? null);
+
+	// Debounce the fishnet grain so keystrokes don't fire a request per digit;
+	// the server caches per (region, size) anyway.
 	let debouncedSize = $state<number | null>(null);
 	$effect(() => {
 		const size = agg?.method === 'metric_regular' ? (agg.grid_size_m ?? null) : null;
@@ -59,7 +70,7 @@
 	});
 
 	// The region×grain ceiling check. metric_regular uses the draft grain;
-	// canonical uses the g1 lattice's fixed 100 m (its loader path enforces the
+	// canonical uses the selected lattice's grain (its loader path enforces the
 	// same ceiling). raster_pixels is the streaming legacy-parity path with its
 	// own memory profile — no claim made for it.
 	const estimateInput = $derived.by(() => {
@@ -69,18 +80,30 @@
 				? { region: region as RegionInput, gridSizeM: debouncedSize }
 				: null;
 		}
-		if (agg?.method === 'canonical') {
-			return { region: region as RegionInput, gridSizeM: 100 };
+		if (agg?.method === 'canonical' && selectedGrid != null) {
+			return { region: region as RegionInput, gridSizeM: selectedGrid.cell_size_m };
 		}
 		return null;
 	});
 	const estimate = regionGridEstimateQuery(() => estimateInput);
 
-	const METHODS = [
-		{ value: 'raster_pixels', label: 'Raster pixels (population-native)' },
-		{ value: 'metric_regular', label: 'Regular metric grid' },
-		{ value: 'canonical', label: 'Canonical 100 m grid' }
-	] as const;
+	// The legacy-parity mode exists for byte-parity with the published v0
+	// results: offer it only under methodology legacy_v0 — but never hide the
+	// option out from under a draft that already carries it (a select whose
+	// value is missing from its options renders blank).
+	const showLegacy = $derived(
+		projectStore.config.methodology === 'legacy_v0' || agg?.method === 'raster_pixels'
+	);
+	const METHODS = $derived([
+		{ value: 'canonical', label: 'Standard grid (recommended)' },
+		{ value: 'metric_regular', label: 'Custom fishnet (advanced)' },
+		...(showLegacy ? [{ value: 'raster_pixels', label: 'Raster pixels (legacy parity)' }] : [])
+	]);
+
+	function resolutionLabel(cellSizeM: number): string {
+		const base = cellSizeM >= 1000 ? `${cellSizeM / 1000} km` : `${cellSizeM} m`;
+		return cellSizeM === 100 ? `${base} (recommended)` : base;
+	}
 </script>
 
 <div class="space-y-6">
@@ -92,13 +115,31 @@
 			options={METHODS}
 		>
 			{#snippet description()}
-				<strong>Regular metric grid</strong>: a uniform square fishnet (mass-conserving), comparable
-				across regions and rasters. <strong>Canonical grid</strong>: the versioned global 100 m
-				lattice, with stable cell identity across datasets and vintages.
-				<strong>Raster pixels</strong>: one cell per population-raster pixel — fast, exact, native
-				resolution, but the grid changes with the population product.
+				<strong>Standard grid</strong>: the versioned global lattice, with stable cell identity
+				across datasets, vintages and cities — pick a resolution below.
+				<strong>Custom fishnet</strong>: a uniform square grid of any cell size in a metric CRS of
+				your choice (mass-conserving, project-local identity).
+				{#if showLegacy}
+					<strong>Raster pixels</strong>: one cell per population-raster pixel — byte-parity with
+					the published v0 results; the grid changes with the population product.
+				{/if}
 			{/snippet}
 		</SelectField>
+		{#if agg.method === 'canonical' && gridItems.length}
+			<SelectField
+				label="Resolution"
+				labelClass="text-sm font-semibold tracking-wide"
+				value={agg.active_grid_name ?? 'g1_mollweide_100m'}
+				onvalue={(name: string) => (agg.active_grid_name = name)}
+				options={gridItems.map((g) => ({ value: g.name, label: resolutionLabel(g.cell_size_m) }))}
+			>
+				{#snippet description()}
+					Cell size of the standard lattice. 100 m matches the published GHSCI method; 200–500 m is
+					already method-insensitive for population-weighted access indicators and computes far
+					fewer cells.
+				{/snippet}
+			</SelectField>
+		{/if}
 		{#if agg.method === 'metric_regular'}
 			<div class="space-y-2">
 				<Label for="agg-grid-size" class="text-sm font-semibold tracking-wide">Cell size (m)</Label>

@@ -17,6 +17,7 @@ export const queryKeys = {
 	adminSweep: () => ['admin', 'users', 'sweep'] as const,
 	templates: () => ['templates'] as const,
 	catalogEnums: () => ['catalog', 'enums'] as const,
+	catalogGrids: () => ['catalog', 'grids'] as const,
 	catalogMetrics: () => ['catalog', 'metrics'] as const,
 	uploadProfiles: () => ['upload-profiles'] as const,
 	configSchema: () => ['config', 'schema'] as const,

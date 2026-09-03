@@ -1352,6 +1352,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/catalog/grids": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Grids
+         * @description The registered canonical lattices (the ``aggregation`` resolution ladder).
+         *
+         *     The grid registry is the single source of truth — the UI's resolution
+         *     selector renders from this instead of hardcoding grains. Registry entries
+         *     are append-only and change only on app release, so the catalog cache
+         *     posture applies. Ordered fine→coarse so clients render in array order.
+         */
+        get: operations["list_grids_api_v1_catalog_grids_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/catalog/metrics": {
         parameters: {
             query?: never;
@@ -6161,6 +6186,26 @@ export interface operations {
         };
     };
     get_enums_api_v1_catalog_enums_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    list_grids_api_v1_catalog_grids_get: {
         parameters: {
             query?: never;
             header?: never;

@@ -2909,6 +2909,31 @@
         ]
       }
     },
+    "/api/v1/catalog/grids": {
+      "get": {
+        "tags": [
+          "catalog"
+        ],
+        "summary": "List Grids",
+        "description": "The registered canonical lattices (the ``aggregation`` resolution ladder).\n\nThe grid registry is the single source of truth \u2014 the UI's resolution\nselector renders from this instead of hardcoding grains. Registry entries\nare append-only and change only on app release, so the catalog cache\nposture applies. Ordered fine\u2192coarse so clients render in array order.",
+        "operationId": "list_grids_api_v1_catalog_grids_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ]
+      }
+    },
     "/api/v1/catalog/metrics": {
       "get": {
         "tags": [

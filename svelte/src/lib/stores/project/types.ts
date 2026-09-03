@@ -29,6 +29,10 @@ export type ProjectDraftConfig = {
 	codename: string;
 	description: string;
 	target_year: number;
+	// Science version (backend ProjectConfig.methodology; legacy_v0 = the
+	// published pre-review pipeline). Read by the Aggregation editor to gate
+	// the legacy raster_pixels lattice; no editor writes it yet.
+	methodology?: 'legacy_v0' | 'v1';
 	country?: {
 		code: string;
 	} | null;
