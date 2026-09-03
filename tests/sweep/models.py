@@ -205,6 +205,12 @@ class CaseRecord(BaseModel):
     case_key: str
     region_key: str
     variant: str
+    methodology: str | None = None
+    """Which science methodology this arm ran under, when overridden.
+
+    ``None`` means the config default. Recorded because two arms of a
+    methodology comparison share a case key and a project by design — without
+    this the artifacts are indistinguishable."""
     project_id: str
     started_at: str
     duration_s: float = 0.0
