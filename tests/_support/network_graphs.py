@@ -8,7 +8,54 @@ clustering, so the builders set it explicitly.
 
 from __future__ import annotations
 
+import math
 from typing import Any
+
+
+def rx_primitives_from_graph(graph: Any) -> tuple[Any, Any, dict[Any, int]]:
+    """``(rx_graph, kdtree, nid_to_idx)`` for a NetworkX MultiDiGraph.
+
+    Test scaffolding, and deliberately not a production function any more. The
+    engine builds its routing primitives from canonical ``network_v1`` tables
+    (``_build_rx_network_tables``); this exists only because
+    ``_intersection_points`` still accepts an OSMnx graph for artifacts that
+    predate those tables, and the tests covering that branch need rx primitives
+    over the same nodes to pass alongside it.
+
+    It was ``_accessibility_core._build_rx_network``, kept in the shipped module
+    long after nothing shipped called it — a second implementation of the graph
+    build that only the test suite exercised, which is how a test suite ends up
+    certifying a path production never takes.
+    """
+    import numpy as np
+    import rustworkx as rx
+    from scipy.spatial import KDTree
+
+    rx_graph = rx.PyGraph(multigraph=False)
+    nid_to_idx: dict[Any, int] = {}
+    coords: list[tuple[float, float]] = []
+    for nid, data in graph.nodes(data=True):
+        nid_to_idx[nid] = rx_graph.add_node({"osmnx_id": nid})
+        coords.append((data["x"], data["y"]))
+
+    edge_min_len: dict[tuple[int, int], float] = {}
+    for u, v, data in graph.edges(data=True):
+        ui, vi = nid_to_idx[u], nid_to_idx[v]
+        if ui == vi:
+            continue
+        key = (min(ui, vi), max(ui, vi))
+        length = float(data.get("length", 0.0)) or math.dist(
+            (graph.nodes[u]["x"], graph.nodes[u]["y"]),
+            (graph.nodes[v]["x"], graph.nodes[v]["y"]),
+        )
+        current = edge_min_len.get(key)
+        if current is None or length < current:
+            edge_min_len[key] = length
+    for (a, b), length in edge_min_len.items():
+        rx_graph.add_edge(a, b, length)
+
+    coords_arr = np.asarray(coords, dtype=float).reshape(-1, 2)
+    return rx_graph, (KDTree(coords_arr) if len(coords_arr) else None), nid_to_idx
 
 
 def two_centre_cluster_graph(origin: tuple[float, float] = (0.0, 0.0)) -> Any:

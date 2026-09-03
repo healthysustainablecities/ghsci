@@ -17,9 +17,6 @@ import pytest
 from shapely.geometry import LineString, MultiLineString
 
 from ghsci.indicators.builtins._accessibility_core import (
-    _build_edge_index,
-    _build_edge_index_tables,
-    _build_rx_network,
     _build_rx_network_tables,
 )
 from ghsci.indicators.builtins.accessibility import _intersection_points
@@ -32,6 +29,7 @@ from ghsci.spatial.network_io import (
     write_network_parquet,
     write_network_tables_parquet,
 )
+from tests._support.network_graphs import rx_primitives_from_graph
 
 
 def _graph(*, mixed: bool = False) -> nx.MultiDiGraph:
@@ -252,34 +250,6 @@ def test_table_native_reader_omits_redundant_node_geometry(tmp_path: Path) -> No
 
 
 @pytest.mark.unit
-def test_table_native_routing_is_semantically_identical_to_graph_adapter(
-    tmp_path: Path,
-) -> None:
-    """The production adapter must preserve every routing/index primitive."""
-    g = _graph()
-    write_network_parquet(g, tmp_path / "n.parquet", tmp_path / "e.parquet")
-    result = _sentinel(tmp_path / "n.parquet", tmp_path / "e.parquet")
-    graph = _graph_from_parquet(
-        tmp_path / "n.parquet", tmp_path / "e.parquet", "EPSG:3857"
-    )
-    tables = load_network_tables(result)
-
-    graph_rx, graph_tree, graph_ids = _build_rx_network(graph)
-    table_rx, table_tree, table_ids = _build_rx_network_tables(tables)
-    graph_edges = _build_edge_index(graph, graph_ids)
-    table_edges = _build_edge_index_tables(tables, table_ids)
-
-    assert table_ids == graph_ids
-    assert table_rx.weighted_edge_list() == graph_rx.weighted_edge_list()
-    assert table_tree.data.tolist() == graph_tree.data.tolist()
-    assert table_edges.endpoints == graph_edges.endpoints
-    assert table_edges.lengths == graph_edges.lengths
-    assert [geom.wkb_hex for geom in table_edges.geoms] == [
-        geom.wkb_hex for geom in graph_edges.geoms
-    ]
-
-
-@pytest.mark.unit
 def test_table_native_intersection_clusters_match_osmnx(tmp_path: Path) -> None:
     """The geometric consolidation stays scientifically identical to OSMnx."""
     g = _graph()
@@ -289,7 +259,7 @@ def test_table_native_intersection_clusters_match_osmnx(tmp_path: Path) -> None:
         tmp_path / "n.parquet", tmp_path / "e.parquet", "EPSG:3857"
     )
     tables = load_network_tables(result)
-    graph_rx, graph_tree, _ = _build_rx_network(graph)
+    graph_rx, graph_tree, _ = rx_primitives_from_graph(graph)
     table_rx, table_tree, _ = _build_rx_network_tables(tables)
 
     graph_points = _intersection_points(
