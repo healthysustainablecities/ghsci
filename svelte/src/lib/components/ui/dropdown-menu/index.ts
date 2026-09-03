@@ -9,6 +9,9 @@ import Item from './dropdown-menu-item.svelte';
 // confirmation, and a rule between three items is furniture.
 const Root = DropdownMenuPrimitive.Root;
 const Group = DropdownMenuPrimitive.Group;
+const RadioGroup = DropdownMenuPrimitive.RadioGroup;
+const RadioItem = DropdownMenuPrimitive.RadioItem;
+const Separator = DropdownMenuPrimitive.Separator;
 
 export {
 	Root,
@@ -16,10 +19,16 @@ export {
 	Trigger,
 	Content,
 	Item,
+	RadioGroup,
+	RadioItem,
+	Separator,
 	//
 	Root as DropdownMenu,
 	Group as DropdownMenuGroup,
 	Trigger as DropdownMenuTrigger,
 	Content as DropdownMenuContent,
-	Item as DropdownMenuItem
+	Item as DropdownMenuItem,
+	RadioGroup as DropdownMenuRadioGroup,
+	RadioItem as DropdownMenuRadioItem,
+	Separator as DropdownMenuSeparator
 };

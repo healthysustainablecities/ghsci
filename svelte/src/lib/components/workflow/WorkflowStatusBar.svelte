@@ -4,7 +4,7 @@
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { cn } from '$lib/utils';
 	import { ChevronDown, ChevronRight, Play, Square } from '@lucide/svelte';
-	import { DropdownMenu } from 'bits-ui';
+	import * as DropdownMenu from '$lib/components/ui/dropdown-menu';
 	import { conditionDotClass, conditionTextClass } from '$lib/components/ui/status-pill';
 	import { TOUR_ANCHORS } from '$lib/onboarding/tourAnchors';
 	import {
@@ -168,41 +168,39 @@
 				>
 					<ChevronDown class="size-3" aria-hidden="true" />
 				</DropdownMenu.Trigger>
-				<DropdownMenu.Portal>
-					<DropdownMenu.Content
-						align="end"
-						sideOffset={6}
-						class="bg-popover text-popover-foreground z-50 min-w-64 rounded-lg border p-1 shadow-md outline-none"
+				<DropdownMenu.Content
+					align="end"
+					sideOffset={6}
+					class="bg-popover text-popover-foreground z-50 min-w-64 rounded-lg border p-1 shadow-md outline-none"
+				>
+					<DropdownMenu.Item
+						onSelect={() => void onAction?.()}
+						class="data-highlighted:bg-accent data-highlighted:text-accent-foreground flex cursor-pointer flex-col items-start rounded-md px-2 py-1.5 text-sm outline-none"
 					>
+						<span class="font-medium">Run complete workflow</span>
+					</DropdownMenu.Item>
+					<DropdownMenu.Separator class="bg-border my-1 h-px" />
+					{#if onCheckForUpdates}
 						<DropdownMenu.Item
-							onSelect={() => void onAction?.()}
-							class="data-highlighted:bg-accent data-highlighted:text-accent-foreground flex cursor-pointer flex-col items-start rounded-md px-2 py-1.5 text-sm outline-none"
+							onSelect={() => void onCheckForUpdates?.()}
+							class="data-highlighted:bg-accent data-highlighted:text-accent-foreground flex cursor-pointer items-center rounded-md px-2 py-1.5 text-sm outline-none"
 						>
-							<span class="font-medium">Run complete workflow</span>
+							<span class="font-medium">Check for source updates</span>
 						</DropdownMenu.Item>
 						<DropdownMenu.Separator class="bg-border my-1 h-px" />
-						{#if onCheckForUpdates}
-							<DropdownMenu.Item
-								onSelect={() => void onCheckForUpdates?.()}
-								class="data-highlighted:bg-accent data-highlighted:text-accent-foreground flex cursor-pointer items-center rounded-md px-2 py-1.5 text-sm outline-none"
-							>
-								<span class="font-medium">Check for source updates</span>
-							</DropdownMenu.Item>
-							<DropdownMenu.Separator class="bg-border my-1 h-px" />
-						{/if}
+					{/if}
 
-						{#each phaseActions as phase (phase.key)}
-							<DropdownMenu.Item
-								disabled={phase.action?.disabled}
-								onSelect={() => runPhase(phase)}
-								title={phase.action?.title}
-								class="data-highlighted:bg-accent data-highlighted:text-accent-foreground data-disabled:pointer-events-none data-disabled:opacity-50 flex cursor-pointer flex-col items-start rounded-md px-2 py-1.5 text-sm outline-none"
-							>
-								<span class="font-medium">{phase.action?.label}</span>
-							</DropdownMenu.Item>
-						{/each}
-					</DropdownMenu.Content>
-				</DropdownMenu.Portal>
+					{#each phaseActions as phase (phase.key)}
+						<DropdownMenu.Item
+							disabled={phase.action?.disabled}
+							onSelect={() => runPhase(phase)}
+							title={phase.action?.title}
+							class="data-highlighted:bg-accent data-highlighted:text-accent-foreground data-disabled:pointer-events-none data-disabled:opacity-50 flex cursor-pointer flex-col items-start rounded-md px-2 py-1.5 text-sm outline-none"
+						>
+							<span class="font-medium">{phase.action?.label}</span>
+						</DropdownMenu.Item>
+					{/each}
+				</DropdownMenu.Content>
 			</DropdownMenu.Root>
 		</div>
 	{:else if action}

@@ -8,10 +8,10 @@ This document is the architectural commitment for GHSCI's web client. It complem
 application and the constraints new frontend work must preserve. The next
 architectural programme is ADR
 [`0009-svelte5-artifact-driven-frontend.md`](../adr/0009-svelte5-artifact-driven-frontend.md):
-the deterministic release gates, authoritative artifact read model, and atomic
-result-generation publication are implemented. Focused runes controllers and the
-artifact-driven workspace migration remain subsequent independently qualified
-phases.
+the deterministic release gates, authoritative artifact read model, atomic
+result-generation publication, artifact-driven workspace, focused runes controllers,
+and locally owned UI primitive boundary are implemented. Navigation and measured
+bundle work remain subsequent independently qualified phases.
 
 ## Why this doc exists
 
@@ -25,7 +25,7 @@ The architecture set was backend-heavy until this addition. The frontend was men
 | Build | Vite | SvelteKit-native; already configured. |
 | Type system | TypeScript strict | Generated SDK requires it; no JS files in `lib/`. |
 | Styling | Tailwind CSS + scoped Svelte styles | Tailwind already a dep (autoprefixer/postcss configured); scoped styles for component-specific overrides. |
-| UI kit | **shadcn-svelte** (bits-ui + tailwind-variants + `@lucide/svelte`) | Native Svelte 5 primitives; copy-in components owned in-repo. |
+| UI kit | **shadcn-svelte** (bits-ui + tailwind-variants + `@lucide/svelte`) | Native Svelte 5 primitives; copy-in components owned in-repo. Domain code imports only from `lib/components/ui`; ESLint enforces that `bits-ui` remains an implementation detail of this boundary. |
 | Map | **MapLibre GL** | Already a dep. Open-source, no API key, vector tile native. |
 | Charts | **D3 primitives only** (no Chart.js) | Bespoke charts composed from D3 scales/shapes; no off-the-shelf chart library. |
 | State management | **Svelte 5 runes-first** (`$state`, `$derived`, `$effect`); cross-route stores in `lib/stores/` only when state genuinely spans routes; **`@tanstack/svelte-query` v6** for client-side server-read caching/dedup | This deployment is a client-only SPA, so API reads use typed query factories rather than SvelteKit server loaders. No external client-state library is needed. |
