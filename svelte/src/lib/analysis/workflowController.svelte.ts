@@ -1,0 +1,332 @@
+import { analysisStateQuery } from '$lib/api/analysis';
+import { api } from '$lib/api/client';
+import { queryKeys } from '$lib/api/queryKeys';
+import { problemMessage } from '$lib/api/submit';
+import type { ProjectWorkspaceManifest } from '$lib/api/workspace';
+import {
+	cancelWorkflow,
+	isWorkflowTerminal,
+	projectWorkflowStateQuery,
+	startWorkflow,
+	workflowRunDetailQuery,
+	type WorkflowStartRequest
+} from '$lib/api/workflow';
+import { buildAnalysisWorkflowView } from '$lib/components/analysis/workflowModel';
+import type { WorkflowBarAction } from '$lib/components/workflow/model';
+import { getProjectReadiness } from '$lib/settings/readiness';
+import type { ProjectDraftConfig } from '$lib/stores/project.svelte';
+import { runCommandLabel } from '$lib/workflow/vocabulary';
+import { useQueryClient } from '@tanstack/svelte-query';
+import { untrack } from 'svelte';
+import { SvelteMap, SvelteSet, SvelteURL } from 'svelte/reactivity';
+import { toast } from 'svelte-sonner';
+
+export interface WorkflowNavigation {
+	url: () => URL;
+	navigate: (url: URL, options: { keepFocus: true; noScroll: true; replaceState?: true }) => void;
+}
+
+/** Project workflow state machine. It is the sole owner of launch/retry/cancel,
+ * watched terminal transitions, autorun consumption and inspector URL state. */
+export function createAnalysisWorkflowController(options: {
+	projectId: () => string;
+	config: () => ProjectDraftConfig;
+	resuming: () => boolean;
+	workspace: () => ProjectWorkspaceManifest | undefined;
+	workspaceUnavailable: () => boolean;
+	navigation: WorkflowNavigation;
+}) {
+	const { projectId, navigation } = options;
+	const queryClient = useQueryClient();
+	const analysisState = analysisStateQuery(projectId);
+	const projectWorkflow = projectWorkflowStateQuery(projectId);
+	const analysis = $derived(analysisState.data);
+	const readiness = $derived(getProjectReadiness(options.config()));
+	const stateKnown = $derived(analysis !== undefined);
+	const isCurrent = $derived(analysis?.overall_status === 'current');
+	const runLabel = $derived(runCommandLabel(analysis?.overall_status));
+	const running = $derived(
+		analysis?.overall_status === 'running' ||
+			!!(projectWorkflow.data && !isWorkflowTerminal(projectWorkflow.data.status))
+	);
+	const actions = $derived(new SvelteSet(options.workspace()?.actions ?? []));
+	const canLaunch = $derived(
+		['run_workflow', 'update_workflow', 'rerun_workflow', 'retry_workflow'].some((action) =>
+			actions.has(action as ProjectWorkspaceManifest['actions'][number])
+		)
+	);
+
+	const analysisFailed = $derived(analysis?.overall_status === 'failed');
+	const failedRunId = $derived(
+		!analysisFailed
+			? null
+			: (analysis?.last_failed_phase_run_id ??
+					(analysis?.map_layers.status === 'failed'
+						? (analysis.map_layers.run_id ?? null)
+						: (analysis?.indicators.run_id ?? null)))
+	);
+	const rerunStartPhase = $derived(
+		!analysisFailed
+			? null
+			: (analysis?.last_failed_phase ??
+					(analysis?.map_layers.status !== 'current'
+						? 'data_preparation'
+						: 'indicator_computation'))
+	);
+	let dismissedFailure = $state<string | null>(null);
+	const failureKey = $derived(failedRunId ?? 'no-run-id');
+	const showFailureBanner = $derived(analysisFailed && dismissedFailure !== failureKey);
+	const inspectorOpen = $derived(navigation.url().searchParams.get('panel') === 'workflow');
+
+	const observedWorkflow = $derived(projectWorkflow.data ?? null);
+	const activeWorkflow = $derived(
+		observedWorkflow && !isWorkflowTerminal(observedWorkflow.status) ? observedWorkflow : null
+	);
+	const workflowDetail = workflowRunDetailQuery(
+		() => observedWorkflow?.workflow_run_id ?? null,
+		() => inspectorOpen
+	);
+	let updating = $state(false);
+	let rebuilding = $state(false);
+	let cancelling = $state(false);
+	const indicatorNames = $derived(
+		new SvelteMap(
+			[
+				...(options.workspace()?.map_indicators.items ?? []),
+				...(options.workspace()?.city_indicators.items ?? [])
+			].map((item) => [item.slug, item.name])
+		)
+	);
+	const view = $derived(
+		buildAnalysisWorkflowView({
+			workflow: observedWorkflow,
+			detail: workflowDetail.data ?? null,
+			analysis,
+			indicatorNames,
+			updating,
+			running
+		})
+	);
+	const summary = $derived(
+		activeWorkflow
+			? (view.currentStepLabel ?? 'Running')
+			: observedWorkflow
+				? `Run ${observedWorkflow.status}`
+				: 'Not started'
+	);
+	const barAction = $derived<WorkflowBarAction | null>(
+		running
+			? activeWorkflow && actions.has('cancel_workflow')
+				? { label: cancelling ? 'Cancelling…' : 'Cancel', kind: 'cancel', disabled: cancelling }
+				: null
+			: canLaunch
+				? {
+						label: updating ? 'Starting…' : runLabel,
+						kind: 'run',
+						disabled: updating || !readiness.complete
+					}
+				: null
+	);
+
+	function setInspector(open: boolean): void {
+		if (open === inspectorOpen) return;
+		const url = new SvelteURL(navigation.url());
+		if (open) url.searchParams.set('panel', 'workflow');
+		else url.searchParams.delete('panel');
+		navigation.navigate(url, {
+			keepFocus: true,
+			noScroll: true,
+			...(open ? {} : { replaceState: true })
+		});
+	}
+
+	function invalidateOutputs(): void {
+		const id = projectId();
+		if (!id) return;
+		for (const key of [
+			queryKeys.projectWorkspace(id),
+			queryKeys.analysisState(id),
+			queryKeys.layers(id),
+			queryKeys.projectAssets(id),
+			queryKeys.projectWorkflowState(id)
+		])
+			void queryClient.invalidateQueries({ queryKey: key });
+	}
+
+	let watchedRunId: string | null = null;
+	$effect(() => {
+		const workflow = projectWorkflow.data;
+		if (!workflow) return;
+		if (!isWorkflowTerminal(workflow.status)) {
+			watchedRunId = workflow.workflow_run_id;
+			return;
+		}
+		if (watchedRunId !== workflow.workflow_run_id) return;
+		watchedRunId = null;
+		if (workflow.status === 'succeeded') toast.success('Analysis finished.');
+		else if (workflow.status === 'failed')
+			toast.error('Analysis stopped. Review diagnostics for the safe next step.');
+		else if (workflow.status === 'cancelled') toast.info('Analysis cancelled.');
+		invalidateOutputs();
+	});
+
+	async function launch(body: WorkflowStartRequest = {}): Promise<void> {
+		if (updating) return;
+		updating = true;
+		try {
+			const { data, error } = await startWorkflow(projectId(), body);
+			if (error || !data) {
+				if ((error as { code?: string } | undefined)?.code === 'active_workflow_exists')
+					toast.info('The analysis is already running.');
+				else toast.error(problemMessage(error, 'Could not start the analysis.'));
+				return;
+			}
+			if (!(data as { workflow_run_id: string }).workflow_run_id) {
+				toast.info('Nothing to run — every selected phase is already current.');
+				return;
+			}
+			await queryClient.invalidateQueries({
+				queryKey: queryKeys.projectWorkflowState(projectId())
+			});
+			await queryClient.invalidateQueries({ queryKey: queryKeys.projectWorkspace(projectId()) });
+		} finally {
+			updating = false;
+		}
+	}
+
+	async function update(): Promise<void> {
+		if (rerunStartPhase) {
+			await launch({
+				scope: 'through_descendants',
+				start_phase: rerunStartPhase,
+				target_phase: 'report_generation',
+				recompute_policy: 'always'
+			});
+		} else
+			await launch(
+				isCurrent
+					? {
+							scope: 'through_descendants',
+							start_phase: 'data_preparation',
+							target_phase: 'report_generation',
+							recompute_policy: 'always',
+							source_update_mode: 'use_available'
+						}
+					: { source_update_mode: 'use_available' }
+			);
+	}
+
+	async function cancel(): Promise<void> {
+		const id = activeWorkflow?.workflow_run_id;
+		if (!id || cancelling) return;
+		cancelling = true;
+		try {
+			const { error } = await cancelWorkflow(id);
+			if (error) toast.error(problemMessage(error, 'Could not cancel the analysis.'));
+		} finally {
+			cancelling = false;
+		}
+	}
+
+	async function rebuild(): Promise<void> {
+		if (!projectId()) return;
+		rebuilding = true;
+		try {
+			const { error } = await api.POST('/api/v1/projects/{project_id}/reset', {
+				params: { path: { project_id: projectId() } }
+			});
+			if (error) {
+				toast.error(problemMessage(error, 'Could not reset the project data.'));
+				return;
+			}
+			await queryClient.invalidateQueries({ queryKey: queryKeys.layersAll() });
+			await update();
+		} finally {
+			rebuilding = false;
+		}
+	}
+
+	let autorunConsumed = false;
+	function consumeAutorun(): void {
+		autorunConsumed = true;
+		const url = new SvelteURL(navigation.url());
+		url.searchParams.delete('autorun');
+		navigation.navigate(url, { keepFocus: true, noScroll: true, replaceState: true });
+	}
+	$effect(() => {
+		if (
+			autorunConsumed ||
+			navigation.url().searchParams.get('autorun') !== '1' ||
+			options.resuming()
+		)
+			return;
+		if (options.workspaceUnavailable() || analysisState.isError || projectWorkflow.isError) {
+			consumeAutorun();
+			toast.error('Could not start the analysis — the project state is unavailable.');
+			return;
+		}
+		if (!stateKnown || projectWorkflow.data === undefined) return;
+		consumeAutorun();
+		if (readiness.complete && canLaunch && !running) untrack(() => void update());
+	});
+
+	return {
+		analysisState,
+		get readiness() {
+			return readiness;
+		},
+		get timeline() {
+			return view.timeline;
+		},
+		get summary() {
+			return summary;
+		},
+		get barAction() {
+			return barAction;
+		},
+		get inspectorOpen() {
+			return inspectorOpen;
+		},
+		get updating() {
+			return updating;
+		},
+		get rebuilding() {
+			return rebuilding;
+		},
+		get failedRunId() {
+			return failedRunId;
+		},
+		get failureKey() {
+			return failureKey;
+		},
+		get showFailureBanner() {
+			return showFailureBanner;
+		},
+		get capacityWait() {
+			return projectWorkflow.data?.waiting_reason ?? null;
+		},
+		openInspector: () => setInspector(true),
+		closeInspector: () => setInspector(false),
+		toggleInspector: () => setInspector(!inspectorOpen),
+		dismissFailure: () => (dismissedFailure = failureKey),
+		update,
+		rebuild,
+		checkForSourceUpdates: () =>
+			launch({
+				scope: 'through_descendants',
+				start_phase: 'data_preparation',
+				target_phase: 'report_generation',
+				recompute_policy: 'always',
+				source_update_mode: 'check_for_updates'
+			}),
+		rerunPhase: (phase: string) =>
+			launch({
+				scope: 'phase_only',
+				start_phase: phase,
+				target_phase: phase,
+				recompute_policy: 'always',
+				source_update_mode: 'use_available'
+			}),
+		handleBarAction: () => (barAction?.kind === 'cancel' ? cancel() : update())
+	};
+}
