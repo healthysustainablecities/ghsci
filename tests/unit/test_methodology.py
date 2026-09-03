@@ -40,7 +40,9 @@ def test_v1_switches_every_reviewed_correction_on() -> None:
     assert policy.edge_intersection_truncation is True
     assert policy.dedup_junctions is True
     assert policy.gtfs_coverage_gate == 0.8
-    assert policy.entrance_first is True
+    # Built, tested, and deliberately NOT shipped: v1 keeps the published
+    # open-space model. See docs/architecture/METHODOLOGY_DECISIONS.md.
+    assert policy.entrance_first is False
     assert policy.all_origin_grid is True
 
 

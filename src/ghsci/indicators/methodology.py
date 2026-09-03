@@ -124,7 +124,18 @@ _POLICIES: dict[str, MethodologyPolicy] = {
         edge_intersection_truncation=True,
         dedup_junctions=True,
         gtfs_coverage_gate=0.8,
-        entrance_first=True,
+        # OFF, deliberately, though the model is built and tested. The
+        # published method has no entrance concept at all: it samples a park's
+        # perimeter every 20 m and keeps the points within 30 m of a street,
+        # and that 30 m is an allowance for the fact that a road CENTRELINE
+        # never coincides with a park boundary. Inferring entrances from a
+        # strict geometric intersection instead partly detects how the boundary
+        # was digitised: Monaco's large-open-space figure fell 48.8 -> 23.9,
+        # from the median of the published 25-city distribution to its bottom
+        # quartile. Entrance-based access is the better model when you HAVE
+        # entrance data; deriving it from road centrelines is not the same
+        # thing. See docs/architecture/METHODOLOGY_DECISIONS.md.
+        entrance_first=False,
         all_origin_grid=True,
         # Unchanged from the published method: v1 changes WHICH boundary points
         # count as entrances, not how finely the boundary is sampled or how far
