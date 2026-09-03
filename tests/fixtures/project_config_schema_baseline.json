@@ -55,6 +55,29 @@
       "title": "CRSReference",
       "type": "object"
     },
+    "CanonicalGridAggregation": {
+      "additionalProperties": false,
+      "description": "The registered, content-addressed lattice of record (ADR 0002).",
+      "properties": {
+        "active_grid_name": {
+          "default": "g1_mollweide_100m",
+          "description": "Name of the canonical lattice (the registry *name*, not the ``grid_id``\ndigest: the digest is derived from the named definition and stamped on\nevery emitted cell, so the data itself carries the identity and an operator\nnever pastes a hash; the registry is append-only, so a name resolves to the\nsame lattice forever). Defaults to ``g1``, the one registered lattice.",
+          "title": "Active Grid Name",
+          "type": "string"
+        },
+        "method": {
+          "const": "canonical",
+          "description": "Allocate onto the registered lattice named by ``active_grid_name`` \u2014\ncell identity is a property of the earth, not of this raster or this\nproject.",
+          "title": "Method",
+          "type": "string"
+        }
+      },
+      "required": [
+        "method"
+      ],
+      "title": "CanonicalGridAggregation",
+      "type": "object"
+    },
     "CountryReference": {
       "additionalProperties": false,
       "description": "ISO 3166-1 alpha-2 reference into the app catalog's country lookup.",
@@ -294,6 +317,23 @@
       "title": "IndicatorSettings",
       "type": "object"
     },
+    "NativeGridAggregation": {
+      "additionalProperties": false,
+      "description": "The population product's own pixel lattice (legacy-parity mode).",
+      "properties": {
+        "method": {
+          "const": "raster_pixels",
+          "description": "One cell per source pixel \u2014 native and lossless, but the spatial\nsupport changes when the population product changes. This is the one\nmethod that couples the aggregation support to a source.",
+          "title": "Method",
+          "type": "string"
+        }
+      },
+      "required": [
+        "method"
+      ],
+      "title": "NativeGridAggregation",
+      "type": "object"
+    },
     "OpenSpaceConfig": {
       "additionalProperties": false,
       "description": "Operator-facing open-space knobs. NOTE: the open-space *definition*\n(which OSM features count, the public-access cascade) is fixed legacy and is\ndeliberately NOT configurable \u2014 the former ``open_space_overrides`` taxonomy\nsection was dropped for that reason. This section carries only the area\n*filter*, not the definition.",
@@ -377,63 +417,8 @@
     },
     "PopulationConfig": {
       "additionalProperties": false,
-      "description": "Operator-facing population grid-processing knobs (cell construction + the\nper-cell value filter). The dataset source is configured separately on\n``sources.population``.",
+      "description": "Operator-facing population value knobs. The dataset source is configured\nseparately on ``sources.population``; the analysis lattice on the\nproject-level ``aggregation`` section.",
       "properties": {
-        "active_grid_name": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Active Grid Name",
-          "x-ui": {
-            "advanced": true
-          }
-        },
-        "grid_crs": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Grid Crs",
-          "x-ui": {
-            "advanced": true
-          }
-        },
-        "grid_method": {
-          "default": "metric_regular",
-          "enum": [
-            "raster_pixels",
-            "metric_regular",
-            "canonical"
-          ],
-          "title": "Grid Method",
-          "type": "string"
-        },
-        "grid_size_m": {
-          "anyOf": [
-            {
-              "type": "number"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": 100.0,
-          "title": "Grid Size M",
-          "x-ui": {
-            "advanced": true
-          }
-        },
         "round_value": {
           "default": false,
           "title": "Round Value",
@@ -831,6 +816,44 @@
       "title": "RegionFromWKT",
       "type": "object"
     },
+    "RegularGridAggregation": {
+      "additionalProperties": false,
+      "description": "A uniform metric fishnet, built per project (the default).",
+      "properties": {
+        "grid_crs": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Metric CRS the fishnet is built in. Optional \u2014 unset falls back to the\nregion's auto-picked local UTM zone. Advanced setting.",
+          "title": "Grid Crs",
+          "x-ui": {
+            "advanced": true
+          }
+        },
+        "grid_size_m": {
+          "default": 100.0,
+          "description": "Cell size in metres. The 100 m default matches the published GHSCI\nmethod; ADR 0002 records 250\u2013300 m as already inside the MAUP-insensitive\nregime for population-weighted access indicators.",
+          "exclusiveMinimum": 0,
+          "title": "Grid Size M",
+          "type": "number"
+        },
+        "method": {
+          "const": "metric_regular",
+          "default": "metric_regular",
+          "description": "Uniform ``grid_size_m`` metric fishnet with area-weighted,\nmass-conserving allocation. Its geometry is independent of any source\nproduct.",
+          "title": "Method",
+          "type": "string"
+        }
+      },
+      "title": "RegularGridAggregation",
+      "type": "object"
+    },
     "SamplePointsConfig": {
       "additionalProperties": false,
       "description": "Specialised pedestrian sampling support (Layer-B intent).\n\nThe per-edge knobs (``interval_m``, ``clip_to_grid_cells``,\n``dedup_coincident``, ``exclude_open_space``) apply only under\n``street_network.pedestrian_sample_model=\"network\"``; the ``grid`` model\nplaces one sample per grid cell and ignores them.\n``origin_pop_threshold`` is not an edge knob: it filters pedestrian samples\nby their cell's population under both internal sample strategies. It has no\neffect on generic grid accessibility.",
@@ -1060,6 +1083,34 @@
       },
       "description": "Project-level access-score method (``scoring`` + optional ``slope``),\nseeded into every access-score indicator (sample-point and grid families)\nunder per-slug ``indicators.overrides``. Omitted = catalog defaults\n(binary, the published GHSCI method)."
     },
+    "aggregation": {
+      "default": {
+        "grid_crs": null,
+        "grid_size_m": 100.0,
+        "method": "metric_regular"
+      },
+      "description": "The project's aggregation support \u2014 the analysis lattice every\ngrid-grain result reports on (choropleth cells, the ``grid_cell`` grain of\nthe indicator pyramid). A project-level choice independent of any data\nsource; population and every other gridded source are allocated onto it.\nThreaded to ``RasterGridLoader`` by the same typed channel as\n``sample_points`` / ``open_space``. See ``ghsci.settings.aggregation``.",
+      "discriminator": {
+        "mapping": {
+          "canonical": "#/$defs/CanonicalGridAggregation",
+          "metric_regular": "#/$defs/RegularGridAggregation",
+          "raster_pixels": "#/$defs/NativeGridAggregation"
+        },
+        "propertyName": "method"
+      },
+      "oneOf": [
+        {
+          "$ref": "#/$defs/RegularGridAggregation"
+        },
+        {
+          "$ref": "#/$defs/CanonicalGridAggregation"
+        },
+        {
+          "$ref": "#/$defs/NativeGridAggregation"
+        }
+      ],
+      "title": "Aggregation"
+    },
     "codename": {
       "title": "Codename",
       "type": "string"
@@ -1168,10 +1219,6 @@
     "population": {
       "$ref": "#/$defs/PopulationConfig",
       "default": {
-        "active_grid_name": null,
-        "grid_crs": null,
-        "grid_method": "metric_regular",
-        "grid_size_m": 100.0,
         "round_value": false,
         "threshold": {
           "enabled": false,
@@ -1179,7 +1226,7 @@
           "value": null
         }
       },
-      "description": "Operator-facing population grid-processing knobs (cell construction + the\nper-cell value filter). The dataset *source* (upload / auto-fetch) is on\n``sources.population``; these are the processing knobs, threaded to\n``RasterGridLoader`` by the same typed channel as ``sample_points`` /\n``open_space``."
+      "description": "Operator-facing population value knobs (``round_value`` + the map\ndisplay ``threshold``). The dataset *source* (upload / auto-fetch) is on\n``sources.population``; the analysis lattice is the ``aggregation``\nsection."
     },
     "region": {
       "discriminator": {

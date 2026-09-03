@@ -86,6 +86,10 @@ class RegionPreviewRequest(BaseModel):
     ``provenance.country_code`` when the geocoder can identify it."""
     include_geometry: bool = True
     simplify_tolerance: float | None = Field(default=None, ge=0.0)
+    grid_size_m: float | None = Field(default=None, gt=0)
+    """The draft's ``aggregation.grid_size_m``, so the preview's grid-cell
+    estimate matches what data preparation will actually build. ``None`` uses
+    the aggregation default (100 m)."""
 
 
 class PlaceResolveRequest(BaseModel):
@@ -117,6 +121,14 @@ class RegionSummary(BaseModel):
     dashed. When buffered, ``bbox`` / ``area_sqkm`` describe the buffered
     acquisition footprint (so a map fits the whole AOI)."""
     preview_hash: str | None = None
+    estimated_grid_cells: int | None = None
+    """Cells a ``metric_regular`` population grid would retain on this region
+    (same estimator as the loader's memory guard), at the request's
+    ``grid_size_m`` or the 100 m default."""
+    grid_cell_warning: str | None = None
+    """Set when ``estimated_grid_cells`` exceeds the materialisation ceiling —
+    the run would refuse this region+grain combination, so say it at
+    configuration time instead of mid-pipeline."""
 
 
 class PlaceResolveResponse(RegionSummary):
@@ -137,6 +149,36 @@ class CurrentRegionResponse(RegionSummary):
 def _geodesic_area_sqkm(geom: Any) -> float:
     area_m2, _perimeter_m = _GEOD.geometry_area_perimeter(geom)
     return abs(float(area_m2)) / 1_000_000.0
+
+
+def _grid_estimate(geom: Any, grid_size_m: float | None) -> tuple[int, str | None]:
+    """(estimated cells, ceiling warning) for a metric_regular grid on ``geom``.
+
+    Geodesic area/perimeter rather than the loader's metric-CRS measure — the
+    difference is far inside the estimator's own safety margin, and the preview
+    must not need a CRS pick to answer. The loader's guard stays authoritative."""
+    from ghsci.loaders.builtins._grid_allocation import (
+        MAX_MATERIALIZED_GRID_CELLS,
+        estimate_retained_cells,
+    )
+    from ghsci.settings.aggregation import RegularGridAggregation
+
+    gsize = (
+        grid_size_m if grid_size_m is not None else RegularGridAggregation().grid_size_m
+    )
+    area_m2, perimeter_m = _GEOD.geometry_area_perimeter(geom)
+    estimated = estimate_retained_cells(
+        abs(float(area_m2)), abs(float(perimeter_m)), gsize
+    )
+    if estimated <= MAX_MATERIALIZED_GRID_CELLS:
+        return estimated, None
+    return estimated, (
+        f"a {gsize:g} m aggregation grid on this region would retain an "
+        f"estimated {estimated:,} cells, over the "
+        f"{MAX_MATERIALIZED_GRID_CELLS:,} city-scale ceiling — data "
+        "preparation will refuse it. Use a coarser aggregation grid size or "
+        "a smaller region."
+    )
 
 
 def _geometry_geojson(
@@ -176,6 +218,7 @@ def _summary_from_roi(
     simplify_tolerance: float | None,
     preview_hash: str | None,
     buffer_geom: Any | None = None,
+    grid_size_m: float | None = None,
 ) -> RegionSummary:
     # ``roi.geometry`` is the REAL analysis boundary (drawn solid). ``buffer_geom``
     # (when ``region.buffer_m > 0``) is the acquisition footprint you'll actually
@@ -184,6 +227,9 @@ def _summary_from_roi(
     # the halo for the AOI map (solid boundary + dashed buffer).
     centroid = roi.geometry.centroid
     extent_geom = buffer_geom if buffer_geom is not None else roi.geometry
+    # The fishnet is built over the acquisition footprint (buffer included), so
+    # that is what the cell estimate must measure.
+    estimated_cells, grid_warning = _grid_estimate(extent_geom, grid_size_m)
     return RegionSummary(
         kind=kind,
         crs=roi.crs,
@@ -211,6 +257,8 @@ def _summary_from_roi(
             )
         ),
         preview_hash=preview_hash,
+        estimated_grid_cells=estimated_cells,
+        grid_cell_warning=grid_warning,
     )
 
 
@@ -358,10 +406,12 @@ def preview_region(
         # still won't re-hit Nominatim.
         cache = get_cache("region_preview", deployment)
         cache_key = (
-            # v2: the summary now carries `buffer_geojson` (real boundary +
-            # buffer halo) — bump so pre-change cached shapes aren't served.
-            f"region_preview:v2:{preview_hash}:"
-            f"{int(request.include_geometry)}:{request.simplify_tolerance}"
+            # v3: the summary now carries the grid-cell estimate, which also
+            # depends on the requested grid_size_m — bump and fold it in so
+            # pre-change cached shapes aren't served.
+            f"region_preview:v3:{preview_hash}:"
+            f"{int(request.include_geometry)}:{request.simplify_tolerance}:"
+            f"{request.grid_size_m}"
         )
         cached = cache.get(cache_key)
         if cached is not None:
@@ -409,6 +459,7 @@ def preview_region(
             simplify_tolerance=request.simplify_tolerance,
             preview_hash=preview_hash,
             buffer_geom=buffer_geom,
+            grid_size_m=request.grid_size_m,
         )
         cache.set(cache_key, summary.model_dump(mode="json"))
         return summary

@@ -95,6 +95,8 @@ The user-facing project definition. Everything the analyst chooses lives here.
 | `target_year` | `int` (1900–2100) | required | Temporal scope. Used to: (a) tag indicator runs in lineage, (b) drive the population auto-fetch year (`RasterGridLoader` Mode B). Curated population is the fixed observation key `population_total` (no year suffix). |
 | `country` | `CountryReference` | required | ISO 3166-1 alpha-2 (§2.4). Reports use this to pull country-level baselines for relative scoring. |
 | `sources` | `ProjectSources` | required | Data source bindings — see §3.1. |
+| `aggregation` | `AggregationConfig` (discriminated union on `method`) | `RegularGridAggregation()` | The project's aggregation support — the analysis lattice every grid-grain result reports on. Variants: `metric_regular` (`grid_size_m`, default 100 m; optional `grid_crs`), `canonical` (`active_grid_name`, default `g1_mollweide_100m`), `raster_pixels` (the population product's own pixel lattice). Threaded to `RasterGridLoaderParams` by the resolver (`method` → `grid_method`). A `zones` variant (uploaded aggregation polygons) is the planned custom-aggregation surface. |
+| `population` | `PopulationConfig` | `PopulationConfig()` | Population value knobs: `round_value` (raster-pixel compatibility) + `threshold` (map display filter, never threaded to the loader). The dataset itself is `sources.population`; the lattice is `aggregation`. |
 | `street_network` | `StreetNetworkConfig` | `StreetNetworkConfig()` | How the routable street network is built from OSM (travel-mode profile, origin model, topology, reader) — see §2.6. Replaces the former `sources.network_overrides`. |
 | `sample_points` | `SamplePointsConfig` | `SamplePointsConfig()` | Origin sampling along the network (§2.7). Replaces `sources.sample_points_overrides`. |
 | `indicators` | `IndicatorSettings` | `IndicatorSettings()` | Per-indicator method/parameter configuration: `overrides` (per-slug param overrides — routing radius, density buffer, sample-point snap, access-score thresholds) + `disabled` (variant selection) — see §6. |
@@ -973,6 +975,11 @@ documentation:
 
 timezone: "Atlantic/Canary"
 
+aggregation:
+  method: "metric_regular"
+  grid_size_m: 100.0
+  grid_crs: "EPSG:5635"
+
 sources:
   population:
     loader: "raster_grid_loader"
@@ -980,11 +987,6 @@ sources:
     params:
       attribute_key: "population_total"
       pixel_inclusion: "centroid"
-      round_value: true
-      threshold: { enabled: true, value: 1.0 }
-      grid_method: "metric_regular"
-      grid_size_m: 100.0
-      grid_crs: "EPSG:5635"
 
   osm:
     loader: "OsmLoader"

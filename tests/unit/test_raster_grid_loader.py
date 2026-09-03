@@ -1020,6 +1020,86 @@ def test_metric_regular_rejects_an_unbounded_candidate_lattice(
 
 
 @pytest.mark.unit
+def test_estimate_retained_cells_bounds_the_true_count() -> None:
+    """A 10 km square at 100 m: at worst 101² cells intersect (offset lattice).
+
+    The estimate must cover that worst case (a shortfall would admit an
+    oversized batch) without over-counting so far it rejects reasonable
+    regions — the boundary term is a margin, not a multiplier."""
+    from ghsci.loaders.builtins._grid_allocation import estimate_retained_cells
+
+    estimate = estimate_retained_cells(1e8, 40_000.0, 100.0)
+    assert estimate >= 101 * 101
+    assert estimate < 12_000
+
+
+@pytest.mark.unit
+def test_metric_regular_admits_a_region_whose_bbox_alone_busts_the_ceiling(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The Mexico City shape: a diagonal region whose bbox row×col product is
+    over the ceiling while the cells it actually retains are under. The old
+    bbox-product guard refused it; the area-based guard must not."""
+    from shapely.geometry import Polygon
+
+    from ghsci.loaders.builtins import _raster_grid_strategies as strategies
+
+    src_tif = tmp_path / "ras.tif"
+    _make_synthetic_raster(
+        src_tif,
+        pixels=np.full((4, 4), 10.0, dtype="float32"),
+    )
+    params = RasterGridLoaderParams(
+        source_path=str(src_tif),
+        feature_type_id=str(uuid4()),
+        grid_method="metric_regular",
+        value_semantics="count",
+        grid_size_m=10_000.0,
+        grid_crs="EPSG:3857",
+    )
+    # Right triangle over ~3°×3°: bbox ≈ 34×34 ≈ 1,156 candidates, retained
+    # estimate ≈ 1,020. A ceiling of 1,100 sits between the two.
+    monkeypatch.setattr(strategies, "MAX_MATERIALIZED_GRID_CELLS", 1_100)
+    batch = RasterGridLoader().derive(
+        _make_ctx(params.model_dump(), tmp_path),
+        {"region": _make_region_upstream(Polygon([(0, 0), (3, 0), (3, 3)]))},
+    )
+    assert batch.features
+    assert len(batch.features) <= 1_100
+    assert len(batch.observations) == len(batch.features)
+
+
+@pytest.mark.unit
+def test_metric_regular_still_rejects_a_degenerate_bbox_scan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A shape can pass the retained-memory estimate while its bbox makes the
+    fishnet scan itself intractable; the CPU bound still refuses it."""
+    from ghsci.loaders.builtins import _raster_grid_strategies as strategies
+
+    src_tif = tmp_path / "ras.tif"
+    _make_synthetic_raster(
+        src_tif,
+        pixels=np.arange(1, 17, dtype="float32").reshape(4, 4),
+    )
+    params = RasterGridLoaderParams(
+        source_path=str(src_tif),
+        feature_type_id=str(uuid4()),
+        grid_method="metric_regular",
+        value_semantics="count",
+        grid_size_m=10_000.0,
+        grid_crs="EPSG:3857",
+    )
+    monkeypatch.setattr(strategies, "MAX_MATERIALIZED_GRID_CELLS", 1)
+    monkeypatch.setattr(strategies, "estimate_retained_cells", lambda *a: 0)
+    with pytest.raises(ValueError, match="intractable"):
+        RasterGridLoader().derive(
+            _make_ctx(params.model_dump(), tmp_path),
+            {"region": _make_region_upstream(box(0.5, 0.5, 3.5, 3.5))},
+        )
+
+
+@pytest.mark.unit
 def test_metric_regular_full_cell_population_is_invariant_to_buffer(
     tmp_path: Path,
 ) -> None:

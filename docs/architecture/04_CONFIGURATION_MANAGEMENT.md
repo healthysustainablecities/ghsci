@@ -199,6 +199,8 @@ ProjectConfig
   sources                   ProjectSources    # population (req) + osm (req) + gtfs + custom_data
 
   # ---- Processing config (typed top-level sections; IMPLEMENTED) ----
+  aggregation               AggregationConfig   = RegularGridAggregation()  # the analysis lattice (discriminated union: metric_regular | canonical | raster_pixels; a zones variant is the planned custom-aggregation surface)
+  population                PopulationConfig    = PopulationConfig()     # population value knobs (round_value + map display threshold)
   street_network            StreetNetworkConfig = StreetNetworkConfig()  # travel-mode profile, origin model, topology, reader
   sample_points             SamplePointsConfig  = SamplePointsConfig()   # origin sampling (interval_m, clip_to_grid_cells)
   indicators                IndicatorSettings   = IndicatorSettings()    # per-indicator overrides + disabled (routing radius, density buffer now live here as per-slug overrides)
@@ -211,7 +213,7 @@ ProjectConfig
   # scenarios               list[ScenarioDeclaration]    = []   # data model exists; config/API surface parked (slice 2c)
 
   # ---- Project-specific extensions (PLANNED — not yet fields) ----
-  # custom_aggregations     list[CustomAggregation]      = []
+  # custom_aggregations     → lands as the ``aggregation`` union's ``zones`` variant (uploaded polygons)
   # custom_destinations     list[CustomDestinations]     = []
   # overrides               ProjectOverrides | None = None
 
@@ -766,7 +768,7 @@ So **completeness is enforced only at apply**, never during authoring — mirror
 
 ### Schema evolution & bundled examples
 
-`ProjectConfig` is `extra="forbid"`: **unknown fields are an error, not silently ignored**. Combined with the project's *no backward compatibility* posture (CLAUDE.md), this means a draft/snapshot persisted before a schema change (a removed/renamed section) becomes invalid by design — there is **no compat shim and no migration layer** in v1.
+`ProjectConfig` is `extra="forbid"`: **unknown fields are an error, not silently ignored**. The one healing layer is `settings/draft.py::normalize_draft`, applied at the draft/snapshot **read boundary**: a tiny, explicit list of known-shape migrations (obsolete-key drops, and the population→`aggregation` grid-knob move) so existing projects self-heal across those specific changes — everything else still fails loudly, and stored bytes are never rewritten. There is no general compat shim: an unknown or malformed field remains an error by design.
 
 To keep that posture from breaking the **bundled examples**, an example is **not** a persisted artifact that can go stale. It is a **single backend-owned typed factory** — `ghsci.settings.examples.las_palmas_example_config()` — served at `GET /api/v1/config/example` and consumed by the web "Open example" flow (which *re-seeds* the example draft from it on open, healing any older persisted copy). Because the factory returns a real `ProjectConfig`, an example is **current-schema by construction**: a removed field would fail to construct in CI, not silently ship a broken example. This replaced a duplicated frontend TypeScript copy that drifted from the Pydantic schema (it left a removed `open_space` section in persisted example drafts).
 
