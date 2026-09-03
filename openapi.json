@@ -7289,14 +7289,6 @@
             "type": "boolean",
             "title": "Has Data"
           },
-          "attributions": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Attributions",
-            "default": []
-          },
           "layers": {
             "items": {
               "$ref": "#/components/schemas/LayerManifestEntry"
