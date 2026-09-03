@@ -182,6 +182,7 @@ def run_case(
         region_key=region.key,
         variant=variant,
         methodology=methodology,
+        grid_size_m=grid_size_m,
         project_id=pid,
         started_at=datetime.now(UTC).isoformat(),
     )
@@ -548,6 +549,7 @@ def main(argv: list[str] | None = None) -> int:
                         region_key=region.key,
                         variant=variant,
                         methodology=args.methodology,
+                        grid_size_m=args.grid_size_m,
                         project_id=project_id_for(key),
                         started_at=datetime.now(UTC).isoformat(),
                         error=f"{type(exc).__name__}: {exc}",

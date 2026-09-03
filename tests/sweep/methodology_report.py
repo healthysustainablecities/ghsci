@@ -161,12 +161,28 @@ def _table(header: list[str], rows: list[list[str]]) -> str:
     return "\n".join(out) + "\n"
 
 
+def _arm_label(cases: dict[str, dict[str, Any]], path: Path) -> str:
+    """What an arm actually IS, read from its records rather than assumed.
+
+    The two arms of this comparison need not be v0 and v1: the same generator
+    serves the resolution question, where BOTH arms are v1 and only the cell
+    size differs. Labelling by position printed "legacy_v0 vs v1" over a
+    comparison that was nothing of the sort — a caption that quietly
+    misattributes the whole table.
+    """
+    methodologies = {c.get("methodology") for c in cases.values()}
+    grids = {c.get("grid_size_m") for c in cases.values()}
+    parts = [m for m in sorted(methodologies, key=str) if m] or ["config default"]
+    parts += [f"{g} m cells" for g in sorted(grids, key=str) if g]
+    return f"`{path.name}` ({', '.join(parts)})"
+
+
 def render(v0_path: Path, v1_path: Path) -> str:
     v0, v1 = _load(v0_path), _load(v1_path)
     shared = sorted(set(v0) & set(v1))
-    out: list[str] = ["# Methodology v0 → v1\n"]
+    out: list[str] = ["# Methodology comparison\n"]
     out.append(
-        f"Arms: `{v0_path.name}` (legacy_v0) vs `{v1_path.name}` (v1), "
+        f"Arms: {_arm_label(v0, v0_path)} vs {_arm_label(v1, v1_path)}, "
         f"{len(shared)} case(s) in both.\n"
     )
     missing = sorted((set(v0) | set(v1)) - set(shared))

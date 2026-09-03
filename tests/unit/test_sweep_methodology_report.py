@@ -128,3 +128,23 @@ def test_an_unknown_indicator_is_admitted_rather_than_guessed(tmp_path: Path) ->
 
     assert "UNATTRIBUTED" in report
     assert "symmetric connectors" not in report
+
+
+def test_the_caption_says_what_the_two_arms_actually_are(tmp_path: Path) -> None:
+    """The same generator serves the resolution question, where BOTH arms are
+    v1 and only the cell size differs. Labelling by position printed
+    "legacy_v0 vs v1" over a comparison that was nothing of the sort — a
+    caption that quietly misattributes the whole table."""
+    v0 = _arm(tmp_path / "a.jsonl", [_ind("pop_walkability", "region", 1.0, "m")])
+    v1 = _arm(tmp_path / "b.jsonl", [_ind("pop_walkability", "region", 2.0, "n")])
+    for path, grid in ((v0, 100.0), (v1, 250.0)):
+        record = json.loads(path.read_text())
+        record["methodology"] = "v1"
+        record["grid_size_m"] = grid
+        path.write_text(json.dumps(record) + "\n")
+
+    caption = render(v0, v1).splitlines()[1]
+
+    assert "100.0 m cells" in caption
+    assert "250.0 m cells" in caption
+    assert "legacy_v0" not in caption
