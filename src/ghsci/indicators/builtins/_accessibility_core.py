@@ -747,7 +747,11 @@ def _reach_worker_count(max_workers: int | None, task_count: int) -> int:
 
 
 #: Where the per-graph symmetric CSR is cached (see ``_reach_csr_arrays``),
-#: alongside the signature that invalidates it. The searches are
+#: alongside the signature that invalidates it. This one caches on the graph
+#: object because it is derived from that graph's own edges and is invalidated
+#: by a signature taken from them; the destination-snap edge index, which is
+#: derived from the network TABLES, is a pure function and is memoized one
+#: level up in the run-scoped routing prep instead. The searches are
 #: called once per producer, and rebuilding the adjacency each time was 31 ms
 #: on a 90k-node graph — invisible next to London's search, most of the wall
 #: clock on a small region.

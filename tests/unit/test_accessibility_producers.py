@@ -1447,7 +1447,14 @@ def test_prepare_routing_shares_prep_but_privatizes_the_rx_graph(
     reuse is checked — the graph-shaped builder used to memoize on the graph
     object itself and had its own test, but the tables builder is a pure
     function and the memo now lives here, in the run-scoped prep cache. Losing
-    it re-introduces a silent 6 % regression no correctness test would catch."""
+    it re-introduces a silent 6 % regression no correctness test would catch.
+
+    That relocation narrows the reuse: the old memo sat on the graph object, so
+    any two calls holding the same graph shared an index, while this one is
+    scoped to a run. It costs nothing in production, where every producer of a
+    compute run resolves through one orchestrator-owned ``RunScopedArtifactCache``
+    — a producer invoked standalone with ``shared_artifacts=None`` rebuilds, and
+    that is the direct-use and test path, not the shipped one."""
     from ghsci.indicators.builtins.accessibility import _prepare_routing
 
     graph = _crs4326_line_graph([(0, 100.0), (100, 100.0), (200, 0.0)])
