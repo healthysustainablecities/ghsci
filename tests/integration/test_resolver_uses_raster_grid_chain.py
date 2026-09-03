@@ -47,7 +47,7 @@ from ghsci.settings import (
     RegionFromBounds,
     SourceSelection,
 )
-from ghsci.settings.population import PopulationConfig
+from ghsci.settings.aggregation import NativeGridAggregation
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId, RunId
 from ghsci.testing import (
     make_osm_source,
@@ -111,7 +111,7 @@ def _project_config(raster_path: Path) -> ProjectConfig:
         # This integration fixture certifies the raster-native chain and uses
         # intentionally coarse 0.05-degree pixels. Pin that strategy instead
         # of inheriting the product's 100 m metric-grid default.
-        population_config=PopulationConfig(grid_method="raster_pixels"),
+        aggregation=NativeGridAggregation(method="raster_pixels"),
         population=make_population_source(
             params={
                 "source_path": str(raster_path),

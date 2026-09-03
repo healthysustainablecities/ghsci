@@ -193,18 +193,24 @@ def _shape_apply_args(
     # uses cells = pixels, has no cell_size_deg). Silently ignored so existing
     # configs migrate.
     pop_params.pop("cell_size_deg", None)
-    # The population grid-PROCESSING knobs (grid_method, grid_size_m, grid_crs,
-    # round_value) come from the typed
-    # ``project_config.population`` section, threaded by ``model_dump()`` spread —
-    # the same channel as ``sample_points`` / ``open_space``. The SOURCE identity
-    # (``fetch`` / ``source_path``) comes from ``pop_params`` (the SourceSelection;
-    # processing keys are stripped there). Resolver-owned identity keys
-    # (``feature_type_id`` / ``attribute_key`` / ``unit``) are spread LAST so they
-    # always win. The grid is ALWAYS built complete — ``population.threshold`` is a
+    # The lattice knobs (grid_method, grid_size_m / grid_crs / active_grid_name)
+    # come from the typed project-level ``aggregation`` union — its field names
+    # are the ``RasterGridLoaderParams`` wire names, so it threads by
+    # ``model_dump()`` spread with one rename (``method`` → ``grid_method``).
+    # ``round_value`` comes from the ``population`` section (a value knob, not a
+    # lattice knob) through the same channel as ``sample_points`` /
+    # ``open_space``. The SOURCE identity (``fetch`` / ``source_path``) comes
+    # from ``pop_params`` (the SourceSelection; processing keys are stripped
+    # there). Resolver-owned identity keys (``feature_type_id`` /
+    # ``attribute_key`` / ``unit``) are spread LAST so they always win. The grid
+    # is ALWAYS built complete — ``population.threshold`` is a
     # VISUALISATION-only map filter (applied client-side on ``population_total``),
     # NOT an ingest cell drop, so it is excluded from the loader params here (keeps
     # the grid complete → aggregations stay unbiased, intersection density intact).
+    aggregation = project_config.aggregation
     raster_grid_params: dict[str, Any] = {
+        "grid_method": aggregation.method,
+        **aggregation.model_dump(mode="json", exclude={"method"}),
         **project_config.population.model_dump(mode="json", exclude={"threshold"}),
         "feature_type_id": str(ft["grid_cell"]),
         "attribute_key": "population_total",

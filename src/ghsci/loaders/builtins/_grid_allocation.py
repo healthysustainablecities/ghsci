@@ -61,6 +61,27 @@ not a larger integer here.
 """
 
 
+def estimate_retained_cells(
+    area_m2: float, perimeter_m: float, cell_size_m: float
+) -> int:
+    """Upper-bound estimate of the grid cells a region polygon retains.
+
+    What the ceiling protects is the retained batch — one object trio per cell
+    that *intersects* the polygon — not the bounding-box lattice the fishnet
+    loop scans. Interior cells are ``area / cell²``; boundary-crossing cells
+    are bounded by the perimeter (each cell-length of boundary opens at most a
+    few new cells; ``4·(perimeter/cell + 1)`` over-counts safely). An estimate
+    above the true count only ever fails a run early, never admits an
+    oversized one.
+
+    Shared by the loader guard and the region-preview API so both quote the
+    same number for the same region.
+    """
+    interior = area_m2 / (cell_size_m * cell_size_m)
+    boundary = 4.0 * (perimeter_m / cell_size_m + 1.0)
+    return int(math.ceil(interior + boundary))
+
+
 @dataclass(frozen=True)
 class CellAllocation:
     """One cell's aggregated value plus the diagnostics reporting/validation needs.
@@ -690,4 +711,5 @@ __all__ = [
     "allocate_block",
     "allocate_off_frame",
     "coverage_reference_sums",
+    "estimate_retained_cells",
 ]

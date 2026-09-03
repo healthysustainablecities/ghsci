@@ -232,10 +232,11 @@ class RasterGridLoaderParams(BaseModel):
     """Registry NAME of the canonical lattice (e.g. ``"g1_mollweide_100m"``). Required
     by — and only valid for — ``grid_method="canonical"``.
 
-    Transport field: the value is owned by ``PopulationConfig`` and threaded here by the
-    resolver's ``model_dump()`` spread. It has to be declared even though the loader
-    could look it up itself, because ``RasterGridLoaderParams`` is ``extra="forbid"`` and
-    the spread would otherwise fail validation.
+    Transport field: the value is owned by the project-level ``aggregation`` section
+    (``ghsci.settings.aggregation``) and threaded here by the resolver's
+    ``model_dump()`` spread. It has to be declared even though the loader could look
+    it up itself, because ``RasterGridLoaderParams`` is ``extra="forbid"`` and the
+    spread would otherwise fail validation.
 
     The name resolves to a ``GridDefinition`` whose ``grid_id`` digest is stamped on
     every emitted cell, so the identity lives in the data rather than in a hash an

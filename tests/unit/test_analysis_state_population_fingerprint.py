@@ -1,15 +1,15 @@
-"""Tier 2 — the analysis-state fingerprint must see the population grid.
+"""Tier 2 — the analysis-state fingerprint must see the aggregation lattice.
 
 ``AnalysisStateService.compute_fingerprints`` is what decides whether map
 layers and indicator results are reported ``current`` or ``stale``. It hashes a
-hand-listed set of config sections, and the top-level ``population`` section —
-``grid_method``, ``active_grid_name``, ``grid_size_m``, ``grid_crs``,
-``round_value`` — was not in that list. Every one of those changes the built
-grid, so a project could be switched onto a different lattice and keep
-reporting ``current`` on cells built from the previous one.
+hand-listed set of config sections; the ``aggregation`` union (the lattice) and
+``population.round_value`` both feed ``apply_resolution.raster_grid_params``,
+so every one of those changes the built grid — a project switched onto a
+different lattice must not keep reporting ``current`` on cells built from the
+previous one.
 
 The payload's rule is *what ingestion consumes*, which cuts both ways:
-``threshold`` must stay out. It is a client-side map filter that
+``population.threshold`` must stay out. It is a client-side map filter that
 ``apply_resolution`` explicitly excludes from the loader params, so the grid is
 built complete regardless — hashing it would make a display toggle force a full
 re-apply. Both directions are pinned below.
@@ -32,6 +32,10 @@ from ghsci.loaders.builtins._population_dataset_registry import (
 from ghsci.loaders.builtins._raster_grid_canonical import (
     _unverified_citation_warnings,
 )
+from ghsci.settings.aggregation import (
+    CanonicalGridAggregation,
+    RegularGridAggregation,
+)
 from ghsci.settings.population import PopulationConfig
 from ghsci.settings.threshold import Threshold
 from ghsci.testing import make_project_config
@@ -40,43 +44,54 @@ from ghsci.testing import make_project_config
 _SERVICE = AnalysisStateService(cast(Any, None))
 
 
-def _digests(**population: Any) -> tuple[str, str]:
-    """``(map_layers, indicators)`` for a config carrying this population section.
+def _digests(**sections: Any) -> tuple[str, str]:
+    """``(map_layers, indicators)`` for a config with these top-level sections.
 
     ``make_project_config``'s own ``population=`` kwarg sets *``sources``*
-    ``.population`` (the dataset selection), so the top-level grid-processing
-    section has to be substituted directly.
+    ``.population`` (the dataset selection), so the ``aggregation`` /
+    ``population`` sections have to be substituted directly.
     """
-    config = make_project_config().model_copy(
-        update={"population": PopulationConfig(**population)}
-    )
+    config = make_project_config().model_copy(update=sections)
     fingerprints = _SERVICE.compute_fingerprints(config)
     return fingerprints.map_layers, fingerprints.indicators
 
 
 @pytest.mark.unit
 @pytest.mark.parametrize(
-    ("field", "value"),
+    ("label", "sections"),
     [
         # The lattice switch that motivated this test: same raster, same AOI,
         # different cell geometry and different cell ids.
-        ("grid_method", "canonical"),
-        ("active_grid_name", "g1_mollweide_100m"),
+        (
+            "aggregation.method=canonical",
+            {"aggregation": CanonicalGridAggregation(method="canonical")},
+        ),
         # metric_regular's grain and CRS both change the emitted cells.
-        ("grid_size_m", 250.0),
-        ("grid_crs", "EPSG:32628"),
+        (
+            "aggregation.grid_size_m=250",
+            {"aggregation": RegularGridAggregation(grid_size_m=250.0)},
+        ),
+        (
+            "aggregation.grid_crs=EPSG:32628",
+            {"aggregation": RegularGridAggregation(grid_crs="EPSG:32628")},
+        ),
         # Rounding changes the stamped value, so it changes the data.
-        ("round_value", True),
+        (
+            "population.round_value=True",
+            {"population": PopulationConfig(round_value=True)},
+        ),
     ],
 )
-def test_population_grid_change_invalidates_the_map(field: str, value: Any) -> None:
-    """Any population grid-processing change must move the map_layers digest."""
+def test_aggregation_or_value_change_invalidates_the_map(
+    label: str, sections: dict[str, Any]
+) -> None:
+    """Any lattice or value-knob change must move the map_layers digest."""
     baseline_map, baseline_indicators = _digests()
-    changed_map, changed_indicators = _digests(**{field: value})
+    changed_map, changed_indicators = _digests(**sections)
 
     assert changed_map != baseline_map, (
-        f"population.{field} changed but the map_layers fingerprint did not — "
-        "the map would keep reporting 'current' while built on the old grid"
+        f"{label} changed but the map_layers fingerprint did not — the map "
+        "would keep reporting 'current' while built on the old grid"
     )
     # The indicator payload embeds the map payload, so it has to move too.
     assert changed_indicators != baseline_indicators
@@ -94,8 +109,10 @@ def test_display_threshold_does_not_invalidate_the_map() -> None:
     complete build every time an operator moved a display slider, forcing a full
     re-ingest for a change that cannot alter a single stored cell.
     """
-    off = _digests(threshold=Threshold())
-    on = _digests(threshold=Threshold(enabled=True, value=25.0))
+    off = _digests(population=PopulationConfig(threshold=Threshold()))
+    on = _digests(
+        population=PopulationConfig(threshold=Threshold(enabled=True, value=25.0))
+    )
 
     assert on == off, (
         "a display-only threshold moved the fingerprint — a map filter toggle "
@@ -104,9 +121,23 @@ def test_display_threshold_does_not_invalidate_the_map() -> None:
 
 
 @pytest.mark.unit
-def test_identical_population_config_is_stable() -> None:
+def test_identical_aggregation_config_is_stable() -> None:
     """The digest is a change detector, not a nonce — equal configs, equal hash."""
-    assert _digests(grid_method="canonical") == _digests(grid_method="canonical")
+    assert _digests(
+        aggregation=CanonicalGridAggregation(method="canonical")
+    ) == _digests(aggregation=CanonicalGridAggregation(method="canonical"))
+
+
+@pytest.mark.unit
+def test_canonical_lattice_name_is_hashed() -> None:
+    """Two canonical configs on different lattices must not share a digest."""
+    g1 = _digests(aggregation=CanonicalGridAggregation(method="canonical"))
+    other = _digests(
+        aggregation=CanonicalGridAggregation(
+            method="canonical", active_grid_name="g2_other_lattice"
+        )
+    )
+    assert g1 != other
 
 
 @pytest.mark.unit
