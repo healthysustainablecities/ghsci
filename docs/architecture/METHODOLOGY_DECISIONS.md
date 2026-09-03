@@ -274,28 +274,73 @@ the sign is wrong for that story: Monaco has the largest sample-point drop
 (−30.1 %) and the smallest walkability shift (+0.021). Junction dedup is not
 the driver.
 
-**What is actually going on is not yet decomposed.** v1 changes the support in
-two opposing ways — dedup removes junction-clustered points, while component
-retention (≥20 nodes, against largest-component-only) *adds* peripheral
-segments, typically in sparser outskirts. Adding low-density points pulls the
-sample-point mean down, which raises everywhere populated relative to it. That
-is consistent with a uniformly positive shift, but it is a hypothesis, not a
-measurement.
+**Decomposed (Vaduz, 2026-09-03).** The region figure decomposes exactly:
 
-It cannot be decomposed from the sweep artifact, because the z-scores live at
-sample-point grain and those results are compute intermediates that no longer
-persist. Re-running one city with `GHSCI_PERSIST_SAMPLE_GRAIN=1` would settle it.
+    pop_walkability = sum_c (population-weighted mean_c − mu_c) / sigma_c
 
-**What stands regardless.** Walkability is measured against its own city's
-support, so **its values are not comparable across methodology versions**, and
-comparing a v0 city to a v1 city is meaningless even where both are published.
-That is a property of a within-city z-score, not a defect introduced by v1.
+so each component contributes one term, and a term can move for exactly three
+reasons — the component's weighted mean moved, the sample-point mean it is
+measured against moved, or the spread it is divided by moved. `mu` and `sigma`
+live at sample-point grain, so this needed a run with
+`GHSCI_PERSIST_SAMPLE_GRAIN=1`. The reconstruction was checked against the
+stored figure before anything was read into it: **+0.6260 against a stored
+0.626 (v0), +0.8198 against 0.8198 (v1)** — exact in both arms.
 
-**What would change our mind.** Either a fixed reference distribution for the
-index — the bundled 25-city benchmark already exists as an opt-in `reference`
-mode and would make the scale version-independent — or an explicit statement
-wherever walkability is published that its scale is city- and support-relative.
-The second is cheap and honest; the first changes what the index means.
+| component | pop-weighted mean | mu (the yardstick) | sigma | term |
+|---|---|---|---|---|
+| pop_density | 1614.0 → **1602.7** | 1525.3 → **1475.7** | 368.4 → 415.9 | +0.241 → +0.305 |
+| intersection_density | 162.1 → **161.8** | 159.7 → **158.2** | 12.6 → 14.5 | +0.194 → +0.251 |
+| daily_living | 1.818 → **1.778** | 1.653 → **1.547** | 0.866 → 0.878 | +0.191 → +0.264 |
+
+**Every one of walkability's three inputs went DOWN, and walkability went UP.**
+
+That is the finding. The population-weighted means all fell — pop density
+−0.7 %, intersections −0.2 %, daily living −2.2 % (the last is real: PR6's
+connector charging makes distances honestly longer). But `mu` fell further in
+every case (−3.2 %, −0.95 %, −6.4 %), so populated areas ended up further above
+a yardstick that had dropped beneath them. For pop_density the numerator gap
+grew 88.8 → 127.0 (+43 %) while sigma grew only +13 %.
+
+**The city did not become more walkable. The reference distribution moved.**
+
+`mu` fell because the support's *composition* changed, and both v1 network
+changes push the same way: junction dedup removes points clustered at
+intersections (dense, high-intersection places) and component retention adds
+peripheral segments from small components (sparse places). Both drag `mu` down;
+retention also widens `sigma` by 13–15 % on the densities. Note this refines
+rather than restores the earlier claim — dedup contributes through
+*composition*, not through the count reduction, which is why the correlation
+with sample-point count was only r = 0.27. Separating dedup's share from
+retention's would need a third arm with one disabled, which has not been
+measured.
+
+All three components contribute almost equally (+0.064, +0.057, +0.073) — the
+signature of a support-wide effect rather than anything specific to one input.
+
+**What this settles.** Walkability's scale is defined by whatever the support
+happens to be, so **a v0 figure and a v1 figure are not comparable even though
+both publish under the same slug**. Vaduz is the worked example: a reader
+comparing the two would see a 31 % improvement in a city where all three
+underlying measures got slightly worse. That is a property of a within-city
+z-score, not a defect v1 introduced — but v1 is what makes it visible.
+
+**What would change our mind.** The decomposition raises this from a caveat to
+something worth fixing. Two options:
+
+1. **A fixed reference distribution.** The bundled 25-city benchmark already
+   exists as `sp_walkability_index`'s opt-in `reference="benchmark"` mode. Using
+   it makes the scale independent of the support, so the number means the same
+   thing across versions and across cities. It also changes what the index *is*
+   — a position against 25 reference cities rather than against this city — and
+   the bundled mean/sd were computed under the legacy method, so they would need
+   recomputing before they could carry a v1 run.
+2. **Say so at the point of publication.** State wherever walkability is shown
+   that its scale is city- and support-relative and that values from different
+   methodology versions cannot be compared. Cheap, honest, and it does not
+   change any number.
+
+Option 2 is the minimum and should happen regardless. Option 1 is the real fix
+and is a research decision, not an engineering one.
 
 ---
 
