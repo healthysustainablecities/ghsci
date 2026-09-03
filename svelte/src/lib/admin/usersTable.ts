@@ -10,6 +10,7 @@
 // reaches every consumer through `npm run check` (the exact drift
 // `inviteTable.ts` documents having fixed).
 import type { components } from '$lib/api/schema';
+import { compareText } from '$lib/utils';
 
 export type UserRow = components['schemas']['ghsci__api__routes__admin__users__UserOut'];
 export type UserUsage = UserRow['usage'];
@@ -177,9 +178,7 @@ export function sortRows(rows: UserRow[], sort: string, order: string): UserRow[
 			return a === null ? 1 : -1;
 		}
 		const result =
-			typeof a === 'number' && typeof b === 'number'
-				? a - b
-				: String(a).localeCompare(String(b), undefined, { sensitivity: 'base' });
+			typeof a === 'number' && typeof b === 'number' ? a - b : compareText(String(a), String(b));
 		// Ties break on id, so re-sorting is stable and rows never shuffle.
 		return result === 0 ? x.id.localeCompare(y.id) : result * sign;
 	});

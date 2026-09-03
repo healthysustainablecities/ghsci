@@ -61,9 +61,9 @@ export const test = base.extend<{ releaseEvidence: void }>({
 			const accessibility = await new AxeBuilder({ page })
 				.withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
 				.analyze();
-			const blocking = accessibility.violations.filter(
-				(violation) => violation.impact === 'critical' || violation.impact === 'serious'
-			);
+			// Every rule in this run is tagged WCAG A/AA. Impact ranks remediation
+			// priority; it does not make a conformance failure optional.
+			const blocking = accessibility.violations;
 			const cspViolations = await page.evaluate(
 				() => (window as unknown as { __ghsciCspViolations?: string[] }).__ghsciCspViolations ?? []
 			);
@@ -111,7 +111,7 @@ export const test = base.extend<{ releaseEvidence: void }>({
 				contentType: 'application/json'
 			});
 
-			expect(blocking, 'serious or critical WCAG violations').toEqual([]);
+			expect(blocking, 'WCAG 2 A/AA violations').toEqual([]);
 			expect(cspViolations, 'Content-Security-Policy violations').toEqual([]);
 		},
 		{ auto: true }

@@ -44,3 +44,20 @@ test('a tile-baked result never downloads whole-city value columns', async ({ pa
 	expect(valueRequests.some((request) => request.includes('format=arrays'))).toBe(false);
 	expect(valueRequests.some((request) => request.includes('/feature-ids'))).toBe(false);
 });
+
+test('the application shell exposes locale, landmark, and keyboard bypass contracts', async ({
+	page
+}) => {
+	await installArtifactFixture(page, ARTIFACT_SCENARIOS.current);
+	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/analysis`);
+
+	await expect(page.locator('html')).toHaveAttribute('lang', 'en');
+	await expect(page.locator('html')).toHaveAttribute('dir', 'ltr');
+	await expect(page.getByRole('main')).toHaveCount(1);
+	await page.keyboard.press('Tab');
+	const skip = page.getByRole('link', { name: 'Skip to main content' });
+	await expect(skip).toBeFocused();
+	await expect(skip).toBeVisible();
+	await page.keyboard.press('Enter');
+	await expect(page.getByRole('main')).toBeFocused();
+});

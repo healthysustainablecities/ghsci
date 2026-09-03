@@ -13,8 +13,8 @@
 	 form and `/login` is a landing page, so a single `max-w-*` here cannot be
 	 right for both — it silently squeezed the login layout into 24rem and made
 	 its second column overflow the first. -->
-<div class="bg-background text-foreground flex min-h-dvh items-center justify-center p-6">
+<main class="bg-background text-foreground flex min-h-dvh items-center justify-center p-6">
 	<div class="w-full">
 		{@render children()}
 	</div>
-</div>
+</main>

@@ -2,7 +2,7 @@
 	import { Check, ChevronsUpDown, Search } from '@lucide/svelte';
 	import * as Command from '$lib/components/ui/command';
 	import * as Popover from '$lib/components/ui/popover';
-	import { cn } from '$lib/utils';
+	import { cn, compareText } from '$lib/utils';
 
 	export type CountryOption = {
 		code: string;
@@ -33,9 +33,7 @@
 	let search = $state('');
 
 	const normalizedValue = $derived(value.trim().toUpperCase());
-	const sortedCountries = $derived(
-		[...countries].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }))
-	);
+	const sortedCountries = $derived([...countries].sort((a, b) => compareText(a.name, b.name)));
 	const selectedCountry = $derived(
 		sortedCountries.find((country) => country.code.toUpperCase() === normalizedValue)
 	);
@@ -43,7 +41,7 @@
 		sortedCountries
 			.map((country) => ({ country, score: countrySearchScore(country, search) }))
 			.filter((item) => item.score > 0)
-			.sort((a, b) => b.score - a.score || a.country.name.localeCompare(b.country.name))
+			.sort((a, b) => b.score - a.score || compareText(a.country.name, b.country.name))
 			.map((item) => item.country)
 	);
 
