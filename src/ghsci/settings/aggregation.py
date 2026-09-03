@@ -70,11 +70,19 @@ class CanonicalGridAggregation(BaseModel):
     digest: the digest is derived from the named definition and stamped on
     every emitted cell, so the data itself carries the identity and an operator
     never pastes a hash; the registry is append-only, so a name resolves to the
-    same lattice forever). Defaults to ``g1``, the one registered lattice."""
+    same lattice forever). The ``g1`` Mollweide family is a resolution ladder —
+    ``g1_mollweide_100m`` (default) / ``200m`` / ``500m`` / ``1000m`` (ADR
+    0009); coarser grains nest exactly in the 100 m cells, and ``GET
+    /api/v1/catalog/grids`` lists what is registered."""
 
 
 class NativeGridAggregation(BaseModel):
-    """The population product's own pixel lattice (legacy-parity mode)."""
+    """The population product's own pixel lattice (legacy-parity mode).
+
+    Deprecated as a user-facing choice: it exists for byte-parity with the
+    published GHSCI v0 results and is shown in the UI only under
+    ``methodology: legacy_v0``. It remains accepted everywhere at apply so
+    parity projects keep running."""
 
     model_config = _CONFIG
 

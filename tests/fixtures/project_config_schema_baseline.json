@@ -61,7 +61,7 @@
       "properties": {
         "active_grid_name": {
           "default": "g1_mollweide_100m",
-          "description": "Name of the canonical lattice (the registry *name*, not the ``grid_id``\ndigest: the digest is derived from the named definition and stamped on\nevery emitted cell, so the data itself carries the identity and an operator\nnever pastes a hash; the registry is append-only, so a name resolves to the\nsame lattice forever). Defaults to ``g1``, the one registered lattice.",
+          "description": "Name of the canonical lattice (the registry *name*, not the ``grid_id``\ndigest: the digest is derived from the named definition and stamped on\nevery emitted cell, so the data itself carries the identity and an operator\nnever pastes a hash; the registry is append-only, so a name resolves to the\nsame lattice forever). The ``g1`` Mollweide family is a resolution ladder \u2014\n``g1_mollweide_100m`` (default) / ``200m`` / ``500m`` / ``1000m`` (ADR\n0009); coarser grains nest exactly in the 100 m cells, and ``GET\n/api/v1/catalog/grids`` lists what is registered.",
           "title": "Active Grid Name",
           "type": "string"
         },
@@ -319,7 +319,7 @@
     },
     "NativeGridAggregation": {
       "additionalProperties": false,
-      "description": "The population product's own pixel lattice (legacy-parity mode).",
+      "description": "The population product's own pixel lattice (legacy-parity mode).\n\nDeprecated as a user-facing choice: it exists for byte-parity with the\npublished GHSCI v0 results and is shown in the UI only under\n``methodology: legacy_v0``. It remains accepted everywhere at apply so\nparity projects keep running.",
       "properties": {
         "method": {
           "const": "raster_pixels",

@@ -23,6 +23,7 @@ from ghsci.bundled_data import (
     bundled_data_locator,
 )
 from ghsci.settings.accessibility import SamplePointsConfig
+from ghsci.settings.aggregation import RegularGridAggregation
 from ghsci.settings.metadata import (
     GHS_POP_R2022A_DATASET_METADATA,
     GTFS_GUAGUAS_2023_DATASET_METADATA,
@@ -126,6 +127,11 @@ def las_palmas_template(*, codename: str = LAS_PALMAS_CODENAME) -> ProjectConfig
             buffer_m=5000.0,
         ),
         metric_crs=CRSReference(id="EPSG:5635"),
+        # Explicit pin, byte-identical to today's default (so the identifying
+        # config hash does not move): the example's bundled R2022A tile carries
+        # no certified ``dataset_id``, so it must stay on the metric fishnet
+        # even if the product's new-project default becomes canonical.
+        aggregation=RegularGridAggregation(),
         street_network=StreetNetworkConfig(),
         sample_points=SamplePointsConfig(
             clip_to_grid_cells=True,
