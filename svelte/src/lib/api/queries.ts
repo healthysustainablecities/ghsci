@@ -54,6 +54,37 @@ export async function fetchRegionPreview(
 	);
 }
 
+/** Region×grain cell estimate for the Aggregation editor's ceiling check.
+ *  Same endpoint as the preview, but geometry-free (tiny response) and keyed
+ *  by cell size too — see `queryKeys.regionGridEstimate`. */
+export async function fetchRegionGridEstimate(region: RegionInput, gridSizeM: number) {
+	return unwrap(
+		await api.POST('/api/v1/regions/preview', {
+			body: {
+				// Same documented boundary cast as fetchRegionPreview above.
+				region: region as components['schemas']['RegionPreviewRequest']['region'],
+				include_geometry: false,
+				derive_country_code: false,
+				grid_size_m: gridSizeM
+			}
+		})
+	);
+}
+
+export function regionGridEstimateQuery(
+	input: () => { region: RegionInput; gridSizeM: number } | null
+) {
+	return createQuery(() => ({
+		queryKey: queryKeys.regionGridEstimate(input()?.region ?? null, input()?.gridSizeM ?? null),
+		enabled: browser && input() != null,
+		staleTime: Infinity,
+		queryFn: () => {
+			const { region, gridSizeM } = input() as { region: RegionInput; gridSizeM: number };
+			return fetchRegionGridEstimate(region, gridSizeM);
+		}
+	}));
+}
+
 /** Geocode a place query to its exact OSM boundary identity.
  *
  *  Returns the resolved geometry/bbox/area AND the `osm_type` + `osm_id` that

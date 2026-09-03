@@ -30,6 +30,7 @@ beforeEach(() => {
 		params: { fetch: { provider: 'ghsl' } }
 	};
 	projectStore.config.population = undefined;
+	projectStore.config.aggregation = undefined;
 });
 
 function mount() {
@@ -61,12 +62,10 @@ test('a configured uploaded raster re-shows its filename after reload', async ()
 	await expect.element(screen.getByRole('button', { name: /replace/i })).toBeInTheDocument();
 });
 
-test('a source-mode switch leaves the typed population processing section untouched', async () => {
-	// Grid tuning lives in the typed project_config.population section, NOT in the
-	// source params — so switching upload↔download cannot wipe it (no carry-over needed).
+test('a source-mode switch leaves the typed population value section untouched', async () => {
+	// Value knobs live in the typed project_config.population section, NOT in the
+	// source params — so switching upload↔download cannot wipe them (no carry-over needed).
 	projectStore.config.population = {
-		grid_method: 'metric_regular',
-		grid_size_m: 250,
 		round_value: false,
 		threshold: { enabled: true, value: 5, on_missing: 'keep' }
 	};
@@ -75,10 +74,8 @@ test('a source-mode switch leaves the typed population processing section untouc
 	// Switch the source from GHSL download → upload.
 	await screen.getByLabelText('Source').selectOptions('upload');
 
-	// Processing section is untouched…
+	// Value section is untouched…
 	expect(projectStore.config.population).toEqual({
-		grid_method: 'metric_regular',
-		grid_size_m: 250,
 		round_value: false,
 		threshold: { enabled: true, value: 5, on_missing: 'keep' }
 	});
@@ -89,20 +86,22 @@ test('a source-mode switch leaves the typed population processing section untouc
 	expect(params.fetch).toBeUndefined(); // and the source identity did change
 });
 
-test('selecting the metric grid defaults the cell size to 100 m (loader rejects null)', async () => {
-	projectStore.config.population = { grid_method: 'metric_regular' };
-	mount();
-	await vi.waitFor(() => {
-		expect(projectStore.config.population?.grid_size_m).toBe(100);
-	});
+test('the rounding switch appears only under the raster_pixels lattice', async () => {
+	// The lattice lives on the Aggregation page; this editor only reads its
+	// method to gate the value knobs that depend on it.
+	projectStore.config.aggregation = { method: 'raster_pixels' };
+	const screen = mount();
+	await expect.element(screen.getByText('Round to whole people')).toBeInTheDocument();
 });
 
-test('canonical grid is exposed and receives the registered default lattice', async () => {
-	projectStore.config.population = { grid_method: 'canonical' };
+test('the canonical lattice disables thresholds and rounding here', async () => {
+	projectStore.config.aggregation = {
+		method: 'canonical',
+		active_grid_name: 'g1_mollweide_100m'
+	};
 	const screen = mount();
-	await expect.element(screen.getByLabelText('Grid method')).toHaveValue('canonical');
-	await vi.waitFor(() => {
-		expect(projectStore.config.population?.active_grid_name).toBe('g1_mollweide_100m');
-	});
+	await expect
+		.element(screen.getByText(/Canonical ingestion keeps the complete lattice/))
+		.toBeInTheDocument();
 	await expect.element(screen.getByText('Round to whole people')).not.toBeInTheDocument();
 });
