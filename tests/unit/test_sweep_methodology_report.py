@@ -1,0 +1,115 @@
+"""The v0 → v1 report: what moved, by how much, and blamed on what."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from tests.sweep.methodology_report import render
+
+pytestmark = pytest.mark.unit
+
+
+def _arm(path: Path, indicators: list[dict]) -> Path:
+    path.write_text(
+        json.dumps(
+            {
+                "case_key": "monaco/baseline",
+                "region_key": "monaco",
+                "variant": "baseline",
+                "project_id": "p",
+                "started_at": "2026-09-03T00:00:00+00:00",
+                "indicators": indicators,
+            }
+        )
+        + "\n"
+    )
+    return path
+
+
+def _ind(slug: str, grain: str, value: float, sha: str) -> dict:
+    return {
+        "slug": slug,
+        "result_grain": grain,
+        "computed": True,
+        "count": 1,
+        "non_null": 1,
+        "min_value": value,
+        "max_value": value,
+        "values_sha256": sha,
+    }
+
+
+def test_a_region_indicator_reports_its_exact_percentage_change(tmp_path: Path) -> None:
+    """Region grain carries one value per city, so min == max == the published
+    figure and the delta is exact rather than bounded."""
+    v0 = _arm(tmp_path / "v0.jsonl", [_ind("pop_walkability", "region", 40.0, "a" * 8)])
+    v1 = _arm(tmp_path / "v1.jsonl", [_ind("pop_walkability", "region", 30.0, "b" * 8)])
+
+    report = render(v0, v1)
+
+    assert "-25.00%" in report
+    assert "1 published (case, indicator) pairs moved" in report
+
+
+def test_an_unchanged_digest_is_reported_as_bit_identical(tmp_path: Path) -> None:
+    """Equal digests mean the surface did not move at all — the claim a flip
+    needs, and one that min/max alone cannot make."""
+    same = _ind("region_area_sqkm", "region", 79.8, "c" * 8)
+    v0 = _arm(tmp_path / "v0.jsonl", [same])
+    v1 = _arm(tmp_path / "v1.jsonl", [dict(same)])
+
+    report = render(v0, v1)
+
+    assert "0 published (case, indicator) pairs moved; 1 are bit-identical" in report
+    assert "region_area_sqkm" in report
+
+
+def test_compute_intermediates_are_not_reported_as_published_movement(
+    tmp_path: Path,
+) -> None:
+    """Sample grain is not a portal object and no longer even persists rows;
+    counting it as a published change would inflate the flip's blast radius."""
+    v0 = _arm(
+        tmp_path / "v0.jsonl", [_ind("sp_walkability_index", "sample_point", 1.0, "d")]
+    )
+    v1 = _arm(
+        tmp_path / "v1.jsonl", [_ind("sp_walkability_index", "sample_point", 2.0, "e")]
+    )
+
+    report = render(v0, v1)
+
+    assert "0 published (case, indicator) pairs moved" in report
+
+
+def test_the_largest_mover_leads_and_names_its_cause(tmp_path: Path) -> None:
+    """A flip is a decision about the biggest moves, so they are ranked ahead
+    of the per-city tables and each carries the change that produced it."""
+    v0 = _arm(
+        tmp_path / "v0.jsonl",
+        [
+            _ind(
+                "pop_pct_access_500m_public_open_space_large_score", "region", 48.0, "f"
+            ),
+            _ind("pop_daily_living", "region", 2.0, "h"),
+        ],
+    )
+    v1 = _arm(
+        tmp_path / "v1.jsonl",
+        [
+            _ind(
+                "pop_pct_access_500m_public_open_space_large_score", "region", 24.0, "g"
+            ),
+            _ind("pop_daily_living", "region", 1.98, "i"),
+        ],
+    )
+
+    report = render(v0, v1)
+    movers = report.split("## Largest movers")[1].split("##")[0]
+    open_space = movers.index("public_open_space_large")
+    daily = movers.index("pop_daily_living")
+
+    assert open_space < daily, "the 50% move must rank above the 1% one"
+    assert "PR9 entrance-first" in movers
