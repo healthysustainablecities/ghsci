@@ -48,6 +48,11 @@ operational model.
 7. **Treat quality evidence as a release artifact.** Deterministic artifact-state
    E2E fixtures, accessibility checks, bundle budgets, interaction traces, memory
    measurements and scientific parity checks must execute rather than skip.
+8. **Use one identity and failure boundary.** Generated JSON requests and bespoke
+   binary transports share the same cookie-session and 401 redirect policy.
+   RFC 9457 bodies and HTTP status survive as one typed error, read retries are
+   limited to one network/5xx retry, cancellation is terminal, and logout changes
+   local identity only after the server confirms session invalidation.
 
 ## State vocabulary
 

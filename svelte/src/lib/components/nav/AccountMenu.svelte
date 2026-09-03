@@ -10,6 +10,10 @@
 	import { issuedInvites } from '$lib/admin/issuedInvites.svelte';
 	import { authStore } from '$lib/stores/auth.svelte';
 	import { themeStore, type ThemeMode } from '$lib/stores/theme.svelte';
+	import { problemMessage } from '$lib/api/submit';
+	import { toast } from 'svelte-sonner';
+
+	let signingOut = $state(false);
 
 	// Quick appearance switcher. The full control (with copy) lives on
 	// /preferences; this is the reach-for-it-anywhere version.
@@ -20,14 +24,26 @@
 	] as const;
 
 	async function signOut() {
-		await api.POST('/api/v1/auth/logout', {});
-		authStore.clear();
-		// Explicitly, because this is a client-side navigation: module state
-		// survives `goto`, and any invitation link still in the panel is a live
-		// credential that the next person at this keyboard must not inherit. A
-		// session EXPIRY needs no equivalent — that path does a full page load.
-		issuedInvites.clear();
-		await goto('/login');
+		if (signingOut) return;
+		signingOut = true;
+		try {
+			const { error, response } = await api.POST('/api/v1/auth/logout', {});
+			if (error || response.status !== 204) {
+				toast.error(problemMessage(error, 'Could not sign out. Try again.'));
+				return;
+			}
+			authStore.clear();
+			// Explicitly, because this is a client-side navigation: module state
+			// survives `goto`, and any invitation link still in the panel is a live
+			// credential that the next person at this keyboard must not inherit. A
+			// session EXPIRY needs no equivalent — that path does a full page load.
+			issuedInvites.clear();
+			await goto('/login');
+		} catch (error) {
+			toast.error(problemMessage(error, 'Could not sign out. Try again.'));
+		} finally {
+			signingOut = false;
+		}
 	}
 </script>
 
@@ -84,10 +100,11 @@
 			<DropdownMenu.Separator class="bg-border my-1 h-px" />
 			<DropdownMenu.Item
 				onSelect={signOut}
+				disabled={signingOut}
 				class="data-highlighted:bg-accent data-highlighted:text-accent-foreground flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm"
 			>
 				<LogOut class="size-3.5" />
-				<span>Sign out</span>
+				<span>{signingOut ? 'Signing out…' : 'Sign out'}</span>
 			</DropdownMenu.Item>
 		</DropdownMenu.Content>
 	</DropdownMenu.Root>

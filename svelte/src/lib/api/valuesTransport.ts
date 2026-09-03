@@ -17,6 +17,9 @@
 // against; on mismatch (a rebuild published between the two fetches) the id
 // list is refetched once, bypassing the cache.
 
+import { apiFetch } from './client';
+import { apiProblemFromResponse } from './submit';
+
 /** One metric's values in canonical (server-sorted) feature order. */
 export type ValueColumns = {
 	representation: 'columns';
@@ -108,15 +111,9 @@ async function fetchOctets(
 	url: string,
 	signal?: AbortSignal
 ): Promise<{ header: FramedHeader; payload: Uint8Array }> {
-	const resp = await fetch(url, { signal }); // same-origin: session cookie rides along
+	const resp = await apiFetch(url, { signal }); // same-origin: session cookie rides along
 	if (!resp.ok) {
-		let code = `http_${resp.status}`;
-		try {
-			code = ((await resp.json()) as { code?: string }).code ?? code;
-		} catch {
-			// non-JSON error body; the status code is the message
-		}
-		throw new Error(`values transport: ${url} → ${resp.status} (${code})`);
+		throw await apiProblemFromResponse(resp, 'Could not load indicator values.');
 	}
 	return decodeFramed(await resp.arrayBuffer());
 }
@@ -234,11 +231,12 @@ export async function fetchValueSummary(
 ): Promise<ValueSummary> {
 	const params = new URLSearchParams({ format: 'summary' });
 	if (minimum !== null) params.set('minimum', String(minimum));
-	const response = await fetch(
+	const response = await apiFetch(
 		`/api/v1/projects/${projectId}/indicator-results/${resultSetId}/values?${params}`,
 		{ signal }
 	);
-	if (!response.ok) throw new Error(`values summary: request failed with ${response.status}`);
+	if (!response.ok)
+		throw await apiProblemFromResponse(response, 'Could not load the indicator distribution.');
 	const body = (await response.json()) as Record<string, unknown>;
 	if (String(body.result_set_id) !== resultSetId)
 		throw new Error('values summary: result-set identity mismatch');

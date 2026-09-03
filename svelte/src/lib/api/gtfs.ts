@@ -8,7 +8,7 @@
 // returns a raw etagged `Response` the OpenAPI document cannot type yet.
 import { api } from '$lib/api/client';
 import type { components } from './schema';
-import { problemMessage } from '$lib/api/submit';
+import { unwrap } from '$lib/api/submit';
 
 export type GtfsProvider = 'mobilitydatabase' | 'transitland';
 
@@ -168,9 +168,7 @@ export type GtfsRejectedCandidate = components['schemas']['GtfsRejectedCandidate
 export type GtfsVerifiedDiscoveryResponse = components['schemas']['GtfsVerifiedDiscoveryResponse'];
 
 export async function preflightGtfs(body: GtfsPreflightRequest): Promise<GtfsPreflightResponse> {
-	const { data, error } = await api.POST('/api/v1/gtfs/preflight', { body });
-	if (error || !data) throw new Error(problemMessage(error, 'GTFS preflight failed.'));
-	return data;
+	return unwrap(await api.POST('/api/v1/gtfs/preflight', { body }), 'GTFS preflight failed.');
 }
 
 /** Verified feed discovery. Downloads and preflights every candidate server-side,
@@ -179,11 +177,10 @@ export async function discoverVerifiedGtfs(
 	body: GtfsVerifiedDiscoveryRequest,
 	signal?: AbortSignal
 ): Promise<GtfsVerifiedDiscoveryResponse> {
-	const { data, error } = await api.POST('/api/v1/gtfs/discover-verified', {
-		body,
-		signal
-	});
-	if (error || !data) throw new Error(problemMessage(error, 'Verified GTFS search failed.'));
+	const data = unwrap(
+		await api.POST('/api/v1/gtfs/discover-verified', { body, signal }),
+		'Verified GTFS search failed.'
+	);
 	// Identical generated type on both sides; svelte-check occasionally
 	// materializes them as two same-shaped module identities at this return
 	// (tuple member vs its widened twin). Assert to the alias — the runtime

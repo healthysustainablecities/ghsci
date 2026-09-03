@@ -1,5 +1,13 @@
 import { describe, expect, test } from 'vitest';
-import { problemMessage, problemOf, unwrap } from './submit';
+import {
+	ApiProblemError,
+	apiProblemFromResponse,
+	problemMessage,
+	problemOf,
+	shouldRetryQuery,
+	statusOf,
+	unwrap
+} from './submit';
 
 describe('problemMessage', () => {
 	test('prefers the RFC 9457 detail', () => {
@@ -75,5 +83,56 @@ describe('unwrap', () => {
 
 	test('reports no problem body for a plain failure', () => {
 		expect(problemOf(new Error('offline'))).toBeUndefined();
+	});
+
+	test('preserves HTTP status for machine-readable recovery policy', () => {
+		try {
+			unwrap({
+				error: { code: 'not_found', detail: 'No such project' },
+				response: new Response(null, { status: 404 })
+			});
+			expect.unreachable('unwrap must throw');
+		} catch (error) {
+			expect(error).toBeInstanceOf(ApiProblemError);
+			expect(statusOf(error)).toBe(404);
+		}
+	});
+});
+
+describe('apiProblemFromResponse', () => {
+	test('preserves a problem+json body and transport status', async () => {
+		const error = await apiProblemFromResponse(
+			new Response(JSON.stringify({ code: 'generation_changed', detail: 'Try the new result.' }), {
+				status: 409,
+				headers: { 'content-type': 'application/problem+json' }
+			})
+		);
+		expect(error.message).toBe('Try the new result.');
+		expect(error.status).toBe(409);
+		expect(error.problem?.code).toBe('generation_changed');
+	});
+
+	test('keeps status and a safe fallback for a non-JSON proxy response', async () => {
+		const error = await apiProblemFromResponse(
+			new Response('<html>gateway down</html>', { status: 502 }),
+			'Could not load values.'
+		);
+		expect(error.message).toBe('Could not load values.');
+		expect(error.status).toBe(502);
+		expect(error.problem).toBeUndefined();
+	});
+});
+
+describe('shouldRetryQuery', () => {
+	test('retries a network or 5xx read once', () => {
+		expect(shouldRetryQuery(0, new TypeError('offline'))).toBe(true);
+		expect(shouldRetryQuery(0, new ApiProblemError(undefined, 503))).toBe(true);
+		expect(shouldRetryQuery(1, new ApiProblemError(undefined, 503))).toBe(false);
+	});
+
+	test('never retries cancellation or deterministic client failures', () => {
+		expect(shouldRetryQuery(0, new DOMException('cancelled', 'AbortError'))).toBe(false);
+		expect(shouldRetryQuery(0, new ApiProblemError(undefined, 401))).toBe(false);
+		expect(shouldRetryQuery(0, new ApiProblemError(undefined, 429))).toBe(false);
 	});
 });

@@ -1,5 +1,5 @@
 import { api } from '$lib/api/client';
-import { problemMessage } from '$lib/api/submit';
+import { unwrap } from '$lib/api/submit';
 
 // Upload-profile kinds (mirror of the backend registry; the *constraints* for
 // each kind come from the server via `uploadProfilesQuery`, so only the names
@@ -18,10 +18,10 @@ export interface UploadResult {
 export async function uploadFile(file: File, kind: UploadKind): Promise<UploadResult> {
 	const body = new FormData();
 	body.append('file', file);
-	const { data, error } = await api.POST('/api/v1/uploads', {
-		params: { query: { kind } },
-		body: body as never
-	});
-	if (error || !data) throw new Error(problemMessage(error));
-	return data as UploadResult;
+	return unwrap(
+		await api.POST('/api/v1/uploads', {
+			params: { query: { kind } },
+			body: body as never
+		})
+	) as UploadResult;
 }

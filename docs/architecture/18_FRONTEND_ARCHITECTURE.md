@@ -143,12 +143,27 @@ Surfaces that can't read the CSS tokens take the resolved theme explicitly: the 
 - **Source of truth**: backend `openapi.json` (committed to the monorepo per `17_API_DESIGN.md`).
 - **Generator**: `openapi-typescript` + a thin typed `openapi-fetch` wrapper.
   `npm run generate:api` updates `src/lib/api/schema.d.ts`.
-- **Hand-written endpoint schemas and untyped fetches are forbidden.** Typed
+- **Hand-written endpoint schemas and ungoverned fetches are forbidden.** Typed
   query/command factories are required application code: they own cache keys,
-  enablement, cancellation, idempotency and RFC 9457 problem mapping.
+  enablement, cancellation, idempotency and RFC 9457 problem mapping. Bespoke
+  binary payloads use the shared `apiFetch` boundary, not direct `fetch`, so
+  session expiry cannot behave differently by transport.
 - **Authentication rides on a cookie, so the wrapper injects no header.** The session is `HttpOnly` (`21_MULTI_USER.md`) — deliberately unreadable from JavaScript, which is exactly what makes an XSS unable to exfiltrate it. What the wrapper does own is the **401 policy**: a 401 from a normal route redirects to `/login?next=<validated app-relative path>` exactly once, while a 401 from `/api/v1/auth/*` is passed through — `/me` answering 401 means "anonymous", and redirecting on it would loop the login page against itself.
-- **Errors are typed** by mapping `code` field per `17_API_DESIGN.md`'s error vocabulary to TypeScript discriminated union types. Components match on `error.code === "duplicate_run"` to render context-aware UI.
-- **Retry semantics**: idempotent reads retry on 5xx; non-idempotent writes retry only with the same `Idempotency-Key` (handled centrally in the wrapper).
+- **Errors retain both human and machine contracts.** `ApiProblemError` carries
+  HTTP `status` and the complete RFC 9457 body (`code`, `context`, `request_id`
+  and standard fields). Components use `problemMessage` for presentation and
+  match stable `code` values only when they can offer contextual recovery.
+- **Retry semantics**: queries retry a network or 5xx failure once, never retry
+  cancellation or a deterministic 4xx, and propagate the TanStack abort signal
+  to the transport. Mutations are not retried automatically; commands that can
+  be resumed submit a stable `Idempotency-Key` owned by their command boundary.
+
+The root session gate distinguishes anonymous (`401`), authentication disabled
+(`404`) and temporarily unavailable identity service (network/5xx). An identity
+generation drops late `/me` responses, and every identity transition clears all
+account-scoped stores plus the query cache. Sign-out is a server-confirmed
+transition: a failed logout preserves the authenticated client state and offers
+an actionable retry instead of pretending the HttpOnly session was removed.
 
 ### Project workspace manifest
 
