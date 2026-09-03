@@ -11,10 +11,10 @@
 	let open = $state(false);
 	let search = $state('');
 
-	// Only metrics the map can paint. A city-only metric (city population, street
-	// intersections) is a real catalog entry but not a map layer, so it is not offered
-	// here — the City summary tab is where those are read.
-	const options = $derived(workspace.metrics.filter((metric) => metric.paint));
+	// The selector chooses a metric, not a map layer. City-only metrics remain valid
+	// choices and are read in the City summary tool; map visibility is offered only
+	// when the selected metric actually has a map surface.
+	const options = $derived(workspace.metrics);
 	// Search the summary as well as the label, so "supermarket", "500 m" or "timetable"
 	// find the right row — the words a reader knows are rarely the ones in the title.
 	const filtered = $derived.by(() => {
@@ -32,7 +32,6 @@
 	const selectedName = $derived(
 		options.find((option) => option.key === workspace.selectedFamilyKey)?.label ?? null
 	);
-	const disabled = $derived(workspace.recomputing || options.length === 0);
 
 	function choose(key: string): void {
 		workspace.selectFamily(key);
@@ -51,31 +50,31 @@
 			 compete with the chevron for the same corner. The glyph is the painted
 			 surface itself — a cell grid — rather than the generic eye, and it does not
 			 collide with the rail's Layers icon for the input-layers panel. -->
-		<button
-			type="button"
-			aria-pressed={!workspace.indicatorVisible}
-			aria-label={workspace.indicatorVisible ? 'Hide indicator layer' : 'Show indicator layer'}
-			title={workspace.indicatorVisible ? 'Hide indicator layer' : 'Show indicator layer'}
-			data-testid="indicator-visibility"
-			onclick={() => workspace.setIndicatorVisible(!workspace.indicatorVisible)}
-			class="text-muted-foreground hover:text-accent-foreground focus-visible:ring-ring/50 -my-1 rounded p-1 transition-colors focus-visible:ring-2 focus-visible:outline-none"
-		>
-			{#if workspace.indicatorVisible}
-				<Grid2x2 class="size-3.5" />
-			{:else}
-				<Grid2x2X class="size-3.5" />
-			{/if}
-		</button>
+		{#if workspace.selectedMetric?.paint}
+			<button
+				type="button"
+				aria-pressed={!workspace.indicatorVisible}
+				aria-label={workspace.indicatorVisible ? 'Hide indicator layer' : 'Show indicator layer'}
+				title={workspace.indicatorVisible ? 'Hide indicator layer' : 'Show indicator layer'}
+				data-testid="indicator-visibility"
+				onclick={() => workspace.setIndicatorVisible(!workspace.indicatorVisible)}
+				class="text-muted-foreground hover:text-accent-foreground focus-visible:ring-ring/50 -my-1 rounded p-1 transition-colors focus-visible:ring-2 focus-visible:outline-none"
+			>
+				{#if workspace.indicatorVisible}
+					<Grid2x2 class="size-3.5" />
+				{:else}
+					<Grid2x2X class="size-3.5" />
+				{/if}
+			</button>
+		{/if}
 	</div>
 	<Popover.Root bind:open>
 		<Popover.Trigger
-			{disabled}
 			aria-label="Select indicator"
 			class="border-input bg-background hover:bg-accent focus-visible:ring-ring/50 flex h-9 w-full min-w-0 items-center justify-between gap-2 rounded-lg border px-2.5 text-left text-sm outline-none transition-colors focus-visible:ring-2 disabled:cursor-not-allowed disabled:opacity-60"
 		>
 			<span class="min-w-0 truncate">
-				{selectedName ??
-					(workspace.recomputing ? 'Indicators unavailable' : 'No indicators available')}
+				{selectedName ?? 'Select indicator'}
 			</span>
 			<ChevronsUpDown class="text-muted-foreground size-3.5 shrink-0" />
 		</Popover.Trigger>
@@ -136,4 +135,15 @@
 			</Popover.Content>
 		</Popover.Portal>
 	</Popover.Root>
+	{#if workspace.indicatorStatus === 'updating'}
+		<p class="text-muted-foreground text-[11px]" role="status">
+			Updating · showing the last published results
+		</p>
+	{:else if workspace.indicatorStatus === 'stale'}
+		<p class="text-muted-foreground text-[11px]">Results are out of date</p>
+	{:else if workspace.indicatorStatus === 'failed'}
+		<p class="text-muted-foreground text-[11px]">
+			Latest update failed · showing published results
+		</p>
+	{/if}
 </div>

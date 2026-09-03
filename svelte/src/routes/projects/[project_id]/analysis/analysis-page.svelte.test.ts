@@ -137,6 +137,84 @@ function wireGet(
 	const resultsStatus = opts.resultsStatus ?? 'current';
 	const resultsReasonCodes = opts.resultsReasonCodes ?? [];
 	get.mockImplementation((path: string, _init?: { params?: { path?: Record<string, string> } }) => {
+		if (path.endsWith('/workspace')) {
+			if (opts.layersError) {
+				return Promise.resolve({
+					data: undefined,
+					error: { detail: 'boom' },
+					response: { status: 500 }
+				});
+			}
+			const artifactStatus = (status: string) =>
+				status === 'current'
+					? 'available'
+					: status === 'running'
+						? 'updating'
+						: status === 'stale' || status === 'failed'
+							? status
+							: 'absent';
+			const descriptors = (opts.indicators ?? [])
+				.filter((item) => item.computed && item.result_set_id)
+				.map((item) => ({
+					slug: item.slug,
+					name: item.name,
+					description: item.description ?? null,
+					category: item.category ?? null,
+					result_grain: item.result_grain,
+					computation_kind: item.computation_kind,
+					value_type: item.value_type,
+					unit: item.unit ?? null,
+					aggregation_method: item.aggregation_method ?? null,
+					result_set_id: item.result_set_id,
+					completed_at: item.completed_at ?? null,
+					network_mode: item.network_mode ?? 'walking'
+				}));
+			const mapStatus =
+				opts.mapLayersStatus ??
+				(resultsStatus === 'current' || resultsStatus === 'running' ? 'current' : 'stale');
+			const workflowRunning = opts.workflow?.status === 'running' || resultsStatus === 'running';
+			const actions = workflowRunning
+				? ['view_progress', 'cancel_workflow']
+				: resultsStatus === 'failed'
+					? ['inspect_failure', 'retry_workflow']
+					: resultsStatus === 'current'
+						? ['rerun_workflow']
+						: resultsStatus === 'stale' || resultsStatus === 'incomplete'
+							? ['update_workflow']
+							: ['run_workflow'];
+			return Promise.resolve({
+				data: {
+					schema_version: 1,
+					project_id: 'p1',
+					condition: resultsStatus,
+					reason_codes: resultsReasonCodes,
+					active_workflow_id: null,
+					failed_phase_run_id: null,
+					readiness: { configured: true, runnable: true, blockers: [] },
+					phases: [],
+					actions,
+					prepared_layers: {
+						status: artifactStatus(mapStatus),
+						generation: m.version,
+						reason_codes: [],
+						attributions: [],
+						items: m.layers
+					},
+					map_indicators: {
+						status: artifactStatus(resultsStatus),
+						reason_codes: resultsReasonCodes,
+						items: descriptors.filter((item) => item.result_grain === 'grid_cell')
+					},
+					city_indicators: {
+						status: artifactStatus(resultsStatus),
+						reason_codes: resultsReasonCodes,
+						items: descriptors.filter((item) => item.result_grain === 'region')
+					},
+					reports: { status: 'absent', items: [] }
+				},
+				error: undefined
+			});
+		}
 		if (path.endsWith('/layers')) {
 			return opts.layersError
 				? Promise.resolve({ data: undefined, error: { detail: 'boom' }, response: { status: 500 } })
@@ -345,20 +423,18 @@ test('manifest error → shows a load-failure message', async () => {
 	await expect.element(screen.getByText(/could not load results/i)).toBeInTheDocument();
 });
 
-test('invalidated results → withheld from the map, which stays mounted', async () => {
-	// The map is the page's shell, so an invalidated generation empties the result
-	// surface WITHOUT taking the map down with it — unmounting MapLibre resets the
-	// camera and re-raises the reveal curtain.
+test('stale results remain inspectable and are marked out of date', async () => {
+	// Staleness is metadata on a published generation, not absence. Keeping the
+	// result visible lets a reader inspect it while the workflow offers an update.
 	wireGet(manifest({ has_data: true, data_state: 'stale', layers: [gridLayer] }), {
 		indicators: [densityItem],
-		resultsStatus: 'stale'
+		resultsStatus: 'stale',
+		values: { c0: 1000, c1: 3000 }
 	});
 	const screen = render(Harness, { client: new QueryClient() });
 	await expect.element(screen.getByTestId('results-map')).toBeInTheDocument();
-	// Withheld = the surface paints nothing. The map itself is never a branch, and
-	// the workflow bar — not an overlay on the map — is what names the invalid phase.
-	await expect.element(screen.getByTestId('results-map')).toHaveAttribute('data-value-count', '0');
-	expect(screen.getByText(/these results are out of date/i).query()).toBeNull();
+	await expect.element(screen.getByTestId('results-map')).toHaveAttribute('data-value-count', '2');
+	await expect.element(screen.getByText('Results are out of date')).toBeInTheDocument();
 	expect(goto).not.toHaveBeenCalled();
 });
 
@@ -413,15 +489,10 @@ test('nothing ever computed → an unpainted map, still no redirect', async () =
 	expect(goto).not.toHaveBeenCalled();
 });
 
-test('a compute in progress → the map stays, the in-flight output does not', async () => {
-	// INVERTED, deliberately. This used to assert prior results stayed PAINTED
-	// mid-run, on the argument that publication is atomic. It isn't, for this
-	// listing: the catalog reads committed result sets per slug, so mid-run it is a
-	// mixture of the generation being replaced and the one replacing it, and a
-	// selected metric's numbers change under the user.
-	//
-	// The map itself never goes away — that is the stronger guarantee this replaces
-	// it with.
+test('a replacement compute keeps the published generation usable', async () => {
+	// The workspace manifest reads only the atomic publication pointer. A private
+	// replacement cannot leak partial per-slug results into this collection, so the
+	// selector remains usable and clearly marks the published generation as updating.
 	wireGet(
 		manifest({ has_data: true, data_state: 'current', compute_running: true, layers: [gridLayer] }),
 		{ indicators: [densityItem], resultsStatus: 'running' }
@@ -429,9 +500,10 @@ test('a compute in progress → the map stays, the in-flight output does not', a
 	const screen = render(Harness, { client: new QueryClient() });
 	await expect.element(screen.getByTestId('results-map')).toBeInTheDocument();
 	expect(screen.getByText(/computing indicators/i).query()).toBeNull();
-	// Selection is withheld while this phase owns the output; progress remains in
-	// the workflow bar and the map shell stays stable.
-	await expect.element(screen.getByRole('button', { name: 'Select indicator' })).toBeDisabled();
+	await expect.element(screen.getByRole('button', { name: 'Select indicator' })).toBeEnabled();
+	await expect
+		.element(screen.getByText(/updating · showing the last published results/i))
+		.toBeInTheDocument();
 	expect(goto).not.toHaveBeenCalled();
 });
 
@@ -757,19 +829,16 @@ test('region grains stay out of the map selector, and the city summary READS the
 		.not.toHaveTextContent(/unweighted mean/i);
 });
 
-test('a map-only metric says it has no citywide figure rather than inventing one', async () => {
-	// Substituting an average of the map surface is exactly the wrong number this panel
-	// stopped showing, so "no city figure" has to be a state the UI can express.
+test('a map-only result does not expose a city-summary tool', async () => {
+	// Capability follows the published collection. A disabled or explanatory city
+	// panel would advertise an artifact that does not exist.
 	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
 		indicators: [densityItem],
 		valuesByRsid: { 'rs-1': { c0: 1000, c1: 3000 } }
 	});
 	const screen = render(Harness, { client: new QueryClient() });
 	await expect.element(screen.getByTestId('results-map')).toHaveAttribute('data-value-count', '2');
-	await screen.getByRole('tab', { name: 'City summary' }).click();
-	await expect
-		.element(screen.getByTestId('city-summary-panel'))
-		.toHaveTextContent(/no citywide figure/i);
+	expect(screen.getByRole('tab', { name: 'City summary' }).query()).toBeNull();
 	expect(screen.getByTestId('city-value').query()).toBeNull();
 });
 
@@ -825,7 +894,7 @@ test('a recompute repoints the selected metric at the new result_set (no reload 
 	await screen.getByRole('tab', { name: 'City summary' }).click();
 	await expect.element(screen.getByTestId('city-value')).toHaveTextContent('1.9k');
 
-	// Recompute: same slugs, NEW result_set ids. Re-wire the listing + invalidate it
+	// Recompute: same slugs, NEW result_set ids. Re-wire the manifest + invalidate it
 	// (the app-shell completion bridge does this invalidation in production).
 	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
 		indicators: [
@@ -835,7 +904,7 @@ test('a recompute repoints the selected metric at the new result_set (no reload 
 		families: [cityFamily()],
 		valuesByRsid: allValues
 	});
-	await client.invalidateQueries({ queryKey: ['project-indicators', 'p1'] });
+	await client.invalidateQueries({ queryKey: ['project-workspace', 'p1'] });
 
 	// The page repoints to the new generation automatically — no manual reload. The
 	// city figure follows its own new result set (42), not the old one (1900).
@@ -857,16 +926,17 @@ test('a sample-point-only metric is not offered at all', async () => {
 	expect(goto).not.toHaveBeenCalled();
 });
 
-test('region-grain-only indicators → an unpainted map, not a redirect', async () => {
-	// Region-grain (city-mean) indicators aren't map-renderable, so there is still
-	// nothing for this view to paint — `hasViewableResults` deliberately tests the
-	// map grains only. The page stays put rather than bouncing the user to another
-	// route to find that out.
+test('region-only results expose the city tool without inventing a map tool', async () => {
 	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
-		indicators: [cityItem]
+		indicators: [cityItem],
+		valuesByRsid: { 'rs-city': { r0: 74 } }
 	});
 	const screen = render(Harness, { client: new QueryClient() });
 	await expect.element(screen.getByTestId('results-map')).toHaveAttribute('data-value-count', '0');
+	expect(screen.getByRole('tab', { name: 'Map values' }).query()).toBeNull();
+	await expect.element(screen.getByRole('tab', { name: 'City summary' })).toBeInTheDocument();
+	await expect.element(screen.getByTestId('indicator-selector')).toBeInTheDocument();
+	await expect.element(screen.getByTestId('city-value')).toHaveTextContent('74');
 	expect(goto).not.toHaveBeenCalled();
 });
 

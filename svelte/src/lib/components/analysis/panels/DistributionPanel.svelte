@@ -10,11 +10,7 @@
 </script>
 
 <div class="min-w-0 space-y-3" data-testid="distribution-panel" aria-busy={workspace.metricLoading}>
-	{#if workspace.recomputing}
-		<p class="text-muted-foreground py-4 text-center text-xs">
-			Indicator output is temporarily unavailable.
-		</p>
-	{:else if !workspace.selectedItem}
+	{#if !workspace.selectedItem}
 		<p class="text-muted-foreground py-4 text-center text-xs">
 			Select an indicator to view its spatial distribution.
 		</p>

@@ -13,11 +13,7 @@
 </script>
 
 <div class="min-w-0" data-testid="city-summary-panel">
-	{#if workspace.recomputing}
-		<p class="text-muted-foreground py-4 text-center text-xs">
-			Indicator output is temporarily unavailable.
-		</p>
-	{:else if !workspace.selectedMetric}
+	{#if !workspace.selectedMetric}
 		<p class="text-muted-foreground py-4 text-center text-xs">
 			Select an indicator to view its city summary.
 		</p>

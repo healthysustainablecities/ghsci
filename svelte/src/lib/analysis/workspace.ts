@@ -17,8 +17,8 @@
 // through LayerPanel's `bind:checked`.
 import type { Component } from 'svelte';
 import type { ChoroplethScale } from '$lib/choropleth';
-import type { IndicatorListItem } from '$lib/api/indicators';
 import type { LayerManifestEntry } from '$lib/api/layers';
+import type { ArtifactStatus, WorkspaceIndicatorDescriptor } from '$lib/api/workspace';
 import type { PickableMetric } from '$lib/components/analysis/indicatorModel';
 import type { ResultsSelection } from '$lib/stores/resultsSelection.svelte';
 
@@ -37,11 +37,12 @@ export type AnalysisWorkspace = {
 	/** The selected metric, or null — carries its copy and its two surfaces. */
 	readonly selectedMetric: PickableMetric | null;
 	/** The catalog item actually painted — carries grain, unit, result_set_id. */
-	readonly selectedItem: IndicatorListItem | null;
-	/** Indicators are being replaced right now. Panels keep their shape and mark
-	 *  what is being computed rather than emptying — the object the user selects
-	 *  with must not disappear just because its output is momentarily withheld. */
-	readonly recomputing: boolean;
+	readonly selectedItem: WorkspaceIndicatorDescriptor | null;
+	/** The state of the published indicator collection. Published items remain
+	 *  readable while a private replacement generation is updating. */
+	readonly indicatorStatus: ArtifactStatus;
+	readonly hasMapIndicators: boolean;
+	readonly hasCityIndicators: boolean;
 	selectFamily(key: string | null): void;
 	/** Whether the indicator surface is painted. The selected indicator and its
 	 *  visibility are separate facts — hiding it is how you read the input layers
@@ -90,4 +91,6 @@ export type AnalysisPanel = {
 	icon: Component;
 	/** The body. Receives the workspace and nothing else. */
 	component: Component<{ workspace: AnalysisWorkspace }>;
+	/** Artifact capability predicate. False means the tool is absent, not disabled. */
+	isAvailable(workspace: AnalysisWorkspace): boolean;
 };

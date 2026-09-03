@@ -20,18 +20,21 @@ export const analysisPanelRegistry: AnalysisPanel[] = [
 		id: 'distribution',
 		label: 'Map values',
 		icon: ChartColumn,
-		component: DistributionPanel
+		component: DistributionPanel,
+		isAvailable: (workspace) => workspace.hasMapIndicators
 	},
 	{
 		id: 'city-summary',
 		label: 'City summary',
 		icon: MapPinned,
-		component: CitySummaryPanel
+		component: CitySummaryPanel,
+		isAvailable: (workspace) => workspace.hasCityIndicators
 	},
 	{
 		id: 'layers',
 		label: 'Input layers',
 		icon: Layers,
-		component: MapLayersPanel
+		component: MapLayersPanel,
+		isAvailable: (workspace) => workspace.layers.length > 0
 	}
 ];

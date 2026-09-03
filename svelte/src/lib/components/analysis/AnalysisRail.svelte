@@ -31,13 +31,13 @@
 	let { workspace }: { workspace: AnalysisWorkspace } = $props();
 
 	const open = $derived(analysisPanels.railOpen);
+	const panels = $derived(analysisPanelRegistry.filter((panel) => panel.isAvailable(workspace)));
 	const activePanel = $derived(
-		analysisPanelRegistry.find((panel) => panel.id === analysisPanels.activePanelId) ??
-			analysisPanelRegistry[0]
+		panels.find((panel) => panel.id === analysisPanels.activePanelId) ?? panels[0] ?? null
 	);
 	$effect(() => {
-		if (!analysisPanelRegistry.some((panel) => panel.id === analysisPanels.activePanelId)) {
-			analysisPanels.setActivePanel(analysisPanelRegistry[0].id);
+		if (panels.length && !panels.some((panel) => panel.id === analysisPanels.activePanelId)) {
+			analysisPanels.setActivePanel(panels[0].id);
 		}
 	});
 
@@ -64,30 +64,31 @@
 	});
 </script>
 
-<aside
-	aria-label="Analysis panel"
-	data-tour={TOUR_ANCHORS.rail}
-	data-open={open}
-	class={cn(
-		// A surface, not the canvas. On `bg-background` the rail was the same colour
-		// as the page behind it, so the rows inside it hovered against a different
-		// ground than rows anywhere else in the app and read as a weaker highlight.
-		'bg-card flex w-full shrink-0 flex-col overflow-hidden border-t',
-		'sm:h-auto sm:w-auto sm:flex-row sm:border-t-0 sm:border-r',
-		open && 'h-[55vh] sm:h-auto'
-	)}
->
-	<!-- The permanent tool strip. Present in every state, which is what makes the
-		 collapsed and expanded rails the same layout rather than two. -->
-	<div
-		role="tablist"
-		aria-label="Analysis tools"
-		class="flex shrink-0 flex-row justify-center gap-1 border-b p-1.5 sm:w-12 sm:flex-col sm:justify-start sm:border-b-0 sm:border-r"
+{#if panels.length}
+	<aside
+		aria-label="Analysis panel"
+		data-tour={TOUR_ANCHORS.rail}
+		data-open={open}
+		class={cn(
+			// A surface, not the canvas. On `bg-background` the rail was the same colour
+			// as the page behind it, so the rows inside it hovered against a different
+			// ground than rows anywhere else in the app and read as a weaker highlight.
+			'bg-card flex w-full shrink-0 flex-col overflow-hidden border-t',
+			'sm:h-auto sm:w-auto sm:flex-row sm:border-t-0 sm:border-r',
+			open && 'h-[55vh] sm:h-auto'
+		)}
 	>
-		{#each analysisPanelRegistry as panel (panel.id)}
-			{@const Icon = panel.icon}
-			{@const selected = open && panel.id === activePanel.id}
-			<!-- A CSS hover/focus label rather than <Tooltip>: bits-ui's Trigger renders
+		<!-- The permanent tool strip. Present in every state, which is what makes the
+		 collapsed and expanded rails the same layout rather than two. -->
+		<div
+			role="tablist"
+			aria-label="Analysis tools"
+			class="flex shrink-0 flex-row justify-center gap-1 border-b p-1.5 sm:w-12 sm:flex-col sm:justify-start sm:border-b-0 sm:border-r"
+		>
+			{#each panels as panel (panel.id)}
+				{@const Icon = panel.icon}
+				{@const selected = open && panel.id === activePanel?.id}
+				<!-- A CSS hover/focus label rather than <Tooltip>: bits-ui's Trigger renders
 				 its OWN button, so wrapping these would nest interactive elements and give
 				 every tab a second, unlabelled control in the accessibility tree.
 				 It appears ONLY while collapsed. Anchored beside a 48px strip it lands on
@@ -96,55 +97,58 @@
 				 only affordance and the label floats harmlessly over the map. Open, the
 				 panel beside them is the label, and `title` covers the other two icons
 				 without a box of our own. -->
-			<div class="group relative">
-				<button
-					type="button"
-					role="tab"
-					aria-selected={selected}
-					aria-label={panel.label}
-					aria-describedby={open ? undefined : `analysis-tool-${panel.id}`}
-					title={open ? panel.label : undefined}
-					onclick={() => selectTool(panel.id)}
-					data-testid={`rail-icon-${panel.id}`}
-					class={cn(
-						'focus-visible:ring-ring/50 flex items-center justify-center rounded-md p-2 focus-visible:ring-2 focus-visible:outline-none',
-						// Selected uses the SAME token as hover, not the quieter `muted`:
-						// `muted` is the passive fill, so a selected tool was rendering
-						// weaker than a merely hovered one.
-						selected
-							? 'bg-accent text-accent-foreground'
-							: 'text-muted-foreground hover:bg-accent hover:text-accent-foreground'
-					)}
-				>
-					<Icon class="size-4" />
-				</button>
-				{#if !open}
-					<span
-						id={`analysis-tool-${panel.id}`}
-						role="tooltip"
-						class="bg-popover text-popover-foreground pointer-events-none absolute top-full left-1/2 z-50 mt-1.5 -translate-x-1/2 rounded-md border px-2 py-1 text-xs whitespace-nowrap opacity-0 shadow-md transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 sm:top-1/2 sm:left-full sm:mt-0 sm:ml-1.5 sm:-translate-x-0 sm:-translate-y-1/2"
+				<div class="group relative">
+					<button
+						type="button"
+						role="tab"
+						aria-selected={selected}
+						aria-label={panel.label}
+						aria-describedby={open ? undefined : `analysis-tool-${panel.id}`}
+						title={open ? panel.label : undefined}
+						onclick={() => selectTool(panel.id)}
+						data-testid={`rail-icon-${panel.id}`}
+						class={cn(
+							'focus-visible:ring-ring/50 flex items-center justify-center rounded-md p-2 focus-visible:ring-2 focus-visible:outline-none',
+							// Selected uses the SAME token as hover, not the quieter `muted`:
+							// `muted` is the passive fill, so a selected tool was rendering
+							// weaker than a merely hovered one.
+							selected
+								? 'bg-accent text-accent-foreground'
+								: 'text-muted-foreground hover:bg-accent hover:text-accent-foreground'
+						)}
 					>
-						{panel.label}
-					</span>
-				{/if}
-			</div>
-		{/each}
-	</div>
-
-	{#if open}
-		{@const ActivePanel = activePanel.component}
-		<div class="flex min-h-0 w-full flex-1 flex-col sm:w-80 sm:flex-none">
-			<div class="min-w-0 shrink-0 border-b p-3">
-				<IndicatorsSelector {workspace} />
-			</div>
-			<div
-				class="min-w-0 flex-1 overflow-y-auto p-3"
-				role="tabpanel"
-				aria-label={activePanel.label}
-				data-tour={TOUR_ANCHORS.panel}
-			>
-				<ActivePanel {workspace} />
-			</div>
+						<Icon class="size-4" />
+					</button>
+					{#if !open}
+						<span
+							id={`analysis-tool-${panel.id}`}
+							role="tooltip"
+							class="bg-popover text-popover-foreground pointer-events-none absolute top-full left-1/2 z-50 mt-1.5 -translate-x-1/2 rounded-md border px-2 py-1 text-xs whitespace-nowrap opacity-0 shadow-md transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 sm:top-1/2 sm:left-full sm:mt-0 sm:ml-1.5 sm:-translate-x-0 sm:-translate-y-1/2"
+						>
+							{panel.label}
+						</span>
+					{/if}
+				</div>
+			{/each}
 		</div>
-	{/if}
-</aside>
+
+		{#if open && activePanel}
+			{@const ActivePanel = activePanel.component}
+			<div class="flex min-h-0 w-full flex-1 flex-col sm:w-80 sm:flex-none">
+				{#if workspace.metrics.length}
+					<div class="min-w-0 shrink-0 border-b p-3">
+						<IndicatorsSelector {workspace} />
+					</div>
+				{/if}
+				<div
+					class="min-w-0 flex-1 overflow-y-auto p-3"
+					role="tabpanel"
+					aria-label={activePanel.label}
+					data-tour={TOUR_ANCHORS.panel}
+				>
+					<ActivePanel {workspace} />
+				</div>
+			</div>
+		{/if}
+	</aside>
+{/if}

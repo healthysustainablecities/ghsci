@@ -1816,6 +1816,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{project_id}/workspace": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Workspace Manifest
+         * @description Return the project's artifact and action capabilities in one stable read.
+         */
+        get: operations["get_workspace_manifest_api_v1_projects__project_id__workspace_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/system/admission": {
         parameters: {
             query?: never;
@@ -1992,26 +2012,6 @@ export interface paths {
          *     direct HTTP clients face the same irreversible-action boundary.
          */
         post: operations["factory_reset_api_v1_system_reset_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/projects/{project_id}/workspace": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Workspace Manifest
-         * @description Return the project's artifact and action capabilities in one stable read.
-         */
-        get: operations["get_workspace_manifest_api_v1_projects__project_id__workspace_get"];
-        put?: never;
-        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2493,10 +2493,6 @@ export interface components {
             } | null;
             /** Preview Hash */
             preview_hash?: string | null;
-            /** Estimated Grid Cells */
-            estimated_grid_cells?: number | null;
-            /** Grid Cell Warning */
-            grid_cell_warning?: string | null;
             /** Feature Id */
             feature_id: string;
             /** Source Record Ref */
@@ -3335,10 +3331,6 @@ export interface components {
             } | null;
             /** Preview Hash */
             preview_hash?: string | null;
-            /** Estimated Grid Cells */
-            estimated_grid_cells?: number | null;
-            /** Grid Cell Warning */
-            grid_cell_warning?: string | null;
             /** Display Name */
             display_name: string;
             /** Osm Type */
@@ -3414,6 +3406,39 @@ export interface components {
             created_at: string;
             /** Origin Template Id */
             origin_template_id?: string | null;
+        };
+        /**
+         * ProjectWorkspaceManifest
+         * @description The complete, lightweight capability contract for one project workspace.
+         */
+        ProjectWorkspaceManifest: {
+            /**
+             * Schema Version
+             * @default 1
+             */
+            schema_version: number;
+            /** Project Id */
+            project_id: string;
+            /**
+             * Condition
+             * @enum {string}
+             */
+            condition: "missing" | "current" | "stale" | "running" | "failed" | "incomplete";
+            /** Reason Codes */
+            reason_codes?: ("missing_map_layers" | "missing_indicator_results" | "settings_changed" | "region_changed" | "population_source_changed" | "indicator_settings_changed" | "upstream_output_changed" | "previous_run_failed")[];
+            /** Active Workflow Id */
+            active_workflow_id?: string | null;
+            /** Failed Phase Run Id */
+            failed_phase_run_id?: string | null;
+            readiness: components["schemas"]["WorkspaceReadiness"];
+            /** Phases */
+            phases: components["schemas"]["WorkspacePhase"][];
+            /** Actions */
+            actions: ("run_workflow" | "update_workflow" | "rerun_workflow" | "view_progress" | "cancel_workflow" | "inspect_failure" | "retry_workflow")[];
+            prepared_layers: components["schemas"]["WorkspaceLayerArtifacts"];
+            map_indicators: components["schemas"]["WorkspaceIndicatorArtifacts"];
+            city_indicators: components["schemas"]["WorkspaceIndicatorArtifacts"];
+            reports: components["schemas"]["WorkspaceReportArtifacts"];
         };
         /** ProvidersResponse */
         ProvidersResponse: {
@@ -3639,8 +3664,6 @@ export interface components {
             include_geometry: boolean;
             /** Simplify Tolerance */
             simplify_tolerance?: number | null;
-            /** Grid Size M */
-            grid_size_m?: number | null;
         };
         /** RegionSummary */
         RegionSummary: {
@@ -3679,10 +3702,6 @@ export interface components {
             } | null;
             /** Preview Hash */
             preview_hash?: string | null;
-            /** Estimated Grid Cells */
-            estimated_grid_cells?: number | null;
-            /** Grid Cell Warning */
-            grid_cell_warning?: string | null;
         };
         /**
          * RunDiagnosticsResponse
@@ -4306,6 +4325,110 @@ export interface components {
             /** Phases */
             phases?: components["schemas"]["PhaseSummary"][];
         };
+        /** WorkspaceIndicatorArtifacts */
+        WorkspaceIndicatorArtifacts: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "absent" | "available" | "updating" | "stale" | "failed";
+            /** Reason Codes */
+            reason_codes?: ("missing_map_layers" | "missing_indicator_results" | "settings_changed" | "region_changed" | "population_source_changed" | "indicator_settings_changed" | "upstream_output_changed" | "previous_run_failed")[];
+            /** Items */
+            items?: components["schemas"]["WorkspaceIndicatorDescriptor"][];
+        };
+        /** WorkspaceIndicatorDescriptor */
+        WorkspaceIndicatorDescriptor: {
+            /** Slug */
+            slug: string;
+            /** Name */
+            name: string;
+            /** Description */
+            description?: string | null;
+            /** Category */
+            category?: string | null;
+            /** Result Grain */
+            result_grain: string;
+            /** Computation Kind */
+            computation_kind: string;
+            /** Value Type */
+            value_type: string;
+            /** Unit */
+            unit?: string | null;
+            /** Aggregation Method */
+            aggregation_method?: string | null;
+            /**
+             * Result Set Id
+             * Format: uuid
+             */
+            result_set_id: string;
+            /** Completed At */
+            completed_at?: string | null;
+            /** Network Mode */
+            network_mode: string;
+        };
+        /** WorkspaceLayerArtifacts */
+        WorkspaceLayerArtifacts: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "absent" | "available" | "updating" | "stale" | "failed";
+            /** Generation */
+            generation?: string | null;
+            /** Reason Codes */
+            reason_codes?: ("missing_map_layers" | "missing_indicator_results" | "settings_changed" | "region_changed" | "population_source_changed" | "indicator_settings_changed" | "upstream_output_changed" | "previous_run_failed")[];
+            /** Attributions */
+            attributions?: string[];
+            /** Items */
+            items?: components["schemas"]["LayerManifestEntry"][];
+        };
+        /** WorkspacePhase */
+        WorkspacePhase: {
+            /** Key */
+            key: string;
+            /** Display Name */
+            display_name: string;
+            /** Available */
+            available: boolean;
+            /** Unavailable Reason */
+            unavailable_reason?: string | null;
+        };
+        /** WorkspaceReadiness */
+        WorkspaceReadiness: {
+            /** Configured */
+            configured: boolean;
+            /** Runnable */
+            runnable: boolean;
+            /** Blockers */
+            blockers?: string[];
+        };
+        /** WorkspaceReportArtifacts */
+        WorkspaceReportArtifacts: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "absent" | "available" | "updating" | "stale" | "failed";
+            /** Items */
+            items?: components["schemas"]["WorkspaceReportDescriptor"][];
+        };
+        /** WorkspaceReportDescriptor */
+        WorkspaceReportDescriptor: {
+            /** Report Id */
+            report_id: string;
+            /** Name */
+            name: string;
+            /** Format */
+            format: string;
+            /** Download Url */
+            download_url: string;
+            /**
+             * Completed At
+             * Format: date-time
+             */
+            completed_at: string;
+        };
         /** UserOut */
         ghsci__api__routes__admin__users__UserOut: {
             /**
@@ -4360,141 +4483,6 @@ export interface components {
              * @default false
              */
             mfa_required: boolean;
-        };
-        /**
-         * ProjectWorkspaceManifest
-         * @description The complete, lightweight capability contract for one project workspace.
-         */
-        ProjectWorkspaceManifest: {
-            /**
-             * Schema Version
-             * @default 1
-             */
-            schema_version: number;
-            /** Project Id */
-            project_id: string;
-            /**
-             * Condition
-             * @enum {string}
-             */
-            condition: "missing" | "current" | "stale" | "running" | "failed" | "incomplete";
-            /** Reason Codes */
-            reason_codes?: ("missing_map_layers" | "missing_indicator_results" | "settings_changed" | "region_changed" | "population_source_changed" | "indicator_settings_changed" | "upstream_output_changed" | "previous_run_failed")[];
-            /** Active Workflow Id */
-            active_workflow_id?: string | null;
-            /** Failed Phase Run Id */
-            failed_phase_run_id?: string | null;
-            readiness: components["schemas"]["WorkspaceReadiness"];
-            /** Phases */
-            phases: components["schemas"]["WorkspacePhase"][];
-            /** Actions */
-            actions: ("run_workflow" | "update_workflow" | "rerun_workflow" | "view_progress" | "cancel_workflow" | "inspect_failure" | "retry_workflow")[];
-            prepared_layers: components["schemas"]["WorkspaceLayerArtifacts"];
-            map_indicators: components["schemas"]["WorkspaceIndicatorArtifacts"];
-            city_indicators: components["schemas"]["WorkspaceIndicatorArtifacts"];
-            reports: components["schemas"]["WorkspaceReportArtifacts"];
-        };
-        /** WorkspaceIndicatorArtifacts */
-        WorkspaceIndicatorArtifacts: {
-            /**
-             * Status
-             * @enum {string}
-             */
-            status: "absent" | "available" | "updating" | "stale" | "failed";
-            /** Reason Codes */
-            reason_codes?: ("missing_map_layers" | "missing_indicator_results" | "settings_changed" | "region_changed" | "population_source_changed" | "indicator_settings_changed" | "upstream_output_changed" | "previous_run_failed")[];
-            /** Items */
-            items?: components["schemas"]["WorkspaceIndicatorDescriptor"][];
-        };
-        /** WorkspaceIndicatorDescriptor */
-        WorkspaceIndicatorDescriptor: {
-            /** Slug */
-            slug: string;
-            /** Name */
-            name: string;
-            /** Description */
-            description?: string | null;
-            /** Category */
-            category?: string | null;
-            /** Result Grain */
-            result_grain: string;
-            /** Computation Kind */
-            computation_kind: string;
-            /** Value Type */
-            value_type: string;
-            /** Unit */
-            unit?: string | null;
-            /** Aggregation Method */
-            aggregation_method?: string | null;
-            /**
-             * Result Set Id
-             * Format: uuid
-             */
-            result_set_id: string;
-            /** Completed At */
-            completed_at?: string | null;
-            /** Network Mode */
-            network_mode: string;
-        };
-        /** WorkspaceLayerArtifacts */
-        WorkspaceLayerArtifacts: {
-            /**
-             * Status
-             * @enum {string}
-             */
-            status: "absent" | "available" | "updating" | "stale" | "failed";
-            /** Generation */
-            generation?: string | null;
-            /** Reason Codes */
-            reason_codes?: ("missing_map_layers" | "missing_indicator_results" | "settings_changed" | "region_changed" | "population_source_changed" | "indicator_settings_changed" | "upstream_output_changed" | "previous_run_failed")[];
-            /** Items */
-            items?: components["schemas"]["LayerManifestEntry"][];
-        };
-        /** WorkspacePhase */
-        WorkspacePhase: {
-            /** Key */
-            key: string;
-            /** Display Name */
-            display_name: string;
-            /** Available */
-            available: boolean;
-            /** Unavailable Reason */
-            unavailable_reason?: string | null;
-        };
-        /** WorkspaceReadiness */
-        WorkspaceReadiness: {
-            /** Configured */
-            configured: boolean;
-            /** Runnable */
-            runnable: boolean;
-            /** Blockers */
-            blockers?: string[];
-        };
-        /** WorkspaceReportArtifacts */
-        WorkspaceReportArtifacts: {
-            /**
-             * Status
-             * @enum {string}
-             */
-            status: "absent" | "available" | "updating" | "stale" | "failed";
-            /** Items */
-            items?: components["schemas"]["WorkspaceReportDescriptor"][];
-        };
-        /** WorkspaceReportDescriptor */
-        WorkspaceReportDescriptor: {
-            /** Report Id */
-            report_id: string;
-            /** Name */
-            name: string;
-            /** Format */
-            format: string;
-            /** Download Url */
-            download_url: string;
-            /**
-             * Completed At
-             * Format: date-time
-             */
-            completed_at: string;
         };
     };
     responses: never;
@@ -6958,6 +6946,37 @@ export interface operations {
             };
         };
     };
+    get_workspace_manifest_api_v1_projects__project_id__workspace_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectWorkspaceManifest"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_admission_state_api_v1_system_admission_get: {
         parameters: {
             query?: never;
@@ -7091,37 +7110,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_workspace_manifest_api_v1_projects__project_id__workspace_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ProjectWorkspaceManifest"];
-                };
             };
             /** @description Validation Error */
             422: {

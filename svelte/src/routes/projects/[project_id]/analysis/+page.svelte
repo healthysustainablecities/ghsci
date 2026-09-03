@@ -11,17 +11,10 @@
 	//
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import {
-		analysisStateQuery,
-		outputIsSettled,
-		resultsAvailable,
-		resultsSettled
-	} from '$lib/api/analysis';
+	import { analysisStateQuery } from '$lib/api/analysis';
 	import { api } from '$lib/api/client';
-	import type { IndicatorListItem } from '$lib/api/indicators';
-	import { projectIndicatorsQuery } from '$lib/api/indicators';
 	import type { LayerManifestEntry } from '$lib/api/layers';
-	import { layerGeojsonQuery, layersManifestQuery } from '$lib/api/layers';
+	import { layerGeojsonQuery } from '$lib/api/layers';
 	import { catalogMetricsQuery } from '$lib/api/metrics';
 	import { regionPreviewQuery } from '$lib/api/queries';
 	import { queryKeys } from '$lib/api/queryKeys';
@@ -59,6 +52,7 @@
 	import { regionPreviewable } from '$lib/region/previewable';
 	import { getProjectReadiness } from '$lib/settings/readiness';
 	import type { AnalysisWorkspace } from '$lib/analysis/workspace';
+	import { projectWorkspaceQuery, type WorkspaceIndicatorDescriptor } from '$lib/api/workspace';
 	import { loadLayerVisibility, saveLayerVisibility } from '$lib/stores/exploreLayerVisibility';
 	import { prefsStore } from '$lib/stores/preferences.svelte';
 	import { projectStore } from '$lib/stores/project.svelte';
@@ -69,31 +63,26 @@
 	import { toast } from 'svelte-sonner';
 
 	const projectId = () => projectStore.id;
-	const manifest = layersManifestQuery(projectId);
-	const listing = projectIndicatorsQuery(projectId);
-	const metricsQuery = catalogMetricsQuery();
+	const projectWorkspace = projectWorkspaceQuery(projectId);
+	const publishedIndicators = $derived([
+		...(projectWorkspace.data?.map_indicators.items ?? []),
+		...(projectWorkspace.data?.city_indicators.items ?? [])
+	]);
+	const metricsQuery = catalogMetricsQuery(() => publishedIndicators.length > 0);
 	const analysisState = analysisStateQuery(projectId);
 
-	const m = $derived(manifest.data);
+	const prepared = $derived(projectWorkspace.data?.prepared_layers);
 	const gridLayer = $derived(
-		m?.layers.find((l) => l.type_slug === 'grid_cell' && l.choropleth_attribute) ?? null
+		(prepared?.items ?? []).find((l) => l.type_slug === 'grid_cell' && l.choropleth_attribute) ??
+			null
 	);
 	// `pipeline_running` is part of readiness, not just `has_data`: during a rebuild
 	// the manifest still serves the PREVIOUS generation's layers (they are file- and
 	// tile-backed), but every per-layer GeoJSON read 409s because a subprocess holds
 	// the project DB. Without this the map would trade an empty surface for a wall of
 	// failed requests.
-	const ready = $derived(!!m?.has_data && !!gridLayer && !m?.pipeline_running);
+	const ready = $derived(!!gridLayer && prepared?.status !== 'updating');
 	const analysis = $derived(analysisState.data);
-
-	// Only a SETTLED generation is painted or offered for selection. Availability
-	// (which also admits `running`) is the wrong test here: the catalog listing is a
-	// per-slug frontier of committed result sets, not the published phase output, so
-	// mid-replacement it mixes the old generation with the new one.
-	const indicatorResultsSettled = $derived(resultsSettled(listing.data?.items ?? [], analysis));
-	// The weaker question — does a generation exist at all, even one being replaced.
-	// Used ONLY to decide whether the user's selection still means anything.
-	const indicatorResultsAvailable = $derived(resultsAvailable(listing.data?.items ?? [], analysis));
 
 	// --- input layers -------------------------------------------------------
 	// The workspace draws the pipeline's produced layers UNDER the indicator
@@ -104,8 +93,8 @@
 	let layers = $state<VisibleLayer[]>([]);
 	let seededKey: string | null = null;
 	$effect(() => {
-		const entries = m?.layers ?? [];
-		const key = `${projectStore.id}:${m?.version ?? ''}`;
+		const entries = prepared?.items ?? [];
+		const key = `${projectStore.id}:${prepared?.generation ?? ''}`;
 		if (!entries.length || key === seededKey) return;
 		seededKey = key;
 		const saved = loadLayerVisibility(projectStore.id);
@@ -133,7 +122,7 @@
 	// With a `region` entry in the manifest, the Input layers checkbox is the ONE
 	// control over the boundary — on by default (seeded above), and off means off.
 	// The map's stand-in boundary is for a project that has no entry to toggle yet.
-	const regionInManifest = $derived((m?.layers ?? []).some((l) => l.type_slug === 'region'));
+	const regionInManifest = $derived((prepared?.items ?? []).some((l) => l.type_slug === 'region'));
 
 	// One label table, shared with every other run affordance in the app — now
 	// actually shared, in `$lib/workflow/vocabulary`. It used to be this chain, and
@@ -157,14 +146,23 @@
 		analysis?.overall_status === 'running' ||
 			!!(projectWorkflow.data && !isWorkflowTerminal(projectWorkflow.data.status))
 	);
-	// The catalog keeps its rows while indicators are being replaced — they read
-	// "computing" instead of vanishing, so the user keeps the list and their place in
-	// it. Only the OUTPUT is withheld, never the object that selects it.
-	//
-	// Gated on the INDICATORS component, not on `running`: a report_generation phase
-	// is also "running" and has nothing to do with the catalog — blanking it then
-	// would hide a perfectly settled results view.
-	const recomputing = $derived(running && !outputIsSettled(analysis?.indicators));
+	const indicatorStatus = $derived.by(() => {
+		const statuses = [
+			projectWorkspace.data?.map_indicators.status,
+			projectWorkspace.data?.city_indicators.status
+		];
+		for (const status of ['updating', 'failed', 'stale', 'available'] as const) {
+			if (statuses.includes(status)) return status;
+		}
+		return 'absent' as const;
+	});
+	const workspaceActions = $derived(new Set(projectWorkspace.data?.actions ?? []));
+	const canLaunchWorkflow = $derived(
+		workspaceActions.has('run_workflow') ||
+			workspaceActions.has('update_workflow') ||
+			workspaceActions.has('rerun_workflow') ||
+			workspaceActions.has('retry_workflow')
+	);
 	const qc = useQueryClient();
 
 	// A failed run explains itself here rather than on a page the user has to find.
@@ -234,18 +232,6 @@
 		}
 	}
 
-	// Items come from the FULL listing, with `computed` forced false while a generation
-	// is being replaced. `buildPickableMetrics` drops a metric whose results are absent,
-	// so feeding it the settled subset would empty the picker the moment a recompute
-	// started — the object the user selects with must not vanish because its output is
-	// momentarily withheld, and marking everything uncomputed is what stops a selection
-	// from painting a half-replaced generation.
-	const catalogItems = $derived(
-		indicatorResultsSettled
-			? (listing.data?.items ?? [])
-			: (listing.data?.items ?? []).map((it) => ({ ...it, computed: false }))
-	);
-
 	let updating = $state(false);
 	const workflowInspectorOpen = $derived(page.url.searchParams.get('panel') === 'workflow');
 
@@ -314,7 +300,7 @@
 		}
 	}
 	const indicatorNames = $derived(
-		new Map((listing.data?.items ?? []).map((item) => [item.slug, item.name]))
+		new Map(publishedIndicators.map((item) => [item.slug, item.name]))
 	);
 	const workflowView = $derived(
 		buildAnalysisWorkflowView({
@@ -336,26 +322,28 @@
 	);
 	const workflowBarAction = $derived<WorkflowBarAction | null>(
 		running
-			? activeObservedWorkflow
+			? activeObservedWorkflow && workspaceActions.has('cancel_workflow')
 				? {
 						label: cancellingWorkflow ? 'Cancelling…' : 'Cancel',
 						kind: 'cancel',
 						disabled: cancellingWorkflow
 					}
 				: null
-			: // The LABEL still comes from `overall_status` — incomplete setup blocks the
-				// one command, it does not rename it. The banner below carries the reason;
-				// a disabled button that explains itself in a tooltip explains it to nobody
-				// on a touch screen.
-				{
-					// "Starting…" for the whole window between the POST and the poll
-					// adopting the run — `updating` now spans exactly that. Silence there
-					// is indistinguishable from a dead button, and auto-arrival makes it
-					// worse: there is no click to remember having made.
-					label: updating ? 'Starting…' : runLabel,
-					kind: 'run',
-					disabled: updating || !readiness.complete
-				}
+			: canLaunchWorkflow
+				? // The LABEL still comes from `overall_status` — incomplete setup blocks the
+					// one command, it does not rename it. The banner below carries the reason;
+					// a disabled button that explains itself in a tooltip explains it to nobody
+					// on a touch screen.
+					{
+						// "Starting…" for the whole window between the POST and the poll
+						// adopting the run — `updating` now spans exactly that. Silence there
+						// is indistinguishable from a dead button, and auto-arrival makes it
+						// worse: there is no click to remember having made.
+						label: updating ? 'Starting…' : runLabel,
+						kind: 'run',
+						disabled: updating || !readiness.complete
+					}
+				: null
 	);
 
 	async function handleWorkflowBarAction() {
@@ -380,9 +368,9 @@
 		const pid = projectStore.id;
 		if (!pid) return;
 		for (const key of [
+			queryKeys.projectWorkspace(pid),
 			queryKeys.analysisState(pid),
 			queryKeys.layers(pid),
-			queryKeys.projectIndicators(pid),
 			queryKeys.projectAssets(pid),
 			queryKeys.projectWorkflowState(pid)
 		]) {
@@ -445,6 +433,9 @@
 			await qc.invalidateQueries({
 				queryKey: queryKeys.projectWorkflowState(projectStore.id)
 			});
+			await qc.invalidateQueries({
+				queryKey: queryKeys.projectWorkspace(projectStore.id)
+			});
 		} finally {
 			updating = false;
 		}
@@ -495,7 +486,7 @@
 		// The resume path applies a DEFAULT draft synchronously and hydrates after,
 		// so readiness can be transiently incomplete on a project that is fine.
 		if (projectStore.resuming) return;
-		if (analysisState.isError || projectWorkflow.isError) {
+		if (projectWorkspace.isError || analysisState.isError || projectWorkflow.isError) {
 			consumeAutorun();
 			toast.error('Could not start the analysis — the project state is unavailable.');
 			return;
@@ -509,6 +500,7 @@
 		// below, and the bar's Cancel over a live run. A toast would say it twice, and
 		// POSTing into a live run would answer a healthy state with a red 409.
 		if (!readiness.complete) return;
+		if (!canLaunchWorkflow) return;
 		if (running) return;
 		// `launchWorkflow` reads AND writes `updating`; reading it in this effect's
 		// tracking scope would make its own `finally` re-run the effect.
@@ -556,7 +548,7 @@
 	// the same bytes for every metric of that grain. Only the values are per-metric,
 	// so only the values need to swap atomically with the label and the scale.
 	type ResultFrame = {
-		item: IndicatorListItem;
+		item: WorkspaceIndicatorDescriptor;
 		grain: 'grid_cell';
 		columns: ValueColumns;
 	};
@@ -571,52 +563,32 @@
 			view.reset(); // a new project has different geometry + values — drop the old frame
 		}
 	});
-	// Two different questions, deliberately two different tests.
-	//
-	// Does a generation still EXIST? If not, the selected slug points at nothing and
-	// has to go. Being momentarily REPLACED is not that case: the slug stays
-	// meaningful, and the auto-select effect below re-points it at the new result set
-	// once the phase publishes — so the user gets their own metric back on fresh
-	// values instead of being dumped on the default one.
-	$effect(() => {
-		if (!indicatorResultsAvailable) selection.clear();
-	});
-	// Is it safe to PAINT? A frame from a generation being replaced stops being shown
-	// at once. HeldFrame exists to survive a metric switch, not a recompute.
-	$effect(() => {
-		if (!indicatorResultsSettled) view.reset();
-	});
-
 	// ONE list. This used to be derived twice — a rail list from the full listing and
 	// a picker list from the settled items, with different predicates — so a computed
 	// non-numeric metric could appear in the picker and then do nothing when clicked.
 	// `buildPickableMetrics` applies one predicate and resolves both surfaces:
-	// `paint` (the choropleth) and `kpi` (the city figure). Order is the backend's.
+	// `paint` (the choropleth) and `kpi` (the city figure). Its input is now the one
+	// atomically published workspace collection; order is the backend's.
 	const pickableMetrics = $derived(
-		buildPickableMetrics(metricsQuery.data?.items ?? [], catalogItems)
+		buildPickableMetrics(metricsQuery.data?.items ?? [], publishedIndicators)
 	);
 	const metricByKey = $derived(new Map(pickableMetrics.map((m) => [m.key, m])));
-	const itemBySlug = $derived(
-		new Map(pickableMetrics.flatMap((m) => (m.paint ? [[m.paint.item.slug, m.paint.item]] : [])))
-	);
-
 	// selection.selectedSlug is a REAL indicator slug; the active metric is the one
 	// whose painted surface holds it.
+	let selectedFamilyKey = $state<string | null>(null);
 	const currentMetric = $derived(
-		pickableMetrics.find((m) => m.paint?.item.slug === selection.selectedSlug) ?? null
+		pickableMetrics.find((metric) => metric.key === selectedFamilyKey) ?? null
 	);
-	const selectedItem = $derived(
-		selection.selectedSlug ? (itemBySlug.get(selection.selectedSlug) ?? null) : null
-	);
-
-	// Auto-select the first metric the map can actually paint, in the displayed order,
-	// so the auto-selection and the first visible row cannot disagree.
-	const firstMetricItem = $derived(pickableMetrics.find((m) => m.paint)?.paint?.item ?? null);
+	const selectedItem = $derived(currentMetric?.paint?.item ?? null);
 
 	function selectFamily(key: string | null): void {
 		const metric = key ? metricByKey.get(key) : null;
+		selectedFamilyKey = metric?.key ?? null;
 		if (metric?.paint) {
-			selection.selectMetric(metric.paint.item.slug, metric.paint.item.result_set_id ?? null);
+			selection.selectMetric(metric.paint.item.slug, metric.paint.item.result_set_id);
+		} else {
+			selection.clear();
+			view.reset();
 		}
 	}
 	// No raw-count default: auto-select the first computed indicator when nothing
@@ -625,19 +597,17 @@
 	// point the selection at it — the values endpoint is keyed by id, so otherwise
 	// the page would keep painting the stale result set until a manual reload.
 	$effect(() => {
-		if (selectedItem) {
-			if (
-				selectedItem.result_set_id &&
-				selectedItem.result_set_id !== selection.selectedResultSetId
-			) {
+		if (currentMetric) {
+			if (!selectedItem) {
+				if (selection.selectedSlug) selection.clear();
+				return;
+			}
+			if (selectedItem.result_set_id !== selection.selectedResultSetId) {
 				selection.refreshResultSetId(selectedItem.result_set_id);
 			}
 			return;
 		}
-		const first = firstMetricItem;
-		if (first && first.slug !== selection.selectedSlug) {
-			selection.selectMetric(first.slug, first.result_set_id ?? null);
-		}
+		selectFamily(pickableMetrics[0]?.key ?? null);
 	});
 	// The geometry layer to paint. `grid_cell` is the portal's only map grain — the
 	// choropleth surface — so this is a constant rather than a per-metric choice. It
@@ -653,7 +623,9 @@
 	// zoom range. Geometry is no longer fetched here at all: it is the same immutable
 	// archive the input layers read, so switching metric costs one values request and
 	// switching grain costs whatever tiles the viewport needs.
-	const grainLayer = $derived(m?.layers.find((l) => l.type_slug === paintedGrain) ?? null);
+	const grainLayer = $derived(
+		(prepared?.items ?? []).find((l) => l.type_slug === paintedGrain) ?? null
+	);
 
 	// The tile attribute for the selected metric, when this generation's archive
 	// baked it in. Set ⇒ the map paints straight from the tile and we never fetch
@@ -676,7 +648,7 @@
 		projectId,
 		() => 'region',
 		() => ready,
-		() => m?.version ?? null
+		() => prepared?.generation ?? null
 	);
 	// Before the first run — and during any rebuild — there is no `region` layer to
 	// frame or draw. The project's DRAFT region has a preview that needs no project
@@ -725,7 +697,7 @@
 	// the selection being loaded, not the frame still on screen.
 	const selectionIsBaked = $derived(
 		!!selection.selectedSlug &&
-			!!m?.layers
+			(prepared?.items ?? [])
 				.find((l) => l.type_slug === grain)
 				?.baked_indicators?.includes(selection.selectedSlug)
 	);
@@ -901,8 +873,14 @@
 		get selectedItem() {
 			return selectedItem;
 		},
-		get recomputing() {
-			return recomputing;
+		get indicatorStatus() {
+			return indicatorStatus;
+		},
+		get hasMapIndicators() {
+			return (projectWorkspace.data?.map_indicators.items?.length ?? 0) > 0;
+		},
+		get hasCityIndicators() {
+			return (projectWorkspace.data?.city_indicators.items?.length ?? 0) > 0;
 		},
 		selectFamily,
 		get indicatorVisible() {
@@ -969,9 +947,9 @@
 		<div class="relative min-h-0 min-w-0 flex-1">
 			{#if !projectStore.id}
 				<!-- redirecting to the selector -->
-			{:else if manifest.isPending || listing.isPending || analysisState.isPending}
+			{:else if projectWorkspace.isPending || analysisState.isPending}
 				<LoadingState message="Loading results…" />
-			{:else if manifest.isError}
+			{:else if projectWorkspace.isError}
 				<div class="text-destructive flex h-full items-center justify-center text-sm">
 					Could not load results. Is the backend running?
 				</div>
@@ -1001,7 +979,7 @@
 				<RunFailure
 					projectId={projectStore.id}
 					runId={failedRunId}
-					fallbackError={m?.last_run?.error ?? null}
+					fallbackError={null}
 					onRetry={updateAnalysis}
 					onRebuild={rebuildProjectData}
 					{rebuilding}
@@ -1079,7 +1057,7 @@
 						hideBelowValue={emptyBelow}
 						metricLabel={paintedLabel}
 						metricUnit={paintedUnit}
-						dataAttributions={manifest.data?.attributions ?? []}
+						dataAttributions={prepared?.attributions ?? []}
 						onZoom={(z) => (mapZoom = z)}
 						pending={switching}
 						{regionBounds}
@@ -1090,7 +1068,7 @@
 						{selection}
 						visible={indicatorVisible}
 						manifestLayers={activeLayers}
-						manifestVersion={m?.version ?? null}
+						manifestVersion={prepared?.generation ?? null}
 					/>
 					{#snippet failed(error, reset)}
 						<RenderFailure title={msg.boundary_map_failed()} {error} {reset} />

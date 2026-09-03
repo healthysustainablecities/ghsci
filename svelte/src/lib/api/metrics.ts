@@ -25,10 +25,10 @@ export type PublishedMetric = components['schemas']['PublishedMetric'];
  *  must not hold a stale shape longer than the server says it may: this matches the
  *  endpoint's own `Cache-Control: max-age=300`, so a revalidation is one cheap 304
  *  against the ETag and a deployed payload change reaches an open tab promptly. */
-export function catalogMetricsQuery() {
+export function catalogMetricsQuery(enabled: () => boolean = () => true) {
 	return createQuery(() => ({
 		queryKey: queryKeys.catalogMetrics(),
-		enabled: browser,
+		enabled: browser && enabled(),
 		staleTime: 5 * 60_000,
 		queryFn: async () => unwrap(await api.GET('/api/v1/catalog/metrics'))
 	}));

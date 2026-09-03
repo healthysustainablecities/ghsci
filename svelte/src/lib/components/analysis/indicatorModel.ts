@@ -10,14 +10,13 @@
 // rather than being alternatives: `grid_cell` paints the choropleth, `region` is
 // the city figure in the City summary tab. That is why there is no "options" list
 // and no default-grain helper — a metric paints, or reports a city number, or both.
-import type { IndicatorListItem } from '$lib/api/indicators';
-import { isViewableResultItem } from '$lib/api/indicators';
+import type { WorkspaceIndicatorDescriptor } from '$lib/api/workspace';
 import type { PublishedMetric } from '$lib/api/metrics';
 
 /** One grain of a metric, resolved to the project's result for it. Not exported —
  *  it is reachable as `PickableMetric['paint']`, and nothing outside needs the name. */
 type MetricSurface = {
-	item: IndicatorListItem;
+	item: WorkspaceIndicatorDescriptor;
 	/** Reader-facing grain name from the catalog ("Map grid", "Whole city"). */
 	grainLabel: string;
 	/** What this grain's number is, in words. Grain-specific: the access
@@ -40,20 +39,20 @@ export type PickableMetric = {
 	kpi: MetricSurface | null;
 };
 
-/** Join the published catalog to this project's indicator listing.
+/** Join the published catalog to this project's workspace artifacts.
  *
  *  Keeps a metric when either slot resolved: a city-only metric (city population,
  *  street intersections) is pickable and simply paints nothing. Drops a metric whose
  *  results are absent or non-numeric — the check that was missing from the picker. */
 export function buildPickableMetrics(
 	metrics: readonly PublishedMetric[],
-	items: readonly IndicatorListItem[]
+	items: readonly WorkspaceIndicatorDescriptor[]
 ): PickableMetric[] {
 	const bySlug = new Map(items.map((item) => [item.slug, item]));
 
 	const surface = (grain: PublishedMetric['grains'][number]): MetricSurface | null => {
 		const item = bySlug.get(grain.slug);
-		if (!item || !isViewableResultItem(item)) return null;
+		if (!item || item.value_type !== 'numeric') return null;
 		return {
 			item,
 			grainLabel: grain.label,
