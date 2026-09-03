@@ -130,15 +130,46 @@ def _fmt(value: Any) -> str:
     return str(value)
 
 
+def has_meaningful_zero(slug: str) -> bool:
+    """Whether a percentage change means anything for this indicator.
+
+    A percentage needs a ratio scale — a real, fixed zero, so that "20 % more"
+    is a statement about the quantity rather than about where the origin
+    happens to sit. Indicators declaring ``valid_min=None`` are the index
+    scores: ``pop_walkability`` is a sum of z-scores, centred near zero by
+    construction and freely negative.
+
+    Reporting a percentage on those is not a rounding concern, it is a wrong
+    number. Valletta's walkability went from -0.063 to -0.038 — an absolute
+    move of 0.026 z-units, about a sixtieth of the index's spread — and came
+    out as **+40 %**, topping a "largest movers" table above changes twenty
+    times its size. The ranking was measuring proximity to zero.
+
+    Unknown slugs fall back to True, matching the old behaviour rather than
+    silently suppressing a number.
+    """
+    try:
+        from ghsci.indicators.registry import indicator_registry
+
+        spec = indicator_registry.get(slug).__indicator_spec__
+    except Exception:
+        return True
+    return getattr(spec, "valid_min", 0.0) is not None
+
+
+def _change(slug: str, before: float | None, after: float | None) -> str:
+    if before is None or after is None:
+        return "—"
+    if not has_meaningful_zero(slug):
+        return f"{after - before:+.3f}"
+    if before == 0:
+        return "n/a" if after == 0 else "from zero"
+    return f"{(after - before) / abs(before) * 100:+.2f}%"
+
+
 def _delta_row(slug: str, before: dict[str, Any], after: dict[str, Any]) -> list[str]:
     b, a = before.get("min_value"), after.get("min_value")
-    if b is None or a is None:
-        change = "—"
-    elif b == 0:
-        change = "n/a" if a == 0 else "from zero"
-    else:
-        change = f"{(a - b) / abs(b) * 100:+.2f}%"
-    return [slug, _fmt(b), _fmt(a), change, _attribution(slug)]
+    return [slug, _fmt(b), _fmt(a), _change(slug, b, a), _attribution(slug)]
 
 
 def _table(header: list[str], rows: list[list[str]]) -> str:
@@ -191,7 +222,7 @@ def render(v0_path: Path, v1_path: Path) -> str:
 
     unchanged_total = 0
     changed_total = 0
-    movers: list[tuple[float, str, str, float, float]] = []
+    movers: list[tuple[float, bool, str, str, float, float]] = []
     for case in shared:
         before, after = _indicators(v0[case]), _indicators(v1[case])
         out.append(f"\n## {case}\n")
@@ -214,16 +245,20 @@ def render(v0_path: Path, v1_path: Path) -> str:
             if b.get("result_grain") == "region":
                 region_rows.append(_delta_row(slug, b, a))
                 before_v, after_v = b.get("min_value"), a.get("min_value")
-                if before_v is not None and after_v is not None and before_v != 0:
-                    movers.append(
-                        (
-                            abs((after_v - before_v) / abs(before_v)) * 100,
-                            case,
-                            slug,
-                            before_v,
-                            after_v,
+                if before_v is not None and after_v is not None:
+                    # Rank each indicator on its own scale. Mixing a ratio-scale
+                    # percentage with an index's absolute shift into one ordering
+                    # ranks by proximity to zero, not by size of change.
+                    ratio = has_meaningful_zero(slug)
+                    if ratio and before_v == 0:
+                        pass
+                    else:
+                        magnitude = (
+                            abs((after_v - before_v) / abs(before_v)) * 100
+                            if ratio
+                            else abs(after_v - before_v)
                         )
-                    )
+                        movers.append((magnitude, ratio, case, slug, before_v, after_v))
             else:
                 grid_changed.append(
                     [
@@ -261,21 +296,27 @@ def render(v0_path: Path, v1_path: Path) -> str:
         "about these numbers, so they lead rather than sit inside a per-city "
         "table — anything here is a published figure changing under readers "
         "who did not ask for a new methodology.\n\n",
+        "\nSplit by scale, because they cannot share a ranking. A percentage "
+        "needs a real zero; the index scores are sums of z-scores, centred near "
+        "zero and freely negative, so a percentage on one measures proximity to "
+        "the origin rather than size of change.\n",
+        "\n### Ratio-scale indicators — percentage change\n\n",
         _table(
             ["city", "indicator", "v0", "v1", "change", "attributed to"],
             [
-                [
-                    case,
-                    slug,
-                    _fmt(before_v),
-                    _fmt(after_v),
-                    f"{(after_v - before_v) / abs(before_v) * 100:+.2f}%",
-                    _attribution(slug),
-                ]
-                for _pct, case, slug, before_v, after_v in sorted(movers, reverse=True)[
-                    :15
-                ]
-            ],
+                [case, slug, _fmt(b), _fmt(a), _change(slug, b, a), _attribution(slug)]
+                for _m, ratio, case, slug, b, a in sorted(movers, reverse=True)
+                if ratio
+            ][:12],
+        ),
+        "\n### Index scores — absolute change, in index units\n\n",
+        _table(
+            ["city", "indicator", "v0", "v1", "change", "attributed to"],
+            [
+                [case, slug, _fmt(b), _fmt(a), _change(slug, b, a), _attribution(slug)]
+                for _m, ratio, case, slug, b, a in sorted(movers, reverse=True)
+                if not ratio
+            ][:12],
         ),
     ]
     out[2:2] = summary

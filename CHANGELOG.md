@@ -26,6 +26,15 @@ Add the line on the day the build ships, not later.
   The open-space boundary sampling interval (20 m) and street gate (30 m) are
   now tunable `MethodologyPolicy` fields rather than kernel constants.
 
+- The methodology comparison report picks its statistic from the indicator's
+  declared scale. A percentage needs a real zero, and the index scores
+  (`pop_walkability`, `pop_daily_living`) are sums of z-scores — centred near
+  zero and freely negative — so a percentage on one measures proximity to the
+  origin rather than size of change. Valletta's walkability moved 0.026 index
+  units and was being reported as +40 %, topping the largest-movers table above
+  real changes twenty times its size. Ratio-scale and index indicators are now
+  ranked in separate tables, in their own units.
+
 - Light / dark / system appearance, default system, switchable from the account
   menu or Preferences → Appearance. The app previously hardcoded `<html class="dark">`;
   the shadcn light palette existed all along but nothing could reach it. The choice is

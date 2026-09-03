@@ -44,9 +44,20 @@ def _ind(slug: str, grain: str, value: float, sha: str) -> dict:
 
 def test_a_region_indicator_reports_its_exact_percentage_change(tmp_path: Path) -> None:
     """Region grain carries one value per city, so min == max == the published
-    figure and the delta is exact rather than bounded."""
-    v0 = _arm(tmp_path / "v0.jsonl", [_ind("pop_walkability", "region", 40.0, "a" * 8)])
-    v1 = _arm(tmp_path / "v1.jsonl", [_ind("pop_walkability", "region", 30.0, "b" * 8)])
+    figure and the delta is exact rather than bounded.
+
+    Uses a ratio-scale indicator deliberately: a percentage is only meaningful
+    where zero means zero. This test used to assert a percentage on
+    ``pop_walkability``, which is a z-score sum — encoding the very mistake
+    ``has_meaningful_zero`` now prevents."""
+    v0 = _arm(
+        tmp_path / "v0.jsonl",
+        [_ind("pop_pct_access_500m_convenience_score", "region", 40.0, "a" * 8)],
+    )
+    v1 = _arm(
+        tmp_path / "v1.jsonl",
+        [_ind("pop_pct_access_500m_convenience_score", "region", 30.0, "b" * 8)],
+    )
 
     report = render(v0, v1)
 
@@ -93,7 +104,7 @@ def test_the_largest_mover_leads_and_names_its_cause(tmp_path: Path) -> None:
             _ind(
                 "pop_pct_access_500m_public_open_space_large_score", "region", 48.0, "f"
             ),
-            _ind("pop_daily_living", "region", 2.0, "h"),
+            _ind("pop_pct_access_500m_convenience_score", "region", 89.0, "h"),
         ],
     )
     v1 = _arm(
@@ -102,17 +113,17 @@ def test_the_largest_mover_leads_and_names_its_cause(tmp_path: Path) -> None:
             _ind(
                 "pop_pct_access_500m_public_open_space_large_score", "region", 24.0, "g"
             ),
-            _ind("pop_daily_living", "region", 1.98, "i"),
+            _ind("pop_pct_access_500m_convenience_score", "region", 88.1, "i"),
         ],
     )
 
     report = render(v0, v1)
-    movers = report.split("## Largest movers")[1].split("##")[0]
-    open_space = movers.index("public_open_space_large")
-    daily = movers.index("pop_daily_living")
+    ratio = report.split("### Ratio-scale indicators")[1].split("###")[0]
+    open_space = ratio.index("public_open_space_large")
+    convenience = ratio.index("convenience")
 
-    assert open_space < daily, "the 50% move must rank above the 1% one"
-    assert "PR9 entrance-first" in movers
+    assert open_space < convenience, "the 50% move must rank above the 1% one"
+    assert "PR9 entrance-first" in ratio
 
 
 def test_an_unknown_indicator_is_admitted_rather_than_guessed(tmp_path: Path) -> None:
@@ -179,3 +190,44 @@ def test_a_case_record_accepts_every_field_the_driver_writes() -> None:
     assert record.grid_size_m == 250.0
     # Round-trips as JSONL, which is how an arm is actually stored.
     assert CaseRecord.model_validate_json(record.model_dump_json()) == record
+
+
+def test_an_index_score_is_not_ranked_by_percentage(tmp_path: Path) -> None:
+    """A percentage needs a real zero. ``pop_walkability`` is a sum of
+    z-scores — centred near zero by construction, freely negative — so a
+    percentage on it measures proximity to the origin, not size of change.
+
+    This is the case that exposed it. Valletta moved -0.063 to -0.038: an
+    absolute shift of 0.026 index units, about a sixtieth of the index's
+    spread. As a percentage that is +40 %, which topped the largest-movers
+    table above real changes twenty times its size, and drove a wrong claim
+    about how much v1 moves walkability.
+    """
+    v0 = _arm(
+        tmp_path / "v0.jsonl",
+        [
+            _ind("pop_walkability", "region", -0.063, "p"),
+            _ind("pop_pct_access_500m_convenience_score", "region", 89.2, "r"),
+        ],
+    )
+    v1 = _arm(
+        tmp_path / "v1.jsonl",
+        [
+            _ind("pop_walkability", "region", -0.038, "q"),
+            _ind("pop_pct_access_500m_convenience_score", "region", 88.8, "s"),
+        ],
+    )
+
+    report = render(v0, v1)
+
+    # The index reports an absolute shift, never a percentage.
+    assert "+0.025" in report or "+0.026" in report
+    walkability_line = next(
+        line
+        for line in report.splitlines()
+        if "pop_walkability" in line and "|" in line
+    )
+    assert "%" not in walkability_line
+    # And it is ranked in its own table, not against the ratio-scale ones.
+    assert "Index scores — absolute change" in report
+    assert "Ratio-scale indicators — percentage change" in report

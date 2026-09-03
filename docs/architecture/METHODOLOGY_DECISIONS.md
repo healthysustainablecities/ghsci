@@ -236,30 +236,66 @@ parts score above the support's mean — and shifting the support shifts that
 reading directly.
 
 **Evidence.** v0 against v1 across the nine-city corpus, with the open-space
-model held at the published one so it cannot confound:
+model held at the published one so it cannot confound. **In index units, not
+percentages** — see below for why that distinction is the whole point:
 
-| indicator | median change | range |
-|---|---|---|
-| `pop_walkability` | **+20.2 %** | +5.2 % … +40.4 % |
-| `pop_daily_living` | −1.2 % | −2.2 % … −0.2 % |
-| `pop_pct_access_500m_public_open_space_large_score` | −0.2 % | −8.2 % … +4.5 % |
+| city | v0 | v1 | shift |
+|---|---|---|---|
+| ljubljana | 0.860 | 1.058 | +0.198 |
+| vaduz | 0.626 | 0.820 | +0.194 |
+| podgorica | 0.792 | 0.952 | +0.160 |
+| andorra-la-vella | 0.900 | 1.033 | +0.133 |
+| nicosia | 0.556 | 0.685 | +0.130 |
+| reykjavik | 0.662 | 0.750 | +0.087 |
+| port-louis | 0.641 | 0.707 | +0.065 |
+| valletta | −0.063 | −0.038 | +0.026 |
+| monaco | 0.414 | 0.435 | +0.021 |
 
-The access indicators barely move; the index built from them moves 20 %. The
-driver is PR7's junction dedup, which removes roughly a quarter of sample
-points (`urban_sample_point_count` −22 % to −30 %) — the ones clustered at
-junctions, which sit disproportionately in dense areas. Removing them changes
-the reference distribution the z-scores are taken against.
+**Median +0.13 index units.** The index sums three z-scores, so its
+sample-point spread is on the order of 1.7 (independent components) to 3
+(perfectly correlated). The shift is therefore roughly **0.05–0.08 standard
+deviations** — consistently positive, and small.
 
-Dedup is the right call for the support: it should sample street length evenly
-rather than overweight junctions. But it means **walkability values are not
-comparable across methodology versions**, and a 20 % median shift on a headline
-index is a publication decision, not a refactor.
+**A correction, recorded because the mistake is instructive.** This entry first
+reported the same data as "+20.2 % median, +5.2 % … +40.4 %" and attributed it
+to junction dedup. Both halves were wrong.
 
-**What would change our mind.** Nothing about dedup. What this argues for is
-either a fixed reference distribution for the index (so it stops depending on
-the support), or an explicit statement wherever walkability is published that
-its scale is city- and support-relative. The second is cheap and honest; the
-first changes what the index means.
+*The percentage was the wrong statistic.* A percentage needs a ratio scale, and
+this index has no meaningful zero — it is centred near zero by construction and
+freely negative. Valletta topped the movers table at **+40 %** on an absolute
+shift of 0.026, roughly a sixtieth of the index's spread: the ranking was
+measuring proximity to the origin. The report now picks its statistic from the
+indicator's declared `valid_min` and ranks ratio-scale and index indicators in
+separate tables.
+
+*The attribution did not survive checking.* The correlation between a city's
+sample-point change and its walkability shift is **r = 0.27** — nothing — and
+the sign is wrong for that story: Monaco has the largest sample-point drop
+(−30.1 %) and the smallest walkability shift (+0.021). Junction dedup is not
+the driver.
+
+**What is actually going on is not yet decomposed.** v1 changes the support in
+two opposing ways — dedup removes junction-clustered points, while component
+retention (≥20 nodes, against largest-component-only) *adds* peripheral
+segments, typically in sparser outskirts. Adding low-density points pulls the
+sample-point mean down, which raises everywhere populated relative to it. That
+is consistent with a uniformly positive shift, but it is a hypothesis, not a
+measurement.
+
+It cannot be decomposed from the sweep artifact, because the z-scores live at
+sample-point grain and those results are compute intermediates that no longer
+persist. Re-running one city with `GHSCI_PERSIST_SAMPLE_GRAIN=1` would settle it.
+
+**What stands regardless.** Walkability is measured against its own city's
+support, so **its values are not comparable across methodology versions**, and
+comparing a v0 city to a v1 city is meaningless even where both are published.
+That is a property of a within-city z-score, not a defect introduced by v1.
+
+**What would change our mind.** Either a fixed reference distribution for the
+index — the bundled 25-city benchmark already exists as an opt-in `reference`
+mode and would make the scale version-independent — or an explicit statement
+wherever walkability is published that its scale is city- and support-relative.
+The second is cheap and honest; the first changes what the index means.
 
 ---
 
