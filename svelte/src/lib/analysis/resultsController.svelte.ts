@@ -1,7 +1,7 @@
 import { catalogMetricsQuery } from '$lib/api/metrics';
 import type { LayerManifestEntry } from '$lib/api/layers';
 import { resultValuesQuery } from '$lib/api/results';
-import type { ValueColumns } from '$lib/api/valuesTransport';
+import type { ValueColumns, ValueSummary } from '$lib/api/valuesTransport';
 import type {
 	ArtifactStatus,
 	ProjectWorkspaceManifest,
@@ -25,16 +25,23 @@ type PublishedIndicators = Pick<
 export type ResultFrame = {
 	item: WorkspaceIndicatorDescriptor;
 	grain: 'grid_cell';
-	columns: ValueColumns;
+	columns: ValueColumns | ValueSummary;
 };
 
 /** Pure classification input: map, legend and chart must exclude exactly the
  * same non-finite/hidden values. Exported to lock that invariant in unit tests. */
-export function paintedValues(values: ArrayLike<number>, emptyBelow: number | null): number[] {
-	const output: number[] = [];
+export function paintedValues(values: ArrayLike<number>, emptyBelow: number | null): Float64Array {
+	let count = 0;
 	for (let index = 0; index < values.length; index += 1) {
 		const value = values[index];
-		if (Number.isFinite(value) && (emptyBelow == null || value >= emptyBelow)) output.push(value);
+		if (Number.isFinite(value) && (emptyBelow == null || value >= emptyBelow)) count += 1;
+	}
+	const output = new Float64Array(count);
+	let cursor = 0;
+	for (let index = 0; index < values.length; index += 1) {
+		const value = values[index];
+		if (Number.isFinite(value) && (emptyBelow == null || value >= emptyBelow))
+			output[cursor++] = value;
 	}
 	return output;
 }
@@ -56,7 +63,8 @@ export interface AnalysisResultsController {
 		unitLabel: string;
 		basisNote: string;
 	} | null;
-	readonly values: number[];
+	readonly values: Float64Array;
+	readonly distributionCount: number | null;
 	readonly scale: ReturnType<typeof choroplethScale>;
 	readonly selection: ResultsSelection;
 	readonly frame: ResultFrame | null;
@@ -146,7 +154,9 @@ export function createAnalysisResultsController(
 	const valuesQuery = resultValuesQuery(
 		projectId,
 		() => selection.selectedResultSetId,
-		() => !selectionIsBaked
+		() => !selectionIsBaked,
+		() => (selectionIsBaked ? 'summary' : 'columns'),
+		() => (selectionIsBaked && selection.selectedSlug === 'population_per_sqkm' ? 1 : null)
 	);
 	const cityValueQuery = resultValuesQuery(
 		projectId,
@@ -169,15 +179,21 @@ export function createAnalysisResultsController(
 		(prepared?.items ?? []).find((layer) => layer.type_slug === (frame?.grain ?? grain)) ?? null
 	);
 	const bakedAttribute = $derived(
-		selection.selectedSlug && grainLayer?.baked_indicators?.includes(selection.selectedSlug)
-			? selection.selectedSlug
+		frame?.item.slug && grainLayer?.baked_indicators?.includes(frame.item.slug)
+			? frame.item.slug
 			: null
 	);
 	const emptyBelow = $derived(frame?.item.slug === 'population_per_sqkm' ? 1 : null);
 	const values = $derived.by(() => {
-		if (!frame) return [];
-		return paintedValues(frame.columns.values, emptyBelow);
+		if (!frame) return new Float64Array();
+		return paintedValues(
+			frame.columns.values,
+			frame.columns.representation === 'summary' ? null : emptyBelow
+		);
 	});
+	const distributionCount = $derived(
+		frame?.columns.representation === 'summary' ? frame.columns.finiteCount : null
+	);
 	const paintedLabel = $derived(
 		(frame
 			? (metrics.find((metric) => metric.paint?.item.slug === frame.item.slug)?.label ??
@@ -215,7 +231,9 @@ export function createAnalysisResultsController(
 	const scaleCaveat = $derived(
 		[
 			fixed ? `Fixed ${fixed.domain[0]}–${fixed.domain[1]} scale` : null,
-			scaleNote(scale, values, classification.classes),
+			frame?.columns.representation === 'summary'
+				? null
+				: scaleNote(scale, values, classification.classes),
 			overviewNote
 		]
 			.filter(Boolean)
@@ -279,6 +297,9 @@ export function createAnalysisResultsController(
 		},
 		get values() {
 			return values;
+		},
+		get distributionCount() {
+			return distributionCount;
 		},
 		get scale() {
 			return scale;

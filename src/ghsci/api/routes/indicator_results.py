@@ -24,10 +24,11 @@ from typing import Annotated, Any, Literal
 from uuid import UUID
 
 import numpy
-from fastapi import APIRouter, Query, Request, Response, status
+from fastapi import APIRouter, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel, ConfigDict
 
 from ghsci.api.dependencies import get_db_gate
+from ghsci.api.distributions import percentile_sample
 from ghsci.api.errors import PipelineRunningError
 from ghsci.api.etag import etagged_json
 from ghsci.api.map_generation import resolve_current_map_generation
@@ -311,17 +312,35 @@ class IndicatorValuesResponse(BaseModel):
     onto the layer GeoJSON by feature id to paint a choropleth + distribution."""
 
 
+class IndicatorValueSummaryResponse(BaseModel):
+    """Bounded global distribution for an indicator carried by vector tiles."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    result_set_id: UUID
+    indicator_slug: str
+    grain: str
+    count: int
+    finite_count: int
+    min: float | None
+    max: float | None
+    percentiles: list[float]
+
+
 @router.get(
     "/{project_id}/indicator-results/{result_set_id}/values",
     status_code=status.HTTP_200_OK,
-    response_model=IndicatorValuesResponse,
+    response_model=IndicatorValuesResponse | IndicatorValueSummaryResponse,
 )
 async def get_indicator_result_values(
     project_id: UUID,
     result_set_id: UUID,
     request: Request,
     include_nulls: Annotated[bool, Query()] = False,
-    fmt: Annotated[Literal["json", "arrays"], Query(alias="format")] = "json",
+    fmt: Annotated[
+        Literal["json", "arrays", "summary"], Query(alias="format")
+    ] = "json",
+    minimum: Annotated[float | None, Query()] = None,
 ) -> Response:
     """The per-feature numeric values of one computed indicator result_set.
 
@@ -332,6 +351,10 @@ async def get_indicator_result_values(
     ``include_nulls=true`` keeps features whose value is NULL (value ``null`` in
     the map) — e.g. a no-GTFS project's transit-distance rows; the default omits
     them so the distribution + scale see only real numbers.
+
+    ``format=summary`` returns a bounded 101-quantile distribution for a metric
+    already carried by vector tiles. ``minimum`` applies the same inclusive
+    display floor before summarising; it is rejected for the other formats.
 
     ``format=arrays`` returns binary instead of the JSON model: ``u32le
     header-length + header JSON {result_set_id, indicator_slug, grain, count,
@@ -345,7 +368,20 @@ async def get_indicator_result_values(
     if project_db_locked(request, project_id):
         raise PipelineRunningError(str(project_id))
 
-    def _read() -> tuple[IndicatorValuesResponse | bytes, str]:
+    if minimum is not None and fmt != "summary":
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="minimum is supported only for format=summary",
+        )
+    if minimum is not None and not math.isfinite(minimum):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="minimum must be finite",
+        )
+
+    def _read() -> tuple[
+        IndicatorValuesResponse | IndicatorValueSummaryResponse | bytes, str
+    ]:
         project_backend = open_project_backend_or_404(request, project_id)
         rsid = IndicatorResultSetId(result_set_id)
         rs = project_backend.indicator_result.get_result_set(rsid)  # → 404 if absent
@@ -353,6 +389,48 @@ async def get_indicator_result_values(
             rsid, include_nulls=include_nulls
         )
         grain = project_backend.indicator_catalog.get(rs.indicator_slug).result_grain
+
+        if fmt == "summary":
+            reporting_scope = _reporting_scope_memoized(
+                request, project_id, project_backend, grain
+            )
+            scoped = (
+                values
+                if reporting_scope is None
+                else {
+                    fid: value
+                    for fid, value in values.items()
+                    if fid in reporting_scope
+                }
+            )
+            finite = [
+                float(value)
+                for value in scoped.values()
+                if value is not None
+                and math.isfinite(value)
+                and (minimum is None or value >= minimum)
+            ]
+            return (
+                IndicatorValueSummaryResponse(
+                    result_set_id=result_set_id,
+                    indicator_slug=rs.indicator_slug,
+                    grain=grain,
+                    count=(
+                        len(reporting_scope)
+                        if reporting_scope is not None
+                        else len(
+                            project_backend.feature.list_current_feature_ids(
+                                feature_type_slug=grain
+                            )
+                        )
+                    ),
+                    finite_count=len(finite),
+                    min=min(finite) if finite else None,
+                    max=max(finite) if finite else None,
+                    percentiles=percentile_sample(finite),
+                ),
+                str(rs.status),
+            )
 
         if fmt == "arrays":
             version, ids, _blob, digest = _reporting_order_memoized(

@@ -107,3 +107,22 @@ Caveats: settle walls are M4 Max + real GPU; slower hardware scales the bucket
 rebuild roughly linearly. The e2e server walls above were measured without a
 built map generation (memo-cold: scope + sort recomputed per call ≈ +500 ms);
 production requests after the first hit the per-generation memo.
+
+## 2026-09 tile-first completion
+
+The original columnar path still transferred one float64 per reporting feature
+for metrics subsequently baked together into the layer archive. Those columns
+were no longer needed for painting; they survived only to classify the scale and
+draw the distribution. Baked metrics now request `format=summary`: an exact count
+plus 101 evenly spaced R-7 quantiles. At the Rome reporting scope above this caps
+the numeric distribution at **808 bytes** rather than **1,627,536 bytes**, a
+**99.95% reduction** before framing/JSON overhead, and eliminates the UUID
+sidecar and MapLibre feature-state join entirely. Non-baked metrics retain the
+exact positional arrays contract.
+
+The summary is intentionally a distribution sample, not fabricated exact bins.
+The chart labels it accordingly and reports the exact represented value count.
+Fixed-domain indicators (including 0–100 accessibility results) retain identical
+breaks; data-derived scales use the same bounded-percentile convention already
+used by tiled input layers. Cancellation, strict frame validation, an eight-entry
+decoded-id LRU, and compact typed filtering bound the remaining client work.

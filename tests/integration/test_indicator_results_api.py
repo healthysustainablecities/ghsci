@@ -488,6 +488,51 @@ def test_values_arrays_positional_against_feature_ids(backend: Any) -> None:
 
 
 @pytest.mark.integration
+def test_values_summary_is_bounded_scoped_and_filterable(backend: Any) -> None:
+    """Tile-backed consumers receive a fixed-size distribution, never columns."""
+    app = create_app(backend)
+    pid = ProjectId(uuid4())
+    rsid, _ = _seed_result_set(backend, pid)
+    client = TestClient(app)
+
+    response = client.get(
+        f"/api/v1/projects/{pid}/indicator-results/{rsid}/values",
+        params={"format": "summary"},
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["result_set_id"] == str(rsid)
+    assert body["indicator_slug"] == _SLUG
+    assert body["grain"] == "grid_cell"
+    assert body["count"] == 3
+    assert body["finite_count"] == 2
+    assert len(body["percentiles"]) == 101
+    assert body["percentiles"][0] == body["min"] == 10.0
+    assert body["percentiles"][-1] == body["max"] == 20.0
+    assert len(response.content) < 4_096
+
+    filtered = client.get(
+        f"/api/v1/projects/{pid}/indicator-results/{rsid}/values",
+        params={"format": "summary", "minimum": 15},
+    ).json()
+    assert filtered["count"] == 3
+    assert filtered["finite_count"] == 1
+    assert filtered["percentiles"] == [20.0] * 101
+
+    invalid = client.get(
+        f"/api/v1/projects/{pid}/indicator-results/{rsid}/values",
+        params={"format": "arrays", "minimum": 15},
+    )
+    assert invalid.status_code == 422
+
+    non_finite = client.get(
+        f"/api/v1/projects/{pid}/indicator-results/{rsid}/values",
+        params={"format": "summary", "minimum": "nan"},
+    )
+    assert non_finite.status_code == 422
+
+
+@pytest.mark.integration
 def test_values_arrays_scoped_to_analysis_region(backend: Any) -> None:
     """The id basis is the reporting scope: buffer-only features appear in
     neither ``/feature-ids`` nor the value array."""

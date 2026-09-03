@@ -133,7 +133,8 @@ function json(route: Route, body: unknown, status = 200) {
  * responses while leaving routing, stores, queries and components untouched. */
 export async function installArtifactFixture(
 	page: Page,
-	scenario: ArtifactScenario
+	scenario: ArtifactScenario,
+	requests?: string[]
 ): Promise<void> {
 	await page.addInitScript(() => {
 		localStorage.clear();
@@ -146,6 +147,7 @@ export async function installArtifactFixture(
 
 	await page.route('**/api/v1/**', async (route) => {
 		const url = new URL(route.request().url());
+		requests?.push(`${route.request().method()} ${url.pathname}${url.search}`);
 		const path = url.pathname;
 		if (path === '/api/v1/auth/me') return json(route, { detail: 'Auth disabled' }, 404);
 		if (path === '/api/v1/projects') {
@@ -231,6 +233,7 @@ export async function installArtifactFixture(
 							default_visible: true,
 							scenario_aware: false,
 							choropleth_attribute: 'population_total',
+							baked_indicators: scenario.hasRenderableResults ? ['access_to_fresh_food'] : [],
 							geojson_url: `/api/v1/projects/${FIXTURE_PROJECT_ID}/layers/grid_cell/geojson`,
 							tile_url_template: null
 						}
@@ -304,6 +307,7 @@ export async function installArtifactFixture(
 								default_visible: true,
 								scenario_aware: false,
 								choropleth_attribute: 'population_total',
+								baked_indicators: scenario.hasRenderableResults ? ['access_to_fresh_food'] : [],
 								geojson_url: `/api/v1/projects/${FIXTURE_PROJECT_ID}/layers/grid_cell/geojson`,
 								tile_url_template: null
 							}
@@ -372,6 +376,20 @@ export async function installArtifactFixture(
 			});
 		}
 		if (path === '/api/v1/catalog/enums') return json(route, { countries: [] });
+		if (path.endsWith('/indicator-results/00000000-0000-4000-8000-000000000002/values')) {
+			if (url.searchParams.get('format') !== 'summary')
+				return json(route, { detail: 'Baked fixture accepts summary transport only' }, 409);
+			return json(route, {
+				result_set_id: '00000000-0000-4000-8000-000000000002',
+				indicator_slug: 'access_to_fresh_food',
+				grain: 'grid_cell',
+				count: 4,
+				finite_count: 4,
+				min: 0,
+				max: 100,
+				percentiles: Array.from({ length: 101 }, (_, index) => index)
+			});
+		}
 		if (path === '/api/v1/regions/preview') {
 			return json(route, {
 				area_sqkm: 100,

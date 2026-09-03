@@ -31,24 +31,28 @@ export function sampleRamp(ramp: readonly string[], n: number): string[] {
  *  `fixedScaleFor(unit)?.domain` (see `fixedScales.ts`). With a domain even an empty
  *  value array yields the domain's full legend instead of a degenerate 0–0 scale. */
 export function choroplethScale(
-	values: number[],
+	values: ArrayLike<number>,
 	classification: Classification,
 	ramp: readonly string[],
 	domain?: readonly [number, number]
 ): ChoroplethScale {
-	const finite = values.filter((v) => Number.isFinite(v));
-	if (finite.length === 0 && !domain) {
+	let finiteCount = 0;
+	let min = domain?.[0] ?? 0;
+	let max = domain?.[1] ?? 0;
+	for (let index = 0; index < values.length; index += 1) {
+		const value = values[index];
+		if (!Number.isFinite(value)) continue;
+		if (finiteCount === 0 && !domain) min = max = value;
+		else if (!domain) {
+			if (value < min) min = value;
+			if (value > max) max = value;
+		}
+		finiteCount += 1;
+	}
+	if (finiteCount === 0 && !domain) {
 		return { breaks: [], colors: [ramp[ramp.length - 1]], min: 0, max: 0 };
 	}
-	let min = domain ? domain[0] : finite[0];
-	let max = domain ? domain[1] : finite[0];
-	if (!domain) {
-		for (const v of finite) {
-			if (v < min) min = v;
-			if (v > max) max = v;
-		}
-	}
-	const breaks = classify(finite, classification, domain);
+	const breaks = classify(values, classification, domain);
 	return { breaks, colors: sampleRamp(ramp, breaks.length + 1), min, max };
 }
 
@@ -70,9 +74,10 @@ export function colorForValue(scale: ChoroplethScale, value: number): string {
 }
 
 /** How many values land in each class, low→high (length `scale.colors.length`). */
-export function classCounts(scale: ChoroplethScale, values: number[]): number[] {
+export function classCounts(scale: ChoroplethScale, values: ArrayLike<number>): number[] {
 	const counts = new Array<number>(scale.colors.length).fill(0);
-	for (const v of values) {
+	for (let index = 0; index < values.length; index += 1) {
+		const v = values[index];
 		if (Number.isFinite(v)) counts[classIndex(scale, v)]++;
 	}
 	return counts;
@@ -95,7 +100,7 @@ const CROWDED_SHARE = 0.6;
  *  making the reader query the database to discover the map was honest all along. */
 export function scaleNote(
 	scale: ChoroplethScale,
-	values: number[],
+	values: ArrayLike<number>,
 	requestedClasses: number
 ): string | null {
 	const counts = classCounts(scale, values);

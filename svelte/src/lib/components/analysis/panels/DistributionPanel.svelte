@@ -52,6 +52,7 @@
 				kind={workspace.selection.chartKind}
 				bins={workspace.selection.binCount}
 				axisScale={workspace.selection.axisScale}
+				distributionCount={workspace.distributionCount}
 			/>
 			{#if workspace.selection.selectedResultSetId}
 				<div class="border-t pt-3">

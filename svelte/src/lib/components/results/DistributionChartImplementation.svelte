@@ -26,15 +26,17 @@
 		kind = 'hist',
 		height = 132,
 		bins: binCount = 28,
-		axisScale = 'linear'
+		axisScale = 'linear',
+		distributionCount = null
 	}: {
-		values: number[];
+		values: ArrayLike<number>;
 		scale: ChoroplethScale;
 		selection: ResultsSelection;
 		kind?: 'hist' | 'violin';
 		height?: number;
 		bins?: number;
 		axisScale?: 'linear' | 'log';
+		distributionCount?: number | null;
 	} = $props();
 
 	const MARGIN = { top: 16, right: 6, bottom: 20, left: 6 };
@@ -44,7 +46,20 @@
 	const innerW = $derived(Math.max(0, width - MARGIN.left - MARGIN.right));
 	const innerH = $derived(Math.max(0, height - MARGIN.top - MARGIN.bottom));
 
-	const finiteValues = $derived(values.filter((v) => Number.isFinite(v)));
+	function finiteColumn(input: ArrayLike<number>): Float64Array {
+		let count = 0;
+		for (let index = 0; index < input.length; index += 1)
+			if (Number.isFinite(input[index])) count += 1;
+		if (count === input.length && input instanceof Float64Array) return input;
+		const output = new Float64Array(count);
+		let cursor = 0;
+		for (let index = 0; index < input.length; index += 1) {
+			const value = input[index];
+			if (Number.isFinite(value)) output[cursor++] = value;
+		}
+		return output;
+	}
+	const finiteValues = $derived(finiteColumn(values));
 	// d3's `extent`, NOT `Math.min(...values)`. The spread pushes one argument per
 	// value onto the call stack, and a sample_point metric carries one value per
 	// point — 243,179 of them for Mexicali — which is a `RangeError: Maximum call
@@ -420,7 +435,11 @@
 			<!-- The only y reference the chart has — the bars carry no axis, so without it
 				 a bimodal indicator is two spikes of unknown weight. -->
 			<span class="shrink-0 tabular-nums">
-				peak {compact(yMax)} of {compact(finiteValues.length)}
+				{#if distributionCount === null}
+					peak {compact(yMax)} of {compact(finiteValues.length)}
+				{:else}
+					Approximate distribution · {compact(distributionCount)} values
+				{/if}
 			</span>
 		</div>
 	{/if}

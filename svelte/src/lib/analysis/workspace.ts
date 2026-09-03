@@ -63,7 +63,9 @@ export type AnalysisWorkspace = {
 		basisNote: string;
 	} | null;
 	/** Per-feature values behind the painted frame, for the chart and stats. */
-	readonly values: number[];
+	readonly values: Float64Array;
+	/** Exact feature count represented by a bounded percentile sample, else null. */
+	readonly distributionCount: number | null;
 	/** Shared with the map and the legend — see the note above. */
 	readonly scale: ChoroplethScale;
 	/** Map↔chart link + chart controls. */

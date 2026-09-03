@@ -39,8 +39,12 @@ operational model.
    from `lib/components/ui`. Direct bits-ui composition is allowed only when it
    adds a documented domain interaction that the local layer does not own.
 6. **Prefer summary-first and tile-first result delivery.** Baked map metrics do
-   not download whole-city value columns. Dynamic surfaces prefer MVT joins or
-   viewport values; unavoidable full columns stay typed, cancellable and bounded.
+   not download whole-city value columns: they fetch a fixed 101-quantile
+   distribution and paint the value already carried by the MVT. Dynamic surfaces
+   prefer MVT joins or viewport values; unavoidable full columns stay typed,
+   cancellable and bounded. The summary carries the exact represented feature
+   count, and the UI labels its histogram as a sample rather than claiming exact
+   bin counts.
 7. **Treat quality evidence as a release artifact.** Deterministic artifact-state
    E2E fixtures, accessibility checks, bundle budgets, interaction traces, memory
    measurements and scientific parity checks must execute rather than skip.

@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { decodeFramed, decodeUuidList, fetchValueColumns } from './valuesTransport';
+import {
+	decodeFramed,
+	decodeUuidList,
+	fetchValueColumns,
+	fetchValueSummary
+} from './valuesTransport';
 
 /** Build a framed body the way the server does: u32le header length + JSON + payload. */
 function frame(header: object, payload: Uint8Array): ArrayBuffer {
@@ -31,6 +36,14 @@ describe('decodeFramed', () => {
 		expect(Number.isNaN(decoded[1])).toBe(true);
 		expect(decoded[2]).toBe(-0.25);
 	});
+
+	it('rejects truncated and malformed frames before reading outside the buffer', () => {
+		expect(() => decodeFramed(new ArrayBuffer(3))).toThrow(/truncated frame prefix/);
+		const truncated = new Uint8Array(8);
+		new DataView(truncated.buffer).setUint32(0, 99, true);
+		expect(() => decodeFramed(truncated.buffer)).toThrow(/truncated frame header/);
+		expect(() => decodeFramed(frame([], new Uint8Array()))).toThrow(/must be an object/);
+	});
 });
 
 describe('decodeUuidList', () => {
@@ -54,6 +67,10 @@ describe('decodeUuidList', () => {
 			'00000000-0000-0000-0000-000000000000',
 			'00000000-0000-0000-0000-000000000000'
 		]);
+	});
+
+	it('rejects a partial UUID instead of silently truncating it', () => {
+		expect(() => decodeUuidList(new Uint8Array(17))).toThrow(/multiple of 16 bytes/);
 	});
 });
 
@@ -103,7 +120,7 @@ describe('fetchValueColumns id sidecar', () => {
 
 	it('still fetches the sidecar when the caller needs ids', async () => {
 		const urls = stubTransport(3);
-		const columns = await fetchValueColumns('p', 'rs-with-ids', true);
+		const columns = await fetchValueColumns('p', 'rs', true);
 
 		expect(columns.ids).toHaveLength(3);
 		expect(urls.filter((u) => u.includes('feature-ids'))).toHaveLength(1);
@@ -120,7 +137,7 @@ describe('fetchValueColumns id sidecar', () => {
 					Promise.resolve(
 						frame(
 							{
-								result_set_id: 'rs',
+								result_set_id: 'rs-bad',
 								indicator_slug: 'm',
 								grain: 'grid_cell',
 								count: 99,
@@ -136,5 +153,74 @@ describe('fetchValueColumns id sidecar', () => {
 		await expect(fetchValueColumns('p', 'rs-bad', false)).rejects.toThrow(
 			/3 values against a declared count of 99/
 		);
+	});
+
+	it('propagates cancellation to the network request', async () => {
+		const signals: (AbortSignal | undefined)[] = [];
+		vi.stubGlobal('fetch', (_url: string, init?: RequestInit) => {
+			signals.push(init?.signal ?? undefined);
+			return new Promise((_resolve, reject) => {
+				init?.signal?.addEventListener('abort', () =>
+					reject(new DOMException('Aborted', 'AbortError'))
+				);
+			});
+		});
+		const controller = new AbortController();
+		const request = fetchValueColumns('p', 'cancelled', true, controller.signal);
+		expect(signals).toEqual([controller.signal]);
+		controller.abort();
+		await expect(request).rejects.toMatchObject({ name: 'AbortError' });
+	});
+});
+
+describe('fetchValueSummary', () => {
+	afterEach(() => vi.unstubAllGlobals());
+
+	it('decodes a bounded summary and forwards its display floor and signal', async () => {
+		const controller = new AbortController();
+		let requestUrl = '';
+		let requestSignal: AbortSignal | null | undefined;
+		vi.stubGlobal('fetch', (url: string, init?: RequestInit) => {
+			requestUrl = url;
+			requestSignal = init?.signal;
+			return Promise.resolve({
+				ok: true,
+				json: () =>
+					Promise.resolve({
+						result_set_id: 'rs',
+						indicator_slug: 'population_per_sqkm',
+						grain: 'grid_cell',
+						count: 1_000_000,
+						finite_count: 900_000,
+						percentiles: Array.from({ length: 101 }, (_, index) => index)
+					})
+			});
+		});
+
+		const summary = await fetchValueSummary('p', 'rs', 1, controller.signal);
+		expect(requestUrl).toContain('format=summary');
+		expect(requestUrl).toContain('minimum=1');
+		expect(requestSignal).toBe(controller.signal);
+		expect(summary.representation).toBe('summary');
+		expect(summary.finiteCount).toBe(900_000);
+		expect(summary.values).toHaveLength(101);
+		expect(summary.values[0]).toBe(0);
+		expect(summary.values[100]).toBe(100);
+	});
+
+	it('rejects a summary that is unbounded or not monotonic', async () => {
+		vi.stubGlobal('fetch', () =>
+			Promise.resolve({
+				ok: true,
+				json: () =>
+					Promise.resolve({
+						result_set_id: 'rs',
+						count: 3,
+						finite_count: 3,
+						percentiles: Array.from({ length: 101 }, (_, index) => 100 - index)
+					})
+			})
+		);
+		await expect(fetchValueSummary('p', 'rs', null)).rejects.toThrow(/not monotonic/);
 	});
 });

@@ -20,9 +20,9 @@ describe('analysis controllers', () => {
 	});
 
 	it('classifies exactly the finite values painted above the empty floor', () => {
-		expect(paintedValues(new Float64Array([Number.NaN, -1, 0.5, 1, 4, Infinity]), 1)).toEqual([
-			1, 4
-		]);
-		expect(paintedValues([0, 0.5, 1], null)).toEqual([0, 0.5, 1]);
+		expect(
+			Array.from(paintedValues(new Float64Array([Number.NaN, -1, 0.5, 1, 4, Infinity]), 1))
+		).toEqual([1, 4]);
+		expect(Array.from(paintedValues([0, 0.5, 1], null))).toEqual([0, 0.5, 1]);
 	});
 });

@@ -76,11 +76,16 @@ export function dedupeBreaks(raw: number[], min: number, max: number): number[] 
  *  domain the values only feed rank-based methods; an empty array still yields the
  *  domain's breaks rather than a degenerate scale. */
 export function classify(
-	values: number[],
+	values: ArrayLike<number>,
 	{ method, classes }: Classification,
 	domain?: readonly [number, number]
 ): number[] {
-	const sorted = values.filter((v) => Number.isFinite(v)).sort((a, b) => a - b);
+	const sorted: number[] = [];
+	for (let index = 0; index < values.length; index += 1) {
+		const value = values[index];
+		if (Number.isFinite(value)) sorted.push(value);
+	}
+	sorted.sort((a, b) => a - b);
 	const n = sorted.length;
 	if (classes < 2) return [];
 	if (n === 0 && !domain) return [];

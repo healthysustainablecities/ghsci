@@ -34,8 +34,13 @@ export const queryKeys = {
 	// cannot serve a caller that needs it, and reusing one would hand back
 	// `ids: null` to the feature-state join and silently paint nothing.
 	// `resultValuesForProject` stays a valid invalidation prefix either way.
-	resultValues: (projectId: string, resultSetId: string | null, withIds: boolean) =>
-		['result-values', projectId, resultSetId, withIds] as const,
+	resultValues: (
+		projectId: string,
+		resultSetId: string | null,
+		mode: 'columns' | 'summary',
+		withIds: boolean,
+		minimum: number | null
+	) => ['result-values', projectId, resultSetId, mode, withIds, minimum] as const,
 	resultValuesForProject: (projectId: string) => ['result-values', projectId] as const,
 
 	projectIndicators: (projectId: string) => ['project-indicators', projectId] as const,

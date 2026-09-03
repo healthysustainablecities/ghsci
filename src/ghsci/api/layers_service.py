@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict
 
 from ghsci._hashing import canonical_digest
 from ghsci.api.analysis_state import AnalysisStatus
+from ghsci.api.distributions import percentile_sample
 from ghsci.api.layer_registry import (
     GEOJSON_MAX_FEATURES,
     LAYER_REGISTRY,
@@ -184,29 +185,6 @@ class LayerFeatureCollection(BaseModel):
     truncated: bool = False
 
 
-# Resolution of the percentile summary (0%,1%,…,100% → 101 points). 1% steps give a
-# faithful, fixed-size resample of the distribution for any classification method,
-# independent of feature count.
-_PERCENTILE_STOPS = 101
-
-
-def _percentiles(values: list[float], stops: int) -> list[float]:
-    """A ``stops``-point evenly-spaced quantile array over ``values`` (sorted), linear-
-    interpolated. ``stops`` ≥ 2; result[0] == min, result[-1] == max. The client
-    classifies from this (equal/quantile/natural) without the full value array."""
-    s = sorted(values)
-    n = len(s)
-    if n == 1:
-        return [s[0]] * stops
-    out: list[float] = []
-    for i in range(stops):
-        pos = (i / (stops - 1)) * (n - 1)
-        lo = int(pos)
-        hi = min(lo + 1, n - 1)
-        out.append(s[lo] + (s[hi] - s[lo]) * (pos - lo))
-    return out
-
-
 def _choropleth_stats(
     project_backend: ProjectBackend,
     *,
@@ -234,7 +212,7 @@ def _choropleth_stats(
         attribute=attr,
         min=min(values),
         max=max(values),
-        percentiles=_percentiles(values, _PERCENTILE_STOPS),
+        percentiles=percentile_sample(values),
     )
 
 

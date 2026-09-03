@@ -29,7 +29,7 @@
 	import { ensurePmtilesProtocol } from '$lib/components/layers/pmtilesProtocol';
 	import { applyFeatureValues, clearFeatureValues } from './featureValues';
 	import type { ValueRef } from '$lib/components/layers/paint';
-	import type { ValueColumns } from '$lib/api/valuesTransport';
+	import type { ValueColumns, ValueSummary } from '$lib/api/valuesTransport';
 	import { choroplethOpacityExpr, type ValueRange } from './choroplethOpacity';
 	import { type ChoroplethScale } from '$lib/choropleth';
 	import { prefsStore } from '$lib/stores/preferences.svelte';
@@ -69,15 +69,15 @@
 		 *  URLs and zoom range. `null` before the manifest resolves; the surface
 		 *  simply doesn't mount until it arrives. */
 		grainLayer: LayerManifestEntry | null;
-		/** The metric's values as canonical-order columns (ids + aligned Float64Array,
-		 *  NaN = no value), or `null` before the first metric loads. */
-		columns: ValueColumns | null;
+		/** The metric's canonical columns, or its bounded distribution when values are
+		 *  already baked into the tiles; `null` before the first metric loads. */
+		columns: ValueColumns | ValueSummary | null;
 		/** Tile attribute carrying this metric, when the archive baked it in.
 		 *  Set ⇒ paint straight from the tile and attach NO feature-state: any
 		 *  state change makes MapLibre rebuild per-vertex paint arrays on every
 		 *  cached tile, which measured 4,726 ms and 16 freeze-frames over a
 		 *  London zoom sequence against 1,062 ms and zero painting from the tile
-		 *  (maplibre-gl-js#6633). The caller also skips fetching `columns`. */
+		 *  (maplibre-gl-js#6633). The caller fetches only a bounded summary. */
 		bakedAttribute?: string | null;
 		scale: ChoroplethScale;
 		grain: 'grid_cell';
@@ -210,7 +210,7 @@
 	}
 	$effect(() => {
 		const m = map;
-		const next = columns;
+		const next = columns?.representation === 'columns' ? columns : null;
 		const source = gridSource;
 		if (!m || !source) return;
 		paintColumns(m, source, next);
@@ -230,9 +230,12 @@
 				return;
 			}
 			// Fresh style ⇒ fresh (empty) state: apply without a wipe.
-			if (columns?.ids && !bakedAttribute)
+			if (columns?.representation === 'columns' && columns.ids && !bakedAttribute)
 				applyFeatureValues(m, SRC, grain, columns.ids, columns.values);
-			applied = { source, columns };
+			applied = {
+				source,
+				columns: columns?.representation === 'columns' ? columns : null
+			};
 			m.triggerRepaint();
 		};
 		m.on('style.load', onStyleLoad);
