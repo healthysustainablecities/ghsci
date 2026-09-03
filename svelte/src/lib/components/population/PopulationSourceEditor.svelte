@@ -1,12 +1,10 @@
 <script lang="ts">
 	import { Label } from '$lib/components/ui/label';
 	import { SelectField } from '$lib/components/ui/select';
-	import { Input } from '$lib/components/ui/input';
 	import { Switch } from '$lib/components/ui/switch';
 	import { FileUploadField } from '$lib/components/ui/file-dropzone';
 	import AdvancedSection from '$lib/components/settings/AdvancedSection.svelte';
 	import ThresholdControl from '$lib/components/settings/ThresholdControl.svelte';
-	import { numberOrNull } from '$lib/utils';
 	import { projectStore, disabledThreshold } from '$lib/stores/project.svelte';
 	import { sourceMode } from '$lib/components/config/sourceMode.svelte';
 
@@ -15,10 +13,12 @@
 	//  - upload   → an uploaded GeoTIFF (preset ghs_pop_2023a carries provenance)
 	//  - worldpop → auto-fetch the WorldPop per-country 100 m raster for the AOI
 	//  - ghsl     → auto-fetch GHSL GHS-POP 3 arc-second (~90 m) tiles for the AOI
-	// The dataset SOURCE lives in sources.population (loader/preset/params). The
-	// grid-PROCESSING knobs (method, cell size, round, per-cell threshold) are a
-	// SEPARATE typed section — project_config.population — so a source-mode switch
-	// never touches the tuning, and the resolver threads it like sample_points.
+	// The dataset SOURCE lives in sources.population (loader/preset/params); the
+	// VALUE knobs (round_value + map display threshold) are the typed
+	// project_config.population section, so a source-mode switch never touches
+	// them. The analysis lattice itself is the Aggregation settings page
+	// (project_config.aggregation) — this page only reads its method to gate the
+	// value knobs that depend on it.
 
 	const LOADER = 'raster_grid_loader';
 	type Mode = 'upload' | 'worldpop' | 'ghsl';
@@ -31,38 +31,19 @@
 	const uploadedName = $derived((params.original_filename as string | undefined) ?? null);
 	const uploadedSize = $derived((params.size_bytes as number | undefined) ?? null);
 
-	// The typed grid-processing section. Seed to backend defaults so the bound
+	// The typed value-knob section. Seed to backend defaults so the bound
 	// controls have a real object/value (ThresholdControl mutates threshold in
-	// place; the Select needs a value) — seeding equals the backend default.
+	// place) — seeding equals the backend default.
 	$effect(() => {
 		const cfg = projectStore.config;
 		if (!cfg.population) cfg.population = {};
 		if (!cfg.population.threshold) cfg.population.threshold = disabledThreshold();
-		if (!cfg.population.grid_method) cfg.population.grid_method = 'metric_regular';
-		// metric_regular needs a positive cell size (the loader rejects null at
-		// apply); default to 100 m the moment that mode is selected.
-		if (cfg.population.grid_method === 'metric_regular' && cfg.population.grid_size_m == null) {
-			cfg.population.grid_size_m = 100;
-		}
-		if (cfg.population.grid_method === 'canonical' && !cfg.population.active_grid_name) {
-			cfg.population.active_grid_name = 'g1_mollweide_100m';
-		}
-		if (cfg.population.grid_method === 'canonical') {
-			if (cfg.population.grid_size_m != null) cfg.population.grid_size_m = null;
-			if (cfg.population.grid_crs != null) cfg.population.grid_crs = null;
-			if (cfg.population.round_value) cfg.population.round_value = false;
-			if (cfg.population.threshold.enabled) cfg.population.threshold = disabledThreshold();
-		} else if (cfg.population.active_grid_name != null) {
-			cfg.population.active_grid_name = null;
-		}
-		if (cfg.population.grid_method === 'raster_pixels' && cfg.population.grid_size_m != null) {
-			cfg.population.grid_size_m = null;
-		}
-		if (cfg.population.grid_method === 'metric_regular' && cfg.population.round_value) {
-			cfg.population.round_value = false;
-		}
 	});
 	const pop = $derived(projectStore.config.population);
+	// The lattice choice gates which value knobs apply; unset = the backend
+	// default (metric_regular). The AggregationEditor owns the forcing rules
+	// (rounding off outside raster_pixels, threshold disabled under canonical).
+	const aggMethod = $derived(projectStore.config.aggregation?.method ?? 'metric_regular');
 
 	// The user's chosen source, reconciled from the draft only on a definite signal (a configured
 	// fetch.provider ⇒ that dataset; a stored file ⇒ upload); a pending state never overrides the
@@ -115,12 +96,6 @@
 		{ value: 'constrained', label: 'Constrained (recommended)' },
 		{ value: 'unconstrained', label: 'Unconstrained' }
 	] as const satisfies readonly { value: Variant; label: string }[];
-
-	const GRID_METHODS = [
-		{ value: 'raster_pixels', label: 'Raster pixels (native)' },
-		{ value: 'metric_regular', label: 'Regular metric grid' },
-		{ value: 'canonical', label: 'Canonical 100 m grid' }
-	] as const;
 </script>
 
 <div class="space-y-6">
@@ -161,50 +136,7 @@
 	{#if pop?.threshold}
 		<AdvancedSection>
 			<div class="space-y-6">
-				<!-- Grid construction group -->
-				<div class="space-y-4">
-					<div>
-						<h3 class="text-sm font-semibold tracking-wide">Grid construction</h3>
-						<p class="text-muted-foreground text-xs">How raster pixels become grid cells.</p>
-					</div>
-					<SelectField
-						label="Grid method"
-						labelClass="text-sm font-semibold tracking-wide"
-						bind:value={pop.grid_method}
-						options={GRID_METHODS}
-					>
-						{#snippet description()}
-							<strong>Raster pixels</strong>: one cell per pixel — fast, exact, native resolution.
-							<strong>Regular metric grid</strong>: a uniform square fishnet (mass-conserving),
-							comparable across regions and rasters. <strong>Canonical grid</strong>: the versioned
-							global 100 m lattice, with stable cell identity across datasets and vintages.
-						{/snippet}
-					</SelectField>
-					{#if pop.grid_method === 'metric_regular'}
-						<div class="space-y-2">
-							<Label for="pop-grid-size" class="text-sm font-semibold tracking-wide"
-								>Cell size (m)</Label
-							>
-							<Input
-								id="pop-grid-size"
-								type="number"
-								min="1"
-								step="any"
-								class="w-32"
-								value={pop.grid_size_m ?? ''}
-								oninput={(e) => {
-									const n = numberOrNull(e.currentTarget.value);
-									if (n === null || Number.isFinite(n)) pop.grid_size_m = n;
-								}}
-							/>
-							<p class="text-muted-foreground text-xs">
-								Side length of each square cell, in metres. 100 m is typical.
-							</p>
-						</div>
-					{/if}
-				</div>
-
-				{#if pop.grid_method !== 'canonical'}
+				{#if aggMethod !== 'canonical'}
 					<!-- Population map display filter group -->
 					<div class="space-y-4">
 						<div>
@@ -217,7 +149,7 @@
 							unit="people"
 							description="Empty (0-population) cells are always hidden from the population maps. Set a value here to also hide cells with fewer than that many people. All data, indicator results, and the region/neighbourhood aggregates keep the full grid."
 						/>
-						{#if pop.grid_method === 'raster_pixels'}
+						{#if aggMethod === 'raster_pixels'}
 							<div class="flex items-center justify-between gap-3">
 								<div>
 									<span class="text-sm font-medium">Round to whole people</span>

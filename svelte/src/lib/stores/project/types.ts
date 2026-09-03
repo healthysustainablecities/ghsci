@@ -93,6 +93,9 @@ export type ProjectDraftConfig = {
 	poi?: PoiCfg;
 	open_space?: OpenSpaceCfg;
 	population?: PopulationCfg;
+	// The analysis lattice results report on (backend AggregationConfig — a
+	// discriminated union on `method`). Edited by the Aggregation settings page.
+	aggregation?: AggregationCfg;
 };
 
 // Internal helper types for ProjectDraftConfig's sections. Only StreetNetwork
@@ -125,15 +128,23 @@ export interface AccessScoresCfg {
 	slope?: number | null;
 }
 
-// Population grid-PROCESSING knobs (the dataset SOURCE is `sources.population`).
-// Field names match the backend PopulationConfig / RasterGridLoaderParams.
+// Population VALUE knobs (the dataset SOURCE is `sources.population`; the
+// lattice is the top-level `aggregation` section). Mirrors backend
+// PopulationConfig.
 interface PopulationCfg {
-	grid_method?: 'raster_pixels' | 'metric_regular' | 'canonical';
-	active_grid_name?: string | null;
-	grid_size_m?: number | null;
-	grid_crs?: string | null;
 	round_value?: boolean;
 	threshold?: ThresholdCfg;
+}
+
+// The analysis lattice (backend settings.aggregation.AggregationConfig).
+// Loosely typed on purpose — a draft mid-edit may carry a partial variant;
+// the backend union validates for real at apply. `method` values are the
+// legacy grid_method strings, so stored drafts migrate by key moves alone.
+export interface AggregationCfg {
+	method?: 'raster_pixels' | 'metric_regular' | 'canonical';
+	grid_size_m?: number | null;
+	grid_crs?: string | null;
+	active_grid_name?: string | null;
 }
 // Per-indicator method/parameter config (mirrors backend
 // ``project_config.indicators`` / IndicatorSettings). overrides: {slug: {param:
