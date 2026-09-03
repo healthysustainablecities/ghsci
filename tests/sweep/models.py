@@ -211,6 +211,11 @@ class CaseRecord(BaseModel):
     ``None`` means the config default. Recorded because two arms of a
     methodology comparison share a case key and a project by design — without
     this the artifacts are indistinguishable."""
+    grid_size_m: float | None = None
+    """Analysis cell size when overridden, for the same reason as
+    ``methodology``: the resolution arms differ ONLY in this, so without it two
+    artifacts of a resolution comparison cannot be told apart and the report
+    cannot caption what it is comparing."""
     project_id: str
     started_at: str
     duration_s: float = 0.0

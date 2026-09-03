@@ -148,3 +148,34 @@ def test_the_caption_says_what_the_two_arms_actually_are(tmp_path: Path) -> None
     assert "100.0 m cells" in caption
     assert "250.0 m cells" in caption
     assert "legacy_v0" not in caption
+
+
+def test_a_case_record_accepts_every_field_the_driver_writes() -> None:
+    """The driver's own construction, validated.
+
+    ``CaseRecord`` is ``extra="forbid"``, so a field the driver passes but the
+    model does not declare raises at construction — and it raises again in the
+    handler that tries to record the failure, taking the whole sweep down on
+    case 1. That shipped: ``--grid-size-m`` was threaded through the driver
+    while the model never gained the field.
+
+    The report tests did not catch it because they build records as raw JSON
+    dicts, which is the right shape for testing the READER and no test at all
+    of the writer. This constructs the model the way the driver does.
+    """
+    from tests.sweep.models import CaseRecord
+
+    record = CaseRecord(
+        case_key="monaco/baseline",
+        region_key="monaco",
+        variant="baseline",
+        methodology="v1",
+        grid_size_m=250.0,
+        project_id="p",
+        started_at="2026-09-03T00:00:00+00:00",
+    )
+
+    assert record.methodology == "v1"
+    assert record.grid_size_m == 250.0
+    # Round-trips as JSONL, which is how an arm is actually stored.
+    assert CaseRecord.model_validate_json(record.model_dump_json()) == record
