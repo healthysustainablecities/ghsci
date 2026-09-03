@@ -136,6 +136,14 @@ function mount() {
 	return render(Harness, { editor: GtfsSourceEditor, client: new QueryClient() });
 }
 
+test('routes region recovery to the current project instead of the retired flat settings URL', async () => {
+	projectStore.config.region = { kind: 'place', query: '' };
+	const screen = mount();
+	await expect
+		.element(screen.getByRole('link', { name: 'Region' }))
+		.toHaveAttribute('href', '/projects/p-test/settings/region');
+});
+
 test('settings order is what-is-measured (date, window) before where-it-comes-from (source)', () => {
 	// Deliberately the reverse of the original order. The mode select used to
 	// come first and the analysis window last — and hidden until a feed existed —

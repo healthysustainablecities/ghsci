@@ -21,6 +21,7 @@
 	import GtfsAnalysisWindowControl from './GtfsAnalysisWindowControl.svelte';
 	import GtfsSourceModeControl from './GtfsSourceModeControl.svelte';
 	import GtfsUploadPanel from './GtfsUploadPanel.svelte';
+	import { settingsHref } from '$lib/nav/paths';
 
 	const LOADER = 'gtfs_loader';
 	type GtfsSourceMode = 'upload' | 'fetch';
@@ -509,6 +510,7 @@
 		/>
 	{:else}
 		<GtfsDiscoveryPanel
+			regionHref={settingsHref(projectStore.id, 'region')}
 			{provider}
 			{candidates}
 			rejectedCount={verifiedDiscovery?.rejected_count ?? 0}

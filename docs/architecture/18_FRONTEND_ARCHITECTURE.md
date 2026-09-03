@@ -10,8 +10,8 @@ architectural programme is ADR
 [`0009-svelte5-artifact-driven-frontend.md`](../adr/0009-svelte5-artifact-driven-frontend.md):
 the deterministic release gates, authoritative artifact read model, atomic
 result-generation publication, artifact-driven workspace, focused runes controllers,
-and locally owned UI primitive boundary are implemented. Navigation and measured
-bundle work remain subsequent independently qualified phases.
+locally owned UI primitive boundary, and typed project navigation registry are
+implemented. Measured bundle work remains a subsequent independently qualified phase.
 
 ## Why this doc exists
 

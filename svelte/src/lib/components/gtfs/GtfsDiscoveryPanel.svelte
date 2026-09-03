@@ -19,6 +19,7 @@
 		queryPending,
 		queryElapsed = 0,
 		queryError = null,
+		regionHref,
 		hasSearched = false,
 		addError = null,
 		onproviderchange,
@@ -39,6 +40,7 @@
 		queryPending: boolean;
 		queryElapsed?: number;
 		queryError?: string | null;
+		regionHref: string;
 		hasSearched?: boolean;
 		addError?: string | null;
 		onproviderchange: (provider: GtfsProvider) => void;
@@ -65,7 +67,7 @@
 <div class="space-y-3">
 	{#if !regionPreviewable}
 		<p class="text-muted-foreground text-sm">
-			Set your project <a href="/settings/region" class="underline">Region</a> first — feeds are discovered
+			Set your project <a href={regionHref} class="underline">Region</a> first — feeds are discovered
 			by the region's bounding box.
 		</p>
 	{:else if !hasBbox && regionPending}
@@ -75,7 +77,7 @@
 		</p>
 	{:else if !hasBbox}
 		<p class="text-muted-foreground text-sm">
-			Couldn't resolve your <a href="/settings/region" class="underline">Region</a>'s bounding box —
+			Couldn't resolve your <a href={regionHref} class="underline">Region</a>'s bounding box —
 			reopen Region settings and confirm it previews.
 		</p>
 	{:else}
