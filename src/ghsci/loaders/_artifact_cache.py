@@ -10,7 +10,9 @@ Loaders produce two kinds of expensive artifact:
   GTFS stop stats): identified by their *inputs* (the loader's
   ``input_fingerprint`` — params + upstream identity + source content), so any
   config/param change re-derives. They live in the per-project artifact root
-  (``ctx.artifact_dir/<namespace>``).
+  (``ctx.artifact_dir/<namespace>``), and their *catalog* identity is
+  additionally project-scoped by ``get_or_build_cached`` — a content key alone
+  would make two projects with identical inputs fight over one catalog row.
 
 Before this module each loader hand-rolled the same stage→hash→atomic-promote dance
 (``OsmLoader._standardized_landing``, ``NetworkLoader`` persist, ``_population_fetch``).
@@ -180,15 +182,31 @@ def get_or_build_cached(
     Unbound tests retain the small filesystem primitive. With caching disabled,
     source artifacts land in scratch and durable serving artifacts rebuild
     without reuse.
+
+    Tier-2 landings (under ``ctx.artifact_dir``) get their catalog identity
+    scoped by project here. The content-derived ``artifact_key`` is
+    project-agnostic while the landing directory is per-project, so two
+    projects with identical inputs would otherwise share ONE catalog row
+    across two landings — each apply reading the other's path as corrupt,
+    republishing the row at its own landing, and orphaning the loser's
+    directory. Scoping keeps rows 1:1 with landings. Tier-1 landings (the
+    shared cache root) keep the unscoped key: cross-project sharing is the
+    point there. Owned by the primitive, not the call sites, so a future
+    Tier-2 writer cannot reintroduce the collision by forgetting it.
     """
 
+    effective_key = artifact_key
+    if ctx.artifact_dir is not None and Path(landing_dir).is_relative_to(
+        ctx.artifact_dir
+    ):
+        effective_key = fingerprint("project", str(ctx.project_id), artifact_key)
     return get_or_build_cached_at(
         cache_enabled=ctx.cache_enabled,
         cache_catalog_path=ctx.cache_catalog_path,
         landing_dir=landing_dir,
         members=members,
         build=build,
-        artifact_key=artifact_key,
+        artifact_key=effective_key,
         artifact_kind=artifact_kind,
         producer=producer,
         producer_version=producer_version,
