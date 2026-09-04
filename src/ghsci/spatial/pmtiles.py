@@ -390,6 +390,34 @@ def _prune_old_generations(
     return (pruned_dirs, pruned_bytes)
 
 
+def prune_tile_generations(
+    tiles_root: Path, *, current: str, keep: int = 2, dry_run: bool = False
+) -> tuple[int, int]:
+    """Public entry to the generation pruner, for maintenance callers.
+
+    The build-tail call keeps a project tidy only while it still builds; a
+    project that stops rebuilding keeps its stale generations forever, which
+    is what the reclaim endpoint fixes. ``dry_run`` reports the same
+    ``(dirs, bytes)`` without deleting. The keep rule is unchanged: the newest
+    ``keep`` directories by mtime plus, always, ``current``."""
+    if not dry_run:
+        return _prune_old_generations(tiles_root, current=current, keep=keep)
+    if not tiles_root.is_dir():
+        return (0, 0)
+    generations = sorted(
+        (p for p in tiles_root.iterdir() if p.is_dir()),
+        key=lambda p: p.stat().st_mtime,
+        reverse=True,
+    )
+    keep_set = set(generations[:keep])
+    keep_set |= {p for p in generations if p.name == current}
+    doomed = [p for p in generations if p not in keep_set]
+    return (
+        len(doomed),
+        sum(f.stat().st_size for p in doomed for f in p.rglob("*") if f.is_file()),
+    )
+
+
 def _sweep_stale_temps(generation_dir: Path) -> None:
     """Remove staged temps a crashed or timed-out earlier build left behind."""
     for pattern in (".*.fgb", ".*.pmtiles", ".*.pmtiles-journal"):

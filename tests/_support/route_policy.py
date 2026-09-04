@@ -259,6 +259,11 @@ ROUTE_POLICIES: Final[tuple[tuple[str, str, RoutePolicy], ...]] = (
         "/api/v1/system/indicator-results",
         RoutePolicy.SYSTEM_ADMIN_RECENT,
     ),
+    (
+        "POST",
+        "/api/v1/system/projects/{project_id}/reclaim",
+        RoutePolicy.SYSTEM_ADMIN_RECENT,
+    ),
     ("POST", "/api/v1/system/reset", RoutePolicy.SYSTEM_ADMIN_RECENT),
     ("DELETE", "/api/v1/system/scratch", RoutePolicy.SYSTEM_ADMIN_RECENT),
     ("GET", "/api/v1/system/storage", RoutePolicy.SYSTEM_ADMIN),
@@ -310,6 +315,7 @@ EXCLUSIVE_MAINTENANCE_OPERATIONS: Final[frozenset[tuple[str, str]]] = frozenset(
         ("DELETE", "/api/v1/admin/users/{user_id}"),
         ("DELETE", "/api/v1/system/cache"),
         ("DELETE", "/api/v1/system/indicator-results"),
+        ("POST", "/api/v1/system/projects/{project_id}/reclaim"),
         ("POST", "/api/v1/system/reset"),
         ("DELETE", "/api/v1/system/scratch"),
     }
