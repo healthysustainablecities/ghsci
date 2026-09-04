@@ -75,6 +75,23 @@ def persist_sample_grain_override() -> bool:
     return os.environ.get(_OVERRIDE_ENV, "").strip().lower() in {"1", "true", "yes"}
 
 
+def ephemeral_slugs_to_grain() -> dict[str, str]:
+    """slug → grain for every compute-intermediate (non-portal-grain) indicator.
+
+    The retention prune's input (``prune_result_history``). Computed from the
+    publication rule directly — deliberately NOT via :func:`is_ephemeral_spec` —
+    because the ``GHSCI_PERSIST_SAMPLE_GRAIN`` research override changes what
+    new runs *write* and must not change what an explicit reclaim *removes*.
+    """
+    from ghsci.indicators import indicator_registry
+
+    return {
+        spec.slug: spec.result_grain
+        for spec in indicator_registry.all_specs()
+        if spec.result_grain not in PORTAL_GRAINS
+    }
+
+
 def is_ephemeral_spec(spec: IndicatorSpec) -> bool:
     """Whether this indicator's results are a compute intermediate.
 
@@ -197,6 +214,7 @@ class RunScopedEphemeralResults:
 __all__ = [
     "EPHEMERAL_LINEAGE_KEY",
     "EphemeralValuesUnavailableError",
+    "ephemeral_slugs_to_grain",
     "RunScopedEphemeralResults",
     "is_ephemeral_spec",
     "persist_sample_grain_override",

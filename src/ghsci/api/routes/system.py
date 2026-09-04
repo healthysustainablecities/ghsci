@@ -18,9 +18,11 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
+from uuid import UUID
 
 import anyio
 from fastapi import APIRouter, Depends, Request, Response, status
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict
 
 from ghsci.api import maintenance_service
@@ -289,6 +291,51 @@ async def clear_all_indicator_results(request: Request) -> Response:
     async with request.app.state.maintenance.exclusive():
         await get_db_gate(request).run(_clear, label="system:clear-indicator-results")
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post(
+    "/projects/{project_id}/reclaim",
+    dependencies=[_RECENT_ADMIN],
+    responses={200: {"model": maintenance_service.ProjectReclaimReport}},
+)
+@exclusive_maintenance_endpoint
+async def reclaim_project_space(
+    request: Request,
+    project_id: UUID,
+    dry_run: bool = True,
+    compact: bool = True,
+) -> Response:
+    """Reclaim one project's disk: retention-prune result history (published
+    generation members + the newest set per key + running sets survive),
+    delete stale tile generations, and — unless ``dry_run`` — compact the
+    database file. The dry run (the default) returns identical counts while
+    touching nothing. ``409`` while any workflow is live."""
+    backend = request.app.state.backend
+    plane = _plane(request)
+
+    def _reclaim(*, dry: bool) -> maintenance_service.ProjectReclaimReport:
+        assert_not_busy(request, project_id)  # under the slot
+        return maintenance_service.reclaim_project_space(
+            backend, plane, project_id, dry_run=dry, compact=False
+        )
+
+    async with request.app.state.maintenance.exclusive():
+        report = await get_db_gate(request).run(
+            lambda: _reclaim(dry=dry_run), label="system:reclaim"
+        )
+        if not dry_run and compact:
+            from ghsci.storage.ids import ProjectId
+
+            # Compaction manages its own exclusive file claim and closes the
+            # cached backend itself; it runs OUTSIDE the DB gate — it is file
+            # I/O plus a scratch connection, not a gated-connection operation.
+            before, after = await anyio.to_thread.run_sync(
+                backend.compact_project_storage, ProjectId(project_id)
+            )
+            report = report.model_copy(
+                update={"db_bytes_before": before, "db_bytes_after": after}
+            )
+    return JSONResponse(report.model_dump(mode="json"))
 
 
 class FactoryResetRequest(BaseModel):
