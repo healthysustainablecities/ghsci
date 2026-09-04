@@ -245,14 +245,22 @@ rm -rf "$APP_DIR/deploy.prev"
 #
 # Only reload when the file actually changed, and only if nginx accepts it. This
 # host also serves other sites, so a reload is not free and a bad config must
-# never reach it. `|| true` on the install: an operator-managed nginx (or a box
-# where this sudoers rule is absent) should not fail a deploy that is otherwise
-# fine — the warning below is what makes that visible.
+# never reach it. A failed install is non-fatal — an operator-managed nginx, or a
+# box without the sudoers rule, should not fail a deploy that is otherwise fine —
+# but it is LOUD, because the quiet version of this branch cost five weeks.
+#
+# What happened: deploy/sudoers/ghsci-deploy allowed `install` for the systemd
+# path only, so sudo refused this one; `2>/dev/null` swallowed the refusal; the
+# warning went to stderr, which on the auto-deploy path is an Actions log nobody
+# opens. Every deploy reported success while /etc/nginx/ghsci-app.conf sat frozen
+# at the pre-hardening version, still chaining a client-supplied X-Forwarded-For.
+# So: keep sudo's actual error, and log to journald as well as stderr, because
+# journald is where this box's own monitoring already looks.
 NGINX_APP_CONF="$TARGET/source/deploy/nginx/ghsci-app.conf"
 if [ -f "$NGINX_APP_CONF" ] && command -v nginx >/dev/null 2>&1; then
   if ! cmp -s "$NGINX_APP_CONF" /etc/nginx/ghsci-app.conf 2>/dev/null; then
     say "installing nginx app config (changed)"
-    if sudo install -m 0644 "$NGINX_APP_CONF" /etc/nginx/ 2>/dev/null; then
+    if install_err="$(sudo install -m 0644 "$NGINX_APP_CONF" /etc/nginx/ 2>&1)"; then
       if sudo nginx -t >/dev/null 2>&1; then
         sudo systemctl reload nginx && say "nginx reloaded"
       else
@@ -260,8 +268,14 @@ if [ -f "$NGINX_APP_CONF" ] && command -v nginx >/dev/null 2>&1; then
              config still serving. Run 'sudo nginx -t' for the reason."
       fi
     else
-      echo "  !! could not install /etc/nginx/ghsci-app.conf (needs sudo). The" >&2
-      echo "     deployed nginx config is now BEHIND the repo." >&2
+      nginx_behind="DEPLOYED NGINX CONFIG IS BEHIND THE REPO: could not install \
+/etc/nginx/ghsci-app.conf (${install_err:-no error text}). Grant the rule in \
+deploy/sudoers/ghsci-deploy and re-run the deploy; until then production serves \
+the older config."
+      echo "  !! $nginx_behind" >&2
+      if command -v logger >/dev/null 2>&1; then
+        logger -t ghsci-switch -p daemon.err "$nginx_behind" || true
+      fi
     fi
   fi
 fi
