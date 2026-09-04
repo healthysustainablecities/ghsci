@@ -1352,6 +1352,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/catalog/grids": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Grids
+         * @description The registered canonical lattices (the ``aggregation`` resolution ladder).
+         *
+         *     The grid registry is the single source of truth — the UI's resolution
+         *     selector renders from this instead of hardcoding grains. Registry entries
+         *     are append-only and change only on app release, so the catalog cache
+         *     posture applies. Ordered fine→coarse so clients render in array order.
+         */
+        get: operations["list_grids_api_v1_catalog_grids_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/catalog/metrics": {
         parameters: {
             query?: never;
@@ -2497,6 +2522,10 @@ export interface components {
             } | null;
             /** Preview Hash */
             preview_hash?: string | null;
+            /** Estimated Grid Cells */
+            estimated_grid_cells?: number | null;
+            /** Grid Cell Warning */
+            grid_cell_warning?: string | null;
             /** Feature Id */
             feature_id: string;
             /** Source Record Ref */
@@ -3188,11 +3217,6 @@ export interface components {
             version?: string | null;
             /** Has Data */
             has_data: boolean;
-            /**
-             * Attributions
-             * @default []
-             */
-            attributions: string[];
             /** Layers */
             layers: components["schemas"]["LayerManifestEntry"][];
             /**
@@ -3360,6 +3384,10 @@ export interface components {
             } | null;
             /** Preview Hash */
             preview_hash?: string | null;
+            /** Estimated Grid Cells */
+            estimated_grid_cells?: number | null;
+            /** Grid Cell Warning */
+            grid_cell_warning?: string | null;
             /** Display Name */
             display_name: string;
             /** Osm Type */
@@ -3693,6 +3721,8 @@ export interface components {
             include_geometry: boolean;
             /** Simplify Tolerance */
             simplify_tolerance?: number | null;
+            /** Grid Size M */
+            grid_size_m?: number | null;
         };
         /** RegionSummary */
         RegionSummary: {
@@ -3731,6 +3761,10 @@ export interface components {
             } | null;
             /** Preview Hash */
             preview_hash?: string | null;
+            /** Estimated Grid Cells */
+            estimated_grid_cells?: number | null;
+            /** Grid Cell Warning */
+            grid_cell_warning?: string | null;
         };
         /**
          * RunDiagnosticsResponse
@@ -4407,8 +4441,6 @@ export interface components {
             generation?: string | null;
             /** Reason Codes */
             reason_codes?: ("missing_map_layers" | "missing_indicator_results" | "settings_changed" | "region_changed" | "population_source_changed" | "indicator_settings_changed" | "upstream_output_changed" | "previous_run_failed")[];
-            /** Attributions */
-            attributions?: string[];
             /** Items */
             items?: components["schemas"]["LayerManifestEntry"][];
         };
@@ -6338,6 +6370,26 @@ export interface operations {
         };
     };
     get_enums_api_v1_catalog_enums_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    list_grids_api_v1_catalog_grids_get: {
         parameters: {
             query?: never;
             header?: never;

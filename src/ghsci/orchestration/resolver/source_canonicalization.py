@@ -293,11 +293,12 @@ def validate_static_apply_config(
     # mirrors the region loader excluding its own provenance fields. The full
     # provenance still lives in the snapshot's ``config_json``.
     #
-    # Grid-PROCESSING knobs now live in the typed ``project_config.population``
-    # section (threaded by the resolver), so strip any that an older draft left
-    # in the source params — otherwise the stale value would override the typed
-    # section in the resolver's spread. This source selection carries SOURCE
-    # identity only (``fetch`` / ``source_path``).
+    # Lattice and value knobs now live in the typed ``aggregation`` /
+    # ``population`` sections (threaded by the resolver), so strip any that an
+    # older draft left in the source params — otherwise the stale value would
+    # override the typed section in the resolver's last-wins spread. This
+    # source selection carries SOURCE identity only (``fetch`` /
+    # ``source_path``).
     for _stale in (
         "original_filename",
         "size_bytes",
@@ -306,6 +307,7 @@ def validate_static_apply_config(
         "grid_method",
         "grid_size_m",
         "grid_crs",
+        "active_grid_name",
     ):
         pop_params.pop(_stale, None)
     if "source_path" in pop_params:
@@ -398,7 +400,7 @@ def validate_static_apply_config(
             region_params["path"] = staged_region
             staged_paths.append(staged_region)
 
-    if project_config.population.grid_method == "canonical":
+    if project_config.aggregation.method == "canonical":
         dataset_id = pop_params.get("dataset_id")
         semantics = pop_params.get("value_semantics")
         if not isinstance(dataset_id, str):

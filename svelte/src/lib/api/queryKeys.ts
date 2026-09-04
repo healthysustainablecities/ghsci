@@ -17,10 +17,15 @@ export const queryKeys = {
 	adminSweep: () => ['admin', 'users', 'sweep'] as const,
 	templates: () => ['templates'] as const,
 	catalogEnums: () => ['catalog', 'enums'] as const,
+	catalogGrids: () => ['catalog', 'grids'] as const,
 	catalogMetrics: () => ['catalog', 'metrics'] as const,
 	uploadProfiles: () => ['upload-profiles'] as const,
 	configSchema: () => ['config', 'schema'] as const,
 	regionPreview: (region: RegionInput | null) => ['region-preview', region] as const,
+	// Separate from regionPreview: the estimate varies by cell size, and folding
+	// grid_size_m into the shared key would churn every plain-preview call site.
+	regionGridEstimate: (region: RegionInput | null, gridSizeM: number | null) =>
+		['region-grid-estimate', region, gridSizeM] as const,
 
 	layers: (projectId: string) => ['layers', projectId] as const,
 	layersAll: () => ['layers'] as const,

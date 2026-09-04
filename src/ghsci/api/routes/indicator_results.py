@@ -46,6 +46,31 @@ router = APIRouter(prefix="/api/v1/projects", tags=["indicator-results"])
 _CACHE_CONTROL = "private, max-age=0, must-revalidate"
 
 
+def _reject_compute_intermediate(rs: Any) -> None:
+    """404 a result_set that succeeded without keeping rows.
+
+    Sample-grain result sets are compute intermediates: consumed in memory by
+    the grid rollup that follows them, never persisted (see
+    ``indicators/_ephemeral.py``). Serving one through this route would return
+    ``count: 0`` and a healthy 200 — indistinguishable from an indicator that
+    genuinely produced nothing, and the caller would plot the emptiness. The
+    portal never asks (its catalog indexes ``PORTAL_GRAINS`` only), so this is
+    a guard for direct API use, not a path the UI takes.
+    """
+    from ghsci.indicators._ephemeral import EPHEMERAL_LINEAGE_KEY
+    from ghsci.storage.errors import NotFoundError
+
+    grain = (rs.lineage_json or {}).get(EPHEMERAL_LINEAGE_KEY)
+    if grain is None:
+        return
+    raise NotFoundError(
+        f"result_set {rs.id} ({rs.indicator_slug}) is a {grain} compute "
+        "intermediate: it was computed and consumed in memory, and holds no "
+        "per-feature values to serve. Set GHSCI_PERSIST_SAMPLE_GRAIN=1 and "
+        "re-run to keep them."
+    )
+
+
 @router.delete(
     "/{project_id}/indicator-results", status_code=status.HTTP_204_NO_CONTENT
 )
@@ -385,6 +410,7 @@ async def get_indicator_result_values(
         project_backend = open_project_backend_or_404(request, project_id)
         rsid = IndicatorResultSetId(result_set_id)
         rs = project_backend.indicator_result.get_result_set(rsid)  # → 404 if absent
+        _reject_compute_intermediate(rs)
         values = project_backend.indicator_result.list_values_for_set(
             rsid, include_nulls=include_nulls
         )

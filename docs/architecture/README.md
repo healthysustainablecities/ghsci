@@ -102,6 +102,7 @@ flowchart TD
 | `24_INDICATOR_PERFORMANCE.md` | Required execution tiers, shared-artifact contract, result transport, geospatial rules, and automatic performance qualification for indicators |
 | `25_ANALYTICS_SNAPSHOTS.md` | Analytical snapshot formats, provenance and interoperability contracts |
 | `26_FRONTEND_PERFORMANCE.md` | Frontend bundle, network, interaction, memory, correctness and CI qualification rules |
+| `METHODOLOGY_DECISIONS.md` | Living register of the SCIENCE choices where more than one answer is defensible: what we do, why, the alternative stated fairly, the measurements, and what would change our mind. Read it before changing a `MethodologyPolicy` field |
 
 ## Design decisions already fixed
 

@@ -158,6 +158,17 @@ class IndicatorSummary(BaseModel):
     bounds; this proves BIT-IDENTITY — it is what lets an archived sweep serve
     as the frozen methodology baseline (``tests.sweep.baseline_diff``) without
     storing four orders of magnitude more artifact."""
+    intermediate: bool = False
+    """This indicator computed, and deliberately kept no rows to read.
+
+    Sample-grain results are compute intermediates (``indicators/_ephemeral``):
+    consumed in memory by the grid rollup that follows them, never persisted, so
+    ``/values`` 404s by design. Recorded as its own fact rather than folded into
+    ``error``, because "the endpoint refused, as designed" and "the endpoint
+    failed" are the same 404 to the driver and opposite facts to a reader — and
+    an invariant that treats the first as a failure would go red on every case
+    forever. Set ``GHSCI_PERSIST_SAMPLE_GRAIN=1`` to collect them anyway, which
+    is how a sweep proves bit-identity across the intermediate chain itself."""
     error: str | None = None
 
 
@@ -194,6 +205,17 @@ class CaseRecord(BaseModel):
     case_key: str
     region_key: str
     variant: str
+    methodology: str | None = None
+    """Which science methodology this arm ran under, when overridden.
+
+    ``None`` means the config default. Recorded because two arms of a
+    methodology comparison share a case key and a project by design — without
+    this the artifacts are indistinguishable."""
+    grid_size_m: float | None = None
+    """Analysis cell size when overridden, for the same reason as
+    ``methodology``: the resolution arms differ ONLY in this, so without it two
+    artifacts of a resolution comparison cannot be told apart and the report
+    cannot caption what it is comparing."""
     project_id: str
     started_at: str
     duration_s: float = 0.0

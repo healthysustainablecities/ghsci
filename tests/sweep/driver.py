@@ -57,6 +57,7 @@ import httpx
 import yaml
 
 from ghsci.api.app import create_app_from_deployment
+from ghsci.indicators.metrics import PORTAL_GRAINS
 from tests._support.live_server import live_server
 from tests._support.workflow_http import seed_draft, start_workflow, wait_for_workflow
 from tests.sweep.deployment import sweep_deployment
@@ -170,6 +171,8 @@ def run_case(
     *,
     deadline_s: float = DEFAULT_DEADLINE_S,
     force: bool = False,
+    methodology: str | None = None,
+    grid_size_m: float | None = None,
 ) -> CaseRecord:
     """One (region, variant) through the workflow API."""
     key = case_key(region.key, variant)
@@ -178,6 +181,8 @@ def run_case(
         case_key=key,
         region_key=region.key,
         variant=variant,
+        methodology=methodology,
+        grid_size_m=grid_size_m,
         project_id=pid,
         started_at=datetime.now(UTC).isoformat(),
     )
@@ -195,7 +200,9 @@ def run_case(
         record.duration_s = round(time.monotonic() - started, 3)
         return record
 
-    config = build_config(region, variant)
+    config = build_config(
+        region, variant, methodology=methodology, grid_size_m=grid_size_m
+    )
     seed_draft(client, pid, config)
 
     # The CLI's `--force` maps to recompute_policy=always: it replans every phase
@@ -344,12 +351,16 @@ def _fill_values(client: httpx.Client, pid: str, summary: IndicatorSummary) -> N
     keeping every value would multiply the artifact by four orders of magnitude
     to answer the same question.
     """
-    payload = _get_json(
-        client,
-        f"/api/v1/projects/{pid}/indicator-results/{summary.result_set_id}/values",
-        retry_409=True,
-    )
+    url = f"/api/v1/projects/{pid}/indicator-results/{summary.result_set_id}/values"
+    payload = _get_json(client, url, retry_409=True)
     if payload is None:
+        # A compute intermediate answers 404 by design: it kept no rows (see
+        # ``indicators/_ephemeral``). The rule is *imported*, not restated, so
+        # promoting a grain to the portal cannot leave a stale copy here. Under
+        # GHSCI_PERSIST_SAMPLE_GRAIN=1 the rows exist and this never runs.
+        if summary.result_grain not in PORTAL_GRAINS:
+            summary.intermediate = True
+            return
         summary.error = "values unavailable"
         return
     raw = payload.get("values") or {}
@@ -465,6 +476,31 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--base-url", default=None)
     parser.add_argument("--deadline-s", type=float, default=DEFAULT_DEADLINE_S)
     parser.add_argument(
+        "--methodology",
+        choices=["legacy_v0", "v1"],
+        default=None,
+        help=(
+            "override ProjectConfig.methodology for every case. Deliberately "
+            "not a variant: a variant changes the case key and therefore the "
+            "project and every feature id, leaving two arms with nothing to "
+            "align on. As an override both arms share one project, so a v0->v1 "
+            "diff compares methodologies rather than two unrelated ingests. "
+            "Pair it with --force, and send the two arms to the same "
+            "GHSCI_SWEEP_DIR."
+        ),
+    )
+    parser.add_argument(
+        "--grid-size-m",
+        type=float,
+        default=None,
+        help=(
+            "override PopulationConfig.grid_size_m (default 100). Re-tessellates "
+            "the region, so the cells are different features and no per-cell "
+            "delta exists across two runs — the region-grain city figures are "
+            "what is comparable."
+        ),
+    )
+    parser.add_argument(
         "--force",
         action="store_true",
         help=(
@@ -502,6 +538,8 @@ def main(argv: list[str] | None = None) -> int:
                         variant,
                         deadline_s=args.deadline_s,
                         force=args.force,
+                        methodology=args.methodology,
+                        grid_size_m=args.grid_size_m,
                     )
                 except Exception as exc:  # noqa: BLE001 — isolation is the point
                     # One region that cannot resolve must not cost the other
@@ -510,6 +548,8 @@ def main(argv: list[str] | None = None) -> int:
                         case_key=key,
                         region_key=region.key,
                         variant=variant,
+                        methodology=args.methodology,
+                        grid_size_m=args.grid_size_m,
                         project_id=project_id_for(key),
                         started_at=datetime.now(UTC).isoformat(),
                         error=f"{type(exc).__name__}: {exc}",

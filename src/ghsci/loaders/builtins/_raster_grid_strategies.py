@@ -23,6 +23,7 @@ import shapely.geometry
 from ghsci.loaders.builtins._grid_allocation import (
     MAX_MATERIALIZED_GRID_CELLS,
     allocate_off_frame,
+    estimate_retained_cells,
 )
 from ghsci.loaders.builtins._grid_registry import GridDefinition
 from ghsci.loaders.builtins._raster_grid_core import emit_cell, representative_cells
@@ -117,13 +118,32 @@ def emit_metric_regular_grid(
     bottom_row, right_col = grid_definition.indices_for(max_x, min_y)
     rows = range(top_row, bottom_row + 1)
     cols = range(left_col, right_col + 1)
-    candidate_count = len(rows) * len(cols)
-    if candidate_count > MAX_MATERIALIZED_GRID_CELLS:
+    # The memory ceiling guards what the batch RETAINS — cells intersecting the
+    # region polygon — so estimate from the polygon's area and perimeter, not
+    # the bbox row×col product: a city in a diagonal bbox (Mexico City) burns
+    # bbox corners on sierra and desert that cost loop time but zero retention.
+    estimated_retained = estimate_retained_cells(
+        region_metric.area, region_metric.length, gsize
+    )
+    if estimated_retained > MAX_MATERIALIZED_GRID_CELLS:
         raise ValueError(
-            "RasterGridLoader: metric_regular would materialise "
-            f"{candidate_count:,} candidate cells, over the "
+            "RasterGridLoader: metric_regular would retain an estimated "
+            f"{estimated_retained:,} grid cells, over the "
             f"{MAX_MATERIALIZED_GRID_CELLS:,} city-scale ceiling. Use a coarser grid, a "
             "smaller region, or staged continental processing."
+        )
+    # Separate CPU bound on the scan itself: the fishnet loop still visits every
+    # bbox cell, and a degenerate region (a long sliver, an adversarial WKT) can
+    # pass the area check with an enormous bbox. 16× the memory ceiling is a few
+    # minutes of shapely work, not hours.
+    candidate_count = len(rows) * len(cols)
+    if candidate_count > 16 * MAX_MATERIALIZED_GRID_CELLS:
+        raise ValueError(
+            "RasterGridLoader: metric_regular would scan "
+            f"{candidate_count:,} bounding-box cells for an estimated "
+            f"{estimated_retained:,} retained — the region's shape makes the "
+            "fishnet scan intractable at this grain. Use a coarser grid or a "
+            "more compact region."
         )
 
     candidate_cells: list[tuple[int, int, Any]] = []  # (col, row, cell_metric)

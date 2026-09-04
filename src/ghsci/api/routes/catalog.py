@@ -63,6 +63,25 @@ def get_enums(request: Request) -> Response:
     return _etagged(payload.model_dump(mode="json"), request)
 
 
+@router.get("/grids")
+def list_grids(request: Request) -> Response:
+    """The registered canonical lattices (the ``aggregation`` resolution ladder).
+
+    The grid registry is the single source of truth — the UI's resolution
+    selector renders from this instead of hardcoding grains. Registry entries
+    are append-only and change only on app release, so the catalog cache
+    posture applies. Ordered fine→coarse so clients render in array order."""
+    from ghsci.loaders.builtins._grid_registry import registered_grids
+
+    items = [
+        {"name": name, "cell_size_m": grid.cell_size_m, "crs": grid.crs}
+        for name, grid in sorted(
+            registered_grids().items(), key=lambda kv: kv[1].cell_size_m
+        )
+    ]
+    return _etagged({"items": items}, request)
+
+
 @router.get("/metrics", responses={200: {"model": PublishedMetricsResponse}})
 def list_metrics(request: Request) -> Response:
     """The **portal metric catalog** — one entry per conceptual indicator, carrying

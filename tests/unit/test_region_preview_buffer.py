@@ -48,3 +48,24 @@ def test_preview_has_no_buffer_when_buffer_zero() -> None:
     summary = preview_region(_request(0.0), geocoder=None, deployment=None)
     assert summary.geometry_geojson is not None
     assert summary.buffer_geojson is None
+
+
+@pytest.mark.unit
+def test_preview_estimates_grid_cells_and_stays_quiet_under_the_ceiling() -> None:
+    # ~14×13 km at the default 100 m grain: ~20k cells, well under 250k.
+    summary = preview_region(_request(0.0), geocoder=None, deployment=None)
+    assert summary.estimated_grid_cells is not None
+    assert 10_000 < summary.estimated_grid_cells < 40_000
+    assert summary.grid_cell_warning is None
+
+
+@pytest.mark.unit
+def test_preview_warns_when_the_grain_would_bust_the_ceiling() -> None:
+    """The mid-pipeline loader refusal must be announced at region-preview
+    time: same estimator, same ceiling, phrased as a warning field."""
+    request = _request(0.0).model_copy(update={"grid_size_m": 5.0})
+    summary = preview_region(request, geocoder=None, deployment=None)
+    assert summary.estimated_grid_cells is not None
+    assert summary.estimated_grid_cells > 250_000
+    assert summary.grid_cell_warning is not None
+    assert "ceiling" in summary.grid_cell_warning

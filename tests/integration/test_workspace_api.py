@@ -44,7 +44,6 @@ def test_workspace_manifest_is_one_stable_capability_read(tmp_path: Path) -> Non
         }
         assert body["actions"] == ["run_workflow"]
         assert body["prepared_layers"]["status"] == "absent"
-        assert body["prepared_layers"]["attributions"] == []
         assert body["map_indicators"]["status"] == "absent"
         assert body["city_indicators"]["status"] == "absent"
         assert body["reports"] == {"status": "absent", "items": []}

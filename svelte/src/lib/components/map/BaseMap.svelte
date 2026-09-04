@@ -31,8 +31,7 @@
 		showStyleControl = false,
 		styleOptions = OPENFREEMAP_STYLES,
 		class: className = 'h-full w-full',
-		children,
-		dataAttributions = []
+		children
 	}: {
 		map?: MlMap;
 		style?: string;
@@ -53,11 +52,6 @@
 		styleOptions?: BasemapStyleOption[];
 		class?: string;
 		children?: Snippet;
-		/** Attribution lines for the DATA drawn on this map (the layers manifest
-		 *  reports them per project). OpenStreetMap is ODbL and GTFS feeds carry
-		 *  their own terms, so a produced map has to credit its sources; these
-		 *  merge with the basemap style's own attribution in one control. */
-		dataAttributions?: string[];
 	} = $props();
 
 	let errorMessage = $state<string | null>(null);
@@ -118,13 +112,9 @@
 		attributionControl={false}
 		onerror={onMapError}
 	>
-		<!-- The ONLY attribution control: maplibre adds one by default, which is
-		     why the default is disabled above — two would simply stack. This one
-		     renders the basemap style's own credit (maplibre reads it from the
-		     style's sources) PLUS the project's data sources. `compact` so a
-		     phone keeps its map; the credit is one tap away and always present,
-		     which is what the licence asks for. -->
-		<AttributionControl compact customAttribution={dataAttributions} />
+		<!-- The basemap style owns the map attribution. Project-source citations
+		     remain attached to their source records on the Data page. -->
+		<AttributionControl compact />
 		{@render children?.()}
 	</MapLibre>
 

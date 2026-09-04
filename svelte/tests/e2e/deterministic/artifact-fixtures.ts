@@ -263,7 +263,6 @@ export async function installArtifactFixture(
 					status: artifactStatus(scenario.mapLayers),
 					generation: scenario.hasLayers ? 'fixture-generation-1' : null,
 					reason_codes: scenario.reasons ?? [],
-					attributions: [],
 					items: layerItems
 				},
 				map_indicators: {

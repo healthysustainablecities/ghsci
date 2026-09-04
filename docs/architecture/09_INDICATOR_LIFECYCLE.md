@@ -175,6 +175,23 @@ Composition:
 
 The hash is **not** the same as `input_fingerprint`. The manifest fingerprints the registry; `input_fingerprint` (defined in `06_CANONICAL_DATA_MODEL.md`) fingerprints a single execution.
 
+## Compute intermediates (which results are kept at all)
+
+Not every result set keeps rows. An indicator whose `result_grain` is outside `PORTAL_GRAINS` (`grid_cell`, `region`) is a **compute intermediate**: it runs, validates every value against its declared contract, opens and completes a result set with full lineage — and holds its values in a run-scoped store instead of writing them to `curated.indicator_result`.
+
+Today that is the fifteen `sample_point` indicators — five distance producers, five access scores, two neighbourhood densities, three composites. They are 85–93 % of every persisted indicator row on a metro-scale project (London: 66.5 M of 74.3 M), no baked tile carries a sample-grain attribute, and the published data dictionary reports at city and grid scale only. Each exists to feed one of the four grid rollups that terminate its chain.
+
+The rule is the publication rule, not a slug list: a new sample-grain indicator is intermediate the day it is authored, and promoting a grain to the portal makes its results durable with no code change.
+
+What this does and does not change:
+
+- **Values are unchanged by construction.** Same kernels, same dependency edges, same validation. It is a persistence decision, so it carries no methodology version and behaves identically under `legacy_v0` and `v1`.
+- **One measured exception.** A grid rollup over an intermediate aggregates in Python (the path scenarios already use) rather than as a SQL `AVG`, and floating-point summation is not associative. Measured on Monaco, same project database, only the code differing: 31 of 49 (case, slug) pairs bit-identical, 13 intermediates with no rows to compare, and 5 rollups shifted by 1–2 units in the last place — `local_nh_population_density`, `local_nh_intersection_density`, `local_walkability`, `pop_nh_intersection_density`, `pop_walkability`. `local_daily_living` is unaffected because its inputs are small integers, which sum exactly in any order. Exact reproduction of DuckDB's summation is not attainable without keeping the rows, and 3×10⁻¹⁶ is fifteen orders of magnitude below the metre- and percent-scale uncertainty of the underlying method.
+- **Reads fail closed.** A consumer that asks for values the run cannot produce raises; it is never served the empty container the repository would have returned. `/indicator-results/{id}/values` answers 404 for an intermediate rather than 200 with `count: 0`.
+- **Repeat runs stay cheap.** The duplicate guard short-circuits the whole chain as before. When only a downstream changed, the guard still skips the producer, and the store holds a thunk that recomputes its kernel on demand — nothing recomputes unless a consumer needs it.
+
+`GHSCI_PERSIST_SAMPLE_GRAIN=1` restores persistence for research use, and is how a sweep proves bit-identity across the intermediate chain itself. Certification fixtures must be seeded with it: `_assert_mean_parity` re-derives the grid mean from the upstream's persisted rows and needs them to exist.
+
 ## Retention and cleanup
 
 V1 keeps `deprecated` rows indefinitely. A retention policy can later move deprecated definitions to `removed` once their referenced result sets are beyond a project-defined retention window. Retention is project-level configuration, not per-indicator metadata.

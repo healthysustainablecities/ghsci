@@ -156,6 +156,33 @@ def test_population_upload_provenance_stripped_from_canonical_params(
 
 
 @pytest.mark.unit
+def test_stale_lattice_keys_stripped_from_canonical_params(tmp_path: Path) -> None:
+    """Lattice knobs left in ``sources.population.params`` by an older draft
+    must be stripped — they would otherwise override the typed ``aggregation``
+    section in the resolver's last-wins spread. ``active_grid_name`` was
+    missing from the strip list and is the regression pinned here."""
+    pop = tmp_path / "pop.tif"
+    _make_pop_raster(pop)
+    config = make_project_config(
+        name="stale",
+        codename="stale",
+        population=make_population_source(
+            params={
+                "source_path": str(pop),
+                "validate_as_cog": False,
+                "grid_method": "canonical",
+                "grid_size_m": 9999.0,
+                "active_grid_name": "stale_lattice",
+            }
+        ),
+        osm=make_osm_source(),
+    )
+    result = validate_static_apply_config(config)
+    for stale in ("grid_method", "grid_size_m", "grid_crs", "active_grid_name"):
+        assert stale not in result.canonical_pop_params
+
+
+@pytest.mark.unit
 def test_missing_population_source_path_raises_actionable_error() -> None:
     """A project with no population raster yet must fail apply with a clear,
     actionable message (a typed 4xx, not a 500) telling the user to upload one."""

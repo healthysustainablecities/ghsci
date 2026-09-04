@@ -567,6 +567,24 @@ def _result_snapshot_failures(
 
 
 def _assert_mean_parity(con: Any, result_set_id: UUID) -> None:
+    # The oracle below re-derives the grid mean from the upstream's persisted
+    # sample-point rows. Those are a compute intermediate now (see
+    # indicators/_ephemeral.py) and a fixture regenerated under the default
+    # settings has none — every grid cell would then read as a mismatch, which
+    # says nothing about the aggregation this function exists to check. Seed
+    # certification fixtures with GHSCI_PERSIST_SAMPLE_GRAIN=1 so the
+    # independent check keeps its independent input.
+    upstream_rows = con.execute(
+        "SELECT count(*) FROM curated.indicator_result ir "
+        "JOIN curated.indicator_result_set rs ON rs.id = ir.result_set_id "
+        "WHERE rs.indicator_slug='sp_walkability_index' AND rs.status='succeeded'"
+    ).fetchone()[0]
+    if not upstream_rows:
+        raise AssertionError(
+            "mean parity cannot be checked: sp_walkability_index kept no rows in "
+            "this fixture. Re-seed it with GHSCI_PERSIST_SAMPLE_GRAIN=1 so the "
+            "grid mean has an independent oracle to be compared against."
+        )
     mismatch = con.execute(
         "WITH expected AS ("
         " SELECT fr.parent_feature_id AS feature_id, AVG(ir.value_numeric) AS value "

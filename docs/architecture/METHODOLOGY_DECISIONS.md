@@ -1,0 +1,354 @@
+# Methodology decisions and open questions
+
+A living register of the **science** choices this platform makes, why it makes
+them, and what would change them. It is not a changelog and not a limitations
+list — [`ACCESSIBILITY_ANALYSIS_PIPELINE.md`](ACCESSIBILITY_ANALYSIS_PIPELINE.md)
+states what the engine supports today. This document exists for the questions
+where more than one defensible answer exists and we picked one.
+
+Each entry records the same five things, because an entry missing any of them
+is an opinion rather than a decision:
+
+1. **What we do** — the shipped behaviour.
+2. **Why** — the reasoning, including the reference implementation where one exists.
+3. **The alternative** — what else is defensible, stated fairly.
+4. **Evidence** — measurements, not intuitions.
+5. **What would change our mind** — the concrete thing that would flip it.
+
+New entries go at the end. An entry that gets revisited is edited in place with
+a dated note, so the reasoning stays next to the decision rather than
+scattering into commit messages nobody re-reads.
+
+The mechanism for changing any of these safely is
+[`methodology.py`](../../src/ghsci/indicators/methodology.py): one project-level
+switch resolving to a frozen `MethodologyPolicy`. A science change lands as a
+new policy field, never as a silent edit to a kernel.
+
+---
+
+## 1. Access to a park: proximity, not inferred entrances
+
+**What we do.** A polygon destination (open space) expands to pseudo entry
+points every `open_space_entry_interval_m` (20 m) along its exterior ring, and
+those points are kept only if they lie within `open_space_network_gate_m`
+(30 m) of a routable edge. Distance to the park is the network distance to the
+nearest surviving point. Both values are policy fields, tunable per methodology
+version.
+
+**Why.** This reproduces the published GHSCI method exactly. The reference
+implementation ([`global-indicators`](https://github.com/healthysustainablecities/global-indicators),
+`process/subprocesses/_06_open_space_areas_setup.py`) is:
+
+```sql
+-- Generate a point every 20m along a park outlines:
+SELECT ST_LineInterpolatePoint(geom, fraction) ... FROM aos_line;
+
+-- Create table of points within 30m of lines (should be your road network)
+AND ST_DWithin(n.geom, l.geom, 30);
+```
+
+There is **no entrance concept anywhere in the legacy codebase** — `entrance`
+does not appear in it. The 30 m gate is not slop, and this is the part that is
+easy to get wrong: a road **centreline** never coincides with a park boundary.
+Carriageway width, footway offset and digitisation put metres between them. The
+tolerance is the published allowance for that gap, and without it a park with a
+road along its entire frontage is unreachable.
+
+**The alternative.** Entrance-based access, and the literature is clear that it
+is the more realistic model — when entrance data exist. It is "mainly
+applicable to areas close to large urban parks connected by road networks"
+([Access to urban parks: comparing three GIS-based approaches](https://www.sciencedirect.com/science/article/pii/S0198971521001204)).
+The industry treats entrances as **data, not inference**: Ordnance Survey Open
+Greenspace ships an `AccessPoint` layer alongside its polygons precisely because
+you cannot derive entrances from geometry. OSM has `entrance=*` and
+`barrier=gate`, but park coverage is sparse — and those tags do not currently
+survive our OSM prefilter.
+
+**Evidence.** An entrance-first model was implemented (crossings of routable
+edges with the polygon boundary define entrances; frontage overlaps sampled at
+20 m; polygons with no crossing fall back to the sampled boundary and are
+flagged `low_coverage`). Measured across the full nine-city sweep corpus, both
+arms run into one data directory against the same projects so the only
+difference is the methodology — `pop_pct_access_500m_public_open_space_large_score`:
+
+| city | published method | entrance-first | change |
+|---|---|---|---|
+| monaco | 48.81 | 23.89 | **−51.1 %** |
+| port-louis | 1.29 | 0.93 | −28.1 % |
+| andorra-la-vella | 63.24 | 54.21 | −14.3 % |
+| vaduz | 80.00 | 69.83 | −12.7 % |
+| podgorica | 28.99 | 25.40 | −12.4 % |
+| ljubljana | 46.53 | 41.45 | −10.9 % |
+| reykjavik | 29.65 | 27.99 | −5.6 % |
+| nicosia | 33.87 | 32.31 | −4.6 % |
+| valletta | 93.56 | 93.87 | +0.3 % |
+
+**Eight of nine cities lose access, median −12.4 %.** The direction is
+essentially universal, so this is a systematic downward bias rather than
+per-city noise, and it is not explained by better data — the destination set is
+identical, only the test for which boundary points count changed.
+
+The legacy config ships the 25-city reference distribution for this indicator:
+**p25 = 24.60, p50 = 46.75, p75 = 62.81**. The published method puts Monaco at
+the median of that distribution; the entrance-first model puts it at the bottom
+quartile. A change that moves cities down a published reference distribution
+needs to be right for reasons better than plausibility.
+
+The mechanism is the strictness of the test rather than the idea. A crossing is
+a geometric intersection, so a road running *alongside* a park contributes
+nothing, while a single footpath clipping the boundary **suppresses the
+fallback entirely** — collapsing a park's access to that one path. A one-metre
+digitisation gap, not a fence, was doing the work.
+
+**Decision (2026-09-03).** Keep the published method. `entrance_first` stays a
+policy field, defaults `False` in every shipped version, and the implementation
+stays covered by tests against an explicitly constructed policy so it cannot rot
+and cannot be switched on untested.
+
+**What would change our mind.** Real entrance data. In order of preference:
+
+1. An access-point dataset where one exists (OS Open Greenspace and equivalents).
+2. Mapped `entrance=*` / `barrier=gate` nodes, which first requires them to
+   survive the OSM prefilter — a recorded data-plumbing follow-up.
+3. Failing both, an entrance model that **adds** crossings to the tolerance-gated
+   frontage rather than replacing it, so a single crossing cannot suppress a
+   park's whole street frontage. This is the cheapest honest improvement and the
+   likely shape of any future work here.
+
+Any of these should be measured against the published reference distribution
+before shipping, not just against the previous release.
+
+---
+
+## 2. The analysis grain moves the answer more than the methodology does
+
+**What we do.** A uniform 100 m metric fishnet (`PopulationConfig.grid_size_m`),
+with area-weighted, mass-conserving population allocation.
+
+**Why.** It is the default a tester gets, its geometry is independent of the
+population product, and 100 m matches the source resolution of the default
+population raster.
+
+**Evidence.** Monaco, same methodology, only the cell size changed:
+
+| indicator | 100 m | 250 m | change |
+|---|---|---|---|
+| `pop_walkability` | 0.4353 | 0.1951 | **−55%** |
+| `pop_nh_intersection_density` | 192.1 | 153.0 | −20% |
+| `pop_nh_pop_density` | 14,280 | 11,760 | −18% |
+| `region_population` | 32,972 | 31,984 | −3.0% |
+
+The grain moves walkability further than the entire v0→v1 methodology overhaul
+does. This matches the literature's finding that the distance threshold and the
+transport mode matter more to an accessibility answer than the choice of
+destination model.
+
+**Consequence.** Figures are comparable across cities only at a common cell
+size. Any cross-city comparison must state its grain, and the 25-city reference
+distribution is only meaningful against runs at the grain it was computed for.
+
+**Open question.** The 3.0 % drift in `region_population` between grains should
+not happen if allocation were perfectly mass-conserving. It is small, but it is
+the population denominator under every population-weighted indicator. Worth
+isolating: it may be boundary-cell clipping rather than the allocation itself.
+
+---
+
+## 3. Binary 500 m threshold
+
+**What we do.** A destination is accessible or not, at 500 m network distance.
+`soft_threshold` (a Higgs et al. 2019 sigmoid) exists and is opt-in.
+
+**Why.** The published method is binary at 500 m, and the slugs
+(`pct_access_500m_*`) are a parity contract pinned across baked tiles,
+baselines and the portal.
+
+**The alternative.** A continuous decay is more defensible as a model of
+behaviour — nobody's willingness to walk falls off a cliff at 500 m.
+
+**What would change our mind.** A decision to publish under a new indicator
+name. The threshold cannot change under the existing slugs without silently
+redefining a published figure; the naming limitation is already recorded on
+`GridAccessibilityParams`.
+
+---
+
+## 4. Distance, not travel time
+
+**What we do.** Directed routing minimises **distance**. No speeds, no turn
+restrictions, no elevation or traffic stress.
+
+**Why.** Pedestrian access over short ranges is well modelled by distance, and
+the published method is distance-based.
+
+**Evidence.** R5 cross-validation (`tests/validation/`) shows walking distances
+agree with an independent engine to a median 0.1 % (r = 1.000, 12 Florence
+routes). The same comparison shows cycling diverging by a median 29 %
+(r = 0.75) — because R5's bike router optimises traffic-stress comfort, which
+is a different question, not a bug in either engine.
+
+**Consequence.** Cycling and driving profiles remain rejected for indicator
+computation. The directed engine is built and guarded.
+
+**What would change our mind.** A distance-mode reference engine, or a
+hand-audited sample, able to certify directed routing the way R5 certifies
+walking.
+
+---
+
+## 5. Sample points are a support, not a population
+
+**What we do.** Street sample points at a fixed interval are the origin support
+for the walkability chain; under v1 `dedup_junctions` collapses coincident
+points at junctions.
+
+**Why.** The support should sample routable street length evenly. Coincident
+junction points overweight junctions.
+
+**Evidence.** Monaco: `urban_sample_point_count` 6,575 → 4,593 (−30 %) under
+v1. That is a change to the *support*, not to anyone's access, and it is why
+that indicator moving is not evidence of a science regression.
+
+**Consequence.** Sample-point counts are not comparable across methodology
+versions, and are not published (`sample_point` is not a portal grain — those
+results are compute intermediates and are no longer persisted at all).
+
+---
+
+## 6. Walkability is a within-city z-score, so the support moves it
+
+**What we do.** `sp_walkability_index` sums the z-scores of three components
+(population density, intersection density, daily living) against **this city's
+own** sample-point mean and standard deviation. `pop_walkability` is then the
+population-weighted mean of the grid-cell average of that.
+
+**Why.** It reproduces the published method
+(`_11_neighbourhood_analysis.calculate_sample_point_indicators`, formula
+`sum_of_z_scores`). A within-city z-score answers "which parts of this city are
+relatively walkable", which is the question the choropleth is for.
+
+**The consequence, which is easy to miss.** The z-score's reference is the
+distribution over sample points. Change *which points are in the support* and
+every z-score moves, even where nobody's actual environment changed. Population
+weighting then does not cancel it: a within-city z-score has mean zero over the
+support by construction, so a positive `pop_walkability` says the populated
+parts score above the support's mean — and shifting the support shifts that
+reading directly.
+
+**Evidence.** v0 against v1 across the nine-city corpus, with the open-space
+model held at the published one so it cannot confound. **In index units, not
+percentages** — see below for why that distinction is the whole point:
+
+| city | v0 | v1 | shift |
+|---|---|---|---|
+| ljubljana | 0.860 | 1.058 | +0.198 |
+| vaduz | 0.626 | 0.820 | +0.194 |
+| podgorica | 0.792 | 0.952 | +0.160 |
+| andorra-la-vella | 0.900 | 1.033 | +0.133 |
+| nicosia | 0.556 | 0.685 | +0.130 |
+| reykjavik | 0.662 | 0.750 | +0.087 |
+| port-louis | 0.641 | 0.707 | +0.065 |
+| valletta | −0.063 | −0.038 | +0.026 |
+| monaco | 0.414 | 0.435 | +0.021 |
+
+**Median +0.13 index units.** The index sums three z-scores, so its
+sample-point spread is on the order of 1.7 (independent components) to 3
+(perfectly correlated). The shift is therefore roughly **0.05–0.08 standard
+deviations** — consistently positive, and small.
+
+**A correction, recorded because the mistake is instructive.** This entry first
+reported the same data as "+20.2 % median, +5.2 % … +40.4 %" and attributed it
+to junction dedup. Both halves were wrong.
+
+*The percentage was the wrong statistic.* A percentage needs a ratio scale, and
+this index has no meaningful zero — it is centred near zero by construction and
+freely negative. Valletta topped the movers table at **+40 %** on an absolute
+shift of 0.026, roughly a sixtieth of the index's spread: the ranking was
+measuring proximity to the origin. The report now picks its statistic from the
+indicator's declared `valid_min` and ranks ratio-scale and index indicators in
+separate tables.
+
+*The attribution did not survive checking.* The correlation between a city's
+sample-point change and its walkability shift is **r = 0.27** — nothing — and
+the sign is wrong for that story: Monaco has the largest sample-point drop
+(−30.1 %) and the smallest walkability shift (+0.021). Junction dedup is not
+the driver.
+
+**Decomposed (Vaduz, 2026-09-03).** The region figure decomposes exactly:
+
+    pop_walkability = sum_c (population-weighted mean_c − mu_c) / sigma_c
+
+so each component contributes one term, and a term can move for exactly three
+reasons — the component's weighted mean moved, the sample-point mean it is
+measured against moved, or the spread it is divided by moved. `mu` and `sigma`
+live at sample-point grain, so this needed a run with
+`GHSCI_PERSIST_SAMPLE_GRAIN=1`. The reconstruction was checked against the
+stored figure before anything was read into it: **+0.6260 against a stored
+0.626 (v0), +0.8198 against 0.8198 (v1)** — exact in both arms.
+
+| component | pop-weighted mean | mu (the yardstick) | sigma | term |
+|---|---|---|---|---|
+| pop_density | 1614.0 → **1602.7** | 1525.3 → **1475.7** | 368.4 → 415.9 | +0.241 → +0.305 |
+| intersection_density | 162.1 → **161.8** | 159.7 → **158.2** | 12.6 → 14.5 | +0.194 → +0.251 |
+| daily_living | 1.818 → **1.778** | 1.653 → **1.547** | 0.866 → 0.878 | +0.191 → +0.264 |
+
+**Every one of walkability's three inputs went DOWN, and walkability went UP.**
+
+That is the finding. The population-weighted means all fell — pop density
+−0.7 %, intersections −0.2 %, daily living −2.2 % (the last is real: PR6's
+connector charging makes distances honestly longer). But `mu` fell further in
+every case (−3.2 %, −0.95 %, −6.4 %), so populated areas ended up further above
+a yardstick that had dropped beneath them. For pop_density the numerator gap
+grew 88.8 → 127.0 (+43 %) while sigma grew only +13 %.
+
+**The city did not become more walkable. The reference distribution moved.**
+
+`mu` fell because the support's *composition* changed, and both v1 network
+changes push the same way: junction dedup removes points clustered at
+intersections (dense, high-intersection places) and component retention adds
+peripheral segments from small components (sparse places). Both drag `mu` down;
+retention also widens `sigma` by 13–15 % on the densities. Note this refines
+rather than restores the earlier claim — dedup contributes through
+*composition*, not through the count reduction, which is why the correlation
+with sample-point count was only r = 0.27. Separating dedup's share from
+retention's would need a third arm with one disabled, which has not been
+measured.
+
+All three components contribute almost equally (+0.064, +0.057, +0.073) — the
+signature of a support-wide effect rather than anything specific to one input.
+
+**What this settles.** Walkability's scale is defined by whatever the support
+happens to be, so **a v0 figure and a v1 figure are not comparable even though
+both publish under the same slug**. Vaduz is the worked example: a reader
+comparing the two would see a 31 % improvement in a city where all three
+underlying measures got slightly worse. That is a property of a within-city
+z-score, not a defect v1 introduced — but v1 is what makes it visible.
+
+**What would change our mind.** The decomposition raises this from a caveat to
+something worth fixing. Two options:
+
+1. **A fixed reference distribution.** The bundled 25-city benchmark already
+   exists as `sp_walkability_index`'s opt-in `reference="benchmark"` mode. Using
+   it makes the scale independent of the support, so the number means the same
+   thing across versions and across cities. It also changes what the index *is*
+   — a position against 25 reference cities rather than against this city — and
+   the bundled mean/sd were computed under the legacy method, so they would need
+   recomputing before they could carry a v1 run.
+2. **Say so at the point of publication.** State wherever walkability is shown
+   that its scale is city- and support-relative and that values from different
+   methodology versions cannot be compared. Cheap, honest, and it does not
+   change any number.
+
+Option 2 is the minimum and should happen regardless. Option 1 is the real fix
+and is a research decision, not an engineering one.
+
+---
+
+## Reviewing this document
+
+Read it before changing any `MethodologyPolicy` field, and add an entry when a
+new field is added. The test
+`test_the_stamping_sentinel_is_not_the_product_default` guards a related trap:
+`DEFAULT_METHODOLOGY` is the *stamping sentinel* (an absent key means
+`legacy_v0` by definition, forever) and is not the product default, which is
+`ProjectConfig.methodology`. Only the latter may move.

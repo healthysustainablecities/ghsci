@@ -4,5 +4,6 @@
   "path": "data/baselines/v0_sweep_9f358c5d/run.jsonl",
   "sha256": "2c6223b0087b3f4604bb07217c087dcf3576fc3bb6f9be4093eb0b77bd917828",
   "cases": 9,
+  "superseded": "Its GHSCI_SWEEP_DIR no longer exists, and values_sha256 covers per-database feature ids, so this artifact can no longer be diffed against anything: every slug reports a difference, including ones no methodology change can touch. Kept as a record of what v0 produced (counts, extremes), NOT as a comparison oracle. For parity, run both arms into ONE data dir and diff those two outputs — see the baseline_diff module docstring.",
   "note": "Archived from a clean detached worktree at the named commit (tracked tree byte-clean; the server's '-dirty' stamp reflects only an untracked sweep log). 8 cases in one driver run, vaduz re-run alone after a transient 2h OSM-fetch hang hit the 7200s worker wall-clock; the retried record is spliced in. The artifact is gitignored; this pointer lets tests.sweep.baseline_diff locate and digest-verify it on the machine that holds it."
 }
