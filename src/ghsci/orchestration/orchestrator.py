@@ -473,6 +473,10 @@ class Orchestrator:
         loader_failed = False
         any_failed = False
         cancelled = False
+        # Access-time cutoff for the post-run artifact retention: every Tier-2
+        # artifact the current configuration needs is built or touched after
+        # this stamp (prefetch included — it starts inside this dispatch).
+        dispatch_started = datetime.now(UTC)
 
         runner = LoaderRunner(
             project_backend=self._project,
@@ -757,6 +761,17 @@ class Orchestrator:
         if indicators_failed:
             any_failed = True
 
+        # Post-success retention, both best-effort (a failed prune never
+        # touches the run status — same discipline as serving artifacts):
+        # result history right after its supersessions became real (the
+        # publish above), stale Tier-2 artifacts only when this run exercised
+        # the full loader chain — an indicator-only run touches no loader
+        # artifacts, so pruning on it would read the whole tree as stale.
+        if not indicators_failed and not cancelled and indicator_result_sets:
+            self._prune_superseded_results()
+        if not cancelled and plan.loader_classes:
+            self._prune_stale_project_artifacts(accessed_before=dispatch_started)
+
         if cancelled:
             return "cancelled"
         if any_failed:
@@ -767,6 +782,72 @@ class Orchestrator:
                 return "failed"
             return "partial_success"
         return "succeeded"
+
+    def _prune_superseded_results(self) -> None:
+        """Drop result history no reader can reach, now that this run published.
+
+        The publish a moment ago is the exact event that makes older sets dead
+        (retention keeps the published generation, the newest succeeded set per
+        (indicator, scenario, mode), and anything non-terminal — see
+        ``prune_result_history``). Running it here keeps each project's result
+        table at its steady-state minimum without an operator reclaim. The
+        DuckDB file does not shrink on delete; it stops growing instead —
+        freed blocks are reused by the next run, and the explicit reclaim
+        endpoint remains the way to hand bytes back to the filesystem.
+        """
+        from ghsci.indicators._ephemeral import ephemeral_slugs_to_grain
+
+        try:
+            report = self._project.indicator_result.prune_result_history(
+                ephemeral_slugs_to_grain=ephemeral_slugs_to_grain(), dry_run=False
+            )
+        except Exception:  # noqa: BLE001 - retention is fail-open
+            _log.exception("post-publish result retention failed; run unaffected")
+            return
+        if report.superseded_sets_deleted or report.ephemeral_rows_deleted:
+            _log.info(
+                "post-publish retention: %d superseded set(s) (%d rows), "
+                "%d legacy ephemeral row(s) removed",
+                report.superseded_sets_deleted,
+                report.superseded_rows_deleted,
+                report.ephemeral_rows_deleted,
+            )
+
+    def _prune_stale_project_artifacts(self, *, accessed_before: datetime) -> None:
+        """Reap Tier-2 artifacts of configurations this project no longer has.
+
+        Everything the current configuration needs was built or touched after
+        ``accessed_before`` (catalog hits and manifest rehydration both stamp
+        access), so older artifacts under this project's root belong to
+        superseded configs. Worst case of pruning wrongly is a rebuild from
+        Tier-1 sources — compute, never data. No-op without an artifact root
+        or a bound catalog (then nothing durable accumulated to prune).
+        """
+        if self._artifact_root is None:
+            return
+        if not self._cache_enabled or self._cache_catalog_path is None:
+            return
+        try:
+            from ghsci.cache import artifact_cache_for
+            from ghsci.cache.maintenance import prune_stale_project_artifacts
+
+            repository = artifact_cache_for(
+                str(self._cache_catalog_path.resolve())
+            ).repository
+            result = prune_stale_project_artifacts(
+                self._artifact_root,
+                repository,
+                accessed_before=accessed_before,
+            )
+        except Exception:  # noqa: BLE001 - retention is fail-open
+            _log.exception("post-run artifact retention failed; run unaffected")
+            return
+        if result.artifacts_removed:
+            _log.info(
+                "post-run artifact retention: %d stale artifact(s) removed (%d bytes)",
+                result.artifacts_removed,
+                result.bytes_before - result.bytes_after,
+            )
 
     def _start_source_prefetch(
         self, remaining: list[type], loader_results: dict[str, Any]

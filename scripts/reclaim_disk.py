@@ -7,6 +7,11 @@ the rowless-by-design change (#341) stopped writing but never removed. DuckDB
 frees deleted blocks for reuse yet never shrinks the file, so the prune is
 paired with a copy-and-swap compaction.
 
+Since the post-publish retention hook, every successful run prunes its own
+superseded history, so this script's prune step mostly matters for pre-hook
+debt; the compaction — returning freed pages to the filesystem — remains
+something only an offline pass (or the admin reclaim endpoint) can do.
+
 What it does, per project database:
 
 1. ``prune_result_history`` — keep only what serving and provenance read:

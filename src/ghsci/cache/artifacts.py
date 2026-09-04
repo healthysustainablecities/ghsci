@@ -125,6 +125,26 @@ class ArtifactCache:
 
         close_connection(self._connection)
 
+    @property
+    def repository(self) -> SqliteCacheCatalogRepository:
+        """The underlying catalog repository, for maintenance passes that need
+        raw record access (retention, GC) on this process's pooled connection."""
+
+        return self._repo
+
+    def touch_path(self, landing_path: Path) -> bool:
+        """Stamp an access for the generation directory at ``landing_path``.
+
+        The rehydration reuse path never calls ``get_or_build`` (it revalidates
+        a manifest-recorded file directly), so without this the access-time
+        retention would read a live artifact as stale. False when no catalog
+        row matches (uncatalogued landing) — harmless by design.
+        """
+
+        return self._repo.touch_artifact_at_path(
+            str(Path(landing_path).resolve()), now=datetime.now(UTC)
+        )
+
     def get_or_build(
         self,
         landing_dir: Path,

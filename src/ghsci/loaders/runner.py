@@ -745,6 +745,14 @@ class LoaderRunner:
                 raw_asset = RawAsset.model_validate(manifest.raw_asset_json)
                 if not raw_asset.path.exists():
                     return None
+            # Reuse IS an access. This path never goes through ``get_or_build``
+            # (no catalog touch), so the access-time retention would otherwise
+            # read these still-referenced artifacts as stale and prune them on
+            # the next real run. Best-effort: a failed touch costs at worst a
+            # rebuild later, never this reuse.
+            self._touch_rehydrated_assets(
+                [asset.path for asset in (std_asset, raw_asset) if asset is not None]
+            )
 
             applied_features: list[Any] = []
             for type_slug in manifest.produced_feature_types:
@@ -793,6 +801,27 @@ class LoaderRunner:
                 exc_info=True,
             )
             return None
+
+    def _touch_rehydrated_assets(self, asset_paths: list[Path]) -> None:
+        """Stamp catalog access for reused durable assets (best-effort).
+
+        The catalog rows live at the assets' *generation directories* (the
+        parent of each member file). Silent no-op without a catalog, for
+        uncatalogued landings, and on any failure — retention accuracy must
+        never break a reuse.
+        """
+        if not asset_paths or not self._cache_enabled:
+            return
+        if self._cache_catalog_path is None:
+            return
+        try:
+            from ghsci.cache import artifact_cache_for
+
+            cache = artifact_cache_for(str(self._cache_catalog_path.resolve()))
+            for path in asset_paths:
+                cache.touch_path(path.parent)
+        except Exception:  # noqa: BLE001 - liveness stamp only
+            _log.debug("catalog access stamp for reused assets failed", exc_info=True)
 
     def _apply_filter_phase(
         self,

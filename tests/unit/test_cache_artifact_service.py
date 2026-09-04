@@ -600,3 +600,105 @@ def test_periodic_gc_reaps_only_old_inactive_and_owned_orphans(tmp_path: Path) -
     assert result.orphan_directories_removed == 1
     assert not first.root_path.exists()
     assert current.root_path.exists()
+
+
+def test_stale_project_artifact_prune_scopes_root_and_honours_access(
+    tmp_path: Path,
+) -> None:
+    """Access-time retention removes only artifacts under the given project
+    root whose last access predates the cutoff — the fresh sibling and an
+    identically old artifact of another project both survive."""
+    from ghsci.cache.maintenance import prune_stale_project_artifacts
+
+    cache = ArtifactCache(tmp_path / "global.sqlite")
+    project_root = tmp_path / "artifacts" / "p1"
+    other_root = tmp_path / "artifacts" / "p2"
+
+    def build(staging: Path) -> None:
+        (staging / "data.bin").write_bytes(b"payload")
+
+    for key, root in (
+        ("a" * 64, project_root),
+        ("b" * 64, project_root),
+        ("c" * 64, other_root),
+    ):
+        cache.get_or_build(
+            root / "osm" / "standardized" / key[:16],
+            ["data.bin"],
+            build,
+            artifact_key=key,
+            artifact_kind="osm_standardized_geoparquet",
+            producer="test",
+            producer_version="1",
+        )
+    cache.close()
+
+    old = datetime.now(UTC) - timedelta(hours=2)
+    cutoff = datetime.now(UTC) - timedelta(hours=1)
+    plane = SqliteControlPlane(tmp_path / "global.sqlite")
+    try:
+        plane.cache_catalog.touch_artifact("a" * 64, now=old)
+        plane.cache_catalog.touch_artifact("c" * 64, now=old)
+        result = prune_stale_project_artifacts(
+            project_root, plane.cache_catalog, accessed_before=cutoff
+        )
+        again = prune_stale_project_artifacts(
+            project_root, plane.cache_catalog, accessed_before=cutoff
+        )
+        assert plane.cache_catalog.get_artifact("a" * 64) is None
+        assert plane.cache_catalog.get_artifact("b" * 64) is not None
+        assert plane.cache_catalog.get_artifact("c" * 64) is not None
+    finally:
+        plane.close()
+
+    assert result.artifacts_removed == 1
+    assert result.bytes_after < result.bytes_before
+    # The whole key directory goes, not just the generation inside it.
+    assert not (project_root / "osm" / "standardized" / ("a" * 16)).exists()
+    assert (project_root / "osm" / "standardized" / ("b" * 16)).exists()
+    assert (other_root / "osm" / "standardized" / ("c" * 16)).exists()
+    assert again.artifacts_removed == 0
+
+
+def test_touch_path_marks_rehydrated_artifact_live(tmp_path: Path) -> None:
+    """``touch_path`` (the manifest-rehydration access stamp) revives an
+    otherwise-stale artifact so retention keeps it; unknown paths report no
+    match without side effects."""
+    from ghsci.cache.maintenance import prune_stale_project_artifacts
+
+    cache = ArtifactCache(tmp_path / "global.sqlite")
+    project_root = tmp_path / "artifacts" / "p1"
+
+    def build(staging: Path) -> None:
+        (staging / "data.bin").write_bytes(b"payload")
+
+    built = cache.get_or_build(
+        project_root / "osm" / "standardized" / ("a" * 16),
+        ["data.bin"],
+        build,
+        artifact_key="a" * 64,
+        artifact_kind="osm_standardized_geoparquet",
+        producer="test",
+        producer_version="1",
+    )
+
+    old = datetime.now(UTC) - timedelta(hours=2)
+    plane = SqliteControlPlane(tmp_path / "global.sqlite")
+    try:
+        plane.cache_catalog.touch_artifact("a" * 64, now=old)
+        # The generation directory is what the rehydrated asset path resolves
+        # around (member file's parent).
+        assert cache.touch_path(built.root_path) is True
+        assert cache.touch_path(project_root / "nowhere") is False
+        result = prune_stale_project_artifacts(
+            project_root,
+            plane.cache_catalog,
+            accessed_before=datetime.now(UTC) - timedelta(hours=1),
+        )
+        assert plane.cache_catalog.get_artifact("a" * 64) is not None
+    finally:
+        plane.close()
+        cache.close()
+
+    assert result.artifacts_removed == 0
+    assert built.root_path.exists()
