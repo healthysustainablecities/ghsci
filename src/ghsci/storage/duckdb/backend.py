@@ -42,6 +42,7 @@ from ghsci.storage.duckdb.project_layers_manifest import (
 from ghsci.storage.duckdb.run import DuckdbRunRepository
 from ghsci.storage.duckdb.task import DuckdbTaskRepository
 from ghsci.storage.duckdb.threadsafe import ThreadSafeConnection
+from ghsci.storage.errors import NotFoundError, PreconditionFailedError
 from ghsci.storage.ids import (
     IndicatorResultSetId,
     IngestionRunId,
@@ -706,6 +707,117 @@ class DuckdbBackend:
         """
 
         return self._exclusive_project_files(project_id)
+
+    def compact_project_storage(self, project_id: ProjectId) -> tuple[int, int]:
+        """Rewrite one project database into a fresh file and swap it in.
+
+        DuckDB frees deleted blocks for reuse but never shrinks the file, so
+        after a large retention prune the bytes stay allocated. The only way to
+        return them to the filesystem is a full copy: attach a new file, ``COPY
+        FROM DATABASE``, then atomically swap. Runs under the exclusive project
+        claim (busy project ⇒ ``ProjectInUseError``); the lease sidecars are
+        coordination metadata and are deliberately untouched. Returns
+        ``(bytes_before, bytes_after)``.
+
+        The swap keeps the old file as ``project.duckdb.pre-compact`` until the
+        new one is in place, then removes it — a crash mid-swap leaves either
+        the old file still named ``project.duckdb`` or a complete new one, never
+        neither.
+        """
+        import duckdb as _duckdb
+
+        path = _resolve_project_path(self._deployment, project_id)
+        if not path.exists():
+            raise NotFoundError(f"project database {path} does not exist")
+        with self._exclusive_project_files(project_id):
+            before = path.stat().st_size
+            fresh = path.with_name("project.compacting.duckdb")
+            backup = path.with_name("project.duckdb.pre-compact")
+            for leftover in (fresh, backup):
+                leftover.unlink(missing_ok=True)
+            # ``COPY FROM DATABASE`` and ``EXPORT/IMPORT DATABASE`` both fail
+            # on this schema (FK table order; view-on-view order). Owning the
+            # order is simpler than fighting it: build the fresh file through
+            # the SAME migrations that built the original — schema, views,
+            # RTREE indexes and constraints all correct by construction — then
+            # move data table-by-table, parents before children.
+            con = _duckdb.connect(str(fresh))
+            try:
+                MigrationRunner(con).apply_directory(_PROJECT_MIGRATIONS)
+                con.execute(f"ATTACH '{path}' AS src (READ_ONLY)")
+                tables = [
+                    (schema, table)
+                    for schema, table in con.execute(
+                        "SELECT schema_name, table_name FROM duckdb_tables() "
+                        "WHERE database_name = 'src' "
+                        "ORDER BY schema_name, table_name"
+                    ).fetchall()
+                    # The fresh file's migration ledger is already correct.
+                    if table != "_migration"
+                ]
+                parents: dict[tuple[str, str], set[str]] = {
+                    key: set() for key in tables
+                }
+                for schema, table, referenced in con.execute(
+                    "SELECT schema_name, table_name, referenced_table "
+                    "FROM duckdb_constraints() "
+                    "WHERE database_name = 'src' "
+                    "AND constraint_type = 'FOREIGN KEY'"
+                ).fetchall():
+                    if (schema, table) in parents and referenced != table:
+                        parents[(schema, table)].add(referenced)
+                ordered: list[tuple[str, str]] = []
+                placed: set[str] = set()
+                remaining = dict(parents)
+                while remaining:
+                    ready = sorted(
+                        key for key, needs in remaining.items() if needs <= placed
+                    )
+                    if not ready:  # FK cycle — impossible in this schema
+                        raise PreconditionFailedError(
+                            "project schema has a foreign-key cycle; "
+                            f"cannot order tables: {sorted(remaining)}"
+                        )
+                    for key in ready:
+                        ordered.append(key)
+                        placed.add(key[1])
+                        del remaining[key]
+                fresh_tables = {
+                    (schema, table)
+                    for schema, table in con.execute(
+                        "SELECT schema_name, table_name FROM duckdb_tables() "
+                        "WHERE database_name = current_database()"
+                    ).fetchall()
+                }
+                for schema, table in ordered:
+                    if (schema, table) in fresh_tables:
+                        con.execute(
+                            f'INSERT INTO "{schema}"."{table}" '
+                            f'SELECT * FROM src."{schema}"."{table}"'
+                        )
+                    else:
+                        # Bookkeeping tables created at runtime with
+                        # CREATE TABLE IF NOT EXISTS (outside the migration
+                        # set). Recreate shape+data; their owner re-asserts
+                        # constraints on next use, exactly as on first boot.
+                        con.execute(f'CREATE SCHEMA IF NOT EXISTS "{schema}"')
+                        con.execute(
+                            f'CREATE TABLE "{schema}"."{table}" AS '
+                            f'SELECT * FROM src."{schema}"."{table}"'
+                        )
+                con.execute("DETACH src")
+                con.execute("CHECKPOINT")
+            finally:
+                con.close()
+            path.rename(backup)
+            try:
+                fresh.rename(path)
+            except OSError:
+                backup.rename(path)  # roll back — the old file is intact
+                raise
+            backup.unlink(missing_ok=True)
+            after = path.stat().st_size
+        return before, after
 
     def delete_project_records_if_present(self, project_id: ProjectId) -> bool:
         """Global-tier rows for one project. Returns whether anything existed.

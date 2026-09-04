@@ -280,6 +280,16 @@ class GlobalBackend(OrchestrationProgressBackend, ProjectIncidentRecorder, Proto
         service parks the operation instead of consuming a retry attempt."""
         ...
 
+    def compact_project_storage(self, project_id: ProjectId) -> tuple[int, int]:
+        """Rewrite the project's storage to return freed space to the OS.
+
+        File-backed engines (DuckDB) copy into a fresh file and swap under the
+        exclusive claim, returning ``(bytes_before, bytes_after)``; a busy
+        project raises ``ProjectInUseError``. Engines whose storage reclaims
+        space on its own (Postgres autovacuum) return ``(0, 0)`` — nothing to
+        do is a valid answer, not an error."""
+        ...
+
     def delete_project_records_if_present(self, project_id: ProjectId) -> bool:
         """Delete every global row for the project. ``True`` if the
         authoritative projects row existed; idempotent."""

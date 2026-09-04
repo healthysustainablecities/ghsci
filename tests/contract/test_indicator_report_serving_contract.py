@@ -26,6 +26,7 @@ import pytest
 from ghsci.storage.errors import (
     CycleDetectedError,
     DuplicateRunError,
+    NotFoundError,
     PreconditionFailedError,
     ScenarioImmutabilityError,
 )
@@ -1319,3 +1320,161 @@ def test_current_succeeded_sets_by_slug(project_backend: Any) -> None:
     assert repo.current_succeeded_sets_by_slug(network_mode="cycling") == {}
     # A mode with nothing at all → empty.
     assert repo.current_succeeded_sets_by_slug(network_mode="driving") == {}
+
+
+# ---- retention (prune_result_history) ------------------------------
+
+
+def _completed_set(
+    backend: Any, *, slug: str, fp: str, rows_for: list[Any], mode: str = "walking"
+) -> Any:
+    rs = backend.indicator_result.open_result_set(
+        indicator_slug=slug,
+        task_run_id=TaskId(uuid4()),
+        scenario_id=None,
+        network_mode=mode,
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+        parameters_hash="h",
+        parameters_json={},
+        input_fingerprint=fp,
+        code_version="test",
+    )
+    return backend.indicator_result.write_results_and_complete(
+        rs.id,
+        [
+            IndicatorResultRow(
+                result_set_id=rs.id,
+                feature_id=feature_id,
+                value_type="numeric",
+                value_numeric=1.0,
+                computed_at=datetime.now(UTC),
+            )
+            for feature_id in rows_for
+        ],
+        completed_at=datetime.now(UTC),
+    )
+
+
+@pytest.mark.contract
+def test_prune_result_history_keeps_serving_and_purges_the_rest(
+    project_backend: Any,
+) -> None:
+    """Retention contract: after the prune, exactly the published members, the
+    newest succeeded set per key, and running sets survive; historical
+    compute-intermediate rows are gone and their sets are stamped
+    rowless-by-design. Idempotent — a second run reports zeros."""
+    from ghsci.storage.interfaces.indicator_result import (
+        EPHEMERAL_GRAIN_LINEAGE_KEY,
+    )
+
+    project_backend.indicator_catalog.sync(
+        _manifest(
+            defs=[_def("pop_per_sqkm"), _def("dist_fresh_food")],
+            h=f"h-{uuid4().hex[:6]}",
+        )
+    )
+    feat_id, _, _, _ = _seed_feature(project_backend)
+    repo = project_backend.indicator_result
+
+    old_portal = _completed_set(
+        project_backend, slug="pop_per_sqkm", fp="fp-old", rows_for=[feat_id]
+    )
+    new_portal = _completed_set(
+        project_backend, slug="pop_per_sqkm", fp="fp-new", rows_for=[feat_id]
+    )
+    old_eph = _completed_set(
+        project_backend, slug="dist_fresh_food", fp="fp-e-old", rows_for=[feat_id]
+    )
+    new_eph = _completed_set(
+        project_backend, slug="dist_fresh_food", fp="fp-e-new", rows_for=[feat_id]
+    )
+    _publish(project_backend, new_portal, new_eph, mode="walking")
+
+    ephemeral = {"dist_fresh_food": "sample_point"}
+    preview = repo.prune_result_history(
+        ephemeral_slugs_to_grain=ephemeral, dry_run=True
+    )
+    assert preview.dry_run is True
+    assert preview.superseded_sets_deleted == 2  # old_portal + old_eph
+    assert preview.superseded_rows_deleted == 2
+    assert preview.ephemeral_rows_deleted == 1  # new_eph's surviving row
+    assert preview.ephemeral_sets_stamped == 1
+    # The dry run mutated nothing.
+    assert len(repo.list_results(old_portal.id)) == 1
+
+    report = repo.prune_result_history(ephemeral_slugs_to_grain=ephemeral)
+    assert (
+        report.superseded_sets_deleted,
+        report.superseded_rows_deleted,
+        report.ephemeral_rows_deleted,
+        report.ephemeral_sets_stamped,
+    ) == (2, 2, 1, 1)
+
+    # Survivors: exactly the published pair; the portal row is intact, the
+    # intermediate is rowless and stamped with its grain.
+    assert repo.get_result_set(new_portal.id).status == "succeeded"
+    stamped = repo.get_result_set(new_eph.id)
+    assert stamped.lineage_json[EPHEMERAL_GRAIN_LINEAGE_KEY] == "sample_point"
+    assert len(repo.list_results(new_portal.id)) == 1
+    assert repo.list_results(new_eph.id) == []
+    with pytest.raises(NotFoundError):
+        repo.get_result_set(old_portal.id)
+    with pytest.raises(NotFoundError):
+        repo.get_result_set(old_eph.id)
+    # Serving still answers with the published set.
+    current = repo.find_current_succeeded_result_set(
+        indicator_slug="pop_per_sqkm", scenario_id=None, network_mode="walking"
+    )
+    assert current is not None and current.id == new_portal.id
+
+    again = repo.prune_result_history(ephemeral_slugs_to_grain=ephemeral)
+    assert (
+        again.superseded_sets_deleted,
+        again.superseded_rows_deleted,
+        again.ephemeral_rows_deleted,
+        again.ephemeral_sets_stamped,
+        again.orphan_generations_deleted,
+    ) == (0, 0, 0, 0, 0)
+
+
+@pytest.mark.contract
+def test_prune_result_history_keeps_unpublished_newest_and_running(
+    project_backend: Any,
+) -> None:
+    """The planner's private-build read (newest succeeded, even unpublished)
+    and in-flight sets survive; a superseded published generation's manifest
+    rows are removed once its publication pointer moves on."""
+    _seed_indicator(project_backend)
+    feat_id, _, _, _ = _seed_feature(project_backend)
+    repo = project_backend.indicator_result
+
+    first = _completed_set(
+        project_backend, slug="pop_per_sqkm", fp="g1", rows_for=[feat_id]
+    )
+    _publish(project_backend, first, mode="walking")
+    second = _completed_set(
+        project_backend, slug="pop_per_sqkm", fp="g2", rows_for=[feat_id]
+    )
+    _publish(project_backend, second, mode="walking")  # supersedes first's gen
+    unpublished = _completed_set(
+        project_backend, slug="pop_per_sqkm", fp="g3", rows_for=[feat_id]
+    )
+    running = repo.open_result_set(
+        indicator_slug="pop_per_sqkm",
+        task_run_id=TaskId(uuid4()),
+        scenario_id=None,
+        network_mode="walking",
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+        parameters_hash="h",
+        parameters_json={},
+        input_fingerprint="g4",
+        code_version="test",
+    )
+
+    report = repo.prune_result_history(ephemeral_slugs_to_grain={})
+    # 'first' is neither published (its generation was superseded) nor newest.
+    assert report.superseded_sets_deleted == 1
+    assert report.orphan_generations_deleted == 1
+    assert repo.get_result_set(second.id).status == "succeeded"
+    assert repo.get_result_set(unpublished.id).status == "succeeded"
+    assert repo.get_result_set(running.id).status == "running"

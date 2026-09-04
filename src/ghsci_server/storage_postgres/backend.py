@@ -409,6 +409,11 @@ class PostgresBackend:
             )
         yield
 
+    def compact_project_storage(self, project_id: ProjectId) -> tuple[int, int]:
+        """Postgres reclaims dead tuples through autovacuum; there is no
+        per-project file to rewrite. (0, 0) = nothing to do, by contract."""
+        return (0, 0)
+
     def delete_project_records_if_present(self, project_id: ProjectId) -> bool:
         """Every global-tier row for the project; absent rows are success.
 

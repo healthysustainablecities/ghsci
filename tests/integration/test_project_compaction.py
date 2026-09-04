@@ -1,0 +1,146 @@
+"""Tier 4 — DuckDB project-file compaction returns pruned bytes to the OS.
+
+DuckDB frees deleted blocks for reuse but never shrinks the file. After a
+retention prune the working set can be a fraction of the file, and
+``compact_project_storage`` (copy into a fresh file + atomic swap) is the only
+way to hand the difference back. The test proves the three things that matter:
+the file shrinks, the surviving data is byte-equal, and a busy project is
+refused rather than raced.
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from pathlib import Path
+from uuid import uuid4
+
+import pytest
+
+from ghsci.storage.ids import ConfigSnapshotId, ProjectId, TaskId
+from ghsci.storage.interfaces.indicator_result import IndicatorResultRow
+from ghsci.storage.interfaces.project_config import ProjectInUseError
+from tests._support.backends import open_backend, open_project
+
+pytestmark = pytest.mark.integration
+
+
+def _bulk_rows(backend, project_backend, n: int) -> None:  # noqa: ANN001
+    from tests.contract.test_indicator_report_serving_contract import (
+        _def,
+        _manifest,
+        _seed_feature,
+    )
+
+    project_backend.indicator_catalog.sync(
+        _manifest(defs=[_def("pop_per_sqkm")], h=f"h-{uuid4().hex[:6]}")
+    )
+    feat_id, _, _, _ = _seed_feature(project_backend)
+    rs = project_backend.indicator_result.open_result_set(
+        indicator_slug="pop_per_sqkm",
+        task_run_id=TaskId(uuid4()),
+        scenario_id=None,
+        network_mode="walking",
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+        parameters_hash="h",
+        parameters_json={},
+        input_fingerprint=f"fp-{uuid4().hex[:8]}",
+        code_version="test",
+    )
+    # Many rows against one feature would trip the per-set duplicate-feature
+    # guard, so write one wide lineage payload per row via distinct sets? No —
+    # one set, one feature, but a fat lineage blob repeated n times at the SET
+    # level is not possible either. The cheapest honest bulk: n sets of one
+    # row each, each with a distinct fingerprint.
+    project_backend.indicator_result.write_results_and_complete(
+        rs.id,
+        [
+            IndicatorResultRow(
+                result_set_id=rs.id,
+                feature_id=feat_id,
+                value_type="numeric",
+                value_numeric=1.0,
+                lineage_json={"pad": "x" * 2000},
+                computed_at=datetime.now(UTC),
+            )
+        ],
+        completed_at=datetime.now(UTC),
+    )
+    for _ in range(n):
+        extra = project_backend.indicator_result.open_result_set(
+            indicator_slug="pop_per_sqkm",
+            task_run_id=TaskId(uuid4()),
+            scenario_id=None,
+            network_mode="walking",
+            config_snapshot_id=ConfigSnapshotId(uuid4()),
+            parameters_hash="h",
+            parameters_json={"pad": "x" * 512},
+            input_fingerprint=f"fp-{uuid4().hex}",
+            code_version="test",
+        )
+        project_backend.indicator_result.write_results_and_complete(
+            extra.id,
+            [
+                IndicatorResultRow(
+                    result_set_id=extra.id,
+                    feature_id=feat_id,
+                    value_type="numeric",
+                    value_numeric=2.0,
+                    lineage_json={"pad": "y" * 2000},
+                    computed_at=datetime.now(UTC),
+                )
+            ],
+            completed_at=datetime.now(UTC),
+        )
+
+
+def test_compaction_shrinks_the_file_and_keeps_the_data(tmp_path: Path) -> None:
+    with open_backend("duckdb", tmp_path) as backend:
+        opened = open_project(backend)
+        project_backend = opened.backend
+        project_id = ProjectId(opened.project_id)
+        _bulk_rows(backend, project_backend, 400)
+
+        # Retention: everything but the newest set is history.
+        report = project_backend.indicator_result.prune_result_history(
+            ephemeral_slugs_to_grain={}
+        )
+        assert report.superseded_sets_deleted == 400
+        survivor = project_backend.indicator_result.find_latest_succeeded_result_set(
+            indicator_slug="pop_per_sqkm", scenario_id=None, network_mode="walking"
+        )
+        assert survivor is not None
+        backend.close_project_backend(project_id)
+
+        before, after = backend.compact_project_storage(project_id)
+        assert after < before, f"no shrink: {before} -> {after}"
+
+        # The survivor is byte-identical through the swap.
+        reopened = backend.open_project_backend(project_id)
+        again = reopened.indicator_result.get_result_set(survivor.id)
+        assert again == survivor
+        rows = reopened.indicator_result.list_results(survivor.id)
+        assert len(rows) == 1
+
+
+def test_compaction_refuses_a_busy_project(tmp_path: Path) -> None:
+    """Busy means ANOTHER holder (a worker in a different process). An
+    in-process open backend is not busy — the exclusive claim closes it, the
+    same as project deletion does."""
+    from ghsci.storage.project_lease import ProjectDbLease
+
+    with open_backend("duckdb", tmp_path) as backend:
+        opened = open_project(backend)
+        project_id = ProjectId(opened.project_id)
+        backend.close_project_backend(project_id)
+        db_path = (
+            Path(backend._deployment.storage.project_db_dir)  # noqa: SLF001
+            / str(project_id)
+            / "project.duckdb"
+        )
+        foreign = ProjectDbLease(db_path, role="worker")
+        foreign.acquire()
+        try:
+            with pytest.raises(ProjectInUseError):
+                backend.compact_project_storage(project_id)
+        finally:
+            foreign.release()
