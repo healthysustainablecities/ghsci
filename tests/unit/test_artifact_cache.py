@@ -168,7 +168,11 @@ def test_get_or_build_missing_member_after_build_raises(tmp_path: Path) -> None:
 
 
 def _ctx(
-    tmp_path: Path, *, artifact_dir: Path | None, cache_dir: Path | None
+    tmp_path: Path,
+    *,
+    artifact_dir: Path | None,
+    cache_dir: Path | None,
+    cache_catalog_path: Path | None = None,
 ) -> LoaderContext:
     role = tmp_path / "scratch" / "role"
     return LoaderContext(
@@ -181,6 +185,7 @@ def _ctx(
         work_dir=role / "work",
         artifact_dir=artifact_dir,
         cache_dir=cache_dir,
+        cache_catalog_path=cache_catalog_path,
         params={},
         started_at=datetime.now(UTC),
     )
@@ -208,3 +213,118 @@ def test_durable_base_tier2_uses_artifact_dir_else_scratch(tmp_path: Path) -> No
         ac.durable_base(ctx_no_art, "graph", tier=2)
         == ctx_no_art.standardized_dir / "graph"
     )
+
+
+def _payload(staging: Path) -> None:
+    (staging / "data.bin").write_bytes(b"identical-content")
+
+
+@pytest.mark.unit
+def test_tier2_catalog_identity_is_project_scoped(tmp_path: Path) -> None:
+    """Two projects with an identical content key keep separate catalog rows
+    for their Tier-2 landings — no corrupt/rebuild ping-pong, no orphaned
+    directory. Regression: one shared row used to repoint to whichever project
+    built last, orphaning the other's directory."""
+    from ghsci.storage.sqlite.backend import SqliteControlPlane
+
+    catalog = tmp_path / "global.sqlite"
+    key = ac.fingerprint("same-inputs")
+
+    def _tier2(ctx: LoaderContext) -> ac.CacheBuildResult:
+        assert ctx.artifact_dir is not None
+        return ac.get_or_build_cached(
+            ctx,
+            ctx.artifact_dir / "standardized" / key[:16],
+            ["data.bin"],
+            _payload,
+            artifact_key=key,
+            artifact_kind="osm_standardized_geoparquet",
+            producer="test",
+            producer_version="1",
+        )
+
+    ctx_a = _ctx(
+        tmp_path,
+        artifact_dir=tmp_path / "artifacts" / "a" / "osm",
+        cache_dir=None,
+        cache_catalog_path=catalog,
+    )
+    ctx_b = _ctx(
+        tmp_path,
+        artifact_dir=tmp_path / "artifacts" / "b" / "osm",
+        cache_dir=None,
+        cache_catalog_path=catalog,
+    )
+
+    first_a = _tier2(ctx_a)
+    first_b = _tier2(ctx_b)
+    # The ping-pong regression gate: after B built, A must still be a clean
+    # HIT on its own landing (pre-fix: B's build marked A's row corrupt and
+    # repointed it, so this came back rebuilt and B's directory was orphaned).
+    again_a = _tier2(ctx_a)
+    again_b = _tier2(ctx_b)
+
+    assert (first_a.outcome, first_b.outcome) == ("built", "built")
+    assert (again_a.outcome, again_b.outcome) == ("hit", "hit")
+    assert again_a.root_path != again_b.root_path
+    assert again_a.root_path.exists() and again_b.root_path.exists()
+    plane = SqliteControlPlane(catalog)
+    try:
+        rows = plane.cache_catalog.list_artifacts()
+        assert len(rows) == 2
+        # Neither row is addressed by the raw content key any more.
+        assert plane.cache_catalog.get_artifact(key) is None
+    finally:
+        plane.close()
+
+
+@pytest.mark.unit
+def test_tier1_catalog_identity_stays_shared_across_projects(
+    tmp_path: Path,
+) -> None:
+    """Tier-1 landings (shared cache root) keep the unscoped key: the second
+    project's request is a HIT on the first project's row — sharing source
+    bytes across projects is the point of Tier 1."""
+    from ghsci.storage.sqlite.backend import SqliteControlPlane
+
+    catalog = tmp_path / "global.sqlite"
+    cache_dir = tmp_path / "cache"
+    key = ac.fingerprint("same-extract")
+
+    def _tier1(ctx: LoaderContext) -> ac.CacheBuildResult:
+        return ac.get_or_build_cached(
+            ctx,
+            cache_dir / "osm" / key,
+            ["data.bin"],
+            _payload,
+            artifact_key=key,
+            artifact_kind="osm_source_pbf",
+            producer="test",
+            producer_version="1",
+        )
+
+    ctx_a = _ctx(
+        tmp_path,
+        artifact_dir=tmp_path / "artifacts" / "a" / "osm",
+        cache_dir=cache_dir,
+        cache_catalog_path=catalog,
+    )
+    ctx_b = _ctx(
+        tmp_path,
+        artifact_dir=tmp_path / "artifacts" / "b" / "osm",
+        cache_dir=cache_dir,
+        cache_catalog_path=catalog,
+    )
+
+    first = _tier1(ctx_a)
+    second = _tier1(ctx_b)
+
+    assert first.outcome == "built"
+    assert second.outcome == "hit"
+    assert second.root_path == first.root_path
+    plane = SqliteControlPlane(catalog)
+    try:
+        assert len(plane.cache_catalog.list_artifacts()) == 1
+        assert plane.cache_catalog.get_artifact(key) is not None
+    finally:
+        plane.close()
