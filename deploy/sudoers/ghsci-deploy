@@ -1,0 +1,44 @@
+# GHSCI deploy privileges for the user the Actions runner executes as.
+#
+# switch.sh needs more than `restart`: it stops the API to flip the release
+# symlink, installs the release's own unit files, reloads the daemon and starts
+# services again. The previous entry allowed only `restart`, so an auto-deploy
+# would have failed mid-switch — after stopping the API.
+#
+# An explicit allowlist, not blanket root. Note the install rule is a genuine
+# escalation path in principle: ghsci owns /opt/ghsci/releases, so it can author
+# the unit files it then installs as root. That is inherent to "the deploy user
+# installs systemd units" and is not new here — the same user already deploys the
+# code the API runs. Narrow it further only by moving unit installation out of
+# the automated path entirely.
+#
+# The nginx rule is not optional garnish. switch.sh installs the repo-owned
+# /etc/nginx/ghsci-app.conf exactly the way it installs the units; without a rule
+# for that path the install is denied, switch.sh takes its non-fatal warning
+# path, and the deployed nginx config freezes while the repo moves on. That
+# happened: the box served the 2026-07-31 file for five weeks, missing the
+# X-Forwarded-For hardening, while every deploy reported success. The command
+# must match switch.sh argument for argument — `-m 0644`, the release-scoped
+# source path, and the trailing /etc/nginx/.
+#
+# Do NOT sanity-check these patterns by pasting them into a shell. The `*` is
+# sudo's, matched against argv at call time; a shell would try to glob it, and
+# release dirs are 0550 ghsci:ghsci so it expands to nothing for anyone else and
+# gets passed through literally ("cannot stat .../*/source/..."). switch.sh never
+# globs — it passes a concrete /opt/ghsci/releases/<id>/... path. Test it the way
+# the deploy runs it:
+#
+#   sudo -u ghsci sudo -n install -m 0644 \
+#     /opt/ghsci/releases/<id>/source/deploy/nginx/ghsci-app.conf /etc/nginx/
+ghsci ALL=(root) NOPASSWD: /usr/bin/systemctl start ghsci-*, \
+                           /usr/bin/systemctl stop ghsci-*, \
+                           /usr/bin/systemctl restart ghsci-*, \
+                           /usr/bin/systemctl enable ghsci-*, \
+                           /usr/bin/systemctl enable --now ghsci-*, \
+                           /usr/bin/systemctl disable --now ghsci-*, \
+                           /usr/bin/systemctl disable ghsci-*, \
+                           /usr/bin/systemctl daemon-reload, \
+                           /usr/bin/systemctl reload nginx, \
+                           /usr/sbin/nginx -t, \
+                           /usr/bin/install -m 0644 /opt/ghsci/releases/*/source/deploy/systemd/* /etc/systemd/system/, \
+                           /usr/bin/install -m 0644 /opt/ghsci/releases/*/source/deploy/nginx/ghsci-app.conf /etc/nginx/

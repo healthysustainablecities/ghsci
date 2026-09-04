@@ -254,7 +254,21 @@ the unit + `systemctl enable --now ghsci-api`; create the asset store
 two includes (TLS via the `*.hpc4ai`
 wildcard or `certbot --nginx -d ghsci.hpc4ai.unito.it`); register the GitHub Actions runner as a systemd
 service (`./config.sh --url .../ghsci --labels ghsci,hpc4ai && sudo ./svc.sh install ghsci`, run as the `ghsci`
-user). Give `ghsci` a scoped sudoers entry for `systemctl restart ghsci-api` only.
+user). Install the scoped sudoers entry:
+
+```bash
+sudo visudo -cf deploy/sudoers/ghsci-deploy && sudo install -m 0440 -o root -g root deploy/sudoers/ghsci-deploy /etc/sudoers.d/ghsci-deploy
+```
+
+**That file is the repo's, and it is not a formality.** `switch.sh` installs the
+release's systemd units *and* `/etc/nginx/ghsci-app.conf` through it, so every
+command it runs needs a matching rule — argument for argument, `-m 0644` and the
+trailing directory included. A missing rule does not fail the deploy; it makes
+the box quietly serve an older config. It has already happened once: only the
+systemd path was allowed, sudo refused the nginx install, and production ran a
+five-week-old `ghsci-app.conf` — one still chaining a client-supplied
+`X-Forwarded-For` — while every deploy reported success. Change a `sudo` line in
+`switch.sh` and this file changes with it, or the next deploy lies too.
 
 **Verify outbound egress** (HPC often restricts it): the DuckDB **spatial extension** downloads on first run —
 a blocked box won't start the API; geocoding + population/OSM data-fetch also need egress. Pre-seed or
