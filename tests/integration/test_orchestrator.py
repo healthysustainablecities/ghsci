@@ -627,6 +627,162 @@ def test_indicator_computation_run_computes_against_prior_ingest(
 
 
 @pytest.mark.integration
+def test_publish_auto_prunes_superseded_result_history(
+    backends: tuple[Any, Any, ProjectId], tmp_path: Path
+) -> None:
+    """Publishing a new generation prunes the history it superseded, in the
+    same dispatch — a project's result table stays at steady-state minimum
+    without an operator reclaim."""
+    from datetime import UTC, datetime
+    from uuid import uuid4 as _uuid4
+
+    from ghsci.storage.errors import NotFoundError
+    from ghsci.storage.ids import IndicatorResultGenerationId, TaskId
+
+    global_backend, project_backend, project_id = backends
+
+    global_backend.project_config.save_intent(project_id, _project_config())
+    snap = global_backend.project_config.create_snapshot(
+        project_id, _project_config(), source="api", code_version="test"
+    )
+    seeded = seed_real_chain_backend(project_backend)
+    raster = write_population_raster(tmp_path / "pop.tif", **_RASTER_KWARGS)
+    ingest = build_real_orchestrator(
+        global_backend=global_backend,
+        project_backend=project_backend,
+        project_id=project_id,
+        config_snapshot_id=snap.id,
+        seeded=seeded,
+        raster_path=raster,
+        scratch_dir=tmp_path / "scratch-ingest",
+        bbox=_BBOX,
+        with_indicator=False,
+    ).run()
+    assert ingest.status == "succeeded"
+
+    # A previously published result set for the same indicator/dimensions —
+    # exactly what a re-run leaves behind.
+    prior = project_backend.indicator_result.open_result_set(
+        indicator_slug="population_per_sqkm",
+        task_run_id=TaskId(_uuid4()),
+        scenario_id=None,
+        config_snapshot_id=snap.id,
+        parameters_hash="prior",
+        parameters_json={},
+        input_fingerprint="prior",
+        code_version="test",
+    )
+    project_backend.indicator_result.complete_result_set(
+        prior.id, status="succeeded", completed_at=datetime.now(UTC)
+    )
+    project_backend.indicator_result.publish_generation(
+        generation_id=IndicatorResultGenerationId(_uuid4()),
+        scenario_id=None,
+        network_mode=None,
+        config_snapshot_id=snap.id,
+        result_set_ids=[prior.id],
+        published_at=datetime.now(UTC),
+    )
+
+    final = Orchestrator(
+        global_backend=global_backend,
+        project_backend=project_backend,
+        project_id=project_id,
+        config_snapshot_id=snap.id,
+        scratch_dir=tmp_path / "scratch-indicators",
+        code_version="test",
+        loader_classes=[],
+        indicator_slugs=["population_per_sqkm"],
+        sources={},
+        params_by_role={},
+    ).run()
+    assert final.status == "succeeded"
+
+    current = project_backend.indicator_result.find_current_succeeded_result_set(
+        indicator_slug="population_per_sqkm", scenario_id=None
+    )
+    assert current.id != prior.id
+    assert project_backend.indicator_result.list_results(current.id)
+    # The superseded set is already gone — pruned by the publish, not by a
+    # later reclaim call.
+    with pytest.raises(NotFoundError):
+        project_backend.indicator_result.list_results(prior.id)
+    from ghsci.indicators._ephemeral import ephemeral_slugs_to_grain
+
+    residual = project_backend.indicator_result.prune_result_history(
+        ephemeral_slugs_to_grain=ephemeral_slugs_to_grain(), dry_run=True
+    )
+    assert residual.superseded_sets_deleted == 0
+
+
+@pytest.mark.integration
+def test_successful_loader_run_prunes_stale_tier2_artifacts(
+    backends: tuple[Any, Any, ProjectId], tmp_path: Path
+) -> None:
+    """A successful run of the loader chain reaps Tier-2 artifacts the run did
+    not touch — catalog rows and their directories — under this project's
+    artifact root only."""
+    from ghsci.cache import ArtifactCache
+    from ghsci.storage.sqlite.backend import SqliteControlPlane
+
+    global_backend, project_backend, project_id = backends
+    catalog_path = tmp_path / "catalog.sqlite"
+    artifact_root = tmp_path / "artifacts" / str(project_id)
+    foreign_root = tmp_path / "artifacts" / "other-project"
+
+    def _payload(staging: Path) -> None:
+        (staging / "data.bin").write_bytes(b"stale")
+
+    cache = ArtifactCache(catalog_path)
+    try:
+        for key, root in (("a" * 64, artifact_root), ("b" * 64, foreign_root)):
+            cache.get_or_build(
+                root / "osm" / "standardized" / key[:16],
+                ["data.bin"],
+                _payload,
+                artifact_key=key,
+                artifact_kind="osm_standardized_geoparquet",
+                producer="test",
+                producer_version="1",
+            )
+    finally:
+        cache.close()
+
+    global_backend.project_config.save_intent(project_id, _project_config())
+    snap = global_backend.project_config.create_snapshot(
+        project_id, _project_config(), source="api", code_version="test"
+    )
+    seeded = seed_real_chain_backend(project_backend)
+    raster = write_population_raster(tmp_path / "pop.tif", **_RASTER_KWARGS)
+    final = build_real_orchestrator(
+        global_backend=global_backend,
+        project_backend=project_backend,
+        project_id=project_id,
+        config_snapshot_id=snap.id,
+        seeded=seeded,
+        raster_path=raster,
+        scratch_dir=tmp_path / "scratch",
+        bbox=_BBOX,
+        with_indicator=False,
+        artifact_dir=artifact_root,
+        cache_catalog_path=catalog_path,
+        cache_enabled=True,
+    ).run()
+    assert final.status == "succeeded"
+
+    # This project's untouched artifact: catalog row and key directory gone.
+    assert not (artifact_root / "osm" / "standardized" / ("a" * 16)).exists()
+    # Another project's artifact under a different root: untouched.
+    assert (foreign_root / "osm" / "standardized" / ("b" * 16)).exists()
+    plane = SqliteControlPlane(catalog_path)
+    try:
+        assert plane.cache_catalog.get_artifact("a" * 64) is None
+        assert plane.cache_catalog.get_artifact("b" * 64) is not None
+    finally:
+        plane.close()
+
+
+@pytest.mark.integration
 def test_indicator_computation_run_with_all_indicators_failed_is_failed(
     backends: tuple[Any, Any, ProjectId], tmp_path: Path
 ) -> None:

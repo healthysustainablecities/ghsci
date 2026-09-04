@@ -663,8 +663,13 @@ def reclaim_project_space(
 
     The measured shape this addresses: 53–67 % of result rows in superseded
     sets, most of the rest pre-#341 sample-grain intermediates, and every tile
-    generation ever built still on disk. Caller owns admission (the exclusive
-    maintenance lease + not-busy check); this function owns only the work.
+    generation ever built still on disk. Since the post-publish retention hook
+    (``Orchestrator._prune_superseded_results``) new runs prune their own
+    history, so this endpoint's remaining jobs are the ones automation cannot
+    do in-run: compaction (returning freed pages to the filesystem), tile
+    generations of projects that stopped rebuilding, and pre-hook debt. Caller
+    owns admission (the exclusive maintenance lease + not-busy check); this
+    function owns only the work.
 
     Tile pruning needs the current serving generation; when the project has no
     resolvable one (never applied, or no control plane) tiles are left alone —

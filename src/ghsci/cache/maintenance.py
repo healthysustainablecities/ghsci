@@ -224,9 +224,79 @@ def enforce_shared_cache_budget(
     return CachePruneResult(before, total, removed, garbage)
 
 
+def prune_stale_project_artifacts(
+    root: Path,
+    repository: SqliteCacheCatalogRepository,
+    *,
+    accessed_before: datetime,
+) -> CachePruneResult:
+    """Reap Tier-2 artifacts under one project's root not accessed since a cutoff.
+
+    The per-project analogue of ``enforce_shared_cache_budget``: same lease +
+    recheck + remove-landing-parent discipline, but retention is by *liveness*
+    (``last_accessed_at``), not bytes. Called after a successful run of the full
+    loader chain with ``accessed_before`` = that run's start: every artifact the
+    current configuration needs was built or touched during the run (catalog
+    hits and manifest rehydration both stamp access), so anything older belongs
+    to a configuration this project no longer has. The cost of the trade is
+    compute, never data — a pruned artifact rebuilds from Tier-1 sources on the
+    next run that wants it.
+
+    ``root`` scopes everything: rows landing outside it (Tier-1 payloads, other
+    projects' artifact trees) are never candidates.
+    """
+
+    resolved_root = root.resolve()
+    garbage = collect_shared_cache_garbage(root, repository)
+    candidates: list[tuple[CacheArtifactRecord, Path, int]] = []
+    total = 0
+    for artifact in repository.list_artifacts():
+        landing = _safe_logical_dir(
+            Path(artifact.landing_path).absolute().parent, resolved_root
+        )
+        if landing is None:
+            continue
+        size = _filesystem_bytes(landing)
+        total += size
+        candidates.append((artifact, landing, size))
+
+    before = total
+    removed = 0
+    for artifact, landing, observed_size in candidates:
+        if artifact.last_accessed_at >= accessed_before:
+            continue
+        owner = f"retention:{uuid4()}"
+        now = datetime.now(UTC)
+        if not repository.acquire_lease(
+            artifact.artifact_key,
+            owner,
+            now=now,
+            expires_at=now + _MAINTENANCE_LEASE,
+        ):
+            continue
+        try:
+            current = repository.get_artifact(artifact.artifact_key)
+            if (
+                current is None
+                or current.generation_id != artifact.generation_id
+                or current.last_accessed_at >= accessed_before
+            ):
+                continue
+            reclaimed = _filesystem_bytes(landing) or observed_size
+            _remove(landing)
+            repository.delete_artifact(artifact.artifact_key)
+            total = max(0, total - reclaimed)
+            removed += 1
+        finally:
+            repository.release_lease(artifact.artifact_key, owner)
+
+    return CachePruneResult(before, total, removed, garbage)
+
+
 __all__ = [
     "CacheGarbageCollectionResult",
     "CachePruneResult",
     "collect_shared_cache_garbage",
     "enforce_shared_cache_budget",
+    "prune_stale_project_artifacts",
 ]
