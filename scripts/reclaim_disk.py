@@ -39,8 +39,7 @@ from __future__ import annotations
 import argparse
 import sys
 
-from ghsci.indicators import indicator_registry
-from ghsci.indicators.metrics import PORTAL_GRAINS
+from ghsci.indicators._ephemeral import ephemeral_slugs_to_grain
 from ghsci.settings.deployment import DeploymentConfig
 from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces.project_config import ProjectInUseError
@@ -55,20 +54,6 @@ def _human(n: int) -> str:
             return f"{size:.0f} {unit}" if unit == "B" else f"{size:.1f} {unit}"
         size /= 1024
     return f"{n} B"
-
-
-def _ephemeral_slugs_to_grain() -> dict[str, str]:
-    """slug → grain for every compute-intermediate (non-portal-grain) indicator.
-
-    Computed from the registry's publication rule directly — NOT through
-    ``is_ephemeral_spec`` — because the ``GHSCI_PERSIST_SAMPLE_GRAIN`` research
-    override changes what new runs *write*, and must not change what an
-    explicit reclaim *removes*."""
-    return {
-        spec.slug: spec.result_grain
-        for spec in indicator_registry.all_specs()
-        if spec.result_grain not in PORTAL_GRAINS
-    }
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -114,7 +99,7 @@ def main(argv: list[str] | None = None) -> int:
             if missing:
                 print(f"unknown project id(s): {sorted(missing)}", file=sys.stderr)
                 return 2
-        ephemeral = {} if args.keep_ephemeral_rows else _ephemeral_slugs_to_grain()
+        ephemeral = {} if args.keep_ephemeral_rows else ephemeral_slugs_to_grain()
 
         mode = "DRY RUN (pass --yes to apply)" if dry_run else "APPLYING"
         print(

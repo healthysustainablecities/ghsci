@@ -2007,6 +2007,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/system/projects/{project_id}/reclaim": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reclaim Project Space
+         * @description Reclaim one project's disk: retention-prune result history (published
+         *     generation members + the newest set per key + running sets survive),
+         *     delete stale tile generations, and — unless ``dry_run`` — compact the
+         *     database file. The dry run (the default) returns identical counts while
+         *     touching nothing. ``409`` while any workflow is live.
+         */
+        post: operations["reclaim_project_space_api_v1_system_projects__project_id__reclaim_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/system/reset": {
         parameters: {
             query?: never;
@@ -3439,6 +3463,32 @@ export interface components {
              * @default false
              */
             cancellable: boolean;
+        };
+        /**
+         * ProjectReclaimReport
+         * @description What the reclaim removed (or, dry run, would remove) for one project.
+         */
+        ProjectReclaimReport: {
+            /** Dry Run */
+            dry_run: boolean;
+            /** Superseded Sets Deleted */
+            superseded_sets_deleted: number;
+            /** Superseded Rows Deleted */
+            superseded_rows_deleted: number;
+            /** Ephemeral Rows Deleted */
+            ephemeral_rows_deleted: number;
+            /** Ephemeral Sets Stamped */
+            ephemeral_sets_stamped: number;
+            /** Orphan Generations Deleted */
+            orphan_generations_deleted: number;
+            /** Tile Generations Pruned */
+            tile_generations_pruned: number;
+            /** Tile Bytes Pruned */
+            tile_bytes_pruned: number;
+            /** Db Bytes Before */
+            db_bytes_before: number;
+            /** Db Bytes After */
+            db_bytes_after: number;
         };
         /**
          * ProjectSummary
@@ -7170,6 +7220,40 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    reclaim_project_space_api_v1_system_projects__project_id__reclaim_post: {
+        parameters: {
+            query?: {
+                dry_run?: boolean;
+                compact?: boolean;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectReclaimReport"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
             };
         };
     };

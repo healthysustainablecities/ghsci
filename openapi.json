@@ -4317,6 +4317,75 @@
         ]
       }
     },
+    "/api/v1/system/projects/{project_id}/reclaim": {
+      "post": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Reclaim Project Space",
+        "description": "Reclaim one project's disk: retention-prune result history (published\ngeneration members + the newest set per key + running sets survive),\ndelete stale tile generations, and \u2014 unless ``dry_run`` \u2014 compact the\ndatabase file. The dry run (the default) returns identical counts while\ntouching nothing. ``409`` while any workflow is live.",
+        "operationId": "reclaim_project_space_api_v1_system_projects__project_id__reclaim_post",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "dry_run",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": true,
+              "title": "Dry Run"
+            }
+          },
+          {
+            "name": "compact",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": true,
+              "title": "Compact"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectReclaimReport"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/system/reset": {
       "post": {
         "tags": [
@@ -8078,6 +8147,66 @@
         ],
         "title": "ProjectDeletionOut",
         "description": "What the caller of ``DELETE /projects/{id}`` gets, and what polling\nreturns. Deliberately the same fields as ``UserDeletionOut``."
+      },
+      "ProjectReclaimReport": {
+        "properties": {
+          "dry_run": {
+            "type": "boolean",
+            "title": "Dry Run"
+          },
+          "superseded_sets_deleted": {
+            "type": "integer",
+            "title": "Superseded Sets Deleted"
+          },
+          "superseded_rows_deleted": {
+            "type": "integer",
+            "title": "Superseded Rows Deleted"
+          },
+          "ephemeral_rows_deleted": {
+            "type": "integer",
+            "title": "Ephemeral Rows Deleted"
+          },
+          "ephemeral_sets_stamped": {
+            "type": "integer",
+            "title": "Ephemeral Sets Stamped"
+          },
+          "orphan_generations_deleted": {
+            "type": "integer",
+            "title": "Orphan Generations Deleted"
+          },
+          "tile_generations_pruned": {
+            "type": "integer",
+            "title": "Tile Generations Pruned"
+          },
+          "tile_bytes_pruned": {
+            "type": "integer",
+            "title": "Tile Bytes Pruned"
+          },
+          "db_bytes_before": {
+            "type": "integer",
+            "title": "Db Bytes Before"
+          },
+          "db_bytes_after": {
+            "type": "integer",
+            "title": "Db Bytes After"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "dry_run",
+          "superseded_sets_deleted",
+          "superseded_rows_deleted",
+          "ephemeral_rows_deleted",
+          "ephemeral_sets_stamped",
+          "orphan_generations_deleted",
+          "tile_generations_pruned",
+          "tile_bytes_pruned",
+          "db_bytes_before",
+          "db_bytes_after"
+        ],
+        "title": "ProjectReclaimReport",
+        "description": "What the reclaim removed (or, dry run, would remove) for one project."
       },
       "ProjectSummary": {
         "properties": {

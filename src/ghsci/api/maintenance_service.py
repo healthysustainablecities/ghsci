@@ -631,6 +631,96 @@ def repair_curated_integrity(project_backend: ProjectBackend) -> CuratedIntegrit
     return audit_curated_integrity(project_backend)
 
 
+# ---- Per-project disk reclaim (retention + tiles + compaction) --------------
+
+
+class ProjectReclaimReport(BaseModel):
+    """What the reclaim removed (or, dry run, would remove) for one project."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    dry_run: bool
+    superseded_sets_deleted: int
+    superseded_rows_deleted: int
+    ephemeral_rows_deleted: int
+    ephemeral_sets_stamped: int
+    orphan_generations_deleted: int
+    tile_generations_pruned: int
+    tile_bytes_pruned: int
+    db_bytes_before: int
+    db_bytes_after: int
+
+
+def reclaim_project_space(
+    backend: Any,
+    plane: Any,
+    project_id: UUID,
+    *,
+    dry_run: bool = True,
+    compact: bool = True,
+) -> ProjectReclaimReport:
+    """Retention prune + stale tile generations + optional file compaction.
+
+    The measured shape this addresses: 53–67 % of result rows in superseded
+    sets, most of the rest pre-#341 sample-grain intermediates, and every tile
+    generation ever built still on disk. Caller owns admission (the exclusive
+    maintenance lease + not-busy check); this function owns only the work.
+
+    Tile pruning needs the current serving generation; when the project has no
+    resolvable one (never applied, or no control plane) tiles are left alone —
+    refusing to guess beats deleting the wrong directory. Compaction is
+    engine-aware via ``GlobalBackend.compact_project_storage`` ((0, 0) where
+    the engine reclaims space itself) and is skipped on a dry run.
+    """
+    from ghsci.indicators._ephemeral import ephemeral_slugs_to_grain
+    from ghsci.spatial.pmtiles import prune_tile_generations
+    from ghsci.storage.ids import ProjectId
+    from ghsci.storage.project_lifecycle import ProjectLifecycle
+
+    pid = ProjectId(project_id)
+    project_backend = backend.open_project_backend(pid)
+    retention = project_backend.indicator_result.prune_result_history(
+        ephemeral_slugs_to_grain=ephemeral_slugs_to_grain(), dry_run=dry_run
+    )
+
+    tile_dirs = 0
+    tile_bytes = 0
+    if plane is not None:
+        from ghsci.api.map_generation import resolve_current_map_generation
+
+        try:
+            generation = resolve_current_map_generation(backend, plane, pid)
+        except Exception:  # noqa: BLE001 — no current output = nothing to prune
+            generation = None
+        if generation is not None:
+            tiles_root = (
+                ProjectLifecycle(backend._deployment).artifacts_dir(pid)  # noqa: SLF001
+                / "tiles"
+            )
+            tile_dirs, tile_bytes = prune_tile_generations(
+                tiles_root,
+                current=generation.data_generation,
+                dry_run=dry_run,
+            )
+
+    before = after = 0
+    if not dry_run and compact:
+        before, after = backend.compact_project_storage(pid)
+
+    return ProjectReclaimReport(
+        dry_run=dry_run,
+        superseded_sets_deleted=retention.superseded_sets_deleted,
+        superseded_rows_deleted=retention.superseded_rows_deleted,
+        ephemeral_rows_deleted=retention.ephemeral_rows_deleted,
+        ephemeral_sets_stamped=retention.ephemeral_sets_stamped,
+        orphan_generations_deleted=retention.orphan_generations_deleted,
+        tile_generations_pruned=tile_dirs,
+        tile_bytes_pruned=tile_bytes,
+        db_bytes_before=before,
+        db_bytes_after=after,
+    )
+
+
 # ---- Best-effort individual clears (Maintenance "Reclaim space" buttons) ----
 
 
