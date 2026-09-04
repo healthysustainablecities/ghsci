@@ -473,6 +473,23 @@ class SqliteCacheCatalogRepository:
                 (to_timestamp_text(now), artifact_key),
             )
 
+    def touch_artifact_at_path(self, landing_path: str, *, now: datetime) -> bool:
+        """Record an access for the artifact whose generation lives at this path.
+
+        The manifest-rehydration reuse path knows only the file it revalidated,
+        not the artifact key that produced it — this is its way of telling the
+        access-time retention "still in use". Returns whether a row matched, so
+        the (expected) miss for uncatalogued landings stays observable.
+        """
+        with atomic(self._con):
+            cursor = self._con.execute(
+                "UPDATE cache_artifacts SET last_accessed_at = ? "
+                "WHERE artifact_key IN (SELECT artifact_key "
+                "FROM cache_artifact_generations WHERE landing_path = ?)",
+                (to_timestamp_text(now), str(landing_path)),
+            )
+            return cursor.rowcount > 0
+
     def mark_artifact_verified(self, artifact_key: str, *, now: datetime) -> None:
         """Record a successful full-content verification.
 
