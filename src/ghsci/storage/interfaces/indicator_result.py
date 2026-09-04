@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -22,6 +22,11 @@ from ghsci.storage.ids import (
 from ghsci.storage.interfaces.observation import QualityFlag, ValueType
 
 IndicatorRunStatus = Literal["running", "succeeded", "failed", "stale", "cancelled"]
+
+EPHEMERAL_GRAIN_LINEAGE_KEY = "ephemeral_grain"
+"""``lineage_json`` marker for a rowless-BY-DESIGN result set, valued with the
+grain. Single source of truth — ``ghsci.indicators._ephemeral`` re-exports it,
+and the retention prune stamps it, so the two can never drift."""
 
 
 class IndicatorResultSetRow(BaseModel):
@@ -113,6 +118,26 @@ class IndicatorResultBatch:
     confidence: float | None
     lineage_json: dict[str, Any]
     computed_at: datetime
+
+
+@dataclass(frozen=True)
+class ResultRetentionReport:
+    """What ``prune_result_history`` deleted (or, on a dry run, would delete).
+
+    ``superseded_*`` counts cover terminal result sets that no published
+    generation references and that are not the newest succeeded set of their
+    ``(indicator_slug, scenario_id, network_mode)`` key. ``ephemeral_*`` counts
+    cover per-feature rows of compute-intermediate (non-portal-grain)
+    indicators that pre-date the rowless-by-design change — their sets survive
+    (provenance) and are stamped with the ephemeral lineage marker so a rowless
+    set keeps reading as *by design*, never as *lost data*."""
+
+    superseded_sets_deleted: int
+    superseded_rows_deleted: int
+    ephemeral_rows_deleted: int
+    ephemeral_sets_stamped: int
+    orphan_generations_deleted: int
+    dry_run: bool
 
 
 class IndicatorResultRepository(Protocol):
@@ -278,6 +303,31 @@ class IndicatorResultRepository(Protocol):
         re-ingest, leaving features/observations untouched. Returns the number of
         result *sets* removed. Idempotent (returns 0 when there are none)."""
 
+    def prune_result_history(
+        self,
+        *,
+        ephemeral_slugs_to_grain: Mapping[str, str],
+        dry_run: bool = False,
+    ) -> ResultRetentionReport:
+        """Retention: keep only what serving and provenance actually read.
+
+        Kept sets are exactly: members of any *published* generation (the
+        serving pointer), the newest succeeded set per ``(indicator_slug,
+        scenario_id, network_mode)`` (the planner's private-build reuse view),
+        and every non-terminal (``running``) set. Every other set is deleted
+        together with its per-feature rows, and generation manifests no
+        publication references any more go with them.
+
+        Additionally, per-feature rows of the given compute-intermediate slugs
+        (``ephemeral_slugs_to_grain``: slug → its ``result_grain``) are purged
+        from the *surviving* sets — the rowless-by-design change stopped
+        writing them, this removes the historical ones — and each purged set's
+        ``lineage_json`` gains the ephemeral marker (valued with the grain) so
+        rowless keeps meaning *by design*, never *lost*.
+
+        ``dry_run=True`` computes the same counts with SELECTs only and
+        mutates nothing. Idempotent: a second run reports zeros."""
+
     def list_results(
         self,
         result_set_id: IndicatorResultSetId,
@@ -397,9 +447,11 @@ class IndicatorResultRepository(Protocol):
 
 
 __all__ = [
+    "EPHEMERAL_GRAIN_LINEAGE_KEY",
     "IndicatorResultBatch",
     "IndicatorResultRepository",
     "IndicatorResultRow",
     "IndicatorResultSetRow",
     "IndicatorRunStatus",
+    "ResultRetentionReport",
 ]
