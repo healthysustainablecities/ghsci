@@ -101,3 +101,23 @@ jobs:
           if echo "$out" | grep -Ei 'unknown lvalue|invalid|failed to parse'; then
             echo "::error::a unit file has a syntax error" && exit 1
           fi
+
+  sudoers:
+    name: sudoers rules cover what switch.sh runs
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: visudo syntax check
+        run: sudo visudo -cf deploy/sudoers/ghsci-deploy
+
+      # Syntax was never the failure. The file parsed fine and simply did not
+      # cover the nginx install switch.sh runs, so sudo refused that one command,
+      # the deploy carried on, and the box served a five-week-old ghsci-app.conf.
+      # Assert every destination switch.sh installs into has a rule.
+      - name: every install destination in switch.sh has a rule
+        run: |
+          for dest in /etc/systemd/system/ /etc/nginx/; do
+            grep -qF -- "$dest" deploy/sudoers/ghsci-deploy \
+              || { echo "::error::switch.sh installs into $dest with no sudoers rule"; exit 1; }
+          done
