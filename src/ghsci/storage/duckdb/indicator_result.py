@@ -16,7 +16,7 @@ referential integrity guarantee.
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
@@ -50,10 +50,12 @@ from ghsci.storage.ids import (
     new_row_id,
 )
 from ghsci.storage.interfaces.indicator_result import (
+    EPHEMERAL_GRAIN_LINEAGE_KEY,
     IndicatorResultBatch,
     IndicatorResultGenerationRow,
     IndicatorResultRow,
     IndicatorResultSetRow,
+    ResultRetentionReport,
 )
 from ghsci.storage.row_mapping import indicator_result_row, indicator_result_set_row
 
@@ -709,6 +711,137 @@ class DuckdbIndicatorResultRepository:
             self._con.execute("DELETE FROM curated.indicator_result")
             self._con.execute("DELETE FROM curated.indicator_result_set")
         return count
+
+    # SQL for the sets retention keeps: members of any PUBLISHED generation
+    # (the serving pointer), the newest succeeded set per (slug, scenario,
+    # mode) (the planner's private-build reuse read), and every non-terminal
+    # set. Everything else is history nothing reads.
+    _EPHEMERAL_KEY_PATH = "'$." + EPHEMERAL_GRAIN_LINEAGE_KEY + "'"
+
+    _KEEP_SETS_SQL = """
+        SELECT member.result_set_id AS id
+        FROM curated.indicator_result_publication AS publication
+        JOIN curated.indicator_result_generation_member AS member
+          ON member.generation_id = publication.generation_id
+        UNION
+        SELECT id FROM (
+            SELECT id, ROW_NUMBER() OVER (
+                PARTITION BY indicator_slug, scenario_id, network_mode
+                ORDER BY completed_at DESC NULLS LAST, created_at DESC, id DESC
+            ) AS _rank
+            FROM curated.indicator_result_set
+            WHERE status = 'succeeded'
+        ) WHERE _rank = 1
+        UNION
+        SELECT id FROM curated.indicator_result_set
+        WHERE status NOT IN ('succeeded', 'failed', 'cancelled')
+    """
+
+    def prune_result_history(
+        self,
+        *,
+        ephemeral_slugs_to_grain: Mapping[str, str],
+        dry_run: bool = False,
+    ) -> ResultRetentionReport:
+        def one(sql: str, params: list[Any] | None = None) -> int:
+            row = self._con.execute(sql, params or []).fetchone()
+            return int(row[0]) if row is not None else 0
+
+        slugs = sorted(ephemeral_slugs_to_grain)
+        slug_placeholders = ", ".join("?" for _ in slugs)
+        superseded_rows = one(
+            "SELECT COUNT(*) FROM curated.indicator_result "
+            f"WHERE result_set_id NOT IN ({self._KEEP_SETS_SQL})"
+        )
+        superseded_sets = one(
+            "SELECT COUNT(*) FROM curated.indicator_result_set "
+            f"WHERE id NOT IN ({self._KEEP_SETS_SQL})"
+        )
+        orphan_generations = one(
+            "SELECT COUNT(*) FROM curated.indicator_result_generation "
+            "WHERE id NOT IN (SELECT generation_id "
+            "FROM curated.indicator_result_publication)"
+        )
+        ephemeral_rows = 0
+        stamped = 0
+        if slugs:
+            ephemeral_rows = one(
+                "SELECT COUNT(*) FROM curated.indicator_result WHERE result_set_id IN "
+                "(SELECT id FROM curated.indicator_result_set "
+                f" WHERE indicator_slug IN ({slug_placeholders})"
+                f" AND id IN ({self._KEEP_SETS_SQL})) ",
+                list(slugs),
+            )
+            stamped = one(
+                "SELECT COUNT(*) FROM curated.indicator_result_set "
+                f"WHERE indicator_slug IN ({slug_placeholders}) "
+                f"AND id IN ({self._KEEP_SETS_SQL}) "
+                f"AND json_extract(lineage_json, {self._EPHEMERAL_KEY_PATH}) IS NULL",
+                list(slugs),
+            )
+        report = ResultRetentionReport(
+            superseded_sets_deleted=superseded_sets,
+            superseded_rows_deleted=superseded_rows,
+            ephemeral_rows_deleted=ephemeral_rows,
+            ephemeral_sets_stamped=stamped,
+            orphan_generations_deleted=orphan_generations,
+            dry_run=dry_run,
+        )
+        if dry_run:
+            return report
+
+        with atomic(self._con):
+            # Orphan generation manifests first — mirrors the Postgres twin,
+            # where the member table carries a real FK to the sets.
+            self._con.execute(
+                "DELETE FROM curated.indicator_result_generation_member "
+                "WHERE generation_id NOT IN (SELECT generation_id "
+                "FROM curated.indicator_result_publication)"
+            )
+            self._con.execute(
+                "DELETE FROM curated.indicator_result_generation "
+                "WHERE id NOT IN (SELECT generation_id "
+                "FROM curated.indicator_result_publication)"
+            )
+            self._con.execute(
+                "DELETE FROM curated.indicator_result "
+                f"WHERE result_set_id NOT IN ({self._KEEP_SETS_SQL})"
+            )
+            self._con.execute(
+                "DELETE FROM curated.indicator_result_set "
+                f"WHERE id NOT IN ({self._KEEP_SETS_SQL})"
+            )
+            if slugs:
+                self._con.execute(
+                    "DELETE FROM curated.indicator_result WHERE result_set_id IN "
+                    "(SELECT id FROM curated.indicator_result_set "
+                    f" WHERE indicator_slug IN ({slug_placeholders}))",
+                    list(slugs),
+                )
+                # Stamp the surviving sets rowless-BY-DESIGN, valued with the
+                # grain — exactly the marker the worker writes — so a later
+                # run's duplicate guard hands consumers the rebuild hook
+                # instead of reading an inexplicable empty set.
+                for slug in slugs:
+                    self._con.execute(
+                        "UPDATE curated.indicator_result_set "
+                        "SET lineage_json = json_merge_patch("
+                        "  COALESCE(lineage_json, '{}'), ?) "
+                        "WHERE indicator_slug = ? "
+                        f"AND json_extract(lineage_json, {self._EPHEMERAL_KEY_PATH}) "
+                        "IS NULL",
+                        [
+                            json.dumps(
+                                {
+                                    EPHEMERAL_GRAIN_LINEAGE_KEY: (
+                                        ephemeral_slugs_to_grain[slug]
+                                    )
+                                }
+                            ),
+                            slug,
+                        ],
+                    )
+        return report
 
     def list_results(
         self,

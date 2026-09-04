@@ -42,15 +42,17 @@ from typing import Any
 
 from ghsci.indicators.decorator import IndicatorSpec
 from ghsci.indicators.metrics import PORTAL_GRAINS
+from ghsci.storage.interfaces.indicator_result import EPHEMERAL_GRAIN_LINEAGE_KEY
 
-EPHEMERAL_LINEAGE_KEY = "ephemeral_grain"
+EPHEMERAL_LINEAGE_KEY = EPHEMERAL_GRAIN_LINEAGE_KEY
 """Marks a completed result_set as rowless-by-design, naming the grain.
 
 Stamped into ``lineage_json`` so the fact survives the process that produced it:
 a later run's resolver, the values API, and an operator reading the ledger can
 all tell "this intermediate was not persisted" from "this indicator produced
-nothing", which are otherwise the same empty row set.
-"""
+nothing", which are otherwise the same empty row set. The literal lives on the
+storage interface (single source of truth) because the retention prune stamps
+it too."""
 
 _OVERRIDE_ENV = "GHSCI_PERSIST_SAMPLE_GRAIN"
 

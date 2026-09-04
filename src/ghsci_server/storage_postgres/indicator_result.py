@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import json
 from collections import Counter
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
@@ -52,10 +52,12 @@ from ghsci.storage.ids import (
     new_row_id,
 )
 from ghsci.storage.interfaces.indicator_result import (
+    EPHEMERAL_GRAIN_LINEAGE_KEY,
     IndicatorResultBatch,
     IndicatorResultGenerationRow,
     IndicatorResultRow,
     IndicatorResultSetRow,
+    ResultRetentionReport,
 )
 from ghsci.storage.row_mapping import indicator_result_row, indicator_result_set_row
 from ghsci_server.storage_postgres._connection import PostgresConnections
@@ -590,6 +592,157 @@ class PostgresIndicatorResultRepository:
                 (self._project_id,),
             )
             return cur.rowcount
+
+    # Keep-set predicate mirroring the DuckDB adapter (docstring on the
+    # interface): published-generation members ∪ newest succeeded per
+    # (slug, scenario, mode) ∪ non-terminal sets — project-scoped here.
+    _KEEP_SETS_SQL = """
+        SELECT member.result_set_id AS id
+        FROM indicator_result_publication AS publication
+        JOIN indicator_result_generation_member AS member
+          ON member.generation_id = publication.generation_id
+         AND member.project_id = publication.project_id
+        WHERE publication.project_id = %(project_id)s
+        UNION
+        SELECT id FROM (
+            SELECT id, ROW_NUMBER() OVER (
+                PARTITION BY indicator_slug, scenario_id, network_mode
+                ORDER BY completed_at DESC NULLS LAST, created_at DESC, id DESC
+            ) AS _rank
+            FROM indicator_result_set
+            WHERE project_id = %(project_id)s AND status = 'succeeded'
+        ) ranked WHERE _rank = 1
+        UNION
+        SELECT id FROM indicator_result_set
+        WHERE project_id = %(project_id)s
+          AND status NOT IN ('succeeded', 'failed', 'cancelled')
+    """
+
+    def prune_result_history(
+        self,
+        *,
+        ephemeral_slugs_to_grain: Mapping[str, str],
+        dry_run: bool = False,
+    ) -> ResultRetentionReport:
+        slugs = sorted(ephemeral_slugs_to_grain)
+        params: dict[str, Any] = {
+            "project_id": self._project_id,
+            "slugs": slugs,
+        }
+
+        with self._connections.connection() as conn:
+
+            def one(sql: str) -> int:
+                row = conn.execute(sql, params).fetchone()
+                return int(row[0]) if row is not None else 0
+
+            superseded_rows = one(
+                "SELECT COUNT(*) FROM indicator_result "
+                "WHERE project_id = %(project_id)s "
+                f"AND result_set_id NOT IN ({self._KEEP_SETS_SQL})"
+            )
+            superseded_sets = one(
+                "SELECT COUNT(*) FROM indicator_result_set "
+                "WHERE project_id = %(project_id)s "
+                f"AND id NOT IN ({self._KEEP_SETS_SQL})"
+            )
+            orphan_generations = one(
+                "SELECT COUNT(*) FROM indicator_result_generation "
+                "WHERE project_id = %(project_id)s AND id NOT IN "
+                "(SELECT generation_id FROM indicator_result_publication "
+                " WHERE project_id = %(project_id)s)"
+            )
+            ephemeral_rows = 0
+            stamped = 0
+            if slugs:
+                ephemeral_rows = one(
+                    "SELECT COUNT(*) FROM indicator_result "
+                    "WHERE project_id = %(project_id)s AND result_set_id IN "
+                    "(SELECT id FROM indicator_result_set "
+                    " WHERE project_id = %(project_id)s "
+                    " AND indicator_slug = ANY(%(slugs)s) "
+                    f" AND id IN ({self._KEEP_SETS_SQL}))"
+                )
+                stamped = one(
+                    "SELECT COUNT(*) FROM indicator_result_set "
+                    "WHERE project_id = %(project_id)s "
+                    "AND indicator_slug = ANY(%(slugs)s) "
+                    f"AND id IN ({self._KEEP_SETS_SQL}) "
+                    "AND NOT (COALESCE(lineage_json, '{}'::jsonb) ? "
+                    f"'{EPHEMERAL_GRAIN_LINEAGE_KEY}')"
+                )
+            report = ResultRetentionReport(
+                superseded_sets_deleted=superseded_sets,
+                superseded_rows_deleted=superseded_rows,
+                ephemeral_rows_deleted=ephemeral_rows,
+                ephemeral_sets_stamped=stamped,
+                orphan_generations_deleted=orphan_generations,
+                dry_run=dry_run,
+            )
+            if dry_run:
+                return report
+
+            with conn.transaction():
+                # Orphan generation manifests first: the member table carries a
+                # real FK to result_set here, so the manifest rows must go
+                # before the sets they reference.
+                conn.execute(
+                    "DELETE FROM indicator_result_generation_member "
+                    "WHERE project_id = %(project_id)s AND generation_id NOT IN "
+                    "(SELECT generation_id FROM indicator_result_publication "
+                    " WHERE project_id = %(project_id)s)",
+                    params,
+                )
+                conn.execute(
+                    "DELETE FROM indicator_result_generation "
+                    "WHERE project_id = %(project_id)s AND id NOT IN "
+                    "(SELECT generation_id FROM indicator_result_publication "
+                    " WHERE project_id = %(project_id)s)",
+                    params,
+                )
+                conn.execute(
+                    "DELETE FROM indicator_result "
+                    "WHERE project_id = %(project_id)s "
+                    f"AND result_set_id NOT IN ({self._KEEP_SETS_SQL})",
+                    params,
+                )
+                conn.execute(
+                    "DELETE FROM indicator_result_set "
+                    "WHERE project_id = %(project_id)s "
+                    f"AND id NOT IN ({self._KEEP_SETS_SQL})",
+                    params,
+                )
+                if slugs:
+                    conn.execute(
+                        "DELETE FROM indicator_result "
+                        "WHERE project_id = %(project_id)s AND result_set_id IN "
+                        "(SELECT id FROM indicator_result_set "
+                        " WHERE project_id = %(project_id)s "
+                        " AND indicator_slug = ANY(%(slugs)s))",
+                        params,
+                    )
+                    for slug in slugs:
+                        conn.execute(
+                            "UPDATE indicator_result_set "
+                            "SET lineage_json = COALESCE(lineage_json, '{}'::jsonb) "
+                            "|| %(patch)s::jsonb "
+                            "WHERE project_id = %(project_id)s "
+                            "AND indicator_slug = %(slug)s "
+                            "AND NOT (COALESCE(lineage_json, '{}'::jsonb) ? "
+                            f"'{EPHEMERAL_GRAIN_LINEAGE_KEY}')",
+                            {
+                                **params,
+                                "slug": slug,
+                                "patch": json.dumps(
+                                    {
+                                        EPHEMERAL_GRAIN_LINEAGE_KEY: (
+                                            ephemeral_slugs_to_grain[slug]
+                                        )
+                                    }
+                                ),
+                            },
+                        )
+            return report
 
     # -- result-row writes -------------------------------------------
 
