@@ -113,6 +113,23 @@ describe('ProjectStore autosave resilience', () => {
 		expect(put.mock.calls[0][1].body.codename).toBe('it_turin_mobility_2026_prj');
 	});
 
+	it('create() seeds the canonical lattice — and ONLY create() does', async () => {
+		// New projects start on the system of record (ADR 0009). The seed must
+		// live in create() alone: defaultProjectDraft() is spread into every
+		// hydration path, where injecting canonical would silently change the
+		// lattice of old drafts that always resolved to the metric default.
+		put.mockResolvedValue({ error: undefined, response: { status: 200 } });
+
+		await projectStore.create('Fresh Start');
+		expect(projectStore.config.aggregation).toEqual({
+			method: 'canonical',
+			active_grid_name: 'g1_mollweide_100m'
+		});
+
+		const { defaultProjectDraft } = await import('$lib/stores/project/defaults');
+		expect(defaultProjectDraft().aggregation).toBeUndefined();
+	});
+
 	it('projectCodenameFrom normalizes names into the required underscore format', () => {
 		expect(
 			projectCodenameFrom({

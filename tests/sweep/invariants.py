@@ -95,6 +95,16 @@ def values_within_declared_bounds(record: CaseRecord) -> InvariantResult:
     specs = {spec.slug: spec for spec in indicator_registry.all_specs()}
     problems: list[str] = []
     for summary in record.indicators:
+        if summary.intermediate:
+            # A compute intermediate kept no rows to read, by design. Its
+            # values were still range-checked where they were produced (the
+            # worker's persisted-row mapping runs either way, flagging
+            # out-of-range as `suspect`); what is lost here is only this
+            # sweep's independent second opinion, and only for grains this
+            # check already skipped — BOUNDS_CHECKED_GRAINS never included
+            # sample_point. Re-run with GHSCI_PERSIST_SAMPLE_GRAIN=1 to get it
+            # back.
+            continue
         if summary.error:
             # Values that could not be read are not values that passed. Without
             # this, a `/values` endpoint 409-ing past its retry budget leaves

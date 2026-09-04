@@ -294,7 +294,6 @@
 						hideBelowValue={emptyBelow}
 						metricLabel={paintedLabel}
 						metricUnit={paintedUnit}
-						dataAttributions={prepared?.attributions ?? []}
 						onZoom={results.setMapZoom}
 						pending={switching}
 						regionBounds={layerState.regionBounds}

@@ -65,7 +65,8 @@ CONFIG_YAML_COMMENTS: dict[str, str] = {
     "access_scores.scoring": "binary = published GHSCI 0/1 at 500 m; soft_threshold = Higgs 2019 sigmoid.",
     "poi": "Per-project POI (destination) taxonomy overlays.",
     "open_space": "Open-space area filter (the definition is fixed-legacy; only the threshold is configurable).",
-    "population": "Population grid processing (grid_method, cell size, round, per-cell threshold).",
+    "aggregation": "Aggregation support — the analysis lattice results report on (method, cell size).",
+    "population": "Population value knobs (round_value + the map display threshold).",
     # --- Per-indicator method/parameter config (separate from loader sections) -
     "indicators": "Per-indicator method/parameter config (overrides + disabled).",
     "indicators.overrides": "Per-slug param overrides {slug: {param: value}}; published defaults if omitted.",

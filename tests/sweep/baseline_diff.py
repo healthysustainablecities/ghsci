@@ -15,6 +15,15 @@ Per (case, indicator slug): ``values_sha256`` equality is the verdict when
 both sides carry it (bit-identity); otherwise count/non_null/min/max is the
 degraded fallback (pre-digest baselines). Cases/slugs present on one side
 only are reported. Exit 1 on any difference.
+
+**Both artifacts must come from the same ``GHSCI_SWEEP_DIR``.** The digest is
+taken over ``(feature_id, value)`` pairs and feature ids are minted per project
+database, so two runs of *identical code* in different data directories differ
+on every single slug — including ones that depend on nothing this repository
+can change. Compare arms, not archives: check out the base, run the case, check
+out the candidate, re-run it into the same directory, diff the two outputs.
+``--force`` replans every phase without re-minting feature ids, so ids stay
+stable across the arms. This module warns when a result looks like that mistake.
 """
 
 from __future__ import annotations
@@ -25,6 +34,10 @@ import sys
 from pathlib import Path
 
 _POINTER = Path(__file__).with_name("v0_baseline.json")
+
+_MISMATCH_TELL_MIN_PAIRS = 5
+"""Below this, "everything differs" is a plausible real result, not a tell.
+A two-slug comparison where both slugs changed says nothing about data dirs."""
 
 
 def _load(path: Path) -> dict[tuple[str, str], dict]:
@@ -86,6 +99,8 @@ def main(argv: list[str] | None = None) -> int:
         )
 
     differences: list[str] = []
+    digest_pairs = 0
+    digest_diffs = 0
     for key in sorted(set(baseline) | set(candidate)):
         b, c = baseline.get(key), candidate.get(key)
         case, slug = key
@@ -96,7 +111,9 @@ def main(argv: list[str] | None = None) -> int:
             continue
         b_sha, c_sha = b.get("values_sha256"), c.get("values_sha256")
         if b_sha and c_sha:
+            digest_pairs += 1
             if b_sha != c_sha:
+                digest_diffs += 1
                 differences.append(
                     f"{case}/{slug}: values differ (sha {b_sha[:12]} -> {c_sha[:12]}; "
                     f"min {b.get('min_value')} -> {c.get('min_value')}, "
@@ -115,6 +132,21 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{len(differences)} difference(s) vs baseline:")
         for line in differences:
             print(f"  {line}")
+        if digest_pairs >= _MISMATCH_TELL_MIN_PAIRS and digest_diffs == digest_pairs:
+            # Every comparable slug differing is not what a methodology change
+            # looks like — region_area_sqkm does not depend on any of them. It
+            # is what comparing across data directories looks like, because the
+            # digest covers feature ids and those are per-database. Said here
+            # because the symptom is a wall of differences whose min and max
+            # agree, which reads as a catastrophe and is an artifact.
+            print(
+                f"\nWARNING: all {digest_pairs} digest-comparable slugs differ, "
+                "including ones no methodology change can touch. That is the "
+                "signature of two artifacts from different GHSCI_SWEEP_DIRs — "
+                "values_sha256 covers feature ids, which are minted per project "
+                "database. Re-run both arms into ONE data dir before believing "
+                "this."
+            )
         return 1
     print(
         f"baseline match: {len(set(baseline) & set(candidate))} (case, slug) "

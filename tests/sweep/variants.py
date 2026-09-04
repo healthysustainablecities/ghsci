@@ -97,9 +97,38 @@ VARIANTS: dict[str, Callable[[ProjectConfig], ProjectConfig]] = {
 }
 
 
-def build_config(region: CorpusRegion, variant: str) -> dict[str, Any]:
-    """The draft body for one case, as JSON-ready dict."""
+def build_config(
+    region: CorpusRegion,
+    variant: str,
+    *,
+    methodology: str | None = None,
+    grid_size_m: float | None = None,
+) -> dict[str, Any]:
+    """The draft body for one case, as JSON-ready dict.
+
+    ``methodology`` overrides ``ProjectConfig.methodology`` and is deliberately
+    NOT part of the variant: a variant changes the case key, and therefore the
+    project, and therefore every feature id — which would leave two arms with
+    nothing to align on. Keeping it a plain override runs both arms against the
+    SAME project, so a v0→v1 comparison is a comparison of methodologies rather
+    than of two unrelated ingests.
+    """
     if variant not in VARIANTS:
         raise KeyError(f"unknown variant {variant!r}; known: {sorted(VARIANTS)}")
     config = VARIANTS[variant](sweep_base(region, variant=variant))
+    if methodology is not None:
+        config = config.model_copy(update={"methodology": methodology})
+    if grid_size_m is not None:
+        # Resolution sensitivity: the analysis grain is a methodology choice in
+        # its own right, and the review asked how much the published figures
+        # depend on it. Changing it re-tessellates the region, so the CELLS are
+        # different features and no per-cell delta exists — the region-grain
+        # figures are the comparable quantity.
+        config = config.model_copy(
+            update={
+                "population": config.population.model_copy(
+                    update={"grid_size_m": grid_size_m}
+                )
+            }
+        )
     return config.model_dump(mode="json", by_alias=True)

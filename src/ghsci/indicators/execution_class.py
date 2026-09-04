@@ -57,6 +57,8 @@ InputStrategy = Literal[
     # IndicatorResultInput
     "rollup_pushdown",
     "rollup_python",
+    "ephemeral_rollup",
+    "ephemeral_values",
     "result_values_pushdown",
     "result_rows_flat",
     "result_rows_grouped",
@@ -72,7 +74,17 @@ whole point — see the module docstring.
 
 _DEGRADED_SUFFIX = ".python"
 
-_ROLLUP_STRATEGIES = frozenset({"rollup_pushdown", "rollup_python"})
+_ROLLUP_STRATEGIES = frozenset({"rollup_pushdown", "rollup_python", "ephemeral_rollup"})
+
+_PYTHON_ROLLUP_STRATEGIES = frozenset({"rollup_python", "ephemeral_rollup"})
+"""Rollups whose aggregation ran in Python rather than as a SQL aggregate.
+
+``rollup_python`` is a genuine degradation (a scenario overlay the pushdown
+cannot express). ``ephemeral_rollup`` is by design — its upstream is a compute
+intermediate with no rows to aggregate in SQL — but it earns the same
+``.python`` label, because the label answers "did per-row work happen in
+Python?" and here it did. A class that claimed a pushdown would send the next
+person profiling this looking for a query that is not issued."""
 
 _ROWS_STRATEGIES: dict[tuple[str, bool], InputStrategy] = {
     ("feature", False): "feature_rows_flat",
@@ -151,7 +163,9 @@ def observed_execution_class(
                 if alias in spec.inputs
             }
         )
-        degraded = any(strategies[a] == "rollup_python" for a in rollup_aliases)
+        degraded = any(
+            strategies[a] in _PYTHON_ROLLUP_STRATEGIES for a in rollup_aliases
+        )
         base = "relational_rollup." + "+".join(aggregations)
         return base + (_DEGRADED_SUFFIX if degraded else "")
 

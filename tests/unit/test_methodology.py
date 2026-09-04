@@ -40,7 +40,9 @@ def test_v1_switches_every_reviewed_correction_on() -> None:
     assert policy.edge_intersection_truncation is True
     assert policy.dedup_junctions is True
     assert policy.gtfs_coverage_gate == 0.8
-    assert policy.entrance_first is True
+    # Built, tested, and deliberately NOT shipped: v1 keeps the published
+    # open-space model. See docs/architecture/METHODOLOGY_DECISIONS.md.
+    assert policy.entrance_first is False
     assert policy.all_origin_grid is True
 
 
@@ -53,6 +55,35 @@ def test_policy_is_frozen() -> None:
     policy = resolve_methodology("v1")
     with pytest.raises(AttributeError):
         policy.connector_charging = False  # type: ignore[misc]
+
+
+def test_the_stamping_sentinel_is_not_the_product_default() -> None:
+    """``DEFAULT_METHODOLOGY`` and ``ProjectConfig.methodology``'s default are
+    two different facts that happen to have started life equal.
+
+    ``DEFAULT_METHODOLOGY`` names the version whose result sets carry NO
+    ``methodology`` key, so that pre-versioning rows stayed byte-identical and
+    an ABSENT key means ``legacy_v0`` by definition. It is a statement about
+    history and can never move: re-pointing it at ``v1`` would silently
+    reinterpret every result set ever written under v0 as a v1 result, and stop
+    stamping the version on the rows that actually need it.
+
+    ``ProjectConfig.methodology``'s default is a statement about what a NEW
+    project should compute, and is expected to move to ``v1``.
+
+    They look like the same constant and are not, so this pins the invariant
+    that only one of them is allowed to change.
+    """
+    from ghsci.settings import ProjectConfig
+
+    assert DEFAULT_METHODOLOGY == "legacy_v0", (
+        "DEFAULT_METHODOLOGY is the stamping sentinel, not the product "
+        "default — moving it rewrites the meaning of every historical "
+        "result set that omitted the key"
+    )
+    # Deliberately NOT asserted equal to the config default: that one is free
+    # to move, and the day it does this test must keep passing.
+    assert ProjectConfig.model_fields["methodology"].default in {"legacy_v0", "v1"}
 
 
 def test_settings_literal_matches_resolvable_versions() -> None:
@@ -70,3 +101,20 @@ def test_settings_literal_matches_resolvable_versions() -> None:
     # And nothing resolvable is hidden from config: probing the two known
     # names is exact as long as this test names them all.
     assert literal_versions == {"legacy_v0", "v1"} == resolvable
+
+
+def test_open_space_entry_geometry_is_tunable_and_published_by_default() -> None:
+    """The 20 m sampling interval and the 30 m street gate are methodology
+    parameters, not kernel trivia, so they live on the policy where a
+    deployment can find and change them.
+
+    Both versions ship the published values. The 30 m gate in particular is
+    load-bearing and easy to mistake for slop: a road CENTRELINE never
+    coincides with a park boundary, so it is the published allowance for that
+    offset — and v1 deliberately does not move it, or its entrance change and a
+    tolerance change would be inseparable in the comparison.
+    """
+    for version in ("legacy_v0", "v1"):
+        policy = resolve_methodology(version)
+        assert policy.open_space_entry_interval_m == 20.0
+        assert policy.open_space_network_gate_m == 30.0

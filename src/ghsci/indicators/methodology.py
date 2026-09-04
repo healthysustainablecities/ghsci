@@ -32,6 +32,15 @@ MethodologyVersion = Literal["legacy_v0", "v1"]
 
 #: The version whose result sets carry NO ``methodology`` key (byte-identical
 #: to the pre-versioning era). Only non-default versions are stamped.
+#:
+#: **This is not the product default, and it never moves.** It is a statement
+#: about history: an absent key means ``legacy_v0`` by definition, so
+#: re-pointing this at ``v1`` would reinterpret every result set ever written
+#: under v0 as a v1 result, and would stop stamping the version onto the rows
+#: that actually need it. What a NEW project computes is
+#: ``ProjectConfig.methodology``'s default, which is free to move and is the
+#: only one of the two that should. The invariant is pinned by
+#: ``test_the_stamping_sentinel_is_not_the_product_default``.
 DEFAULT_METHODOLOGY: MethodologyVersion = "legacy_v0"
 
 
@@ -64,6 +73,31 @@ class MethodologyPolicy:
     all_origin_grid: bool
     """Grid accessibility from ALL on-network street-sample origins with
     explicit cell aggregation, instead of one representative point per cell."""
+    open_space_entry_interval_m: float
+    """Spacing of pseudo entry points along an open-space boundary, and of the
+    samples taken along an edge that runs ALONG that boundary.
+
+    The published method generates one every 20 m (legacy ``_06``:
+    ``ST_LineInterpolatePoint`` over ``ST_ExteriorRing`` at fractions
+    ``0, 20/length, …``). Named here rather than buried in the kernel because
+    it is a methodology parameter, not an implementation detail: it sets how
+    finely a park's perimeter is resolved, and the literature is explicit that
+    the distance threshold and the destination model matter more to the answer
+    than most other choices."""
+    open_space_network_gate_m: float
+    """How far from a street an open-space boundary point may be and still
+    count as a usable entrance.
+
+    The published method uses 30 m (legacy ``_06``:
+    ``ST_DWithin(n.geom, l.geom, 30)``, whence ``aos_public_*_nodes_30m_line``).
+    This tolerance is doing real work and is easy to mistake for slop: a road
+    CENTRELINE never coincides with a park boundary — carriageway width,
+    footway offset and digitisation put metres between them — so a strict
+    geometric test would find a park with a road along its whole frontage
+    unreachable. 30 m is the published allowance for that gap.
+
+    Raise it where boundaries are drawn loosely, lower it where the data are
+    precise and a stricter entrance model is wanted."""
 
 
 _POLICIES: dict[str, MethodologyPolicy] = {
@@ -78,6 +112,8 @@ _POLICIES: dict[str, MethodologyPolicy] = {
         gtfs_coverage_gate=None,
         entrance_first=False,
         all_origin_grid=False,
+        open_space_entry_interval_m=20.0,
+        open_space_network_gate_m=30.0,
     ),
     "v1": MethodologyPolicy(
         version="v1",
@@ -88,8 +124,25 @@ _POLICIES: dict[str, MethodologyPolicy] = {
         edge_intersection_truncation=True,
         dedup_junctions=True,
         gtfs_coverage_gate=0.8,
-        entrance_first=True,
+        # OFF, deliberately, though the model is built and tested. The
+        # published method has no entrance concept at all: it samples a park's
+        # perimeter every 20 m and keeps the points within 30 m of a street,
+        # and that 30 m is an allowance for the fact that a road CENTRELINE
+        # never coincides with a park boundary. Inferring entrances from a
+        # strict geometric intersection instead partly detects how the boundary
+        # was digitised: Monaco's large-open-space figure fell 48.8 -> 23.9,
+        # from the median of the published 25-city distribution to its bottom
+        # quartile. Entrance-based access is the better model when you HAVE
+        # entrance data; deriving it from road centrelines is not the same
+        # thing. See docs/architecture/METHODOLOGY_DECISIONS.md.
+        entrance_first=False,
         all_origin_grid=True,
+        # Unchanged from the published method: v1 changes WHICH boundary points
+        # count as entrances, not how finely the boundary is sampled or how far
+        # a street may be. Moving these at the same time would make the two
+        # effects impossible to separate in the comparison report.
+        open_space_entry_interval_m=20.0,
+        open_space_network_gate_m=30.0,
     ),
 }
 

@@ -62,3 +62,40 @@ def test_missing_digest_degrades_to_summary_fields(tmp_path: Path) -> None:
     a = _write(tmp_path / "a.jsonl", [new])
     b = _write(tmp_path / "b.jsonl", [old])
     assert main([str(a), str(b)]) == 1
+
+
+def test_all_digests_differing_warns_about_mismatched_data_dirs(
+    tmp_path: Path, capsys: pytest.CaptureFixture
+) -> None:
+    """Every comparable slug differing is not what a methodology change looks
+    like — it is what comparing two data directories looks like, because the
+    digest covers per-database feature ids. The wall of differences reads as a
+    catastrophe, so the comparator has to name the likely cause itself."""
+    slugs = [f"slug_{i}" for i in range(6)]
+    a = _write(
+        tmp_path / "a.jsonl", [_case({s: f"{i:02x}" * 32 for i, s in enumerate(slugs)})]
+    )
+    b = _write(
+        tmp_path / "b.jsonl",
+        [_case({s: f"{i + 100:02x}" * 32 for i, s in enumerate(slugs)})],
+    )
+
+    assert main([str(a), str(b)]) == 1
+    assert "different GHSCI_SWEEP_DIRs" in capsys.readouterr().out
+
+
+def test_a_partial_difference_is_not_reported_as_a_data_dir_mistake(
+    tmp_path: Path, capsys: pytest.CaptureFixture
+) -> None:
+    """A real methodology change moves some slugs and leaves others alone. The
+    hint must stay quiet there, or it trains the reader to ignore it."""
+    slugs = [f"slug_{i}" for i in range(6)]
+    a = _write(
+        tmp_path / "a.jsonl", [_case({s: f"{i:02x}" * 32 for i, s in enumerate(slugs)})]
+    )
+    changed = {s: f"{i:02x}" * 32 for i, s in enumerate(slugs)}
+    changed["slug_0"] = "ff" * 32
+    b = _write(tmp_path / "b.jsonl", [_case(changed)])
+
+    assert main([str(a), str(b)]) == 1
+    assert "different GHSCI_SWEEP_DIRs" not in capsys.readouterr().out

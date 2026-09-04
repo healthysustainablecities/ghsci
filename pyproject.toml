@@ -120,6 +120,13 @@ server = [
                                        # with native async, pipeline mode and a
                                        # first-party pool. psycopg2 is maintenance-only.
 ]
+# Third-party cross-checks for the routing engine (tests/validation). NOT part
+# of the community install: r5py needs a Java runtime, and nothing GHSCI ships
+# does. The harness skips cleanly when this extra — or a compatible JDK — is
+# absent, so `make test-validation` degrades to the tiers that need neither.
+validation = [
+    "r5py>=1.1",
+]
 test = [
     "pytest>=9.0.0",
     "pytest-asyncio>=1.3.0",
@@ -156,6 +163,7 @@ markers = [
     "performance: performance / benchmark tests (Tier 3 perf budgets).",
     "network: requires external network access (skip in offline CI).",
     "sweep: release-qualification sweep — asserts invariants over the artifact written by `python -m tests.sweep.driver`. Never runs the cases itself.",
+    "validation: independent validation of the routing engine (hand-computed answers, an independent shortest-path implementation, and — when the optional `validation` extra and a compatible JDK are present — a third-party engine). Never required to install or run GHSCI.",
     "slow: long-running test; run only in nightly CI.",
     "asyncio: asyncio test (for pytest-asyncio).",
 ]

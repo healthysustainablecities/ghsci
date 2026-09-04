@@ -148,7 +148,41 @@ assumes the missing half will misread the result.
 - **Directed distance routing** for cycling and driving: one-way arcs are kept,
   destination-seeded searches run on the transpose, and a mid-edge snap cannot
   be approached against the arrow. This engine exists but is **not reachable**:
-  directed profiles are refused until the validation harness certifies them.
+  directed profiles are still refused. See "Validation evidence" for what would
+  change that.
+
+### Validation evidence
+
+`make test-validation` (see `tests/validation/`) checks the engine three ways,
+against answers not derived from this code.
+
+- **Pedestrian routing is externally validated.** Against R5 — a third-party
+  engine that reads the same `.osm.pbf` with its own parser, permissions and
+  geometry — walking distances over a central-Florence extract agree to a
+  **median of 0.1%, worst case 2.0%, r=1.000** across twelve routes. The
+  declared tolerance is 5% median, set with margin for another city rather
+  than set loosely enough to pass.
+- **Seeding is validated against the definition.** The offset/connector
+  seeding is compared with an independent shortest-path implementation given
+  an explicit virtual node per destination, over randomised destinations —
+  exact agreement, for both methodology versions.
+- **Directedness is validated by inequality, not by a third party.** R5 cannot
+  serve as a distance oracle for the directed modes: its bicycle router
+  optimises traffic-stress comfort and its car router works in per-link travel
+  time, so both routinely choose something other than the shortest legal
+  route. Measured here, cycling disagrees by a **median of 29% (r=0.75)** —
+  the engines are answering different questions. Instead the directed engine
+  is checked against properties that must hold whatever the right answer is:
+  restrictions never shorten a journey, one-ways do make some journeys
+  asymmetric, and the pedestrian graph stays exactly symmetric.
+
+**Why the directed guard stays on.** Those invariants prove the engine honours
+direction; they do not establish that a cycling or driving *distance* is the
+right quantity to publish, and no external oracle here can. Lifting the guard
+needs either a distance-mode reference engine to cross-check against, or a
+hand-audited sample of real routes in a city with known restrictions — plus a
+decision about whether distance without travel time is a number worth
+publishing for those modes at all.
 
 ### Limitations
 

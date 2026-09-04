@@ -240,10 +240,20 @@ export class ProjectStore {
 	 *  project list must invalidate the `['projects']` query on success. */
 	async create(input: string | ProjectCreateInput): Promise<ProjectOpenResult> {
 		const id = crypto.randomUUID();
+		// New projects start on the canonical lattice (the system of record —
+		// ADR 0009). Written explicitly HERE and only here: this is the one
+		// brand-new-project path. Seeding it in defaultProjectDraft() instead
+		// would leak canonical into every hydration spread and silently change
+		// the lattice of old drafts that have always resolved to the metric
+		// default — which must never happen.
+		const aggregation = {
+			method: 'canonical',
+			active_grid_name: 'g1_mollweide_100m'
+		} as const;
 		let draft: ProjectDraftConfig;
 		if (typeof input === 'string') {
 			const name = input.trim();
-			draft = { ...defaultProjectDraft(), name, codename: slugify(name) };
+			draft = { ...defaultProjectDraft(), aggregation, name, codename: slugify(name) };
 		} else {
 			let normalized: ProjectCreateInput;
 			try {
@@ -257,6 +267,7 @@ export class ProjectStore {
 			const countryCode = normalized.countryCode;
 			draft = {
 				...defaultProjectDraft(),
+				aggregation,
 				name: normalized.name,
 				codename: projectCodenameFrom(normalized),
 				description: normalized.description ?? '',

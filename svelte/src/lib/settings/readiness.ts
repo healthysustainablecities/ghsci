@@ -34,6 +34,11 @@ const SECTION_GUIDES: Record<string, Omit<SettingsGuide, 'href'>> = {
 	country: { slug: 'general', label: 'General', hint: 'Set the project country code.' },
 	target_year: { slug: 'general', label: 'General', hint: 'Set the analysis target year.' },
 	region: { slug: 'region', label: 'Region', hint: 'Define and update the study area.' },
+	aggregation: {
+		slug: 'aggregation',
+		label: 'Aggregation',
+		hint: 'Choose the analysis grid results are aggregated on.'
+	},
 	sources: {
 		slug: 'population',
 		label: 'Sources',

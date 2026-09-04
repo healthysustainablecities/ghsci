@@ -15,6 +15,7 @@
 	"hint_region": "The study region is the urban area every indicator is measured over. Set it from a bounding box or an uploaded boundary file.",
 	"hint_population": "Population density feeds accessibility and density indicators. Upload a raster or let GHSCI fetch WorldPop / GHS-POP for the region.",
 	"hint_osm": "OpenStreetMap provides the street network, destinations, and open space. It is required — most indicators depend on it.",
+	"hint_aggregation": "The aggregation grid is the lattice every result reports on. Finer grids show more detail but cost more to compute; the check below warns before a run would refuse.",
 	"help_tour_replay": "Replay page tour",
 	"tour_unavailable": "The analysis workspace is still loading. Start the tour again in a moment.",
 	"tour_next": "Next",

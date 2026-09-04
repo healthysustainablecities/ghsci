@@ -44,6 +44,7 @@ from ghsci.loaders.builtins._raster_grid_canonical import emit_canonical_grid
 from ghsci.loaders.builtins.raster_grid import RasterGridLoader, RasterGridLoaderParams
 from ghsci.loaders.result import LoaderRunResult
 from ghsci.loaders.types import CuratedWriteBatch, LoaderContext
+from ghsci.settings.aggregation import CanonicalGridAggregation
 from ghsci.settings.population import PopulationConfig
 from ghsci.settings.threshold import Threshold
 from ghsci.storage.ids import (
@@ -177,12 +178,19 @@ def _run(
 
 
 @pytest.mark.unit
-def test_population_config_transports_active_grid_name() -> None:
-    """The resolver threads the typed section by a ``model_dump()`` spread into an
-    ``extra="forbid"`` model — so the field must exist on BOTH sides or apply fails."""
-    dumped = PopulationConfig(
-        grid_method="canonical", active_grid_name=GRID_NAME
-    ).model_dump(mode="json", exclude={"threshold"})
+def test_aggregation_config_transports_active_grid_name() -> None:
+    """The resolver threads the typed sections by ``model_dump()`` spreads into an
+    ``extra="forbid"`` model — so the fields must exist on BOTH sides (with one
+    ``method`` → ``grid_method`` rename) or apply fails. Mirrors the exact
+    spread in ``apply_resolution.raster_grid_params``."""
+    aggregation = CanonicalGridAggregation(
+        method="canonical", active_grid_name=GRID_NAME
+    )
+    dumped = {
+        "grid_method": aggregation.method,
+        **aggregation.model_dump(mode="json", exclude={"method"}),
+        **PopulationConfig().model_dump(mode="json", exclude={"threshold"}),
+    }
     assert dumped["active_grid_name"] == GRID_NAME
     params = RasterGridLoaderParams(
         source_path="/x.tif",
@@ -194,6 +202,7 @@ def test_population_config_transports_active_grid_name() -> None:
     )
     assert params.active_grid_name == GRID_NAME
     assert params.grid_method == "canonical"
+    assert params.round_value is False
 
 
 @pytest.mark.unit
@@ -1593,3 +1602,67 @@ def test_derive_rejects_a_batch_mixing_lattices(
             _ctx(tmp_path, _canonical_params()),
             {"region": _region_upstream(_aoi_4326())},
         )
+
+
+# ---- the g1 grain ladder (ADR 0009) --------------------------------
+
+_LADDER = pytest.mark.parametrize(
+    "grid_name",
+    ["g1_mollweide_200m", "g1_mollweide_500m", "g1_mollweide_1000m"],
+)
+
+
+@pytest.mark.unit
+@_LADDER
+def test_ladder_grain_aligned_block_sum_conserves_exactly(
+    tmp_path: Path, grid_name: str
+) -> None:
+    """ADR 0009's per-grain gate, aligned path: a coarser g1 cell is an exact
+    k x k block-sum of GHS-POP pixels (k = 2/5/10), so conservation against
+    rasterio's own window read must be exact — anything else means cells were
+    dropped, duplicated or misindexed at that grain."""
+    grid = get_grid(grid_name)
+    k = int(round(grid.cell_size_m / 100.0))
+    cells, observations, _ = _run(
+        tmp_path, _aoi_4326(size_m=4000.0), active_grid_name=grid_name
+    )
+
+    assert cells
+    for cell in cells:
+        assert cell.attributes_json["grid_id"] == grid.grid_id
+        assert cell.attributes_json["grid_size_m"] == grid.cell_size_m
+
+    with rasterio.open(GHS_POP) as src:
+        source_total = 0.0
+        for cell in cells:
+            row, col = cell.attributes_json["row"], cell.attributes_json["col"]
+            min_x, _min_y, _max_x, max_y = grid.cell_bounds(row, col)
+            r0, c0 = src.index(min_x + 50.0, max_y - 50.0)
+            block = src.read(1, window=((r0, r0 + k), (c0, c0 + k)))
+            source_total += float(np.where(block == src.nodata, 0.0, block).sum())
+
+    allocated = sum(obs.value_numeric or 0.0 for obs in observations)
+    assert allocated == pytest.approx(source_total, rel=1e-12)
+    assert allocated > 0.0, "a zero-population AOI would make this test vacuous"
+
+
+@pytest.mark.unit
+@_LADDER
+def test_ladder_grain_off_frame_conserves_within_tolerance(
+    tmp_path: Path, grid_name: str
+) -> None:
+    """Off-frame (coverage-fraction) allocation at a coarser grain must agree
+    with the 100 m run's total for the same AOI and bytes — both are estimates
+    of the same population, each within the pinned off-frame tolerance, so the
+    cross-grain relative difference is bounded by a small multiple of it.
+    Exactness is deliberately NOT claimed here (this is not a block-sum)."""
+    path, transform, _ = _off_phase_raster(tmp_path)
+    aoi = _off_phase_aoi(transform)
+
+    _, baseline_obs, _ = _run(tmp_path, aoi, source_path=path)
+    _, ladder_obs, _ = _run(tmp_path, aoi, source_path=path, active_grid_name=grid_name)
+
+    baseline = sum(obs.value_numeric or 0.0 for obs in baseline_obs)
+    ladder = sum(obs.value_numeric or 0.0 for obs in ladder_obs)
+    assert baseline > 0.0
+    assert ladder == pytest.approx(baseline, rel=10 * RTOL_OFF_FRAME)

@@ -200,7 +200,6 @@ function wireGet(
 						status: artifactStatus(mapStatus),
 						generation: m.version,
 						reason_codes: [],
-						attributions: [],
 						items: m.layers
 					},
 					map_indicators: {

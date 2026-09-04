@@ -95,7 +95,6 @@ class WorkspaceLayerArtifacts(BaseModel):
     status: ArtifactStatus
     generation: str | None = None
     reason_codes: list[AnalysisReasonCode] = Field(default_factory=list)
-    attributions: list[str] = Field(default_factory=list)
     items: list[LayerManifestEntry] = Field(default_factory=list)
 
 
@@ -239,7 +238,6 @@ def _layers(
         status=status,
         generation=generation.version if generation is not None else None,
         reason_codes=component.reason_codes,
-        attributions=manifest.attributions if manifest is not None else [],
         items=manifest.layers if manifest is not None else [],
     )
 
