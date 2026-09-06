@@ -14,7 +14,16 @@ on:
     workflows: ["CI"] # the `name:` of .github/workflows/ci.yml (runs on every push to main)
     types: [completed]
     branches: [main]
-  workflow_dispatch: {} # manual redeploy from the Actions tab (bypasses the gate)
+  workflow_dispatch: # manual redeploy from the Actions tab (bypasses the gate)
+    inputs:
+      allow_refused_probe:
+        description: >-
+          Proceed when the admission probe is REFUSED (401/403). Needed for one
+          deploy only — the one that makes GET /api/v1/system/admission public,
+          whose own switch drains the OLD API and is refused by it. The lease
+          count and the marker assertion are NOT enforced for that switch.
+        type: boolean
+        default: false
 
 # Never run two deploys at once; let an in-flight one finish (don't cancel a
 # half-applied deploy), queue the next.
@@ -30,4 +39,8 @@ jobs:
     runs-on: [self-hosted, ghsci]
     steps:
       - name: Deploy latest main
+        # Empty for the workflow_run trigger, which has no inputs — so the
+        # escape is unavailable to automatic deploys by construction.
+        env:
+          GHSCI_DRAIN_ALLOW_REFUSED: ${{ inputs.allow_refused_probe && '1' || '0' }}
         run: /opt/ghsci/deploy/deploy.sh
