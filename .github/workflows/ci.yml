@@ -172,7 +172,7 @@ jobs:
         run: |
           python -m pip install uv
           uv lock --check
-          uv export --locked --quiet --format requirements.txt --no-emit-project --no-dev -o /tmp/req.export
+          uv export --locked --quiet --format requirements.txt --no-emit-project --no-dev --extra server -o /tmp/req.export
           diff <(grep -v '^#' /tmp/req.export) <(grep -v '^#' requirements.lock.txt)
 
   lint-and-type-check:

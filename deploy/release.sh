@@ -199,6 +199,15 @@ say "10/11 smoke-testing the candidate with the source tree renamed away"
 mv "$R/source" "$R/.source-hidden"
 "$V/python" -c 'import ghsci.api.app, ghsci.orchestration.worker' \
   || die "wheel is not self-sufficient"
+# The server edition's driver, asserted at BUILD time. release.sh installs
+# requirements.lock.txt with --require-hashes and then the wheel with
+# --no-deps --no-index, so anything missing from that lock is missing from the
+# release — and a GHSCI_EDITION=server deployment would discover it at startup,
+# after the cutover, with the DuckDB data already left behind. Cheap here,
+# expensive there.
+"$V/python" -c 'import ghsci_server.storage_postgres' \
+  || die "the release cannot load the Postgres overlay — is psycopg in
+   requirements.lock.txt? Export it with --extra server (see the Makefile)."
 
 # A real server, not a TestClient: create_app_from_deployment has production
 # requirements (uploads_dir and friends) and TestClient would let whatever .env
