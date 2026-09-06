@@ -33,6 +33,10 @@ from ghsci.api.project_db import assert_not_busy
 
 router = APIRouter(prefix="/api/v1/system", tags=["system"])
 
+#: The drain probe, mounted WITHOUT the admin gate the rest of this router
+#: carries — see ``get_admission_state`` for why it cannot be authenticated.
+admission_router = APIRouter(prefix="/api/v1/system", tags=["system"])
+
 _RECENT_ADMIN = Depends(require_recent_admin_gate)
 
 
@@ -96,7 +100,7 @@ class WorkerCapacityState(BaseModel):
     workers: list[WorkerResourceState]
 
 
-@router.get("/admission", status_code=status.HTTP_200_OK)
+@admission_router.get("/admission", status_code=status.HTTP_200_OK)
 def get_admission_state(request: Request) -> AdmissionState:
     """Read-only. The deploy script polls this until ``shared_lease_count``
     reaches zero before switching the release symlink.
@@ -107,7 +111,25 @@ def get_admission_state(request: Request) -> AdmissionState:
     the API being the sole writer of the global database.
 
     Deliberately not gated by the DB gate: it touches no database, and it must
-    keep answering precisely when the database is busy or wedged."""
+    keep answering precisely when the database is busy or wedged.
+
+    **And deliberately not gated by auth either**, which is why it sits on its
+    own router rather than the admin-gated one beside it. `switch.sh` runs on
+    the box with no session and no credential, so under
+    ``GHSCI_AUTH__MODE=enforced`` this route answered 401, `curl -f` failed, and
+    the drain treated a perfectly healthy API as *unreachable*: it skipped the
+    lease count AND the `blocked` assertion that proves the API can see the
+    admission marker, then stopped services on the worker-process signal alone.
+    Silently — the log said "API is not answering". Every deploy after the
+    hpc4ai cutover ran with the barrier half-off.
+
+    The alternative, minting a deploy credential, buys nothing here: the
+    response carries no user or project data — a boolean, a count, and this
+    deployment's own marker path — which is the same class of operational
+    signal ``/health`` already serves unauthenticated. Loopback-only would be
+    the tighter rule but cannot be expressed reliably: nginx proxies every real
+    request from 127.0.0.1 too, so the API cannot tell the deploy script from
+    the internet without trusting a forwarded header."""
     coordinator = getattr(request.app.state, "maintenance", None)
     marker = getattr(request.app.state, "admission_marker_path", None)
     if coordinator is None:

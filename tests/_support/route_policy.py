@@ -251,7 +251,10 @@ ROUTE_POLICIES: Final[tuple[tuple[str, str, RoutePolicy], ...]] = (
     ("POST", "/api/v1/regions/preview", RoutePolicy.AUTHENTICATED),
     ("GET", "/api/v1/runs/{run_id}/diagnostics", RoutePolicy.INDIRECT_OWNER),
     ("GET", "/api/v1/runs/{run_id}/incidents", RoutePolicy.INDIRECT_OWNER),
-    ("GET", "/api/v1/system/admission", RoutePolicy.SYSTEM_ADMIN),
+    # PUBLIC on purpose: the deploy drain polls it with no credential, and an
+    # admin gate here blinds the barrier rather than protecting anything —
+    # the payload is a flag, a count and this deployment's marker path.
+    ("GET", "/api/v1/system/admission", RoutePolicy.PUBLIC),
     ("GET", "/api/v1/system/capacity", RoutePolicy.SYSTEM_ADMIN),
     ("DELETE", "/api/v1/system/cache", RoutePolicy.SYSTEM_ADMIN_RECENT),
     (

@@ -193,6 +193,13 @@ def test_public_set_is_the_reviewed_closed_list(app: FastAPI) -> None:
         ("GET", "/api/v1/auth/providers"),
         ("GET", "/api/v1/health"),
         ("GET", "/api/v1/ready"),
+        # The deploy drain probe, and public for the same reason health is:
+        # switch.sh polls it from the box with no session. Behind the admin gate
+        # it returned 401, which the drain could not tell from a dead socket —
+        # so every deploy on an auth-enforced host skipped both the lease count
+        # and the marker assertion and switched anyway. It exposes a flag, a
+        # count and this deployment's own marker path; no user or project data.
+        ("GET", "/api/v1/system/admission"),
         # Templates are packaged code. Adding these was the reviewed decision
         # that anonymous visitors may READ the catalog; running one still
         # requires authentication and creates a private project.

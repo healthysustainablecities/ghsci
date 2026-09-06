@@ -32,11 +32,21 @@ pytestmark = pytest.mark.unit
 _SWITCH = Path(__file__).resolve().parents[2] / "deploy" / "switch.sh"
 
 
-def _drain_harness(tmp_path: Path, *, admission_response: str | None) -> str:
+def _drain_harness(
+    tmp_path: Path,
+    *,
+    admission_response: str | None,
+    refused_status: str | None = None,
+    allow_refused: bool = False,
+) -> str:
     """Run just the drain loop, with curl and pgrep replaced by stubs.
 
     `admission_response` of None means "API unreachable" — the stub exits
     non-zero exactly as curl does when the connection is refused.
+
+    `refused_status` means the API ANSWERED and said no: `curl -f` exits 22
+    the way it does on an HTTP error, while the status probe (no `-f`)
+    reports the code. That pair is what tells a refusal from a dead socket.
     """
 
     body = _SWITCH.read_text()
@@ -46,7 +56,13 @@ def _drain_harness(tmp_path: Path, *, admission_response: str | None) -> str:
 
     stub_dir = tmp_path / "bin"
     stub_dir.mkdir()
-    if admission_response is None:
+    if refused_status is not None:
+        (stub_dir / "curl").write_text(
+            "#!/usr/bin/env bash\n"
+            'for a in "$@"; do [ "$a" = "-fsS" ] && exit 22; done\n'
+            f"printf '%s' {refused_status}\n"
+        )
+    elif admission_response is None:
         (stub_dir / "curl").write_text("#!/usr/bin/env bash\nexit 7\n")
     else:
         (stub_dir / "curl").write_text(
@@ -64,6 +80,7 @@ die() {{ echo "FAIL: $*" >&2; exit 1; }}
 API="http://127.0.0.1:8000"
 MARKER="{tmp_path}/marker"
 DRAIN_TIMEOUT_S=20
+ALLOW_REFUSED_PROBE="{"1" if allow_refused else "0"}"
 {drain}
 """
     proc = subprocess.run(
@@ -121,3 +138,38 @@ def test_in_flight_leases_hold_the_gate_until_the_timeout(tmp_path: Path) -> Non
     assert "rc=1" in out, out
     assert "drain timed out" in out
     assert "leases=2" in out
+
+
+@pytest.mark.skipif(shutil.which("bash") is None, reason="bash required")
+def test_a_refused_probe_aborts_instead_of_draining_as_if_dead(tmp_path: Path) -> None:
+    """A 401 is not silence. It means the gate is blind, so it must abort.
+
+    This shipped: /api/v1/system/admission sat behind the admin gate, so on an
+    auth-enforced host every deploy logged "API is not answering" about a
+    healthy API and switched with neither the lease count nor the marker
+    assertion in force.
+    """
+
+    out = _drain_harness(tmp_path, admission_response=None, refused_status="401")
+
+    assert "rc=1" in out, out
+    assert "REFUSED" in out
+    assert "not answering" not in out
+
+
+@pytest.mark.skipif(shutil.which("bash") is None, reason="bash required")
+def test_the_refusal_escape_hatch_proceeds_but_says_so(tmp_path: Path) -> None:
+    """The transition deploy: the OLD API is the one refusing, so the release
+    that makes the route public cannot switch without this. It must be loud —
+    the barrier really is off for that one switch."""
+
+    out = _drain_harness(
+        tmp_path,
+        admission_response=None,
+        refused_status="401",
+        allow_refused=True,
+    )
+
+    assert "rc=0" in out, out
+    assert "NOT in force" in out
+    assert "drained" in out
