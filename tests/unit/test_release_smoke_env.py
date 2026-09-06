@@ -1,4 +1,4 @@
-"""The release smoke test must not read the LIVE host's state.
+"""What ``deploy/release.sh`` must be able to assert about a candidate.
 
 ``deploy/release.sh`` runs its candidate under ``env -i`` from ``/`` so every
 relative default in ``DeploymentConfig`` lands somewhere harmless. An
@@ -53,3 +53,20 @@ def test_the_sentinel_is_one_of_them() -> None:
     # Guards the guard: if the setting is ever renamed, the loop above would
     # pass vacuously on an empty set.
     assert "GHSCI_AUTH__SENTINEL_PATH" in _absolute_path_settings()
+
+
+def test_the_deploy_lock_carries_the_server_driver() -> None:
+    """`--extra server` in the export, seen from the artifact that needs it.
+
+    release.sh installs this lock with ``--require-hashes`` and then the wheel
+    with ``--no-deps --no-index``: what is not here is not in the release. An
+    export without the extra builds a release that cannot run
+    ``GHSCI_EDITION=server`` at all, and the failure lands at startup after a
+    cutover rather than at build time.
+    """
+
+    lock = (_RELEASE_SH.parents[1] / "requirements.lock.txt").read_text()
+    assert "\npsycopg==" in lock, (
+        "requirements.lock.txt has no psycopg — re-export it with --extra "
+        "server, or the next release cannot serve the Postgres edition."
+    )
