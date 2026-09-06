@@ -1,0 +1,55 @@
+"""The release smoke test must not read the LIVE host's state.
+
+``deploy/release.sh`` runs its candidate under ``env -i`` from ``/`` so every
+relative default in ``DeploymentConfig`` lands somewhere harmless. An
+**absolute** default defeats both: the candidate reads the real path on the
+build host. ``auth.sentinel_path`` (``/opt/ghsci/.auth-enforced``) is how that
+was found — with the mode cleared to ``disabled``, a box that had completed the
+multi-user cutover failed every release build with "candidate died on startup".
+
+So this pins the general rule rather than the one path: every absolute ``Path``
+default in the settings tree must be pinned into ``$SMOKE_DIR`` by the smoke
+block. Adding a new absolute default without pinning it fails here, not on a
+production runner.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from pydantic import BaseModel
+
+from ghsci.settings.deployment import DeploymentConfig
+
+_RELEASE_SH = Path(__file__).resolve().parents[2] / "deploy" / "release.sh"
+
+
+def _absolute_path_settings() -> dict[str, Path]:
+    """``GHSCI_SECTION__FIELD -> default`` for every absolute Path default."""
+
+    found: dict[str, Path] = {}
+    for section, field in DeploymentConfig.model_fields.items():
+        model = field.annotation
+        if not (isinstance(model, type) and issubclass(model, BaseModel)):
+            continue
+        for name, sub in model.model_fields.items():
+            default = sub.default
+            if isinstance(default, Path) and default.is_absolute():
+                found[f"GHSCI_{section.upper()}__{name.upper()}"] = default
+    return found
+
+
+def test_every_absolute_default_is_pinned_into_the_smoke_dir() -> None:
+    script = _RELEASE_SH.read_text()
+    for variable in _absolute_path_settings():
+        assert f'{variable}="$SMOKE_DIR/' in script, (
+            f"{variable} has an absolute default, so `cd /` does not neutralise "
+            "it and the release smoke test would read the live host's copy. Pin "
+            "it into $SMOKE_DIR in the smoke block of deploy/release.sh."
+        )
+
+
+def test_the_sentinel_is_one_of_them() -> None:
+    # Guards the guard: if the setting is ever renamed, the loop above would
+    # pass vacuously on an empty set.
+    assert "GHSCI_AUTH__SENTINEL_PATH" in _absolute_path_settings()

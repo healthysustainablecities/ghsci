@@ -219,6 +219,17 @@ SMOKE_PORT="$("$V/python" -c \
 # the obviously stateful ones. `lineage.file_path` defaults to `logs/openlineage`
 # and is how this was discovered.
 #
+# `auth.sentinel_path` is the one default that is ABSOLUTE (/opt/ghsci/.auth-enforced),
+# so `cd /` does not neutralise it: the candidate would read the LIVE host's
+# activation sentinel. With `env -i` clearing GHSCI_AUTH__MODE the candidate runs
+# as `disabled`, and mode=disabled + sentinel present is exactly the combination
+# check_startup_invariants refuses — so on any host that has completed the
+# multi-user cutover, every release build died here with "candidate died on
+# startup". It is a latent trap: the build passes until the day the box
+# activates enforcement, then blocks every deploy. Point it at $SMOKE_DIR like
+# every other host path, so the candidate smoke-tests as the non-activated
+# deployment its other settings already describe.
+#
 # `exec` is load-bearing. Without it `$!` is the PID of this SUBSHELL, and uvicorn
 # is the subshell's child — so `kill "$SMOKE_PID"` reaps the wrapper and leaves the
 # server orphaned to init, holding its (already unlinked) release tree open. That
@@ -232,6 +243,7 @@ SMOKE_PORT="$("$V/python" -c \
     GHSCI_STORAGE__UPLOADS_DIR="$SMOKE_DIR/uploads" \
     GHSCI_CACHE__DIR="$SMOKE_DIR/cache" \
     GHSCI_LINEAGE__FILE_PATH="$SMOKE_DIR/lineage" \
+    GHSCI_AUTH__SENTINEL_PATH="$SMOKE_DIR/.auth-enforced" \
     GHSCI_SERVER__FRONTEND_DIR="$R/web/build" \
     GHSCI_SERVER__SERVE_FRONTEND=true \
     GHSCI_SERVER__ENABLE_DOCS=false \
