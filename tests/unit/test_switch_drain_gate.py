@@ -37,6 +37,7 @@ def _drain_harness(
     *,
     admission_response: str | None,
     refused_status: str | None = None,
+    allow_refused: bool = False,
 ) -> str:
     """Run just the drain loop, with curl and pgrep replaced by stubs.
 
@@ -79,6 +80,7 @@ die() {{ echo "FAIL: $*" >&2; exit 1; }}
 API="http://127.0.0.1:8000"
 MARKER="{tmp_path}/marker"
 DRAIN_TIMEOUT_S=20
+ALLOW_REFUSED_PROBE="{"1" if allow_refused else "0"}"
 {drain}
 """
     proc = subprocess.run(
@@ -153,3 +155,21 @@ def test_a_refused_probe_aborts_instead_of_draining_as_if_dead(tmp_path: Path) -
     assert "rc=1" in out, out
     assert "REFUSED" in out
     assert "not answering" not in out
+
+
+@pytest.mark.skipif(shutil.which("bash") is None, reason="bash required")
+def test_the_refusal_escape_hatch_proceeds_but_says_so(tmp_path: Path) -> None:
+    """The transition deploy: the OLD API is the one refusing, so the release
+    that makes the route public cannot switch without this. It must be loud —
+    the barrier really is off for that one switch."""
+
+    out = _drain_harness(
+        tmp_path,
+        admission_response=None,
+        refused_status="401",
+        allow_refused=True,
+    )
+
+    assert "rc=0" in out, out
+    assert "NOT in force" in out
+    assert "drained" in out
