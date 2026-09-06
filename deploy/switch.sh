@@ -179,6 +179,25 @@ while :; do
     [ "$blocked" = "true" ] || die "API does not see the marker at $MARKER — is admission_marker_path configured?"
     leases="$(printf '%s' "$admission" | grep -oE '"shared_lease_count":[0-9]+' | cut -d: -f2)"
   else
+    # `curl -f` fails identically for "nothing is listening" and "the server
+    # answered, and the answer was no". Those are opposite situations: the first
+    # drains trivially, the second means the gate is BLIND — it can read neither
+    # the lease count nor `blocked`, and proceeding tears the tree out from under
+    # whatever is in flight. That is not hypothetical: /api/v1/system/admission
+    # sat behind the admin gate, so on an auth-enforced host every deploy logged
+    # "API is not answering" about a healthy API and switched with the barrier
+    # half-off. The route is public now; this keeps a future re-gating loud
+    # instead of silent.
+    probe_status="$(curl -s -o /dev/null -w '%{http_code}' \
+      "$API/api/v1/system/admission" 2>/dev/null || echo 000)"
+    case "$probe_status" in
+      401|403)
+        die "the admission probe was REFUSED (HTTP $probe_status), not unanswered.
+   The drain cannot see in-flight leases or the admission marker, so it must not
+   proceed. GET /api/v1/system/admission has to stay reachable without a
+   credential (RoutePolicy.PUBLIC) — see routes/system.py."
+        ;;
+    esac
     unreachable_polls=$(( unreachable_polls + 1 ))
     if [ "$unreachable_polls" -lt "$UNREACHABLE_POLLS_BEFORE_PROCEEDING" ]; then
       echo "    API unreachable (${unreachable_polls}/${UNREACHABLE_POLLS_BEFORE_PROCEEDING}) — waiting"

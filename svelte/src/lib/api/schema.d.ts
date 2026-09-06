@@ -790,6 +790,53 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/system/admission": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Admission State
+         * @description Read-only. The deploy script polls this until ``shared_lease_count``
+         *     reaches zero before switching the release symlink.
+         *
+         *     Why an endpoint and not a CLI: the lease count lives in this process's
+         *     memory, and a separate process cannot read it. This is also why the barrier
+         *     assumes a single-worker Uvicorn — which the architecture already requires,
+         *     the API being the sole writer of the global database.
+         *
+         *     Deliberately not gated by the DB gate: it touches no database, and it must
+         *     keep answering precisely when the database is busy or wedged.
+         *
+         *     **And deliberately not gated by auth either**, which is why it sits on its
+         *     own router rather than the admin-gated one beside it. `switch.sh` runs on
+         *     the box with no session and no credential, so under
+         *     ``GHSCI_AUTH__MODE=enforced`` this route answered 401, `curl -f` failed, and
+         *     the drain treated a perfectly healthy API as *unreachable*: it skipped the
+         *     lease count AND the `blocked` assertion that proves the API can see the
+         *     admission marker, then stopped services on the worker-process signal alone.
+         *     Silently — the log said "API is not answering". Every deploy after the
+         *     hpc4ai cutover ran with the barrier half-off.
+         *
+         *     The alternative, minting a deploy credential, buys nothing here: the
+         *     response carries no user or project data — a boolean, a count, and this
+         *     deployment's own marker path — which is the same class of operational
+         *     signal ``/health`` already serves unauthenticated. Loopback-only would be
+         *     the tighter rule but cannot be expressed reliably: nginx proxies every real
+         *     request from 127.0.0.1 too, so the API cannot tell the deploy script from
+         *     the internet without trusting a forwarded header.
+         */
+        get: operations["get_admission_state_api_v1_system_admission_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/templates": {
         parameters: {
             query?: never;
@@ -1857,35 +1904,6 @@ export interface paths {
          * @description Return the project's artifact and action capabilities in one stable read.
          */
         get: operations["get_workspace_manifest_api_v1_projects__project_id__workspace_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/system/admission": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Admission State
-         * @description Read-only. The deploy script polls this until ``shared_lease_count``
-         *     reaches zero before switching the release symlink.
-         *
-         *     Why an endpoint and not a CLI: the lease count lives in this process's
-         *     memory, and a separate process cannot read it. This is also why the barrier
-         *     assumes a single-worker Uvicorn — which the architecture already requires,
-         *     the API being the sole writer of the global database.
-         *
-         *     Deliberately not gated by the DB gate: it touches no database, and it must
-         *     keep answering precisely when the database is busy or wedged.
-         */
-        get: operations["get_admission_state_api_v1_system_admission_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -5669,6 +5687,26 @@ export interface operations {
             };
         };
     };
+    get_admission_state_api_v1_system_admission_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdmissionState"];
+                };
+            };
+        };
+    };
     list_templates_api_v1_templates_get: {
         parameters: {
             query?: never;
@@ -7105,26 +7143,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_admission_state_api_v1_system_admission_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AdmissionState"];
                 };
             };
         };
