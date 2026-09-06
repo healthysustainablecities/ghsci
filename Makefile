@@ -180,15 +180,22 @@ lint:
 # requirements.lock.txt must be uv.lock's exact export — drift between them
 # ships a deploy that does not match development (the pydantic-core 2.47.0
 # incident). Same export flags as the file's own header.
+#
+# `--extra server` is deliberate. release.sh installs THIS file with
+# --require-hashes and then the wheel with --no-deps --no-index, so a dependency
+# absent here is absent from the release, full stop: a server-edition deployment
+# built from a lock without psycopg fails at startup with no driver, after the
+# cutover. The extra stays out of `pip install -e .` (pyproject is unchanged) —
+# this is the deploy artifact, and it has to be able to build either edition.
 .PHONY: lock-check
 lock-check: SHELL := /bin/bash
 lock-check:
 	$(UV) lock --check
 	@tmp=$$(mktemp) && \
-	$(UV) export --locked --quiet --format requirements.txt --no-emit-project --no-dev -o $$tmp && \
+	$(UV) export --locked --quiet --format requirements.txt --no-emit-project --no-dev --extra server -o $$tmp && \
 	if ! diff -q <(grep -v '^#' $$tmp) <(grep -v '^#' requirements.lock.txt) >/dev/null; then \
 		echo "requirements.lock.txt is stale — regenerate with:"; \
-		echo "  uv export --locked --format requirements.txt --no-emit-project --no-dev -o requirements.lock.txt"; \
+		echo "  uv export --locked --format requirements.txt --no-emit-project --no-dev --extra server -o requirements.lock.txt"; \
 		rm -f $$tmp; exit 1; \
 	fi; rm -f $$tmp
 
