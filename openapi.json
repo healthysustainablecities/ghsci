@@ -1683,6 +1683,28 @@
         }
       }
     },
+    "/api/v1/system/admission": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Get Admission State",
+        "description": "Read-only. The deploy script polls this until ``shared_lease_count``\nreaches zero before switching the release symlink.\n\nWhy an endpoint and not a CLI: the lease count lives in this process's\nmemory, and a separate process cannot read it. This is also why the barrier\nassumes a single-worker Uvicorn \u2014 which the architecture already requires,\nthe API being the sole writer of the global database.\n\nDeliberately not gated by the DB gate: it touches no database, and it must\nkeep answering precisely when the database is busy or wedged.\n\n**And deliberately not gated by auth either**, which is why it sits on its\nown router rather than the admin-gated one beside it. `switch.sh` runs on\nthe box with no session and no credential, so under\n``GHSCI_AUTH__MODE=enforced`` this route answered 401, `curl -f` failed, and\nthe drain treated a perfectly healthy API as *unreachable*: it skipped the\nlease count AND the `blocked` assertion that proves the API can see the\nadmission marker, then stopped services on the worker-process signal alone.\nSilently \u2014 the log said \"API is not answering\". Every deploy after the\nhpc4ai cutover ran with the barrier half-off.\n\nThe alternative, minting a deploy credential, buys nothing here: the\nresponse carries no user or project data \u2014 a boolean, a count, and this\ndeployment's own marker path \u2014 which is the same class of operational\nsignal ``/health`` already serves unauthenticated. Loopback-only would be\nthe tighter rule but cannot be expressed reliably: nginx proxies every real\nrequest from 127.0.0.1 too, so the API cannot tell the deploy script from\nthe internet without trusting a forwarded header.",
+        "operationId": "get_admission_state_api_v1_system_admission_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdmissionState"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/templates": {
       "get": {
         "tags": [
@@ -4174,33 +4196,6 @@
             }
           }
         }
-      }
-    },
-    "/api/v1/system/admission": {
-      "get": {
-        "tags": [
-          "system"
-        ],
-        "summary": "Get Admission State",
-        "description": "Read-only. The deploy script polls this until ``shared_lease_count``\nreaches zero before switching the release symlink.\n\nWhy an endpoint and not a CLI: the lease count lives in this process's\nmemory, and a separate process cannot read it. This is also why the barrier\nassumes a single-worker Uvicorn \u2014 which the architecture already requires,\nthe API being the sole writer of the global database.\n\nDeliberately not gated by the DB gate: it touches no database, and it must\nkeep answering precisely when the database is busy or wedged.",
-        "operationId": "get_admission_state_api_v1_system_admission_get",
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AdmissionState"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "APIKeyCookie": []
-          }
-        ]
       }
     },
     "/api/v1/system/capacity": {

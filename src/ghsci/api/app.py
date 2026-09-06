@@ -82,6 +82,7 @@ from ghsci.api.routes.project_deletions import router as project_deletions_route
 from ghsci.api.routes.projects import router as projects_router
 from ghsci.api.routes.regions import project_router as project_regions_router
 from ghsci.api.routes.regions import router as regions_router
+from ghsci.api.routes.system import admission_router
 from ghsci.api.routes.system import router as system_router
 from ghsci.api.routes.templates import router as templates_router
 from ghsci.api.routes.uploads import router as uploads_router
@@ -538,6 +539,13 @@ def create_app(
     app.include_router(workflow_router, dependencies=project_scoped)
     app.include_router(workflow_runs_router, dependencies=workflow_run_scoped)
     app.include_router(health_router)
+    # Bare for the same reason health_router is: `switch.sh` polls this from the
+    # box with no session, and an admin gate here does not protect the drain —
+    # it blinds it. Under enforced auth the 401 read as "API unreachable", so
+    # the deploy skipped both the lease count and the marker assertion and tore
+    # the tree out from under whatever was in flight. It carries no user or
+    # project data. The rest of system_router keeps the admin gate below.
+    app.include_router(admission_router)
     # Bare, like health_router: the catalog is public, so an app-level auth
     # dependency here would gate the one surface a logged-out visitor is meant
     # to reach. The instantiate route carries its own `require_session` in the
