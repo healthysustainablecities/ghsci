@@ -3,6 +3,7 @@
 	// only the minimum needed to switch the analytical layer and reveals the list
 	// on demand, following the combobox pattern used by map viewers.
 	import { Check, ChevronsUpDown, Grid2x2, Grid2x2X, Search } from '@lucide/svelte';
+	import ExportMenu from '$lib/components/results/ExportMenu.svelte';
 	import * as Command from '$lib/components/ui/command';
 	import * as Popover from '$lib/components/ui/popover';
 	import { TOUR_ANCHORS } from '$lib/onboarding/tourAnchors';
@@ -132,6 +133,24 @@
 			</Command.Root>
 		</Popover.Content>
 	</Popover.Root>
+	{#if workspace.selectedMetric}
+		<!-- The plain-language summary, then the unit and the surface it is read at.
+			 This is the one place the full sentence lands: the dropdown that also
+			 carries it is closed most of the time, and the legend shows the label only. -->
+		<p class="text-muted-foreground text-xs">{workspace.selectedMetric.summary}</p>
+		<p class="text-muted-foreground text-[11px]">
+			{workspace.selectedMetric.paint?.unitLabel ?? workspace.selectedMetric.unitLabel}
+			{#if workspace.selectedMetric.paint}
+				· {workspace.selectedMetric.paint.grainLabel}
+			{/if}
+		</p>
+	{/if}
+	{#if workspace.selectedItem}
+		<ExportMenu
+			projectId={workspace.projectId}
+			resultSetId={workspace.selectedItem.result_set_id}
+		/>
+	{/if}
 	{#if workspace.indicatorStatus === 'updating'}
 		<p class="text-muted-foreground text-[11px]" role="status">
 			Updating · showing the last published results

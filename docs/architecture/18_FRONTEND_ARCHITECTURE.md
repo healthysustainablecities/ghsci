@@ -258,7 +258,7 @@ Section editors come in two flavours:
 - Scenario overlay: when a scenario is active, the map renders the scenario's resolved view (using `scenario_id` query param on tile requests, which the tile service honors via the same overlay machinery as repository reads).
 
 **Charts**:
-- v1: histograms (per-indicator distribution), comparison bars (baseline vs scenario), spatial-distribution figures (per `13_REPORTS.md`).
+- v1: comparison bars (baseline vs scenario), spatial-distribution figures (per `13_REPORTS.md`). The per-indicator histogram shipped in June 2026 and was removed in September 2026: two-spike access scores and quantile-sample artefacts made it misleading — see `reports/map-values-tab-removal-study-2026-09-07.md`.
 - **D3 primitives only** — bespoke charts composed from D3 scales/shapes; no off-the-shelf chart library (no Chart.js).
 
 ## Internationalization (i18n)

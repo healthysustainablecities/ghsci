@@ -411,7 +411,7 @@ beforeEach(() => {
 		}
 	};
 	analysisPanels.setRailOpen(true);
-	analysisPanels.setActivePanel('distribution');
+	analysisPanels.setActivePanel('city-summary');
 });
 
 // The "no project open → bounce to the selector" case is NOT tested here any more:
@@ -620,9 +620,7 @@ test('the first computed indicator is auto-selected in the compact selector', as
 	await expect
 		.element(screen.getByRole('button', { name: 'Select indicator' }))
 		.toHaveTextContent('Population density');
-	await expect
-		.element(screen.getByTestId('distribution-panel'))
-		.toHaveAttribute('aria-busy', 'false');
+	await expect.element(screen.getByTestId('results-map')).toHaveAttribute('data-value-count', '2');
 	await expect
 		.element(screen.getByRole('link', { name: 'CSV' }))
 		.toHaveAttribute('href', '/api/v1/projects/p1/indicator-results/rs-1/export?format=csv');
@@ -631,7 +629,7 @@ test('the first computed indicator is auto-selected in the compact selector', as
 		.toHaveAttribute('href', '/api/v1/projects/p1/indicator-results/rs-1/export?format=geojson');
 });
 
-test('picking an indicator shows a loading state while values are fetched', async () => {
+test('nothing is painted until the values arrive, then they are applied to the map', async () => {
 	let resolveValues: (values: Record<string, number>) => void = () => {};
 	const delayedValues = new Promise<Record<string, number>>((resolve) => {
 		resolveValues = resolve;
@@ -641,24 +639,24 @@ test('picking an indicator shows a loading state while values are fetched', asyn
 		valuesPromiseByRsid: { 'rs-1': delayedValues }
 	});
 	const screen = render(Harness, { client: new QueryClient() });
+	// The metric is auto-selected from the catalog while its values are still in
+	// flight: the picker names it, the map has nothing to paint yet.
 	await expect
-		.element(screen.getByTestId('distribution-panel'))
-		.toHaveAttribute('aria-busy', 'true');
+		.element(screen.getByRole('button', { name: 'Select indicator' }))
+		.toHaveTextContent('Population density');
+	await expect.element(screen.getByTestId('results-map')).toHaveAttribute('data-value-count', '0');
 
 	resolveValues({ c0: 1000, c1: 3000 });
-	await expect
-		.element(screen.getByTestId('distribution-panel'))
-		.toHaveAttribute('aria-busy', 'false');
+	await expect.element(screen.getByTestId('results-map')).toHaveAttribute('data-value-count', '2');
 });
 
-test('switching metrics keeps the previous map frame (dimmed) + shows loading, then swaps atomically', async () => {
+test('switching metrics keeps the previous map frame (dimmed), then swaps atomically', async () => {
 	// Two computed grid_cell metrics. Auto-selection follows the CATALOG's order (the
 	// backend sorts by topic then label, and the page renders that order verbatim), so
 	// the first listed metric is the one selected; it loads immediately, while the
 	// switch TARGET is delayed so we can observe the switch window. Regression for:
 	// during a switch the map must NOT blank and the legend must NOT collapse — the
-	// previous frame stays (dimmed) — AND the loading card must still show so the user
-	// always sees a new indicator is loading.
+	// previous frame stays (dimmed) until the new values arrive.
 	const densityItem2: ListItem = {
 		...densityItem,
 		slug: 'intersection_density',
@@ -685,10 +683,6 @@ test('switching metrics keeps the previous map frame (dimmed) + shows loading, t
 	await screen.getByRole('button', { name: 'Select indicator' }).click();
 	await screen.getByText('Population density', { exact: true }).last().click();
 
-	// Awareness: the loading card is shown during the switch.
-	await expect
-		.element(screen.getByTestId('distribution-panel'))
-		.toHaveAttribute('aria-busy', 'true');
 	// Consistency: the map keeps painting the PREVIOUS metric, dimmed (not blank).
 	await expect.element(map).toHaveAttribute('data-metric-label', 'Intersection density');
 	await expect.element(map).toHaveAttribute('data-pending', 'true');
@@ -698,9 +692,6 @@ test('switching metrics keeps the previous map frame (dimmed) + shows loading, t
 	resolvePop({ c0: 1, c1: 2 });
 	await expect.element(map).toHaveAttribute('data-metric-label', 'Population density');
 	await expect.element(map).toHaveAttribute('data-pending', 'false');
-	await expect
-		.element(screen.getByTestId('distribution-panel'))
-		.toHaveAttribute('aria-busy', 'false');
 });
 
 test('a metric published at two grains is one entry, and the map paints the grid one', async () => {
@@ -822,7 +813,8 @@ test('region grains stay out of the map selector, and the city summary READS the
 	// grid. The unweighted mean of the grid values here would be 15 — that number was
 	// what the panel used to show, and it disagreed with the pipeline's own
 	// population-weighted answer. Seeing 82 rather than 15 is the whole fix.
-	await screen.getByRole('tab', { name: 'City summary' }).click();
+	// City summary is the default tool and is already open (beforeEach); clicking
+	// the active tool would collapse the rail.
 	await expect.element(screen.getByTestId('city-value')).toHaveTextContent('82');
 	await expect
 		.element(screen.getByTestId('city-summary-panel'))
@@ -894,7 +886,8 @@ test('a recompute repoints the selected metric at the new result_set (no reload 
 	});
 	const screen = render(Harness, { client });
 	await expect.element(screen.getByTestId('results-map')).toHaveAttribute('data-value-count', '2');
-	await screen.getByRole('tab', { name: 'City summary' }).click();
+	// City summary is the default tool and is already open (beforeEach); clicking
+	// the active tool would collapse the rail.
 	await expect.element(screen.getByTestId('city-value')).toHaveTextContent('1.9k');
 
 	// Recompute: same slugs, NEW result_set ids. Re-wire the manifest + invalidate it
@@ -929,14 +922,13 @@ test('a sample-point-only metric is not offered at all', async () => {
 	expect(goto).not.toHaveBeenCalled();
 });
 
-test('region-only results expose the city tool without inventing a map tool', async () => {
+test('region-only results expose the city tool and the selector', async () => {
 	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
 		indicators: [cityItem],
 		valuesByRsid: { 'rs-city': { r0: 74 } }
 	});
 	const screen = render(Harness, { client: new QueryClient() });
 	await expect.element(screen.getByTestId('results-map')).toHaveAttribute('data-value-count', '0');
-	expect(screen.getByRole('tab', { name: 'Map values' }).query()).toBeNull();
 	await expect.element(screen.getByRole('tab', { name: 'City summary' })).toBeInTheDocument();
 	await expect.element(screen.getByTestId('indicator-selector')).toBeInTheDocument();
 	await expect.element(screen.getByTestId('city-value')).toHaveTextContent('74');

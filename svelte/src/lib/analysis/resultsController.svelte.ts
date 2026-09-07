@@ -28,7 +28,7 @@ export type ResultFrame = {
 	columns: ValueColumns | ValueSummary;
 };
 
-/** Pure classification input: map, legend and chart must exclude exactly the
+/** Pure classification input: map and legend must exclude exactly the
  * same non-finite/hidden values. Exported to lock that invariant in unit tests. */
 export function paintedValues(values: ArrayLike<number>, emptyBelow: number | null): Float64Array {
 	let count = 0;
@@ -52,21 +52,15 @@ export interface AnalysisResultsController {
 	readonly selectedMetric: PickableMetric | null;
 	readonly selectedItem: WorkspaceIndicatorDescriptor | null;
 	readonly indicatorStatus: ArtifactStatus;
-	readonly hasMapIndicators: boolean;
 	readonly hasCityIndicators: boolean;
 	readonly indicatorVisible: boolean;
-	readonly metricLabel: string;
-	readonly metricLoading: boolean;
 	readonly cityValue: {
 		value: number;
 		label: string;
 		unitLabel: string;
 		basisNote: string;
 	} | null;
-	readonly values: Float64Array;
-	readonly distributionCount: number | null;
 	readonly scale: ReturnType<typeof choroplethScale>;
-	readonly selection: ResultsSelection;
 	readonly frame: ResultFrame | null;
 	readonly grainLayer: LayerManifestEntry | null;
 	readonly bakedAttribute: string | null;
@@ -82,7 +76,7 @@ export interface AnalysisResultsController {
 }
 
 /** Owns the complete indicator-result state machine: catalog resolution, selection,
- * immutable values queries, atomic frame swaps, and the single map/chart scale.
+ * immutable values queries, atomic frame swaps, and the single map scale.
  * Must be created during component initialisation because it registers effects and
  * TanStack observers. Dependencies are getters so project/manifest changes remain live. */
 export function createAnalysisResultsController(
@@ -191,9 +185,6 @@ export function createAnalysisResultsController(
 			frame.columns.representation === 'summary' ? null : emptyBelow
 		);
 	});
-	const distributionCount = $derived(
-		frame?.columns.representation === 'summary' ? frame.columns.finiteCount : null
-	);
 	const paintedLabel = $derived(
 		(frame
 			? (metrics.find((metric) => metric.paint?.item.slug === frame.item.slug)?.label ??
@@ -277,35 +268,17 @@ export function createAnalysisResultsController(
 		get indicatorStatus() {
 			return indicatorStatus;
 		},
-		get hasMapIndicators() {
-			return (manifest()?.map_indicators.items?.length ?? 0) > 0;
-		},
 		get hasCityIndicators() {
 			return (manifest()?.city_indicators.items?.length ?? 0) > 0;
 		},
 		get indicatorVisible() {
 			return indicatorVisible;
 		},
-		get metricLabel() {
-			return selectedMetric?.label ?? selectedItem?.name ?? '';
-		},
-		get metricLoading() {
-			return heldFrame.isLoading;
-		},
 		get cityValue() {
 			return cityValue;
 		},
-		get values() {
-			return values;
-		},
-		get distributionCount() {
-			return distributionCount;
-		},
 		get scale() {
 			return scale;
-		},
-		get selection() {
-			return selection;
 		},
 		get frame() {
 			return frame;

@@ -21,9 +21,6 @@ for (const [name, scenario] of Object.entries(ARTIFACT_SCENARIOS)) {
 		await expect(page).toHaveTitle('GHSCI — Analysis');
 		const hasIndicators = scenario.hasRenderableResults || scenario.hasComputedResults === true;
 		await expect(page.getByTestId('indicator-selector')).toHaveCount(hasIndicators ? 1 : 0);
-		await expect(page.getByRole('tab', { name: 'Map values' })).toHaveCount(
-			scenario.hasRenderableResults ? 1 : 0
-		);
 		await expect(page.getByRole('tab', { name: 'City summary' })).toHaveCount(
 			scenario.hasComputedResults && !scenario.hasRenderableResults ? 1 : 0
 		);
@@ -37,7 +34,9 @@ test('a tile-baked result never downloads whole-city value columns', async ({ pa
 	const requests: string[] = [];
 	await installArtifactFixture(page, ARTIFACT_SCENARIOS.current, requests);
 	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/analysis`);
-	await expect(page.getByTestId('distribution-panel')).toHaveAttribute('aria-busy', 'false');
+	// The legend mounts only once a frame is painted, which is what proves the
+	// values round-trip finished: the summary has arrived and the scale is built.
+	await expect(page.getByTestId('results-legend')).toBeVisible();
 
 	const valueRequests = requests.filter((request) => request.includes('/indicator-results/'));
 	expect(valueRequests.some((request) => request.includes('format=summary'))).toBe(true);

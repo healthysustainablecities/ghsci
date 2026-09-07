@@ -66,7 +66,7 @@ describe('resetAllClientState', () => {
 		prefsStore.setPalette('magma');
 		onboardingStore.analysisTourSeen = true;
 		analysisPanels.setRailOpen(false);
-		analysisPanels.setActivePanel('city-summary');
+		analysisPanels.setActivePanel('layers');
 		workflowActivity.state = { status: 'running', phases: [] } as never;
 		recentMfa.open = true;
 		recentMfa.error = 'previous user error';
@@ -77,7 +77,7 @@ describe('resetAllClientState', () => {
 		expect(prefsStore.prefs.palette).not.toBe('magma');
 		expect(onboardingStore.analysisTourSeen).toBe(false);
 		expect(analysisPanels.railOpen).toBe(true);
-		expect(analysisPanels.activePanelId).toBe('distribution');
+		expect(analysisPanels.activePanelId).toBe('city-summary');
 		expect(workflowActivity.state).toBeNull();
 		expect(recentMfa.open).toBe(false);
 		expect(recentMfa.error).toBeNull();

@@ -9,16 +9,13 @@
 // own the result and layer state machines; the route composes their reactive
 // getters into this panel-facing capability boundary without copying state.
 //
-// Two fields are shared with the page rather than owned by a panel, and that is
-// why they are here: `scale` is painted by the map and the floating legend as
-// well as read by the statistics panel, and `layers` is mutated by reference
-// through LayerPanel's `bind:checked`.
+// One field is shared with the page rather than owned by a panel, and that is
+// why it is here: `layers` is mutated by reference through LayerPanel's
+// `bind:checked`.
 import type { Component } from 'svelte';
-import type { ChoroplethScale } from '$lib/choropleth';
 import type { LayerManifestEntry } from '$lib/api/layers';
 import type { ArtifactStatus, WorkspaceIndicatorDescriptor } from '$lib/api/workspace';
 import type { PickableMetric } from '$lib/components/analysis/indicatorModel';
-import type { ResultsSelection } from '$lib/stores/resultsSelection.svelte';
 
 export type VisibleLayer = LayerManifestEntry & { visible: boolean };
 
@@ -39,7 +36,6 @@ export type AnalysisWorkspace = {
 	/** The state of the published indicator collection. Published items remain
 	 *  readable while a private replacement generation is updating. */
 	readonly indicatorStatus: ArtifactStatus;
-	readonly hasMapIndicators: boolean;
 	readonly hasCityIndicators: boolean;
 	selectFamily(key: string | null): void;
 	/** Whether the indicator surface is painted. The selected indicator and its
@@ -49,9 +45,6 @@ export type AnalysisWorkspace = {
 	setIndicatorVisible(visible: boolean): void;
 
 	// --- the readout ---------------------------------------------------------
-	readonly metricLabel: string;
-	/** A newer metric's values are still loading; the previous frame stays painted. */
-	readonly metricLoading: boolean;
 	/** The selected metric's city figure, READ from its stored region-grain result —
 	 *  never recomputed here. Null when the metric has no city figure, or its result
 	 *  has not arrived. `basisNote` states how the pipeline formed it, which is what
@@ -62,14 +55,6 @@ export type AnalysisWorkspace = {
 		unitLabel: string;
 		basisNote: string;
 	} | null;
-	/** Per-feature values behind the painted frame, for the chart and stats. */
-	readonly values: Float64Array;
-	/** Exact feature count represented by a bounded percentile sample, else null. */
-	readonly distributionCount: number | null;
-	/** Shared with the map and the legend — see the note above. */
-	readonly scale: ChoroplethScale;
-	/** Map↔chart link + chart controls. */
-	readonly selection: ResultsSelection;
 
 	// --- input layers --------------------------------------------------------
 	/** Mutated in place by LayerPanel's `bind:checked` — see the note above. */
