@@ -60,10 +60,16 @@ def _project_tables(conn: Any) -> set[str]:
     return {
         row[0]
         for row in conn.execute(
+            # `relkind = 'p'` (partitioned parents) is included and
+            # `relispartition` excluded on purpose: since 0011 the curated fact
+            # tables are partitioned, and a partition is storage for its parent,
+            # not a table the delete order could name — its rows go when the
+            # parent's do. The parents themselves must still be covered.
             "SELECT c.relname FROM pg_attribute a "
             "JOIN pg_class c ON c.oid = a.attrelid "
             "JOIN pg_namespace n ON n.oid = c.relnamespace "
-            "WHERE a.attname = 'project_id' AND c.relkind = 'r' "
+            "WHERE a.attname = 'project_id' AND c.relkind IN ('r', 'p') "
+            "AND NOT c.relispartition "
             "AND n.nspname = ANY(%s)",
             ([*_schemas(conn)],),
         ).fetchall()
