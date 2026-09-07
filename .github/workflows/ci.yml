@@ -385,6 +385,13 @@ jobs:
             BASELINE=reports/certification/base-${{ matrix.prefix }}mean.json \
             CANDIDATE=reports/certification/head-${{ matrix.prefix }}mean.json
 
+      - name: Whole indicator pipeline correctness and reuse smoke
+        env:
+          GHSCI_BENCH_BACKEND: ${{ matrix.backend }}
+        run: |
+          python -m pytest -q tests/perf/test_indicator_pipeline.py \
+            --benchmark-json=reports/certification/pipeline-${{ matrix.backend }}.json
+
       - name: Upload certification reports
         if: always()
         uses: actions/upload-artifact@v4
