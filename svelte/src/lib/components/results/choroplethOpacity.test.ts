@@ -8,7 +8,6 @@ import { choroplethOpacityExpr, type OpacityOptions } from './choroplethOpacity'
 function opacityOf(state: Record<string, unknown>, options: Partial<OpacityOptions> = {}) {
 	const expr = choroplethOpacityExpr({
 		attr: { kind: 'state', key: 'v' },
-		range: null,
 		...options
 	});
 	const parsed = createExpression(expr);
@@ -23,7 +22,6 @@ function bakedOpacityOf(
 ) {
 	const expr = choroplethOpacityExpr({
 		attr: { kind: 'property', key: 'v' },
-		range: null,
 		...options
 	});
 	const parsed = createExpression(expr);
@@ -33,9 +31,7 @@ function bakedOpacityOf(
 
 describe('choroplethOpacityExpr', () => {
 	it('parses as a valid MapLibre expression', () => {
-		const parsed = createExpression(
-			choroplethOpacityExpr({ attr: { kind: 'state', key: 'v' }, range: null })
-		);
+		const parsed = createExpression(choroplethOpacityExpr({ attr: { kind: 'state', key: 'v' } }));
 		expect(parsed.result).toBe('success');
 	});
 
@@ -86,13 +82,7 @@ describe('choroplethOpacityExpr', () => {
 		expect(opacityOf({ v: 0 }, { hideBelow: 0 })).toBeCloseTo(0.85);
 	});
 
-	it('dims features outside the brushed range and keeps those inside', () => {
-		expect(opacityOf({ v: 50 }, { range: [10, 100] })).toBeCloseTo(0.85);
-		expect(opacityOf({ v: 5 }, { range: [10, 100] })).toBeCloseTo(0.1);
-	});
-
-	it('never reveals a hidden feature through the brush or the hover branch', () => {
-		expect(opacityOf({}, { range: [10, 100] })).toBe(0);
+	it('never reveals a hidden feature through the hover branch', () => {
 		expect(opacityOf({ hover: true })).toBe(0);
 		expect(opacityOf({ v: 0, hover: true }, { hideBelow: 1 })).toBe(0);
 	});
