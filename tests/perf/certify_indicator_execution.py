@@ -364,12 +364,16 @@ def _seed_fixture(db_path: Path, *, scale: Scale) -> dict[str, Any]:
             [ids["region"], ids["run"]],
         )
         con.execute(
+            # `lineage_json` moved to `curated.observation_lineage` in 0015.
+            # This seeder wrote `'{}'`, which is exactly the value the satellite
+            # does not store — an absent row and an empty object are the same to
+            # every reader — so there is nothing to write in its place.
             "INSERT INTO curated.observation "
             "(id, feature_id, source_id, ingestion_run_id, attribute_key, value_type, "
-            " value_numeric, unit, quality_flag, lineage_json, valid_from, is_current) "
+            " value_numeric, unit, quality_flag, valid_from, is_current) "
             "SELECT md5('cert-population:' || g.i)::UUID, "
             "g.id, ?::UUID, ?::UUID, 'population_total', 'numeric', "
-            "50.0 + (g.i % 4951), 'people', 'ok', '{}', CURRENT_TIMESTAMP, TRUE "
+            "50.0 + (g.i % 4951), 'people', 'ok', CURRENT_TIMESTAMP, TRUE "
             "FROM _bench_grid g",
             [ids["source"], ids["run"]],
         )
