@@ -1,7 +1,7 @@
 """One end-to-end benchmark per registered indicator.
 
 The whole point of this module is **one** parametrised test function
-that pytest-benchmark explodes into 45 individual measurements — one
+that pytest-benchmark explodes into catalog-wide measurements — one
 per registered ``@indicator``. Adding a new indicator to the catalog
 automatically adds a benchmark; there is nothing per-indicator to
 write here.
@@ -13,7 +13,7 @@ See the comment in ``test_indicator_end_to_end`` for the measurements.
 
 Each measurement runs the production path
 (``IndicatorWorker.run_indicator``) against a session-scoped seeded
-DuckDB project. The worker:
+PostgreSQL project (DuckDB is an explicit secondary mode). The worker:
 
 - fetches every input declared on the spec (features, observations,
   upstream indicator result_sets),
@@ -45,8 +45,6 @@ from __future__ import annotations
 
 import os
 import tracemalloc
-from collections import defaultdict
-from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
@@ -54,86 +52,13 @@ import pytest
 
 from ghsci.indicators import indicator_registry
 from ghsci.indicators.decorator import IndicatorSpec
-from ghsci.indicators.idl import IndicatorResultInput
+from ghsci.indicators.planner import catalog_execution_order
 from ghsci.indicators.worker import IndicatorWorker
 from ghsci.storage.ids import TaskId
 
-
-def _topo_sort_specs() -> list[IndicatorSpec]:
-    """Return registered indicator specs in topological order
-    (dependencies before consumers). Uses Kahn's algorithm against
-    the manifest's ``IndicatorDependencyRow`` edges.
-
-    Indicators with no dependencies appear first, sorted by slug for
-    deterministic ordering across runs. The result is parametrize-
-    safe: pytest-benchmark IDs (slugs) remain stable across runs.
-
-    Catalog-error reporting: missing-slug references (a typo in some
-    ``IndicatorResultInput.dependency_indicator_slug``) and true
-    cycles both leave ``out_order`` shorter than ``specs``; we
-    distinguish the two cases so the operator gets an actionable
-    error rather than always seeing "cycle detected"."""
-    specs = list(indicator_registry.all_specs())
-    by_slug = {s.slug: s for s in specs}
-
-    depends_on: dict[str, set[str]] = defaultdict(set)
-    for spec in specs:
-        for input_obj in spec.inputs.values():
-            if isinstance(input_obj, IndicatorResultInput):
-                depends_on[spec.slug].add(input_obj.dependency_indicator_slug)
-
-    # Detect missing-slug references up-front for a clearer error.
-    declared = {edge for edges in depends_on.values() for edge in edges}
-    missing_slugs = declared - set(by_slug)
-    if missing_slugs:
-        offenders = [
-            (s.slug, depends_on[s.slug] & missing_slugs)
-            for s in specs
-            if depends_on[s.slug] & missing_slugs
-        ]
-        raise RuntimeError(
-            f"indicator catalog references undefined slug(s) "
-            f"{sorted(missing_slugs)}; offending indicators: {offenders}"
-        )
-
-    incoming = {s.slug: set(depends_on[s.slug]) for s in specs}
-    ready = sorted([slug for slug, ups in incoming.items() if not ups])
-    out_order: list[str] = []
-    while ready:
-        slug = ready.pop(0)
-        out_order.append(slug)
-        for downstream, ups in incoming.items():
-            if slug in ups:
-                ups.remove(slug)
-                if not ups and downstream not in out_order:
-                    ready.append(downstream)
-        ready.sort()
-    if len(out_order) != len(specs):
-        missing = set(by_slug) - set(out_order)
-        raise RuntimeError(
-            f"indicator dependency cycle detected; not orderable: {sorted(missing)}"
-        )
-    return [by_slug[slug] for slug in out_order]
-
-
-@pytest.fixture(scope="session")
-def _topo_sorted_specs() -> list[IndicatorSpec]:
-    """Session-scoped wrapper so a catalog error surfaces as a test-
-    fixture failure, not a pytest collection error. Module-import
-    callers (e.g. parametrize) still see the eagerly-computed list."""
-    return _topo_sort_specs()
-
-
-# Module-level eager call — pytest parametrize needs the list at
-# collection time. Wrapped in a friendly assertion so any catalog
-# error surfaces with a clear message rather than a bare traceback.
-try:
-    _SPECS_IN_TOPO_ORDER = _topo_sort_specs()
-except RuntimeError as _topo_err:  # pragma: no cover - catalog sanity
-    _SPECS_IN_TOPO_ORDER = []
-    _CATALOG_ERROR = str(_topo_err)
-else:
-    _CATALOG_ERROR = ""
+_SPECS_IN_TOPO_ORDER = [
+    indicator_registry.get_spec(slug) for slug in catalog_execution_order()
+]
 
 
 @pytest.mark.performance
@@ -146,7 +71,8 @@ def test_indicator_end_to_end(
     spec: IndicatorSpec,
     seeded_project_backend: tuple[Any, Any, Any, Any, dict[str, int]],
     benchmark: Any,
-    tmp_path_factory: pytest.TempPathFactory,
+    benchmark_worker: IndicatorWorker,
+    benchmark_backend: str,
 ) -> None:
     """Run ``IndicatorWorker.run_indicator`` once for this indicator,
     timed under pytest-benchmark with stdlib tracemalloc capturing
@@ -157,18 +83,9 @@ def test_indicator_end_to_end(
     later in the topo order read these rows. The session-scoped
     fixture is fresh per pytest invocation; no cross-session pollution.
     """
-    if _CATALOG_ERROR:
-        pytest.fail(f"indicator catalog topo sort failed: {_CATALOG_ERROR}")
     _backend, pb, project_id, snapshot_id, counts = seeded_project_backend
 
-    scratch_dir: Path = tmp_path_factory.mktemp(f"bench_scratch_{spec.slug}")
-    worker = IndicatorWorker(
-        project_backend=pb,
-        project_id=project_id,
-        config_snapshot_id=snapshot_id,
-        registry=indicator_registry,
-        scratch_dir=scratch_dir,
-    )
+    worker = benchmark_worker
 
     # Peak memory needs tracemalloc active *during* the call, but tracemalloc
     # hooks every allocation and this path allocates heavily: measured on the
@@ -205,13 +122,17 @@ def test_indicator_end_to_end(
     # Attach metadata to the benchmark's JSON output. pytest-benchmark
     # stashes extra_info verbatim in .benchmarks/<machine>/...json,
     # so downstream summary renderers can read it back.
-    rows = pb.indicator_result.list_results(result_set.id)
+    logical_rows = (result_set.lineage_json or {}).get("ephemeral_row_count")
+    if logical_rows is None:
+        logical_rows = len(pb.indicator_result.list_results(result_set.id))
     benchmark.extra_info["slug"] = spec.slug
     benchmark.extra_info["category"] = spec.category
     benchmark.extra_info["computation_kind"] = spec.computation_kind
     benchmark.extra_info["result_grain"] = spec.result_grain
     benchmark.extra_info["value_type"] = spec.value_type
-    benchmark.extra_info["result_rows"] = len(rows)
+    benchmark.extra_info["result_rows"] = logical_rows
+    benchmark.extra_info["backend"] = benchmark_backend
+    benchmark.extra_info["execution_scope"] = "sequential_shared_worker"
     # Distinguishable from a real zero, so a trend renderer reading older JSON
     # does not plot "memory dropped to 0" when it merely was not measured.
     benchmark.extra_info["peak_kb"] = peak_kb_holder.get("kb", 0)

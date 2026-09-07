@@ -100,7 +100,8 @@ _DEFAULT_PROBES: tuple[tuple[str, str], ...] = (
         "DuckdbFeatureRelationshipRepository.list_relationships_by_kind",
     ),
     ("fingerprint", "ghsci.indicators.worker:compute_input_fingerprint"),
-    ("row mapping", "ghsci.indicators.worker:to_persisted_rows"),
+    ("batch mapping", "ghsci.indicators.worker:to_persisted_batch"),
+    ("output materialization", "ghsci.indicators.worker:_materialize_kernel_output"),
     (
         "write + complete",
         "ghsci.storage.duckdb.indicator_result:"

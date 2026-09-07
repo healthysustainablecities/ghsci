@@ -1,0 +1,848 @@
+{
+  "status": "diagnostic_only_not_release_certification",
+  "records": [
+    {
+      "backend": "postgres",
+      "cache_state": "first_execution",
+      "methodology": "legacy_v0",
+      "indicator_workers": 1,
+      "revision": "d5eea2b6c880d651945b8f40d9c61cae1683d3b5",
+      "versions": {
+        "numpy": "2.5.2",
+        "pyarrow": "25.0.1",
+        "psycopg": "3.3.4",
+        "duckdb": "1.5.5"
+      },
+      "postgres": [
+        "PostgreSQL 17.10 (Postgres.app) on aarch64-apple-darwin23.6.0, compiled by Apple clang version 15.0.0 (clang-1500.3.9.4), 64-bit",
+        "3.5.6",
+        "4MB",
+        "2"
+      ],
+      "postgres_memory": "not_measured_separate_server",
+      "fixture": {
+        "scale": "small",
+        "grid_cells": 196,
+        "sample_points": 1176,
+        "population_observations": 196,
+        "network_nodes": 225,
+        "destinations": 75,
+        "spatial_containment_relationships": 1176
+      },
+      "fixture_generator_sha256": "b9969becbaec605bb0115a7f26d62570bcbc5c7b2fd8f3d68db674e8d24a8022",
+      "sampled_peak_rss_bytes": 437911552,
+      "incremental_peak_rss_bytes": 99713024,
+      "wall_seconds": 1.1809176669921726,
+      "trials": 1,
+      "statistics_preparation": "before_explicit_analyze_was_added",
+      "slowest_tasks": [
+        {
+          "slug": "sp_local_nh_avg_intersection_density",
+          "wall_seconds": 0.2764465000946075,
+          "phases": {
+            "build_context": 1.195911318063736e-05,
+            "duplicate_guard": 0.00027141591999679804,
+            "fingerprint_inputs": 0.00016354210674762726,
+            "kernel": 0.26058062503580004,
+            "kernel.routing_prep": 0.06847154092974961,
+            "kernel.shared.density_per_sample.compute": 0.19098558300174773,
+            "kernel.shared.density_per_sample.wait": 4.159519448876381e-07,
+            "kernel.shared.intersection_points.compute": 0.008105666027404368,
+            "kernel.shared.intersection_points.wait": 2.50060111284256e-07,
+            "kernel.shared.network_routing.compute": 0.009626916027627885,
+            "kernel.shared.network_routing.wait": 2.919696271419525e-07,
+            "kernel.shared.network_tables.compute": 0.05440891697071493,
+            "kernel.shared.network_tables.wait": 3.7497375160455704e-07,
+            "kernel.shared.routing_prep.compute": 0.013981790980324149,
+            "kernel.shared.routing_prep.wait": 6.658956408500671e-07,
+            "load_spec_and_validate": 1.095794141292572e-05,
+            "open_result_set": 0.000739416922442615,
+            "persist_results": 0.0019734579836949706,
+            "resolve_inputs": 0.011171333026140928,
+            "reuse_check": 0.0004782089963555336
+          }
+        },
+        {
+          "slug": "grid_sample_point_count",
+          "wall_seconds": 0.12388570804614574,
+          "phases": {
+            "build_context": 3.345799632370472e-05,
+            "duplicate_guard": 0.0034267089795321226,
+            "fingerprint_inputs": 3.4374999813735485e-05,
+            "kernel": 3.7792022339999676e-05,
+            "load_spec_and_validate": 3.7080608308315277e-06,
+            "open_result_set": 0.0011370830470696092,
+            "persist_results": 0.006668750080280006,
+            "persist_results.insert_batch": 0.005083249998278916,
+            "persist_results.validate_batch": 0.0006244579562917352,
+            "resolve_inputs": 0.10944316606037319,
+            "reuse_check": 0.002929875045083463
+          }
+        },
+        {
+          "slug": "local_nh_intersection_density",
+          "wall_seconds": 0.09381695801857859,
+          "phases": {
+            "build_context": 1.591700129210949e-05,
+            "duplicate_guard": 0.0002267920644953847,
+            "fingerprint_inputs": 0.0012826250167563558,
+            "kernel": 0.00017787504475563765,
+            "load_spec_and_validate": 2.374988980591297e-06,
+            "open_result_set": 0.0009072079556062818,
+            "persist_results": 0.00913545791991055,
+            "persist_results.insert": 0.007117458968423307,
+            "persist_results.validate_features": 0.000601333100348711,
+            "resolve_inputs": 0.08144629199523479,
+            "reuse_check": 0.0005219170125201344
+          }
+        },
+        {
+          "slug": "pop_per_sqkm",
+          "wall_seconds": 0.05133212497457862,
+          "phases": {
+            "build_context": 1.2165983207523823e-05,
+            "duplicate_guard": 0.00033062510192394257,
+            "fingerprint_inputs": 0.0009217920014634728,
+            "kernel": 3.7499703466892242e-06,
+            "load_spec_and_validate": 3.291061148047447e-06,
+            "open_result_set": 0.0005000409437343478,
+            "persist_results": 0.0004289579810574651,
+            "resolve_inputs": 0.047840583021752536,
+            "reuse_check": 0.0011979578994214535
+          }
+        },
+        {
+          "slug": "pct_access_500m_convenience_score",
+          "wall_seconds": 0.041205500019714236,
+          "phases": {
+            "build_context": 9.54093411564827e-06,
+            "duplicate_guard": 0.00035008310806006193,
+            "fingerprint_inputs": 2.2000051103532314e-05,
+            "kernel": 0.0035459169885143638,
+            "kernel.shared.grid_network_origins.compute": 0.0029534160858020186,
+            "kernel.shared.grid_network_origins.wait": 3.330642357468605e-07,
+            "load_spec_and_validate": 1.2375065125524998e-05,
+            "open_result_set": 0.001203250023536384,
+            "persist_results": 0.034506916999816895,
+            "persist_results.insert": 0.030749041005037725,
+            "persist_results.validate_features": 0.0015203339280560613,
+            "resolve_inputs": 0.0009853750234469771,
+            "reuse_check": 0.00043720798566937447
+          }
+        }
+      ]
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "result_reuse",
+      "methodology": "legacy_v0",
+      "indicator_workers": 1,
+      "revision": "d5eea2b6c880d651945b8f40d9c61cae1683d3b5",
+      "versions": {
+        "numpy": "2.5.2",
+        "pyarrow": "25.0.1",
+        "psycopg": "3.3.4",
+        "duckdb": "1.5.5"
+      },
+      "postgres": [
+        "PostgreSQL 17.10 (Postgres.app) on aarch64-apple-darwin23.6.0, compiled by Apple clang version 15.0.0 (clang-1500.3.9.4), 64-bit",
+        "3.5.6",
+        "4MB",
+        "2"
+      ],
+      "postgres_memory": "not_measured_separate_server",
+      "fixture": {
+        "scale": "small",
+        "grid_cells": 196,
+        "sample_points": 1176,
+        "population_observations": 196,
+        "network_nodes": 225,
+        "destinations": 75,
+        "spatial_containment_relationships": 1176
+      },
+      "fixture_generator_sha256": "b9969becbaec605bb0115a7f26d62570bcbc5c7b2fd8f3d68db674e8d24a8022",
+      "sampled_peak_rss_bytes": 446611456,
+      "incremental_peak_rss_bytes": 81920,
+      "wall_seconds": 0.04005625005811453,
+      "trials": 1,
+      "statistics_preparation": "before_explicit_analyze_was_added",
+      "slowest_tasks": [
+        {
+          "slug": "sp_walkability_index",
+          "wall_seconds": 0.0015348329907283187,
+          "phases": {
+            "duplicate_guard": 0.00029408407863229513,
+            "load_spec_and_validate": 7.709022611379623e-06,
+            "reuse_check": 0.001181792002171278
+          }
+        },
+        {
+          "slug": "sp_daily_living_score",
+          "wall_seconds": 0.0014525000005960464,
+          "phases": {
+            "duplicate_guard": 0.0002750839339569211,
+            "load_spec_and_validate": 8.709030225872993e-06,
+            "reuse_check": 0.0011187499621883035
+          }
+        },
+        {
+          "slug": "pop_per_sqkm",
+          "wall_seconds": 0.0012423750013113022,
+          "phases": {
+            "duplicate_guard": 0.00027079100254923105,
+            "load_spec_and_validate": 1.8329592421650887e-06,
+            "reuse_check": 0.0009121670154854655
+          }
+        },
+        {
+          "slug": "grid_sample_point_count",
+          "wall_seconds": 0.0012140830513089895,
+          "phases": {
+            "duplicate_guard": 0.00025816704146564007,
+            "load_spec_and_validate": 3.2080570235848427e-06,
+            "reuse_check": 0.0008230829844251275
+          }
+        },
+        {
+          "slug": "sp_access_pt_any_score",
+          "wall_seconds": 0.0008829159196466208,
+          "phases": {
+            "duplicate_guard": 0.0002805419499054551,
+            "load_spec_and_validate": 1.374981366097927e-06,
+            "reuse_check": 0.0005525411106646061
+          }
+        }
+      ]
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "first_execution",
+      "methodology": "legacy_v0",
+      "indicator_workers": 1,
+      "revision": "d5eea2b6c880d651945b8f40d9c61cae1683d3b5",
+      "versions": {
+        "numpy": "2.5.2",
+        "pyarrow": "25.0.1",
+        "psycopg": "3.3.4",
+        "duckdb": "1.5.5"
+      },
+      "postgres": [
+        "PostgreSQL 17.10 (Postgres.app) on aarch64-apple-darwin23.6.0, compiled by Apple clang version 15.0.0 (clang-1500.3.9.4), 64-bit",
+        "3.5.6",
+        "4MB",
+        "2"
+      ],
+      "postgres_memory": "not_measured_separate_server",
+      "fixture": {
+        "scale": "medium",
+        "grid_cells": 4900,
+        "sample_points": 29400,
+        "population_observations": 4900,
+        "network_nodes": 5041,
+        "destinations": 1452,
+        "spatial_containment_relationships": 29400
+      },
+      "fixture_generator_sha256": "b9969becbaec605bb0115a7f26d62570bcbc5c7b2fd8f3d68db674e8d24a8022",
+      "sampled_peak_rss_bytes": 1338867712,
+      "incremental_peak_rss_bytes": 807239680,
+      "wall_seconds": 66.55376566608902,
+      "trials": 1,
+      "statistics_preparation": "before_explicit_analyze_was_added",
+      "slowest_tasks": [
+        {
+          "slug": "grid_sample_point_count",
+          "wall_seconds": 44.584177165990695,
+          "phases": {
+            "build_context": 6.474996916949749e-05,
+            "duplicate_guard": 0.0007696249522268772,
+            "fingerprint_inputs": 8.90420051291585e-05,
+            "kernel": 0.002141791977919638,
+            "load_spec_and_validate": 4.125060513615608e-06,
+            "open_result_set": 0.002159541007131338,
+            "persist_results": 0.1464883330045268,
+            "persist_results.insert_batch": 0.12280808389186859,
+            "persist_results.validate_batch": 0.018419125000946224,
+            "resolve_inputs": 44.4294507909799,
+            "reuse_check": 0.002714499947614968
+          }
+        },
+        {
+          "slug": "sp_local_nh_avg_intersection_density",
+          "wall_seconds": 1.481720249983482,
+          "phases": {
+            "build_context": 1.6000005416572094e-05,
+            "duplicate_guard": 0.0003072080435231328,
+            "fingerprint_inputs": 0.0035772499395534396,
+            "kernel": 1.3152937500271946,
+            "kernel.routing_prep": 0.3141878329915926,
+            "kernel.shared.density_per_sample.compute": 0.9065664999652654,
+            "kernel.shared.density_per_sample.wait": 4.159519448876381e-07,
+            "kernel.shared.intersection_points.compute": 0.6210003329906613,
+            "kernel.shared.intersection_points.wait": 2.919696271419525e-07,
+            "kernel.shared.network_routing.compute": 0.09568945795763284,
+            "kernel.shared.network_routing.wait": 2.50060111284256e-07,
+            "kernel.shared.network_tables.compute": 0.05670375004410744,
+            "kernel.shared.network_tables.wait": 5.00003807246685e-07,
+            "kernel.shared.routing_prep.compute": 0.25721149996388704,
+            "kernel.shared.routing_prep.wait": 6.25033862888813e-07,
+            "load_spec_and_validate": 1.0291929356753826e-05,
+            "open_result_set": 0.0007094590691849589,
+            "persist_results": 0.006929834024049342,
+            "resolve_inputs": 0.15269916702527553,
+            "reuse_check": 0.000486791948787868
+          }
+        },
+        {
+          "slug": "pop_pct_access_500m_pt_gtfs_freq_20_score",
+          "wall_seconds": 1.4193804160458967,
+          "phases": {
+            "build_context": 7.904099766165018e-05,
+            "duplicate_guard": 0.00041191698983311653,
+            "fingerprint_inputs": 0.00013129098806530237,
+            "kernel": 3.8665952160954475e-05,
+            "load_spec_and_validate": 1.4582998119294643e-05,
+            "open_result_set": 0.0028502080822363496,
+            "persist_results": 0.0032315419521182775,
+            "persist_results.insert": 0.000979083008132875,
+            "persist_results.validate_features": 0.00043404195457696915,
+            "resolve_inputs": 1.4112245420692489,
+            "reuse_check": 0.0008456249488517642
+          }
+        },
+        {
+          "slug": "pop_daily_living",
+          "wall_seconds": 1.4099351660115644,
+          "phases": {
+            "build_context": 5.370797589421272e-05,
+            "duplicate_guard": 0.00032958295196294785,
+            "fingerprint_inputs": 8.554093074053526e-05,
+            "kernel": 2.662499900907278e-05,
+            "load_spec_and_validate": 2.9170187190175056e-06,
+            "open_result_set": 0.0022429999662563205,
+            "persist_results": 0.002124749938957393,
+            "persist_results.insert": 0.000687291962094605,
+            "persist_results.validate_features": 0.0002876250073313713,
+            "resolve_inputs": 1.4044682499952614,
+            "reuse_check": 0.00040312495548278093
+          }
+        },
+        {
+          "slug": "pop_pct_access_500m_convenience_score",
+          "wall_seconds": 1.398849374963902,
+          "phases": {
+            "build_context": 5.2292016334831715e-05,
+            "duplicate_guard": 0.0003156660823151469,
+            "fingerprint_inputs": 8.64159082993865e-05,
+            "kernel": 2.729194238781929e-05,
+            "load_spec_and_validate": 3.2919924706220627e-06,
+            "open_result_set": 0.0025448749074712396,
+            "persist_results": 0.0016283749137073755,
+            "persist_results.insert": 0.0004748330684378743,
+            "persist_results.validate_features": 0.00017841695807874203,
+            "resolve_inputs": 1.3934154589660466,
+            "reuse_check": 0.0005427090218290687
+          }
+        }
+      ]
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "result_reuse",
+      "methodology": "legacy_v0",
+      "indicator_workers": 1,
+      "revision": "d5eea2b6c880d651945b8f40d9c61cae1683d3b5",
+      "versions": {
+        "numpy": "2.5.2",
+        "pyarrow": "25.0.1",
+        "psycopg": "3.3.4",
+        "duckdb": "1.5.5"
+      },
+      "postgres": [
+        "PostgreSQL 17.10 (Postgres.app) on aarch64-apple-darwin23.6.0, compiled by Apple clang version 15.0.0 (clang-1500.3.9.4), 64-bit",
+        "3.5.6",
+        "4MB",
+        "2"
+      ],
+      "postgres_memory": "not_measured_separate_server",
+      "fixture": {
+        "scale": "medium",
+        "grid_cells": 4900,
+        "sample_points": 29400,
+        "population_observations": 4900,
+        "network_nodes": 5041,
+        "destinations": 1452,
+        "spatial_containment_relationships": 29400
+      },
+      "fixture_generator_sha256": "b9969becbaec605bb0115a7f26d62570bcbc5c7b2fd8f3d68db674e8d24a8022",
+      "sampled_peak_rss_bytes": 1436401664,
+      "incremental_peak_rss_bytes": 81920,
+      "wall_seconds": 0.07518745795823634,
+      "trials": 1,
+      "statistics_preparation": "before_explicit_analyze_was_added",
+      "slowest_tasks": [
+        {
+          "slug": "grid_sample_point_count",
+          "wall_seconds": 0.0018038749694824219,
+          "phases": {
+            "duplicate_guard": 0.00038529199082404375,
+            "load_spec_and_validate": 4.124944098293781e-06,
+            "reuse_check": 0.0012382080312818289
+          }
+        },
+        {
+          "slug": "sp_daily_living_score",
+          "wall_seconds": 0.0013750839279964566,
+          "phases": {
+            "duplicate_guard": 0.0001784160267561674,
+            "load_spec_and_validate": 8.292030543088913e-06,
+            "reuse_check": 0.0011320000048726797
+          }
+        },
+        {
+          "slug": "pop_per_sqkm",
+          "wall_seconds": 0.0012786249862983823,
+          "phases": {
+            "duplicate_guard": 0.00028149993158876896,
+            "load_spec_and_validate": 1.958920620381832e-06,
+            "reuse_check": 0.0009441659785807133
+          }
+        },
+        {
+          "slug": "intersection_count",
+          "wall_seconds": 0.0010876249289140105,
+          "phases": {
+            "duplicate_guard": 0.0003362919669598341,
+            "load_spec_and_validate": 1.2791017070412636e-05,
+            "reuse_check": 0.0006751669570803642
+          }
+        },
+        {
+          "slug": "sp_access_pt_any_score",
+          "wall_seconds": 0.0008869159501045942,
+          "phases": {
+            "duplicate_guard": 0.0002722919452935457,
+            "load_spec_and_validate": 1.0830117389559746e-06,
+            "reuse_check": 0.0005566660547628999
+          }
+        }
+      ]
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "first_execution",
+      "methodology": "v1",
+      "indicator_workers": 2,
+      "revision": "d5eea2b6c880d651945b8f40d9c61cae1683d3b5",
+      "versions": {
+        "numpy": "2.5.2",
+        "pyarrow": "25.0.1",
+        "duckdb": "1.5.5",
+        "psycopg": "3.3.4"
+      },
+      "postgres": [
+        "PostgreSQL 17.10 (Postgres.app) on aarch64-apple-darwin23.6.0, compiled by Apple clang version 15.0.0 (clang-1500.3.9.4), 64-bit",
+        "3.5.6",
+        "4MB",
+        "2"
+      ],
+      "postgres_memory": "not_measured_separate_server",
+      "fixture": {
+        "scale": "small",
+        "grid_cells": 196,
+        "sample_points": 1176,
+        "population_observations": 196,
+        "network_nodes": 225,
+        "destinations": 75,
+        "spatial_containment_relationships": 1176
+      },
+      "fixture_generator_sha256": "b9969becbaec605bb0115a7f26d62570bcbc5c7b2fd8f3d68db674e8d24a8022",
+      "sampled_peak_rss_bytes": 438616064,
+      "incremental_peak_rss_bytes": 98091008,
+      "wall_seconds": 0.8254355419194326,
+      "trials": 1,
+      "statistics_preparation": "before_explicit_analyze_was_added",
+      "slowest_tasks": [
+        {
+          "slug": "sp_local_nh_avg_intersection_density",
+          "wall_seconds": 0.2909195830579847,
+          "phases": {
+            "build_context": 1.1791940778493881e-05,
+            "duplicate_guard": 0.0003302920376881957,
+            "fingerprint_inputs": 0.00018454203382134438,
+            "kernel": 0.27297008293680847,
+            "kernel.routing_prep": 0.06434933305718005,
+            "kernel.shared.density_per_sample.compute": 0.2073874999769032,
+            "kernel.shared.density_per_sample.wait": 4.169996827840805e-07,
+            "kernel.shared.intersection_points.compute": 0.008485583937726915,
+            "kernel.shared.intersection_points.wait": 2.0791776478290558e-07,
+            "kernel.shared.network_routing.compute": 0.011714625055901706,
+            "kernel.shared.network_routing.wait": 2.9208604246377945e-07,
+            "kernel.shared.network_tables.compute": 0.047682125004939735,
+            "kernel.shared.network_tables.wait": 4.169996827840805e-07,
+            "kernel.shared.routing_prep.compute": 0.016589042032137513,
+            "kernel.shared.routing_prep.wait": 6.669433787465096e-07,
+            "load_spec_and_validate": 1.2042000889778137e-05,
+            "open_result_set": 0.0007582920370623469,
+            "persist_results": 0.0027750410372391343,
+            "resolve_inputs": 0.011485000024549663,
+            "reuse_check": 0.000735208042897284
+          }
+        },
+        {
+          "slug": "sp_local_nh_avg_pop_density",
+          "wall_seconds": 0.20798795903101563,
+          "phases": {
+            "build_context": 1.0999967344105244e-05,
+            "duplicate_guard": 0.00042758393101394176,
+            "fingerprint_inputs": 0.00017274997662752867,
+            "kernel": 0.20523587497882545,
+            "kernel.routing_prep": 4.7042034566402435e-05,
+            "kernel.shared.density_per_sample.wait": 0.2039997080573812,
+            "load_spec_and_validate": 1.4749937690794468e-05,
+            "open_result_set": 0.0007372091058641672,
+            "persist_results": 0.0012057499261572957,
+            "resolve_inputs": 2.6916968636214733e-05,
+            "reuse_check": 3.108300734311342e-05
+          }
+        },
+        {
+          "slug": "local_nh_population_density",
+          "wall_seconds": 0.10545662499498576,
+          "phases": {
+            "build_context": 8.916016668081284e-06,
+            "duplicate_guard": 0.0003570419503375888,
+            "fingerprint_inputs": 0.0011383749078959227,
+            "kernel": 0.00029983301647007465,
+            "load_spec_and_validate": 2.625049091875553e-06,
+            "open_result_set": 0.003508209018036723,
+            "persist_results": 0.010144458035938442,
+            "persist_results.insert": 0.007499624975025654,
+            "persist_results.validate_features": 0.0007752920500934124,
+            "resolve_inputs": 0.08699837501626462,
+            "reuse_check": 0.0007795830024406314
+          }
+        },
+        {
+          "slug": "local_nh_intersection_density",
+          "wall_seconds": 0.10449808300472796,
+          "phases": {
+            "build_context": 1.454097218811512e-05,
+            "duplicate_guard": 0.0002914590295404196,
+            "fingerprint_inputs": 0.002502499963156879,
+            "kernel": 0.00020779098849743605,
+            "load_spec_and_validate": 1.875101588666439e-06,
+            "open_result_set": 0.0013025829102844,
+            "persist_results": 0.01192237506620586,
+            "persist_results.insert": 0.009482666035182774,
+            "persist_results.validate_features": 0.0012552500702440739,
+            "resolve_inputs": 0.08775012497790158,
+            "reuse_check": 0.000406040926463902
+          }
+        },
+        {
+          "slug": "grid_sample_point_count",
+          "wall_seconds": 0.0986854579532519,
+          "phases": {
+            "build_context": 1.4208024367690086e-05,
+            "duplicate_guard": 0.0007220000261440873,
+            "fingerprint_inputs": 2.26249685510993e-05,
+            "kernel": 3.8792029954493046e-05,
+            "load_spec_and_validate": 3.834022209048271e-06,
+            "open_result_set": 0.0023219999857246876,
+            "persist_results": 0.009548582951538265,
+            "persist_results.insert_batch": 0.005758708924986422,
+            "persist_results.validate_batch": 0.0022202919935807586,
+            "resolve_inputs": 0.0816716249100864,
+            "reuse_check": 0.004160832962952554
+          }
+        }
+      ]
+    },
+    {
+      "backend": "postgres",
+      "cache_state": "result_reuse",
+      "methodology": "v1",
+      "indicator_workers": 2,
+      "revision": "d5eea2b6c880d651945b8f40d9c61cae1683d3b5",
+      "versions": {
+        "numpy": "2.5.2",
+        "pyarrow": "25.0.1",
+        "duckdb": "1.5.5",
+        "psycopg": "3.3.4"
+      },
+      "postgres": [
+        "PostgreSQL 17.10 (Postgres.app) on aarch64-apple-darwin23.6.0, compiled by Apple clang version 15.0.0 (clang-1500.3.9.4), 64-bit",
+        "3.5.6",
+        "4MB",
+        "2"
+      ],
+      "postgres_memory": "not_measured_separate_server",
+      "fixture": {
+        "scale": "small",
+        "grid_cells": 196,
+        "sample_points": 1176,
+        "population_observations": 196,
+        "network_nodes": 225,
+        "destinations": 75,
+        "spatial_containment_relationships": 1176
+      },
+      "fixture_generator_sha256": "b9969becbaec605bb0115a7f26d62570bcbc5c7b2fd8f3d68db674e8d24a8022",
+      "sampled_peak_rss_bytes": 449626112,
+      "incremental_peak_rss_bytes": 131072,
+      "wall_seconds": 0.03048341698013246,
+      "trials": 1,
+      "statistics_preparation": "before_explicit_analyze_was_added",
+      "slowest_tasks": [
+        {
+          "slug": "grid_sample_point_count",
+          "wall_seconds": 0.0017472499748691916,
+          "phases": {
+            "duplicate_guard": 0.0003912079846486449,
+            "load_spec_and_validate": 2.2080494090914726e-06,
+            "reuse_check": 0.0012624580413103104
+          }
+        },
+        {
+          "slug": "sp_walkability_index",
+          "wall_seconds": 0.001685208990238607,
+          "phases": {
+            "duplicate_guard": 0.00032541691325604916,
+            "load_spec_and_validate": 6.583984941244125e-06,
+            "reuse_check": 0.0012946249917149544
+          }
+        },
+        {
+          "slug": "pop_per_sqkm",
+          "wall_seconds": 0.0016300000716000795,
+          "phases": {
+            "duplicate_guard": 0.0002816249616444111,
+            "load_spec_and_validate": 1.5409896150231361e-06,
+            "reuse_check": 0.0012882089940831065
+          }
+        },
+        {
+          "slug": "sp_daily_living_score",
+          "wall_seconds": 0.0014738749014213681,
+          "phases": {
+            "duplicate_guard": 0.0002884159330278635,
+            "load_spec_and_validate": 1.0041985660791397e-05,
+            "reuse_check": 0.001112916972488165
+          }
+        },
+        {
+          "slug": "pct_access_500m_pt_any_score",
+          "wall_seconds": 0.001097167027182877,
+          "phases": {
+            "duplicate_guard": 0.0002880839165300131,
+            "load_spec_and_validate": 1.2920936569571495e-06,
+            "reuse_check": 0.0007429589750245214
+          }
+        }
+      ]
+    },
+    {
+      "backend": "duckdb",
+      "cache_state": "first_execution",
+      "methodology": "legacy_v0",
+      "indicator_workers": 1,
+      "revision": "d5eea2b6c880d651945b8f40d9c61cae1683d3b5",
+      "versions": {
+        "numpy": "2.5.2",
+        "pyarrow": "25.0.1",
+        "duckdb": "1.5.5"
+      },
+      "postgres": null,
+      "postgres_memory": "not_measured_separate_server",
+      "fixture": {
+        "scale": "small",
+        "grid_cells": 196,
+        "sample_points": 1176,
+        "population_observations": 196,
+        "network_nodes": 225,
+        "destinations": 75,
+        "spatial_containment_relationships": 1176
+      },
+      "fixture_generator_sha256": "b9969becbaec605bb0115a7f26d62570bcbc5c7b2fd8f3d68db674e8d24a8022",
+      "sampled_peak_rss_bytes": 655097856,
+      "incremental_peak_rss_bytes": 103448576,
+      "wall_seconds": 0.6536280829459429,
+      "trials": 1,
+      "statistics_preparation": "before_explicit_analyze_was_added",
+      "slowest_tasks": [
+        {
+          "slug": "sp_local_nh_avg_intersection_density",
+          "wall_seconds": 0.24445304204709828,
+          "phases": {
+            "build_context": 1.3416982255876064e-05,
+            "duplicate_guard": 0.00022124999668449163,
+            "fingerprint_inputs": 0.0001783330226317048,
+            "kernel": 0.23517500003799796,
+            "kernel.routing_prep": 0.026227957918308675,
+            "kernel.shared.density_per_sample.compute": 0.20776883396320045,
+            "kernel.shared.density_per_sample.wait": 4.1606836020946503e-07,
+            "kernel.shared.intersection_points.compute": 0.007985917036421597,
+            "kernel.shared.intersection_points.wait": 2.50060111284256e-07,
+            "kernel.shared.network_routing.compute": 0.01103370904456824,
+            "kernel.shared.network_routing.wait": 2.50060111284256e-07,
+            "kernel.shared.network_tables.compute": 0.010850333026610315,
+            "kernel.shared.network_tables.wait": 4.5902561396360397e-07,
+            "kernel.shared.routing_prep.compute": 0.015281083062291145,
+            "kernel.shared.routing_prep.wait": 7.50063918530941e-07,
+            "load_spec_and_validate": 1.0207993909716606e-05,
+            "open_result_set": 0.0015124999918043613,
+            "persist_results": 0.0013338330900296569,
+            "resolve_inputs": 0.004513417021371424,
+            "reuse_check": 0.00036754098255187273
+          }
+        },
+        {
+          "slug": "local_nh_intersection_density",
+          "wall_seconds": 0.017133124987594783,
+          "phases": {
+            "build_context": 1.2209056876599789e-05,
+            "duplicate_guard": 0.00032479199580848217,
+            "fingerprint_inputs": 0.0011450410820543766,
+            "kernel": 0.00020574999507516623,
+            "load_spec_and_validate": 2.2079329937696457e-06,
+            "open_result_set": 0.0015460000140592456,
+            "persist_results": 0.00523962511215359,
+            "persist_results.arrow_build": 0.0006278340006247163,
+            "persist_results.insert": 0.0015844590961933136,
+            "persist_results.validate_features": 0.0011917500523850322,
+            "resolve_inputs": 0.007609124993905425,
+            "reuse_check": 0.0009426249889656901
+          }
+        },
+        {
+          "slug": "pct_access_500m_convenience_score",
+          "wall_seconds": 0.013595459051430225,
+          "phases": {
+            "build_context": 2.0290957763791084e-05,
+            "duplicate_guard": 0.0002763749798759818,
+            "fingerprint_inputs": 2.8916983865201473e-05,
+            "kernel": 0.004026542068459094,
+            "kernel.shared.grid_network_origins.compute": 0.003286166931502521,
+            "kernel.shared.grid_network_origins.wait": 4.5797787606716156e-07,
+            "load_spec_and_validate": 1.4125020243227482e-05,
+            "open_result_set": 0.0014954160433262587,
+            "persist_results": 0.006402667029760778,
+            "persist_results.arrow_build": 0.0008187079802155495,
+            "persist_results.insert": 0.0020092919003218412,
+            "persist_results.validate_features": 0.0014650000957772136,
+            "resolve_inputs": 0.0008968330221250653,
+            "reuse_check": 0.00031058292370289564
+          }
+        },
+        {
+          "slug": "sp_walkability_index",
+          "wall_seconds": 0.011387833044864237,
+          "phases": {
+            "build_context": 1.4625024050474167e-05,
+            "duplicate_guard": 0.0002853330224752426,
+            "fingerprint_inputs": 2.775003667920828e-05,
+            "kernel": 0.002793791936710477,
+            "load_spec_and_validate": 1.8042046576738358e-05,
+            "open_result_set": 0.0013372499961405993,
+            "persist_results": 0.0008487500017508864,
+            "resolve_inputs": 0.0031786670442670584,
+            "reuse_check": 0.0027619999600574374
+          }
+        },
+        {
+          "slug": "pct_access_500m_pt_any_score",
+          "wall_seconds": 0.010816083988174796,
+          "phases": {
+            "build_context": 1.3166922144591808e-05,
+            "duplicate_guard": 0.0002989580389112234,
+            "fingerprint_inputs": 2.1916930563747883e-05,
+            "kernel": 0.00030066596809774637,
+            "load_spec_and_validate": 2.624932676553726e-06,
+            "open_result_set": 0.0015518749132752419,
+            "persist_results": 0.005017374991439283,
+            "persist_results.arrow_build": 0.0006209579296410084,
+            "persist_results.insert": 0.0014113750075921416,
+            "persist_results.validate_features": 0.0012467500055208802,
+            "resolve_inputs": 0.0018253750167787075,
+            "reuse_check": 0.001670458004809916
+          }
+        }
+      ]
+    },
+    {
+      "backend": "duckdb",
+      "cache_state": "result_reuse",
+      "methodology": "legacy_v0",
+      "indicator_workers": 1,
+      "revision": "d5eea2b6c880d651945b8f40d9c61cae1683d3b5",
+      "versions": {
+        "numpy": "2.5.2",
+        "pyarrow": "25.0.1",
+        "duckdb": "1.5.5"
+      },
+      "postgres": null,
+      "postgres_memory": "not_measured_separate_server",
+      "fixture": {
+        "scale": "small",
+        "grid_cells": 196,
+        "sample_points": 1176,
+        "population_observations": 196,
+        "network_nodes": 225,
+        "destinations": 75,
+        "spatial_containment_relationships": 1176
+      },
+      "fixture_generator_sha256": "b9969becbaec605bb0115a7f26d62570bcbc5c7b2fd8f3d68db674e8d24a8022",
+      "sampled_peak_rss_bytes": 755286016,
+      "incremental_peak_rss_bytes": 5849088,
+      "wall_seconds": 0.06994508299976587,
+      "trials": 1,
+      "statistics_preparation": "before_explicit_analyze_was_added",
+      "slowest_tasks": [
+        {
+          "slug": "sp_daily_living_score",
+          "wall_seconds": 0.002664332976564765,
+          "phases": {
+            "duplicate_guard": 0.00030629197135567665,
+            "load_spec_and_validate": 1.0166899301111698e-05,
+            "reuse_check": 0.002289124997332692
+          }
+        },
+        {
+          "slug": "sp_walkability_index",
+          "wall_seconds": 0.0022595840273424983,
+          "phases": {
+            "duplicate_guard": 0.0003197500482201576,
+            "load_spec_and_validate": 1.0124989785254002e-05,
+            "reuse_check": 0.0018566659418866038
+          }
+        },
+        {
+          "slug": "pct_access_500m_pt_any_score",
+          "wall_seconds": 0.001637540990486741,
+          "phases": {
+            "duplicate_guard": 0.000306583009660244,
+            "load_spec_and_validate": 1.875101588666439e-06,
+            "reuse_check": 0.0012712079333141446
+          }
+        },
+        {
+          "slug": "sp_access_pt_any_score",
+          "wall_seconds": 0.0015277090715244412,
+          "phases": {
+            "duplicate_guard": 0.00028420903254300356,
+            "load_spec_and_validate": 1.875101588666439e-06,
+            "reuse_check": 0.0011900829849764705
+          }
+        },
+        {
+          "slug": "pop_walkability",
+          "wall_seconds": 0.001198083977214992,
+          "phases": {
+            "duplicate_guard": 0.0003171670250594616,
+            "load_spec_and_validate": 1.7499551177024841e-06,
+            "reuse_check": 0.0008131250506266952
+          }
+        }
+      ]
+    }
+  ]
+}
