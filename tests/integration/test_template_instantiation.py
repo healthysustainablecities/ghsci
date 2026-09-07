@@ -8,10 +8,13 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Iterator
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+from fastapi.testclient import TestClient
 
+from ghsci.api import create_app
 from ghsci.api.errors import (
     IdempotencyKeyConflictError,
     MirrorReconciliationError,
@@ -26,6 +29,7 @@ from ghsci.api.template_instantiation import (
 )
 from ghsci.settings import DeploymentConfig
 from ghsci.storage.duckdb import DuckdbBackend
+from ghsci.storage.interfaces.deletion import ProjectDeletionOperation
 from ghsci.storage.sqlite.backend import SqliteControlPlane
 from ghsci.templates import PROJECT_TEMPLATES
 
@@ -269,6 +273,7 @@ def test_a_replay_still_resolves_after_the_one_per_owner_rule(
 def test_instantiating_while_the_previous_copy_is_being_deleted_is_refused(
     service: TemplateInstantiationService,
     backend: DuckdbBackend,
+    control: SqliteControlPlane,
 ) -> None:
     """The regression: deletion answers 202 and drops the MIRROR row last, so
     for those seconds DuckDB has no project and SQLite still does. Creating then
@@ -276,11 +281,92 @@ def test_instantiating_while_the_previous_copy_is_being_deleted_is_refused(
     a real project left behind, reported as mirror inconsistency."""
 
     record = _instantiate(service)
+    now = datetime.now(UTC)
+    control.project_deletion.start_deletion(
+        ProjectDeletionOperation(
+            id=str(uuid.uuid4()),
+            project_id=str(record.id),
+            idempotency_key="delete-alice-template-copy",
+            requested_by=_ALICE,
+            created_at=now,
+            updated_at=now,
+        )
+    )
     # Exactly the mid-deletion state: authoritative row gone, mirror row intact.
     backend.project_config.delete_project_if_present(record.id)
 
     with pytest.raises(TemplateDeletionInFlightError):
         _instantiate(service, key="key-alice-0002")
+
+
+@pytest.mark.integration
+def test_an_orphaned_template_mirror_repairs_on_the_next_instantiation(
+    service: TemplateInstantiationService,
+    backend: DuckdbBackend,
+    control: SqliteControlPlane,
+) -> None:
+    """A crash can leave the mirror after the authoritative project is gone.
+
+    With no live deletion operation, "try again in a moment" would be a
+    permanent lie. The next request must remove the orphan and create one clean
+    project rather than requiring an operator to edit SQLite.
+    """
+
+    orphan = _instantiate(service)
+    backend.project_config.delete_project_if_present(orphan.id)
+
+    replacement = _instantiate(service, key="key-alice-0002")
+
+    assert replacement.id != orphan.id
+    assert [row.id for row in backend.project_config.list_projects()] == [
+        replacement.id
+    ]
+    assert [row.id for row in control.project_config.list_projects()] == [
+        replacement.id
+    ]
+
+
+@pytest.mark.integration
+def test_factory_reset_purges_the_control_plane_and_allows_a_fresh_copy(
+    service: TemplateInstantiationService,
+    backend: DuckdbBackend,
+    control: SqliteControlPlane,
+    deployment: DeploymentConfig,
+) -> None:
+    """Regression for the production reset that left a template copy wedged.
+
+    PostgreSQL/DuckDB is authoritative, but the retained SQLite control plane
+    still owns uniqueness and deletion ledgers. First-run state therefore means
+    both tiers are empty, not merely that the project list looks empty.
+    """
+
+    previous = _instantiate(service)
+    now = datetime.now(UTC)
+    operation = control.project_deletion.start_deletion(
+        ProjectDeletionOperation(
+            id=str(uuid.uuid4()),
+            project_id=str(previous.id),
+            idempotency_key="delete-before-reset",
+            requested_by=_ALICE,
+            created_at=now,
+            updated_at=now,
+        )
+    )
+    app = create_app(backend)
+    app.state.deployment = deployment
+    app.state.control_plane = control
+
+    response = TestClient(app).post(
+        "/api/v1/system/reset", json={"confirm": "DELETE EVERYTHING"}
+    )
+
+    assert response.status_code == 204, response.text
+    assert backend.project_config.list_projects() == []
+    assert control.project_config.list_projects() == []
+    assert control.project_deletion.get_deletion(operation.id) is None
+
+    replacement = _instantiate(service, key="key-alice-after-reset")
+    assert replacement.id != previous.id
 
 
 @pytest.mark.integration

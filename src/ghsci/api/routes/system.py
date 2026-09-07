@@ -401,6 +401,7 @@ async def factory_reset(body: FactoryResetRequest, request: Request) -> Response
     deployment = _deployment(request)
     gate = get_db_gate(request)
     coordinator = request.app.state.maintenance
+    plane = _plane(request)
 
     # Build + validate the manifest BEFORE any mutation (→ MaintenanceSafetyError).
     resolved_targets: list[Any] = []
@@ -417,6 +418,8 @@ async def factory_reset(body: FactoryResetRequest, request: Request) -> Response
         def _guarded_purge() -> None:
             assert_not_busy(request)  # under the slot
             backend.purge_global_state()
+            if plane is not None:
+                plane.purge_global_state()
 
         await gate.run(_guarded_purge, label="system:purge-global-state")
 
@@ -426,28 +429,4 @@ async def factory_reset(body: FactoryResetRequest, request: Request) -> Response
         await anyio.to_thread.run_sync(
             maintenance_service.clear_online_filesystem_targets, resolved_targets
         )
-
-        # The cache payload root was cleared in phase 2; forget its validators
-        # and manifests in the SQLite control plane before admitting new work.
-        # Otherwise a post-reset ordinary run could try to reconstruct a now-
-        # missing historical OSM object from a stale pinned checksum.
-        plane = _plane(request)
-        if deployment is not None and plane is not None:
-            plane.cache_catalog.forget_payloads_under(
-                str(Path(deployment.cache.dir).resolve())
-            )
-        if plane is not None:
-            # The isolation records live in the control plane, which this
-            # ONLINE reset keeps as a file (only the offline reset removes it),
-            # so they need an explicit logical purge (§7.2). Left behind they
-            # would describe projects that no longer exist — and a legacy
-            # mapping is a statement that some owner may read a path.
-            plane.isolation.purge_all_isolation_records()
-            # Same reasoning for the measured per-account footprint: the files
-            # it counted were deleted moments ago, so a surviving row would have
-            # the administration console report "4.2 GB, measured 14:32" for an
-            # account that now holds nothing. A confident wrong number carrying
-            # a plausible timestamp is worse than no number at all.
-            plane.user_usage.purge_all()
-
     return Response(status_code=status.HTTP_204_NO_CONTENT)
