@@ -70,3 +70,36 @@ def test_the_deploy_lock_carries_the_server_driver() -> None:
         "requirements.lock.txt has no psycopg — re-export it with --extra "
         "server, or the next release cannot serve the Postgres edition."
     )
+
+
+def test_every_packaged_sql_file_is_covered_by_package_data() -> None:
+    """Migrations are data, and data ships only if pyproject says so.
+
+    ``ghsci_server/storage_postgres/migrations`` was listed nowhere, so the
+    wheel carried no Postgres schema and the adapter's
+    ``resources.files(...)`` raised ``ModuleNotFoundError`` at the first
+    connection. A source checkout cannot show this: there the directory is an
+    implicit namespace package and everything resolves.
+    """
+
+    import tomllib
+
+    root = _RELEASE_SH.parents[1]
+    config = tomllib.loads((root / "pyproject.toml").read_text())
+    package_data = config["tool"]["setuptools"]["package-data"]
+
+    covered: set[Path] = set()
+    for package, globs in package_data.items():
+        base = root / "src" / package.replace(".", "/")
+        for pattern in globs:
+            covered.update(base.glob(pattern))
+
+    missing = sorted(
+        path.relative_to(root)
+        for path in (root / "src").rglob("*.sql")
+        if path not in covered
+    )
+    assert not missing, (
+        "these .sql files are in src/ but no package-data glob ships them, so "
+        f"they are absent from the wheel: {missing}"
+    )

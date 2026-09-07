@@ -205,9 +205,24 @@ mv "$R/source" "$R/.source-hidden"
 # release — and a GHSCI_EDITION=server deployment would discover it at startup,
 # after the cutover, with the DuckDB data already left behind. Cheap here,
 # expensive there.
-"$V/python" -c 'import ghsci_server.storage_postgres' \
-  || die "the release cannot load the Postgres overlay — is psycopg in
-   requirements.lock.txt? Export it with --extra server (see the Makefile)."
+"$V/python" - <<'PY' || die "the release cannot bring up the Postgres edition.
+   Either psycopg is missing from requirements.lock.txt (export with
+   --extra server) or the adapter's migrations were not packaged (see
+   [tool.setuptools.package-data] in pyproject.toml)."
+from importlib import resources
+
+import ghsci_server.storage_postgres  # the overlay, and psycopg under it
+
+# NOT just the import: the adapter bootstraps its schema through
+# resources.files() on this directory, which from a source checkout is an
+# implicit namespace package and always resolves — and from a wheel resolved
+# to nothing at all, because package-data never listed the .sql files. A
+# cutover discovered that at the first connection, mid-window.
+directory = resources.files("ghsci_server.storage_postgres.migrations")
+sql = [entry.name for entry in directory.iterdir() if entry.name.endswith(".sql")]
+assert sql, "no Postgres migrations in the release"
+assert (directory / "CHECKSUMS.txt").is_file(), "no Postgres migration checksums"
+PY
 
 # A real server, not a TestClient: create_app_from_deployment has production
 # requirements (uploads_dir and friends) and TestClient would let whatever .env
