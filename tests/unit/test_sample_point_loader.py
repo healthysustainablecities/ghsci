@@ -249,8 +249,33 @@ def _make_grid_upstream(
         ),
         ingestion_run_id=IngestionRunId(uuid4()),
         batch=CuratedWriteBatch(),
-        applied={"features": feats},
+        # The real RasterGridLoader emits the population as an OBSERVATION; the
+        # attributes_json stamp above is its own Filter-phase convenience and
+        # canonical mode omits it. The loader under test reads the observation.
+        applied={"features": feats, "observations": _population_observations(feats)},
     )
+
+
+def _population_observations(feats: list[Any]) -> list[Any]:
+    from ghsci.storage.interfaces.observation import ObservationRow
+
+    return [
+        ObservationRow(
+            id=uuid4(),
+            feature_id=feat.id,
+            source_id=feat.source_id,
+            ingestion_run_id=feat.ingestion_run_id,
+            attribute_key="population_total",
+            value_type="numeric",
+            value_numeric=float(feat.attributes_json["population_total"]),
+            unit="people",
+            valid_from=feat.valid_from,
+            is_current=True,
+            created_at=feat.created_at,
+        )
+        for feat in feats
+        if feat.type_slug == "grid_cell" and "population_total" in feat.attributes_json
+    ]
 
 
 def _make_network_upstream(graph: Any, tmp_path: Path) -> LoaderRunResult:
@@ -1383,3 +1408,151 @@ def test_missing_configured_region_record_fails_closed() -> None:
         loader._analysis_region_prepared({"region": region_upstream}, None, "EPSG:3857")
         is None
     )
+
+
+@pytest.mark.unit
+def test_threshold_error_blames_missing_population_not_the_value(
+    tmp_path: Path,
+) -> None:
+    """No cell carries ``population_total``, so ``on_missing='drop'`` is what
+    removed every origin. The error must say that, because the advice the old
+    message gave — lower the threshold — cannot help: with no population at all,
+    any value drops everything."""
+    graph = _build_synthetic_graph()
+    grid_upstream = _make_grid_upstream(num_cells=4)  # attrs {} => no population
+    ctx = LoaderContext(
+        project_id=ProjectId(uuid4()),
+        source_id=DataSourceId(uuid4()),
+        ingestion_run_id=IngestionRunId(uuid4()),
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+        scenario_id=None,
+        raw_dir=tmp_path / "raw",
+        standardized_dir=tmp_path / "std",
+        work_dir=tmp_path / "work",
+        params=SamplePointLoaderParams(
+            feature_type_id=str(uuid4()),
+            grid_crs="EPSG:3857",
+            origin_pop_threshold=Threshold(enabled=True, value=1.0, on_missing="drop"),
+        ).model_dump(),
+        started_at=datetime.now(UTC),
+    )
+    with pytest.raises(ValueError) as exc:
+        SamplePointLoader().derive(
+            ctx,
+            {
+                "region": _make_region_upstream(),
+                "network": _make_network_upstream(graph, tmp_path),
+                "raster_grid": grid_upstream,
+            },
+        )
+    message = str(exc.value)
+    assert "No population data for this area" in message
+    assert "0 of 4 grid cells" in message
+    # Written for an operator who configured a city, not for someone reading
+    # this file: no internal field, class or attribute names.
+    assert "on_missing" not in message
+    assert "population_total" not in message
+    assert "SamplePointLoader" not in message
+
+
+@pytest.mark.unit
+def test_threshold_error_reports_the_population_it_observed(
+    tmp_path: Path,
+) -> None:
+    """Population IS present but every cell rounds below the gate. Here the
+    threshold really is the cause, so the error reports the most populated cell
+    it saw — and that the comparison rounds, which is why 0.4 reads as 0."""
+    graph = _build_synthetic_graph()
+    grid_upstream = _make_grid_upstream(num_cells=4, populations=[0.4, 0.4, 0.4, 0.4])
+    ctx = LoaderContext(
+        project_id=ProjectId(uuid4()),
+        source_id=DataSourceId(uuid4()),
+        ingestion_run_id=IngestionRunId(uuid4()),
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+        scenario_id=None,
+        raw_dir=tmp_path / "raw",
+        standardized_dir=tmp_path / "std",
+        work_dir=tmp_path / "work",
+        params=SamplePointLoaderParams(
+            feature_type_id=str(uuid4()),
+            grid_crs="EPSG:3857",
+            origin_pop_threshold=Threshold(enabled=True, value=1.0, on_missing="drop"),
+        ).model_dump(),
+        started_at=datetime.now(UTC),
+    )
+    with pytest.raises(ValueError) as exc:
+        SamplePointLoader().derive(
+            ctx,
+            {
+                "region": _make_region_upstream(),
+                "network": _make_network_upstream(graph, tmp_path),
+                "raster_grid": grid_upstream,
+            },
+        )
+    message = str(exc.value)
+    assert "no grid cell has at least 1.0 people" in message
+    assert "0.4" in message
+    # This branch must NOT claim the population was missing.
+    assert "No population data" not in message
+    assert "origin_pop_threshold" not in message
+
+
+@pytest.mark.unit
+def test_canonical_grid_population_is_read_from_observations(
+    tmp_path: Path,
+) -> None:
+    """``grid_method="canonical"`` stamps NOTHING on the cell feature (ADR 0002:
+    canonical content must be dataset- and vintage-independent), carrying the
+    population as an observation instead. Reading only ``attributes_json`` found
+    no population and the default origin_pop_threshold then dropped 100% of
+    origins — the Milan failure. The observation fallback must find it."""
+    from ghsci.storage.interfaces.observation import ObservationRow
+
+    graph = _build_synthetic_graph()
+    # Populations present, but ONLY as observations — the canonical shape.
+    grid_upstream = _make_grid_upstream(num_cells=4, populations=[5.0, 9.0, 2.0, 7.0])
+    cells = [f for f in grid_upstream.applied["features"] if f.type_slug == "grid_cell"]
+    for feat in cells:
+        feat.attributes_json.pop("population_total", None)
+    grid_upstream.applied["observations"] = [
+        ObservationRow(
+            id=uuid4(),
+            feature_id=feat.id,
+            source_id=DataSourceId(uuid4()),
+            ingestion_run_id=IngestionRunId(uuid4()),
+            attribute_key="population_total",
+            value_type="numeric",
+            value_numeric=pop,
+            unit="people",
+            valid_from=datetime.now(UTC),
+            is_current=True,
+            created_at=datetime.now(UTC),
+        )
+        for feat, pop in zip(cells, [5.0, 9.0, 2.0, 7.0], strict=True)
+    ]
+    ctx = LoaderContext(
+        project_id=ProjectId(uuid4()),
+        source_id=DataSourceId(uuid4()),
+        ingestion_run_id=IngestionRunId(uuid4()),
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+        scenario_id=None,
+        raw_dir=tmp_path / "raw",
+        standardized_dir=tmp_path / "std",
+        work_dir=tmp_path / "work",
+        params=SamplePointLoaderParams(
+            feature_type_id=str(uuid4()),
+            grid_crs="EPSG:3857",
+            origin_pop_threshold=Threshold(enabled=True, value=1.0, on_missing="drop"),
+        ).model_dump(),
+        started_at=datetime.now(UTC),
+    )
+    batch = SamplePointLoader().derive(
+        ctx,
+        {
+            "region": _make_region_upstream(),
+            "network": _make_network_upstream(graph, tmp_path),
+            "raster_grid": grid_upstream,
+        },
+    )
+    # Before the fallback this raised "No population data for this area".
+    assert batch.features

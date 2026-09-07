@@ -676,11 +676,24 @@ class SamplePointLoader:
             )
             keep[survivors[~population_keep]] = False
             if before_population and not keep.any():
+                # Two different failures land here and the fix differs, so say
+                # which one happened — but say it to an operator, not to someone
+                # who has read this file. No internal class or field names: the
+                # person reading this configured a city, not a loader.
+                if not known.any():
+                    raise ValueError(
+                        "No population data for this area: "
+                        f"0 of {len(cell_ids):,} grid cells have a population "
+                        f"value, so all {before_population:,} sample points "
+                        "were dropped. Check the project's population dataset "
+                        "covers this region."
+                    )
+                observed = float(np.max(populations[known]))
                 raise ValueError(
-                    "SamplePointLoader: the ingestion Filter phase removed ALL "
-                    f"{before_population} feature(s). A configured threshold "
-                    "filtered out every feature — relax or disable it (e.g. "
-                    "lower the population/area threshold) and re-apply."
+                    f"All {before_population:,} sample points were dropped: no "
+                    f"grid cell has at least {threshold.value} people (the most "
+                    f"populated has {observed:.1f}). Lower the minimum "
+                    "population for sample points, or turn it off."
                 )
         mark("population_filter", int(np.count_nonzero(keep)))
 
@@ -877,22 +890,26 @@ class SamplePointLoader:
             yield feat.id, feat.source_record_ref, polygon
 
     def _load_cell_population(self, grid_result: LoaderRunResult) -> dict[Any, float]:
-        """``{grid_cell_id: population_total}`` from the upstream cells (stamped on
-        ``attributes_json`` by RasterGridLoader). Cells without the value are
-        omitted — an origin in such a cell carries no ``cell_population``, so an
-        enabled origin threshold drops it (``origin_pop_threshold.on_missing="drop"``).
+        """``{grid_cell_id: population_total}`` from the upstream grid's
+        OBSERVATIONS — the curated contract for a cell's population.
+
+        RasterGridLoader also stamps the value onto ``attributes_json``, but that
+        is a convenience for its own Filter phase, not a contract: canonical mode
+        (ADR 0002 — cell content must be dataset- and vintage-independent)
+        deliberately omits it. Reading the stamp here made this loader's result
+        depend on grid mode, and dropped 100% of origins for every canonical
+        project. Cells whose value is null (``nodata_policy="missing"``) are
+        omitted: such an origin carries no ``cell_population`` and an enabled
+        threshold's ``on_missing`` decides it.
 
         Keyed on the fixed ``population_total`` v1 curated-population contract
-        (CLAUDE.md): a project that overrode RasterGridLoader's ``attribute_key``
-        would also break ``population_per_sqkm`` + the density indicators, so this
-        is a no-op assumption in practice, not a hidden coupling."""
+        (CLAUDE.md)."""
         out: dict[Any, float] = {}
-        for feat in grid_result.applied.get("features", []):
-            if feat.type_slug != "grid_cell":
+        for obs in grid_result.applied.get("observations", []):
+            if obs.attribute_key != "population_total":
                 continue
-            pop = feat.attributes_json.get("population_total")
-            if pop is not None:
-                out[feat.id] = float(pop)
+            if obs.value_numeric is not None:
+                out[obs.feature_id] = float(obs.value_numeric)
         return out
 
     def _load_open_space_polygons(

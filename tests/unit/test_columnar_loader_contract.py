@@ -95,7 +95,10 @@ def test_filter_phase_does_not_skip_changed_threshold_policy() -> None:
     )
     runner = object.__new__(LoaderRunner)
 
-    with pytest.raises(ValueError, match="removed ALL"):
+    # Names the filter that did it, so the operator knows which knob to touch.
+    with pytest.raises(
+        ValueError, match=r"removed all 1 feature\(s\) — population >= 10.0"
+    ):
         runner._apply_filter_phase(  # noqa: SLF001
             Loader, SimpleNamespace(params={}), batch
         )
