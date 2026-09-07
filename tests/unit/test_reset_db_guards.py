@@ -8,9 +8,9 @@ destroy unrelated research data.
 
 Three independent guards stand in the way: an explicit unsafe-path list, a
 refusal to treat a mount point as a data directory, and an ownership check. These
-assertions are static because the script requires root before it reaches any of
-them, so the real thing cannot be exercised from CI. Verified by hand against the
-production paths: ``/mnt/work/ghsci/data`` allows, ``/mnt/work`` blocks.
+assertions are static because exercising the real script would stop the service
+and destroy its data. Verified by hand against the production paths:
+``/mnt/work/ghsci/data`` allows, ``/mnt/work`` blocks.
 """
 
 from __future__ import annotations
@@ -54,3 +54,22 @@ def test_the_mount_check_fails_closed_when_the_path_cannot_be_read(body: str) ->
 def test_the_data_dir_must_be_owned_by_the_service_account(body: str) -> None:
     assert 'stat -c %U "$DATA_DIR"' in body
     assert '[ "$OWNER" = "ghsci" ]' in body
+
+
+def test_only_root_or_the_service_account_may_run_the_reset(body: str) -> None:
+    identity_guard = body.partition('case "$RUNNER_USER" in')[2].partition("esac")[0]
+    assert "root)" in identity_guard
+    assert "ghsci)" in identity_guard
+    assert "sudo -n systemctl" in identity_guard
+
+
+def test_service_transitions_use_the_selected_privilege_boundary(body: str) -> None:
+    assert '"${SYSTEMCTL[@]}" stop ghsci-api' in body
+    assert '"${SYSTEMCTL[@]}" start ghsci-api' in body
+
+
+def test_failure_after_stop_makes_a_best_effort_restart(body: str) -> None:
+    assert "trap restart_after_failure EXIT" in body
+    assert 'if [ "$API_STOPPED" -eq 1 ]; then' in body
+    assert '"${SYSTEMCTL[@]}" start ghsci-api || true' in body
+    assert "trap - EXIT" in body
