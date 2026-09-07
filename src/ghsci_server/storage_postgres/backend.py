@@ -79,6 +79,7 @@ _PROJECT_TABLES_CHILD_FIRST: tuple[str, ...] = (
     "indicator_result",
     "indicator_result_generation_member",
     "indicator_result_publication",
+    "observation_lineage",
     "observation",
     "feature_relationship",
     "ingestion_quarantine",

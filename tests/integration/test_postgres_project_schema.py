@@ -57,6 +57,7 @@ _BASELINE_TABLES = {
     "catalog.indicator_catalog_sync",
     "curated.feature_type",
     "curated.feature",
+    "curated.observation_lineage",
     "curated.observation",
     "curated.feature_relationship",
     "curated.scenario_delta",

@@ -117,6 +117,7 @@ def test_opening_a_backend_twice_does_not_reapply_the_migrations(backend: Any) -
         "0007_snapshot_version_unique.sql",
         "0008_drop_dataset_preset.sql",
         "0009_indicator_result_generations.sql",
+        "0010_provenance_side_tables.sql",
     ]
 
 

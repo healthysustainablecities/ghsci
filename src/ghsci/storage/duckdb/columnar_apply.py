@@ -399,15 +399,37 @@ def _apply_observations(
             "INSERT INTO curated.observation ("
             " id, feature_id, source_id, ingestion_run_id, attribute_key, "
             " value_type, value_numeric, value_text, value_json, unit, "
-            " quality_flag, confidence, lineage_json, valid_from, valid_to, "
+            " quality_flag, confidence, valid_from, valid_to, "
             " is_current, created_at) "
             "SELECT id, feature_id, source_id, ingestion_run_id, attribute_key, "
             " value_type, value_numeric, value_text, value_json, unit, "
-            " quality_flag, confidence, lineage_json, valid_from, valid_to, "
+            " quality_flag, confidence, valid_from, valid_to, "
             " is_current, created_at "
             "FROM _obs_bulk_insert"
         ),
     )
+    # Provenance to its satellite (migration 0015), same rule as the row path in
+    # storage/duckdb/observation.py: empty lineage is not stored, because the
+    # readers coalesce a missing row to `{}`.
+    lineage_pairs = [
+        (new_ids[i], json.dumps(payload))
+        for i, payload in enumerate(o.lineage_json)
+        if payload
+    ]
+    if lineage_pairs:
+        bulk_insert_arrow(
+            con,
+            relation="_col_obs_lineage",
+            columns={
+                "observation_id": [oid for oid, _ in lineage_pairs],
+                "lineage_json": [payload for _, payload in lineage_pairs],
+            },
+            insert_sql=(
+                "INSERT INTO curated.observation_lineage "
+                "(observation_id, lineage_json) "
+                "SELECT observation_id, lineage_json FROM _col_obs_lineage"
+            ),
+        )
     return [
         LiteRow(
             id=new_ids[i],

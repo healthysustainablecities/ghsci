@@ -45,6 +45,7 @@ _PROJECT_TABLES = {
     "catalog.input_generation",
     "curated.feature_type",
     "curated.feature",
+    "curated.observation_lineage",
     "curated.observation",
     "curated.feature_relationship",
     "curated.scenario_delta",
@@ -313,11 +314,16 @@ _EXPECTED_COLUMNS: dict[tuple[str, str], set[str]] = {
         "unit",
         "quality_flag",
         "confidence",
-        "lineage_json",
         "valid_from",
         "valid_to",
         "is_current",
         "created_at",
+    },
+    # Provenance moved out of the observation row in 0015 — it was 64% of it,
+    # and the value paths never read it.
+    ("curated", "observation_lineage"): {
+        "observation_id",
+        "lineage_json",
     },
     ("curated", "feature_relationship"): {
         "id",
