@@ -329,6 +329,23 @@ def _copy_table(
             "WHERE list_contains(?::VARCHAR[], indicator_slug))",
             [known_slugs],
         )
+    elif table == "indicator_result_generation_member":
+        # The SAME retired-slug filter the set copy applies, for the same
+        # reason: a member carries the slug as a foreign key onto
+        # indicator_definition, and that table is registry-synced rather than
+        # copied — so the target holds only the slugs today's code defines.
+        # DuckDB keeps the retired definition row (sync upserts, it does not
+        # delete), which is why the source can reference one at all.
+        #
+        # Without this, the copy inserts a member for a result set it
+        # deliberately skipped two branches above and Postgres rejects the
+        # batch. The generation tables were added to the copy list without
+        # being added to the filter, so every project carrying a retired
+        # result set failed to migrate — mid-window, after the API was stopped.
+        where, params = (
+            "WHERE list_contains(?::VARCHAR[], indicator_slug)",
+            [known_slugs],
+        )
     elif table == "file_asset":
         # The DuckDB repository appends a fresh row per registration, so a
         # rebuilt artifact accumulates history under one storage_uri; the
