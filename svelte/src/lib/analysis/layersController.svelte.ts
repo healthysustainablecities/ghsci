@@ -44,6 +44,18 @@ export function createAnalysisLayersController(
 		) ?? null
 	);
 	const ready = $derived(!!gridLayer && prepared?.status !== 'updating');
+	// A run is rebuilding these layers, so whatever is drawn is the PREVIOUS
+	// generation's geometry — right up until the moment it is replaced. Showing
+	// it throughout gives no sign that anything is being recomputed, and on a
+	// re-run it is actively misleading: the map looks settled while the numbers
+	// underneath it are being thrown away. Clear it for the duration; the
+	// seeding effect below puts the layers back as soon as the workspace
+	// reports the new generation, whether that came from a recompute or
+	// straight from cache.
+	//
+	// `layers` itself is left intact, so each layer's on/off choice survives the
+	// run and comes back with it rather than resetting to defaults.
+	const recomputing = $derived(prepared?.status === 'updating');
 
 	$effect(() => {
 		const entries = prepared?.items ?? [];
@@ -81,10 +93,10 @@ export function createAnalysisLayersController(
 
 	return {
 		get layers() {
-			return layers;
+			return recomputing ? [] : layers;
 		},
 		get activeLayers() {
-			return layers.filter((layer) => layer.visible);
+			return recomputing ? [] : layers.filter((layer) => layer.visible);
 		},
 		get ready() {
 			return ready;

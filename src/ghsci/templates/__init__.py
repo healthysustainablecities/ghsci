@@ -174,7 +174,11 @@ LAS_PALMAS = ProjectTemplate(
     # v2: identity moved off `las-palmas-example`. The codename is part of
     # `config_hash`, so this bump is mandatory — a client holding v1 gets a 409
     # rather than a project named after a fixture that no longer exists.
-    version="2",
+    # v3: the population source gained an explicit `value_semantics="count"`.
+    # Without it the default `metric_regular` aggregation failed params
+    # validation, so v2 could be instantiated but never run; the config is part
+    # of `config_hash`, so the same bump rule applies.
+    version="3",
     name="Las Palmas de Gran Canaria",
     description=(
         "A complete worked example — published boundary, population raster, "

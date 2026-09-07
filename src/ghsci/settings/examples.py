@@ -155,6 +155,13 @@ def las_palmas_template(*, codename: str = LAS_PALMAS_CODENAME) -> ProjectConfig
                     # ``"error"`` precisely so nobody inherits the assumption by
                     # accident. Cited: JRC GHSL Data Package 2023.
                     "nodata_policy": "zero",
+                    # Same rule, same reason: the default aggregation is
+                    # ``metric_regular``, whose fractional area-weighted sum is
+                    # only defined for extensive counts, so the params validator
+                    # requires this explicitly. GHS-POP is a count surface (the
+                    # GHS-POP preset states the same value for this product);
+                    # preset-less sources have to say it themselves.
+                    "value_semantics": "count",
                 },
                 metadata=GHS_POP_R2022A_DATASET_METADATA,
             ),
