@@ -21,9 +21,9 @@ uncommitted loader changes on `codex/indicator-baseline`.
   fixture/harness hashes, computation identities and per-task telemetry.
 - CI runs the pipeline smoke for both backends; no noisy absolute timing
   threshold was added to shared-runner CI.
-- Explicit ANALYZE on only the freshly seeded benchmark schemas now prepares
-  PostgreSQL statistics before timing. This last change still requires its
-  PostgreSQL rerun before certification.
+- Explicit ANALYZE on only the freshly seeded benchmark schemas prepares
+  PostgreSQL statistics before timing. The medium PostgreSQL rerun completed
+  both first-execution and reuse cases.
 
 ## Measurements so far
 
@@ -43,9 +43,20 @@ PostgreSQL 17.10 and PostGIS 3.5.6 were used locally. In the medium diagnostic,
 resolution. Peak sampled application RSS was approximately 1.34 GB. This is
 evidence that database preparation/query behavior needs examination before
 attributing all observed latency to numerical kernels. A causal claim about
-statistics requires the pending analyzed rerun and query-plan comparison.
+statistics requires repeated analyzed trials and query-plan comparison.
+
+The subsequent analyzed medium diagnostic completed first execution in
+41.694 seconds and result reuse in 0.080 seconds. Sampled application peak RSS
+was 1,316,257,792 bytes (800,800,768 bytes above the pre-run sample).
+`grid_sample_point_count` took 0.108 seconds, including 0.024 seconds of input
+resolution. The slowest regional population-weighted tasks instead spent
+approximately 2.7–2.8 seconds each resolving inputs. This is still one trial,
+not a controlled paired comparison or a production optimization claim.
+Query-plan evidence and repeats remain necessary; no production computation
+code was changed between these diagnostics.
 
 Structured diagnostics: `benchmarks/indicator-pipeline-phase0-diagnostics.json`.
+Analyzed rerun: `benchmarks/indicator-pipeline-phase0-analyzed.json`.
 
 ## Validation and remaining gates
 
@@ -55,16 +66,30 @@ Structured diagnostics: `benchmarks/indicator-pipeline-phase0-diagnostics.json`.
 - DuckDB whole pipeline and catalog: 51 checks passed on the current changes.
 - Lint and format checks passed.
 - A read-only local inventory found Turin with 23,513 grid cells and 110,176
-  sample points. No real-city computation or source-project mutation occurred.
+  sample points. The database snapshot and restoration into the isolated
+  `ghsci_indicator_bench_20260907` database succeeded. Its schema inventory and
+  Turin project identity were checked. No real-city computation or
+  source-project mutation occurred.
 
 Phase 0 is **not complete** until the analyzed PostgreSQL checks, independent
 repeat trials, real-city isolated fixture, operator experiments and required
 commit/push/merge gates are complete. No production performance target has been
 certified and no indicator formula has been changed by this phase.
 
-The requested read-only database dump for a real-city benchmark clone was
-rejected by automatic approval review, which reported that the workspace was
-out of credits. Do not bypass that rejection through another copy mechanism.
-The real-city gate remains pending until the approval service permits the
-operation. The main-branch workflow automatically deploys after successful CI;
-merge and deployment status must be reported separately.
+## Delivery status and external blocker
+
+Commit `c46f0a7d` is pushed; draft PR:
+https://github.com/healthysustainablecities/ghsci/pull/372.
+
+The earlier snapshot approval-service blocker cleared; the requested dump
+subsequently succeeded through the approved mechanism. The current external
+blocker is GitHub Actions billing. Run `34158822438` failed before any job
+steps executed. Its check annotation reports failed recent account payments
+or a spending limit requiring an increase. A repository/account owner must
+resolve Billing & plans before required CI can run. Do not bypass these checks
+or treat the failures as executed test results. Local checks are not a
+substitute for the required merge gate.
+
+No merge or deployment occurred. The main-branch workflow automatically
+deploys after successful CI; merge and deployment status must be reported
+separately.

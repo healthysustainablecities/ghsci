@@ -1,0 +1,524 @@
+{
+  "diagnostic_only": true,
+  "trials": [
+    {
+      "name": "test_indicator_pipeline[first_execution]",
+      "seconds": 41.69367125001736,
+      "extra_info": {
+        "backend": "postgres",
+        "execution_scope": "production_indicator_orchestrator_without_serving_files",
+        "cache_state": "first_execution",
+        "database_cache_state": "uncontrolled_no_server_restart",
+        "methodology": "legacy_v0",
+        "indicator_workers": 1,
+        "revision": "c46f0a7d17a51e2f01b6428cbbe316cca7d87a94",
+        "harness_sha256": "d0eb1275469076f508bb309e3080ee36b06d1d09bc5e99b764b7fe504e387364",
+        "python": "3.13.1",
+        "platform": "macOS-15.6.1-arm64-arm-64bit-Mach-O",
+        "versions": {
+          "numpy": "2.5.2",
+          "pyarrow": "25.0.1",
+          "duckdb": "1.5.5",
+          "psycopg": "3.3.4"
+        },
+        "postgres": [
+          "PostgreSQL 17.10 (Postgres.app) on aarch64-apple-darwin23.6.0, compiled by Apple clang version 15.0.0 (clang-1500.3.9.4), 64-bit",
+          "3.5.6",
+          "4MB",
+          "2"
+        ],
+        "postgres_memory": "not_measured_separate_server",
+        "fixture": {
+          "scale": "medium",
+          "grid_cells": 4900,
+          "sample_points": 29400,
+          "population_observations": 4900,
+          "network_nodes": 5041,
+          "destinations": 1452,
+          "spatial_containment_relationships": 29400
+        },
+        "fixture_generator_sha256": "b9969becbaec605bb0115a7f26d62570bcbc5c7b2fd8f3d68db674e8d24a8022",
+        "rss_start_bytes": 515457024,
+        "sampled_peak_rss_bytes": 1316257792,
+        "incremental_peak_rss_bytes": 800800768,
+        "memory_sample_interval_ms": 10,
+        "sample_grain_persistence_override": "0",
+        "logical_result_counts": {
+          "grid_sample_point_count": 4900,
+          "intersection_count": 0,
+          "intersections_per_sqkm": 0,
+          "sp_local_nh_avg_intersection_density": 29400,
+          "sp_local_nh_avg_pop_density": 29400,
+          "pct_access_500m_convenience_score": 4900,
+          "pct_access_500m_fresh_food_market_score": 4900,
+          "pct_access_500m_pt_gtfs_any_score": 4900,
+          "pct_access_500m_pt_osm_any_score": 4900,
+          "pct_access_500m_pt_gtfs_freq_20_score": 4900,
+          "pct_access_500m_pt_gtfs_freq_30_score": 4900,
+          "pct_access_500m_public_open_space_any_score": 4900,
+          "pct_access_500m_public_open_space_large_score": 4900,
+          "pop_per_sqkm": 0,
+          "population_per_sqkm": 4900,
+          "region_area_sqkm": 0,
+          "region_population": 0,
+          "sp_distance_convenience_m": 29400,
+          "sp_distance_fresh_food_market_m": 29400,
+          "sp_distance_pt_stop_m": 29400,
+          "sp_distance_public_transport_osm_m": 29400,
+          "sp_distance_public_open_space_any_m": 29400,
+          "urban_sample_point_count": 0,
+          "local_nh_intersection_density": 4900,
+          "local_nh_population_density": 4900,
+          "pop_pct_access_500m_convenience_score": 1,
+          "pop_pct_access_500m_fresh_food_market_score": 1,
+          "pop_pct_access_500m_pt_gtfs_any_score": 1,
+          "pct_access_500m_pt_any_score": 4900,
+          "pop_pct_access_500m_pt_osm_any_score": 1,
+          "pop_pct_access_500m_pt_gtfs_freq_20_score": 1,
+          "pop_pct_access_500m_pt_gtfs_freq_30_score": 1,
+          "pop_pct_access_500m_public_open_space_any_score": 1,
+          "pop_pct_access_500m_public_open_space_large_score": 1,
+          "sp_access_convenience_score": 29400,
+          "sp_access_fresh_food_market_score": 29400,
+          "sp_access_pt_gtfs_any_score": 29400,
+          "sp_access_pt_osm_any_score": 29400,
+          "sp_access_public_open_space_any_score": 29400,
+          "pop_nh_intersection_density": 1,
+          "pop_nh_pop_density": 1,
+          "pop_pct_access_500m_pt_any_score": 1,
+          "sp_access_pt_any_score": 29400,
+          "sp_daily_living_score": 29400,
+          "local_daily_living": 4900,
+          "sp_walkability_index": 29400,
+          "pop_daily_living": 1,
+          "local_walkability": 4900,
+          "pop_walkability": 1
+        },
+        "tasks": {
+          "pop_pct_access_500m_public_open_space_any_score": {
+            "schema_version": 2,
+            "wall_seconds": 2.7957062090281397,
+            "phases": {
+              "build_context": 0.000060582999140024185,
+              "duplicate_guard": 0.0003440830623731017,
+              "fingerprint_inputs": 0.00009291700553148985,
+              "kernel": 0.000030041905120015144,
+              "load_spec_and_validate": 0.000005542067810893059,
+              "open_result_set": 0.0018676670733839273,
+              "persist_results": 0.002740291994996369,
+              "persist_results.insert": 0.0007719580316916108,
+              "persist_results.validate_features": 0.0003479589940980077,
+              "resolve_inputs": 2.789636291912757,
+              "reuse_check": 0.0005723750218749046
+            },
+            "db_wait_seconds": 0.0009060829179361463,
+            "db_execute_seconds": 2.7913051669020206,
+            "db_statement_count": 11,
+            "counters": {
+              "execution_class_relational_rollup_weighted_mean": 1,
+              "input_cache_hit": 9,
+              "input_strategy_rollup_pushdown": 1,
+              "result_mode_rows": 1,
+              "result_row_count": 1,
+              "reuse_key_derived": 1
+            },
+            "memory": {
+              "rss_end_bytes": 1288962048,
+              "rss_start_bytes": 1288962048,
+              "ru_maxrss_bytes": 1288962048
+            }
+          },
+          "pop_daily_living": {
+            "schema_version": 2,
+            "wall_seconds": 2.7927347919903696,
+            "phases": {
+              "build_context": 0.000045625027269124985,
+              "duplicate_guard": 0.0002772919833660126,
+              "fingerprint_inputs": 0.00006874999962747097,
+              "kernel": 0.00002508307807147503,
+              "load_spec_and_validate": 0.000003374996595084667,
+              "open_result_set": 0.0019399999873712659,
+              "persist_results": 0.00148154201451689,
+              "persist_results.insert": 0.0004056670004501939,
+              "persist_results.validate_features": 0.0001515829935669899,
+              "resolve_inputs": 2.7883533330168575,
+              "reuse_check": 0.0003773339558392763
+            },
+            "db_wait_seconds": 0.0009254988981410861,
+            "db_execute_seconds": 2.7889645390678197,
+            "db_statement_count": 11,
+            "counters": {
+              "execution_class_relational_rollup_weighted_mean": 1,
+              "input_cache_hit": 9,
+              "input_strategy_rollup_pushdown": 1,
+              "result_mode_rows": 1,
+              "result_row_count": 1,
+              "reuse_key_derived": 1
+            },
+            "memory": {
+              "rss_end_bytes": 1311014912,
+              "rss_start_bytes": 1311014912,
+              "ru_maxrss_bytes": 1316257792
+            }
+          },
+          "pop_nh_intersection_density": {
+            "schema_version": 2,
+            "wall_seconds": 2.79096649994608,
+            "phases": {
+              "build_context": 0.0004454170120880008,
+              "duplicate_guard": 0.0003587090177461505,
+              "fingerprint_inputs": 0.00016016699373722076,
+              "kernel": 0.00003404100425541401,
+              "load_spec_and_validate": 0.0000032919924706220627,
+              "open_result_set": 0.002203957992605865,
+              "persist_results": 0.001920541049912572,
+              "persist_results.insert": 0.0004012080607935786,
+              "persist_results.validate_features": 0.0001795829739421606,
+              "resolve_inputs": 2.7851375839672983,
+              "reuse_check": 0.00046725000720471144
+            },
+            "db_wait_seconds": 0.0008652491960674524,
+            "db_execute_seconds": 2.786282204906456,
+            "db_statement_count": 11,
+            "counters": {
+              "execution_class_relational_rollup_weighted_mean": 1,
+              "input_cache_hit": 9,
+              "input_strategy_rollup_pushdown": 1,
+              "result_mode_rows": 1,
+              "result_row_count": 1,
+              "reuse_key_derived": 1
+            },
+            "memory": {
+              "rss_end_bytes": 1297186816,
+              "rss_start_bytes": 1297186816,
+              "ru_maxrss_bytes": 1304526848
+            }
+          },
+          "pop_nh_pop_density": {
+            "schema_version": 2,
+            "wall_seconds": 2.7707307919627056,
+            "phases": {
+              "build_context": 0.00004358298610895872,
+              "duplicate_guard": 0.00033783295657485723,
+              "fingerprint_inputs": 0.00006595905870199203,
+              "kernel": 0.000030708033591508865,
+              "load_spec_and_validate": 0.00002854189369827509,
+              "open_result_set": 0.0024767080321907997,
+              "persist_results": 0.002107374952174723,
+              "persist_results.insert": 0.000494083040393889,
+              "persist_results.validate_features": 0.0002642920007929206,
+              "resolve_inputs": 2.764704041997902,
+              "reuse_check": 0.0005926250014454126
+            },
+            "db_wait_seconds": 0.001182124949991703,
+            "db_execute_seconds": 2.7661495428765193,
+            "db_statement_count": 11,
+            "counters": {
+              "execution_class_relational_rollup_weighted_mean": 1,
+              "input_cache_hit": 9,
+              "input_strategy_rollup_pushdown": 1,
+              "result_mode_rows": 1,
+              "result_row_count": 1,
+              "reuse_key_derived": 1
+            },
+            "memory": {
+              "rss_end_bytes": 1297186816,
+              "rss_start_bytes": 1297186816,
+              "ru_maxrss_bytes": 1304526848
+            }
+          },
+          "pop_pct_access_500m_convenience_score": {
+            "schema_version": 2,
+            "wall_seconds": 2.764426707988605,
+            "phases": {
+              "build_context": 0.00007454201113432646,
+              "duplicate_guard": 0.00027158402372151613,
+              "fingerprint_inputs": 0.00010916602332144976,
+              "kernel": 0.000039041973650455475,
+              "load_spec_and_validate": 0.0000035410048440098763,
+              "open_result_set": 0.0020234580151736736,
+              "persist_results": 0.0033973329700529575,
+              "persist_results.insert": 0.0006028329953551292,
+              "persist_results.validate_features": 0.00028549996204674244,
+              "resolve_inputs": 2.757808667025529,
+              "reuse_check": 0.0004960830556228757
+            },
+            "db_wait_seconds": 0.0009947071084752679,
+            "db_execute_seconds": 2.7591502502327785,
+            "db_statement_count": 11,
+            "counters": {
+              "execution_class_relational_rollup_weighted_mean": 1,
+              "input_cache_hit": 9,
+              "input_strategy_rollup_pushdown": 1,
+              "result_mode_rows": 1,
+              "result_row_count": 1,
+              "reuse_key_derived": 1
+            },
+            "memory": {
+              "rss_end_bytes": 1288929280,
+              "rss_start_bytes": 1288929280,
+              "ru_maxrss_bytes": 1288929280
+            }
+          },
+          "pop_pct_access_500m_public_open_space_large_score": {
+            "schema_version": 2,
+            "wall_seconds": 2.745148624991998,
+            "phases": {
+              "build_context": 0.00004329206421971321,
+              "duplicate_guard": 0.000741208903491497,
+              "fingerprint_inputs": 0.00007516599725931883,
+              "kernel": 0.000020915991626679897,
+              "load_spec_and_validate": 0.000021707965061068535,
+              "open_result_set": 0.0018038749694824219,
+              "persist_results": 0.004687917069531977,
+              "persist_results.insert": 0.0007538329809904099,
+              "persist_results.validate_features": 0.0002256670268252492,
+              "resolve_inputs": 2.7355318749323487,
+              "reuse_check": 0.0018182089552283287
+            },
+            "db_wait_seconds": 0.001575998030602932,
+            "db_execute_seconds": 2.7398301659850404,
+            "db_statement_count": 11,
+            "counters": {
+              "execution_class_relational_rollup_weighted_mean": 1,
+              "input_cache_hit": 9,
+              "input_strategy_rollup_pushdown": 1,
+              "result_mode_rows": 1,
+              "result_row_count": 1,
+              "reuse_key_derived": 1
+            },
+            "memory": {
+              "rss_end_bytes": 1288962048,
+              "rss_start_bytes": 1288962048,
+              "ru_maxrss_bytes": 1288962048
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "test_indicator_pipeline[result_reuse]",
+      "seconds": 0.07950854208320379,
+      "extra_info": {
+        "backend": "postgres",
+        "execution_scope": "production_indicator_orchestrator_without_serving_files",
+        "cache_state": "result_reuse",
+        "database_cache_state": "uncontrolled_no_server_restart",
+        "methodology": "legacy_v0",
+        "indicator_workers": 1,
+        "revision": "c46f0a7d17a51e2f01b6428cbbe316cca7d87a94",
+        "harness_sha256": "d0eb1275469076f508bb309e3080ee36b06d1d09bc5e99b764b7fe504e387364",
+        "python": "3.13.1",
+        "platform": "macOS-15.6.1-arm64-arm-64bit-Mach-O",
+        "versions": {
+          "numpy": "2.5.2",
+          "pyarrow": "25.0.1",
+          "duckdb": "1.5.5",
+          "psycopg": "3.3.4"
+        },
+        "postgres": [
+          "PostgreSQL 17.10 (Postgres.app) on aarch64-apple-darwin23.6.0, compiled by Apple clang version 15.0.0 (clang-1500.3.9.4), 64-bit",
+          "3.5.6",
+          "4MB",
+          "2"
+        ],
+        "postgres_memory": "not_measured_separate_server",
+        "fixture": {
+          "scale": "medium",
+          "grid_cells": 4900,
+          "sample_points": 29400,
+          "population_observations": 4900,
+          "network_nodes": 5041,
+          "destinations": 1452,
+          "spatial_containment_relationships": 29400
+        },
+        "fixture_generator_sha256": "b9969becbaec605bb0115a7f26d62570bcbc5c7b2fd8f3d68db674e8d24a8022",
+        "rss_start_bytes": 1393197056,
+        "sampled_peak_rss_bytes": 1393278976,
+        "incremental_peak_rss_bytes": 81920,
+        "memory_sample_interval_ms": 10,
+        "sample_grain_persistence_override": "0",
+        "logical_result_counts": {
+          "grid_sample_point_count": 4900,
+          "intersection_count": 0,
+          "intersections_per_sqkm": 0,
+          "sp_local_nh_avg_intersection_density": 29400,
+          "sp_local_nh_avg_pop_density": 29400,
+          "pct_access_500m_convenience_score": 4900,
+          "pct_access_500m_fresh_food_market_score": 4900,
+          "pct_access_500m_pt_gtfs_any_score": 4900,
+          "pct_access_500m_pt_osm_any_score": 4900,
+          "pct_access_500m_pt_gtfs_freq_20_score": 4900,
+          "pct_access_500m_pt_gtfs_freq_30_score": 4900,
+          "pct_access_500m_public_open_space_any_score": 4900,
+          "pct_access_500m_public_open_space_large_score": 4900,
+          "pop_per_sqkm": 0,
+          "population_per_sqkm": 4900,
+          "region_area_sqkm": 0,
+          "region_population": 0,
+          "sp_distance_convenience_m": 29400,
+          "sp_distance_fresh_food_market_m": 29400,
+          "sp_distance_pt_stop_m": 29400,
+          "sp_distance_public_transport_osm_m": 29400,
+          "sp_distance_public_open_space_any_m": 29400,
+          "urban_sample_point_count": 0,
+          "local_nh_intersection_density": 4900,
+          "local_nh_population_density": 4900,
+          "pop_pct_access_500m_convenience_score": 1,
+          "pop_pct_access_500m_fresh_food_market_score": 1,
+          "pop_pct_access_500m_pt_gtfs_any_score": 1,
+          "pct_access_500m_pt_any_score": 4900,
+          "pop_pct_access_500m_pt_osm_any_score": 1,
+          "pop_pct_access_500m_pt_gtfs_freq_20_score": 1,
+          "pop_pct_access_500m_pt_gtfs_freq_30_score": 1,
+          "pop_pct_access_500m_public_open_space_any_score": 1,
+          "pop_pct_access_500m_public_open_space_large_score": 1,
+          "sp_access_convenience_score": 29400,
+          "sp_access_fresh_food_market_score": 29400,
+          "sp_access_pt_gtfs_any_score": 29400,
+          "sp_access_pt_osm_any_score": 29400,
+          "sp_access_public_open_space_any_score": 29400,
+          "pop_nh_intersection_density": 1,
+          "pop_nh_pop_density": 1,
+          "pop_pct_access_500m_pt_any_score": 1,
+          "sp_access_pt_any_score": 29400,
+          "sp_daily_living_score": 29400,
+          "local_daily_living": 4900,
+          "sp_walkability_index": 29400,
+          "pop_daily_living": 1,
+          "local_walkability": 4900,
+          "pop_walkability": 1
+        },
+        "tasks": {
+          "grid_sample_point_count": {
+            "schema_version": 2,
+            "wall_seconds": 0.001879582996480167,
+            "phases": {
+              "duplicate_guard": 0.00040849996730685234,
+              "load_spec_and_validate": 0.000003832974471151829,
+              "reuse_check": 0.0012988329399377108
+            },
+            "db_wait_seconds": 0.0004336669808253646,
+            "db_execute_seconds": 0.0008282910566776991,
+            "db_statement_count": 5,
+            "counters": {
+              "input_cache_hit": 1,
+              "input_cache_miss": 3,
+              "reuse_key_derived": 1
+            },
+            "memory": {
+              "rss_end_bytes": 1393278976,
+              "rss_start_bytes": 1393229824,
+              "ru_maxrss_bytes": 1427931136
+            }
+          },
+          "sp_walkability_index": {
+            "schema_version": 2,
+            "wall_seconds": 0.0016047920798882842,
+            "phases": {
+              "duplicate_guard": 0.00029983301647007465,
+              "load_spec_and_validate": 0.000010541989468038082,
+              "reuse_check": 0.0012327090371400118
+            },
+            "db_wait_seconds": 0.00037070794496685266,
+            "db_execute_seconds": 0.0007385830394923687,
+            "db_statement_count": 6,
+            "counters": {
+              "input_cache_miss": 1,
+              "reuse_key_derived": 1
+            },
+            "memory": {
+              "rss_end_bytes": 1393278976,
+              "rss_start_bytes": 1393278976,
+              "ru_maxrss_bytes": 1427931136
+            }
+          },
+          "sp_daily_living_score": {
+            "schema_version": 2,
+            "wall_seconds": 0.0013907910324633121,
+            "phases": {
+              "duplicate_guard": 0.0002572090597823262,
+              "load_spec_and_validate": 0.000009707990102469921,
+              "reuse_check": 0.0010682499269023538
+            },
+            "db_wait_seconds": 0.00034670811146497726,
+            "db_execute_seconds": 0.0006005429895594716,
+            "db_statement_count": 5,
+            "counters": {
+              "reuse_key_derived": 1
+            },
+            "memory": {
+              "rss_end_bytes": 1393278976,
+              "rss_start_bytes": 1393278976,
+              "ru_maxrss_bytes": 1427931136
+            }
+          },
+          "intersection_count": {
+            "schema_version": 2,
+            "wall_seconds": 0.0013576250057667494,
+            "phases": {
+              "duplicate_guard": 0.0004039170453324914,
+              "load_spec_and_validate": 0.000013959011994302273,
+              "reuse_check": 0.0008624999318271875
+            },
+            "db_wait_seconds": 0.0003984159557148814,
+            "db_execute_seconds": 0.0005101249553263187,
+            "db_statement_count": 3,
+            "counters": {
+              "input_cache_miss": 2,
+              "reuse_key_derived": 1
+            },
+            "memory": {
+              "rss_end_bytes": 1393278976,
+              "rss_start_bytes": 1393278976,
+              "ru_maxrss_bytes": 1427931136
+            }
+          },
+          "pop_per_sqkm": {
+            "schema_version": 2,
+            "wall_seconds": 0.0011867079883813858,
+            "phases": {
+              "duplicate_guard": 0.0002782499650493264,
+              "load_spec_and_validate": 0.000001834006980061531,
+              "reuse_check": 0.000851999968290329
+            },
+            "db_wait_seconds": 0.0002692079870030284,
+            "db_execute_seconds": 0.0005663761403411627,
+            "db_statement_count": 6,
+            "counters": {
+              "input_cache_hit": 4,
+              "input_cache_miss": 3,
+              "reuse_key_derived": 1
+            },
+            "memory": {
+              "rss_end_bytes": 1393278976,
+              "rss_start_bytes": 1393278976,
+              "ru_maxrss_bytes": 1427931136
+            }
+          },
+          "local_daily_living": {
+            "schema_version": 2,
+            "wall_seconds": 0.0010382499312981963,
+            "phases": {
+              "duplicate_guard": 0.00026595802046358585,
+              "load_spec_and_validate": 0.0000011670636013150215,
+              "reuse_check": 0.0007157500367611647
+            },
+            "db_wait_seconds": 0.0005602919263765216,
+            "db_execute_seconds": 0.00025041704066097736,
+            "db_statement_count": 2,
+            "counters": {
+              "input_cache_hit": 2,
+              "reuse_key_derived": 1
+            },
+            "memory": {
+              "rss_end_bytes": 1393278976,
+              "rss_start_bytes": 1393278976,
+              "ru_maxrss_bytes": 1427931136
+            }
+          }
+        }
+      }
+    }
+  ]
+}
