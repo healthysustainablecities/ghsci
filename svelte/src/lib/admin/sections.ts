@@ -20,7 +20,8 @@ export type AdminSection = {
 export const adminSections: AdminSection[] = [
 	{ slug: '', label: 'Users', activePrefix: '/admin/users' },
 	{ slug: 'invitations', label: 'Invitations' },
-	{ slug: 'access-requests', label: 'Access requests' }
+	{ slug: 'access-requests', label: 'Access requests' },
+	{ slug: 'system', label: 'System' }
 ];
 
 export function adminHref(slug: string): string {

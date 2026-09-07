@@ -1,6 +1,5 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
-	import { withRecentMfa } from '$lib/admin/recentMfa.svelte';
 	import { api } from '$lib/api/client';
 	import { queryKeys } from '$lib/api/queryKeys';
 	import { deleteProjectAndReconcile } from '$lib/api/projectActions';
@@ -9,18 +8,13 @@
 	import type { components } from '$lib/api/schema';
 	import { problemMessage } from '$lib/api/submit';
 	import ConfigSection from '$lib/components/config/ConfigSection.svelte';
-	import RecentMfaDialog from '$lib/components/admin/RecentMfaDialog.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import ConfirmDialog from '$lib/components/ui/confirm-dialog/ConfirmDialog.svelte';
 	import { projectStore } from '$lib/stores/project.svelte';
-	import { formatBytes } from '$lib/utils';
-	import { Database, RefreshCw, RotateCcw, Trash2 } from '@lucide/svelte';
+	import { RefreshCw, RotateCcw, Trash2 } from '@lucide/svelte';
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { toast } from 'svelte-sonner';
 	import { useQueryClient } from '@tanstack/svelte-query';
-	import { onMount } from 'svelte';
-
-	type StorageUsage = components['schemas']['StorageUsage'];
 
 	const queryClient = useQueryClient();
 
@@ -32,21 +26,13 @@
 
 	type IntegrityAudit = components['schemas']['CuratedIntegrityAudit'];
 
-	let usage = $state<StorageUsage | null>(null);
-	let usageLoading = $state(false);
 	let pageError = $state<string | null>(null);
 	let notice = $state<string | null>(null);
 	let busy = $state(false);
-	// Factory reset re-seeds the built-in example by default (a from-scratch nuke can
-	// opt out by unchecking).
 	// Curated-integrity audit for the current project (loaded on demand).
 	let integrity = $state<IntegrityAudit | null>(null);
 	let integrityLoading = $state(false);
 
-	const bytesOf = (key: string) => usage?.categories.find((c) => c.key === key)?.bytes ?? 0;
-	const downloadsBytes = $derived(bytesOf('downloads'));
-	const scratchBytes = $derived(bytesOf('scratch'));
-	const projectDbsBytes = $derived(bytesOf('project_dbs'));
 	const hasProjectData = $derived(manifest.data?.has_data ?? false);
 	const hasProjectResults = $derived(indicators.data?.items.some((i) => i.computed) ?? false);
 	// Repairable = retired-feature observation/relationship rows (Repair retires them).
@@ -70,19 +56,6 @@
 	let confirmOpen = $state(false);
 	let pending = $state<PendingAction | null>(null);
 
-	async function loadUsage() {
-		usageLoading = true;
-		const { data, error } = await api.GET('/api/v1/system/storage');
-		usageLoading = false;
-		if (error) {
-			pageError = problemMessage(error, 'Could not load storage usage.');
-			return;
-		}
-		usage = data ?? null;
-	}
-
-	onMount(loadUsage);
-
 	function ask(action: PendingAction) {
 		pageError = null;
 		notice = null;
@@ -96,41 +69,12 @@
 		pageError = null;
 		try {
 			await action.run();
-			await loadUsage();
 		} catch (e) {
 			pageError = e instanceof Error ? e.message : String(e);
 		} finally {
 			busy = false;
 			pending = null;
 		}
-	}
-
-	function clearDownloads() {
-		ask({
-			title: 'Clear downloaded sources?',
-			description:
-				'Removes all cached OSM extracts, population rasters, GTFS and geocoding downloads shared across projects. The next apply re-downloads them. This cannot be undone.',
-			confirmLabel: 'Clear downloads',
-			run: async () => {
-				const { error } = await withRecentMfa(() => api.DELETE('/api/v1/system/cache'));
-				if (error) throw new Error(problemMessage(error, 'Could not clear downloads.'));
-				notice = 'Downloaded sources cleared — the next apply will re-download fresh data.';
-			}
-		});
-	}
-
-	function clearScratch() {
-		ask({
-			title: 'Clear temporary files?',
-			description:
-				'Removes orphaned run-staging directories and worker logs. No project data is affected.',
-			confirmLabel: 'Clear temp files',
-			run: async () => {
-				const { error } = await withRecentMfa(() => api.DELETE('/api/v1/system/scratch'));
-				if (error) throw new Error(problemMessage(error, 'Could not clear temporary files.'));
-				notice = 'Temporary files cleared.';
-			}
-		});
 	}
 
 	function deleteProjectResults() {
@@ -177,23 +121,6 @@
 		});
 	}
 
-	function deleteAllResults() {
-		ask({
-			title: 'Delete ALL indicator results?',
-			description:
-				'Removes every computed indicator result across all projects, keeping ingested data and configuration. Each project can recompute from its Indicators page. This cannot be undone.',
-			confirmLabel: 'Delete all results',
-			requireText: 'DELETE ALL RESULTS',
-			run: async () => {
-				const { error } = await withRecentMfa(() => api.DELETE('/api/v1/system/indicator-results'));
-				if (error) throw new Error(problemMessage(error, 'Could not delete indicator results.'));
-				await queryClient.invalidateQueries({ queryKey: queryKeys.projectIndicatorsAll() });
-				await queryClient.invalidateQueries({ queryKey: queryKeys.layersAll() });
-				notice = 'All indicator results deleted across every project.';
-			}
-		});
-	}
-
 	function deleteProject() {
 		const id = projectStore.id;
 		const name = projectStore.config?.name || 'this project';
@@ -212,29 +139,6 @@
 				// resurrecting the row we just deleted. Toast, not `notice`: the page
 				// unmounts.
 				toast.success(`Project “${name}” deleted.`);
-				await goto('/');
-			}
-		});
-	}
-
-	function factoryReset() {
-		ask({
-			title: 'Factory reset — delete everything?',
-			description:
-				'Permanently deletes ALL projects, caches, downloads, uploads, staging and lineage files, and logically empties the global database (its file is retained — use the offline reset command to remove it), leaving an empty system. Templates are unaffected — they are packaged code, not projects. This cannot be undone.',
-			confirmLabel: 'Delete everything',
-			requireText: 'DELETE EVERYTHING',
-			run: async () => {
-				const { error } = await withRecentMfa(() =>
-					api.POST('/api/v1/system/reset', {
-						body: { confirm: 'DELETE EVERYTHING' }
-					})
-				);
-				if (error) throw new Error(problemMessage(error, 'Could not complete the factory reset.'));
-				if (projectStore.id) projectStore.close();
-				await queryClient.invalidateQueries({ queryKey: queryKeys.projects() });
-				// Same dead address as delete above — every project is gone now.
-				toast.success('System reset to an empty state.');
 				await goto('/');
 			}
 		});
@@ -284,8 +188,8 @@
 </svelte:head>
 
 <ConfigSection
-	title="Maintenance & Cleanup"
-	description="Inspect disk usage and reclaim space. Clearing downloads forces fresh data on the next apply — useful when cached source data looks stale or incomplete."
+	title="Project maintenance"
+	description="Audit, reset, or delete data belonging to this project. Deployment-wide storage and reset controls are available in Administration."
 	error={pageError}
 >
 	<div class="space-y-6 max-w-2xl">
@@ -296,92 +200,6 @@
 				{notice}
 			</div>
 		{/if}
-
-		<!-- Storage overview -->
-		<div class="bg-card text-card-foreground space-y-4 rounded-xl border p-6 shadow-sm">
-			<div class="flex items-center justify-between">
-				<h3 class="flex items-center gap-2 text-md font-bold tracking-tight">
-					<Database class="size-4" /> Storage usage
-				</h3>
-				<Button variant="outline" size="sm" onclick={loadUsage} disabled={usageLoading}>
-					{#if usageLoading}<Spinner class="size-4" aria-hidden="true" />{:else}<RefreshCw
-							class="size-4"
-						/>{/if}
-					Refresh
-				</Button>
-			</div>
-			{#if usage && usage.categories.length > 0}
-				<dl class="divide-border divide-y text-sm">
-					{#each usage.categories as cat (cat.key)}
-						<div class="flex items-center justify-between py-2">
-							<dt class="text-muted-foreground">{cat.label}</dt>
-							<dd class="font-mono">{formatBytes(cat.bytes)}</dd>
-						</div>
-					{/each}
-					<div class="flex items-center justify-between py-2 font-semibold">
-						<dt>Total</dt>
-						<dd class="font-mono">
-							{usage.total_bytes === null ? '—' : formatBytes(usage.total_bytes)}
-						</dd>
-					</div>
-				</dl>
-				{#each usage.warnings as w (w)}
-					<p class="text-destructive text-xs">{w}</p>
-				{/each}
-				<p class="text-muted-foreground/70 text-xs">
-					The global database is logically emptied by a factory reset (its file is retained); only
-					the offline reset command removes it.
-				</p>
-			{:else if !usageLoading}
-				<p class="text-muted-foreground text-sm">
-					Storage usage is unavailable for this deployment.
-				</p>
-			{/if}
-		</div>
-
-		<!-- Safe cleanups -->
-		<div class="bg-card text-card-foreground space-y-4 rounded-xl border p-6 shadow-sm">
-			<h3 class="text-md font-bold tracking-tight border-b pb-2">Reclaim space</h3>
-			<div class="flex items-start justify-between gap-4">
-				<div class="space-y-1">
-					<p class="text-sm font-medium">Clear downloaded sources</p>
-					<p class="text-muted-foreground text-xs">
-						Removes cached OSM, population, GTFS and geocoding downloads. Forces a fresh download on
-						the next apply.
-					</p>
-					{#if downloadsBytes === 0}
-						<p class="text-muted-foreground/70 text-xs italic">Nothing to clear.</p>
-					{/if}
-				</div>
-				<Button
-					variant="outline"
-					size="sm"
-					onclick={clearDownloads}
-					disabled={busy || downloadsBytes === 0}
-				>
-					<Trash2 class="size-4" /> Clear
-				</Button>
-			</div>
-			<div class="flex items-start justify-between gap-4">
-				<div class="space-y-1">
-					<p class="text-sm font-medium">Clear temporary files</p>
-					<p class="text-muted-foreground text-xs">
-						Removes orphaned run-staging directories and worker logs. No project data is affected.
-					</p>
-					{#if scratchBytes === 0}
-						<p class="text-muted-foreground/70 text-xs italic">Nothing to clear.</p>
-					{/if}
-				</div>
-				<Button
-					variant="outline"
-					size="sm"
-					onclick={clearScratch}
-					disabled={busy || scratchBytes === 0}
-				>
-					<Trash2 class="size-4" /> Clear
-				</Button>
-			</div>
-		</div>
 
 		<!-- Curated integrity -->
 		<div class="bg-card text-card-foreground space-y-4 rounded-xl border p-6 shadow-sm">
@@ -518,41 +336,6 @@
 					<Trash2 class="size-4" />
 				</Button>
 			</div>
-
-			<!-- System-wide -->
-			<div class="flex items-start justify-between gap-4 border-t border-destructive/20 pt-4">
-				<div class="space-y-1">
-					<p class="text-sm font-medium">Delete ALL indicator results</p>
-					<p class="text-muted-foreground text-xs">
-						Removes computed indicator results for every project. Keeps ingested data — each project
-						can recompute.
-					</p>
-					{#if projectDbsBytes === 0}
-						<p class="text-muted-foreground/70 text-xs italic">No projects with data.</p>
-					{/if}
-				</div>
-				<Button
-					variant="destructive"
-					size="sm"
-					onclick={deleteAllResults}
-					disabled={busy || projectDbsBytes === 0}
-				>
-					<Trash2 class="size-4" />
-				</Button>
-			</div>
-			<div class="flex items-start justify-between gap-4">
-				<div class="space-y-1">
-					<p class="text-sm font-medium">Factory reset</p>
-					<p class="text-muted-foreground text-xs">
-						Deletes ALL projects, caches, downloads, uploads, staging and lineage, and logically
-						empties the global database (its file is retained). Removing the database file itself is
-						the offline reset command.
-					</p>
-				</div>
-				<Button variant="destructive" size="sm" onclick={factoryReset} disabled={busy}>
-					<Trash2 class="size-4" />
-				</Button>
-			</div>
 		</div>
 	</div>
 </ConfigSection>
@@ -567,7 +350,3 @@
 		onconfirm={() => pending && run(pending)}
 	/>
 {/if}
-
-<!-- This route is outside /admin, so it owns the one dialog that resolves the
-	 stricter step-up challenge for its deployment-wide maintenance actions. -->
-<RecentMfaDialog />

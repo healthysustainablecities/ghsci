@@ -1,0 +1,39 @@
+import { QueryClient } from '@tanstack/svelte-query';
+import { render } from 'vitest-browser-svelte';
+import { beforeEach, expect, test, vi } from 'vitest';
+
+const mocks = vi.hoisted(() => ({
+	get: vi.fn(),
+	post: vi.fn(),
+	del: vi.fn()
+}));
+
+vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
+vi.mock('$lib/admin/recentMfa.svelte', () => ({
+	withRecentMfa: (request: () => Promise<unknown>) => request()
+}));
+vi.mock('$lib/stores/resetAll', () => ({ resetAllClientState: vi.fn() }));
+vi.mock('$lib/api/client', () => ({
+	api: { GET: mocks.get, POST: mocks.post, DELETE: mocks.del }
+}));
+
+import SystemMaintenancePanelHarness from './SystemMaintenancePanelHarness.svelte';
+
+beforeEach(() => {
+	mocks.get.mockReset().mockResolvedValue({
+		data: { categories: [], total_bytes: 0, warnings: [] },
+		error: undefined
+	});
+	mocks.post.mockReset().mockResolvedValue({ data: undefined, error: undefined });
+	mocks.del.mockReset().mockResolvedValue({ data: undefined, error: undefined });
+});
+
+test('factory reset is available without a current project', async () => {
+	const screen = render(SystemMaintenancePanelHarness, {
+		client: new QueryClient({ defaultOptions: { queries: { retry: false } } })
+	});
+
+	await expect.element(screen.getByText('System maintenance')).toBeInTheDocument();
+	await expect.element(screen.getByRole('button', { name: 'Delete everything' })).toBeEnabled();
+	expect(mocks.get).toHaveBeenCalledWith('/api/v1/system/storage');
+});
