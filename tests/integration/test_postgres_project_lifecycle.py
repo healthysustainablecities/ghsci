@@ -287,3 +287,49 @@ def test_the_api_boots_on_postgres_and_serves(tmp_path: Any) -> None:
         with psycopg.connect(dsn, autocommit=True) as admin:
             for suffix in ("_serving", "_curated", "_catalog", ""):
                 admin.execute(f'DROP SCHEMA IF EXISTS "{schema}{suffix}" CASCADE')
+
+
+def test_every_partition_carries_the_autovacuum_thresholds(backend: Any) -> None:
+    """Two paths create partitions — migration 0011's loop and
+    `create_project_partitions` — and they drifted once already: 0012 taught the
+    code path these settings and left every partition 0011 had made on the
+    defaults, which verification on the deployment caught as `reloptions =
+    (none)`. 0013 repaired it. This fails if either path stops applying them.
+
+    The defaults vacuum at 20% dead, which suits a continuously-written table.
+    An apply rewrites a project's rows in bulk and the data is then read, so a
+    fifth of a partition would sit dead through all the traffic that follows.
+    """
+    # A project, so there are real partitions to inspect. Without one the
+    # catalog query below returns nothing and the assertion passes while
+    # proving nothing — which is exactly what it did on first writing, and the
+    # negative control (deleting the ALTER from `create_project_partitions`)
+    # still went green.
+    _create_project(backend)
+
+    with backend._connections.connection() as conn:  # noqa: SLF001 - test rig
+        total = conn.execute(
+            "SELECT count(*) FROM pg_inherits i "
+            "JOIN pg_class child ON child.oid = i.inhrelid "
+            "JOIN pg_class parent ON parent.oid = i.inhparent "
+            "WHERE child.relkind = 'r' AND parent.relname IN "
+            "('feature','observation','observation_lineage',"
+            " 'feature_relationship','indicator_result')"
+        ).fetchone()[0]
+        bare = conn.execute(
+            "SELECT child.relname FROM pg_inherits i "
+            "JOIN pg_class child ON child.oid = i.inhrelid "
+            "JOIN pg_class parent ON parent.oid = i.inhparent "
+            "WHERE child.relkind = 'r' AND parent.relname IN "
+            "('feature','observation','observation_lineage',"
+            " 'feature_relationship','indicator_result') "
+            "AND (child.reloptions IS NULL OR NOT (child.reloptions::text "
+            "LIKE '%autovacuum_vacuum_scale_factor%'))"
+        ).fetchall()
+
+    # Guard against a vacuous pass: five tables x (one project + DEFAULT).
+    assert total >= 10, f"expected partitions to inspect, found {total}"
+    assert bare == [], (
+        "these partitions carry no autovacuum thresholds, so they vacuum at the "
+        f"20% default after every bulk apply: {sorted(r[0] for r in bare)}"
+    )
