@@ -210,3 +210,91 @@ def test_layer_srids_resolve_the_network_metric_crs(duckdb_city: Any) -> None:
 
     assert srids["sample_point"] == 32633
     assert srids["__default__"] == 4326
+
+
+def test_a_retired_indicator_slug_does_not_break_the_generation_copy(
+    tmp_path: Path, target: Any
+) -> None:
+    """A result set whose slug left the registry must not take the copy down.
+
+    The set copy already skips those rows — nothing could serve them, because
+    ``indicator_definition`` is re-synced from code on the target rather than
+    copied. Its generation MEMBER carries the same slug as a foreign key onto
+    that table, so a member left unfiltered references a definition that was
+    never inserted and Postgres rejects the whole batch.
+
+    Production reaches this state normally: DuckDB keeps the retired
+    definition row (the catalog sync upserts, it does not delete), so the
+    source is perfectly valid and only the target disagrees. It was found on
+    hpc4ai, mid-cutover, with the API already stopped.
+    """
+
+    import duckdb
+
+    import ghsci.indicators.builtins  # noqa: F401 - registers the catalog
+    from ghsci.storage.duckdb.backend import _resolve_project_path
+    from ghsci.testing import make_project_config
+
+    deployment = DeploymentConfig.model_validate(
+        {
+            "storage": {
+                "data_dir": str(tmp_path),
+                "global_db_path": str(tmp_path / "global.duckdb"),
+                "project_db_dir": str(tmp_path / "projects"),
+            }
+        }
+    )
+    backend = DuckdbBackend(deployment)
+    project_id = ProjectId(uuid4())
+    project = backend.open_project_backend(project_id)
+    project.indicator_catalog.sync(indicator_registry.to_manifest())
+    backend.project_config.save_intent(project_id, make_project_config())
+    backend.close_all_project_backends()
+
+    retired = "a_slug_this_build_no_longer_defines"
+    snapshot, result_set, generation = uuid4(), uuid4(), uuid4()
+    connection = duckdb.connect(str(_resolve_project_path(deployment, project_id)))
+    try:
+        connection.execute(
+            # Cloned from a real definition rather than spelled out: the row
+            # only has to be valid, and every CHECK on this table is one more
+            # thing a hand-written fixture would have to track.
+            "INSERT INTO curated.indicator_definition "
+            "SELECT * REPLACE (? AS slug) FROM curated.indicator_definition "
+            "LIMIT 1",
+            [retired],
+        )
+        connection.execute(
+            "INSERT INTO curated.indicator_result_set (id, indicator_slug, "
+            "task_run_id, config_snapshot_id, parameters_hash, input_fingerprint, "
+            "code_version, status) VALUES (?, ?, ?, ?, 'h', 'f', 'v', 'succeeded')",
+            [result_set, retired, uuid4(), snapshot],
+        )
+        connection.execute(
+            "INSERT INTO curated.indicator_result_generation (id, "
+            "config_snapshot_id, published_at) VALUES (?, ?, now())",
+            [generation, snapshot],
+        )
+        connection.execute(
+            "INSERT INTO curated.indicator_result_generation_member "
+            "(generation_id, indicator_slug, result_set_id) VALUES (?, ?, ?)",
+            [generation, retired, result_set],
+        )
+    finally:
+        connection.close()
+
+    # The migrator opens the source read-only, which DuckDB refuses while this
+    # process still holds a read-write handle on the same file.
+    backend.close()
+
+    migrate_project(deployment, target, project_id, report=lambda *_: None)
+
+    members = target.open_project_backend(project_id)
+    with target._connections.connection() as conn:  # noqa: SLF001 - same edition
+        surviving = conn.execute(
+            "SELECT count(*) FROM indicator_result_generation_member "
+            "WHERE indicator_slug = %s",
+            (retired,),
+        ).fetchone()[0]
+    assert surviving == 0, "a member for a retired slug reached the target"
+    assert members is not None
