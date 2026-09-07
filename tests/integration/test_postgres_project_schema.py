@@ -312,14 +312,25 @@ def test_the_geometry_column_takes_per_value_srids_and_refuses_srid_0(
 def test_the_spatial_index_covers_only_current_geometries(conn: Any) -> None:
     """[PG] The baseline's RTREE indexes every row. Every bbox read goes through
     serving.feature_v, which is `WHERE is_current`, so retired history was being
-    indexed for nobody. DuckDB has no partial index of any kind."""
+    indexed for nobody. DuckDB has no partial index of any kind.
+
+    It stays ONE index. 0012 tried splitting it per SRID — the column carries
+    4326 for every layer except `sample_point` — and that made it unusable: a
+    partial index needs the planner to prove the query implies its predicate,
+    and no spatial query mentions `ST_SRID`. The tile predicate fell back to a
+    sequential scan, which `test_the_dense_tile_intersect_reads_the_gist_index`
+    caught.
+    """
     defn = conn.execute(
         "SELECT indexdef FROM pg_indexes WHERE indexname='gix_feature_geometry'"
     ).fetchone()
 
     assert defn is not None
     assert "USING gist" in defn[0]
-    assert defn[0].rstrip().endswith("WHERE is_current")
+    assert "is_current" in defn[0], defn[0]
+    assert "st_srid" not in defn[0].lower(), (
+        "an SRID predicate makes this index unusable by every spatial query"
+    )
 
 
 # ---- Current-row uniqueness (the promised partial unique indexes) ---

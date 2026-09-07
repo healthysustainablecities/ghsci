@@ -46,6 +46,7 @@ _MIGRATIONS = (
     "0009_indicator_result_generations.sql",
     "0010_provenance_side_tables.sql",
     "0011_partition_curated_by_project.sql",
+    "0012_index_fillfactor.sql",
 )
 
 

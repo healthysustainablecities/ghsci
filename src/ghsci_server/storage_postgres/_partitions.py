@@ -52,6 +52,34 @@ def partition_name(table: str, project_id: ProjectId) -> str:
     return f"{table}_p{_suffix(project_id)}"
 
 
+def _parent_schema(conn: Any) -> str:
+    """The schema the partitioned parents actually live in.
+
+    Read from the catalog rather than assumed, because the two halves of an
+    unqualified ``CREATE TABLE ... PARTITION OF`` do NOT resolve alike: the
+    parent is looked up along ``search_path`` (finding the curated schema),
+    while the new partition is created in the FIRST schema on that path — the
+    global one. The result attaches to the right parent and routes rows
+    correctly, so nothing fails, but the partitions end up in a different
+    schema from the ones migration 0011 created in curated. That split is
+    invisible until something enumerates the curated schema — a per-schema
+    dump, a grant loop, an index audit — and quietly misses them.
+
+    One query for all five: they are parents of the same migration and always
+    share a schema.
+    """
+    row = conn.execute(
+        "SELECT n.nspname FROM pg_class c JOIN pg_namespace n "
+        "ON n.oid = c.relnamespace WHERE c.oid = %s::regclass",
+        (PARTITIONED_TABLES[0],),
+    ).fetchone()
+    if row is None:  # pragma: no cover - the parent is created by 0011
+        raise RuntimeError(
+            f"partitioned parent {PARTITIONED_TABLES[0]!r} not found on search_path"
+        )
+    return str(row[0])
+
+
 def create_project_partitions(conn: Any, project_id: ProjectId) -> None:
     """Give one project its partition of every curated fact table.
 
@@ -59,16 +87,34 @@ def create_project_partitions(conn: Any, project_id: ProjectId) -> None:
     example) must not fail here, and ``IF NOT EXISTS`` is cheaper than asking
     the catalog first.
     """
+    schema = _parent_schema(conn)
     for table in PARTITIONED_TABLES:
+        partition = sql.Identifier(schema, partition_name(table, project_id))
         conn.execute(
             sql.SQL(
                 "CREATE TABLE IF NOT EXISTS {partition} "
                 "PARTITION OF {parent} FOR VALUES IN ({project})"
             ).format(
-                partition=sql.Identifier(partition_name(table, project_id)),
-                parent=sql.Identifier(table),
+                partition=partition,
+                parent=sql.Identifier(schema, table),
                 project=sql.Literal(str(project_id)),
             )
+        )
+        # Autovacuum thresholds belong on the PARTITION: reloptions are
+        # per-relation and a partition inherits none from its parent, so
+        # anything set on the parent in a migration would apply to nothing that
+        # holds rows. The defaults vacuum at 20% dead, which suits a table
+        # updated continuously; an apply rewrites a project's rows in bulk and
+        # the data is then read, so a fifth of the partition would sit dead —
+        # and stay dead — until the next large write. 2% / 5% keeps the
+        # visibility map and the planner's statistics current for the read
+        # traffic that follows an apply, which is nearly all of it.
+        conn.execute(
+            sql.SQL(
+                "ALTER TABLE {partition} SET ("
+                "autovacuum_vacuum_scale_factor = 0.02, "
+                "autovacuum_analyze_scale_factor = 0.05)"
+            ).format(partition=partition)
         )
 
 
@@ -79,6 +125,11 @@ def drop_project_partitions(conn: Any, project_id: ProjectId) -> None:
     which never had one — is deleted by the ordinary row deletes that follow
     this call. Dropping nothing is then the correct outcome, not an error.
     """
+    # Qualified for the same reason the create path is: an unqualified name
+    # here resolves along ``search_path``, which reaches the curated schema
+    # only after the global one — so the drop must name the schema its
+    # partitions were actually created in.
+    schema = _parent_schema(conn)
     for table in PARTITIONED_TABLES:
         partition = partition_name(table, project_id)
         # DETACH first, then DROP. A partition of a REFERENCED table cannot be
@@ -96,17 +147,19 @@ def drop_project_partitions(conn: Any, project_id: ProjectId) -> None:
             sql.SQL(
                 "DO $$ BEGIN "
                 "IF to_regclass({name}) IS NOT NULL THEN "
-                "EXECUTE format('ALTER TABLE %I DETACH PARTITION %I', "
-                "{parent_literal}, {partition_literal}); "
+                "EXECUTE format('ALTER TABLE %I.%I DETACH PARTITION %I.%I', "
+                "{schema_literal}, {parent_literal}, "
+                "{schema_literal}, {partition_literal}); "
                 "END IF; END $$"
             ).format(
-                name=sql.Literal(partition),
+                name=sql.Literal(f"{schema}.{partition}"),
+                schema_literal=sql.Literal(schema),
                 parent_literal=sql.Literal(table),
                 partition_literal=sql.Literal(partition),
             )
         )
         conn.execute(
             sql.SQL("DROP TABLE IF EXISTS {partition}").format(
-                partition=sql.Identifier(partition)
+                partition=sql.Identifier(schema, partition)
             )
         )
