@@ -43,8 +43,7 @@ operational model.
    distribution and paint the value already carried by the MVT. Dynamic surfaces
    prefer MVT joins or viewport values; unavoidable full columns stay typed,
    cancellable and bounded. The summary carries the exact represented feature
-   count, and the UI labels its histogram as a sample rather than claiming exact
-   bin counts.
+   count.
 7. **Treat quality evidence as a release artifact.** Deterministic artifact-state
    E2E fixtures, accessibility checks, bundle budgets, interaction traces, memory
    measurements and scientific parity checks must execute rather than skip.

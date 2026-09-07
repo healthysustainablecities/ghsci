@@ -137,7 +137,7 @@
 					<DropdownMenu.Item
 						onSelect={() => switchTo(p.project_id)}
 						class={cn(
-							'data-highlighted:bg-accent data-highlighted:text-accent-foreground flex cursor-pointer flex-col rounded-md px-2 py-1.5 text-sm',
+							'data-highlighted:bg-accent data-highlighted:text-accent-foreground cursor-pointer rounded-md px-2 py-1.5 text-sm',
 							p.project_id === projectStore.id && 'font-semibold'
 						)}
 					>

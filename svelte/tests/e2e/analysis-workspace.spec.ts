@@ -119,13 +119,13 @@ test.describe('Analysis workspace', () => {
 		expect(errors.filter((error) => /Source "region" already exists/i.test(error))).toEqual([]);
 	});
 
-	test('all three rail tools are reachable without scrolling', async ({ page, project }) => {
+	test('every rail tool is reachable without scrolling', async ({ page, project }) => {
 		// The tool palette shows one contextual panel at a time, so no tool can be
 		// pushed below a stack of expanded fixed sections.
 		await page.goto(`/projects/${project.id}/analysis`);
 		await waitForMapReady(page);
 
-		for (const name of ['Map values', 'City summary', 'Input layers']) {
+		for (const name of ['City summary', 'Input layers']) {
 			await expect(page.getByRole('tab', { name })).toBeInViewport();
 		}
 	});
@@ -164,20 +164,15 @@ test.describe('Analysis workspace', () => {
 		await page.getByTestId('indicator-search').fill('density');
 		const row = page.getByRole('option').first();
 		await expect(row).toBeVisible();
+		const label = ((await row.locator('.truncate').first().textContent()) ?? '').trim();
+		expect(label).not.toBe('');
 		await row.click();
 
-		await expect(page.getByRole('button', { name: 'Select indicator' })).not.toHaveText(
-			/No indicators/
-		);
-		// Wait on the panel's OWN busy flag, not on a fixed timeout. The chart renders
-		// from the values response, and a sample_point metric can carry a quarter of a
-		// million of them — whether that lands inside an arbitrary wait depends on the
-		// fixture project, so this raced and failed on whichever project happened to be
-		// first in the list.
-		await expect(page.getByTestId('distribution-panel')).toHaveAttribute('aria-busy', 'false', {
-			timeout: 60000
-		});
-		await expect(page.getByRole('img', { name: 'Value distribution' })).toBeVisible();
+		await expect(page.getByRole('button', { name: 'Select indicator' })).toHaveText(label);
+		// Wait on the legend, which names the PAINTED frame, not on a fixed timeout: it
+		// flips to the new metric only once its values have arrived and painted, and
+		// how long that takes depends on the fixture project.
+		await expect(page.getByTestId('results-legend')).toContainText(label, { timeout: 60000 });
 	});
 
 	test('the map reveals during a rebuild, with nothing built yet', async ({ page, project }) => {

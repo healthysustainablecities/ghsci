@@ -30,12 +30,11 @@
 	import { applyFeatureValues, clearFeatureValues } from './featureValues';
 	import type { ValueRef } from '$lib/components/layers/paint';
 	import type { ValueColumns, ValueSummary } from '$lib/api/valuesTransport';
-	import { choroplethOpacityExpr, type ValueRange } from './choroplethOpacity';
+	import { choroplethOpacityExpr } from './choroplethOpacity';
 	import { type ChoroplethScale } from '$lib/choropleth';
 	import { prefsStore } from '$lib/stores/preferences.svelte';
 	import { formatNumber } from '$lib/utils';
 	import { themeStore } from '$lib/stores/theme.svelte';
-	import type { ResultsSelection } from '$lib/stores/resultsSelection.svelte';
 	import FeatureTooltip from '$lib/components/map/FeatureTooltip.svelte';
 	import ManifestLayers from '$lib/components/layers/ManifestLayers.svelte';
 	import type { LayerManifestEntry } from '$lib/api/layers';
@@ -58,7 +57,6 @@
 		regionFetchable = true,
 		regionFallback = false,
 		regionFallbackGeometry = null,
-		selection,
 		visible = true,
 		manifestLayers = [],
 		manifestVersion = null,
@@ -108,7 +106,6 @@
 		/** Boundary to draw when the real region geojson can't be fetched, so a
 		 *  rebuild still shows where the study area is. */
 		regionFallbackGeometry?: GeoJSON.Geometry | null;
-		selection: ResultsSelection;
 		/** Paint the indicator surface at all. Off sets its layers to `visibility: none`
 		 *  — the input layers underneath are then unobstructed, and nothing hit-tests
 		 *  over them either, which an opacity-0 layer would still do. The SOURCE stays
@@ -269,50 +266,19 @@
 	// with no override this is a no-op.
 	const grainStyle = $derived(resolveLayerStyle(grain, undefined, prefsStore.prefs));
 
-	// PERF + UX: the active range changes on every pointer move, and a data-driven
-	// opacity repaints the whole layer on each change. The map keeps a latest-only
-	// copy of the range (`mapRange`) that is flushed once per animation frame; the
-	// chart keeps reading the live range so it stays instant. Cancelling the pending
-	// frame on every newer change means fast hover/brush gestures never paint stale
-	// intermediate bins after the cursor has already moved on.
-	let mapRange = $state<ValueRange>(null);
-	let pendingRange: ValueRange = null;
-	let rafId = 0;
-	const sameRange = (a: ValueRange, b: ValueRange) =>
-		(a === null && b === null) || (!!a && !!b && a[0] === b[0] && a[1] === b[1]);
-	const flushRange = () => {
-		rafId = 0;
-		if (!sameRange(pendingRange, mapRange)) {
-			mapRange = pendingRange ? [pendingRange[0], pendingRange[1]] : null;
-		}
-	};
-
-	$effect(() => {
-		const range = selection.activeRange;
-		pendingRange = range;
-		// Any newer change supersedes a pending apply — only the latest wins.
-		if (rafId) cancelAnimationFrame(rafId);
-		rafId = requestAnimationFrame(flushRange);
-	});
-	$effect(() => () => {
-		if (rafId) cancelAnimationFrame(rafId);
-	});
-
 	// Opacity carries EVERY visibility rule, because a layer `filter` cannot read
 	// feature-state — filters are evaluated in the worker, which has no state. So
 	// what used to be a filter (hide no-value features, hide zero-population cells)
-	// is an opacity-0 branch here, alongside the range dim and the hover override.
+	// is an opacity-0 branch here, alongside the hover override.
 	//
 	// Order matters: the has-a-value test must come FIRST, because `['to-number',
 	// null]` is 0 and a feature with no value would otherwise be treated as zero.
 	//
 	// It rides the paint props rather than being pushed imperatively after mount. It
-	// used to be imperative, to keep chart hover/brush off the component graph — but
-	// the push raced layer creation, and a VECTOR source creates its layers a frame
-	// later than a GeoJSON one did, so the single retry could miss and the layer kept
-	// the plain 0.85 from `choroplethFillPaint`. Visible result: every zero-population
-	// cell painted on the density map. `mapRange` is already rAF-coalesced, so this
-	// re-derives no more often than the imperative version pushed.
+	// used to be imperative — but the push raced layer creation, and a VECTOR source
+	// creates its layers a frame later than a GeoJSON one did, so the single retry
+	// could miss and the layer kept the plain 0.85 from `choroplethFillPaint`.
+	// Visible result: every zero-population cell painted on the density map.
 	// Dim the whole choropleth while a newer metric loads (we're showing the previous
 	// frame). The OUTLINE takes the same expression at full base opacity: it used to
 	// be hidden by the layer `filter`, and without that it would draw a mesh of
@@ -321,7 +287,6 @@
 	const fillOpacity = $derived(
 		choroplethOpacityExpr({
 			attr: VALUE_REF,
-			range: mapRange,
 			dim,
 			base: grainStyle.opacity,
 			hideBelow: hideBelowValue
@@ -330,7 +295,6 @@
 	const outlineOpacity = $derived(
 		choroplethOpacityExpr({
 			attr: VALUE_REF,
-			range: mapRange,
 			dim,
 			base: 1,
 			hideBelow: hideBelowValue
@@ -404,14 +368,12 @@
 		// Synthesised so the tooltip contract (a properties bag keyed by ATTR) is
 		// unchanged — `tooltip.ts` and `FeatureTooltip` need no knowledge of state.
 		hoveredProps = { [ATTR]: value } as FeatureProps;
-		selection.setHoveredValue(value);
 		if (map) map.getCanvas().style.cursor = 'pointer';
 	}
 	function onLeave() {
 		hoveredId = undefined;
 		hoveredLngLat = null;
 		hoveredProps = null;
-		selection.setHoveredValue(null);
 		if (map) map.getCanvas().style.cursor = '';
 	}
 

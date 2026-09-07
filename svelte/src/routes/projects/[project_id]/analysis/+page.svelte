@@ -1,7 +1,6 @@
 <script lang="ts">
 	// Results: a project-scoped, hybrid map + panel view for exploring computed
-	// indicator results. The map + distribution chart are linked by a shared
-	// `selection` rune; the metric picker switches which indicator they show.
+	// indicator results. The metric picker switches which indicator the map paints.
 	//
 	// Shows COMPUTED INDICATORS only (no raw-count fallback): the first renderable
 	// indicator is auto-selected, and its per-feature values are fetched from the
@@ -82,7 +81,6 @@
 	const paintedLabel = $derived(results.paintedLabel);
 	const paintedUnit = $derived(results.paintedUnit);
 	const scaleCaveat = $derived(results.scaleCaveat);
-	const selection = results.selection;
 	// The single prop every panel receives. GETTERS, not a snapshot: each access
 	// re-reads the `$derived` above, so panels stay reactive without this file
 	// having to own or duplicate their state. Adding a field here is how a future
@@ -106,9 +104,6 @@
 		get indicatorStatus() {
 			return results.indicatorStatus;
 		},
-		get hasMapIndicators() {
-			return results.hasMapIndicators;
-		},
 		get hasCityIndicators() {
 			return results.hasCityIndicators;
 		},
@@ -117,26 +112,8 @@
 			return results.indicatorVisible;
 		},
 		setIndicatorVisible: results.setIndicatorVisible,
-		get metricLabel() {
-			return results.metricLabel;
-		},
-		get metricLoading() {
-			return results.metricLoading;
-		},
 		get cityValue() {
 			return results.cityValue;
-		},
-		get values() {
-			return results.values;
-		},
-		get distributionCount() {
-			return results.distributionCount;
-		},
-		get scale() {
-			return scale;
-		},
-		get selection() {
-			return results.selection;
 		},
 		get layers() {
 			return layerState.layers;
@@ -301,7 +278,6 @@
 						regionFetchable={ready}
 						regionFallback={!layerState.regionInManifest}
 						regionFallbackGeometry={layerState.regionPreviewGeometry}
-						{selection}
 						visible={results.indicatorVisible}
 						manifestLayers={layerState.activeLayers}
 						manifestVersion={prepared?.generation ?? null}
@@ -333,6 +309,7 @@
 						 ramp keyed to nothing on screen is worse than no legend. -->
 				{#if frame && results.indicatorVisible}
 					<div
+						data-testid="results-legend"
 						class="bg-background/85 pointer-events-none absolute bottom-4 left-4 z-10 w-56 rounded-lg border p-2.5 shadow-md backdrop-blur transition-opacity"
 						class:opacity-50={switching}
 					>

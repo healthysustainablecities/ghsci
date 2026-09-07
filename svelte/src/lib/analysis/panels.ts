@@ -9,20 +9,12 @@
 // rename one — it outlives labels and ordering, and a rename silently resets
 // every user's open/closed state. Order here is the order on screen, in both the
 // expanded rail and the collapsed icon strip.
-import { ChartColumn, Layers, MapPinned } from '@lucide/svelte';
+import { Layers, MapPinned } from '@lucide/svelte';
 import type { AnalysisPanel } from '$lib/analysis/workspace';
-import DistributionPanel from '$lib/components/analysis/panels/DistributionPanel.svelte';
 import CitySummaryPanel from '$lib/components/analysis/panels/CitySummaryPanel.svelte';
 import MapLayersPanel from '$lib/components/analysis/panels/MapLayersPanel.svelte';
 
 export const analysisPanelRegistry: AnalysisPanel[] = [
-	{
-		id: 'distribution',
-		label: 'Map values',
-		icon: ChartColumn,
-		component: DistributionPanel,
-		isAvailable: (workspace) => workspace.hasMapIndicators
-	},
 	{
 		id: 'city-summary',
 		label: 'City summary',

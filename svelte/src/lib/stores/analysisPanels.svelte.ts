@@ -16,9 +16,11 @@ type State = {
 	activePanelId: string;
 };
 
+// A persisted id that is no longer in the registry (the retired `distribution`
+// tool, for one) is harmless: the rail falls back to its first available panel.
 const DEFAULTS: State = {
 	railOpen: true,
-	activePanelId: 'distribution'
+	activePanelId: 'city-summary'
 };
 
 export class AnalysisPanelsStore {
