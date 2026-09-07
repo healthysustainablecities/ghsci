@@ -1,98 +1,113 @@
-"""Session fixtures for the indicator benchmark suite.
-
-Per ``docs/architecture/BENCHMARKS.md``, every benchmark in ``tests/perf``
-runs against a single shared DuckDB-backed project seeded once per
-pytest invocation. We never re-seed between indicators — each
-``IndicatorWorker.run_indicator`` call writes its own
-``indicator_result_set`` rows; subsequent composites pick those up
-through the worker's natural dependency resolution.
-
-Backend is DuckDB — the single v1 persistence implementation — so the
-per-benchmark wall-clock cost we measure reflects the realistic production
-path.
-
-The fixture scale is operator-controlled via the ``GHSCI_BENCH_SCALE``
-env var: ``small`` (default, ~200 cells, ~5s seed), ``medium``
-(~5 000 cells, ~30s seed; equivalent to Las Palmas), ``large``
-(~50 000 cells, ~5 min seed; stress).
-"""
+"""Benchmark fixtures: PostgreSQL by default, explicit DuckDB parity mode."""
 
 from __future__ import annotations
 
 import os
 from collections.abc import Iterator
-from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from uuid import uuid4
 
 import pytest
 
 from ghsci.indicators import indicator_registry
-from ghsci.settings.deployment import DeploymentConfig
-from ghsci.storage.duckdb import DuckdbBackend
-from ghsci.storage.ids import ConfigSnapshotId, ProjectId
+from ghsci.indicators._artifact_cache import RunScopedArtifactCache
+from ghsci.indicators._ephemeral import RunScopedEphemeralResults
+from ghsci.indicators._input_cache import RunScopedInputCache
+from ghsci.indicators.worker import IndicatorWorker
+from ghsci.storage.ids import ProjectId
+from ghsci.testing import make_project_config
 from ghsci.testing.synthetic import Scale, seed_synthetic_city
-
-
-def _resolve_scale() -> Scale:
-    raw = os.environ.get("GHSCI_BENCH_SCALE", "small").strip().lower()
-    if raw not in ("small", "medium", "large"):
-        raise ValueError(
-            f"GHSCI_BENCH_SCALE={raw!r} not in {{'small','medium','large'}}"
-        )
-    return raw  # type: ignore[return-value]
+from tests._support.backends import POSTGRES_DSN_ENV, open_backend
 
 
 @pytest.fixture(scope="session")
 def benchmark_scale() -> Scale:
-    """The scale chosen for this benchmark session. Exposed so
-    individual tests can branch on it (e.g. skip ``large`` for slow
-    composites that aren't the target of stress)."""
-    return _resolve_scale()
+    raw = os.environ.get("GHSCI_BENCH_SCALE", "small").strip().lower()
+    if raw not in {"small", "medium", "large"}:
+        raise ValueError(f"unknown GHSCI_BENCH_SCALE: {raw!r}")
+    return cast(Scale, raw)
+
+
+@pytest.fixture(scope="session")
+def benchmark_backend() -> str:
+    kind = os.environ.get("GHSCI_BENCH_BACKEND", "postgres")
+    if kind not in {"postgres", "duckdb"}:
+        raise ValueError(f"unknown GHSCI_BENCH_BACKEND: {kind!r}")
+    if kind == "postgres" and not os.environ.get(POSTGRES_DSN_ENV):
+        pytest.fail(f"PostgreSQL benchmark requires {POSTGRES_DSN_ENV}")
+    return kind
+
+
+def seed_backend(backend: Any, scale: Scale, kind: str) -> tuple[Any, ...]:
+    """Create real config lineage and the seeded synthetic workload."""
+    project_id = ProjectId(uuid4())
+    config = make_project_config()
+    backend.project_config.save_intent(project_id, config)
+    snapshot = backend.project_config.create_snapshot(
+        project_id, config, source="api", code_version="benchmark"
+    )
+    pb = backend.open_project_backend(project_id)
+    pb.indicator_catalog.sync(indicator_registry.to_manifest())
+    counts = seed_synthetic_city(pb, scale=scale, config_snapshot_id=snapshot.id)
+    if kind == "postgres":
+        # Match a prepared analytical fixture, not a race with autovacuum.
+        # Explicit owned schemas: never ANALYZE unrelated tables in the test DB.
+        from psycopg import sql
+
+        with backend._connections.connection() as conn:
+            tables = conn.execute(
+                "SELECT schemaname, tablename FROM pg_tables "
+                "WHERE schemaname = ANY(%s)",
+                (list(backend._connections._names.values()),),
+            ).fetchall()
+            for schema, table in tables:
+                conn.execute(
+                    sql.SQL("ANALYZE {}").format(sql.Identifier(schema, table))
+                )
+    return backend, pb, project_id, snapshot.id, counts
 
 
 @pytest.fixture(scope="session")
 def seeded_project_backend(
-    tmp_path_factory: pytest.TempPathFactory, benchmark_scale: Scale
-) -> Iterator[tuple[Any, Any, ProjectId, ConfigSnapshotId, dict[str, int]]]:
-    """Build a DuckDB-backed project and seed it with synthetic city
-    data once per pytest session. Yields::
+    tmp_path_factory: pytest.TempPathFactory,
+    benchmark_scale: Scale,
+    benchmark_backend: str,
+) -> Iterator[tuple[Any, ...]]:
+    with open_backend(benchmark_backend, tmp_path_factory.mktemp("bench_db")) as db:
+        yield seed_backend(db, benchmark_scale, benchmark_backend)
 
-        (backend, project_backend, project_id, config_snapshot_id, counts)
 
-    The ``counts`` dict (from ``seed_synthetic_city``) carries the
-    dataset dimensions; individual benchmarks attach it to
-    ``benchmark.extra_info`` for trend tracking.
-    """
-    db_dir: Path = tmp_path_factory.mktemp("bench_db")
-    deployment = DeploymentConfig.model_validate(
-        {
-            "storage": {
-                "data_dir": str(db_dir),
-                "global_db_path": str(db_dir / "global.duckdb"),
-                "project_db_dir": str(db_dir / "projects"),
-            }
-        }
-    )
-    backend = DuckdbBackend(deployment)
-    project_id = ProjectId(uuid4())
-    pb = backend.open_project_backend(project_id)
-    pb.indicator_catalog.sync(indicator_registry.to_manifest())
-
-    # Manufacture a config_snapshot_id directly. The worker only uses
-    # it to stamp lineage; no Pydantic-side validation against a real
-    # project_config row is performed.
-    snapshot_id = ConfigSnapshotId(uuid4())
-
-    counts = seed_synthetic_city(
-        pb, scale=benchmark_scale, config_snapshot_id=snapshot_id
-    )
-
+@pytest.fixture(scope="session")
+def benchmark_worker(
+    seeded_project_backend: tuple[Any, ...],
+    tmp_path_factory: pytest.TempPathFactory,
+) -> Iterator[IndicatorWorker]:
+    """Share inputs and rowless intermediates across the topological sweep."""
+    _, pb, project_id, snapshot_id, _ = seeded_project_backend
+    inputs = RunScopedInputCache()
+    artifacts = RunScopedArtifactCache()
+    intermediates = RunScopedEphemeralResults()
     try:
-        yield backend, pb, project_id, snapshot_id, counts
+        yield IndicatorWorker(
+            project_backend=pb,
+            project_id=project_id,
+            config_snapshot_id=snapshot_id,
+            registry=indicator_registry,
+            scratch_dir=tmp_path_factory.mktemp("bench_scratch"),
+            input_cache=inputs,
+            artifact_cache=artifacts,
+            ephemeral_results=intermediates,
+        )
     finally:
-        # DuckdbBackend opens its own connections; let pytest tmp_path
-        # cleanup release the file handles. Explicit close() isn't on
-        # the protocol for the backend; the OS handles file cleanup
-        # when the temp dir is removed.
-        pass
+        inputs.clear()
+        artifacts.clear()
+        intermediates.clear()
+
+
+@pytest.fixture
+def pipeline_project_backend(
+    tmp_path: Any, benchmark_scale: Scale, benchmark_backend: str
+) -> Iterator[tuple[Any, ...]]:
+    """Each whole-pipeline test starts with fresh canonical data and no results."""
+    with open_backend(benchmark_backend, tmp_path) as db:
+        yield seed_backend(db, benchmark_scale, benchmark_backend)

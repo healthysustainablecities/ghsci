@@ -1,5 +1,56 @@
 # Per-indicator benchmark suite
 
+## PostgreSQL-first whole-pipeline baseline (September 2026)
+
+PostgreSQL is the default benchmark backend, matching the application default.
+Set `GHSCI_TEST_POSTGRES_DSN` to a dedicated PostGIS test database. The test
+harness uses isolated schemas and removes those schemas on completion. A local
+`ghsci_test` database is adopted by the existing pytest configuration when
+available. Missing PostgreSQL configuration fails this benchmark rather than
+silently substituting DuckDB.
+
+```bash
+# Real orchestrator, all registered indicators, followed by result reuse.
+python -m pytest -q tests/perf/test_indicator_pipeline.py \
+  --benchmark-json=/tmp/pipeline-postgres.json
+
+# Larger synthetic footprint and configured indicator concurrency.
+GHSCI_BENCH_SCALE=medium GHSCI_BENCH_WORKERS=2 \
+  python -m pytest -q tests/perf/test_indicator_pipeline.py \
+  --benchmark-json=/tmp/pipeline-postgres-medium.json
+
+# Explicit secondary-backend coverage.
+GHSCI_BENCH_BACKEND=duckdb python -m pytest -q \
+  tests/perf/test_indicator_pipeline.py
+```
+
+The pipeline test drives the production orchestrator and its worker progress
+adapter, including real input caches, rowless intermediate lifetime, dependency
+scheduling, persistence and result-generation publication. Loader execution,
+HTTP/IPC transport and serving-file generation are outside the measured scope.
+The reuse case creates a fresh orchestrator and fresh phase caches, and asserts
+identical result-set IDs plus no kernel or full-input-resolution phases.
+
+Each case is a single trial. Repeat it in fresh processes for independent
+measurements; do not interpret a single-round median or zero standard deviation
+as statistical evidence. `first_execution` is a fresh result state, not a cold
+PostgreSQL buffer cache. The JSON records the unreset database-cache condition,
+versions, computation identities, harness/seeder hashes, task phases, logical
+row counts, and sampled application RSS. PostgreSQL server memory is explicitly
+unmeasured rather than treated as zero. Sampling runs at 10 ms and can miss short
+peaks; it does not include the PostgreSQL server or claim total-system memory.
+
+Synthetic scales are workload probes, not the named cities themselves. They
+cannot certify real Turin or metropolitan routing complexity. Use the agreed
+indicator-pipeline implementation plan's pinned city fixtures, equality rules,
+repeated trials and resource gates before claiming a production speedup.
+
+The per-indicator catalog sweep now shares one worker/input/artifact/intermediate
+store across its topological execution order, obtained from the production
+planner. Logical row counts include ephemeral results instead of incorrectly
+reporting zero stored rows as zero computed values. It remains a sequential
+diagnostic; use the whole-pipeline test for scheduling/concurrency measurements.
+
 `tests/perf/` runs one pytest-benchmark measurement per registered
 indicator. The suite is **informational only** — no fail-on-regression
 gate. It is **not** in the `test-fast` / `test-pre-merge` / `test-all`
@@ -10,11 +61,11 @@ performance.
 
 Each parametrised invocation runs
 `IndicatorWorker.run_indicator(slug=...)` on a session-scoped
-DuckDB-backed project pre-seeded with synthetic city data. The
+PostgreSQL-backed project (or explicitly selected DuckDB) pre-seeded with synthetic city data. The
 benchmark captures:
 
 - Wall-clock time (`mean`, `median`, `min`, `stddev`) via pytest-benchmark
-- Peak resident memory (stdlib `tracemalloc`)
+- Optional Python-tracked peak allocation (`tracemalloc`, not resident memory)
 - Number of indicator-result rows produced
 - Dataset dimensions (grid_cells, sample_points)
 - Spec metadata (category, computation_kind, result_grain, value_type)
