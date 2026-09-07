@@ -13,13 +13,24 @@
 # Keeps: the host .env, the code, and logs.
 #
 # Usage (on the server):  sudo /opt/ghsci/deploy/reset-db.sh [--yes]
+# The deployment service account may also run this non-interactively. It owns
+# DATA_DIR and has narrowly scoped sudo permission for the systemd transitions.
 #   --yes / -y   skip the type-to-confirm prompt (for automation)
 set -euo pipefail
 
-[ "$(id -u)" -eq 0 ] || {
-	echo "run as root: sudo $0 ${*:-}" >&2
+RUNNER_USER="$(id -un)"
+case "$RUNNER_USER" in
+root)
+	SYSTEMCTL=(systemctl)
+	;;
+ghsci)
+	SYSTEMCTL=(sudo -n systemctl)
+	;;
+*)
+	echo "run as root or the ghsci service account: $0 ${*:-}" >&2
 	exit 1
-}
+	;;
+esac
 
 APP_DIR="${GHSCI_APP_DIR:-/opt/ghsci}"
 
@@ -81,7 +92,22 @@ if [ "${1:-}" != "--yes" ] && [ "${1:-}" != "-y" ]; then
 fi
 
 echo "==> stopping services"
-systemctl stop ghsci-api
+"${SYSTEMCTL[@]}" stop ghsci-api
+API_STOPPED=1
+
+# Once the stop succeeds, every error path must make a best effort to restore
+# service. Without this trap, a permission or filesystem failure during the wipe
+# would turn a failed maintenance action into an avoidable outage.
+restart_after_failure() {
+	status=$?
+	trap - EXIT
+	if [ "$API_STOPPED" -eq 1 ]; then
+		echo "==> reset failed; attempting to restart ghsci-api" >&2
+		"${SYSTEMCTL[@]}" start ghsci-api || true
+	fi
+	exit "$status"
+}
+trap restart_after_failure EXIT
 
 echo "==> wiping data"
 # Explicit paths (not a glob) so a surprise entry under DATA_DIR is never nuked.
@@ -107,7 +133,9 @@ rm -rf \
 
 echo "==> starting services (API rebuilds the DB + re-seeds the example)"
 # The API serves the SPA too, so this is the whole web tier on a migrated box.
-systemctl start ghsci-api
+"${SYSTEMCTL[@]}" start ghsci-api
+API_STOPPED=0
+trap - EXIT
 
 echo "==> waiting for API health"
 for _ in $(seq 1 30); do
