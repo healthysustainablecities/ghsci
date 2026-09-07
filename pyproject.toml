@@ -185,6 +185,18 @@ include = ["ghsci*"]
     "migrations/v1/global/*.sql",
     "migrations/v1/project/*.sql",
 ]
+# The server edition's schema. Omitting it shipped an adapter that could not
+# bootstrap: `_connection._bootstrap` resolves these through
+# `importlib.resources.files("ghsci_server.storage_postgres.migrations")`, which
+# needs the directory to EXIST in site-packages — from a source checkout it is
+# an implicit namespace package and everything works, from a wheel there was
+# nothing there at all. The failure surfaces at the first connection to a
+# Postgres deployment, i.e. during a cutover, with `ModuleNotFoundError`.
+# CHECKSUMS.txt rides along because the runner verifies against it.
+"ghsci_server" = [
+    "storage_postgres/migrations/*.sql",
+    "storage_postgres/migrations/CHECKSUMS.txt",
+]
 
 # --- ruff: lint + formatter --------------------------------------------------
 # Architectural lint rules per docs/architecture/15_TESTING.md and
