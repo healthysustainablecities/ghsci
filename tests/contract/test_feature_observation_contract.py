@@ -35,6 +35,7 @@ from ghsci.storage.ids import (
     FeatureTypeId,
     IndicatorResultGenerationId,
     IngestionRunId,
+    ScenarioId,
     TaskId,
 )
 from ghsci.storage.interfaces.feature import FeatureWrite
@@ -523,6 +524,39 @@ def test_list_current_observations_by_attribute_and_type(
         feature_type_slug="grid_cell",
     )
     assert {r.feature_id for r in rows} == {feat.id}
+
+
+@pytest.mark.contract
+def test_list_current_observations_without_attribute_key_returns_every_key(
+    project_backend: Any,
+) -> None:
+    """``attribute_key=None`` is what a loader-result rehydrate needs: the
+    manifest records produced feature types but not attribute keys, so
+    reproducing an upstream's observations means listing all of them."""
+    ftype, src, run = _seed(project_backend)
+    [feat] = project_backend.feature.bulk_insert_features(
+        [_feature_write(ftype_id=ftype, src_id=src, run_id=run)]
+    )
+    project_backend.observation.bulk_upsert_current_observations(
+        [
+            _obs_write(feature_id=feat.id, src_id=src, run_id=run),
+            _obs_write(
+                feature_id=feat.id, src_id=src, run_id=run, attribute_key="density"
+            ),
+        ]
+    )
+    rows = project_backend.observation.list_current_observations(
+        attribute_key=None, feature_type_slug="grid_cell"
+    )
+    assert {r.attribute_key for r in rows} == {"population_total", "density"}
+    assert all(r.feature_id == feat.id for r in rows)
+    # Baseline-only: an overlay is defined per attribute.
+    with pytest.raises(ValueError, match="baseline-only"):
+        project_backend.observation.list_current_observations(
+            attribute_key=None,
+            feature_type_slug="grid_cell",
+            scenario_id=ScenarioId(uuid4()),
+        )
 
 
 @pytest.mark.contract

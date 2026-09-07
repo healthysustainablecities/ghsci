@@ -70,6 +70,28 @@ from ghsci.storage.ids import (
 _log = logging.getLogger(__name__)
 
 
+def _describe_filters(filters: list[Any]) -> str:
+    """Name the filters that ran, for the "removed ALL features" errors.
+
+    Those messages used to guess ("lower the population/area threshold"), which
+    is wrong for any loader whose threshold is neither population nor area, and
+    wrong again whenever the attribute is simply absent and ``on_missing="drop"``
+    did the dropping. A ThresholdFilter already knows its attribute and policy,
+    so state them instead of guessing.
+    """
+    described = [
+        (
+            f"{flt.attribute} >= {flt.threshold.value}"
+            f" (on_missing={flt.threshold.on_missing}"
+            f"{', rounded' if flt.round_value else ''})"
+        )
+        if isinstance(flt, ThresholdFilter)
+        else type(flt).__name__
+        for flt in filters
+    ]
+    return ", ".join(described) or "none"
+
+
 @dataclass(frozen=True)
 class _ComposedIdentity:
     """One loader invocation's full input identity (see ``_compose_identity``)."""
@@ -754,11 +776,25 @@ class LoaderRunner:
                 [asset.path for asset in (std_asset, raw_asset) if asset is not None]
             )
 
+            # Reuse must reproduce what the upstream run produced — features AND
+            # observations. This used to hand downstream loaders a hardcoded
+            # ``"observations": []``, which is a lie the manifest itself
+            # contradicts (it records the count). A canonical grid carries its
+            # population ONLY as observations, so on every re-apply the
+            # sample-point loader saw no population at all and dropped 100% of
+            # origins. Attribute keys are not in the manifest, so list all
+            # observations of each produced type.
             applied_features: list[Any] = []
+            applied_observations: list[Any] = []
             for type_slug in manifest.produced_feature_types:
                 applied_features.extend(
                     self._backend.feature.list_current_features(
                         feature_type_slug=type_slug
+                    )
+                )
+                applied_observations.extend(
+                    self._backend.observation.list_current_observations(
+                        attribute_key=None, feature_type_slug=type_slug
                     )
                 )
             batch_features: list[FeatureWrite] = []
@@ -788,7 +824,12 @@ class LoaderRunner:
                 ),
                 applied={
                     "features": applied_features,
-                    "observations": [],
+                    "observations": applied_observations,
+                    # ponytail: relationships are still fabricated as empty. The
+                    # manifest records neither attribute keys nor relationship
+                    # kinds, and the relationship repository lists by kind only.
+                    # Record produced kinds in the manifest the day a downstream
+                    # loader reads upstream relationships from ``applied``.
                     "relationships": [],
                 },
                 standardized_asset=std_asset,
@@ -857,10 +898,10 @@ class LoaderRunner:
             filtered_col = apply_filters_columnar(batch, remaining_filters)
             if batch.n_features and not filtered_col.n_features:
                 raise ValueError(
-                    f"{cls.__name__}: the ingestion Filter phase removed ALL "
-                    f"{batch.n_features} feature(s). A configured threshold "
-                    "filtered out every feature — relax or disable it (e.g. "
-                    "lower the population/area threshold) and re-apply."
+                    f"{cls.__name__}: a filter removed all "
+                    f"{batch.n_features:,} feature(s) — "
+                    f"{_describe_filters(remaining_filters)}. Relax or disable "
+                    "it, or check the data it filters on is present."
                 )
             return filtered_col
         filtered = apply_filters(batch, filters)
@@ -870,10 +911,10 @@ class LoaderRunner:
         # expectation with a message indistinguishable from a broken loader.
         if batch.features and not filtered.features:
             raise ValueError(
-                f"{cls.__name__}: the ingestion Filter phase removed ALL "
-                f"{len(batch.features)} feature(s). A configured threshold filtered "
-                "out every feature — relax or disable it (e.g. lower the "
-                "population/area threshold) and re-apply."
+                f"{cls.__name__}: a filter removed all "
+                f"{len(batch.features):,} feature(s) — "
+                f"{_describe_filters(filters)}. Relax or disable it, or check "
+                "the data it filters on is present."
             )
         return filtered
 

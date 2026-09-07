@@ -155,7 +155,7 @@ class ObservationRepository(Protocol):
     def list_current_observations(
         self,
         *,
-        attribute_key: str,
+        attribute_key: str | None = None,
         feature_type_slug: str,
         scenario_id: ScenarioId | None = None,
         limit: int | None = None,
@@ -165,7 +165,11 @@ class ObservationRepository(Protocol):
 
         ``feature_type_slug`` is required (per
         ``03_STORAGE_ABSTRACTION.md``) so the partial-unique current-row
-        index can be used for fast lookup.
+        index can be used for fast lookup. ``attribute_key=None`` returns every
+        current observation of the type — what a loader-result rehydrate needs,
+        since the manifest records produced types but not attribute keys. That
+        form is baseline-only: a scenario overlay is defined per attribute, so
+        combining it with ``scenario_id`` is an error.
         """
 
     def list_current_values(
