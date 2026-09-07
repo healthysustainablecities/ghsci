@@ -252,6 +252,24 @@ export function createAnalysisResultsController(
 		return 'absent' as const;
 	});
 
+	// A run is recomputing the indicators, so the frame on screen is showing
+	// values that are being replaced. `HeldFrame` holds the last frame on
+	// purpose — that is what makes switching METRIC seamless — but a recompute
+	// is the other case its `reset` documents: a hard context change. Without
+	// this the map keeps painting the previous generation's choropleth for the
+	// whole run, which reads as a finished result rather than a stale one.
+	//
+	// Only the frame is dropped. `metrics` and the current selection survive, so
+	// the picker does not empty underneath the user and the same metric repaints
+	// by itself once the new generation publishes — recomputed or from cache.
+	let lastIndicatorStatus: typeof indicatorStatus | null = null;
+	$effect(() => {
+		const status = indicatorStatus;
+		if (status === lastIndicatorStatus) return;
+		lastIndicatorStatus = status;
+		if (status === 'updating') heldFrame.reset();
+	});
+
 	return {
 		get metrics() {
 			return metrics;
