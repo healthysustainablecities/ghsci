@@ -621,6 +621,7 @@ test('the first computed indicator is auto-selected in the compact selector', as
 		.element(screen.getByRole('button', { name: 'Select indicator' }))
 		.toHaveTextContent('Population density');
 	await expect.element(screen.getByTestId('results-map')).toHaveAttribute('data-value-count', '2');
+	expect(screen.getByText('Whole-city figure only').query()).toBeNull();
 	await expect
 		.element(screen.getByRole('link', { name: 'CSV' }))
 		.toHaveAttribute('href', '/api/v1/projects/p1/indicator-results/rs-1/export?format=csv');
@@ -931,6 +932,11 @@ test('region-only results expose the city tool and the selector', async () => {
 	await expect.element(screen.getByTestId('results-map')).toHaveAttribute('data-value-count', '0');
 	await expect.element(screen.getByRole('tab', { name: 'City summary' })).toBeInTheDocument();
 	await expect.element(screen.getByTestId('indicator-selector')).toBeInTheDocument();
+	// A city-only metric says so where the map metrics name their grain, so a
+	// blank map reads as "nothing to paint" rather than as a failure.
+	await expect
+		.element(screen.getByText('Whole-city figure only, nothing to paint on the map'))
+		.toBeInTheDocument();
 	await expect.element(screen.getByTestId('city-value')).toHaveTextContent('74');
 	expect(goto).not.toHaveBeenCalled();
 });

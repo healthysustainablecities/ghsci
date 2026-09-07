@@ -142,6 +142,11 @@
 			{workspace.selectedMetric.paint?.unitLabel ?? workspace.selectedMetric.unitLabel}
 			{#if workspace.selectedMetric.paint}
 				· {workspace.selectedMetric.paint.grainLabel}
+			{:else}
+				<!-- The City profile metrics (area, population, intersections) exist at
+					 region grain only. Picking one blanks the map, which read as a failure
+					 until this said why; the number is in the City summary tool. -->
+				· Whole-city figure only, nothing to paint on the map
 			{/if}
 		</p>
 	{/if}
