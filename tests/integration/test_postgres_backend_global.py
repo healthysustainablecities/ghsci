@@ -118,6 +118,7 @@ def test_opening_a_backend_twice_does_not_reapply_the_migrations(backend: Any) -
         "0008_drop_dataset_preset.sql",
         "0009_indicator_result_generations.sql",
         "0010_provenance_side_tables.sql",
+        "0011_partition_curated_by_project.sql",
     ]
 
 

@@ -119,7 +119,15 @@ def test_the_dense_tile_intersect_reads_the_gist_index(rig: Any) -> None:
                 (pid, "cell", 13, 4096, 4096, 4326),
             ).fetchall()
         )
-    assert "gix_feature_geometry" in plan, plan
+    # Since 0011 the plan names the PARTITION's copy of the index
+    # (`feature_p<uuid>_geometry_idx`), not the parent's `gix_feature_geometry`
+    # — an index created on a partitioned parent propagates to each partition
+    # and the planner reports the one it actually reads. Both spellings mean the
+    # same thing: a GiST index scan on geometry rather than a sequential scan,
+    # which is what this test is for. Requiring an Index Scan keeps the guard
+    # sharp; matching either name keeps it honest about partitioning.
+    assert "Index Scan" in plan, plan
+    assert "gix_feature_geometry" in plan or "_geometry_idx" in plan, plan
     assert "Seq Scan on feature" not in plan, plan
 
 

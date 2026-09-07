@@ -221,8 +221,14 @@ def _insert_feature(
 
 def test_every_baseline_table_survived_the_port(conn: Any) -> None:
     rows = conn.execute(
-        "SELECT table_schema||'.'||table_name FROM information_schema.tables "
-        "WHERE table_schema IN ('catalog','curated') AND table_type='BASE TABLE'"
+        # Partitions are storage for their parent, not tables the port carried
+        # across — since 0011 the curated fact tables have one per project plus
+        # a DEFAULT. `information_schema` cannot express "not a partition", so
+        # this reads pg_class directly.
+        "SELECT n.nspname||'.'||c.relname FROM pg_class c "
+        "JOIN pg_namespace n ON n.oid = c.relnamespace "
+        "WHERE n.nspname IN ('catalog','curated') "
+        "AND c.relkind IN ('r','p') AND NOT c.relispartition"
     ).fetchall()
 
     assert {r[0] for r in rows} == _BASELINE_TABLES

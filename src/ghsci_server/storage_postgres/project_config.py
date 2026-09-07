@@ -43,6 +43,9 @@ from ghsci.storage.interfaces.project_config import (
     UnknownSnapshotError,
 )
 from ghsci_server.storage_postgres._connection import PostgresConnections
+from ghsci_server.storage_postgres._partitions import (
+    create_project_partitions,
+)
 from ghsci_server.storage_postgres._rows import dict_cursor
 
 _PROJECT_COLUMNS = "id, codename, name, created_at, owner_id, origin_template_id"
@@ -164,6 +167,10 @@ class PostgresProjectConfigRepository:
                     "VALUES (%s, %s, %s, %s)",
                     (project_id, config.codename, config.name, now),
                 )
+                # Before any curated row can exist for this project. A row that
+                # reaches the DEFAULT partition first would make the project's
+                # own partition impossible to create afterwards (0011).
+                create_project_partitions(conn, project_id)
                 return ProjectRecord(
                     id=project_id,
                     codename=config.codename,
@@ -411,6 +418,9 @@ class PostgresProjectConfigRepository:
                                 origin.request_fingerprint,
                             ),
                         )
+                        # Same rule as the other create path: partitions
+                        # exist before the project's first curated row.
+                        create_project_partitions(conn, project_id)
                     break
                 except UniqueViolation as exc:
                     # Only the codename index means "pick another name". Any
@@ -539,6 +549,11 @@ class PostgresProjectConfigRepository:
                                     owner_id,
                                 ),
                             )
+                            # Same rule as the apply and template paths: a
+                            # draft becomes a runnable project without another
+                            # INSERT here, so its partitions must exist before
+                            # its first curated row can reach DEFAULT (0011).
+                            create_project_partitions(conn, project_id)
                         break
                     except UniqueViolation as exc:
                         # Only the codename index means "pick another name";

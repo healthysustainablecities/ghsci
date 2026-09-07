@@ -53,6 +53,11 @@ from ghsci.storage.interfaces.run import RunRepository, RunRow, RunStatus
 from ghsci.storage.interfaces.task import TaskRepository, TaskRow, TaskStatus
 from ghsci.storage.project_lifecycle import ProjectLifecycle
 from ghsci_server.storage_postgres._connection import PostgresConnections
+from ghsci_server.storage_postgres._partitions import (
+    PARTITIONED_TABLES,
+    create_project_partitions,
+    drop_project_partitions,
+)
 from ghsci_server.storage_postgres.incident import PostgresIncidentRepository
 from ghsci_server.storage_postgres.project_backend import PostgresProjectBackend
 from ghsci_server.storage_postgres.project_config import (
@@ -485,8 +490,19 @@ class PostgresBackend:
         )
         with self._connections.connection() as conn:
             self.task.delete_for_project(project_id)
+            # The five partitioned tables go as a catalog operation (0011):
+            # `DROP TABLE` on this project's partitions, instead of visiting
+            # every row, checking every foreign key and maintaining fourteen
+            # indexes. That path was measured at 78.5 s for one project's
+            # features alone.
+            drop_project_partitions(conn, project_id)
             for table in _PROJECT_TABLES_CHILD_FIRST:
                 if keep_identity and table in _IDENTITY_TABLES:
+                    continue
+                if table in PARTITIONED_TABLES:
+                    # Its rows left with the partition. The DELETE would be a
+                    # no-op against the DEFAULT partition, and issuing it would
+                    # only re-teach the planner a scan we just made unnecessary.
                     continue
                 conn.execute(
                     sql.SQL("DELETE FROM {} WHERE project_id = %s").format(
@@ -494,6 +510,12 @@ class PostgresBackend:
                     ),
                     (project_id,),
                 )
+            if keep_identity:
+                # A reset keeps the project, so it keeps its partitions: the
+                # next apply must have somewhere to write, and a row that
+                # reached the DEFAULT partition first would make them
+                # un-creatable.
+                create_project_partitions(conn, project_id)
         if keep_identity:
             return True
         if if_present:
