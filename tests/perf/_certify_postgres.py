@@ -195,13 +195,17 @@ def seed_fixture(
                 (pid, ids["region"], ids["run"]),
             )
             conn.execute(
+                # `lineage_json` moved to `observation_lineage` in migration
+                # 0010. This seeder wrote `'{}'`, which is exactly the value the
+                # satellite does not store — an absent row and an empty object
+                # are the same to every reader — so nothing replaces it.
                 "INSERT INTO observation (id, project_id, feature_id, "
                 "source_id, ingestion_run_id, attribute_key, value_type, "
-                "value_numeric, unit, quality_flag, lineage_json, valid_from, "
+                "value_numeric, unit, quality_flag, valid_from, "
                 "is_current) "
                 "SELECT md5('cert-population:' || g.i)::uuid, %s, g.id, "
                 "%s::uuid, %s::uuid, 'population_total', 'numeric', "
-                "50.0 + (g.i %% 4951), 'people', 'ok', '{}', now(), TRUE "
+                "50.0 + (g.i %% 4951), 'people', 'ok', now(), TRUE "
                 "FROM _bench_grid g",
                 (pid, ids["source"], ids["run"]),
             )
