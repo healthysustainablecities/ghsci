@@ -52,12 +52,24 @@ from ghsci_server.storage_postgres.input_generation import (
     read_generation,
 )
 
-_COLUMNS = (
+#: The observation row WITHOUT provenance. `lineage_json` moved to
+#: `observation_lineage` in migration 0010 — it was 64% of the row and the value
+#: paths never read it. Readers that need it add `_LINEAGE_JOIN` below.
+_BASE_COLUMNS = (
     "id, feature_id, source_id, ingestion_run_id, attribute_key, value_type, "
     "value_numeric, value_text, value_json, unit, quality_flag, confidence, "
-    "lineage_json, valid_from, valid_to, is_current, created_at"
+    "valid_from, valid_to, is_current, created_at"
 )
-_O_COLUMNS = ", ".join(f"o.{c}" for c in _COLUMNS.split(", "))
+
+#: An absent satellite row and an empty object are the same value to every
+#: reader, which is what lets 0010 store only non-empty provenance.
+_LINEAGE_SELECT = "COALESCE(ol.lineage_json, '{}'::jsonb) AS lineage_json"
+_LINEAGE_JOIN = "LEFT JOIN observation_lineage ol ON ol.observation_id = o.id"
+
+_COLUMNS = (
+    ", ".join(f"o.{c}" for c in _BASE_COLUMNS.split(", ")) + f", {_LINEAGE_SELECT}"
+)
+_O_COLUMNS = _COLUMNS
 
 # The join every read shares: an observation is only readable while BOTH it and
 # its feature are current.
@@ -125,7 +137,7 @@ class PostgresObservationRepository:
             )
             with dict_cursor(conn) as cur:
                 cur.execute(
-                    f"SELECT {_COLUMNS} FROM observation WHERE id = ANY(%s)",
+                    f"SELECT {_COLUMNS} FROM observation o {_LINEAGE_JOIN} WHERE o.id = ANY(%s)",
                     (new_ids,),
                 )
                 by_id = {str(d["id"]): d for d in cur.fetchall()}
@@ -174,14 +186,28 @@ class PostgresObservationRepository:
     def list_current_observations(
         self,
         *,
-        attribute_key: str,
+        attribute_key: str | None = None,
         feature_type_slug: str,
         scenario_id: ScenarioId | None = None,
         limit: int | None = None,
         cursor: str | None = None,
     ) -> list[ObservationRow]:
-        params: list[Any] = [self._project_id, attribute_key, feature_type_slug]
-        sql = f"SELECT {_O_COLUMNS} {_CURRENT_JOIN}"
+        if attribute_key is None and scenario_id is not None:
+            raise ValueError(
+                "attribute_key=None is baseline-only: a scenario overlay is "
+                "defined per attribute"
+            )
+        params: list[Any] = [self._project_id, feature_type_slug]
+        sql = (
+            f"SELECT {_O_COLUMNS} FROM observation o "
+            f"{_LINEAGE_JOIN} "
+            "JOIN feature f ON f.id = o.feature_id "
+            "WHERE o.project_id = %s AND o.is_current AND f.is_current "
+            "AND f.type_slug = %s"
+        )
+        if attribute_key is not None:
+            sql += " AND o.attribute_key = %s"
+            params.append(attribute_key)
         if scenario_id is None and cursor is not None:
             sql += (
                 " AND (o.created_at, o.id) > (SELECT created_at, id FROM observation "
@@ -242,8 +268,8 @@ class PostgresObservationRepository:
     ) -> list[ObservationRow]:
         with self._connections.connection() as conn, dict_cursor(conn) as cur:
             cur.execute(
-                f"SELECT {_COLUMNS} FROM observation "
-                "WHERE project_id = %s AND feature_id = %s AND is_current",
+                f"SELECT {_COLUMNS} FROM observation o {_LINEAGE_JOIN} "
+                "WHERE o.project_id = %s AND o.feature_id = %s AND o.is_current",
                 (self._project_id, feature_id),
             )
             rows = [_row(r) for r in cur.fetchall()]
@@ -359,11 +385,11 @@ class PostgresObservationRepository:
         conn.execute(
             "INSERT INTO observation (id, project_id, feature_id, source_id, "
             "ingestion_run_id, attribute_key, value_type, value_numeric, "
-            "value_text, value_json, unit, quality_flag, confidence, lineage_json, "
+            "value_text, value_json, unit, quality_flag, confidence, "
             "valid_from, valid_to, is_current, created_at) "
             "SELECT u.id, %s, u.feature_id, u.source_id, u.ingestion_run_id, "
             "u.attribute_key, u.value_type, u.value_numeric, u.value_text, "
-            "u.value_json, u.unit, u.quality_flag, u.confidence, u.lineage_json, "
+            "u.value_json, u.unit, u.quality_flag, u.confidence, "
             "u.valid_from, NULL, true, %s "
             "FROM unnest(%s::uuid[], %s::uuid[], %s::uuid[], %s::uuid[], %s::text[], "
             "%s::value_type[], %s::double precision[], %s::text[], %s::jsonb[], "
@@ -390,6 +416,26 @@ class PostgresObservationRepository:
                 [w.valid_from for w in writes],
             ),
         )
+        # Provenance lands in its satellite (migration 0010). Empty lineage is
+        # not stored: the readers coalesce a missing row to `{}`, so writing one
+        # would cost a row per observation to say nothing.
+        lineage = [
+            (observation_id, w.lineage_json)
+            for observation_id, w in zip(new_ids, writes, strict=True)
+            if w.lineage_json
+        ]
+        if lineage:
+            conn.execute(
+                "INSERT INTO observation_lineage "
+                "(observation_id, project_id, lineage_json) "
+                "SELECT u.id, %s, u.lineage_json "
+                "FROM unnest(%s::uuid[], %s::jsonb[]) AS u(id, lineage_json)",
+                (
+                    self._project_id,
+                    [observation_id for observation_id, _ in lineage],
+                    [Jsonb(payload) for _, payload in lineage],
+                ),
+            )
 
     def export_current_observations_parquet(self, *, output_path: Path) -> None:
         """See the port. One server-side cursor streamed into parquet."""

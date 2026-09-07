@@ -53,11 +53,25 @@ from ghsci.storage.scenario_overlay import (
     paginate_overlaid_rows,
 )
 
-_COLUMNS = (
+#: The observation row WITHOUT provenance. `lineage_json` moved to
+#: `curated.observation_lineage` in migration 0015 (Postgres 0010 is the same
+#: change in the other dialect) — it was 64% of the row and the value paths
+#: never read it. Readers that want it add `_LINEAGE_JOIN`.
+_BASE_COLUMNS = (
     "id, feature_id, source_id, ingestion_run_id, "
     "attribute_key, value_type, value_numeric, value_text, value_json, "
-    "unit, quality_flag, confidence, lineage_json, "
+    "unit, quality_flag, confidence, "
     "valid_from, valid_to, is_current, created_at"
+)
+
+#: An absent satellite row and an empty object are the same value to every
+#: reader, which is what lets 0015 store only non-empty provenance.
+_LINEAGE_SELECT = "COALESCE(ol.lineage_json, '{}') AS lineage_json"
+_LINEAGE_JOIN = "LEFT JOIN curated.observation_lineage ol ON ol.observation_id = o.id"
+
+#: Qualified with `o.` because every read now joins the satellite.
+_COLUMNS = (
+    ", ".join(f"o.{c}" for c in _BASE_COLUMNS.split(", ")) + f", {_LINEAGE_SELECT}"
 )
 
 
@@ -156,10 +170,34 @@ class DuckdbObservationRepository:
                     "created_at": [now] * n,
                 },
                 insert_sql=(
-                    f"INSERT INTO curated.observation ({_COLUMNS}) "
-                    f"SELECT {_COLUMNS} FROM _obs_bulk_insert"
+                    f"INSERT INTO curated.observation ({_BASE_COLUMNS}) "
+                    f"SELECT {_BASE_COLUMNS} FROM _obs_bulk_insert"
                 ),
             )
+            # Provenance lands in its satellite (migration 0015). Empty lineage
+            # is not stored: the readers coalesce a missing row to `{}`, so a row
+            # per observation would cost a write to say nothing.
+            lineage_pairs = [
+                (observation_id, json.dumps(write.lineage_json))
+                for observation_id, write in zip(chunk_ids, writes, strict=True)
+                if write.lineage_json
+            ]
+            if lineage_pairs:
+                bulk_insert_arrow(
+                    self._con,
+                    relation="_obs_lineage_bulk_insert",
+                    columns={
+                        "observation_id": [oid for oid, _ in lineage_pairs],
+                        "lineage_json": [payload for _, payload in lineage_pairs],
+                    },
+                    insert_sql=(
+                        "INSERT INTO curated.observation_lineage "
+                        "(observation_id, lineage_json) "
+                        "SELECT observation_id, lineage_json "
+                        "FROM _obs_lineage_bulk_insert"
+                    ),
+                )
+
             bump_generations(
                 self._con,
                 (
@@ -175,7 +213,8 @@ class DuckdbObservationRepository:
         ph = placeholders(len(new_ids))
         dicts = fetch_all_dicts(
             self._con.execute(
-                f"SELECT {_COLUMNS} FROM curated.observation WHERE id IN ({ph})",
+                f"SELECT {_COLUMNS} FROM curated.observation o "
+                f"{_LINEAGE_JOIN} WHERE o.id IN ({ph})",
                 new_ids,
             )
         )
@@ -316,12 +355,17 @@ class DuckdbObservationRepository:
     def list_current_observations(
         self,
         *,
-        attribute_key: str,
+        attribute_key: str | None = None,
         feature_type_slug: str,
         scenario_id: ScenarioId | None = None,
         limit: int | None = None,
         cursor: str | None = None,
     ) -> list[ObservationRow]:
+        if attribute_key is None and scenario_id is not None:
+            raise ValueError(
+                "attribute_key=None is baseline-only: a scenario overlay is "
+                "defined per attribute"
+            )
         clauses = [
             "o.is_current = TRUE",
             # Gate on the FEATURE's currency too: an observation can be
@@ -329,10 +373,12 @@ class DuckdbObservationRepository:
             # re-apply (different source_record_ref set). Without this,
             # indicators read stale values off retired features.
             "f.is_current = TRUE",
-            "o.attribute_key = ?",
             "f.type_slug = ?",
         ]
-        params: list[Any] = [attribute_key, feature_type_slug]
+        params: list[Any] = [feature_type_slug]
+        if attribute_key is not None:
+            clauses.append("o.attribute_key = ?")
+            params.append(attribute_key)
         # Baseline keyset pagination is evaluated by DuckDB. Scenario overlays
         # require the complete baseline and retain their compatibility path.
         if scenario_id is None and cursor is not None:
@@ -343,10 +389,11 @@ class DuckdbObservationRepository:
                 ")"
             )
             params.append(cursor)
-        column_list = ", ".join(f"o.{c}" for c in _COLUMNS.split(", "))
+        column_list = _COLUMNS
         sql = (
             f"SELECT {column_list} "
             "FROM curated.observation o "
+            f"{_LINEAGE_JOIN} "
             "JOIN curated.feature f ON f.id = o.feature_id "
             f"WHERE {' AND '.join(clauses)} ORDER BY o.created_at, o.id"
         )
@@ -418,8 +465,9 @@ class DuckdbObservationRepository:
     ) -> list[ObservationRow]:
         baseline_dicts = fetch_all_dicts(
             self._con.execute(
-                f"SELECT {_COLUMNS} FROM curated.observation "
-                "WHERE feature_id = ? AND is_current = TRUE",
+                f"SELECT {_COLUMNS} FROM curated.observation o "
+                f"{_LINEAGE_JOIN} "
+                "WHERE o.feature_id = ? AND o.is_current = TRUE",
                 [str(feature_id)],
             )
         )

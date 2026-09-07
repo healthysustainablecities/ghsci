@@ -320,12 +320,12 @@ def _apply_observations(
             "INSERT INTO observation (id, project_id, feature_id, source_id, "
             "ingestion_run_id, attribute_key, value_type, value_numeric, "
             "value_text, value_json, unit, quality_flag, confidence, "
-            "lineage_json, valid_from, valid_to, is_current, created_at) "
+            "valid_from, valid_to, is_current, created_at) "
             "SELECT u.id, %s, u.feature_id, %s, %s, %s, %s, u.value_numeric, "
-            "NULL, NULL, %s, u.quality_flag, NULL, u.lineage, %s, NULL, true, %s "
+            "NULL, NULL, %s, u.quality_flag, NULL, %s, NULL, true, %s "
             "FROM unnest(%s::uuid[], %s::uuid[], %s::double precision[], "
-            "%s::quality_flag[], %s::jsonb[]) "
-            "AS u(id, feature_id, value_numeric, quality_flag, lineage)",
+            "%s::quality_flag[]) "
+            "AS u(id, feature_id, value_numeric, quality_flag)",
             (
                 project_id,
                 str(o.source_id),
@@ -339,9 +339,28 @@ def _apply_observations(
                 feature_ids[start:stop],
                 list(o.value_numeric[start:stop]),
                 list(o.quality_flag[start:stop]),
-                [Jsonb(d or {}) for d in o.lineage_json[start:stop]],
             ),
         )
+        # Provenance to its satellite (migration 0010), windowed with its
+        # parent. Empty lineage is not stored — the readers coalesce a missing
+        # row to `{}`.
+        window_lineage = [
+            (new_ids[start + offset], payload)
+            for offset, payload in enumerate(o.lineage_json[start:stop])
+            if payload
+        ]
+        if window_lineage:
+            conn.execute(
+                "INSERT INTO observation_lineage "
+                "(observation_id, project_id, lineage_json) "
+                "SELECT u.id, %s, u.lineage_json "
+                "FROM unnest(%s::uuid[], %s::jsonb[]) AS u(id, lineage_json)",
+                (
+                    project_id,
+                    [oid for oid, _ in window_lineage],
+                    [Jsonb(payload) for _, payload in window_lineage],
+                ),
+            )
     return [
         LiteRow(
             id=new_ids[i],

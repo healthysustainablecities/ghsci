@@ -129,6 +129,14 @@ _FORWARD_DROP_ALLOWED = frozenset(
         # Empty registry table (no rows anywhere, readers deleted in #288);
         # forward re-expression of #293's baseline edit.
         "project/0013_drop_dataset_preset.sql",
+        # Drops `observation.lineage_json` AFTER copying every non-empty value
+        # into `curated.observation_lineage`, in the same migration — so this
+        # relocates provenance rather than destroying it, which is the property
+        # this list asks for. Measured motive: the column was 330 B of a 516 B
+        # row and the value paths never read it (13,227 heap pages against
+        # 4,672 for the same rows). The Postgres half is storage_postgres
+        # migration 0010.
+        "project/0015_observation_provenance_side_table.sql",
     }
 )
 
