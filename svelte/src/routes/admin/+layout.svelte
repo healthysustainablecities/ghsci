@@ -4,9 +4,9 @@
 	// which keeps its sidebar.
 	//
 	// Settings has a dozen sections and pages of forms: a vertical list is the
-	// right shape, and it costs a narrow page nothing. Administration has three
+	// right shape, and it costs a narrow page nothing. Administration has a few
 	// sections and one very wide table, and a 208px column plus its 32px gap was
-	// 240px taken from the widest thing in the app to list three links. Tabs
+	// 240px taken from the widest thing in the app to list a handful of links. Tabs
 	// spend a row of vertical space, which the table has, instead of a column of
 	// horizontal space, which it does not.
 	import type { Snippet } from 'svelte';
@@ -25,7 +25,7 @@
 		<h1 class="text-muted-foreground mb-3 text-xs font-semibold tracking-wide uppercase">
 			Administration
 		</h1>
-		<!-- `overflow-x-auto` so three tabs never wrap to a second row on a narrow
+		<!-- `overflow-x-auto` so the tabs never wrap to a second row on a narrow
 			 window: a wrapped tab row moves the content under it, which is the
 			 vertical-space argument for tabs running backwards. -->
 		<nav class="overflow-x-auto border-b" aria-label="Administration sections">

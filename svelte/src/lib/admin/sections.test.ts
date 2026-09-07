@@ -2,13 +2,14 @@ import { describe, expect, test } from 'vitest';
 
 import { adminHref, adminSections, isAdminSectionActive } from './sections';
 
-const [users, invitations, accessRequests] = adminSections;
+const [users, invitations, accessRequests, system] = adminSections;
 
 describe('which sidebar entry is current', () => {
 	test('each section owns its own route', () => {
 		expect(isAdminSectionActive(users, '/admin')).toBe(true);
 		expect(isAdminSectionActive(invitations, '/admin/invitations')).toBe(true);
 		expect(isAdminSectionActive(accessRequests, '/admin/access-requests')).toBe(true);
+		expect(isAdminSectionActive(system, '/admin/system')).toBe(true);
 	});
 
 	test("a user's detail page still belongs to Users", () => {
@@ -23,11 +24,13 @@ describe('which sidebar entry is current', () => {
 		// why the registry declares an explicit prefix instead.
 		expect(isAdminSectionActive(users, '/admin/invitations')).toBe(false);
 		expect(isAdminSectionActive(users, '/admin/access-requests')).toBe(false);
+		expect(isAdminSectionActive(users, '/admin/system')).toBe(false);
 		expect(isAdminSectionActive(invitations, '/admin')).toBe(false);
 	});
 
 	test('hrefs are unchanged', () => {
 		expect(adminHref('')).toBe('/admin');
 		expect(adminHref('invitations')).toBe('/admin/invitations');
+		expect(adminHref('system')).toBe('/admin/system');
 	});
 });
