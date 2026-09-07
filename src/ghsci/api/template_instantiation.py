@@ -139,12 +139,33 @@ class TemplateInstantiationService:
         # `(owner_id, codename)` index — a real project left behind and an error
         # that reads like corruption. Checking the mirror costs one indexed
         # lookup and is the same condition the insert would have hit.
+        #
+        # "Mid-flight" has to be VERIFIED, not assumed from the row's presence.
+        # A deletion that died before its last step — a crash, a restart, a
+        # deploy landing mid-delete — leaves exactly the same evidence as one
+        # still running, and nothing afterwards ever removes it. Refusing on the
+        # row alone then makes the template permanently uninstantiable behind a
+        # message that promises the opposite ("try again in a moment"), which is
+        # the state a deployment reached and could not leave.
+        #
+        # `project_deletion` is the authority on whether one is actually
+        # running, so ask it. If it says no, the authoritative tier's answer
+        # stands — this owner has no such project — and the mirror row is
+        # garbage from the failed attempt, cleared here through the same seam
+        # the deletion route uses.
         if self._control is not None:
             lingering = self._control.project_config.find_project_from_template(
                 owner_id, template.id
             )
             if lingering is not None:
-                raise TemplateDeletionInFlightError(template.id)
+                if (
+                    self._control.project_deletion.active_deletion_for_project(
+                        str(lingering.id)
+                    )
+                    is not None
+                ):
+                    raise TemplateDeletionInFlightError(template.id)
+                self._control.delete_project_records(str(lingering.id))
 
         origin = TemplateOrigin(
             template_id=template.id,

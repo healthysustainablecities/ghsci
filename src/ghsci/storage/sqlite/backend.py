@@ -104,6 +104,60 @@ class SqliteControlPlane:
             ProjectId(UUID(project_id))
         )
 
+    def purge_global_state(self) -> None:
+        """Delete every mutable control-plane row, preserving the schema ledger.
+
+        The control plane is deliberately retained by an online factory reset,
+        so clearing only PostgreSQL/DuckDB and the filesystem is not a reset: a
+        mirrored project or deletion operation left here can still block a new
+        template instantiation. Direct table deletes are intentional. Iterating
+        only projects would miss the standalone deletion, cache-lease, and usage
+        ledgers whose entire purpose is to outlive another row or process.
+
+        The workflow graph contains two RESTRICT cycles. Break their nullable
+        pointers first, then delete child-first in one transaction. A failure
+        rolls the whole control-plane purge back and the factory-reset endpoint
+        remains safely retryable.
+        """
+
+        with atomic(self._con):
+            # phase_runs.reused_output_id -> phase_outputs, while each output
+            # points back to its phase run. project_phase_state also retains
+            # output ids. Null the optional sides before deleting either root.
+            self._con.execute("UPDATE phase_runs SET reused_output_id = NULL")
+            self._con.execute(
+                "UPDATE project_phase_state SET current_output_id = NULL, "
+                "invalidated_by_output_id = NULL"
+            )
+
+            for table in (
+                "workflow_phase_invalidations",
+                "project_phase_state",
+                "phase_outputs",
+                # Cascades phase/task rows, dependencies, attempts,
+                # performance rows, and workflow events.
+                "workflow_runs",
+                "incidents",
+                "cache_project_sources",
+                # Cascades transfer assets.
+                "ownership_transfer_operation",
+                "legacy_upload_mapping",
+                "project_layers_manifest",
+                "project_config_snapshot",
+                "projects",
+                # No FK to projects by design: this ledger outlives them.
+                "project_deletion_operation",
+                "cache_leases",
+            ):
+                self._con.execute(f'DELETE FROM "{table}"')
+
+            # The active-generation selector and generation parent form the
+            # cache catalog's own deferred cycle.
+            self._con.execute("UPDATE cache_artifacts SET active_generation_id = NULL")
+            self._con.execute("DELETE FROM cache_artifacts")
+            self._con.execute("DELETE FROM cache_sources")
+            self._con.execute("DELETE FROM user_storage_usage")
+
     @property
     def path(self) -> Path:
         return self._path
