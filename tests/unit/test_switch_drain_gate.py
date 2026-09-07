@@ -173,3 +173,69 @@ def test_the_refusal_escape_hatch_proceeds_but_says_so(tmp_path: Path) -> None:
     assert "rc=0" in out, out
     assert "NOT in force" in out
     assert "drained" in out
+
+
+def _signal_switch(tmp_path: Path, signal_name: str) -> tuple[bool, str]:
+    """Signal a shell running switch.sh's OWN cleanup and traps.
+
+    Returns (marker still there?, stdout). The cleanup body and every trap line
+    are lifted from the script rather than retyped, so narrowing them back fails
+    here instead of passing against a copy of what used to run on the box.
+    """
+
+    body = _SWITCH.read_text()
+    start = body.index("cleanup() {")
+    end = body.index("\n", body.rindex("trap ", start, body.index('if [ "${1:-}"'))) + 1
+    cleanup_and_traps = body[start:end]
+
+    stub_dir = tmp_path / "bin"
+    stub_dir.mkdir()
+    # cleanup shells out to the watchdog timer, which is not this test's subject
+    # and is not installed on a dev machine.
+    for stub in ("sudo", "systemctl"):
+        (stub_dir / stub).write_text("#!/usr/bin/env bash\nexit 0\n")
+        (stub_dir / stub).chmod(0o755)
+
+    marker = tmp_path / "marker"
+    marker.write_text("")
+    script = f"""
+set -uo pipefail
+MARKER="{marker}"
+{cleanup_and_traps}
+( sleep 0.3; kill -{signal_name} $$ ) &
+sleep 5
+echo SWITCH-KEPT-GOING
+"""
+    proc = subprocess.run(
+        ["bash", "-c", script],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        env={**os.environ, "PATH": f"{stub_dir}:{os.environ['PATH']}"},
+    )
+    return marker.exists(), proc.stdout
+
+
+@pytest.mark.skipif(shutil.which("bash") is None, reason="bash required")
+@pytest.mark.parametrize("signal_name", ["TERM", "INT"])
+def test_a_signalled_switch_clears_the_marker_and_stops(
+    tmp_path: Path, signal_name: str
+) -> None:
+    """A cancelled deploy must not leave the box refusing every write, and must
+    not carry on switching either.
+
+    The marker goes up BEFORE the drain, so a run that dies holding it strands
+    the whole host: every mutating request is refused until the next successful
+    deploy. That is how production wedged — one cancelled run, then "a factory
+    reset is in progress" on every attempt to create a project.
+
+    The second assertion is the subtle one. Trapping the signals with `cleanup`
+    itself looks equivalent and is not: bash RESUMES the script after a handler
+    returns, so the cleanup would run and the switch would then flip the symlink
+    anyway — a cancel that deploys. The handlers must exit.
+    """
+
+    still_blocked, out = _signal_switch(tmp_path, signal_name)
+
+    assert not still_blocked, "the admission marker outlived the signalled switch"
+    assert "SWITCH-KEPT-GOING" not in out, out
