@@ -61,6 +61,22 @@ cleanup() {
   fi
 }
 trap cleanup EXIT
+# Signals have to EXIT rather than fall through. Bash resumes the script exactly
+# where it left off once a handler returns, so trapping INT/TERM with `cleanup`
+# itself — the shape release.sh uses, which it can afford because ITS handler
+# ends in `exit "$rc"` — would run the cleanup and then carry on switching, and a
+# cancelled deploy would flip the symlink anyway. Exiting here routes through the
+# EXIT trap above, so cleanup still runs exactly once.
+#
+# Trapping them explicitly at all, rather than leaning on the EXIT trap: whether
+# a bare EXIT trap fires for a signalled shell is bash-version dependent, and
+# this runs on whatever bash the runner has. Being explicit does not rely on it.
+#
+# This narrows the window; it does not close it. SIGKILL cannot be trapped, so a
+# hard-killed run still strands the marker — which is why deploy.sh removes it
+# unconditionally on the next run, and why that belt-and-braces stays.
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 if [ "${1:-}" = "--rollback" ]; then
   PREV="$(cat "$APP_DIR/.previous-release" 2>/dev/null || true)"
