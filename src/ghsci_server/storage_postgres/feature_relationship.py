@@ -73,10 +73,30 @@ _BASELINE = "WHERE project_id = %s AND is_current AND scenario_id IS NULL"
 # Both endpoints joined on currency. A relationship row can be current while a
 # parent or child feature was retired by an orphaning re-apply, and without these
 # joins those dangling rows leak into indicator grouping.
+#
+# Every join to `feature` in this module also carries `project_id`, and that is
+# load-bearing rather than decorative. Since 0011 `feature` is partitioned by
+# `project_id` with a `(project_id, id)` primary key and NO index on `id` alone,
+# so naming only `id` gives the planner neither the key nor partition pruning:
+# it visits EVERY project's partition, and the cost grows with the number of
+# projects the deployment holds rather than with the size of the one being read.
+#
+# Measured on the deployment: the orphan-retire UPDATE below sat `active` for 29
+# minutes on a metro region with the Python worker idle at 6% CPU waiting on it.
+# Locally, adding the predicate took that statement's endpoint sub-plan from
+# cost 9010.51 to 16.90 — full index scans of every partition becoming one
+# `(project_id, id)` lookup each.
+#
+# It cannot change any result: `feature_id` implies its project, and since 0011
+# the foreign key is composite, so an edge's endpoints are guaranteed to be in
+# its own project. The predicate only tells the planner what the schema already
+# guarantees.
 _ENDPOINTS_CURRENT = (
     "FROM feature_relationship r "
-    "JOIN feature pf ON pf.id = r.parent_feature_id AND pf.is_current "
-    "JOIN feature cf ON cf.id = r.child_feature_id AND cf.is_current "
+    "JOIN feature pf ON pf.project_id = r.project_id "
+    "AND pf.id = r.parent_feature_id AND pf.is_current "
+    "JOIN feature cf ON cf.project_id = r.project_id "
+    "AND cf.id = r.child_feature_id AND cf.is_current "
     "WHERE r.project_id = %s AND r.is_current AND r.scenario_id IS NULL "
     "AND r.relationship_kind = %s"
 )
@@ -304,9 +324,11 @@ class PostgresFeatureRelationshipRepository:
             rows = conn.execute(
                 "SELECT r.parent_feature_id, count(*) "
                 "FROM feature_relationship r "
-                "JOIN feature pf ON pf.id = r.parent_feature_id AND pf.is_current "
+                "JOIN feature pf ON pf.project_id = r.project_id "
+                "AND pf.id = r.parent_feature_id AND pf.is_current "
                 "  AND pf.type_slug = %s "
-                "JOIN feature cf ON cf.id = r.child_feature_id AND cf.is_current "
+                "JOIN feature cf ON cf.project_id = r.project_id "
+                "AND cf.id = r.child_feature_id AND cf.is_current "
                 "  AND cf.type_slug = %s "
                 "WHERE r.project_id = %s AND r.is_current AND r.scenario_id IS NULL "
                 "AND r.relationship_kind = %s GROUP BY r.parent_feature_id",
@@ -526,6 +548,9 @@ class PostgresFeatureRelationshipRepository:
         `NOT EXISTS` twice rather than the baseline's two `NOT IN` subqueries:
         the two forms differ when the inner set contains a NULL, and an
         anti-join is what the planner can drive from the endpoint indexes.
+
+        Both probes carry `f.project_id = r.project_id`, and it is load-bearing
+        rather than decorative — see the module note on partition pruning.
         """
         clause = "AND relationship_kind = %s " if kind is not None else ""
         params: list[Any] = [now, self._project_id, *([kind] if kind else [])]
@@ -534,9 +559,11 @@ class PostgresFeatureRelationshipRepository:
             "WHERE r.project_id = %s AND r.is_current AND r.scenario_id IS NULL "
             f"{clause}AND ("
             "  NOT EXISTS (SELECT 1 FROM feature f "
-            "              WHERE f.id = r.parent_feature_id AND f.is_current) "
+            "              WHERE f.project_id = r.project_id "
+            "                AND f.id = r.parent_feature_id AND f.is_current) "
             "  OR NOT EXISTS (SELECT 1 FROM feature f "
-            "                 WHERE f.id = r.child_feature_id AND f.is_current))",
+            "                 WHERE f.project_id = r.project_id "
+            "                   AND f.id = r.child_feature_id AND f.is_current))",
             params,
         )
         return int(cur.rowcount or 0)
