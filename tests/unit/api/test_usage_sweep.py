@@ -46,7 +46,7 @@ class FakeCoordinator:
         ordinal = self.entered
         self.entered += 1
         if ordinal in self.refuse_on:
-            raise MaintenanceInProgressError("busy")
+            raise MaintenanceInProgressError()
         try:
             yield None
         finally:

@@ -1,7 +1,12 @@
 name: deploy
 
 # Auto-deploy main to the hpc4ai server via a self-hosted runner ON that box.
-# Runs ONLY AFTER the CI workflow succeeds on main — so a red build never ships.
+# Runs after the CI workflow succeeds on main. That gate is ORDERING, not the
+# safety property: it is unreachable whenever GitHub-hosted runners are not
+# running our jobs, and the workflow_dispatch path below bypasses it by design.
+# The gate that actually stops a red build is in deploy/release.sh (step 3/12),
+# which runs `make lint type-check test-fast` on the runner before anything is
+# built or switched — so BOTH paths are gated, including manual redeploys.
 # The frontend is covered too: deploy.sh runs `npm run build`, so a broken
 # frontend fails the deploy before the restart. No actions/checkout — deploy.sh
 # self-updates /opt/ghsci. See docs/DEPLOY.md and deploy/deploy.sh.
@@ -14,7 +19,8 @@ on:
     workflows: ["CI"] # the `name:` of .github/workflows/ci.yml (runs on every push to main)
     types: [completed]
     branches: [main]
-  workflow_dispatch: # manual redeploy from the Actions tab (bypasses the gate)
+  workflow_dispatch: # manual redeploy from the Actions tab (skips the CI
+    # ordering gate above; release.sh's own gate still applies)
     inputs:
       allow_refused_probe:
         description: >-
