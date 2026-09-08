@@ -162,6 +162,16 @@ def test_the_cli_loader_leaves_the_environment_as_it_found_it(
     the settings object.
     """
 
+    # Both inputs to the resolution are pinned, because the ASSERTION is about
+    # what the loader resolves — and `load_env_file` is documented
+    # environment-wins, over `[GHSCI_APP_DIR/.env, ./.env]` with GHSCI_APP_DIR
+    # defaulting to /opt/ghsci. Left ambient, this test reads whatever the host
+    # happens to be: on a machine that IS a GHSCI deployment it resolved
+    # production's `enforced` and failed, which is a true statement about that
+    # box and says nothing about the loader. Pinning them is not the test
+    # avoiding reality; the environment-wins rule has its own test above.
+    monkeypatch.delenv("GHSCI_AUTH__MODE", raising=False)
+    monkeypatch.setenv("GHSCI_APP_DIR", str(tmp_path / "app"))
     monkeypatch.chdir(tmp_path)
     _env_file(tmp_path, "GHSCI_AUTH__MODE=bootstrap\n")
     before = dict(os.environ)
