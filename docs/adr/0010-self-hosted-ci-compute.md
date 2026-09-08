@@ -92,9 +92,26 @@ contention is now a real consideration rather than someone else's problem. Two
 constraints have to be satisfied before `CI_RUNNER_LABELS` is set, and neither
 is optional:
 
-- **Docker**, for the `services:` block in the `indicator-perf` postgres leg
-  (`postgis/postgis:17-3.5`). Without a container runtime that job fails. The
-  alternative — pointing CI at the box's own cluster — is rejected: CI must not
+- **A Postgres for the `indicator-perf` postgres leg** — *not* a container
+  runtime. This ADR originally named Docker here, and that was wrong. Service
+  containers require the runner user to be in the `docker` group, which is
+  root-equivalent: `docker run -v /:/host` reads and writes the whole
+  filesystem as root. On a host that also serves production that hands every
+  pull request the deploy user's keys, `/opt/ghsci/.env` and the databases —
+  giving back through the side door exactly the separation decision 3 exists to
+  create. Docker is therefore **rejected on the production host**, not pending.
+
+  What the job actually needs is a DSN: it certifies the Postgres storage
+  adapter, so it needs a live Postgres, and `services:` was only ever one way
+  to conjure one. A repository variable `GHSCI_CI_POSTGRES_DSN` supplies it — a variable and
+  not a secret, because `jobs.<job_id>.services` has no access to the `secrets`
+  context, so it carries no password and the runner authenticates from a local
+  `~/.pgpass`. The workflow falls
+  back to the service container when that secret is unset, so `ubuntu-latest`
+  is unaffected. The DSN is expected to be loopback, which keeps it a contract
+  every runner satisfies locally rather than the address of one machine.
+
+  Isolation is a dedicated role and database, not a shared one: CI must not
   share a database with anything that matters.
 - **Disk headroom.** The box was last measured at 92% full. Pip caches, npm
   caches, checkouts and container images are not free, and a full disk takes
