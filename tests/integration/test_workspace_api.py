@@ -12,7 +12,10 @@ from ghsci.api import create_app
 from ghsci.storage.ids import ProjectId
 from ghsci.testing import make_project_config
 from tests._support.duckdb_backend import duckdb_backend
-from tests._support.workflow_plane import attach_workflow_plane
+from tests._support.workflow_plane import (
+    attach_workflow_plane,
+    open_running_data_preparation,
+)
 
 
 @pytest.mark.integration
@@ -122,3 +125,39 @@ def test_projection_read_failure_is_not_translated_to_absent(
 
         assert response.status_code == 500
         assert response.json()["code"] == "internal_error"
+
+
+@pytest.mark.integration
+def test_a_running_data_preparation_reports_its_layers_as_updating(
+    tmp_path: Path,
+) -> None:
+    """The signal the Explore map clears itself on.
+
+    While a phase rebuilds them, the layers on screen are the PREVIOUS
+    generation's — about to be replaced. The map withholds them for the
+    duration and puts them back when the new generation publishes, and the
+    only thing it keys that on is this status. Nothing covered it, so the
+    frontend's clearing behaviour rested on an untested string.
+
+    Per COMPONENT, deliberately: a data-preparation run says nothing about the
+    indicators, which are reported stale rather than updating so an indicator
+    run does not blank the input layers too.
+    """
+
+    with duckdb_backend(tmp_path) as backend:
+        project_id = ProjectId(uuid4())
+        config = make_project_config()
+        backend.project_config.save_draft(
+            project_id,
+            name=config.name,
+            codename=config.codename,
+            config=config.model_dump(mode="json"),
+            create_if_absent=True,
+        )
+        app = attach_workflow_plane(create_app(backend), tmp_path)
+        open_running_data_preparation(app.state.control_plane, project_id)
+        client = TestClient(app)
+
+        body = client.get(f"/api/v1/projects/{project_id}/workspace").json()
+
+        assert body["prepared_layers"]["status"] == "updating", body["prepared_layers"]
