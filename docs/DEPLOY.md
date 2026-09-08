@@ -301,14 +301,17 @@ why a container runtime does not belong on this host):
 ```sql
 CREATE ROLE ghsci_ci LOGIN PASSWORD '<choose one>';
 CREATE DATABASE ghsci_cert OWNER ghsci_ci;
--- Migration 0006 creates the cluster-global runtime role `ghsci_app` and, as
--- its own header says, "role provisioning stays a deploy step". A superuser
--- container got away with letting the migration mint it; `ghsci_ci` is not one,
--- and the alternative — granting CI CREATEROLE for a privilege it uses exactly
--- once — is the wrong trade. It has no password, so nothing can connect as it;
--- the certification only needs it to exist as a grant target, and 0006 swallows
--- `duplicate_object`, so this is a no-op when it already exists.
-CREATE ROLE ghsci_app NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS LOGIN;
+-- Migration 0006 attempts CREATE ROLE ghsci_app unconditionally, so the role
+-- running migrations needs CREATEROLE — the `services:` container passed only
+-- because it connected as superuser. Pre-creating ghsci_app does NOT avoid
+-- this: Postgres checks privilege BEFORE existence, so an unprivileged migrator
+-- gets insufficient_privilege (42501), which 0006's handler does not catch (it
+-- catches duplicate_object and unique_violation). And 0006 cannot be edited —
+-- migrations are checksum-locked and production has already run it.
+--
+-- Since PG16 CREATEROLE is bounded: the grantee administers only roles it
+-- creates, cannot mint superusers, and cannot touch ghsci_app or postgres.
+ALTER ROLE ghsci_ci CREATEROLE;
 ```
 
 Then, in the `ghsci_cert` database (`\c ghsci_cert`, or `psql -d ghsci_cert`):
