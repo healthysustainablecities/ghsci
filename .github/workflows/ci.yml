@@ -277,12 +277,21 @@ jobs:
     # specific machine — add a second runner and it uses its own Postgres, with
     # nothing in the workflow to change.
     #
+    # A REPOSITORY VARIABLE, not a secret: the context availability table gives
+    # `jobs.<job_id>.services` github/needs/strategy/matrix/vars/inputs and NOT
+    # secrets, so a `secrets.*` reference here is a workflow validation error —
+    # the run fails in 0s with no jobs and "workflow file issue", which names
+    # neither the key nor the context. It therefore carries NO password: the
+    # runner authenticates from a 0600 ~/.pgpass owned by the runner user, so
+    # the credential stays on the machine that uses it and the variable is only
+    # ever a loopback address.
+    #
     # NOTE the empty-string trap in `a && b || c`: '' is falsy, so a branch that
     # yields '' falls through to `c`. Hence the condition is written so the
     # NON-empty value is the `&&` branch.
     services:
       postgis:
-        image: ${{ secrets.GHSCI_CI_POSTGRES_DSN == '' && (matrix.pg-image || '') || '' }}
+        image: ${{ vars.GHSCI_CI_POSTGRES_DSN == '' && (matrix.pg-image || '') || '' }}
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -296,7 +305,7 @@ jobs:
           --health-retries 12
     env:
       # The configured Postgres if there is one, else the service container's.
-      GHSCI_TEST_POSTGRES_DSN: ${{ matrix.backend == 'postgres' && (secrets.GHSCI_CI_POSTGRES_DSN || 'postgresql://postgres:postgres@127.0.0.1:5432/ghsci_cert') || '' }}
+      GHSCI_TEST_POSTGRES_DSN: ${{ matrix.backend == 'postgres' && (vars.GHSCI_CI_POSTGRES_DSN || 'postgresql://postgres:postgres@127.0.0.1:5432/ghsci_cert') || '' }}
     steps:
       # Full history: the timing gate compares this commit against its merge
       # base, and a shallow clone has no merge base to find.

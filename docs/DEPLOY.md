@@ -305,11 +305,20 @@ CREATE DATABASE ghsci_cert OWNER ghsci_ci;
 CREATE EXTENSION IF NOT EXISTS postgis;
 ```
 
-Then record it as a secret, loopback so every runner resolves its own:
+Keep the password on the machine, in the runner user's `~/.pgpass`, so it never
+enters GitHub at all:
 
 ```bash
-gh secret set GHSCI_CI_POSTGRES_DSN --repo healthysustainablecities/ghsci \
-  --body 'postgresql://ghsci_ci:<password>@127.0.0.1:5433/ghsci_cert'
+sudo -u ghsci-ci sh -c 'umask 077; echo "127.0.0.1:5433:ghsci_cert:ghsci_ci:<password>" > ~/.pgpass'
+```
+
+Then record the passwordless, loopback DSN as a repository **variable** — not a
+secret: `jobs.<job_id>.services` has no access to the `secrets` context, so a
+`secrets.*` reference there fails the whole workflow at validation:
+
+```bash
+gh variable set GHSCI_CI_POSTGRES_DSN --repo healthysustainablecities/ghsci \
+  --body 'postgresql://ghsci_ci@127.0.0.1:5433/ghsci_cert'
 ```
 
 Unset, CI falls back to a `services:` container and needs Docker — which is why

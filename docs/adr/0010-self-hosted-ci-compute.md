@@ -103,7 +103,10 @@ is optional:
 
   What the job actually needs is a DSN: it certifies the Postgres storage
   adapter, so it needs a live Postgres, and `services:` was only ever one way
-  to conjure one. `GHSCI_CI_POSTGRES_DSN` supplies it, and the workflow falls
+  to conjure one. A repository variable `GHSCI_CI_POSTGRES_DSN` supplies it — a variable and
+  not a secret, because `jobs.<job_id>.services` has no access to the `secrets`
+  context, so it carries no password and the runner authenticates from a local
+  `~/.pgpass`. The workflow falls
   back to the service container when that secret is unset, so `ubuntu-latest`
   is unaffected. The DSN is expected to be loopback, which keeps it a contract
   every runner satisfies locally rather than the address of one machine.
