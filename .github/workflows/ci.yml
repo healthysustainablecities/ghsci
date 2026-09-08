@@ -41,7 +41,7 @@ env:
 jobs:
   decorator-unit:
     name: Tier 1+2 (decorator + unit)
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
@@ -90,7 +90,7 @@ jobs:
 
   contract:
     name: Tier 3 (DuckDB repository contracts)
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
@@ -131,7 +131,7 @@ jobs:
 
   lockfiles:
     name: Lockfiles resolve (deploy parity)
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
@@ -177,7 +177,7 @@ jobs:
 
   lint-and-type-check:
     name: Lint + type-check (every PR)
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
     timeout-minutes: 5
     if: github.event_name == 'pull_request'
     steps:
@@ -205,7 +205,7 @@ jobs:
 
   pre-merge:
     name: + Tier 4 (pre-merge / labeled PRs)
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
     timeout-minutes: 15
     if: |
       github.event_name == 'pull_request' &&
@@ -248,7 +248,7 @@ jobs:
   # empty-image expression.
   indicator-perf:
     name: Indicator performance (${{ matrix.backend }} certification)
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
     timeout-minutes: ${{ matrix.timeout }}
     strategy:
       fail-fast: false
