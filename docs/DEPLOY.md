@@ -293,6 +293,29 @@ deploy user or onto an account that has sudo:
 sudo deploy/install-ci-runner.sh "$(gh api -X POST repos/healthysustainablecities/ghsci/actions/runners/registration-token --jq .token)"
 ```
 
+The `indicator-perf` postgres leg certifies the Postgres storage adapter — the
+one the server edition actually runs — so it needs a live Postgres. Give CI its
+own role and database on the existing cluster (**not** Docker; see ADR 0010 on
+why a container runtime does not belong on this host):
+
+```sql
+CREATE ROLE ghsci_ci LOGIN PASSWORD '<choose one>';
+CREATE DATABASE ghsci_cert OWNER ghsci_ci;
+\c ghsci_cert
+CREATE EXTENSION IF NOT EXISTS postgis;
+```
+
+Then record it as a secret, loopback so every runner resolves its own:
+
+```bash
+gh secret set GHSCI_CI_POSTGRES_DSN --repo healthysustainablecities/ghsci \
+  --body 'postgresql://ghsci_ci:<password>@127.0.0.1:5433/ghsci_cert'
+```
+
+Unset, CI falls back to a `services:` container and needs Docker — which is why
+this is the supported path on a host that also serves production. A Melbourne
+certification writes real data, so check `df -h` first.
+
 Confirm it came up, then throw the switch:
 
 ```bash
