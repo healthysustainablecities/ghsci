@@ -121,3 +121,40 @@ def _adopt_local_postgres_if_present() -> None:
 
 
 _adopt_local_postgres_if_present()
+
+
+# --- isolation from a host that is itself a deployment -----------------------
+#
+# Two settings resolve to machine-global ABSOLUTE paths: `auth.sentinel_path`
+# defaults to /opt/ghsci/.auth-enforced, and `default_env_paths()` reads
+# `GHSCI_APP_DIR/.env` with GHSCI_APP_DIR defaulting to /opt/ghsci. On an
+# ordinary laptop neither exists and the suite is hermetic by accident. On a
+# machine that IS a GHSCI deployment — the server, now that CI and the release
+# gate both run there — the suite reads PRODUCTION's activation sentinel and
+# .env, and tests fail with statements that are true of the host and say
+# nothing about the code. That cost two deploys and a CI run before it was
+# understood.
+#
+# Redirect both at an empty directory, unless the caller has already chosen —
+# `setdefault`, so a test's own monkeypatch and a deliberate override both
+# still win. Module level, like the postgres adoption above, so each xdist
+# worker resolves it the same way.
+
+
+def _isolate_from_any_local_deployment() -> None:
+    import atexit
+    import os
+    import shutil
+    import tempfile
+
+    if "GHSCI_APP_DIR" not in os.environ:
+        app_dir = tempfile.mkdtemp(prefix="ghsci-test-app-")
+        atexit.register(shutil.rmtree, app_dir, True)
+        os.environ["GHSCI_APP_DIR"] = app_dir
+    os.environ.setdefault(
+        "GHSCI_AUTH__SENTINEL_PATH",
+        os.path.join(os.environ["GHSCI_APP_DIR"], ".auth-enforced"),
+    )
+
+
+_isolate_from_any_local_deployment()
