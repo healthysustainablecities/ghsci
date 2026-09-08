@@ -26,6 +26,7 @@ from psycopg.types.json import Jsonb
 from ghsci.loaders.columnar import ColumnarCuratedBatch, LiteRow
 from ghsci.storage.errors import CycleDetectedError, PreconditionFailedError
 from ghsci.storage.ids import new_row_id
+from ghsci_server.storage_postgres._partitions import analyze_project_partition
 from ghsci_server.storage_postgres.input_generation import (
     bump_generations,
     feature_term,
@@ -269,6 +270,11 @@ def _apply_features(
             ),
         )
 
+    if insert_pos:
+        # Before the first row of any dependent table: their FK checks plan
+        # against this partition and must see it populated.
+        analyze_project_partition(conn, project_id, "feature")
+
     applied_rows: list[LiteRow] = []
     if batch.materialize_applied_rows:
         applied_rows = [
@@ -341,6 +347,10 @@ def _apply_observations(
                 list(o.quality_flag[start:stop]),
             ),
         )
+        if start == 0:
+            # Before the first lineage row: its FK check plans against this
+            # partition and must see it populated (analyze_project_partition).
+            analyze_project_partition(conn, project_id, "observation")
         # Provenance to its satellite (migration 0010), windowed with its
         # parent. Empty lineage is not stored — the readers coalesce a missing
         # row to `{}`.
