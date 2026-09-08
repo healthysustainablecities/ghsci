@@ -1,0 +1,140 @@
+# 10. CI compute is self-hosted, and the deploy gate does not depend on CI
+
+- **Status:** Proposed — 2026-09-08
+- **Date:** 2026-09-08
+- **Deciders:** Rossano (owner)
+- **Related:** ADR 0006 (production readiness), `docs/DEPLOY.md` (runner
+  provisioning), `.github/workflows/ci.yml`, `deploy/release.sh`
+
+## Context
+
+Since 2026-08-24 every job on a GitHub-**hosted** runner fails in 2–4 seconds
+with an empty step list and `runner: ""`. The annotation is a billing one, not a
+code one. Hosted minutes are not going to be funded — that is a settled
+constraint, not a problem to solve — so a design that assumes them is a design
+that does not run.
+
+Two distinct failures follow from that, and they are worth separating because
+only one of them is about CI:
+
+1. **No verification.** Nothing runs the test suite on a branch. Three defects
+   reached `main` unnoticed: two `ruff I001` violations (#379), a template
+   preview stale against its own template, and a keyword-only signature change
+   in #380 whose test caller was never updated. None is subtle; all three are
+   caught by `make lint type-check test-fast` in under two minutes.
+
+2. **The deploy gate failed open.** `deploy.yml` gates the automatic path on
+   `workflow_run: CI success`. With CI unable to run, that condition is
+   permanently false and every automatic deploy concludes *skipped* — while
+   `workflow_dispatch`, the path an operator reaches for precisely when the
+   automatic one is stuck, bypasses the condition by construction. The only
+   deploy route that worked was the one with no gate on it.
+
+The second is the more serious of the two, and it is not a CI problem. A safety
+property that is implemented as a condition on another workflow inherits that
+workflow's availability. It was off exactly when it was needed.
+
+Meanwhile the project already owns CI-capable compute and already uses it: the
+`[self-hosted, ghsci]` runner on the hpc4ai box ran a 22-minute deploy job on
+2026-09-08 while every `ubuntu-latest` job in the same repository was refused.
+GitHub meters hosted runners; self-hosted runners are unmetered, on private
+repositories included. The capability was never missing, only unused for CI.
+
+## Decision
+
+**1. CI executes on self-hosted runners. GitHub keeps the control plane.**
+Pull requests, required checks, `workflow_run` and the Actions UI are worth
+keeping; only the compute moves. This is the ordinary answer for an
+organisation with its own hardware, not a workaround.
+
+**2. Runner selection is a repository variable, not an edit.**
+Every hosted job now reads:
+
+```yaml
+runs-on: ${{ fromJSON(vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
+```
+
+Setting `CI_RUNNER_LABELS` to `["self-hosted","ghsci-ci"]` moves all 14 jobs;
+unsetting it moves them back. The fallback means this commit changes no
+behaviour on its own, and a bad runner is one variable away from being reverted
+rather than a revert commit away.
+
+**3. CI and deploy are separate privilege tiers with separate labels.**
+The existing `ghsci` runner holds scoped `sudo` for `systemctl` and is the
+identity that can switch a release. CI runs branch code — for any collaborator,
+on any branch — and must never land there. CI gets its own label
+(`ghsci-ci`), its own unprivileged user, no sudoers entry, and no access to
+the deploy secrets. This is the one property of this ADR that must not be
+traded away for convenience: merging the two tiers turns every PR into a
+remote-code-execution path onto the production host.
+
+**4. The release gate lives in `release.sh`, not in a workflow condition.**
+`deploy/release.sh` runs `make lint type-check test-fast` against a copy of the
+candidate, in a throwaway venv, before the wheel or the frontend is built and
+long before `switch.sh` is reached. Both deploy paths — automatic and manual —
+pass through it, because both build a release.
+
+This is the architectural correction, and it is deliberately independent of
+everything above: **the deploy stays gated even if CI is unavailable again**,
+because the gate no longer runs at the CI provider. The `workflow_run` condition
+in `deploy.yml` is retained for *ordering*, so main does not deploy while its
+checks are still running; it is no longer load-bearing for correctness.
+
+## Consequences
+
+**What improves.** Verification returns at no cost. The automatic deploy path
+becomes reachable again, so merges to `main` ship without a manual dispatch. The
+deploy gate becomes provider-independent, which is a property the pipeline never
+had — not even before the billing failure.
+
+**What this costs.** CI load lands on hardware that also serves production, so
+contention is now a real consideration rather than someone else's problem. Two
+constraints have to be satisfied before `CI_RUNNER_LABELS` is set, and neither
+is optional:
+
+- **Docker**, for the `services:` block in the `indicator-perf` postgres leg
+  (`postgis/postgis:17-3.5`). Without a container runtime that job fails. The
+  alternative — pointing CI at the box's own cluster — is rejected: CI must not
+  share a database with anything that matters.
+- **Disk headroom.** The box was last measured at 92% full. Pip caches, npm
+  caches, checkouts and container images are not free, and a full disk takes
+  production down with it, not just CI. A quota on the CI user's tree is the
+  minimum; a separate volume is better.
+
+If either cannot be met on the production host, the CI runner belongs on a
+different machine. Nothing in this decision requires the two runners to be on
+the same box — only that they are distinct identities.
+
+**Security.** The repository is private and has no forks, so the classic
+"fork PR runs on your infrastructure" attack does not apply today. That is a
+property of the current repository, not of the design, and it is exactly the
+property that changes silently if the repository is ever made public. The
+unprivileged CI user and the label split are what make that change survivable.
+
+**What is deliberately not done.** No ephemeral-runner controller (ARC,
+Kubernetes) — one machine does not justify a control plane. No migration off
+GitHub. No job containerisation beyond the existing `services:` usage; a runner
+user with a clean workspace is enough at this scale, and `container:` per job is
+the next step if state leakage between runs ever shows up in a failure.
+
+## Alternatives considered
+
+**Fund hosted minutes.** Out of scope by decision, and it would leave failure
+mode (2) in place regardless: the gate would still be a condition on another
+workflow's availability.
+
+**Move to another forge (Forgejo/Gitea Actions, GitLab CI).** Solves compute,
+and both are credible self-hosted CI systems. Rejected as disproportionate: it
+migrates issues, pull requests, review history and every workflow file to solve
+a problem that a runner registration solves, and it trades a metered dependency
+for an operational one — a forge is now a service *this project* has to keep up.
+
+**Drop server-side CI; rely on the pre-commit hook and local `make`.** Rejected.
+The hook covers Python only — nothing runs `prettier` over `svelte/` — and a
+local gate is unenforceable by construction: it verifies what the author chose
+to run, on the author's machine. The three defects above reached `main` under
+exactly that regime.
+
+**Gate the deploy on a longer timeout / manual verification instead.** Rejected:
+it makes correctness a matter of operator discipline during the one activity —
+shipping — where discipline is least available.

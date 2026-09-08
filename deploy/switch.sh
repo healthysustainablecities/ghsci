@@ -178,10 +178,28 @@ sudo systemctl stop ghsci-watchdog.timer
 : > "$MARKER"
 
 say "draining (up to ${DRAIN_TIMEOUT_S}s)"
-# Three independent signals, because none alone is sufficient:
+# What is actually holding the drain. The loop used to print a bare count, which
+# is the one thing that cannot be acted on: "workers=1" for fifteen minutes is
+# indistinguishable between a legitimate multi-hour run and a stray process no
+# parent will ever reap, and telling them apart needed shell access on the box.
+# PPID and ELAPSED settle it in the deploy log itself.
+describe_workers() {
+  for pid in $worker_pids; do
+    ps -o pid=,ppid=,etime=,args= -p "$pid" 2>/dev/null | awk '
+      { orphan = ($2 == 1) ? "  <-- ORPHAN (parent is init; will never be reaped)" : ""
+        printf "     pid=%s ppid=%s elapsed=%s%s\n", $1, $2, $3, orphan }'
+  done
+}
+
+# Two independent signals, because neither alone is sufficient:
 #   1. the API's own lease count   — in-flight mutating requests
-#   2. durable in-flight run rows  — a run whose worker outlives its request
-#   3. the process table           — a worker the global DB has not caught up on
+#   2. the process table           — a worker outlives the request that started
+#      it, so a run in flight shows up here long after its lease is released
+#
+# (An earlier version of this comment claimed a third signal, durable in-flight
+# run rows. No such check exists here — and a comment describing a gate that is
+# not in the code is worse than no comment, because the missing coverage reads
+# as covered.)
 deadline=$(( $(date +%s) + DRAIN_TIMEOUT_S ))
 # An API that does not ANSWER is not the same as one that answers without
 # seeing the marker, and conflating them is how a failed start locks the box
@@ -242,11 +260,19 @@ while :; do
   fi
   # Checked either way: a worker outlives the request that started it, so the
   # process table is the signal that survives the API being gone.
-  workers="$(pgrep -fc 'ghsci\.orchestration\.worker' || true)"
+  worker_pids="$(pgrep -f 'ghsci\.orchestration\.worker' || true)"
+  workers="$(printf '%s\n' "$worker_pids" | grep -c '[0-9]' || true)"
   if [ "${leases:-1}" = "0" ] && [ "${workers:-0}" = "0" ]; then
     break
   fi
-  [ "$(date +%s)" -lt "$deadline" ] || die "drain timed out (leases=${leases:-?} workers=${workers:-?})"
+  [ "$(date +%s)" -lt "$deadline" ] || die "drain timed out after ${DRAIN_TIMEOUT_S}s
+   (leases=${leases:-?} workers=${workers:-?}). Still holding the drain:
+$(describe_workers)
+   A worker whose PARENT is 1 is an orphan: the API that spawned it is gone, so
+   nothing will ever reap it and waiting longer cannot help — kill it by PID and
+   re-run. A worker with a live parent and a short ELAPSED is a real run; give it
+   room with GHSCI_DRAIN_TIMEOUT_S (the 'drain_timeout_s' input on a manual
+   redeploy), or cancel the run and re-run the deploy."
   echo "    leases=${leases:-?} workers=${workers:-0} — waiting"
   sleep 3
 done

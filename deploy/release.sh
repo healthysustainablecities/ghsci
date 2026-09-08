@@ -47,6 +47,7 @@ mkdir -p "$R"
 # (step 11) starts a server and renames the source tree away, so a bare
 # `rm -rf "$R"` trap would strand a uvicorn process and a hidden source/ on any
 # failure between those points.
+GATE_DIR=""
 SMOKE_DIR=""
 SMOKE_PID=""
 cleanup() {
@@ -58,6 +59,7 @@ cleanup() {
     kill "$SMOKE_PID" 2>/dev/null || true
     wait "$SMOKE_PID" 2>/dev/null || true
   fi
+  if [ -n "$GATE_DIR" ]; then rm -rf "$GATE_DIR"; fi
   if [ -n "$SMOKE_DIR" ]; then rm -rf "$SMOKE_DIR"; fi
   if [ -d "$R/.source-hidden" ]; then mv "$R/.source-hidden" "$R/source"; fi
   # A half-built candidate must not be mistaken for a usable one. `switch.sh`
@@ -74,7 +76,7 @@ trap cleanup EXIT INT TERM
 say() { echo "==> $*"; }
 die() { echo "FAIL: $*" >&2; exit 1; }
 
-say "1/9 materialising source at $COMMIT"
+say "1/12 materialising source at $COMMIT"
 git -C "$SRC_REPO" worktree add --detach "$R/source" "$COMMIT" >/dev/null
 git -C "$SRC_REPO" worktree prune >/dev/null 2>&1 || true
 # The worktree leaves a .git FILE pointing back into the shared repo. Remove it:
@@ -82,7 +84,7 @@ git -C "$SRC_REPO" worktree prune >/dev/null 2>&1 || true
 # moved on — release.env is the single authority (step 6).
 rm -rf "$R/source/.git"
 
-say "2/9 creating venv and installing hash-locked dependencies"
+say "2/12 creating venv and installing hash-locked dependencies"
 # NOT bare `python3`: on Ubuntu that is whatever the distro ships (3.10 on the
 # hpc4ai box) while pyproject requires >=3.12. pip's failure mode for that is a
 # resolution error naming some transitive dependency — "no matching distribution
@@ -101,14 +103,51 @@ V="$R/venv/bin"
 "$V/pip" install --quiet --require-hashes -r "$R/source/build-requirements.lock.txt"
 "$V/pip" install --quiet --require-hashes -r "$R/source/requirements.lock.txt"
 
-say "3/9 building the wheel (isolation OFF, so nothing resolves at build time)"
+say "3/12 gating the candidate on the project's own checks"
+# The deploy's only code-correctness gate, and it lives HERE rather than in
+# ci.yml on purpose. deploy.yml gates the automatic path on `workflow_run: CI
+# success`, which is unreachable whenever GitHub-hosted runners are not running
+# our jobs (billing, an outage, a quota) — and `workflow_dispatch`, the path an
+# operator actually reaches for when that happens, bypasses that gate by
+# construction. So a gate that exists only in CI is off in precisely the
+# situation it exists for. On the runner it costs nothing and neither path can
+# skip it.
+#
+# Built and run OUTSIDE $R, against a COPY of the tree: the shipped release must
+# stay the hash-locked runtime install of step 2, so no test dependency, egg-info
+# or cache from this step can reach the artifact.
+command -v make >/dev/null 2>&1 || die "make is not installed on the build host"
+GATE_DIR="$(mktemp -d)"
+cp -a "$R/source" "$GATE_DIR/source"
+"$PYTHON" -m venv "$GATE_DIR/venv"
+G="$GATE_DIR/venv/bin"
+"$G/python" -m pip install --quiet --upgrade pip
+# `server` as well as `test`: the type gate covers src/ghsci_server, whose
+# imports do not resolve without psycopg. `uv` from the venv, not the host —
+# `make lint` ends in lock-check, and a missing host uv would fail the gate for
+# a reason that has nothing to do with the candidate.
+"$G/pip" install --quiet "$GATE_DIR/source[test,server]" uv
+# Tiers 1-3 (decorator + unit + contract), not test-pre-merge. Tier 4 wants a
+# Postgres cluster this box is not guaranteed to have, and tests/conftest.py
+# SKIPS rather than fails without one — a gate that silently skips its own
+# checks is worse than an honest absence. lint, type-check and tiers 1-3 are
+# deterministic and need no services.
+( cd "$GATE_DIR/source" && make lint type-check test-fast \
+    PY="$G/python" LINT_IMPORTS="$G/lint-imports" UV="$G/uv" ) \
+  || die "the candidate fails the project's own gate (make lint / type-check /
+   test-fast). Nothing was built past this point and nothing was switched —
+   production is serving exactly what it was serving before."
+rm -rf "$GATE_DIR"
+GATE_DIR=""
+
+say "4/12 building the wheel (isolation OFF, so nothing resolves at build time)"
 # --no-build-isolation is the point: with isolation on, pip fetches the build
 # backend itself from the network, outside every hash installed above.
 "$V/pip" wheel --quiet --no-deps --no-build-isolation -w "$R" "$R/source"
 WHEEL="$(ls "$R"/ghsci-*.whl)"
 [ -f "$WHEEL" ] || die "no wheel produced"
 
-say "4/9 installing the wheel with no index"
+say "5/12 installing the wheel with no index"
 # --no-index guarantees install-time fetches nothing; --no-deps because the
 # dependency set was already installed under --require-hashes.
 "$V/pip" install --quiet --no-deps --no-index "$WHEEL"
@@ -118,7 +157,7 @@ DUCKDB_VERSION="$("$V/python" -c 'import duckdb; print(duckdb.__version__)')"
 PINNED="$(grep -oE 'duckdb==[0-9.]+' "$R/source/pyproject.toml" | head -1 | cut -d= -f3)"
 [ "$DUCKDB_VERSION" = "$PINNED" ] || die "duckdb $DUCKDB_VERSION != pin $PINNED"
 
-say "5/9 installing release-local DuckDB spatial"
+say "6/12 installing release-local DuckDB spatial"
 mkdir -p "$R/duckdb-extensions"
 "$V/python" - "$R/duckdb-extensions" <<'PY'
 import sys, duckdb
@@ -127,7 +166,7 @@ PY
 SPATIAL="$(find "$R/duckdb-extensions" -name 'spatial.duckdb_extension' | head -1)"
 [ -f "$SPATIAL" ] || die "spatial extension not installed"
 
-say "6/9 resolving the authoritative code version"
+say "7/12 resolving the authoritative code version"
 PKG_VERSION="$("$V/python" -c 'from importlib import metadata; print(metadata.version("ghsci"))')"
 CODE_VERSION="${COMMIT:0:7}/$PKG_VERSION"
 printf 'GHSCI_CODE_VERSION=%s\n' "$CODE_VERSION" > "$R/release.env"
@@ -140,13 +179,13 @@ RESOLVED="$(GHSCI_CODE_VERSION="$CODE_VERSION" "$V/python" -c \
 [ "$RESOLVED" = "$CODE_VERSION" ] || die "code_version resolved to '$RESOLVED'"
 case "$RESOLVED" in unknown*|*/unknown) die "code_version is unknown" ;; esac
 
-say "7/9 probing DuckDB geometry storage from the INSTALLED wheel"
+say "8/12 probing DuckDB geometry storage from the INSTALLED wheel"
 # From the wheel, not the source tree: the gate must test the artifact that
 # ships. A probe run from `source/` would pass even if packaging dropped it.
 ( cd "$R" && "$V/python" -m ghsci.tools.duckdb_geometry_probe --in-process \
     --extension-dir "$R/duckdb-extensions" ) || die "geometry probe failed"
 
-say "8/11 building the frontend"
+say "9/12 building the frontend"
 # The toolchain is pinned so the same commit produces the same bytes. Recording
 # the versions afterwards would only tell us why they differed.
 NODE_VERSION="$(node --version)"
@@ -182,7 +221,7 @@ rm -rf "$R/web/node_modules"
 [ -f "$R/web/build/index.html" ] || die \
   "no index.html in the build — adapter-static needs fallback:'index.html'"
 
-say "9/11 digesting the frontend"
+say "10/12 digesting the frontend"
 # Written before the smoke test because the smoke test checks the served shell
 # against it, and before the manifest because the manifest embeds it. One
 # implementation, shared with switch.sh, so build and verify cannot drift.
@@ -193,7 +232,7 @@ FRONTEND_FILES="$("$V/python" -c \
 INDEX_SHA="$("$V/python" -c \
   "import json;print(json.load(open('$R/.frontend-manifest.json'))['index_html'])")"
 
-say "10/11 smoke-testing the candidate with the source tree renamed away"
+say "11/12 smoke-testing the candidate with the source tree renamed away"
 # The ONLY proof the wheel and the built frontend are self-sufficient. If either
 # still reaches into source/, this is where it shows — not in production.
 mv "$R/source" "$R/.source-hidden"
@@ -321,7 +360,7 @@ SMOKE_PID=""
 rm -rf "$SMOKE_DIR"; SMOKE_DIR=""
 mv "$R/.source-hidden" "$R/source"
 
-say "11/11 writing the manifest"
+say "12/12 writing the manifest"
 sha() { shasum -a 256 "$1" | cut -d' ' -f1; }
 WHEEL_SHA="$(sha "$WHEEL")"
 SPATIAL_SHA="$(sha "$SPATIAL")"
