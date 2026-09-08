@@ -142,6 +142,10 @@ test = [
     # the api delivery layer and the storage/workflow boundary stopped being
     # prose rules when the workflow→api inversion was fixed. Bounded for the
     # same reason as mypy: the lint gate is mandatory.
+    # `make lint` ends in lock-check, which shells out to `uv`. Undeclared, it
+    # worked only on machines that happened to have uv installed globally — and
+    # failed the moment CI ran anywhere else ("uv: command not found").
+    "uv>=0.9",
     "import-linter>=2.0,<3",
     "types-PyYAML>=6.0.12",
     "types-shapely>=2.1.0",            # shapely ships no py.typed marker

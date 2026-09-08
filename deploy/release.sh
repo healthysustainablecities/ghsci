@@ -126,7 +126,7 @@ G="$GATE_DIR/venv/bin"
 # imports do not resolve without psycopg. `uv` from the venv, not the host —
 # `make lint` ends in lock-check, and a missing host uv would fail the gate for
 # a reason that has nothing to do with the candidate.
-"$G/pip" install --quiet "$GATE_DIR/source[test,server]" uv
+"$G/pip" install --quiet "$GATE_DIR/source[test,server]"
 # Tiers 1-3 (decorator + unit + contract), not test-pre-merge. Tier 4 wants a
 # Postgres cluster this box is not guaranteed to have, and tests/conftest.py
 # SKIPS rather than fails without one — a gate that silently skips its own
