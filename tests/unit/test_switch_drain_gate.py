@@ -38,6 +38,8 @@ def _drain_harness(
     admission_response: str | None,
     refused_status: str | None = None,
     allow_refused: bool = False,
+    worker_pids: str = "",
+    worker_ppid: str = "4242",
 ) -> str:
     """Run just the drain loop, with curl and pgrep replaced by stubs.
 
@@ -68,9 +70,22 @@ def _drain_harness(
         (stub_dir / "curl").write_text(
             f"#!/usr/bin/env bash\nprintf '%s' {admission_response!r}\n"
         )
-    # No workers running; the drain must not hang on the process signal.
-    (stub_dir / "pgrep").write_text("#!/usr/bin/env bash\necho 0\n")
-    for stub in ("curl", "pgrep"):
+    # `pgrep -f` LISTS pids (one per line) and exits 1 when nothing matches —
+    # not a count. Default: no workers, so the drain must not hang on the
+    # process signal.
+    (stub_dir / "pgrep").write_text(
+        "#!/usr/bin/env bash\n"
+        + (f"printf '%s\\n' {worker_pids}\n" if worker_pids else "exit 1\n")
+    )
+    # `ps -o pid=,ppid=,etime=,args= -p <pid>`: the last argument is the pid.
+    # ppid is what separates an orphan from a live child, so it is the knob.
+    (stub_dir / "ps").write_text(
+        "#!/usr/bin/env bash\n"
+        "pid=${@: -1}\n"
+        f'printf "%s %s %s %s\\n" "$pid" "{worker_ppid}" "02:17:33" '
+        '"python -m ghsci.orchestration.worker"\n'
+    )
+    for stub in ("curl", "pgrep", "ps"):
         (stub_dir / stub).chmod(0o755)
 
     script = f"""
@@ -239,3 +254,45 @@ def test_a_signalled_switch_clears_the_marker_and_stops(
 
     assert not still_blocked, "the admission marker outlived the signalled switch"
     assert "SWITCH-KEPT-GOING" not in out, out
+
+
+@pytest.mark.skipif(shutil.which("bash") is None, reason="bash required")
+def test_a_worker_holding_the_drain_is_named_not_just_counted(tmp_path: Path) -> None:
+    """`workers=1` for fifteen minutes is the least actionable message the deploy
+    can end on: it is the same string whether a three-hour city run is halfway
+    through or a stray process is sitting there that nothing will ever reap.
+    Deciding between "wait longer" and "kill it" required shell access on the
+    box. The timeout must carry pid, parent and elapsed time instead."""
+
+    out = _drain_harness(
+        tmp_path,
+        admission_response='{"blocked":true,"shared_lease_count":0}',
+        worker_pids="9001",
+        worker_ppid="4242",
+    )
+
+    assert "rc=1" in out, out
+    assert "drain timed out" in out
+    assert "workers=1" in out
+    assert "pid=9001 ppid=4242 elapsed=02:17:33" in out, out
+    # A live parent means a real run: waiting longer is the remedy on offer.
+    assert "ORPHAN" not in out
+    assert "GHSCI_DRAIN_TIMEOUT_S" in out
+
+
+@pytest.mark.skipif(shutil.which("bash") is None, reason="bash required")
+def test_a_reparented_worker_is_called_out_as_an_orphan(tmp_path: Path) -> None:
+    """PPID 1 means the API that spawned it is gone. No amount of waiting can
+    clear that, so the deploy must say so rather than let an operator raise the
+    timeout and lose another fifteen minutes to the same wall."""
+
+    out = _drain_harness(
+        tmp_path,
+        admission_response='{"blocked":true,"shared_lease_count":0}',
+        worker_pids="9001",
+        worker_ppid="1",
+    )
+
+    assert "rc=1" in out, out
+    assert "pid=9001 ppid=1" in out, out
+    assert "ORPHAN" in out

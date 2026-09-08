@@ -30,6 +30,15 @@ on:
           count and the marker assertion are NOT enforced for that switch.
         type: boolean
         default: false
+      drain_timeout_s:
+        description: >-
+          How long to wait for in-flight work to finish before giving up, in
+          seconds (default 900). A GHSCI run outlives the request that started
+          it, so a deploy that overlaps one waits for the WORKER, not the
+          request — and a real city run takes far longer than fifteen minutes.
+          Raise this to wait a long run out instead of failing the deploy.
+        type: string
+        default: "900"
 
 # Never run two deploys at once; let an in-flight one finish (don't cancel a
 # half-applied deploy), queue the next.
@@ -49,4 +58,7 @@ jobs:
         # escape is unavailable to automatic deploys by construction.
         env:
           GHSCI_DRAIN_ALLOW_REFUSED: ${{ inputs.allow_refused_probe && '1' || '0' }}
+          # Empty on the workflow_run trigger, which carries no inputs — so the
+          # automatic path keeps switch.sh's own 900s default.
+          GHSCI_DRAIN_TIMEOUT_S: ${{ inputs.drain_timeout_s || '900' }}
         run: /opt/ghsci/deploy/deploy.sh
