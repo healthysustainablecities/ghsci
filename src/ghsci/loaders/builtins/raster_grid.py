@@ -18,6 +18,7 @@ coverage-fraction allocator.
 from __future__ import annotations
 
 import logging
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, Literal
 from uuid import UUID
@@ -30,9 +31,16 @@ from ghsci.loaders.builtins._population_dataset_registry import (
     get_population_dataset,
 )
 from ghsci.loaders.builtins._population_fetch import PopulationFetchSpec
-from ghsci.loaders.builtins._raster_grid_canonical import emit_canonical_grid
+from ghsci.loaders.builtins._raster_grid_canonical import (
+    emit_canonical_grid,
+    emit_canonical_grid_columnar,
+)
 from ghsci.loaders.builtins._raster_grid_core import iterate_pixels_vectorized
-from ghsci.loaders.builtins._raster_grid_strategies import emit_metric_regular_grid
+from ghsci.loaders.builtins._raster_grid_strategies import (
+    emit_metric_regular_grid,
+    emit_metric_regular_grid_columnar,
+)
+from ghsci.loaders.columnar import ColumnarCuratedBatch
 from ghsci.loaders.decorator import source_loader
 from ghsci.loaders.filters import FeatureFilter, ThresholdFilter
 from ghsci.loaders.result import LoaderRunResult
@@ -767,18 +775,15 @@ class RasterGridLoader:
             details_json=details_json,
         )
 
-    def derive_columnar(self, ctx: LoaderContext, upstreams: dict[str, Any]) -> Any:
-        """Columnar ``derive`` (plan P5): identical decision tree; the
-        ``raster_pixels`` fast path keeps its columns, every other branch
-        (canonical, metric_regular, legacy/non-4326 fallback) returns the row
-        batch it already produced."""
+    def derive_columnar(
+        self, ctx: LoaderContext, upstreams: dict[str, Any]
+    ) -> ColumnarCuratedBatch:
+        """Columnar derive for every supported grid construction strategy."""
         from ghsci.loaders.builtins._raster_grid_core import (
             iterate_pixels_vectorized_columnar,
         )
 
         params = RasterGridLoaderParams.model_validate(ctx.params)
-        if params.grid_method != "raster_pixels":
-            return self.derive(ctx, upstreams)
         (
             feature_type_id,
             region_polygon_4326,
@@ -786,6 +791,32 @@ class RasterGridLoader:
             analysis_region_polygon_4326,
             analysis_region_id,
         ) = self._validated_region_inputs(ctx, params, upstreams)
+        if params.grid_method == "canonical":
+            details_json: dict[str, Any] = {}
+            batch = emit_canonical_grid_columnar(
+                ctx,
+                params,
+                region_polygon_4326,
+                feature_type_id,
+                region_id,
+                analysis_region_polygon_4326=analysis_region_polygon_4326,
+                analysis_region_id=analysis_region_id,
+                details_out=details_json,
+            )
+            self._assert_one_active_grid_attributes(
+                params, batch.features.attributes_json
+            )
+            return batch
+        if params.grid_method == "metric_regular":
+            return emit_metric_regular_grid_columnar(
+                ctx,
+                params,
+                region_polygon_4326,
+                feature_type_id,
+                region_id,
+                analysis_region_polygon_4326=analysis_region_polygon_4326,
+                analysis_region_id=analysis_region_id,
+            )
         return iterate_pixels_vectorized_columnar(
             ctx,
             params,
@@ -873,11 +904,20 @@ class RasterGridLoader:
         The failure it guards against is not hypothetical: mixed ``grid_id`` values in
         one batch means two lattices are current for one project, and the source-scoped
         orphan sweep retires neither. Every population rollup then double-counts."""
+        RasterGridLoader._assert_one_active_grid_attributes(
+            params, [cell.attributes_json for cell in cells]
+        )
+
+    @staticmethod
+    def _assert_one_active_grid_attributes(
+        params: RasterGridLoaderParams, attributes: Sequence[dict[str, Any]]
+    ) -> None:
+        """Validate one canonical lattice without materializing columnar rows."""
         expected = get_grid(str(params.active_grid_name)).grid_id
         wrong = {
-            str(cell.attributes_json.get("grid_id"))
-            for cell in cells
-            if cell.attributes_json.get("grid_id") != expected
+            str(attrs.get("grid_id"))
+            for attrs in attributes
+            if attrs.get("grid_id") != expected
         }
         if wrong:
             raise ValueError(

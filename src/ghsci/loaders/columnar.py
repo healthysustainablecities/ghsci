@@ -1,7 +1,7 @@
 """Columnar curated-write batches — plan P5 (decision D3, stage 2).
 
-The two metro-scale hot loaders (RasterGridLoader's pixel path,
-SamplePointLoader's street walk) emit millions of rows whose only production
+The metro-scale raster-grid strategies and sample-point street walk emit
+millions of rows whose only production
 consumer is the storage layer's Arrow bulk insert. Building three pydantic
 models per row just to read their attributes back out is ~70 % of stage-1
 emit cost and the dominant RSS term. This module is the columnar contract

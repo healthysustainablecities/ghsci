@@ -35,7 +35,6 @@ import shapely
 import shapely.geometry
 
 from ghsci._hashing import tagged_digest
-from ghsci.indicators._abort import raise_if_aborted
 from ghsci.loaders.builtins._grid_allocation import (
     MAX_MATERIALIZED_GRID_CELLS,
     CellAllocation,
@@ -43,6 +42,7 @@ from ghsci.loaders.builtins._grid_allocation import (
     allocate_off_frame,
     coverage_reference_sums,
 )
+from ghsci.loaders.builtins._grid_candidates import intersecting_grid_cells
 from ghsci.loaders.builtins._grid_registry import GridDefinition, get_grid
 from ghsci.loaders.builtins._population_dataset_registry import (
     get_population_dataset,
@@ -53,10 +53,10 @@ from ghsci.loaders.builtins._raster_audit import (
     zone_key,
 )
 from ghsci.loaders.builtins._raster_grid_core import (
-    emit_cell,
     open_region_window,
     representative_cells,
 )
+from ghsci.loaders.builtins._raster_grid_emit import emit_grid_cells_columnar
 from ghsci.loaders.builtins._raster_preflight import (
     RasterSourceProfile,
     decoded_band_sha256,
@@ -65,6 +65,7 @@ from ghsci.loaders.builtins._raster_preflight import (
     validate_canonical_aoi,
     validate_raster_source,
 )
+from ghsci.loaders.columnar import ColumnarCuratedBatch
 from ghsci.loaders.types import LoaderContext
 from ghsci.roi._geometry import (
     AnalysisRegionOverlap,
@@ -205,7 +206,7 @@ def _check_lattice_extent(
             )
 
 
-def emit_canonical_grid(
+def emit_canonical_grid_columnar(
     ctx: LoaderContext,
     params: RasterGridLoaderParams,
     region_polygon_4326: Any,
@@ -215,7 +216,7 @@ def emit_canonical_grid(
     analysis_region_polygon_4326: Any | None = None,
     analysis_region_id: FeatureId | None = None,
     details_out: dict[str, Any] | None = None,
-) -> tuple[list[FeatureWrite], list[ObservationWrite], list[RelationshipWrite]]:
+) -> ColumnarCuratedBatch:
     """Emit the complete candidate lattice over the acquisition region.
 
     "Complete" is load-bearing: valid zero-population cells, NoData-as-zero cells and
@@ -246,10 +247,6 @@ def emit_canonical_grid(
     validate_canonical_aoi(analysis_polygon)
     analysis_id = region_id if analysis_region_id is None else analysis_region_id
     overlap = AnalysisRegionOverlap(analysis_polygon)
-
-    cells: list[FeatureWrite] = []
-    observations: list[ObservationWrite] = []
-    relationships: list[RelationshipWrite] = []
 
     # One bounded AOI window is read for the city-scale aligned path. Continental
     # processing requires a separate streaming writer contract; this loader deliberately
@@ -296,23 +293,28 @@ def emit_canonical_grid(
 
         rows, cols = _candidate_rows_cols(grid, region_grid)
         _check_lattice_extent(grid, params.active_grid_name, rows, cols)
-        candidates: list[tuple[int, int, Any]] = []
-        acquisition_fractions: list[float] = []
-        for row in rows:
-            # Once per lattice ROW, not per cell: a row is this loop's natural
-            # block, and a metro bounding box is hundreds of thousands of cells
-            # — long enough that a cancel arriving here used to wait for the
-            # whole scan. Checking per cell would put a contextvar read on the
-            # inner path for no extra responsiveness.
-            raise_if_aborted()
-            for col in cols:
-                cell = shapely.geometry.box(*grid.cell_bounds(row, col))
-                intersection_area = cell.intersection(region_grid).area
-                if intersection_area > 0.0:
-                    candidates.append((row, col, cell))
-                    acquisition_fractions.append(intersection_area / cell.area)
+        candidates, acquisition_fractions = intersecting_grid_cells(
+            grid, rows, cols, region_grid
+        )
         if not candidates:
-            return cells, observations, relationships
+            return emit_grid_cells_columnar(
+                ctx,
+                params,
+                feature_type_id=feature_type_id,
+                analysis_region_id=analysis_id,
+                record_refs=[],
+                geometries_4326=[],
+                values=[],
+                rows=[],
+                cols=[],
+                acquisition_overlap_fractions=[],
+                analysis_overlap_fractions=[],
+                areas_km2=[],
+                extra_attributes=[],
+                lineage_extras=[],
+                stamp_value_attr=False,
+                details_json=details_out,
+            )
 
         # Read window: the candidate lattice's own extent, NOT the region's. A cell
         # straddling the acquisition boundary draws pixels from beyond it, and a window
@@ -475,101 +477,83 @@ def emit_canonical_grid(
                 "runtime_versions": raster_runtime_versions(),
             }
 
-        # The emit loop is the other long stretch: one feature, observation and
-        # usually a relationship per candidate, and nothing in it yields.
-        emitted_since_abort_check = 0
-        for (
-            (row, col, _cell),
-            cell_4326,
-            analysis_overlap,
-            area_km2,
-            allocation,
-            record_ref,
-            acquisition_overlap,
-        ) in zip(
-            candidates,
-            cells_4326,
-            fractions,
-            areas_km2,
-            allocations,
-            # Reuse the refs already built for the allocators rather than recomputing:
-            # `record_ref` re-hashes the full grid_id digest on every call (~6.4 us), and
-            # the copy the allocators name in their error messages must be the same string
-            # that lands in storage.
-            record_refs,
-            acquisition_fractions,
-            strict=True,
-        ):
-            # Every 1024 cells, matching the accessibility kernels' cadence: far
-            # more responsive than the once-per-task poll this replaces, and the
-            # contextvar read is amortised to nothing against the emit work.
-            if emitted_since_abort_check == 0:
-                raise_if_aborted()
-            emitted_since_abort_check = (emitted_since_abort_check + 1) % 1024
-            feature, observation, relationship = emit_cell(
-                ctx,
-                params,
-                feature_type_id=feature_type_id,
-                analysis_region_id=analysis_id,
-                record_ref=record_ref,
-                cell_geom_4326=cell_4326,
-                value=allocation.value,
-                row=row,
-                col=col,
-                acquisition_region_overlap_fraction=acquisition_overlap,
-                analysis_region_overlap_fraction=analysis_overlap,
-                # Intrinsic grid attributes only: no dataset, vintage, band or value.
-                extra_attrs={
-                    "grid_method": "canonical",
-                    "grid_id": grid_id,
-                    "cell_key": grid.cell_key(row, col),
-                    "grid_size_m": grid.cell_size_m,
-                },
-                lineage_extra={
-                    "grid_method": "canonical",
-                    "grid_id": grid_id,
-                    "allocation_id": allocation_id,
-                    # Which estimator produced this number. Not cosmetic: the two are
-                    # only comparable to each other under a matching reference, so a
-                    # conservation check that cannot tell them apart is checking nothing.
-                    "allocation": allocation_kind,
-                    "block_shape": (
-                        [congruence.block_rows, congruence.block_cols]
-                        if congruence.ok
-                        else None
-                    ),
-                    # Stamped whether or not the source was congruent — a product that
-                    # drifts off-frame between vintages should be visible in the data,
-                    # not merely rerouted.
-                    "congruence_residual_m": [
-                        congruence.residual_x_m,
-                        congruence.residual_y_m,
-                    ],
-                    "congruence_reasons": list(congruence.reasons) or None,
-                    "valid_pixels": allocation.valid_pixels,
-                    "nodata_pixels": allocation.nodata_pixels,
-                    # A buffer-only cell hanging off the raster edge is emitted from the
-                    # covered part alone (only a PARTICIPATING cell raises). Without this
-                    # the record cannot distinguish that truncated value from a complete
-                    # one: `valid_pixels < 1` is also normal for a coarser source, so it
-                    # is not readable as a warning on its own.
-                    "outside_pixels": allocation.outside_pixels,
-                    **(
-                        {"diagnostic": allocation.diagnostic}
-                        if allocation.diagnostic
-                        else {}
-                    ),
-                },
-                precomputed_area_km2=area_km2,
-                # Feature content must not depend on the dataset — see emit_cell.
-                stamp_value_attr=False,
-            )
-            cells.append(feature)
-            observations.append(observation)
-            if relationship is not None:
-                relationships.append(relationship)
+    return emit_grid_cells_columnar(
+        ctx,
+        params,
+        feature_type_id=feature_type_id,
+        analysis_region_id=analysis_id,
+        record_refs=record_refs,
+        geometries_4326=cells_4326,
+        values=[allocation.value for allocation in allocations],
+        rows=[row for row, _col, _cell in candidates],
+        cols=[col for _row, col, _cell in candidates],
+        acquisition_overlap_fractions=acquisition_fractions,
+        analysis_overlap_fractions=fractions,
+        areas_km2=areas_km2,
+        extra_attributes=[
+            {
+                "grid_method": "canonical",
+                "grid_id": grid_id,
+                "cell_key": grid.cell_key(row, col),
+                "grid_size_m": grid.cell_size_m,
+            }
+            for row, col, _cell in candidates
+        ],
+        lineage_extras=[
+            {
+                "grid_method": "canonical",
+                "grid_id": grid_id,
+                "allocation_id": allocation_id,
+                "allocation": allocation_kind,
+                "block_shape": (
+                    [congruence.block_rows, congruence.block_cols]
+                    if congruence.ok
+                    else None
+                ),
+                "congruence_residual_m": [
+                    congruence.residual_x_m,
+                    congruence.residual_y_m,
+                ],
+                "congruence_reasons": list(congruence.reasons) or None,
+                "valid_pixels": allocation.valid_pixels,
+                "nodata_pixels": allocation.nodata_pixels,
+                "outside_pixels": allocation.outside_pixels,
+                **(
+                    {"diagnostic": allocation.diagnostic}
+                    if allocation.diagnostic
+                    else {}
+                ),
+            }
+            for allocation in allocations
+        ],
+        stamp_value_attr=False,
+        details_json=details_out,
+    )
 
-    return cells, observations, relationships
+
+def emit_canonical_grid(
+    ctx: LoaderContext,
+    params: RasterGridLoaderParams,
+    region_polygon_4326: Any,
+    feature_type_id: FeatureTypeId,
+    region_id: FeatureId,
+    *,
+    analysis_region_polygon_4326: Any | None = None,
+    analysis_region_id: FeatureId | None = None,
+    details_out: dict[str, Any] | None = None,
+) -> tuple[list[FeatureWrite], list[ObservationWrite], list[RelationshipWrite]]:
+    """Compatibility row view over the single columnar implementation."""
+    rows = emit_canonical_grid_columnar(
+        ctx,
+        params,
+        region_polygon_4326,
+        feature_type_id,
+        region_id,
+        analysis_region_polygon_4326=analysis_region_polygon_4326,
+        analysis_region_id=analysis_region_id,
+        details_out=details_out,
+    ).materialize()
+    return list(rows.features), list(rows.observations), list(rows.relationships)
 
 
 def _allocate_aligned(
@@ -638,4 +622,4 @@ def _allocate_aligned(
     return allocations
 
 
-__all__ = ["emit_canonical_grid"]
+__all__ = ["emit_canonical_grid", "emit_canonical_grid_columnar"]

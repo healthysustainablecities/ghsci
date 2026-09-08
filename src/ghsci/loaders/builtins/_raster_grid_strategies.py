@@ -17,17 +17,17 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-import shapely
-import shapely.geometry
-
 from ghsci.loaders.builtins._grid_allocation import (
     MAX_MATERIALIZED_GRID_CELLS,
     allocate_off_frame,
     estimate_retained_cells,
 )
+from ghsci.loaders.builtins._grid_candidates import intersecting_grid_cells
 from ghsci.loaders.builtins._grid_registry import GridDefinition
-from ghsci.loaders.builtins._raster_grid_core import emit_cell, representative_cells
+from ghsci.loaders.builtins._raster_grid_core import representative_cells
+from ghsci.loaders.builtins._raster_grid_emit import emit_grid_cells_columnar
 from ghsci.loaders.builtins._raster_preflight import validate_raster_source
+from ghsci.loaders.columnar import ColumnarCuratedBatch
 from ghsci.loaders.types import LoaderContext
 from ghsci.roi._geometry import (
     AnalysisRegionOverlap,
@@ -44,7 +44,7 @@ if TYPE_CHECKING:
     from ghsci.loaders.builtins.raster_grid import RasterGridLoaderParams
 
 
-def emit_metric_regular_grid(
+def emit_metric_regular_grid_columnar(
     ctx: LoaderContext,
     params: RasterGridLoaderParams,
     region_polygon_4326: Any,
@@ -53,7 +53,7 @@ def emit_metric_regular_grid(
     *,
     analysis_region_polygon_4326: Any | None = None,
     analysis_region_id: FeatureId | None = None,
-) -> tuple[list[FeatureWrite], list[ObservationWrite], list[RelationshipWrite]]:
+) -> ColumnarCuratedBatch:
     """Regular metric fishnet grid construction (``grid_method="metric_regular"``).
 
     Build a regular ``grid_size_m × grid_size_m`` fishnet in ``grid_crs``; for each
@@ -82,9 +82,6 @@ def emit_metric_regular_grid(
     import rasterio
     import shapely.ops as sops
 
-    cells: list[FeatureWrite] = []
-    observations: list[ObservationWrite] = []
-    relationships: list[RelationshipWrite] = []
     analysis_polygon = (
         region_polygon_4326
         if analysis_region_polygon_4326 is None
@@ -146,18 +143,27 @@ def emit_metric_regular_grid(
             "more compact region."
         )
 
-    candidate_cells: list[tuple[int, int, Any]] = []  # (col, row, cell_metric)
-    acquisition_fractions: list[float] = []
-    for row in rows:
-        for col in cols:
-            cell_metric = shapely.geometry.box(*grid_definition.cell_bounds(row, col))
-            intersection_area = cell_metric.intersection(region_metric).area
-            if intersection_area > 0.0:
-                candidate_cells.append((col, row, cell_metric))
-                acquisition_fractions.append(intersection_area / cell_metric.area)
+    candidate_cells, acquisition_fractions = intersecting_grid_cells(
+        grid_definition, rows, cols, region_metric
+    )
 
     if not candidate_cells:
-        return cells, observations, relationships
+        return emit_grid_cells_columnar(
+            ctx,
+            params,
+            feature_type_id=feature_type_id,
+            analysis_region_id=analysis_id,
+            record_refs=[],
+            geometries_4326=[],
+            values=[],
+            rows=[],
+            cols=[],
+            acquisition_overlap_fractions=[],
+            analysis_overlap_fractions=[],
+            areas_km2=[],
+            extra_attributes=[],
+            lineage_extras=[],
+        )
 
     # A fishnet cell is a square in `grid_crs`; in EPSG:4326 its edges curve. Decide the
     # subdivision once for the lattice, but sample it at several positions: curvature
@@ -181,8 +187,8 @@ def emit_metric_regular_grid(
             band=params.band,
             source_path=str(params.source_path),
         )
-        cell_geometries = [cell for _col, _row, cell in candidate_cells]
-        record_refs = [f"m{grid_id}_{row}_{col}" for col, row, _cell in candidate_cells]
+        cell_geometries = [cell for _row, _col, cell in candidate_cells]
+        record_refs = [f"m{grid_id}_{row}_{col}" for row, col, _cell in candidate_cells]
         cells_4326 = [cell_footprint_4326(cell) for cell in cell_geometries]
         analysis_fractions, areas_km2 = overlap.evaluate(cells_4326)
         allocations = allocate_off_frame(
@@ -194,59 +200,65 @@ def emit_metric_regular_grid(
             record_refs=record_refs,
             source_profile=source_profile,
         )
-        for (
-            (col, row, _cell_metric),
-            record_ref,
-            cell_4326,
-            analysis_overlap,
-            area_km2,
-            allocation,
-            acquisition_overlap,
-        ) in zip(
-            candidate_cells,
-            record_refs,
-            cells_4326,
-            analysis_fractions,
-            areas_km2,
-            allocations,
-            acquisition_fractions,
-            strict=True,
-        ):
-            feature, observation, relationship = emit_cell(
-                ctx,
-                params,
-                feature_type_id=feature_type_id,
-                analysis_region_id=analysis_id,
-                record_ref=record_ref,
-                cell_geom_4326=cell_4326,
-                value=allocation.value,
-                row=row,
-                col=col,
-                acquisition_region_overlap_fraction=acquisition_overlap,
-                analysis_region_overlap_fraction=analysis_overlap,
-                extra_attrs={
-                    "grid_method": "metric_regular",
-                    "grid_id": grid_id,
-                    "cell_key": grid_definition.cell_key(row, col),
-                    "grid_size_m": gsize,
-                },
-                lineage_extra={
-                    "grid_method": "metric_regular",
-                    "grid_id": grid_id,
-                    "grid_size_m": gsize,
-                    "grid_crs": grid_crs,
-                    "allocation": "off_frame_coverage_fraction",
-                    "valid_pixels": allocation.valid_pixels,
-                    "nodata_pixels": allocation.nodata_pixels,
-                    "outside_pixels": allocation.outside_pixels,
-                },
-                precomputed_area_km2=area_km2,
-            )
-            cells.append(feature)
-            observations.append(observation)
-            # Analytical containment: every cell with *any* overlap is in the region,
-            # weighted by how much.
-            if relationship is not None:
-                relationships.append(relationship)
+    return emit_grid_cells_columnar(
+        ctx,
+        params,
+        feature_type_id=feature_type_id,
+        analysis_region_id=analysis_id,
+        record_refs=record_refs,
+        geometries_4326=cells_4326,
+        values=[allocation.value for allocation in allocations],
+        rows=[row for row, _col, _cell in candidate_cells],
+        cols=[col for _row, col, _cell in candidate_cells],
+        acquisition_overlap_fractions=acquisition_fractions,
+        analysis_overlap_fractions=analysis_fractions,
+        areas_km2=areas_km2,
+        extra_attributes=[
+            {
+                "grid_method": "metric_regular",
+                "grid_id": grid_id,
+                "cell_key": grid_definition.cell_key(row, col),
+                "grid_size_m": gsize,
+            }
+            for row, col, _cell in candidate_cells
+        ],
+        lineage_extras=[
+            {
+                "grid_method": "metric_regular",
+                "grid_id": grid_id,
+                "grid_size_m": gsize,
+                "grid_crs": grid_crs,
+                "allocation": "off_frame_coverage_fraction",
+                "valid_pixels": allocation.valid_pixels,
+                "nodata_pixels": allocation.nodata_pixels,
+                "outside_pixels": allocation.outside_pixels,
+            }
+            for allocation in allocations
+        ],
+    )
 
-    return cells, observations, relationships
+
+def emit_metric_regular_grid(
+    ctx: LoaderContext,
+    params: RasterGridLoaderParams,
+    region_polygon_4326: Any,
+    feature_type_id: FeatureTypeId,
+    region_id: FeatureId,
+    *,
+    analysis_region_polygon_4326: Any | None = None,
+    analysis_region_id: FeatureId | None = None,
+) -> tuple[list[FeatureWrite], list[ObservationWrite], list[RelationshipWrite]]:
+    """Compatibility row view over the single columnar implementation."""
+    rows = emit_metric_regular_grid_columnar(
+        ctx,
+        params,
+        region_polygon_4326,
+        feature_type_id,
+        region_id,
+        analysis_region_polygon_4326=analysis_region_polygon_4326,
+        analysis_region_id=analysis_region_id,
+    ).materialize()
+    return list(rows.features), list(rows.observations), list(rows.relationships)
+
+
+__all__ = ["emit_metric_regular_grid", "emit_metric_regular_grid_columnar"]

@@ -42,6 +42,7 @@ from shapely.geometry import box
 from ghsci.loaders.builtins._grid_registry import get_grid
 from ghsci.loaders.builtins._raster_grid_canonical import emit_canonical_grid
 from ghsci.loaders.builtins.raster_grid import RasterGridLoader, RasterGridLoaderParams
+from ghsci.loaders.columnar import ColumnarCuratedBatch
 from ghsci.loaders.result import LoaderRunResult
 from ghsci.loaders.types import CuratedWriteBatch, LoaderContext
 from ghsci.settings.aggregation import CanonicalGridAggregation
@@ -1562,9 +1563,9 @@ def _region_upstream(polygon: Any) -> LoaderRunResult:
 @pytest.mark.unit
 def test_derive_emits_canonical_batch(tmp_path: Path) -> None:
     params = _canonical_params()
-    batch = RasterGridLoader().derive(
-        _ctx(tmp_path, params), {"region": _region_upstream(_aoi_4326())}
-    )
+    ctx = _ctx(tmp_path, params)
+    upstreams = {"region": _region_upstream(_aoi_4326())}
+    batch = RasterGridLoader().derive(ctx, upstreams)
     grid = get_grid(GRID_NAME)
     assert batch.features
     assert {f.attributes_json["grid_id"] for f in batch.features} == {grid.grid_id}
@@ -1579,6 +1580,14 @@ def test_derive_emits_canonical_batch(tmp_path: Path) -> None:
     assert {
         observation.lineage_json["allocation_id"] for observation in batch.observations
     } == {manifest["allocation_id"]}
+
+    columnar = RasterGridLoader().derive_columnar(ctx, upstreams)
+    assert isinstance(columnar, ColumnarCuratedBatch)
+    materialized = columnar.materialize()
+    assert materialized.features == batch.features
+    assert materialized.observations == batch.observations
+    assert materialized.relationships == batch.relationships
+    assert materialized.details_json == batch.details_json
 
 
 @pytest.mark.unit
