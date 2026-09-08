@@ -8,6 +8,8 @@ from typing import Any
 import numpy as np
 import shapely
 
+from ghsci.indicators._abort import raise_if_aborted
+
 from ghsci.loaders.builtins._grid_registry import GridDefinition
 
 _MAX_VECTOR_CANDIDATES = 1_000_000
@@ -41,6 +43,13 @@ def intersecting_grid_cells(
     cell_area = size * size
 
     for start in range(0, int(row_values.size), rows_per_chunk):
+        # The chunk boundary is this loop's cancellation point. Vectorising did
+        # not remove the need for one: a metro bounding box is still hundreds of
+        # thousands of cells, and a numpy call cannot be interrupted part-way,
+        # so without this a cancel waits for the whole scan. Once per chunk is
+        # cheaper than the per-row check it replaces and just as responsive —
+        # `_MAX_VECTOR_CANDIDATES` already bounds how much work one chunk is.
+        raise_if_aborted()
         row_chunk = row_values[start : start + rows_per_chunk]
         rr = np.repeat(row_chunk, col_values.size)
         cc = np.tile(col_values, row_chunk.size)

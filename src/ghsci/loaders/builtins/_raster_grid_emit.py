@@ -14,6 +14,8 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 import shapely
 
+from ghsci.indicators._abort import raise_if_aborted
+
 from ghsci.loaders.builtins._feature_ids import feature_id_for
 from ghsci.loaders.columnar import (
     ColumnarCuratedBatch,
@@ -88,6 +90,11 @@ def emit_grid_cells_columnar(
     lineage: list[dict[str, Any]] = []
     quality: list[QualityFlag] = []
     for i in range(n):
+        # Every 1024 rows, matching the accessibility kernels' cadence. This
+        # loop is per-cell Python over the whole candidate set, so it is the
+        # other place a cancelled run would otherwise sit and wait.
+        if i % 1024 == 0:
+            raise_if_aborted()
         value = values[i]
         attributes.append(
             {
