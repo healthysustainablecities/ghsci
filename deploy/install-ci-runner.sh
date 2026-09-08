@@ -70,7 +70,29 @@ echo "${RUNNER_SHA256}  ${TARBALL}" | sha256sum -c - >/dev/null \
 say "3/5 extracting to $RUNNER_DIR"
 tar xzf "$TARBALL" -C "$RUNNER_DIR"
 chown -R "$RUNNER_USER":"$RUNNER_USER" "$RUNNER_DIR"
-[ -x "$RUNNER_DIR/bin/installdependencies.sh" ] && "$RUNNER_DIR/bin/installdependencies.sh" >/dev/null
+# The runner is .NET, so it needs ICU or it dies at startup. Its own
+# installdependencies.sh probes a hardcoded list of package NAMES
+# (libicu71..libicu80 plus the 24.04 `t64` spellings) and on Ubuntu 22.04, which
+# ships libicu70, it matches none of them and prints a wall of
+# "E: Unable to locate package" while the box is in fact fine. Trusting its exit
+# status either way is wrong: it is noisy on a good host and its package probing
+# is not what determines whether the runner can start.
+#
+# So: run it, keep the output for diagnosis, and assert the thing that actually
+# matters afterwards.
+if [ -x "$RUNNER_DIR/bin/installdependencies.sh" ]; then
+  say "    installing runner dependencies (log: $RUNNER_DIR/installdeps.log)"
+  "$RUNNER_DIR/bin/installdependencies.sh" > "$RUNNER_DIR/installdeps.log" 2>&1 || true
+fi
+if ldconfig -p | grep -q 'libicuuc\.so'; then
+  echo "    ICU present — any package errors above were version probing, not a problem"
+else
+  die "no ICU on this host (no libicuuc.so in the linker cache), so the runner
+   will not start. Install your release's ICU package — on Ubuntu it is
+   libicu<NN>, matching \`. /etc/os-release\` — or, if ICU genuinely cannot be
+   installed, set DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1 in the runner service
+   environment. See $RUNNER_DIR/installdeps.log for what was attempted."
+fi
 
 say "4/5 registering as '$RUNNER_USER' with labels $LABELS"
 # config.sh refuses to run as root, and must not: the runner executes jobs as
