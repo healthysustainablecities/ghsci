@@ -132,7 +132,20 @@ G="$GATE_DIR/venv/bin"
 # SKIPS rather than fails without one — a gate that silently skips its own
 # checks is worse than an honest absence. lint, type-check and tiers 1-3 are
 # deterministic and need no services.
-( cd "$GATE_DIR/source" && make lint type-check test-fast \
+# The gate must not read the LIVE deployment's state, and on this box it did:
+# `default_env_paths()` is [GHSCI_APP_DIR/.env, ./.env] with GHSCI_APP_DIR
+# defaulting to /opt/ghsci, and the FIRST existing file wins — so production's
+# own .env shadowed the fixture .env a test had just written, and
+# `auth.sentinel_path` (absolute, /opt/ghsci/.auth-enforced) made every test
+# that builds an app see a deployment that had completed the multi-user
+# cutover. Three tests failed for reasons that were true of the HOST, not of
+# the candidate. Same trap the smoke test in step 11 documents; same fix.
+( cd "$GATE_DIR/source"
+  for var in $(env | sed -n 's/^\(GHSCI_[A-Za-z0-9_]*\)=.*/\1/p'); do unset "$var"; done
+  mkdir -p "$GATE_DIR/app"
+  export GHSCI_APP_DIR="$GATE_DIR/app"
+  export GHSCI_AUTH__SENTINEL_PATH="$GATE_DIR/app/.auth-enforced"
+  make lint type-check test-fast \
     PY="$G/python" LINT_IMPORTS="$G/lint-imports" UV="$G/uv" ) \
   || die "the candidate fails the project's own gate (make lint / type-check /
    test-fast). Nothing was built past this point and nothing was switched —
