@@ -48,16 +48,28 @@ if TYPE_CHECKING:
     from ghsci.loaders.builtins.raster_grid import RasterGridLoaderParams
 
 
-MAX_MATERIALIZED_GRID_CELLS = 250_000
+MAX_MATERIALIZED_GRID_CELLS = 500_000
 """Safety ceiling for list-returning grid strategies.
 
 The loader contract retains a feature, observation, and usually a relationship object
 per cell until one transaction can persist the batch. A measured 25,921-cell canonical
 run retained about 194 MB (~7.5 kB/cell), so the old 2,000,000-cell limit admitted a
 roughly 15 GB result before transient geometry/allocation memory and storage copies.
-250k keeps the retained result near 2 GB and fails early on machines configured around
-the repository's 4 GB DuckDB budget. Larger workloads require a streaming batch writer,
-not a larger integer here.
+
+500k puts the retained result near 3.7 GB at that measured rate. The previous 250k
+(~2 GB) was chosen against the repository's 4 GB DuckDB budget, which is a
+CONFIGURED limit rather than a machine one: the deployment has 90 GB of RAM, and
+real city regions were landing just over the old ceiling — Las Palmas at a 100 m
+grain is 694x442 = 306,748 cells, refused for a result that fits several times
+over on the host actually running it. A ceiling that rejects the workload it
+exists to serve is measuring the wrong thing.
+
+What has NOT changed is the shape of the risk, so treat this as headroom, not as
+permission to grow. The batch is still held in memory and written in one
+transaction, so cost is linear in cells and the failure at the top is an OOM
+rather than a slow run. Anything beyond this wants the streaming batch writer,
+not a third larger integer here — and a deployment configured near the 4 GB
+DuckDB budget should lower it again rather than inherit this.
 """
 
 
