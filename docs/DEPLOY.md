@@ -301,7 +301,19 @@ why a container runtime does not belong on this host):
 ```sql
 CREATE ROLE ghsci_ci LOGIN PASSWORD '<choose one>';
 CREATE DATABASE ghsci_cert OWNER ghsci_ci;
-\c ghsci_cert
+-- Migration 0006 creates the cluster-global runtime role `ghsci_app` and, as
+-- its own header says, "role provisioning stays a deploy step". A superuser
+-- container got away with letting the migration mint it; `ghsci_ci` is not one,
+-- and the alternative — granting CI CREATEROLE for a privilege it uses exactly
+-- once — is the wrong trade. It has no password, so nothing can connect as it;
+-- the certification only needs it to exist as a grant target, and 0006 swallows
+-- `duplicate_object`, so this is a no-op when it already exists.
+CREATE ROLE ghsci_app NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS LOGIN;
+```
+
+Then, in the `ghsci_cert` database (`\c ghsci_cert`, or `psql -d ghsci_cert`):
+
+```sql
 CREATE EXTENSION IF NOT EXISTS postgis;
 ```
 
