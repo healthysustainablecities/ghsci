@@ -9,7 +9,6 @@ import numpy as np
 import shapely
 
 from ghsci.indicators._abort import raise_if_aborted
-
 from ghsci.loaders.builtins._grid_registry import GridDefinition
 
 _MAX_VECTOR_CANDIDATES = 1_000_000

@@ -15,7 +15,6 @@ import numpy as np
 import shapely
 
 from ghsci.indicators._abort import raise_if_aborted
-
 from ghsci.loaders.builtins._feature_ids import feature_id_for
 from ghsci.loaders.columnar import (
     ColumnarCuratedBatch,

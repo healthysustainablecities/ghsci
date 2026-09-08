@@ -260,6 +260,68 @@ user). Install the scoped sudoers entry:
 sudo visudo -cf deploy/sudoers/ghsci-deploy && sudo install -m 0440 -o root -g root deploy/sudoers/ghsci-deploy /etc/sudoers.d/ghsci-deploy
 ```
 
+### The CI runner — a second runner, deliberately unprivileged
+
+GitHub-hosted minutes are not funded (see
+[ADR 0010](adr/0010-self-hosted-ci-compute.md)), so CI runs on our own hardware
+too. It does **not** run on the `ghsci` runner above: that identity holds the
+`systemctl` sudoers entry and can switch a release, and CI executes whatever is
+on the branch. One runner for both would make every pull request a way to run
+code as the deploy user. Two labels, two users, no overlap:
+
+| Label | User | sudo | Runs |
+|---|---|---|---|
+| `ghsci` | `ghsci` | scoped `systemctl` | `deploy.yml`, `web-e2e.yml`, `logs.yml`, `maintenance.yml` |
+| `ghsci-ci` | `ghsci-ci` | **none** | `ci.yml`, `nightly.yml`, `frontend.yml`, `network-smoke.yml`, `deploy-config.yml` |
+
+Before registering it, satisfy the two constraints ADR 0010 names — the
+`indicator-perf` postgres leg needs a container runtime for its `services:`
+block, and a CI runner on a box at 92% disk will take production down with it,
+not just itself:
+
+```bash
+docker info >/dev/null 2>&1 && echo "container runtime OK" || echo "MISSING: services: jobs will fail"
+df -h /home /opt      # want real headroom, not a few GB
+```
+
+Then, as root:
+
+```bash
+useradd -r -m -d /opt/actions-runner-ci ghsci-ci   # NOT in the ghsci group, no sudoers entry
+```
+
+As `ghsci-ci`, in `/opt/actions-runner-ci` (same tarball as the deploy runner):
+
+```bash
+./config.sh --url https://github.com/healthysustainablecities/ghsci --token "$(gh api -X POST repos/healthysustainablecities/ghsci/actions/runners/registration-token --jq .token)" --labels self-hosted,ghsci-ci --name ghsci-ci --unattended --replace
+```
+
+Install it as a service and point CI at it:
+
+```bash
+sudo ./svc.sh install ghsci-ci && sudo ./svc.sh start
+gh variable set CI_RUNNER_LABELS --repo healthysustainablecities/ghsci --body '["self-hosted","ghsci-ci"]'
+```
+
+Every job reads `runs-on: ${{ fromJSON(vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}`,
+so that one variable moves all 14 hosted jobs — and
+
+```bash
+gh variable delete CI_RUNNER_LABELS --repo healthysustainablecities/ghsci
+```
+
+moves them straight back to `ubuntu-latest` without a revert commit. Confirm the
+runner is idle and correctly labelled before merging anything:
+
+```bash
+gh api repos/healthysustainablecities/ghsci/actions/runners --jq '.runners[]|{name,status,busy,labels:[.labels[].name]}'
+```
+
+**The deploy gate does not depend on any of this.** `deploy/release.sh` runs
+`make lint type-check test-fast` against the candidate before it builds a wheel,
+so a red commit cannot reach `switch.sh` whether CI ran, was skipped, or was
+refused outright.
+
 **That file is the repo's, and it is not a formality.** `switch.sh` installs the
 release's systemd units *and* `/etc/nginx/ghsci-app.conf` through it, so every
 command it runs needs a matching rule — argument for argument, `-m 0644` and the
