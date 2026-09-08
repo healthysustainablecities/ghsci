@@ -284,22 +284,19 @@ docker info >/dev/null 2>&1 && echo "container runtime OK" || echo "MISSING: ser
 df -h /home /opt      # want real headroom, not a few GB
 ```
 
-Then, as root:
+Then run the provisioning script, which is idempotent and does the whole
+sequence — unprivileged user, checksum-verified runner tarball, registration,
+systemd service — and refuses outright if asked to install CI as the `ghsci`
+deploy user or onto an account that has sudo:
 
 ```bash
-useradd -r -m -d /opt/actions-runner-ci ghsci-ci   # NOT in the ghsci group, no sudoers entry
+sudo deploy/install-ci-runner.sh "$(gh api -X POST repos/healthysustainablecities/ghsci/actions/runners/registration-token --jq .token)"
 ```
 
-As `ghsci-ci`, in `/opt/actions-runner-ci` (same tarball as the deploy runner):
+Confirm it came up, then throw the switch:
 
 ```bash
-./config.sh --url https://github.com/healthysustainablecities/ghsci --token "$(gh api -X POST repos/healthysustainablecities/ghsci/actions/runners/registration-token --jq .token)" --labels self-hosted,ghsci-ci --name ghsci-ci --unattended --replace
-```
-
-Install it as a service and point CI at it:
-
-```bash
-sudo ./svc.sh install ghsci-ci && sudo ./svc.sh start
+gh api repos/healthysustainablecities/ghsci/actions/runners --jq '.runners[]|{name,status,busy,labels:[.labels[].name]}'
 gh variable set CI_RUNNER_LABELS --repo healthysustainablecities/ghsci --body '["self-hosted","ghsci-ci"]'
 ```
 
