@@ -10,6 +10,18 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
+- Persisting a population grid on the Postgres edition no longer takes minutes
+  to hours. The foreign-key check every observation-lineage row runs against
+  `observation` was reusing a plan cached while the project's partition was
+  empty, so each of the 183k rows of a 183k-cell city scanned the whole
+  partition: 2802 s to persist, quadratic in the grid. Each bulk insert into
+  `feature` and `observation` now refreshes its own partition's statistics
+  inside the writing transaction, which replans the check against a populated
+  relation (0.7 s for 60k rows in the reproduction). The population-weighted
+  rollups (`pop_*`) also stopped scanning every project's partitions: their
+  joins carry `project_id`, and they pin the hash join their sibling already
+  pinned — one `pop_nh_intersection_density` resolve took 3584 s on the same
+  city.
 - Methodology `v1` keeps the published open-space access model. `v1` previously
   switched on an entrance-first model that defined a park's entrances as the
   points where routable edges cross its boundary. Measured across the nine-city

@@ -44,6 +44,7 @@ from ghsci.storage.scenario_overlay import (
     paginate_overlaid_rows,
 )
 from ghsci_server.storage_postgres._connection import PostgresConnections
+from ghsci_server.storage_postgres._partitions import analyze_project_partition
 from ghsci_server.storage_postgres._rows import aware_identity, dict_cursor, json_or
 from ghsci_server.storage_postgres.input_generation import (
     bump_generations,
@@ -148,6 +149,7 @@ class PostgresFeatureRepository:
             if inserts:
                 mutated.update(w.type_slug for _, w in inserts)
                 self._insert(conn, inserts)
+                analyze_project_partition(conn, self._project_id, "feature")
             bump_generations(
                 conn, self._project_id, (feature_term(slug) for slug in mutated)
             )

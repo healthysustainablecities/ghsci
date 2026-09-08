@@ -118,6 +118,34 @@ def create_project_partitions(conn: Any, project_id: ProjectId) -> None:
         )
 
 
+def analyze_project_partition(conn: Any, project_id: ProjectId, table: str) -> None:
+    """Refresh one project's partition statistics INSIDE the writing transaction.
+
+    Every observation, lineage, relationship and indicator row runs a foreign-key
+    check against ``feature`` or ``observation``, and the session caches that
+    check's plan. Planned while this project's partition was empty, the plan is
+    a scan of the partition — and nothing tells the session otherwise, because
+    ANALYZE of an empty partition leaves pg_class unchanged and so invalidates
+    nothing. The bulk insert then pays one scan of the whole partition PER ROW:
+    measured on the deployment, 183k grid cells persisted in 2802 s, quadratic
+    in the batch; 0.7 s for 60k rows once the partition is analyzed right after
+    its insert (the check replans against a populated relation).
+
+    Scoped to the project's own partition, so the ShareUpdateExclusiveLock it
+    holds until commit serialises nothing another tenant does — that lock on
+    the deployment-wide parents is why ``PostgresConnections.analyze`` refuses
+    to run inside a unit of work. A project predating migration 0011 has no
+    partition; its rows live in the default one, which the post-commit ANALYZE
+    of the parents covers.
+    """
+    schema = _parent_schema(conn)
+    name = partition_name(table, project_id)
+    exists = conn.execute("SELECT to_regclass(%s)", (f"{schema}.{name}",)).fetchone()
+    if exists is None or exists[0] is None:
+        return
+    conn.execute(sql.SQL("ANALYZE {}").format(sql.Identifier(schema, name)))
+
+
 def drop_project_partitions(conn: Any, project_id: ProjectId) -> None:
     """Remove one project's curated data as a catalog operation.
 

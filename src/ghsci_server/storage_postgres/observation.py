@@ -44,6 +44,7 @@ from ghsci.storage.scenario_overlay import (
 )
 from ghsci_server.storage_postgres._connection import PostgresConnections
 from ghsci_server.storage_postgres._parquet_stream import stream_query_to_parquet
+from ghsci_server.storage_postgres._partitions import analyze_project_partition
 from ghsci_server.storage_postgres._rows import aware_identity, dict_cursor, json_or
 from ghsci_server.storage_postgres.input_generation import (
     bump_generations,
@@ -74,7 +75,8 @@ _O_COLUMNS = _COLUMNS
 # The join every read shares: an observation is only readable while BOTH it and
 # its feature are current.
 _CURRENT_JOIN = (
-    "FROM observation o JOIN feature f ON f.id = o.feature_id "
+    "FROM observation o JOIN feature f "
+    "ON f.project_id = o.project_id AND f.id = o.feature_id "
     "WHERE o.project_id = %s AND o.is_current AND f.is_current "
     "AND o.attribute_key = %s AND f.type_slug = %s"
 )
@@ -154,7 +156,8 @@ class PostgresObservationRepository:
             cur = conn.execute(
                 "UPDATE observation o SET valid_to = %s, is_current = false "
                 "WHERE o.project_id = %s AND o.is_current AND NOT EXISTS ("
-                "  SELECT 1 FROM feature f WHERE f.id = o.feature_id AND f.is_current"
+                "  SELECT 1 FROM feature f WHERE f.project_id = o.project_id "
+                "  AND f.id = o.feature_id AND f.is_current"
                 ")",
                 (datetime.now(UTC), self._project_id),
             )
@@ -201,7 +204,7 @@ class PostgresObservationRepository:
         sql = (
             f"SELECT {_O_COLUMNS} FROM observation o "
             f"{_LINEAGE_JOIN} "
-            "JOIN feature f ON f.id = o.feature_id "
+            "JOIN feature f ON f.project_id = o.project_id AND f.id = o.feature_id "
             "WHERE o.project_id = %s AND o.is_current AND f.is_current "
             "AND f.type_slug = %s"
         )
@@ -416,6 +419,9 @@ class PostgresObservationRepository:
                 [w.valid_from for w in writes],
             ),
         )
+        # Before the first lineage row: its FK check plans against this
+        # partition and must see it populated (analyze_project_partition).
+        analyze_project_partition(conn, self._project_id, "observation")
         # Provenance lands in its satellite (migration 0010). Empty lineage is
         # not stored: the readers coalesce a missing row to `{}`, so writing one
         # would cost a row per observation to say nothing.

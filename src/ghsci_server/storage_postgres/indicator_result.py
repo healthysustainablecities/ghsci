@@ -1078,9 +1078,11 @@ class PostgresIndicatorResultRepository:
                 "SELECT fr.parent_feature_id, AVG(ir.value_numeric) "
                 "FROM indicator_result ir "
                 "JOIN feature_relationship fr "
-                "  ON fr.child_feature_id = ir.feature_id "
+                "  ON fr.project_id = ir.project_id "
+                " AND fr.child_feature_id = ir.feature_id "
                 "JOIN feature parent "
-                "  ON parent.id = fr.parent_feature_id "
+                "  ON parent.project_id = ir.project_id "
+                " AND parent.id = fr.parent_feature_id "
                 "WHERE ir.project_id = %s AND ir.result_set_id = %s "
                 "  AND ir.value_numeric IS NOT NULL "
                 f"  AND {_FINITE} "
@@ -1153,8 +1155,13 @@ class PostgresIndicatorResultRepository:
             "        AND multiplier < 'Infinity'::float8) "
             "OR multiplier < 0 OR multiplier > 1"
         )
-        with self._connections.connection() as conn:
+        with self._connections.connection() as conn, conn.transaction():
             self._ensure_result_set_exists(conn, result_set_id)
+            # Same misestimate, same pin as aggregate_by_parent: the planner
+            # sizes ir↔fr at a few rows and drives a nested loop that scans
+            # the result set per edge — 3584 s on a 183k-cell city.
+            conn.execute("SET LOCAL enable_nestloop = off")
+            conn.execute("SET LOCAL work_mem = '64MB'")
             rows = conn.execute(
                 "WITH participating AS ("
                 "  SELECT ir.feature_id AS child_id, "
@@ -1164,14 +1171,18 @@ class PostgresIndicatorResultRepository:
                 f"        {multiplier_expr} AS multiplier "
                 "  FROM indicator_result ir "
                 "  JOIN feature child "
-                "    ON child.id = ir.feature_id "
+                "    ON child.project_id = ir.project_id "
+                "   AND child.id = ir.feature_id "
                 "   AND child.type_slug = %s AND child.is_current "
                 "  JOIN feature_relationship fr "
-                "    ON fr.child_feature_id = ir.feature_id "
+                "    ON fr.project_id = ir.project_id "
+                "   AND fr.child_feature_id = ir.feature_id "
                 "  JOIN feature parent "
-                "    ON parent.id = fr.parent_feature_id "
+                "    ON parent.project_id = ir.project_id "
+                "   AND parent.id = fr.parent_feature_id "
                 "  LEFT JOIN observation obs "
-                "    ON obs.feature_id = ir.feature_id "
+                "    ON obs.project_id = ir.project_id "
+                "   AND obs.feature_id = ir.feature_id "
                 "   AND obs.attribute_key = %s AND obs.is_current "
                 "  WHERE ir.project_id = %s AND ir.result_set_id = %s "
                 "    AND ir.value_numeric IS NOT NULL "
