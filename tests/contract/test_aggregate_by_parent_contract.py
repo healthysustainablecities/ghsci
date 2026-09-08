@@ -393,9 +393,13 @@ def test_aggregate_weighted_by_parent_mean(project_backend: Any) -> None:
             weight_attribute_key="population_total",
             weight_feature_type_slug="sample_point",
         )
-    # One existence guard plus one fused validate-and-aggregate statement. A
-    # third statement means the city-scale participating join was duplicated.
-    assert recorder.snapshot().db_statement_count == 2
+    # One existence guard plus one fused validate-and-aggregate statement — on
+    # Postgres preceded by the two SET LOCAL planner pins its sibling
+    # aggregate_by_parent makes. Any other count means the city-scale
+    # participating join was duplicated.
+    is_postgres = "storage_postgres" in type(project_backend).__module__
+    expected_statements = 4 if is_postgres else 2
+    assert recorder.snapshot().db_statement_count == expected_statements
     assert result[parents[0].id] == pytest.approx((0.2 * 100 + 0.4 * 300) / 400)
     assert result[parents[1].id] == pytest.approx((0.6 * 100 + 0.8 * 100) / 200)
 

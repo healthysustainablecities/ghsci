@@ -400,8 +400,9 @@ class PostgresFeatureRelationshipRepository:
         )
         sql = (
             f"WITH RECURSIVE {sql} SELECT w.node FROM w "
-            "JOIN feature f ON f.id = w.node AND f.is_current"
+            "JOIN feature f ON f.project_id = %s AND f.id = w.node AND f.is_current"
         )
+        params = (*params, self._project_id)
         if descendant_type_slug:
             sql += " AND f.type_slug = %s"
             params = (*params, descendant_type_slug)
