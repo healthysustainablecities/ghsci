@@ -198,3 +198,23 @@ def test_grid_access_origin_loop_honours_a_bound_abort() -> None:
     with bind_abort_check(lambda: True):
         with pytest.raises(IndicatorAbortedError):
             list(ga._score_rows(routing, {}, params, spec))
+
+
+def test_the_canonical_grid_scan_honours_a_bound_abort(tmp_path: Path) -> None:
+    """The LOADER side of the same seam.
+
+    Cancellation was polled only between loaders, so a cancel landing inside
+    one waited for it to finish. A metro-scale population grid materialises
+    hundreds of thousands of cells in a single task, which made Cancel do
+    nothing for the whole of it while still reporting success. The scan and
+    the emit loop now consult the probe at block granularity.
+
+    Bound-and-cancelled is the assertion; the unbound case is covered by
+    `test_the_probe_is_inert_unless_bound` and by every other canonical-grid
+    test, none of which binds anything and all of which still run.
+    """
+    from tests.unit.test_raster_grid_canonical import _aoi_4326, _run
+
+    with bind_abort_check(lambda: True):
+        with pytest.raises(IndicatorAbortedError):
+            _run(tmp_path, _aoi_4326())

@@ -566,7 +566,21 @@ class Orchestrator:
             performance = TaskPerformanceRecorder()
             performance.sample_memory("start")
             try:
-                with bind_task_performance(performance):
+                with (
+                    bind_task_performance(performance),
+                    # The same cooperative cancellation the indicator path
+                    # binds, for the same reason and against a worse case. The
+                    # poll above only runs BETWEEN loaders, so a cancel landing
+                    # inside one waited for that loader to finish: a metro-scale
+                    # population grid materialises hundreds of thousands of
+                    # cells in a single task, and Cancel did nothing at all for
+                    # its whole duration while still reporting success.
+                    #
+                    # Binding is half of it — `raise_if_aborted` is a no-op
+                    # unless something is bound, so the loaders that poll it
+                    # were polling nothing.
+                    bind_abort_check(lambda: self._is_cancelled(run_id)),
+                ):
                     loader_results = runner.run_one(
                         cls,
                         results=loader_results,
@@ -581,6 +595,20 @@ class Orchestrator:
                         ingestion_run_id=result.ingestion_run_id,
                         performance=performance.snapshot(),
                     )
+            except IndicatorAbortedError:
+                # Cancelled mid-loader, exited at a block boundary. Settled
+                # exactly like the between-loader poll above: the task lands
+                # `cancelled`, the rest are cancelled with it, and the run
+                # aggregates to cancelled. Not a failure — no envelope, no
+                # incident, and `failed_roles` stays empty so nothing is
+                # reported as having broken.
+                cancelled = True
+                if not resumed:
+                    self._complete(tid, "cancelled", performance=performance.snapshot())
+                self._cancel_remaining(
+                    plan.loader_task_ids[idx + 1 :] + plan.indicator_task_ids
+                )
+                break
             except DatabaseInvalidatedError as exc:
                 # FAIL-STOP. Unlike an ordinary loader failure below, nothing
                 # downstream can run: the project database is dead, so every

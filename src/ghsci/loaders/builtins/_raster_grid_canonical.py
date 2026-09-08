@@ -35,6 +35,7 @@ import shapely
 import shapely.geometry
 
 from ghsci._hashing import tagged_digest
+from ghsci.indicators._abort import raise_if_aborted
 from ghsci.loaders.builtins._grid_allocation import (
     MAX_MATERIALIZED_GRID_CELLS,
     CellAllocation,
@@ -298,6 +299,12 @@ def emit_canonical_grid(
         candidates: list[tuple[int, int, Any]] = []
         acquisition_fractions: list[float] = []
         for row in rows:
+            # Once per lattice ROW, not per cell: a row is this loop's natural
+            # block, and a metro bounding box is hundreds of thousands of cells
+            # — long enough that a cancel arriving here used to wait for the
+            # whole scan. Checking per cell would put a contextvar read on the
+            # inner path for no extra responsiveness.
+            raise_if_aborted()
             for col in cols:
                 cell = shapely.geometry.box(*grid.cell_bounds(row, col))
                 intersection_area = cell.intersection(region_grid).area
@@ -468,6 +475,9 @@ def emit_canonical_grid(
                 "runtime_versions": raster_runtime_versions(),
             }
 
+        # The emit loop is the other long stretch: one feature, observation and
+        # usually a relationship per candidate, and nothing in it yields.
+        emitted_since_abort_check = 0
         for (
             (row, col, _cell),
             cell_4326,
@@ -490,6 +500,12 @@ def emit_canonical_grid(
             acquisition_fractions,
             strict=True,
         ):
+            # Every 1024 cells, matching the accessibility kernels' cadence: far
+            # more responsive than the once-per-task poll this replaces, and the
+            # contextvar read is amortised to nothing against the emit work.
+            if emitted_since_abort_check == 0:
+                raise_if_aborted()
+            emitted_since_abort_check = (emitted_since_abort_check + 1) % 1024
             feature, observation, relationship = emit_cell(
                 ctx,
                 params,
