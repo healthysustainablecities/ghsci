@@ -37,6 +37,19 @@ def exclusive_maintenance_endpoint(func: Any) -> Any:
     return func
 
 
+def admission_exempt_endpoint(func: Any) -> Any:
+    """Mark a route that must still work while a DEPLOY is draining.
+
+    Only for requests that REDUCE in-flight work. The drain waits for the run
+    to end while the marker refuses the cancel that would end it, and nothing
+    breaks that but the 15-minute timeout. Such a route still takes a shared
+    lease and is still refused by a factory reset's exclusive lease.
+    """
+
+    func.__ghsci_admission_exempt__ = True
+    return func
+
+
 def get_project_config_repo(request: Request) -> ProjectConfigRepository:
     """Pull the ``ProjectConfigRepository`` off ``app.state.backend``."""
     return request.app.state.backend.project_config  # type: ignore[no-any-return]
@@ -93,7 +106,9 @@ async def require_shared_maintenance_lease(request: Request) -> AsyncIterator[No
     ):
         yield
         return
-    async with coordinator.shared():
+    async with coordinator.shared(
+        ignore_admission=bool(getattr(endpoint, "__ghsci_admission_exempt__", False))
+    ):
         yield
 
 
