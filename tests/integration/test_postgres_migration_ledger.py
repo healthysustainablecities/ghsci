@@ -21,6 +21,10 @@ import pytest
 
 pytest.importorskip("psycopg", reason="the server extra is not installed")
 
+import psycopg  # noqa: E402
+from psycopg.conninfo import make_conninfo  # noqa: E402
+from psycopg.errors import InsufficientPrivilege  # noqa: E402
+
 from ghsci.storage._migrations import (  # noqa: E402
     MigrationChecksumMismatch,
     discover_migrations,
@@ -118,3 +122,74 @@ def test_the_raw_template_is_what_gets_hashed() -> None:
         "expected the raw templates to contain schema tokens; if rendering "
         "moved before hashing, checksums became per-deployment"
     )
+
+
+def test_a_migrator_without_createrole_bootstraps_a_provisioned_cluster(
+    dsn: str, schema: str
+) -> None:
+    """0006's header promises role provisioning "stays a deploy step", and its
+    body then runs `CREATE ROLE ghsci_app` unconditionally. Postgres checks the
+    CREATEROLE privilege BEFORE existence, so a least-privileged migrator got
+    42501 — which 0006 does not catch — even on a cluster where the role was
+    already there. That made the header's own contract unfollowable: every
+    deployment had to hand the migrator CREATEROLE. 0006 is checksum-locked
+    history and runs before any later migration could help, so the RUNNER drops
+    the block once the role exists.
+
+    The migrator here is a real NOCREATEROLE role, entered through
+    `options=-c role=...` so no password or `pg_hba` entry is needed, and the
+    premise is asserted rather than assumed: the session must genuinely be
+    unable to create a role.
+    """
+    from ghsci_server.storage_postgres import PostgresBackend
+
+    admin = psycopg.connect(dsn, autocommit=True)
+    privileged = admin.execute(
+        "SELECT rolsuper OR rolcreaterole FROM pg_roles WHERE rolname = CURRENT_USER"
+    ).fetchone()
+    if not (privileged and privileged[0]):
+        admin.close()
+        pytest.skip("the test DSN role cannot provision roles")
+
+    # Out of band, exactly as a deployment would: the role exists before
+    # bootstrap ever runs, and nothing in the migration path created it.
+    admin.execute(
+        "DO $$ BEGIN CREATE ROLE ghsci_app NOSUPERUSER NOCREATEDB NOCREATEROLE "
+        "NOBYPASSRLS LOGIN; EXCEPTION WHEN duplicate_object THEN NULL; END $$"
+    )
+    role = f"ghsci_nocreate_{schema.rsplit('_', 1)[-1]}"
+    admin.execute(
+        f'CREATE ROLE "{role}" NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOLOGIN'
+    )
+    try:
+        database = admin.execute("SELECT current_database()").fetchone()
+        assert database is not None
+        admin.execute(f'GRANT CREATE ON DATABASE "{database[0]}" TO "{role}"')
+
+        migrator_dsn = make_conninfo(dsn, options=f"-c role={role}")
+
+        premise = psycopg.connect(migrator_dsn)
+        try:
+            with pytest.raises(InsufficientPrivilege):
+                premise.execute("CREATE ROLE ghsci_should_not_exist NOLOGIN")
+        finally:
+            premise.close()
+
+        backend = PostgresBackend(dsn=migrator_dsn, schema=schema)
+        try:
+            assert _ledger(backend) == _expected()
+            # The rest of 0006 ran: dropping the CREATE ROLE block must not
+            # cost the grants that make `ghsci_app` a usable runtime role.
+            with backend._connections.connection() as conn:
+                granted = conn.execute(
+                    "SELECT has_schema_privilege('ghsci_app', %s, 'USAGE')",
+                    (schema,),
+                ).fetchone()
+            assert granted is not None and granted[0]
+        finally:
+            backend.drop_schemas()
+            backend.close()
+    finally:
+        admin.execute(f'DROP OWNED BY "{role}"')
+        admin.execute(f'DROP ROLE "{role}"')
+        admin.close()

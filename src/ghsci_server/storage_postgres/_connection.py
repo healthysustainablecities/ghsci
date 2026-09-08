@@ -152,6 +152,69 @@ def _render(text: str, names: dict[str, str]) -> str:
     return text
 
 
+#: The runtime pool role migration 0006 mints. Named here because the runner
+#: has to reason about it: 0006's header promises that "role provisioning stays
+#: a deploy step", but its body runs `CREATE ROLE ghsci_app` unconditionally,
+#: and Postgres checks the CREATEROLE privilege BEFORE existence — so a
+#: least-privileged migrator gets 42501 even on a cluster where the role is
+#: already there, which 0006's handler (duplicate_object, unique_violation)
+#: does not catch. Confirmed on the PG17 production cluster and on the CI
+#: database, which had to be worked around with `ALTER ROLE ... CREATEROLE`.
+#:
+#: 0006 is checksum-locked history and cannot be edited, and a later migration
+#: cannot help a FRESH database because 0006 runs first. So the runner drops
+#: the block when the role it would create already exists — the one condition
+#: under which executing it can only ever have been a no-op anyway.
+_APP_ROLE = "ghsci_app"
+
+#: The whole `DO $$ ... END $$;` block, matched by the statement inside it. The
+#: inner handler ends `END;`, so the non-greedy tail stops at the block's own
+#: terminator. Safe to pin this tightly: the file it matches is immutable.
+_ROLE_CREATION_BLOCK = re.compile(
+    r"DO \$\$.*?CREATE ROLE " + _APP_ROLE + r"\b.*?END \$\$;\n", re.DOTALL
+)
+
+
+def _skip_provisioned_role_creation(
+    conn: psycopg.Connection[Any], sql_text: str
+) -> str:
+    """Drop 0006's `CREATE ROLE` block when the role is already provisioned.
+
+    Leaves every other migration untouched, and leaves 0006 itself untouched on
+    the deployments that do let the migrator create roles — there, the block
+    still creates it, still under its own advisory lock. Only when the role
+    exists is the statement removed, so the runner never skips work that was
+    going to have an effect.
+
+    Raises rather than letting Postgres refuse mid-migration when the role is
+    absent AND the migrator cannot create one: "permission denied to create
+    role" out of a 200-line file names neither the role nor the fix.
+    """
+
+    if _ROLE_CREATION_BLOCK.search(sql_text) is None:
+        return sql_text
+    row = conn.execute(
+        "SELECT rolsuper OR rolcreaterole, "
+        "EXISTS (SELECT 1 FROM pg_roles WHERE rolname = %s) "
+        "FROM pg_roles WHERE rolname = CURRENT_USER",
+        (_APP_ROLE,),
+    ).fetchone()
+    if row is None:  # pragma: no cover - CURRENT_USER is always in pg_roles
+        return sql_text
+    may_create, provisioned = bool(row[0]), bool(row[1])
+    if provisioned:
+        return _ROLE_CREATION_BLOCK.sub("", sql_text, count=1)
+    if not may_create:
+        raise MigrationError(
+            f"the role running migrations cannot create the {_APP_ROLE!r} "
+            "runtime role, and it does not exist yet. Either provision it once "
+            f"per cluster as a privileged role (CREATE ROLE {_APP_ROLE} "
+            "NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS LOGIN) and re-run "
+            "this bootstrap, or grant the migrator CREATEROLE."
+        )
+    return sql_text
+
+
 class PostgresConnections:
     """Owns the pool and everything that must be true of every connection."""
 
@@ -428,7 +491,10 @@ class PostgresConnections:
             }
             for migration in migrations:
                 if migration.id not in applied:
-                    conn.execute(_render(migration.sql, self._names).encode())
+                    rendered = _skip_provisioned_role_creation(
+                        conn, _render(migration.sql, self._names)
+                    )
+                    conn.execute(rendered.encode())
                     conn.execute(
                         "INSERT INTO _migration (name, checksum) VALUES (%s, %s)",
                         (migration.id, migration.checksum),

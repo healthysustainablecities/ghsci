@@ -301,7 +301,20 @@ why a container runtime does not belong on this host):
 ```sql
 CREATE ROLE ghsci_ci LOGIN PASSWORD '<choose one>';
 CREATE DATABASE ghsci_cert OWNER ghsci_ci;
-\c ghsci_cert
+-- Migration 0006's body runs CREATE ROLE ghsci_app unconditionally, and
+-- Postgres checks privilege BEFORE existence — so a migrator without
+-- CREATEROLE used to get insufficient_privilege (42501) even here, where the
+-- role already exists, because 0006 catches only duplicate_object and
+-- unique_violation. 0006 is checksum-locked history and cannot be edited, so
+-- the bootstrap runner drops that block when the role is already provisioned.
+-- Provisioning it once per cluster is therefore all CI needs; ghsci_ci does
+-- NOT need CREATEROLE. If ghsci_ci was already granted it, revoking is safe.
+CREATE ROLE ghsci_app NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS LOGIN;
+```
+
+Then, in the `ghsci_cert` database (`\c ghsci_cert`, or `psql -d ghsci_cert`):
+
+```sql
 CREATE EXTENSION IF NOT EXISTS postgis;
 ```
 
@@ -816,6 +829,20 @@ Migration 0006 creates `ghsci_app` — a login role with row-DML grants only
 (no DDL, `NOBYPASSRLS`) that the fail-closed tenant policies apply to. A
 single-tenant deployment ignores it: the privileged DSN stays unfiltered
 (ENABLE without FORCE) and nothing changes.
+
+The migrator only needs CREATEROLE if `ghsci_app` does not exist yet. Create it
+once per cluster as a privileged role and the bootstrap runner skips 0006's
+`CREATE ROLE` block, so migrations can run as a least-privileged role — which
+is what 0006's own header always promised and, until the runner learned this,
+no deployment could actually do:
+
+```sql
+CREATE ROLE ghsci_app NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS LOGIN;
+```
+
+If the role is missing and the migrator cannot create one, bootstrap refuses
+with that exact statement in the message rather than a bare "permission denied
+to create role" from somewhere inside a 200-line migration.
 
 To point the runtime pool at it instead:
 
