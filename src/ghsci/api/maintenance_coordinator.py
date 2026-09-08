@@ -73,15 +73,27 @@ class MaintenanceCoordinator:
         return self._admission_blocked()
 
     @asynccontextmanager
-    async def shared(self) -> AsyncIterator[None]:
+    async def shared(self, *, ignore_admission: bool = False) -> AsyncIterator[None]:
         """Acquire a shared lease for the duration of the block. Raises
         ``MaintenanceInProgressError`` immediately if an exclusive lease is
-        pending/held, or if deploy admission is blocked (never blocks)."""
+        pending/held, or if deploy admission is blocked (never blocks).
+
+        ``ignore_admission`` is for the requests that REDUCE work — cancelling a
+        run — and it is a deadlock fix, not a convenience. The admission marker
+        exists so a deploy can drain in-flight work before swapping the release;
+        the drain then waits for exactly the run that cancel would end, while the
+        marker refuses the cancel. Nothing resolves that but the drain timing out
+        after 15 minutes. A cancel takes a shared lease like any other mutating
+        request and is still refused by a factory reset's exclusive lease, which
+        is a different thing: that one is deleting the data underneath it.
+        """
         async with self._state:
             # Both checks happen INSIDE ``_state`` and BEFORE the increment, so
             # there is no check-to-increment window a lease could slip through.
-            if self._exclusive or self._admission_blocked():
-                raise MaintenanceInProgressError()
+            if self._exclusive:
+                raise MaintenanceInProgressError(reason="reset")
+            if self._admission_blocked() and not ignore_admission:
+                raise MaintenanceInProgressError(reason="deploy")
             # Unchanged, and load-bearing: ``exclusive()`` captures ``self._idle``
             # and awaits that exact object. Replacing the event while
             # ``_shared > 0`` would leave the waiter holding one nobody sets —
