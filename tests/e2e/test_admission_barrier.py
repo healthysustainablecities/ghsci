@@ -80,3 +80,38 @@ def test_no_marker_configured_never_blocks(tmp_path: Path) -> None:
             f"/api/v1/projects/{uuid4()}/draft?create_if_absent=true",
             json={"name": "X", "codename": "x"},
         ).status_code in (200, 201)
+
+
+def test_cancel_survives_the_barrier_and_the_refusal_names_the_deploy(
+    tmp_path: Path,
+) -> None:
+    """The deadlock, and the message that hid it.
+
+    The drain waits for the in-flight run to end; the marker refuses the cancel
+    that would end it. Nothing breaks that but the drain's 15-minute timeout,
+    and an operator watching it was told "A factory reset is in progress" —
+    sending them after a reset nobody had run. Cancel REDUCES work, so it is
+    exempt from the admission barrier (a factory reset's exclusive lease still
+    refuses it: that one is deleting the data underneath).
+    """
+
+    marker = tmp_path / ".apply-blocked"
+    with duckdb_backend(tmp_path / "db") as backend:
+        client = TestClient(create_app(backend, admission_marker_path=marker))
+        marker.touch()
+
+        blocked = client.put(
+            f"/api/v1/projects/{uuid4()}/draft?create_if_absent=true",
+            json={"name": "Late", "codename": "late"},
+        )
+        assert blocked.status_code == 503, blocked.text
+        detail = blocked.json()["detail"]
+        assert "deployment" in detail.lower(), detail
+        assert "factory reset" not in detail.lower(), detail
+
+        # Cancel is NOT refused by the BARRIER. This bare app has no workflow
+        # control plane, so the route answers `workflow_unavailable` — which is
+        # the point: it got past the admission gate to reach the route at all,
+        # instead of being turned away with `maintenance_in_progress`.
+        cancelled = client.post(f"/api/v1/workflow-runs/{uuid4()}/cancel")
+        assert cancelled.json().get("code") != "maintenance_in_progress", cancelled.text

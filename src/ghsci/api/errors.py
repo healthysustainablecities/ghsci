@@ -499,15 +499,42 @@ class MaintenanceCleanupError(ProblemError):
 
 
 class MaintenanceInProgressError(ProblemError):
-    """A mutating request was refused because a factory reset holds the exclusive
-    maintenance lease. Read-only requests are unaffected; retry after the reset."""
+    """A mutating request was refused while the API is held for maintenance.
+
+    Two very different things raise this, and saying so matters: a factory
+    reset is deleting the data, whereas a deploy is draining in-flight work
+    before swapping the release. Reporting a deploy as "a factory reset is in
+    progress" sent an operator hunting a reset nobody had run, during an
+    incident. Read-only requests are unaffected either way.
+    """
 
     http_status = 503
     problem_code = "maintenance_in_progress"
     problem_title = "Maintenance in progress"
-    problem_detail = (
-        "A factory reset is in progress; mutating requests are refused. Retry shortly."
+    #: ``None`` so the handler falls back to ``str(exc)`` — the sentence varies
+    #: with the cause, and a class-level detail would silently win over it.
+    problem_detail = None
+
+    _GENERIC = (
+        "Maintenance is in progress; mutating requests are refused. Retry shortly."
     )
+    _DETAIL = {
+        "reset": (
+            "A factory reset is in progress; mutating requests are refused. "
+            "Retry shortly."
+        ),
+        "deploy": (
+            "A deployment is finishing in-flight work before switching release; "
+            "mutating requests are refused. Retry shortly."
+        ),
+    }
+
+    def __init__(self, *, reason: str | None = None) -> None:
+        self.reason = reason
+        super().__init__(self._DETAIL.get(reason or "", self._GENERIC))
+
+    def problem_context(self) -> dict[str, Any] | None:
+        return {"reason": self.reason} if self.reason else None
 
     def problem_headers(self) -> dict[str, str] | None:
         return {"Retry-After": str(MAINTENANCE_RETRY_AFTER_S)}

@@ -27,6 +27,7 @@ from ghsci.api.dependencies import (
     DbGateDep,
     EventBusDep,
     WorkerSupervisorDep,
+    admission_exempt_endpoint,
 )
 from ghsci.api.errors import (
     ActiveWorkflowConflictError,
@@ -574,6 +575,7 @@ async def get_workflow_run(
     response_model=CancelWorkflowResponse,
     status_code=status.HTTP_202_ACCEPTED,
 )
+@admission_exempt_endpoint
 def cancel_workflow_run(
     workflow_run_id: str,
     request: Request,
