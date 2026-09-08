@@ -24,6 +24,7 @@ from ghsci.loaders.builtins.raster_grid import (
     RasterGridLoader,
     RasterGridLoaderParams,
 )
+from ghsci.loaders.columnar import ColumnarCuratedBatch
 from ghsci.loaders.result import LoaderRunResult
 from ghsci.loaders.types import CuratedWriteBatch, LoaderContext
 from ghsci.roi._geometry import geodesic_area_km2
@@ -890,9 +891,8 @@ def test_metric_regular_cells_carry_both_overlap_fractions(tmp_path: Path) -> No
         grid_crs="EPSG:3857",
     )
     ctx = _make_ctx(p.model_dump(), tmp_path)
-    batch = RasterGridLoader().derive(
-        ctx, {"region": _make_region_upstream(region_polygon)}
-    )
+    upstreams = {"region": _make_region_upstream(region_polygon)}
+    batch = RasterGridLoader().derive(ctx, upstreams)
     assert batch.features
     fractions = [
         f.attributes_json["analysis_region_overlap_fraction"] for f in batch.features
@@ -910,6 +910,13 @@ def test_metric_regular_cells_carry_both_overlap_fractions(tmp_path: Path) -> No
     assert "acquisition_region_overlap_fraction" in feat.attributes_json
     assert "area_km2" in feat.attributes_json
     assert "area_intersection_pct" not in feat.attributes_json
+
+    columnar = RasterGridLoader().derive_columnar(ctx, upstreams)
+    assert isinstance(columnar, ColumnarCuratedBatch)
+    materialized = columnar.materialize()
+    assert materialized.features == batch.features
+    assert materialized.observations == batch.observations
+    assert materialized.relationships == batch.relationships
 
 
 @pytest.mark.unit
