@@ -16,7 +16,7 @@ import cycle). At runtime they just read ``params`` attributes.
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from typing import TYPE_CHECKING, Any
 
 import shapely.geometry
@@ -24,11 +24,13 @@ import shapely.prepared
 
 from ghsci.loaders.builtins._feature_ids import feature_id_for
 from ghsci.loaders.builtins._geometry import wkb_hex
+from ghsci.loaders.builtins._raster_grid_emit import emit_grid_cells_columnar
 from ghsci.loaders.builtins._raster_preflight import (
     RasterSourceProfile,
     read_decoded_band,
     validate_raster_source,
 )
+from ghsci.loaders.columnar import ColumnarCuratedBatch
 from ghsci.loaders.types import LoaderContext
 from ghsci.roi._geometry import (
     AnalysisRegionOverlap,
@@ -39,7 +41,7 @@ from ghsci.roi._geometry import (
 from ghsci.storage.ids import FeatureId, FeatureTypeId
 from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.storage.interfaces.feature_relationship import RelationshipWrite
-from ghsci.storage.interfaces.observation import ObservationWrite, QualityFlag
+from ghsci.storage.interfaces.observation import ObservationWrite
 
 if TYPE_CHECKING:
     from ghsci.loaders.builtins.raster_grid import RasterGridLoaderParams
@@ -157,7 +159,7 @@ def iter_region_stripes(
     *,
     max_stripe_pixels: int,
     source_profile: RasterSourceProfile | None = None,
-) -> Any:
+) -> Iterator[tuple[Any, Any, Any]]:
     """Yield ``(band_data, stripe_window, stripe_transform)`` for the read window, in
     **full-AOI-width horizontal stripes, top to bottom**.
 
@@ -673,7 +675,7 @@ def _iterate_pixels_scalar_reference(
     return cells, observations, relationships
 
 
-def _iterate_pixels_stripewise(
+def _iterate_pixels_stripewise_columnar(
     ctx: LoaderContext,
     params: RasterGridLoaderParams,
     region_polygon_4326: Any,
@@ -682,11 +684,12 @@ def _iterate_pixels_stripewise(
     *,
     analysis_region_polygon_4326: Any | None = None,
     analysis_region_id: FeatureId | None = None,
-) -> tuple[list[FeatureWrite], list[ObservationWrite], list[RelationshipWrite]]:
+) -> ColumnarCuratedBatch:
     """Byte-identical, faster ``raster_pixels`` path (Track A).
 
-    Produces the exact same ``(cells, observations, relationships)`` triple as
-    the scalar reference — same row-major order, values, WKB, and ids — by
+    Produces a columnar batch that materializes to the exact same
+    ``(cells, observations, relationships)`` triple as the scalar reference —
+    same row-major order, values, WKB, and ids — by
     replacing the per-pixel Python loop with Shapely-2 array operations for the bulk
     work (value gate, pixel-box construction, the nodata pre-gate, and the
     acquisition-region intersection) and a single batched geodesic pass
@@ -708,9 +711,15 @@ def _iterate_pixels_stripewise(
     import shapely
     import shapely.ops as sops
 
-    cells: list[FeatureWrite] = []
-    observations: list[ObservationWrite] = []
-    relationships: list[RelationshipWrite] = []
+    geometries: list[Any] = []
+    record_refs: list[str] = []
+    values: list[float | None] = []
+    rows: list[int] = []
+    cols: list[int] = []
+    acquisition_fractions: list[float] = []
+    analysis_fractions: list[float] = []
+    areas_km2: list[float] = []
+    lineage_extras: list[dict[str, Any]] = []
     analysis_polygon = (
         region_polygon_4326
         if analysis_region_polygon_4326 is None
@@ -866,32 +875,61 @@ def _iterate_pixels_stripewise(
                         ),
                     )
 
-                feature, observation, relationship = emit_cell(
-                    ctx,
-                    params,
-                    feature_type_id=feature_type_id,
-                    analysis_region_id=analysis_id,
-                    record_ref=f"px_{row_global}_{col_global}",
-                    cell_geom_4326=pixel_4326[i],
-                    value=value,
-                    row=row_global,
-                    col=col_global,
-                    acquisition_region_overlap_fraction=float(acquisition[k]),
-                    analysis_region_overlap_fraction=analysis_overlap,
-                    extra_attrs={},
-                    lineage_extra={
+                geometries.append(pixel_4326[i])
+                record_refs.append(f"px_{row_global}_{col_global}")
+                values.append(value)
+                rows.append(row_global)
+                cols.append(col_global)
+                acquisition_fractions.append(float(acquisition[k]))
+                analysis_fractions.append(analysis_overlap)
+                areas_km2.append(areas[i])
+                lineage_extras.append(
+                    {
                         "row": row_global,
                         "col": col_global,
                         "raster_crs": raster_crs_str,
-                    },
-                    precomputed_area_km2=areas[i],
+                    }
                 )
-                cells.append(feature)
-                observations.append(observation)
-                if relationship is not None:
-                    relationships.append(relationship)
 
-    return cells, observations, relationships
+    return emit_grid_cells_columnar(
+        ctx,
+        params,
+        feature_type_id=feature_type_id,
+        analysis_region_id=analysis_id,
+        record_refs=record_refs,
+        geometries_4326=geometries,
+        values=values,
+        rows=rows,
+        cols=cols,
+        acquisition_overlap_fractions=acquisition_fractions,
+        analysis_overlap_fractions=analysis_fractions,
+        areas_km2=areas_km2,
+        extra_attributes=None,
+        lineage_extras=lineage_extras,
+    )
+
+
+def _iterate_pixels_stripewise(
+    ctx: LoaderContext,
+    params: RasterGridLoaderParams,
+    region_polygon_4326: Any,
+    feature_type_id: FeatureTypeId,
+    region_id: FeatureId,
+    *,
+    analysis_region_polygon_4326: Any | None = None,
+    analysis_region_id: FeatureId | None = None,
+) -> tuple[list[FeatureWrite], list[ObservationWrite], list[RelationshipWrite]]:
+    """Compatibility row view over the projected-raster columnar path."""
+    rows = _iterate_pixels_stripewise_columnar(
+        ctx,
+        params,
+        region_polygon_4326,
+        feature_type_id,
+        region_id,
+        analysis_region_polygon_4326=analysis_region_polygon_4326,
+        analysis_region_id=analysis_region_id,
+    ).materialize()
+    return list(rows.features), list(rows.observations), list(rows.relationships)
 
 
 def iterate_pixels_vectorized(
@@ -920,8 +958,6 @@ def iterate_pixels_vectorized(
     one emit source — plan P5, decision D3): the stripewise fallback already
     yields rows; the array-ops path materializes its columns.
     """
-    from ghsci.loaders.types import CuratedWriteBatch
-
     batch = iterate_pixels_vectorized_columnar(
         ctx,
         params,
@@ -931,7 +967,7 @@ def iterate_pixels_vectorized(
         analysis_region_polygon_4326=analysis_region_polygon_4326,
         analysis_region_id=analysis_region_id,
     )
-    rows = batch if isinstance(batch, CuratedWriteBatch) else batch.materialize()
+    rows = batch.materialize()
     return list(rows.features), list(rows.observations), list(rows.relationships)
 
 
@@ -944,14 +980,14 @@ def iterate_pixels_vectorized_columnar(
     *,
     analysis_region_polygon_4326: Any | None = None,
     analysis_region_id: FeatureId | None = None,
-) -> Any:
-    """Columnar twin of ``iterate_pixels_vectorized`` (plan P5): the fast
-    path returns a ``ColumnarCuratedBatch``; the legacy/non-4326 routes fall
-    back to the stripewise row triple wrapped in a ``CuratedWriteBatch`` (the
-    runner accepts both forms)."""
-    import rasterio
+) -> ColumnarCuratedBatch:
+    """Columnar twin of ``iterate_pixels_vectorized`` for every source CRS.
 
-    from ghsci.loaders.types import CuratedWriteBatch
+    North-up EPSG:4326 uses the row-area-cached array path; projected sources
+    use the correctness-required stripewise geometry path. Both emit the same
+    grid-neutral ``ColumnarCuratedBatch`` contract.
+    """
+    import rasterio
 
     fallback = None
     with rasterio.open(params.source_path) as probe:
@@ -963,7 +999,7 @@ def iterate_pixels_vectorized_columnar(
         )
         fallback = True
     if fallback:
-        cells, observations, relationships = _iterate_pixels_stripewise(
+        return _iterate_pixels_stripewise_columnar(
             ctx,
             params,
             region_polygon_4326,
@@ -971,11 +1007,6 @@ def iterate_pixels_vectorized_columnar(
             region_id,
             analysis_region_polygon_4326=analysis_region_polygon_4326,
             analysis_region_id=analysis_region_id,
-        )
-        return CuratedWriteBatch(
-            features=cells,
-            observations=observations,
-            relationships=relationships,
         )
     return _iterate_pixels_arrayops_columnar(
         ctx,
@@ -1025,7 +1056,7 @@ def _iterate_pixels_arrayops_columnar(
     *,
     analysis_region_polygon_4326: Any | None = None,
     analysis_region_id: FeatureId | None = None,
-) -> Any:
+) -> ColumnarCuratedBatch:
     """Array-ops ``raster_pixels`` path for north-up EPSG:4326 rasters.
 
     Same outputs as ``_iterate_pixels_stripewise`` — same row-major order,
@@ -1052,21 +1083,15 @@ def _iterate_pixels_arrayops_columnar(
     import rasterio
     import shapely as _sh
 
-    from ghsci.loaders.columnar import (
-        ColumnarCuratedBatch,
-        ColumnarFeatures,
-        ColumnarObservations,
-        ColumnarRelationships,
-    )
-
-    col_ids: list[Any] = []
     col_wkb: list[bytes] = []
     col_ref: list[str] = []
-    col_attrs: list[dict[str, Any]] = []
     col_value: list[float | None] = []
-    col_quality: list[QualityFlag] = []
-    col_lineage: list[dict[str, Any]] = []
-    rel_child: list[int] = []
+    col_rows: list[int] = []
+    col_cols: list[int] = []
+    col_acquisition_overlap: list[float] = []
+    col_analysis_overlap: list[float] = []
+    col_area_km2: list[float] = []
+    col_lineage_extra: list[dict[str, Any]] = []
     analysis_polygon = (
         region_polygon_4326
         if analysis_region_polygon_4326 is None
@@ -1247,71 +1272,38 @@ def _iterate_pixels_arrayops_columnar(
                 # Column appends — the exact fields (and attribute insertion
                 # order) ``emit_cell`` stamps, minus the per-cell pydantic.
                 record_ref = f"px_{row_global}_{col_global}"
-                idx = len(col_ref)
-                col_ids.append(
-                    feature_id_for(feature_type_id, ctx.source_id, record_ref)
-                )
                 wkb = stripe_wkb[i]
                 col_wkb.append(bytes(wkb))
                 col_ref.append(record_ref)
-                col_attrs.append(
-                    {
-                        "row": row_global,
-                        "col": col_global,
-                        "acquisition_region_overlap_fraction": float(acq[i]),
-                        "analysis_region_overlap_fraction": analysis_overlap,
-                        "area_km2": float(areas[i]),
-                        params.attribute_key: value,
-                    }
-                )
                 col_value.append(value)
-                col_quality.append("ok" if value is not None else "null")
-                col_lineage.append(
+                col_rows.append(row_global)
+                col_cols.append(col_global)
+                col_acquisition_overlap.append(float(acq[i]))
+                col_analysis_overlap.append(analysis_overlap)
+                col_area_km2.append(float(areas[i]))
+                col_lineage_extra.append(
                     {
-                        "band": params.band,
-                        "nodata_policy": params.nodata_policy,
                         "row": row_global,
                         "col": col_global,
                         "raster_crs": raster_crs_str,
                     }
                 )
-                if analysis_overlap > 0.0:
-                    rel_child.append(idx)
 
-    n = len(col_ref)
-    features_col = ColumnarFeatures(
-        ids=col_ids,
-        geometry_wkb=col_wkb,
-        source_record_ref=col_ref,
-        attributes_json=col_attrs,
+    return emit_grid_cells_columnar(
+        ctx,
+        params,
         feature_type_id=feature_type_id,
-        type_slug="grid_cell",
-        source_id=ctx.source_id,
-        ingestion_run_id=ctx.ingestion_run_id,
-        valid_from=ctx.started_at,
-    )
-    observations_col = ColumnarObservations(
-        feature_idx=np.arange(n, dtype=np.int64),
-        value_numeric=col_value,
-        quality_flag=col_quality,
-        lineage_json=col_lineage,
-        attribute_key=params.attribute_key,
-        unit=params.unit,
-        source_id=ctx.source_id,
-        ingestion_run_id=ctx.ingestion_run_id,
-        valid_from=ctx.started_at,
-    )
-    relationships_col = ColumnarRelationships(
-        parent_ids=[analysis_id] * len(rel_child),
-        child_idx=np.asarray(rel_child, dtype=np.int64),
-        relationship_kind="spatial_containment",
-        derived_from_ingestion_run_id=ctx.ingestion_run_id,
-        valid_from=ctx.started_at,
-    )
-    return ColumnarCuratedBatch(
-        features=features_col,
-        observations=observations_col,
-        relationships=relationships_col,
+        analysis_region_id=analysis_id,
+        record_refs=col_ref,
+        geometry_wkb=col_wkb,
+        values=col_value,
+        rows=col_rows,
+        cols=col_cols,
+        acquisition_overlap_fractions=col_acquisition_overlap,
+        analysis_overlap_fractions=col_analysis_overlap,
+        areas_km2=col_area_km2,
+        extra_attributes=None,
+        lineage_extras=col_lineage_extra,
     )
 
 

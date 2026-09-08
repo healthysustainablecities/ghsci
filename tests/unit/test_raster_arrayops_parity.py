@@ -26,8 +26,10 @@ from ghsci.loaders.builtins._raster_grid_core import (
     _iterate_pixels_arrayops,
     _iterate_pixels_stripewise,
     iterate_pixels_vectorized,
+    iterate_pixels_vectorized_columnar,
 )
 from ghsci.loaders.builtins.raster_grid import RasterGridLoaderParams
+from ghsci.loaders.columnar import ColumnarCuratedBatch
 from ghsci.loaders.types import LoaderContext
 
 
@@ -233,13 +235,26 @@ def test_dispatcher_routes_non_4326_to_stripewise(
         "EPSG:3857", "EPSG:4326", 846_100, 5_642_300, 846_700, 5_642_900
     )
     region_m = shapely.geometry.box(w4326, s4326, e4326, n4326)
+    ctx = _ctx(params, tmp_path)
+    analysis_id = uuid4()
     out = iterate_pixels_vectorized(
-        _ctx(params, tmp_path),
+        ctx,
         params,
         region_m,
         UUID(params.feature_type_id),
         uuid4(),
         analysis_region_polygon_4326=region_m,
-        analysis_region_id=uuid4(),
+        analysis_region_id=analysis_id,
     )
     assert len(out[0]) > 0
+    columnar = iterate_pixels_vectorized_columnar(
+        ctx,
+        params,
+        region_m,
+        UUID(params.feature_type_id),
+        uuid4(),
+        analysis_region_polygon_4326=region_m,
+        analysis_region_id=analysis_id,
+    )
+    assert isinstance(columnar, ColumnarCuratedBatch)
+    assert columnar.n_features == len(out[0])
