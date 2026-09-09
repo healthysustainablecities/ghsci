@@ -10,6 +10,17 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
+- Administration › System › "Delete everything" (factory reset) works again on
+  the Postgres edition, and finishes in seconds instead of minutes. It used to
+  spend six minutes in row-by-row `DELETE FROM feature` (1.25M rows, one
+  foreign-key check per referencing table each) and then fail with
+  `NOT NULL constraint failed: project_phase_state.current_output_id` while
+  purging the SQLite control plane — after PostgreSQL had already been emptied,
+  so every retry answered 503 while the first attempt was still running and 500
+  when it ended. The control-plane purge no longer tries to NULL pointers that
+  the schema forbids (the table is deleted before the outputs it points at), and
+  the PostgreSQL purge drops each project's partitions and truncates the parents
+  instead of deleting rows.
 - Persisting a population grid on the Postgres edition no longer takes minutes
   to hours. The foreign-key check every observation-lineage row runs against
   `observation` was reusing a plan cached while the project's partition was
