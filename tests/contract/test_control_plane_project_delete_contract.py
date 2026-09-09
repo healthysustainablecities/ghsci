@@ -257,3 +257,32 @@ def test_an_output_reused_across_projects_refuses_deletion(
 
     with pytest.raises(ProjectInUseError):
         plane.project_config.delete_project(doomed)
+
+
+def test_factory_reset_purges_the_control_plane(plane: SqliteControlPlane) -> None:
+    """``purge_global_state`` with the shapes a used deployment actually holds:
+    a reused output (the cycle) and a phase state that is both current and
+    stale. The purge used to NULL ``project_phase_state`` pointers first, but
+    ``current_output_id`` is NOT NULL and ``invalidated_by_output_id`` is
+    CHECK-paired with ``stale_since`` — the deployment's factory reset died on
+    that IntegrityError after PostgreSQL had already been emptied."""
+    first = _project(plane, codename="turin")
+    second = _project(plane, codename="parma")
+    _seed_workflow(plane, first, reuse=True)
+    ids = _seed_workflow(plane, second)
+    _con(plane).execute(
+        "UPDATE project_phase_state SET stale_since = ?, "
+        "invalidated_by_output_id = ?, invalidation_reason = 'upstream' "
+        "WHERE project_id = ?",
+        (NOW.isoformat(), ids["output"], second),
+    )
+    _con(plane).commit()
+
+    plane.purge_global_state()
+
+    for project_id in (first, second):
+        assert _remaining(plane, project_id) == dict.fromkeys(
+            [*_CHILD_TABLES, "projects", "phase_runs", "task_runs"], 0
+        )
+    (migrations,) = _con(plane).execute("SELECT count(*) FROM _migration").fetchone()
+    assert migrations > 0

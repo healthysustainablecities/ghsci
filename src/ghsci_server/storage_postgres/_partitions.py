@@ -146,6 +146,39 @@ def analyze_project_partition(conn: Any, project_id: ProjectId, table: str) -> N
     conn.execute(sql.SQL("ANALYZE {}").format(sql.Identifier(schema, name)))
 
 
+def drop_all_project_partitions(conn: Any) -> None:
+    """Every project partition of every curated fact table, read from the catalog.
+
+    For the factory reset, which must reach partitions whose ``projects`` row is
+    already gone — the shape a deployment is left in when a reset purges
+    PostgreSQL and then fails on the control plane. Child-first across the
+    tables for the reason ``drop_project_partitions`` gives; the DEFAULT
+    partitions stay, and the TRUNCATE that follows empties them.
+    """
+    schema = _parent_schema(conn)
+    for table in PARTITIONED_TABLES:
+        partitions = [
+            row[0]
+            for row in conn.execute(
+                "SELECT c.relname FROM pg_inherits i "
+                "JOIN pg_class c ON c.oid = i.inhrelid "
+                "WHERE i.inhparent = %s::regclass "
+                "AND pg_get_expr(c.relpartbound, c.oid) <> 'DEFAULT' "
+                "ORDER BY c.relname",
+                (f"{schema}.{table}",),
+            ).fetchall()
+        ]
+        for partition in partitions:
+            conn.execute(
+                sql.SQL("ALTER TABLE {} DETACH PARTITION {}").format(
+                    sql.Identifier(schema, table), sql.Identifier(schema, partition)
+                )
+            )
+            conn.execute(
+                sql.SQL("DROP TABLE {}").format(sql.Identifier(schema, partition))
+            )
+
+
 def drop_project_partitions(conn: Any, project_id: ProjectId) -> None:
     """Remove one project's curated data as a catalog operation.
 

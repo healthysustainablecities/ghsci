@@ -342,16 +342,35 @@ class PostgresBackend:
     def purge_global_state(self) -> None:
         """Delete every application row, preserving schema and `_migration`.
 
-        Direct table deletes rather than a per-project loop, for the reason the
+        Whole tables rather than a per-project loop, for the reason the
         baseline gives: a loop reaches only rows still reachable from
         `projects`, and misses the crash-orphaned ones — which are exactly what
         a factory reset exists to clear.
+
+        Catalog operations, not row deletes. A reset of four cities spent six
+        minutes in ``DELETE FROM feature`` — 1.25M rows, each paying a
+        foreign-key check per referencing table — while the UI reported the
+        request as failed. Every project partition is dropped straight from the
+        catalog (a partition whose project row is already gone is exactly the
+        residue a reset exists to clear), and the parents with their default
+        partitions are truncated in one statement; ``CASCADE`` reaches any
+        referencing table not named here.
         """
+        from ghsci_server.storage_postgres._partitions import (
+            drop_all_project_partitions,
+        )
+
         self.close_all_project_backends()
         with self.unit_of_work(), self._connections.connection() as conn:
-            for table in _PROJECT_TABLES_CHILD_FIRST:
-                conn.execute(sql.SQL("DELETE FROM {}").format(sql.Identifier(table)))
-            conn.execute("DELETE FROM projects")
+            drop_all_project_partitions(conn)
+            conn.execute(
+                sql.SQL("TRUNCATE {} CASCADE").format(
+                    sql.SQL(", ").join(
+                        sql.Identifier(table)
+                        for table in (*_PROJECT_TABLES_CHILD_FIRST, "projects")
+                    )
+                )
+            )
 
     def delete_indicator_results(self, project_id: ProjectId) -> int:
         """Every indicator result for one project; features and config kept."""
