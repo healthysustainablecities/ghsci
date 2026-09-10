@@ -10,6 +10,11 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
+- The factory reset now purges the control plane before PostgreSQL, so a
+  failure on either side can no longer leave projects the UI still lists with
+  their data gone (the 2026-09-09 shape); and the reset is exercised in the
+  release gate's own tier, through the route, over completed workflows on both
+  editions — the state that broke it and that no gate had ever seeded.
 - Administration › System › "Delete everything" (factory reset) works again on
   the Postgres edition, and finishes in seconds instead of minutes. It used to
   spend six minutes in row-by-row `DELETE FROM feature` (1.25M rows, one
