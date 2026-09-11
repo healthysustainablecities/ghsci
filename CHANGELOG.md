@@ -10,6 +10,15 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
+- A tile build no longer reports indicators it never managed to look up. The
+  step that decides which indicators to bake answered "none" on any error, and
+  the archive's manifest then published that as the project's actual state —
+  which is how one cancelled query produced a map that looked plausible and was
+  wrong. "None computed" and "could not find out" are now different outcomes:
+  the second fails that one layer, which falls back to dynamic tiles and is
+  rebuilt on the next run, instead of shipping a false claim. An archive built
+  with indicator attributes is also no longer reused by a run that has none to
+  declare, so the tiles and the manifest cannot disagree.
 - Accessibility is now measured wherever the street network runs, not only where
   people live. `sample_points.origin_pop_threshold` is off by default; on the Las
   Palmas example it had been removing the sample points from 1,345 of the study
