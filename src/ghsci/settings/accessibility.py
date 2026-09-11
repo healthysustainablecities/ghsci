@@ -118,9 +118,13 @@ class SamplePointsConfig(BaseModel):
     lives was GHSCI v0 parity plus compute economy, and it cost the measurement
     its meaning in exactly the places a planner asks about — the edge of the
     built-up area, a new development, a cell that is about to be housed.
-    Measured on the Las Palmas example it removed the sample points from 1,345
-    of the study region's 6,758 cells, a fifth of the city, leaving them
-    estimated from a single representative point.
+    Measured on the Las Palmas example by running it both ways: turning the gate
+    off took the cells carrying sample points from 4,471 to 5,090 of the study
+    region's 6,758, so the gate had been costing 619 cells their measurement,
+    leaving each estimated from a single representative point. (A first estimate
+    put it at 1,345 by counting every cell with less than one resident; that
+    over-counts, because about 726 of those contain no street to sample and no
+    setting reaches them.)
 
     The published walkability contract needs it ON, so the packaged Las Palmas
     example opts in explicitly alongside the other v0 parity filters

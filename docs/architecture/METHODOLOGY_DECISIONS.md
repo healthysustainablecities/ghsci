@@ -378,18 +378,25 @@ compute in proportion to how much of a region is empty. Neither is a claim about
 what accessibility means, which is why the default moved and the parity example
 kept the gate rather than the reverse.
 
-**Evidence.** Measured on the Las Palmas example as deployed (2026-09-11): of the
-study region's 6,758 grid cells, 4,471 carried sample points and 1,345 lost
-theirs to the one-person gate — a fifth of the city, left to be estimated from a
-single representative point rather than the ~10 network points a populated cell
-receives. The remaining 942 point-less cells hold no street at all, which no
-setting changes. Grid-grain accessibility was never affected: every in-region
-cell already carried a value, including the 866 with a population of exactly
-zero.
+**Evidence.** Measured on the Las Palmas example by running it both ways on the
+deployment (2026-09-11). With the gate on, 4,471 of the study region's 6,758
+cells carried sample points; with it off, 5,090 — so the gate was costing **619
+cells** their measurement, each left to be estimated from a single
+representative point rather than the network points a sampled cell receives.
+Sample points rose from 43,528 to 46,382, 6.6%.
+
+The first estimate of the cost was 1,345 cells, obtained by counting every cell
+holding less than one resident. It was wrong, and instructively so: about 726 of
+those cells contain no street to sample, so no setting reaches them. Counting
+what a filter *could* exclude is not the same as measuring what it *did*, and
+only running it both ways settles it.
+
+Grid-grain accessibility was never affected either way: every in-region cell
+already carried a value, including the 866 with a population of exactly zero.
 
 **What would change our mind.** A measurement showing that sampling unpopulated
 cells materially moves a population-weighted published indicator — it should not,
-since those cells carry zero weight — or a compute budget where the extra
-samples (about 30% more on Las Palmas) cost more than the coverage is worth. In
-the latter case the honest fix is a documented compute knob, not a silent
-redefinition of what was measured.
+since those cells carry zero weight — or a compute budget where the extra samples
+cost more than the coverage is worth. On Las Palmas they cost 6.6% more sample
+points, which is not a budget argument. In that case the honest fix would be a
+documented compute knob, not a silent redefinition of what was measured.
