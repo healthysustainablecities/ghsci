@@ -24,9 +24,18 @@ describe('overviewNoteKind', () => {
 		expect(overviewNoteKind({ ...base, mapZoom: 15.3 })).toBeNull();
 	});
 
-	it('silent without a pyramid layer, a reported zoom, or a baked metric', () => {
+	it('silent without a pyramid layer or a reported zoom', () => {
 		expect(overviewNoteKind({ ...base, nativeMinZoom: null })).toBeNull();
 		expect(overviewNoteKind({ ...base, mapZoom: null })).toBeNull();
-		expect(overviewNoteKind({ ...base, baked: false })).toBeNull();
+	});
+
+	it('says so when the metric is not in the tiles — it cannot be painted', () => {
+		// The blocks below the switch carry one member cell's id, so per-cell
+		// values would colour a whole block with one cell's value. Silence here
+		// used to leave a misleading map unexplained.
+		expect(overviewNoteKind({ ...base, baked: false })).toBe('unbaked');
+		expect(overviewNoteKind({ ...base, baked: false, aggregationMethod: 'mean' })).toBe('unbaked');
+		// Above the switch the real cells are on screen and it paints normally.
+		expect(overviewNoteKind({ ...base, baked: false, mapZoom: 12 })).toBeNull();
 	});
 });

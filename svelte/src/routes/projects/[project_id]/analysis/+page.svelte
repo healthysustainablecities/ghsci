@@ -74,6 +74,7 @@
 	const frame = $derived(results.frame);
 	const grainLayer = $derived(results.grainLayer);
 	const bakedAttribute = $derived(results.bakedAttribute);
+	const paintUnavailable = $derived(results.paintUnavailable);
 	const scale = $derived(results.scale);
 	const switching = $derived(results.switching);
 	const emptyBelow = $derived(results.emptyBelow);
@@ -266,6 +267,7 @@
 						{grainLayer}
 						columns={frame?.columns ?? null}
 						{bakedAttribute}
+						{paintUnavailable}
 						{scale}
 						grain={paintedGrain}
 						hideBelowValue={emptyBelow}

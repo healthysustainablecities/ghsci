@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 
 from ghsci.bundled_data import resolve_source_locator
+from ghsci.settings.accessibility import SamplePointsConfig
 from ghsci.settings.examples import (
     LAS_PALMAS_CODENAME,
     las_palmas_template,
@@ -82,7 +83,12 @@ def test_las_palmas_example_is_apply_ready() -> None:
     assert cfg.sample_points.clip_to_grid_cells is True
     assert cfg.sample_points.dedup_coincident is True
     assert cfg.sample_points.exclude_open_space is True
+    # Explicit in the example, NOT inherited: the default is off, because
+    # accessibility is a property of location rather than of habitation. The
+    # example reproduces published v0 numbers, whose origin set is gated.
     assert cfg.sample_points.origin_pop_threshold.enabled is True
+    assert cfg.sample_points.origin_pop_threshold.value == 1.0
+    assert SamplePointsConfig().origin_pop_threshold.enabled is False
     # Population: Mode A on the bundled GHS-POP R2022A tile — the published
     # study's own product (v2's raster-exact values still run ~6 % above the
     # published table because legacy lost population to resampling).

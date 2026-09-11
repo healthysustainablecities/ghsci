@@ -10,6 +10,22 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
+- Accessibility is now measured wherever the street network runs, not only where
+  people live. `sample_points.origin_pop_threshold` is off by default; on the Las
+  Palmas example it had been removing the sample points from 1,345 of the study
+  region's 6,758 cells, a fifth of the city, leaving them estimated from a single
+  representative point. Population re-enters where it belongs, as the weight in
+  the population-weighted aggregates. The packaged Las Palmas example opts back
+  in (template version 4) so it keeps reproducing the published v0 origin set;
+  any project reproducing published GHSCI v0 numbers should do the same. Reasoning
+  and measurements in
+  [`METHODOLOGY_DECISIONS.md`](docs/architecture/METHODOLOGY_DECISIONS.md).
+- The map no longer paints an indicator it cannot show faithfully. Below a grid
+  layer's native zoom the tiles carry aggregate blocks labelled with one member
+  cell's id, so an indicator that is not baked into the tiles was being painted
+  with that single cell's value across the whole block — a different claim about
+  the data, not a coarser one, and the legend said nothing. Those blocks now read
+  as no-data and the legend says to zoom in.
 - The map now appears when a run finishes. The tile bake reads a project's
   indicator results the instant the indicator phase ends, and the partition
   holding them was created empty with the project — so the bake planned its

@@ -37,6 +37,7 @@ from ghsci.settings.project_config import (
 from ghsci.settings.region import RegionFromFile
 from ghsci.settings.sources import ProjectSources, SourceSelection
 from ghsci.settings.street_network import StreetNetworkConfig
+from ghsci.settings.threshold import Threshold
 
 #: The template's own codename. NOT ``las-palmas-example`` — that codename
 #: belongs to the pre-template seeded fixture and only to it, so
@@ -137,6 +138,11 @@ def las_palmas_template(*, codename: str = LAS_PALMAS_CODENAME) -> ProjectConfig
             clip_to_grid_cells=True,
             dedup_coincident=True,
             exclude_open_space=True,
+            # Explicit since the default became OFF: accessibility no longer
+            # stops at the edge of habitation by default, but this example
+            # reproduces published v0 numbers and the published origin set is
+            # population-gated at one person.
+            origin_pop_threshold=Threshold(enabled=True, value=1.0, on_missing="drop"),
         ),
         sources=ProjectSources(
             # Population: Mode A on the bundled GHS-POP R2022A tile — the
