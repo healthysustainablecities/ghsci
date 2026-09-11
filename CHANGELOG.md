@@ -21,9 +21,10 @@ Add the line on the day the build ships, not later.
   declare, so the tiles and the manifest cannot disagree.
 - Accessibility is now measured wherever the street network runs, not only where
   people live. `sample_points.origin_pop_threshold` is off by default; on the Las
-  Palmas example it had been removing the sample points from 1,345 of the study
-  region's 6,758 cells, a fifth of the city, leaving them estimated from a single
-  representative point. Population re-enters where it belongs, as the weight in
+  Palmas example it had been removing the sample points from 619 of the study
+  region's 6,758 cells, leaving each estimated from a single representative
+  point; turning it off took the sampled cells from 4,471 to 5,090 and the
+  sample points from 43,528 to 46,382. Population re-enters where it belongs, as the weight in
   the population-weighted aggregates. The packaged Las Palmas example opts back
   in (template version 4) so it keeps reproducing the published v0 origin set;
   any project reproducing published GHSCI v0 numbers should do the same. Reasoning
