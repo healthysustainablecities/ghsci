@@ -15,6 +15,7 @@ resolve at every zoom.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 from pathlib import Path
 
@@ -312,3 +313,50 @@ def test_prune_never_deletes_the_current_generation_even_if_old(
 
     _prune_old_generations(tiles, current="gen-current-but-old", keep=2)
     assert (tiles / "gen-current-but-old").is_dir()
+
+
+# ---- the bake never claims what it did not check ----
+
+
+class _Backend:
+    """Minimal stand-in for the project backend's discovery surface."""
+
+    def __init__(self, slugs: object) -> None:
+        self._slugs = slugs
+        self.feature = self
+
+    def baked_indicator_slugs(self, type_slug: str) -> tuple[str, ...]:
+        if isinstance(self._slugs, Exception):
+            raise self._slugs
+        return self._slugs  # type: ignore[return-value]
+
+
+def _bake_spec(bake: bool) -> TileBuildSpec:
+    grid = _spec("grid_cell")
+    return grid if bake else dataclasses.replace(grid, bake_indicators=False)
+
+
+def test_no_bakeable_indicators_is_an_answer_not_a_failure() -> None:
+    """A project that has computed nothing yet bakes nothing, quietly."""
+    from ghsci.spatial.pmtiles import bakeable_slugs
+
+    assert bakeable_slugs(_Backend(()), _bake_spec(bake=True)) == ()
+    # A layer that never bakes does not even ask.
+    assert (
+        bakeable_slugs(_Backend(RuntimeError("must not be called")), _bake_spec(False))
+        == ()
+    )
+
+
+def test_discovery_failure_is_raised_not_reported_as_none() -> None:
+    """The bug behind the 2026-09-11 map: a cancelled discovery query was
+    swallowed and the archive's manifest then stated the project had no
+    bakeable indicators. Downstream that is indistinguishable from the truth,
+    and below the native zoom it paints one cell's value over a whole block.
+    Failing here costs one layer its archive; guessing cost the map its
+    meaning."""
+    from ghsci.spatial.pmtiles import bakeable_slugs
+
+    boom = RuntimeError("canceling statement due to user request")
+    with pytest.raises(RuntimeError, match="canceling statement"):
+        bakeable_slugs(_Backend(boom), _bake_spec(bake=True))
