@@ -18,13 +18,6 @@ export const disabledThreshold = (): ThresholdCfg => ({
 	value: null,
 	on_missing: 'keep'
 });
-/** The default origin min-population gate (on at 1 person; drops origins with no
- *  known population) — matches the backend `SamplePointsConfig.origin_pop_threshold`. */
-export const defaultOriginThreshold = (): ThresholdCfg => ({
-	enabled: true,
-	value: 1.0,
-	on_missing: 'drop'
-});
 
 /** Legacy URL-safe codename from a display name (kept for old string callers). */
 export function slugify(name: string): string {
@@ -118,7 +111,9 @@ function defaultAccessPipeline(): Pick<ProjectDraftConfig, 'sample_points' | 'in
 			interval_m: 30.0,
 			clip_to_grid_cells: false,
 			dedup_coincident: false,
-			origin_pop_threshold: defaultOriginThreshold()
+			// Off, like every other ingestion filter: accessibility is a property
+			// of location. `originThresholdContract` pins this against the backend.
+			origin_pop_threshold: disabledThreshold()
 		},
 		// Empty per-indicator config = every indicator on its published defaults.
 		indicators: { overrides: {}, disabled: [] },
