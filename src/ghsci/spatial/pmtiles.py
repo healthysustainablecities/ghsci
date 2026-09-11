@@ -550,6 +550,42 @@ def _build_archive(
     return export_s, build_s
 
 
+def bakeable_slugs(project_backend: Any, spec: TileBuildSpec) -> tuple[str, ...]:
+    """Which indicator slugs to bake onto this layer.
+
+    ``()`` means the project has computed none — a real and common state, and
+    the archive's manifest publishes it as fact under ``baked_indicators``.
+
+    Which is why a failure to FIND OUT must never collapse to the same value.
+    This function used to answer ``()`` on any exception, reasoning that the
+    layer would "keep the feature-state path, which still works, only slower".
+    It does not still work: below a pyramid layer's ``native_min_zoom`` the
+    tiles carry aggregate BLOCKS labelled with one member cell's id, so a
+    per-cell feature-state choropleth paints one cell's value across a whole
+    block. On 2026-09-11 a discovery query was cancelled after hanging, this
+    swallowed it, and the run published an archive whose manifest stated the
+    project had no bakeable indicators. The map looked plausible and was wrong.
+
+    The sibling handlers in this module degrade toward more work (a rebuild) or
+    a visibly dropped layer. This one degraded toward a false claim, so it no
+    longer handles the error at all: the caller drops the layer, dynamic tiles
+    serve it, and the next run bakes it properly.
+    """
+    if not spec.bake_indicators:
+        return ()
+    slugs: tuple[str, ...] = project_backend.feature.baked_indicator_slugs(
+        spec.type_slug
+    )
+    if slugs:
+        _log.info(
+            "baking %d indicator attribute(s) into %s tiles",
+            len(slugs),
+            spec.type_slug,
+            extra={"event": "pmtiles_bake_indicators", "component": "pmtiles"},
+        )
+    return slugs
+
+
 def materialize_pmtiles(
     *,
     project_backend: ProjectBackend,
@@ -594,42 +630,16 @@ def materialize_pmtiles(
     generation_dir.mkdir(parents=True, exist_ok=True)
     _sweep_stale_temps(generation_dir)
 
-    def baked_for(spec: TileBuildSpec) -> tuple[str, ...]:
-        """Which indicator slugs to bake onto this layer, or () for none.
-
-        Resolved per layer at build time, not configured: the set is whatever
-        the project has actually computed. Discovery failing is not worth
-        failing a tile build over — the layer just keeps the feature-state
-        path, which still works, only slower.
-        """
-        if not spec.bake_indicators:
-            return ()
-        try:
-            slugs = project_backend.feature.baked_indicator_slugs(spec.type_slug)
-        except Exception:  # noqa: BLE001 - optional enrichment, never fatal
-            _log.warning(
-                "could not resolve bakeable indicators for %s; "
-                "the layer will paint from feature-state",
-                spec.type_slug,
-                exc_info=True,
-            )
-            return ()
-        if slugs:
-            _log.info(
-                "baking %d indicator attribute(s) into %s tiles",
-                len(slugs),
-                spec.type_slug,
-                extra={"event": "pmtiles_bake_indicators", "component": "pmtiles"},
-            )
-        return slugs
-
     def build_one(spec: TileBuildSpec) -> FileAssetRow | None:
-        baked = baked_for(spec)
         if not project_backend.feature.exists_current_feature_type(spec.type_slug):
             return None
         destination = generation_dir / f"{spec.type_slug}.pmtiles"
         sidecar = generation_dir / f"{spec.type_slug}.pmtiles.inputs.json"
         try:
+            # Inside the per-layer handler on purpose: `bakeable_slugs` raises
+            # rather than guessing, and one layer's discovery failure must cost
+            # that layer, not every archive in the build.
+            baked = bakeable_slugs(project_backend, spec)
             # Reusing an existing archive is only sound while its contents are
             # provably unchanged. Geometry does not change within a generation,
             # so an unbaked archive's existence is proof enough. A BAKED archive
@@ -642,6 +652,11 @@ def materialize_pmtiles(
             # doubt — missing/unreadable/different sidecar, key computation
             # failure, GHSCI_TILES_FORCE_REBUILD=1 — rebuilds.
             rebuild = not destination.is_file()
+            if not baked and sidecar.is_file():
+                # The archive on disk was built WITH indicator attributes and
+                # this run has none to declare, so reusing it would ship tiles
+                # carrying attributes the manifest denies. Rebuild it plain.
+                rebuild = True
             bake_inputs: dict[str, Any] | None = None
             if baked:
                 # Key computed strictly BEFORE the export. If results are
