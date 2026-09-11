@@ -10,6 +10,18 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
+- The map now appears when a run finishes. The tile bake reads a project's
+  indicator results the instant the indicator phase ends, and the partition
+  holding them was created empty with the project — so the bake planned its
+  slug query against a relation the planner believed had no rows, and picked a
+  shape that is right for zero and catastrophic for a city's worth. On the
+  deployment that statement was planned 32 seconds before autoanalyze reached
+  the partition and was still burning CPU 4m40s later, with the map stuck on
+  "computing"; with statistics present it takes 193 ms. The indicator persist
+  now refreshes its own partition's statistics in the transaction that writes
+  them, the same guard the curated apply already makes for `feature` and
+  `observation`, and the bake's slug query carries `project_id` so it prunes to
+  one project's partitions.
 - The factory reset now purges the control plane before PostgreSQL, so a
   failure on either side can no longer leave projects the UI still lists with
   their data gone (the 2026-09-09 shape); and the reset is exercised in the

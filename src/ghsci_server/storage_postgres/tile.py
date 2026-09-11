@@ -321,7 +321,8 @@ class PostgresTileReader:
             rows = conn.execute(
                 "SELECT DISTINCT v.indicator_slug "
                 "FROM indicator_result_current_v v "
-                "JOIN feature f ON f.id = v.feature_id "
+                "JOIN feature f "
+                "  ON f.project_id = v.project_id AND f.id = v.feature_id "
                 "WHERE v.project_id = %s AND v.scenario_id IS NULL "
                 "AND f.is_current AND f.type_slug = %s "
                 "AND v.value_numeric IS NOT NULL ORDER BY 1",

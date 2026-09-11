@@ -887,6 +887,7 @@ class PostgresIndicatorResultRepository:
                     [r.computed_at for r in materialized],
                 ),
             )
+        self._analyze_partition(conn)
         return n
 
     def _write_batch(
@@ -970,7 +971,33 @@ class PostgresIndicatorResultRepository:
                     quality_param,
                 ),
             )
+        self._analyze_partition(conn)
         return len(feature_ids)
+
+    def _analyze_partition(self, conn: Any) -> None:
+        """Refresh this project's ``indicator_result`` statistics, in the
+        transaction that just wrote them.
+
+        A project's partition is created empty with the project, and the
+        planner keeps believing that until an autoanalyze happens to come
+        round. The tile bake reads these rows the moment the indicator phase
+        ends, so it plans against an empty relation and picks a shape that is
+        right for zero rows and catastrophic for a city's worth: measured on
+        the deployment, ``baked_indicator_slugs`` was planned at 09:19:32 with
+        no statistics for a 149,982-row partition, autoanalyze arrived 32
+        seconds too late, and the query was still burning CPU 4m40s later —
+        the same statement takes 193 ms once the statistics exist.
+
+        The same guard the curated apply makes for ``feature`` and
+        ``observation`` (``analyze_project_partition``), for the same reason
+        and at the same cost: one bounded sample, scoped to this project's own
+        partition, so its lock serialises nothing another tenant does.
+        """
+        from ghsci_server.storage_postgres._partitions import (
+            analyze_project_partition,
+        )
+
+        analyze_project_partition(conn, self._project_id, "indicator_result")
 
     def _validate_features_exist(self, conn: Any, ids: set[str]) -> None:
         """Typed ``NotFoundError`` before the FK can produce an untyped
