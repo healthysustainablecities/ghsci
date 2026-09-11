@@ -886,11 +886,11 @@
         "origin_pop_threshold": {
           "$ref": "#/$defs/Threshold",
           "default": {
-            "enabled": true,
-            "on_missing": "drop",
-            "value": 1.0
+            "enabled": false,
+            "on_missing": "keep",
+            "value": null
           },
-          "description": "Drop pedestrian samples whose containing grid cell holds fewer than\n``value`` people \u2014 don't sample walkability where it is uncertain anyone\nlives. Enabled at 1 person by default (the published walkability contract);\ndisable or retune for expert analyses. ``on_missing`` controls origins with no\npopulation data (outside the grid / a cell with no population): defaults to\n``\"drop\"``, set ``\"keep\"`` to include them. Advanced setting.",
+          "description": "Drop pedestrian samples whose containing grid cell holds fewer than\n``value`` people.\n\n**Off by default.** Accessibility is a property of a location, not of the\npeople standing on it: whether a transit stop is within a 500 m walk of a\nstreet does not depend on how many residents that cell holds. Population\nbelongs one step later, as the weight in the population-weighted aggregates,\nwhere an empty cell already contributes nothing. Sampling only where someone\nlives was GHSCI v0 parity plus compute economy, and it cost the measurement\nits meaning in exactly the places a planner asks about \u2014 the edge of the\nbuilt-up area, a new development, a cell that is about to be housed.\nMeasured on the Las Palmas example it removed the sample points from 1,345\nof the study region's 6,758 cells, a fifth of the city, leaving them\nestimated from a single representative point.\n\nThe published walkability contract needs it ON, so the packaged Las Palmas\nexample opts in explicitly alongside the other v0 parity filters\n(``clip_to_grid_cells``, ``dedup_coincident``, ``exclude_open_space``).\nEnable it on any project reproducing published GHSCI v0 numbers.\n\n``on_missing`` controls origins with no population data (outside the grid,\nor a cell with no population): ``\"drop\"`` when enabled, set ``\"keep\"`` to\ninclude them. Advanced setting.",
           "x-ui": {
             "advanced": true
           }
@@ -1266,9 +1266,9 @@
         "exclude_open_space": false,
         "interval_m": 30.0,
         "origin_pop_threshold": {
-          "enabled": true,
-          "on_missing": "drop",
-          "value": 1.0
+          "enabled": false,
+          "on_missing": "keep",
+          "value": null
         }
       },
       "description": "Pedestrian walkability sampling (``interval_m``, ``clip_to_grid_cells``).\nReplaces ``sources.sample_points_overrides``."

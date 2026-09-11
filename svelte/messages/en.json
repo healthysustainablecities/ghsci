@@ -57,5 +57,6 @@
 	"auth_unavailable_title": "Authentication is temporarily unavailable",
 	"auth_unavailable_description": "The application could not verify your session. Your project data remains hidden until the connection is restored.",
 	"try_again": "Try again",
-	"trying_again": "Trying again…"
+	"trying_again": "Trying again…",
+	"legend_overview_unbaked": "zoom in to see this indicator — overview blocks cannot show it"
 }

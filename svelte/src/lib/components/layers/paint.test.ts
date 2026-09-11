@@ -13,6 +13,7 @@ import {
 	fillPaint,
 	hoverCase,
 	linePaint,
+	presentOf,
 	zoomWidth,
 	type ResolvedLayerStyle
 } from './paint';
@@ -214,5 +215,23 @@ describe('choroplethCirclePaint', () => {
 		expect(step[0]).toBe('step');
 		expect(p!['circle-radius']).toEqual(zoomWidth(CIRCLE_SHAPE, 4, true));
 		expect(p!['circle-opacity']).toEqual(hoverCase(0.85, 1));
+	});
+});
+
+describe("a 'none' value reference", () => {
+	it('is never present, so every feature falls to the no-data colour', () => {
+		// The guard against painting per-cell values onto aggregate blocks: below
+		// a pyramid layer's native zoom a block carries one member cell's id, so
+		// a per-cell choropleth would state one cell's value for the whole block.
+		expect(presentOf({ kind: 'none' })).toBe(false);
+		const { fill } = choroplethFillPaint(
+			{ kind: 'none' },
+			{ breaks: [1, 2], colors: ['#000', '#111', '#222'] } as ChoroplethScale,
+			1
+		);
+		const color = fill?.['fill-color'] as unknown as unknown[];
+		expect(color[0]).toBe('case');
+		expect(color[1]).toBe(false);
+		expect(color[3]).toBe(NO_DATA_COLOR);
 	});
 });

@@ -64,6 +64,8 @@ export interface AnalysisResultsController {
 	readonly frame: ResultFrame | null;
 	readonly grainLayer: LayerManifestEntry | null;
 	readonly bakedAttribute: string | null;
+	/** True when the selected metric cannot be painted faithfully at this zoom. */
+	readonly paintUnavailable: boolean;
 	readonly switching: boolean;
 	readonly emptyBelow: number | null;
 	readonly paintedGrain: 'grid_cell';
@@ -215,10 +217,21 @@ export function createAnalysisResultsController(
 			aggregationMethod: frame?.item.aggregation_method
 		});
 		if (kind === null) return null;
+		if (kind === 'unbaked') return msg.legend_overview_unbaked();
 		return kind === 'pop_weighted'
 			? msg.legend_overview_pop_weighted()
 			: msg.legend_overview_averaged();
 	});
+	/** The painted metric cannot be shown on the blocks currently on screen —
+	 *  the map must paint no-data rather than one member cell's value. */
+	const paintUnavailable = $derived(
+		overviewNoteKind({
+			nativeMinZoom: grainLayer?.native_min_zoom,
+			mapZoom,
+			baked: Boolean(bakedAttribute),
+			aggregationMethod: frame?.item.aggregation_method
+		}) === 'unbaked'
+	);
 	const scaleCaveat = $derived(
 		[
 			fixed ? `Fixed ${fixed.domain[0]}–${fixed.domain[1]} scale` : null,
@@ -303,6 +316,9 @@ export function createAnalysisResultsController(
 		},
 		get grainLayer() {
 			return grainLayer;
+		},
+		get paintUnavailable() {
+			return paintUnavailable;
 		},
 		get bakedAttribute() {
 			return bakedAttribute;
