@@ -10,6 +10,14 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
+- Turning the population gate off actually reaches new projects. The frontend
+  kept its own copy of the backend's defaults and seeded every new project's
+  draft with the old on-at-one-person value, so a change made in the settings
+  model reached nobody who created a project through the UI — two cities were
+  configured the old way before it was caught. The seed now uses the disabled
+  threshold, the settings editor no longer re-applies the old value to configs
+  that omit the field, and a test pins the frontend's seeded sample-point
+  defaults against the committed backend schema so the next drift fails loudly.
 - A tile build no longer reports indicators it never managed to look up. The
   step that decides which indicators to bake answered "none" on any error, and
   the archive's manifest then published that as the project's actual state —

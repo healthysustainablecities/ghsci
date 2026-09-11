@@ -2,7 +2,7 @@
 	import {
 		projectStore,
 		defaultStreetNetwork,
-		defaultOriginThreshold,
+		disabledThreshold,
 		DEFAULT_INTERSECTION_TOLERANCE_M
 	} from '$lib/stores/project.svelte';
 	import { Input } from '$lib/components/ui/input';
@@ -33,7 +33,7 @@
 			cfg.sample_points = { interval_m: 30.0, clip_to_grid_cells: false, dedup_coincident: false };
 		}
 		if (!cfg.sample_points.origin_pop_threshold) {
-			cfg.sample_points.origin_pop_threshold = defaultOriginThreshold();
+			cfg.sample_points.origin_pop_threshold = disabledThreshold();
 		}
 		// Drafts saved before these fields existed: seed the backend defaults so
 		// the toggles bind to concrete values (undefined would render as
@@ -141,7 +141,7 @@
 						bind:threshold={sp.origin_pop_threshold}
 						label="Minimum population per origin cell"
 						unit="people"
-						description="Skip accessibility origins in grid cells with fewer than this many people — don't measure walkability where it's uncertain anyone lives. On at 1 by default."
+						description="Skip accessibility origins in grid cells with fewer than this many people. Off by default: accessibility is a property of a location, and population is applied afterwards as the weight. Turn it on to reproduce published GHSCI v0 numbers."
 						missingLabel="Origins with no population data (outside the grid)"
 					/>
 				{/if}

@@ -41,7 +41,6 @@ export {
 	DEFAULT_INTERSECTION_TOLERANCE_M,
 	defaultProjectDraft,
 	defaultStreetNetwork,
-	defaultOriginThreshold,
 	disabledThreshold,
 	projectCodenameFrom,
 	SAVE_DEBOUNCE_MS
