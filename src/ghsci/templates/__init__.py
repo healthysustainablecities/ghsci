@@ -178,7 +178,10 @@ LAS_PALMAS = ProjectTemplate(
     # Without it the default `metric_regular` aggregation failed params
     # validation, so v2 could be instantiated but never run; the config is part
     # of `config_hash`, so the same bump rule applies.
-    version="3",
+    # v4: `sample_points.origin_pop_threshold` became OFF by default, so this
+    # example now states it explicitly to keep reproducing the published
+    # population-gated origin set. Same bump rule.
+    version="4",
     name="Las Palmas de Gran Canaria",
     description=(
         "A complete worked example — published boundary, population raster, "
