@@ -127,11 +127,18 @@ G="$GATE_DIR/venv/bin"
 # `make lint` ends in lock-check, and a missing host uv would fail the gate for
 # a reason that has nothing to do with the candidate.
 "$G/pip" install --quiet "$GATE_DIR/source[test,server]"
-# Tiers 1-3 (decorator + unit + contract), not test-pre-merge. Tier 4 wants a
-# Postgres cluster this box is not guaranteed to have, and tests/conftest.py
-# SKIPS rather than fails without one — a gate that silently skips its own
-# checks is worse than an honest absence. lint, type-check and tiers 1-3 are
-# deterministic and need no services.
+# Tiers 1-3 (decorator + unit + contract), not test-pre-merge: tier 4 also
+# reaches the network for loader fixtures, which a deploy must not depend on.
+#
+# Tier 3 carries a Postgres leg — the adapter the server edition actually runs
+# — and tests/conftest.py SKIPS it rather than failing when
+# GHSCI_TEST_POSTGRES_DSN is unset. That is the honest default for a box with
+# no cluster, and it was silently the case on THIS box, which has one: every
+# Postgres contract test skipped, so a Postgres-only change shipped with the
+# gate verifying nothing about it. deploy.yml now passes the runner's own
+# cluster through (the same GHSCI_CI_POSTGRES_DSN repository variable ci.yml
+# uses), and the probe below makes an unreachable one an explicit failure
+# rather than a suite that skips its way to green.
 # The gate must not read the LIVE deployment's state, and on this box it did:
 # `default_env_paths()` is [GHSCI_APP_DIR/.env, ./.env] with GHSCI_APP_DIR
 # defaulting to /opt/ghsci, and the FIRST existing file wins — so production's
@@ -140,11 +147,33 @@ G="$GATE_DIR/venv/bin"
 # that builds an app see a deployment that had completed the multi-user
 # cutover. Three tests failed for reasons that were true of the HOST, not of
 # the candidate. Same trap the smoke test in step 11 documents; same fix.
+# Probed HERE rather than inside the gate subshell below: a `die` in a subshell
+# exits only the subshell, so the failure would surface as the generic "the
+# candidate fails the project's own gate" and blame the code for a credential.
+# The DSN itself is never echoed — it may carry a password.
+GATE_DSN="${GHSCI_TEST_POSTGRES_DSN:-}"
+if [ -n "$GATE_DSN" ]; then
+  say "    probing the Postgres named by GHSCI_TEST_POSTGRES_DSN"
+  GHSCI_TEST_POSTGRES_DSN="$GATE_DSN" "$G/python" -c 'import os, psycopg
+psycopg.connect(os.environ["GHSCI_TEST_POSTGRES_DSN"], connect_timeout=5).close()' \
+    || die "GHSCI_TEST_POSTGRES_DSN is set but the gate cannot connect. The
+   deploy runner runs as its OWN user, so the CI runner's ~/.pgpass does not
+   apply to it — see docs/DEPLOY.md, 'the release gate needs its own
+   credential'. Unset the variable to gate without the Postgres leg; leaving it
+   set and broken would let the whole leg skip its way to green."
+fi
+
 ( cd "$GATE_DIR/source"
   for var in $(env | sed -n 's/^\(GHSCI_[A-Za-z0-9_]*\)=.*/\1/p'); do unset "$var"; done
   mkdir -p "$GATE_DIR/app"
   export GHSCI_APP_DIR="$GATE_DIR/app"
   export GHSCI_AUTH__SENTINEL_PATH="$GATE_DIR/app/.auth-enforced"
+  # Re-exported after the sweep above, which unsets every GHSCI_* variable this
+  # one included. `GATE_DSN` is a plain shell variable, so `env` never lists it
+  # and the sweep cannot reach it.
+  if [ -n "$GATE_DSN" ]; then
+    export GHSCI_TEST_POSTGRES_DSN="$GATE_DSN"
+  fi
   make lint type-check test-fast \
     PY="$G/python" LINT_IMPORTS="$G/lint-imports" UV="$G/uv" ) \
   || die "the candidate fails the project's own gate (make lint / type-check /

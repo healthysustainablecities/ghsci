@@ -349,6 +349,37 @@ Unset, CI falls back to a `services:` container and needs Docker — which is wh
 this is the supported path on a host that also serves production. A Melbourne
 certification writes real data, so check `df -h` first.
 
+#### The release gate needs its own credential
+
+`deploy.yml` passes that same variable into `release.sh`, whose step 3/12 gate
+runs `make lint type-check test-fast`. Tier 3 carries the Postgres leg, and
+`tests/conftest.py` **skips** it when `GHSCI_TEST_POSTGRES_DSN` is unset — so on
+this box, which has a cluster, the deploy gate was quietly never testing the
+adapter the server edition runs. A Postgres-only change could ship green.
+
+Two runners, two users, and `~/.pgpass` is per user: the entry created above
+belongs to `ghsci-ci` and does nothing for the deploy runner, which runs as
+`ghsci`. Give it the same line:
+
+```bash
+sudo -u ghsci sh -c 'umask 077; echo "127.0.0.1:5433:ghsci_cert:ghsci_ci:<password>" > ~/.pgpass'
+```
+
+Without it the next deploy **fails at step 3** with the probe's message rather
+than skipping the leg — deliberately. A variable that is set but unreachable is
+the failure mode this section exists to remove; unset it if you want the gate to
+run without Postgres.
+
+Both runners then share `ghsci_cert`. Contract tests bootstrap uniquely-named
+schemas per test and drop their own, so a deploy overlapping a CI run does not
+collide; nothing in tiers 1-3 drops the database itself.
+
+Note what the gate still does not cover: tier 4 stays out (it reaches the
+network for loader fixtures), so the Postgres *integration* tests —
+`tests/integration/test_postgres_*.py` — remain a local and CI concern. What the
+gate gains is every Postgres **contract** test, each of which bootstraps a real
+schema through the adapter.
+
 Confirm it came up, then throw the switch:
 
 ```bash
