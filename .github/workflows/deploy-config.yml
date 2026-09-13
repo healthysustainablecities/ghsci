@@ -64,7 +64,10 @@ jobs:
       # The self-hosted runner lives on the deployment box, so the nginx under
       # test is the very binary that will serve this file — a better oracle than
       # a fresh apt package. /usr/sbin is not on an unprivileged user's PATH,
-      # hence the explicit fallback.
+      # hence the explicit fallback. Not exported as `NGINX`: nginx reads that
+      # name itself (inherited listening sockets on binary upgrade) and logs an
+      # [emerg] about it — harmless, but an emergency in a validation log is a
+      # false alarm waiting for a reader.
       - name: Find nginx
         run: |
           if command -v nginx >/dev/null 2>&1; then
@@ -76,14 +79,14 @@ jobs:
             exit 1
           fi
           "$nginx" -v
-          echo "NGINX=$nginx" >> "$GITHUB_ENV"
+          echo "NGINX_BIN=$nginx" >> "$GITHUB_ENV"
 
       # gzip_static is NOT universally compiled in (unlike plain gzip), and
       # ghsci-app.conf depends on it. switch.sh asserts this on the real box;
       # assert it here too so a config that could never load is caught in review.
       - name: nginx must have http_gzip_static_module
         run: |
-          "$NGINX" -V 2>&1 | grep -q -- '--with-http_gzip_static_module'
+          "$NGINX_BIN" -V 2>&1 | grep -q -- '--with-http_gzip_static_module'
 
       # The repo owns ONE nginx file — the app config, included from inside a
       # vhost that certbot manages on the real host. There is therefore no vhost
@@ -126,7 +129,7 @@ jobs:
               }
           }
           CONF
-          "$NGINX" -t -p "$W" -c "$W/nginx.conf"
+          "$NGINX_BIN" -t -p "$W" -c "$W/nginx.conf"
 
   units:
     name: systemd units are well-formed
