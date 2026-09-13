@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import ast
 import math
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any
@@ -219,6 +219,61 @@ def to_4326_densified(
         else shapely.segmentize(geom, max_segment_length=max_segment_m)
     )
     return shapely.ops.transform(_to_4326_transform(source_crs), source)
+
+
+def to_4326_densified_many(
+    geoms: Sequence[Any], *, source_crs: str, max_segment_m: float | None
+) -> list[Any]:
+    """``to_4326_densified`` over many geometries, aligned with the input.
+
+    The scalar form stays: one geometry has nothing to batch, and it is the
+    definition this must agree with. Grid paths call this instead, because they
+    run the same two operations once per cell over hundreds of thousands of
+    cells."""
+    if _is_epsg_4326(source_crs):
+        return list(geoms)
+    return transform_densified(
+        geoms, transform=_to_4326_transform(source_crs), max_segment_m=max_segment_m
+    )
+
+
+def transform_densified(
+    geoms: Sequence[Any], *, transform: Any, max_segment_m: float | None
+) -> list[Any]:
+    """Densify and reproject many geometries with **one** call to ``transform``.
+
+    ``transform`` is a pyproj-style ``(xs, ys) -> (xs, ys)`` callable, which is
+    already array-native; ``shapely.ops.transform`` hands it one geometry's
+    coordinates at a time, so a per-cell loop pays a Python call and a PROJ call
+    per cell. Pulling every vertex out at once, projecting the two coordinate
+    arrays and writing them back does the identical arithmetic on the identical
+    values — vertex for vertex, in the same order — and the shapes come back with
+    their structure untouched, because only the coordinates are replaced.
+
+    Bit-identity with the per-geometry form is not incidental here: a cell's
+    EPSG:4326 footprint is what gets stored as ``geometry_wkb_hex`` and what
+    ``area_km2`` measures, so a batched path that merely *approximated* the scalar
+    one would silently restate every stored geometry. ``test_batched_densified_
+    reprojection_matches_the_scalar_helper`` pins it.
+    """
+    import numpy as np
+
+    # ``np.array``, not ``asarray``: ``set_coordinates`` replaces the slots of the
+    # array it is given, so an ndarray passed in by a caller would come back
+    # reprojected. Shapely geometries are themselves immutable, so the geometries
+    # a caller holds are never at risk — only the container.
+    array = np.array(geoms, dtype=object)
+    if array.size == 0:
+        return []
+    dense = (
+        array
+        if max_segment_m is None
+        else shapely.segmentize(array, max_segment_length=max_segment_m)
+    )
+    coords = shapely.get_coordinates(dense)
+    xs, ys = transform(coords[:, 0], coords[:, 1])
+    shapely.set_coordinates(dense, np.column_stack([xs, ys]))
+    return list(dense)
 
 
 # ---- Analysis-region overlap -----------------------------------------
@@ -730,6 +785,8 @@ __all__ = [
     "read_polygon_from_file_with_provenance",
     "reproject_to_4326",
     "to_4326_densified",
+    "to_4326_densified_many",
+    "transform_densified",
     "validate_metric_crs",
     "validate_lonlat_bounds",
     "validate_where_expression",

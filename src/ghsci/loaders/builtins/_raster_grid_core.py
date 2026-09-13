@@ -37,6 +37,7 @@ from ghsci.roi._geometry import (
     densify_segment_length_m,
     geodesic_area_km2,
     to_4326_densified,
+    to_4326_densified_many,
 )
 from ghsci.storage.ids import FeatureId, FeatureTypeId
 from ghsci.storage.interfaces.feature import FeatureWrite
@@ -841,15 +842,15 @@ def _iterate_pixels_stripewise_columnar(
             if kept_idx.size == 0:
                 continue
 
-            # Reproject only the survivors — per-cell, via the exact scalar helper, so
-            # the stored footprint is byte-identical. evaluate() then returns the overlap
-            # fraction AND the geodesic area in one pass.
-            pixel_4326 = [
-                to_4326_densified(
-                    boxes[k], source_crs=raster_crs_str, max_segment_m=densify_m
-                )
-                for k in kept_idx
-            ]
+            # Reproject only the survivors, batched — same arithmetic on the same
+            # vertices as the scalar helper, so the stored footprint is byte-identical.
+            # evaluate() then returns the overlap fraction AND the geodesic area in
+            # one pass.
+            pixel_4326 = to_4326_densified_many(
+                [boxes[k] for k in kept_idx],
+                source_crs=raster_crs_str,
+                max_segment_m=densify_m,
+            )
             fractions, areas = overlap.evaluate(pixel_4326)
 
             for i, k in enumerate(kept_idx):
