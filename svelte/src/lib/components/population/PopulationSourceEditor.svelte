@@ -133,43 +133,35 @@
 		</div>
 	{/if}
 
-	{#if pop?.threshold}
+	<!-- Under the canonical lattice the AggregationEditor forces the threshold off
+	     (and rounding off outside raster_pixels), so there is nothing advanced to
+	     show — no disclosure at all. -->
+	{#if pop?.threshold && aggMethod !== 'canonical'}
 		<AdvancedSection>
-			<div class="space-y-6">
-				{#if aggMethod !== 'canonical'}
-					<!-- Population map display filter group -->
-					<div class="space-y-4">
+			<div class="space-y-4">
+				<div>
+					<h3 class="text-sm font-semibold tracking-wide">Map display</h3>
+					<p class="text-muted-foreground text-xs">Which cells the population maps show.</p>
+				</div>
+				<ThresholdControl
+					bind:threshold={pop.threshold}
+					label="Hide sparsely-populated cells"
+					unit="people"
+					description="Empty (0-population) cells are always hidden from the population maps. Set a value here to also hide cells with fewer than that many people. All data, indicator results, and the region/neighbourhood aggregates keep the full grid."
+				/>
+				{#if aggMethod === 'raster_pixels'}
+					<div class="flex items-center justify-between gap-3">
 						<div>
-							<h3 class="text-sm font-semibold tracking-wide">Map display</h3>
-							<p class="text-muted-foreground text-xs">Which cells the population maps show.</p>
+							<span class="text-sm font-medium">Round to whole people</span>
+							<p class="text-muted-foreground text-xs">
+								Store rounded whole-person counts instead of raw fractional values.
+							</p>
 						</div>
-						<ThresholdControl
-							bind:threshold={pop.threshold}
-							label="Hide sparsely-populated cells"
-							unit="people"
-							description="Empty (0-population) cells are always hidden from the population maps. Set a value here to also hide cells with fewer than that many people. All data, indicator results, and the region/neighbourhood aggregates keep the full grid."
+						<Switch
+							checked={pop.round_value ?? false}
+							onCheckedChange={(v) => (pop.round_value = v)}
 						/>
-						{#if aggMethod === 'raster_pixels'}
-							<div class="flex items-center justify-between gap-3">
-								<div>
-									<span class="text-sm font-medium">Round to whole people</span>
-									<p class="text-muted-foreground text-xs">
-										Store rounded whole-person counts instead of raw fractional values.
-									</p>
-								</div>
-								<Switch
-									checked={pop.round_value ?? false}
-									onCheckedChange={(v) => (pop.round_value = v)}
-								/>
-							</div>
-						{/if}
 					</div>
-				{:else}
-					<p class="text-muted-foreground text-xs">
-						Canonical ingestion keeps the complete lattice and exact allocated counts. Apply
-						map-only styling after ingestion; value thresholds and rounding are intentionally
-						unavailable here.
-					</p>
 				{/if}
 			</div>
 		</AdvancedSection>
