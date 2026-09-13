@@ -10,6 +10,97 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
+- Grid cells are reprojected in one batch instead of one at a time. Building a
+  grid transformed every cell into EPSG:4326 through a separate call, and the
+  off-frame path then transformed every cell again into the raster's CRS; each
+  loop paid a Python call and a PROJ call per cell, over hundreds of thousands of
+  cells. The vertices now go out as two coordinate arrays, get projected in a
+  single call and are written back, which is the same arithmetic on the same
+  values in the same order: the emitted cells, observations and lineage are
+  byte-identical (checked as a sha256 over 80k features on both allocation
+  paths). In isolation the derive step goes 86 → 63 us/cell where the source is
+  congruent with the grid and 242 → 191 us/cell where it is not; driven through
+  the real workflow API on a whole city (Monaco, 18,384 cells, two runs per arm
+  in fresh data directories) its grid step goes 4.53 s → 3.90 s, −14%, with
+  every one of the 48 tasks succeeding and all 49 indicator value digests
+  unchanged. On Rome's last run the grid step was 129.8 s of 195.2 s, so expect
+  18-27 s off it. Nothing about the science moves; this is the same footprint of
+  record, computed faster.
+
+- Turning the population gate off actually reaches new projects. The frontend
+  kept its own copy of the backend's defaults and seeded every new project's
+  draft with the old on-at-one-person value, so a change made in the settings
+  model reached nobody who created a project through the UI — two cities were
+  configured the old way before it was caught. The seed now uses the disabled
+  threshold, the settings editor no longer re-applies the old value to configs
+  that omit the field, and a test pins the frontend's seeded sample-point
+  defaults against the committed backend schema so the next drift fails loudly.
+- A tile build no longer reports indicators it never managed to look up. The
+  step that decides which indicators to bake answered "none" on any error, and
+  the archive's manifest then published that as the project's actual state —
+  which is how one cancelled query produced a map that looked plausible and was
+  wrong. "None computed" and "could not find out" are now different outcomes:
+  the second fails that one layer, which falls back to dynamic tiles and is
+  rebuilt on the next run, instead of shipping a false claim. An archive built
+  with indicator attributes is also no longer reused by a run that has none to
+  declare, so the tiles and the manifest cannot disagree.
+- Accessibility is now measured wherever the street network runs, not only where
+  people live. `sample_points.origin_pop_threshold` is off by default; on the Las
+  Palmas example it had been removing the sample points from 619 of the study
+  region's 6,758 cells, leaving each estimated from a single representative
+  point; turning it off took the sampled cells from 4,471 to 5,090 and the
+  sample points from 43,528 to 46,382. Population re-enters where it belongs, as the weight in
+  the population-weighted aggregates. The packaged Las Palmas example opts back
+  in (template version 4) so it keeps reproducing the published v0 origin set;
+  any project reproducing published GHSCI v0 numbers should do the same. Reasoning
+  and measurements in
+  [`METHODOLOGY_DECISIONS.md`](docs/architecture/METHODOLOGY_DECISIONS.md).
+- The map no longer paints an indicator it cannot show faithfully. Below a grid
+  layer's native zoom the tiles carry aggregate blocks labelled with one member
+  cell's id, so an indicator that is not baked into the tiles was being painted
+  with that single cell's value across the whole block — a different claim about
+  the data, not a coarser one, and the legend said nothing. Those blocks now read
+  as no-data and the legend says to zoom in.
+- The map now appears when a run finishes. The tile bake reads a project's
+  indicator results the instant the indicator phase ends, and the partition
+  holding them was created empty with the project — so the bake planned its
+  slug query against a relation the planner believed had no rows, and picked a
+  shape that is right for zero and catastrophic for a city's worth. On the
+  deployment that statement was planned 32 seconds before autoanalyze reached
+  the partition and was still burning CPU 4m40s later, with the map stuck on
+  "computing"; with statistics present it takes 193 ms. The indicator persist
+  now refreshes its own partition's statistics in the transaction that writes
+  them, the same guard the curated apply already makes for `feature` and
+  `observation`, and the bake's slug query carries `project_id` so it prunes to
+  one project's partitions.
+- The factory reset now purges the control plane before PostgreSQL, so a
+  failure on either side can no longer leave projects the UI still lists with
+  their data gone (the 2026-09-09 shape); and the reset is exercised in the
+  release gate's own tier, through the route, over completed workflows on both
+  editions — the state that broke it and that no gate had ever seeded.
+- Administration › System › "Delete everything" (factory reset) works again on
+  the Postgres edition, and finishes in seconds instead of minutes. It used to
+  spend six minutes in row-by-row `DELETE FROM feature` (1.25M rows, one
+  foreign-key check per referencing table each) and then fail with
+  `NOT NULL constraint failed: project_phase_state.current_output_id` while
+  purging the SQLite control plane — after PostgreSQL had already been emptied,
+  so every retry answered 503 while the first attempt was still running and 500
+  when it ended. The control-plane purge no longer tries to NULL pointers that
+  the schema forbids (the table is deleted before the outputs it points at), and
+  the PostgreSQL purge drops each project's partitions and truncates the parents
+  instead of deleting rows.
+- Persisting a population grid on the Postgres edition no longer takes minutes
+  to hours. The foreign-key check every observation-lineage row runs against
+  `observation` was reusing a plan cached while the project's partition was
+  empty, so each of the 183k rows of a 183k-cell city scanned the whole
+  partition: 2802 s to persist, quadratic in the grid. Each bulk insert into
+  `feature` and `observation` now refreshes its own partition's statistics
+  inside the writing transaction, which replans the check against a populated
+  relation (0.7 s for 60k rows in the reproduction). The population-weighted
+  rollups (`pop_*`) also stopped scanning every project's partitions: their
+  joins carry `project_id`, and they pin the hash join their sibling already
+  pinned — one `pop_nh_intersection_density` resolve took 3584 s on the same
+  city.
 - Methodology `v1` keeps the published open-space access model. `v1` previously
   switched on an entrance-first model that defined a park's entrances as the
   points where routable edges cross its boundary. Measured across the nine-city

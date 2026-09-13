@@ -94,14 +94,24 @@ test('the rounding switch appears only under the raster_pixels lattice', async (
 	await expect.element(screen.getByText('Round to whole people')).toBeInTheDocument();
 });
 
-test('the canonical lattice disables thresholds and rounding here', async () => {
+test('the default lattice keeps the Advanced disclosure with the display threshold', async () => {
+	const screen = mount();
+	await expect.element(screen.getByText('Advanced settings')).toBeInTheDocument();
+	await expect.element(screen.getByText('Hide sparsely-populated cells')).toBeInTheDocument();
+});
+
+test('the canonical lattice has no advanced settings, so no disclosure', async () => {
+	// The AggregationEditor forces the threshold off (and rounding off outside
+	// raster_pixels) under canonical — an "Advanced settings" disclosure would
+	// open onto nothing, so it must not render at all.
 	projectStore.config.aggregation = {
 		method: 'canonical',
 		active_grid_name: 'g1_mollweide_100m'
 	};
 	const screen = mount();
-	await expect
-		.element(screen.getByText(/Canonical ingestion keeps the complete lattice/))
-		.toBeInTheDocument();
+	// The editor did mount (so the absence checks cannot pass vacuously)…
+	await expect.element(screen.getByLabelText('Source')).toHaveValue('ghsl');
+	// …and nothing advanced is offered.
+	await expect.element(screen.getByText('Advanced settings')).not.toBeInTheDocument();
 	await expect.element(screen.getByText('Round to whole people')).not.toBeInTheDocument();
 });

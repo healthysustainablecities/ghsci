@@ -417,9 +417,16 @@ async def factory_reset(body: FactoryResetRequest, request: Request) -> Response
         # Phase 1 — DB gate: in-flight guard + logical purge, then release the gate.
         def _guarded_purge() -> None:
             assert_not_busy(request)  # under the slot
-            backend.purge_global_state()
+            # Control plane FIRST. There is no transaction across the two
+            # stores, and a failure on either side leaves a retryable
+            # half-reset — but not the same half. With the backend purged
+            # first, a control-plane failure leaves projects the UI still
+            # lists and whose data is gone (the deployment's 2026-09-09 reset);
+            # with the control plane purged first, a backend failure leaves
+            # data nobody can reach, which the retry's table-wide purge clears.
             if plane is not None:
                 plane.purge_global_state()
+            backend.purge_global_state()
 
         await gate.run(_guarded_purge, label="system:purge-global-state")
 

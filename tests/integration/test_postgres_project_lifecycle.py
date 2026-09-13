@@ -232,7 +232,17 @@ def test_purge_global_state_clears_every_project(backend: Any) -> None:
             assert _row_counts(conn, str(project)) == {}
         # The schema and its migration ledger survive a logical wipe.
         (migrations,) = conn.execute("SELECT count(*) FROM _migration").fetchone()
+        # Only the DEFAULT partitions remain: project partitions are catalog
+        # residue a reset must clear even when their project row is gone.
+        (partitions,) = conn.execute(
+            "SELECT count(*) FROM pg_inherits i JOIN pg_class c ON c.oid = i.inhrelid "
+            "WHERE pg_get_expr(c.relpartbound, c.oid) <> 'DEFAULT' "
+            "AND i.inhparent IN ('feature'::regclass, 'observation'::regclass, "
+            "'observation_lineage'::regclass, 'feature_relationship'::regclass, "
+            "'indicator_result'::regclass)"
+        ).fetchone()
     assert migrations > 0
+    assert partitions == 0
 
 
 def test_the_api_boots_on_postgres_and_serves(tmp_path: Any) -> None:

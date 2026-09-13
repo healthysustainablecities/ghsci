@@ -239,26 +239,40 @@ export const NO_DATA_COLOR = 'rgba(15,23,42,0.06)';
  *  are joined onto it per feature, so switching metric never refetches or re-tiles
  *  geometry. A bare string is shorthand for `property`, so existing callers and
  *  their emitted expressions are unchanged. */
-export type ValueRef = { kind: 'property'; key: string } | { kind: 'state'; key: string };
+export type ValueRef =
+	| { kind: 'property'; key: string }
+	| { kind: 'state'; key: string }
+	/** No faithful value exists for the features actually on screen, so paint
+	 *  every one of them as no-data. Used when the rendered features are
+	 *  aggregate BLOCKS while the only values available are per-CELL: below a
+	 *  pyramid layer's `native_min_zoom` a block carries one arbitrary member's
+	 *  id (`min(id)`, kept so hover resolves), so a feature-state choropleth
+	 *  would colour the whole block with one cell's value. That is not a coarse
+	 *  reading of the data, it is a different claim about it. */
+	| { kind: 'none' };
 
 export const asValueRef = (ref: string | ValueRef): ValueRef =>
 	typeof ref === 'string' ? { kind: 'property', key: ref } : ref;
 
 /** The value to classify. */
-export const valueOf = (ref: ValueRef): ExpressionSpecification =>
-	(ref.kind === 'property'
+export const valueOf = (ref: ValueRef): ExpressionSpecification => {
+	if (ref.kind === 'none') return 0 as unknown as ExpressionSpecification;
+	return (ref.kind === 'property'
 		? ['to-number', ['get', ref.key]]
 		: ['to-number', ['feature-state', ref.key]]) as unknown as ExpressionSpecification;
+};
 
 /** Whether the feature HAS a value at all — the no-data test.
  *
  *  There is no `has` for feature-state; an unset key reads as `null`, so compare
  *  against it directly. This must be tested BEFORE any numeric branch, because
  *  `['to-number', null]` is 0 and a no-data feature would otherwise paint as zero. */
-export const presentOf = (ref: ValueRef): ExpressionSpecification =>
-	(ref.kind === 'property'
+export const presentOf = (ref: ValueRef): ExpressionSpecification => {
+	if (ref.kind === 'none') return false as unknown as ExpressionSpecification;
+	return (ref.kind === 'property'
 		? ['has', ref.key]
 		: ['!=', ['feature-state', ref.key], null]) as unknown as ExpressionSpecification;
+};
 
 /** The classed colour expression both choropleth paint builders share: a `step`
  *  over the value mapped to the scale's ramp colours, wrapped in a

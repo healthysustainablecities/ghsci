@@ -352,3 +352,51 @@ new field is added. The test
 `DEFAULT_METHODOLOGY` is the *stamping sentinel* (an absent key means
 `legacy_v0` by definition, forever) and is not the product default, which is
 `ProjectConfig.methodology`. Only the latter may move.
+
+
+## Pedestrian samples are not gated by population
+
+**What we do.** `sample_points.origin_pop_threshold` is **off by default** (since
+2026-09-11). Pedestrian sample points are placed along the street network
+wherever the network runs inside the study region, whatever the population of
+the cell containing them. The packaged Las Palmas example switches it on at one
+person, alongside the other v0 parity filters, because it reproduces published
+numbers whose origin set was gated.
+
+**Why.** Accessibility is a property of a location. Whether a transit stop lies
+within a 500 m walk of a street does not depend on how many people currently
+sleep nearby. Population belongs one step later, as the weight in the
+population-weighted aggregates, where an unpopulated cell already contributes
+nothing to the answer. Gating the raw samples conflated the measurement with its
+weighting, and it removed the measurement precisely where planning questions are
+asked: the edge of the built-up area, land approved but not yet occupied, a cell
+about to be housed.
+
+**The alternative.** Keep the gate on, as GHSCI v0 does. It is defensible on two
+grounds: it reproduces the published walkability contract exactly, and it saves
+compute in proportion to how much of a region is empty. Neither is a claim about
+what accessibility means, which is why the default moved and the parity example
+kept the gate rather than the reverse.
+
+**Evidence.** Measured on the Las Palmas example by running it both ways on the
+deployment (2026-09-11). With the gate on, 4,471 of the study region's 6,758
+cells carried sample points; with it off, 5,090 — so the gate was costing **619
+cells** their measurement, each left to be estimated from a single
+representative point rather than the network points a sampled cell receives.
+Sample points rose from 43,528 to 46,382, 6.6%.
+
+The first estimate of the cost was 1,345 cells, obtained by counting every cell
+holding less than one resident. It was wrong, and instructively so: about 726 of
+those cells contain no street to sample, so no setting reaches them. Counting
+what a filter *could* exclude is not the same as measuring what it *did*, and
+only running it both ways settles it.
+
+Grid-grain accessibility was never affected either way: every in-region cell
+already carried a value, including the 866 with a population of exactly zero.
+
+**What would change our mind.** A measurement showing that sampling unpopulated
+cells materially moves a population-weighted published indicator — it should not,
+since those cells carry zero weight — or a compute budget where the extra samples
+cost more than the coverage is worth. On Las Palmas they cost 6.6% more sample
+points, which is not a budget argument. In that case the honest fix would be a
+documented compute knob, not a silent redefinition of what was measured.

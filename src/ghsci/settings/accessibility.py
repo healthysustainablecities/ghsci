@@ -104,15 +104,36 @@ class SamplePointsConfig(BaseModel):
     public open-space features; opt-in like the other legacy filters."""
 
     origin_pop_threshold: Threshold = Field(
-        default=Threshold(enabled=True, value=1.0, on_missing="drop"),
+        default=Threshold(),
         json_schema_extra={"x-ui": {"advanced": True}},
     )
     """Drop pedestrian samples whose containing grid cell holds fewer than
-    ``value`` people — don't sample walkability where it is uncertain anyone
-    lives. Enabled at 1 person by default (the published walkability contract);
-    disable or retune for expert analyses. ``on_missing`` controls origins with no
-    population data (outside the grid / a cell with no population): defaults to
-    ``"drop"``, set ``"keep"`` to include them. Advanced setting."""
+    ``value`` people.
+
+    **Off by default.** Accessibility is a property of a location, not of the
+    people standing on it: whether a transit stop is within a 500 m walk of a
+    street does not depend on how many residents that cell holds. Population
+    belongs one step later, as the weight in the population-weighted aggregates,
+    where an empty cell already contributes nothing. Sampling only where someone
+    lives was GHSCI v0 parity plus compute economy, and it cost the measurement
+    its meaning in exactly the places a planner asks about — the edge of the
+    built-up area, a new development, a cell that is about to be housed.
+    Measured on the Las Palmas example by running it both ways: turning the gate
+    off took the cells carrying sample points from 4,471 to 5,090 of the study
+    region's 6,758, so the gate had been costing 619 cells their measurement,
+    leaving each estimated from a single representative point. (A first estimate
+    put it at 1,345 by counting every cell with less than one resident; that
+    over-counts, because about 726 of those contain no street to sample and no
+    setting reaches them.)
+
+    The published walkability contract needs it ON, so the packaged Las Palmas
+    example opts in explicitly alongside the other v0 parity filters
+    (``clip_to_grid_cells``, ``dedup_coincident``, ``exclude_open_space``).
+    Enable it on any project reproducing published GHSCI v0 numbers.
+
+    ``on_missing`` controls origins with no population data (outside the grid,
+    or a cell with no population): ``"drop"`` when enabled, set ``"keep"`` to
+    include them. Advanced setting."""
 
 
 class OpenSpaceConfig(BaseModel):

@@ -5,6 +5,12 @@ name: Deploy config
 # an nginx vhost, a systemd unit or release.sh reaches production having been
 # checked by nobody. That is exactly the surface where a mistake is an outage
 # rather than a failed test.
+#
+# Every job here runs UNPRIVILEGED. The self-hosted runner user (`ghsci-ci`,
+# docs/DEPLOY.md) has no sudo by design — CI executes whatever is on a branch —
+# so nothing below may `sudo` or `apt-get`. Tools come from the job's own
+# package channel or from what the box already has, and files are staged under
+# a private temp dir rather than /etc.
 on:
   push:
     branches: [main]
@@ -33,9 +39,17 @@ jobs:
             bash -n "$f" || exit 1
             echo "ok  $f"
           done
+      # shellcheck-py wraps the upstream static binary in a wheel, so it installs
+      # into the job's own interpreter with no package manager and no root.
+      # Pinned: a linter that upgrades itself goes red for reasons unrelated to
+      # the diff under review.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
       - name: shellcheck
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq shellcheck
+          python -m pip install --quiet shellcheck-py==0.11.0.1
+          shellcheck --version
           # SC2086 (unquoted expansions) is deliberate in a few spots where word
           # splitting is the point; everything else should be clean.
           shellcheck --severity=warning --exclude=SC2086 deploy/*.sh deploy/systemd/*.sh
@@ -47,41 +61,75 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install nginx
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq nginx
+      # The self-hosted runner lives on the deployment box, so the nginx under
+      # test is the very binary that will serve this file — a better oracle than
+      # a fresh apt package. /usr/sbin is not on an unprivileged user's PATH,
+      # hence the explicit fallback. Not exported as `NGINX`: nginx reads that
+      # name itself (inherited listening sockets on binary upgrade) and logs an
+      # [emerg] about it — harmless, but an emergency in a validation log is a
+      # false alarm waiting for a reader.
+      - name: Find nginx
+        run: |
+          if command -v nginx >/dev/null 2>&1; then
+            nginx=$(command -v nginx)
+          elif [ -x /usr/sbin/nginx ]; then
+            nginx=/usr/sbin/nginx
+          else
+            echo "::error::nginx is not installed on this runner, and this job has no sudo to install it"
+            exit 1
+          fi
+          "$nginx" -v
+          echo "NGINX_BIN=$nginx" >> "$GITHUB_ENV"
 
       # gzip_static is NOT universally compiled in (unlike plain gzip), and
       # ghsci-app.conf depends on it. switch.sh asserts this on the real box;
       # assert it here too so a config that could never load is caught in review.
       - name: nginx must have http_gzip_static_module
-        run: nginx -V 2>&1 | grep -q -- '--with-http_gzip_static_module'
+        run: |
+          "$NGINX_BIN" -V 2>&1 | grep -q -- '--with-http_gzip_static_module'
 
       # The repo owns ONE nginx file — the app config, included from inside a
       # vhost that certbot manages on the real host. There is therefore no vhost
       # to copy here, so synthesise the minimal one that ghsci-app.conf expects
       # to be included from. This is deliberately the smallest wrapper that can
       # exist: anything more would be testing a fiction rather than the file.
-      - name: Stage the app config inside a synthetic vhost
+      #
+      # Staged under a private prefix and tested with -p/-c. `nginx -t` opens
+      # every log it is told about and creates every temp path the compiled-in
+      # modules default to (/var/lib/nginx/*), which an unprivileged user
+      # cannot, so each of those is pointed into the prefix. The compiled-in
+      # default error log is opened before the config is even read, so one
+      # "[alert] could not open error log file" line is expected and harmless;
+      # the exit status is the verdict.
+      - name: Validate the app config inside a synthetic vhost
         run: |
-          sudo install -m 0644 deploy/nginx/ghsci-app.conf /etc/nginx/
-          sudo mkdir -p /opt/ghsci/assets
-          sudo tee /etc/nginx/sites-available/ghsci >/dev/null <<'CONF'
-          server {
-              listen 8443 ssl;
-              server_name ghsci.hpc4ai.unito.it;
-              ssl_certificate     /etc/nginx/ci-selfsigned.pem;
-              ssl_certificate_key /etc/nginx/ci-selfsigned.key;
-              include /etc/nginx/ghsci-app.conf;
+          W=$(mktemp -d)
+          mkdir -p "$W/tmp" "$W/logs"
+          cp deploy/nginx/ghsci-app.conf "$W/"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
+            -subj "/CN=ghsci.hpc4ai.unito.it" \
+            -keyout "$W/ci-selfsigned.key" -out "$W/ci-selfsigned.pem" 2>/dev/null
+          cat > "$W/nginx.conf" <<CONF
+          pid $W/logs/nginx.pid;
+          error_log $W/logs/error.log;
+          events {}
+          http {
+              access_log $W/logs/access.log;
+              client_body_temp_path $W/tmp/client_body;
+              proxy_temp_path       $W/tmp/proxy;
+              fastcgi_temp_path     $W/tmp/fastcgi;
+              uwsgi_temp_path       $W/tmp/uwsgi;
+              scgi_temp_path        $W/tmp/scgi;
+              server {
+                  listen 127.0.0.1:8443 ssl;
+                  server_name ghsci.hpc4ai.unito.it;
+                  ssl_certificate     $W/ci-selfsigned.pem;
+                  ssl_certificate_key $W/ci-selfsigned.key;
+                  include $W/ghsci-app.conf;
+              }
           }
           CONF
-          sudo openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
-            -subj "/CN=ghsci.hpc4ai.unito.it" \
-            -keyout /etc/nginx/ci-selfsigned.key -out /etc/nginx/ci-selfsigned.pem
-          sudo ln -sf /etc/nginx/sites-available/ghsci /etc/nginx/sites-enabled/ghsci
-          sudo rm -f /etc/nginx/sites-enabled/default
-
-      - name: Validate
-        run: sudo nginx -t
+          "$NGINX_BIN" -t -p "$W" -c "$W/nginx.conf"
 
   units:
     name: systemd units are well-formed
@@ -89,9 +137,10 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
+      # systemd-analyze ships with systemd itself, which every runner this can
+      # land on already boots with — nothing to install.
       - name: systemd-analyze verify
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq systemd
           mkdir -p /tmp/units && cp deploy/systemd/*.service deploy/systemd/*.timer /tmp/units/
           # Runs against files, not the running system. Exit status is unreliable
           # for units whose ExecStart does not exist on the runner, so failures
@@ -108,8 +157,13 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
+      # `visudo -c` on a NAMED file needs no root: it parses the file and,
+      # without -O/-P, does not enforce /etc/sudoers ownership and mode on a
+      # checkout. /usr/sbin is not on an unprivileged user's PATH.
       - name: visudo syntax check
-        run: sudo visudo -cf deploy/sudoers/ghsci-deploy
+        run: |
+          visudo=$(command -v visudo || echo /usr/sbin/visudo)
+          "$visudo" -cf deploy/sudoers/ghsci-deploy
 
       # Syntax was never the failure. The file parsed fine and simply did not
       # cover the nginx install switch.sh runs, so sudo refused that one command,

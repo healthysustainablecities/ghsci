@@ -114,21 +114,20 @@ class SqliteControlPlane:
         only projects would miss the standalone deletion, cache-lease, and usage
         ledgers whose entire purpose is to outlive another row or process.
 
-        The workflow graph contains two RESTRICT cycles. Break their nullable
-        pointers first, then delete child-first in one transaction. A failure
-        rolls the whole control-plane purge back and the factory-reset endpoint
-        remains safely retryable.
+        The workflow graph contains a RESTRICT cycle: phase_runs.reused_output_id
+        points at phase_outputs, while each output points back at its phase
+        run. Null that one nullable pointer first, then delete child-first in
+        one transaction. project_phase_state also retains output ids, but it is
+        deleted BEFORE phase_outputs, and nulling its pointers is not an option:
+        ``current_output_id`` is NOT NULL and ``invalidated_by_output_id`` is
+        CHECK-paired with ``stale_since`` — the UPDATE that tried failed the
+        deployment's factory reset with an IntegrityError after PostgreSQL had
+        already been purged. A failure rolls the whole control-plane purge back
+        and the factory-reset endpoint remains safely retryable.
         """
 
         with atomic(self._con):
-            # phase_runs.reused_output_id -> phase_outputs, while each output
-            # points back to its phase run. project_phase_state also retains
-            # output ids. Null the optional sides before deleting either root.
             self._con.execute("UPDATE phase_runs SET reused_output_id = NULL")
-            self._con.execute(
-                "UPDATE project_phase_state SET current_output_id = NULL, "
-                "invalidated_by_output_id = NULL"
-            )
 
             for table in (
                 "workflow_phase_invalidations",

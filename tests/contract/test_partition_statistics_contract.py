@@ -1,0 +1,192 @@
+"""A bulk write refreshes its project's partition statistics before anything reads them.
+
+Postgres-only by nature. The foreign-key checks that every observation-lineage
+row runs against ``observation`` reuse a plan cached per session; planned while
+the project's partition was empty, that plan scans the partition per row and
+the persist goes quadratic (2802 s for a 183k-cell city on the deployment).
+The post-commit ANALYZE is too late — the checks run inside the apply — so the
+apply must analyze its own partition between the parent insert and the
+dependent insert. ``reltuples`` is the planner's view of that: ``-1``/``0``
+before, the row count after, read while the transaction is still open.
+
+The indicator persist has the same exposure with a different reader: the tile
+bake queries these rows the instant the indicator phase ends, so a partition
+the planner still believes is empty produces a plan that is right for zero rows
+and catastrophic for a city's worth. On the deployment that hung the map for
+4m40s on a statement that takes 193 ms with statistics present.
+"""
+
+from __future__ import annotations
+
+import struct
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+from uuid import NAMESPACE_URL, uuid5
+
+import numpy as np
+import pytest
+
+from ghsci.loaders.columnar import (
+    ColumnarCuratedBatch,
+    ColumnarFeatures,
+    ColumnarObservations,
+)
+from tests._support.backends import open_backend, open_project
+
+pytestmark = pytest.mark.contract
+
+
+def _reltuples(handle: Any, table: str) -> float:
+    from ghsci_server.storage_postgres._partitions import partition_name
+
+    with handle._connections.connection() as conn:  # noqa: SLF001 - contract probe
+        row = conn.execute(
+            "SELECT reltuples FROM pg_class WHERE relname = %s",
+            (partition_name(table, handle.project_id),),
+        ).fetchone()
+    assert row is not None
+    return float(row[0])
+
+
+def _cell_batch(handle: Any, n: int) -> ColumnarCuratedBatch:
+    """One uniform grid-cell batch with its population observations."""
+    ftype = handle.feature_type.upsert_feature_type(
+        type_slug="cell", name="Cell", geometry_family="point"
+    )
+    source = handle.source_catalog.register_or_get_source(
+        slot_name="population",
+        provider="contract",
+        storage_type="raster",
+        integration_role="population",
+        loader="contract",
+        upstream_version="v1",
+        citation={"title": "t", "attribution": "a", "license": "l"},
+    )
+    now = datetime.now(UTC)
+    return ColumnarCuratedBatch(
+        features=ColumnarFeatures(
+            ids=[uuid5(NAMESPACE_URL, f"partition-stats/{i}") for i in range(n)],
+            geometry_wkb=[struct.pack("<BIdd", 1, 1, i * 0.001, 0.0) for i in range(n)],
+            source_record_ref=[f"r-{i}" for i in range(n)],
+            attributes_json=[{} for _ in range(n)],
+            feature_type_id=ftype.id,
+            type_slug="cell",
+            source_id=source.id,
+            ingestion_run_id=handle.contract_ingestion_run_id,
+            valid_from=now,
+        ),
+        observations=ColumnarObservations(
+            feature_idx=np.arange(n, dtype=np.int64),
+            value_numeric=[1.0] * n,
+            quality_flag=["ok"] * n,
+            lineage_json=[{"band": 1}] * n,
+            attribute_key="population_total",
+            unit="people",
+            source_id=source.id,
+            ingestion_run_id=handle.contract_ingestion_run_id,
+            valid_from=now,
+        ),
+        materialize_applied_rows=False,
+    )
+
+
+def test_apply_analyzes_partitions_inside_transaction(
+    backend_kind: str, tmp_path: Path
+) -> None:
+    if backend_kind != "postgres":
+        pytest.skip("partition statistics are a Postgres-edition concern")
+    with open_backend(backend_kind, tmp_path) as b:
+        handle = open_project(b).backend
+        n = 50
+        batch = _cell_batch(handle, n)
+        assert _reltuples(handle, "feature") <= 0
+        assert _reltuples(handle, "observation") <= 0
+        with handle.unit_of_work():
+            handle.apply_curated_write_batch(batch)
+            # Still inside the transaction: the post-commit ANALYZE has not run,
+            # so any statistics here came from the apply itself.
+            assert _reltuples(handle, "feature") == n
+            assert _reltuples(handle, "observation") == n
+
+
+def test_indicator_persist_analyzes_its_partition(
+    backend_kind: str, tmp_path: Path
+) -> None:
+    """Writing a result batch leaves the project's ``indicator_result``
+    partition with statistics the planner can use, so the bake that reads it
+    next does not plan against an empty relation."""
+    if backend_kind != "postgres":
+        pytest.skip("partition statistics are a Postgres-edition concern")
+    from datetime import datetime as _dt
+    from uuid import uuid4
+
+    from ghsci.storage.ids import ConfigSnapshotId, TaskId
+    from ghsci.storage.interfaces.indicator_catalog import (
+        CatalogManifest,
+        IndicatorDefinitionRow,
+    )
+    from ghsci.storage.interfaces.indicator_result import IndicatorResultBatch
+
+    with open_backend(backend_kind, tmp_path) as b:
+        handle = open_project(b).backend
+        now = _dt.now(UTC)
+        handle.indicator_catalog.sync(
+            CatalogManifest(
+                definitions=[
+                    IndicatorDefinitionRow(
+                        slug="partition_stats_probe",
+                        name="Partition statistics probe",
+                        version="v1",
+                        status="active",
+                        computation_kind="direct",
+                        implementation_ref="tests.contract.fake:probe",
+                        result_grain="grid_cell",
+                        value_type="numeric",
+                        synced_at=now,
+                    )
+                ],
+                inputs=[],
+                dependencies=[],
+                manifest_hash="partition_stats_probe",
+            )
+        )
+        n = 200
+        handle.apply_curated_write_batch(_cell_batch(handle, n))
+        feature_ids = [
+            row.id
+            for row in handle.feature.list_current_features(feature_type_slug="cell")
+        ]
+        assert len(feature_ids) == n
+
+        assert _reltuples(handle, "indicator_result") <= 0
+
+        result_set = handle.indicator_result.open_result_set(
+            indicator_slug="partition_stats_probe",
+            task_run_id=TaskId(uuid4()),
+            scenario_id=None,
+            config_snapshot_id=ConfigSnapshotId(uuid4()),
+            parameters_hash="h",
+            parameters_json={},
+            input_fingerprint="fp",
+            code_version="test",
+        )
+        handle.indicator_result.write_batch_and_complete(
+            result_set.id,
+            IndicatorResultBatch(
+                result_set_id=result_set.id,
+                feature_ids=feature_ids,
+                values=[float(i) for i in range(n)],
+                value_type="numeric",
+                unit="count",
+                quality_flags="ok",
+                confidence=None,
+                lineage_json={"execution": "contract"},
+                computed_at=now,
+            ),
+            completed_at=now,
+        )
+
+        # The persist analyzed its own partition; no autoanalyze has had the
+        # chance to, so this number can only have come from the write itself.
+        assert _reltuples(handle, "indicator_result") == n

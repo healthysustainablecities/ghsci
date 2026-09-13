@@ -315,9 +315,12 @@ def _ensure_weighted_upstream(backend: Any, project_id: ProjectId) -> None:
             "::uuid, %s, %s::uuid, fr.parent_feature_id, 'numeric', "
             "AVG(ir.value_numeric), 'index', 'ok', 'ok', '{}' "
             "FROM indicator_result ir "
-            "JOIN indicator_result_set rs ON rs.id = ir.result_set_id "
-            "JOIN feature_relationship fr ON fr.child_feature_id = ir.feature_id "
-            "WHERE rs.project_id = %s "
+            "JOIN indicator_result_set rs "
+            "  ON rs.project_id = ir.project_id AND rs.id = ir.result_set_id "
+            "JOIN feature_relationship fr "
+            "  ON fr.project_id = ir.project_id "
+            " AND fr.child_feature_id = ir.feature_id "
+            "WHERE ir.project_id = %s "
             "  AND rs.indicator_slug = 'sp_walkability_index' "
             "  AND rs.status = 'succeeded' "
             "  AND fr.is_current AND fr.scenario_id IS NULL "
@@ -338,8 +341,9 @@ def fixture_digest(backend: Any, project_id: ProjectId) -> str:
             " (SELECT count(*) FROM feature_relationship WHERE project_id = %(p)s), "
             " (SELECT count(*) FROM observation WHERE project_id = %(p)s), "
             " (SELECT count(*) FROM indicator_result ir "
-            "  JOIN indicator_result_set rs ON rs.id = ir.result_set_id "
-            "  WHERE rs.project_id = %(p)s "
+            "  JOIN indicator_result_set rs "
+            "    ON rs.project_id = ir.project_id AND rs.id = ir.result_set_id "
+            "  WHERE ir.project_id = %(p)s "
             "  AND rs.indicator_slug = 'sp_walkability_index')",
             {"p": str(project_id)},
         ).fetchone()
@@ -386,10 +390,20 @@ def assert_mean_parity(
             "WITH expected AS ("
             " SELECT fr.parent_feature_id AS feature_id, "
             "        AVG(ir.value_numeric) AS value "
+            # Every join carries project_id: these tables are partitioned by
+            # it (migration 0011), and an id-only join appends every
+            # partition AND leaves the planner estimating one row where
+            # there are thousands — the misestimated nested loop #388 fixed
+            # in the production aggregate. Measured on the medium fixture:
+            # 4.30 s and 4.2 M shared buffers as written below without it,
+            # 0.02 s and 60 k with it, identical result.
             " FROM indicator_result ir "
-            " JOIN indicator_result_set rs ON rs.id = ir.result_set_id "
-            " JOIN feature_relationship fr ON fr.child_feature_id = ir.feature_id "
-            " WHERE rs.project_id = %s "
+            " JOIN indicator_result_set rs "
+            "   ON rs.project_id = ir.project_id AND rs.id = ir.result_set_id "
+            " JOIN feature_relationship fr "
+            "   ON fr.project_id = ir.project_id "
+            "  AND fr.child_feature_id = ir.feature_id "
+            " WHERE ir.project_id = %s "
             "   AND rs.indicator_slug = 'sp_walkability_index' "
             "   AND rs.status = 'succeeded' "
             "   AND fr.is_current AND fr.scenario_id IS NULL "
@@ -420,13 +434,27 @@ def assert_weighted_parity(
             "  NULLIF(SUM(o.value_numeric * "
             "      (child.attributes_json ->> "
             "       'analysis_region_overlap_fraction')::float8), 0) AS value "
+            # Every join carries project_id: these tables are partitioned by
+            # it (migration 0011), and an id-only join appends every
+            # partition AND leaves the planner estimating one row where
+            # there are thousands — the misestimated nested loop #388 fixed
+            # in the production aggregate. Measured on the medium fixture:
+            # 4.30 s and 4.2 M shared buffers as written below without it,
+            # 0.02 s and 60 k with it, identical result.
             " FROM indicator_result ir "
-            " JOIN indicator_result_set rs ON rs.id = ir.result_set_id "
-            " JOIN feature child ON child.id = ir.feature_id "
-            " JOIN feature_relationship fr ON fr.child_feature_id = ir.feature_id "
-            " JOIN feature parent ON parent.id = fr.parent_feature_id "
-            " JOIN observation o ON o.feature_id = ir.feature_id "
-            " WHERE rs.project_id = %s "
+            " JOIN indicator_result_set rs "
+            "   ON rs.project_id = ir.project_id AND rs.id = ir.result_set_id "
+            " JOIN feature child "
+            "   ON child.project_id = ir.project_id AND child.id = ir.feature_id "
+            " JOIN feature_relationship fr "
+            "   ON fr.project_id = ir.project_id "
+            "  AND fr.child_feature_id = ir.feature_id "
+            " JOIN feature parent "
+            "   ON parent.project_id = ir.project_id "
+            "  AND parent.id = fr.parent_feature_id "
+            " JOIN observation o "
+            "   ON o.project_id = ir.project_id AND o.feature_id = ir.feature_id "
+            " WHERE ir.project_id = %s "
             "   AND rs.indicator_slug = 'local_walkability' "
             "   AND rs.status = 'succeeded' "
             f"  AND ir.value_numeric IS NOT NULL AND {_FINITE} "

@@ -71,6 +71,7 @@ from ghsci.roi._geometry import (
     AnalysisRegionOverlap,
     densify_segment_length_m,
     to_4326_densified,
+    to_4326_densified_many,
 )
 from ghsci.storage.ids import FeatureId, FeatureTypeId
 from ghsci.storage.interfaces.feature import FeatureWrite
@@ -338,11 +339,13 @@ def emit_canonical_grid_columnar(
             lattice_bounds, source_crs=grid.crs, max_segment_m=grid.cell_size_m
         )
 
-        # Batched: one geodesic pass for both fractions and areas (Track A's `evaluate`).
-        cells_4326 = [
-            to_4326_densified(cell, source_crs=grid.crs, max_segment_m=cell_densify_m)
-            for _, _, cell in candidates
-        ]
+        # Batched: one reprojection pass for the footprints, then one geodesic pass
+        # for both fractions and areas (Track A's `evaluate`).
+        cells_4326 = to_4326_densified_many(
+            [cell for _, _, cell in candidates],
+            source_crs=grid.crs,
+            max_segment_m=cell_densify_m,
+        )
         fractions, areas_km2 = overlap.evaluate(cells_4326)
         record_refs = [grid.record_ref(row, col) for row, col, _ in candidates]
 

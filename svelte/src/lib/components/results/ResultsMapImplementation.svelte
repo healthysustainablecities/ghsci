@@ -46,6 +46,7 @@
 		grainLayer,
 		columns,
 		bakedAttribute = null,
+		paintUnavailable = false,
 		scale,
 		grain,
 		hideBelowValue = null,
@@ -77,6 +78,9 @@
 		 *  London zoom sequence against 1,062 ms and zero painting from the tile
 		 *  (maplibre-gl-js#6633). The caller fetches only a bounded summary. */
 		bakedAttribute?: string | null;
+		/** The selected metric cannot be painted faithfully at this zoom (aggregate
+		 *  blocks, values only per cell). Paint every feature as no-data. */
+		paintUnavailable?: boolean;
 		scale: ChoroplethScale;
 		grain: 'grid_cell';
 		/** Hide zero-value cells (e.g. the population-density map hides empty cells:
@@ -129,7 +133,13 @@
 	// Painting from the tile's own attribute when the archive carries it, from
 	// feature-state otherwise. `paint.ts` already models both.
 	const VALUE_REF = $derived<ValueRef>(
-		bakedAttribute ? { kind: 'property', key: bakedAttribute } : { kind: 'state', key: ATTR }
+		bakedAttribute
+			? { kind: 'property', key: bakedAttribute }
+			: paintUnavailable
+				? // Blocks on screen, per-cell values in hand: painting would assert
+					// one member's value for the whole block. The legend says why.
+					{ kind: 'none' }
+				: { kind: 'state', key: ATTR }
 	);
 	// The result surface gets its OWN source + layer ids. They used to be bare
 	// `${grain}:fill` etc, which collide with the manifest layer of the same slug —

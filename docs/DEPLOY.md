@@ -274,6 +274,17 @@ code as the deploy user. Two labels, two users, no overlap:
 | `ghsci` | `ghsci` | scoped `systemctl` | `deploy.yml`, `web-e2e.yml`, `logs.yml`, `maintenance.yml` |
 | `ghsci-ci` | `ghsci-ci` | **none** | `ci.yml`, `nightly.yml`, `frontend.yml`, `network-smoke.yml`, `deploy-config.yml` |
 
+"No sudo" is a rule those workflows must honour, not just a provisioning fact:
+nothing in them may `sudo` or `apt-get`. Tools come from the job's own package
+channel (`pip install shellcheck-py`, `npx playwright install chromium` —
+never `--with-deps`) or from what the box already has (`nginx`,
+`systemd-analyze`, `visudo`), and anything that genuinely needs root is a
+one-time host step done by hand — Chromium's system libraries, for instance:
+`npx playwright install-deps chromium` as root, once. A workflow that reaches
+for `sudo` fails on the password prompt and reads as a red check on every
+branch, which is exactly what happened to `frontend.yml` and
+`deploy-config.yml` until they were rewritten this way.
+
 Before registering it, satisfy the two constraints ADR 0010 names — the
 `indicator-perf` postgres leg needs a container runtime for its `services:`
 block, and a CI runner on a box at 92% disk will take production down with it,
