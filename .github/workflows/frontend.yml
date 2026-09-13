@@ -39,9 +39,13 @@ jobs:
         run: npm ci
 
       # vitest runs in BROWSER mode (@vitest/browser-playwright) — the Chromium
-      # browser must be present or `vitest run` fails to launch.
+      # browser must be present or `vitest run` fails to launch. Browser binaries
+      # only: the self-hosted runner user has no sudo (docs/DEPLOY.md), so
+      # Chromium's SYSTEM libraries are a one-time host step — `npx playwright
+      # install-deps chromium` as root, the rule web-e2e.yml already follows —
+      # and `--with-deps` here would just fail on the sudo prompt.
       - name: Install Playwright Chromium
-        run: npx playwright install --with-deps chromium
+        run: npx playwright install chromium
 
       - name: Type-check (svelte-check)
         run: npm run check
