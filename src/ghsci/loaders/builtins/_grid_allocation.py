@@ -43,6 +43,7 @@ from ghsci.loaders.builtins._raster_preflight import (
     read_decoded_band,
     validate_raster_source,
 )
+from ghsci.roi._geometry import transform_densified
 
 if TYPE_CHECKING:
     from ghsci.loaders.builtins.raster_grid import RasterGridLoaderParams
@@ -362,9 +363,7 @@ def allocate_off_frame(
     """
     import geopandas as gpd
     import numpy as np
-    import shapely
     import shapely.geometry
-    import shapely.ops as sops
     from exactextract import exact_extract
 
     # `params.nodata` needs no guard here. It used to: exactextract read the sentinel from
@@ -382,10 +381,9 @@ def allocate_off_frame(
 
     to_raster = _transform_to(grid_crs, src.crs)
     segment = _cell_size_of(cells_grid_crs[0]) / _DENSIFY_DIVISOR
-    cells_raster = [
-        sops.transform(to_raster, shapely.segmentize(cell, max_segment_length=segment))
-        for cell in cells_grid_crs
-    ]
+    cells_raster = transform_densified(
+        cells_grid_crs, transform=to_raster, max_segment_m=segment
+    )
 
     value_op = "sum"
     # `count` weighted by cell area is the VALID area (exactextract skips NoData and NaN
@@ -479,23 +477,17 @@ def coverage_reference_sums(
     valid. It cannot disagree with the allocation about what a pixel *means*.
     """
     import geopandas as gpd
-    import shapely
-    import shapely.ops as sops
     from exactextract import exact_extract
 
     if not zones_grid_crs:
         return {}
     keys = sorted(zones_grid_crs)
     to_raster = _transform_to(grid_crs, src.crs)
-    transformed = []
-    for key in keys:
-        geom = zones_grid_crs[key]
-        segment = cell_size_m / _DENSIFY_DIVISOR
-        transformed.append(
-            sops.transform(
-                to_raster, shapely.segmentize(geom, max_segment_length=segment)
-            )
-        )
+    transformed = transform_densified(
+        [zones_grid_crs[key] for key in keys],
+        transform=to_raster,
+        max_segment_m=cell_size_m / _DENSIFY_DIVISOR,
+    )
     source = _decoded_source(src, transformed, params=params, profile=source_profile)
     if source is None:
         return dict.fromkeys(keys, 0.0)

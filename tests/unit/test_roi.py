@@ -658,3 +658,119 @@ def test_analysis_region_overlap_evaluate_raises_on_zero_area_cell() -> None:
     overlap = AnalysisRegionOverlap(box(0.0, 0.0, 2.0, 2.0))
     with pytest.raises(ValueError, match="zero geodesic area"):
         overlap.evaluate([LineString([(0.0, 0.0), (1.0, 1.0)])])
+
+
+# ---- batched densify + reprojection ---------------------------------
+
+_MOLLWEIDE = "ESRI:54009"
+
+
+def _mollweide_lattice(n: int = 40) -> list[Any]:
+    """A block of 100 m Mollweide cells, the shape the grid paths reproject."""
+    x0, y0, size = -1_121_000.0, 3_260_000.0, 100.0
+    side = int(n**0.5)
+    return [
+        box(
+            x0 + c * size,
+            y0 - (r + 1) * size,
+            x0 + (c + 1) * size,
+            y0 - r * size,
+        )
+        for r in range(side)
+        for c in range(side)
+    ]
+
+
+@pytest.mark.unit
+def test_batched_densified_reprojection_matches_the_scalar_helper() -> None:
+    """The batch is the loop, vertex for vertex.
+
+    A cell's EPSG:4326 footprint is what gets stored as ``geometry_wkb_hex`` and
+    what ``area_km2`` measures, so "close enough" is not a passing answer here —
+    a batched path that merely approximated the scalar one would restate every
+    stored geometry in the database. Compared on WKB, which is the form that is
+    actually persisted.
+    """
+    import shapely
+
+    from ghsci.roi._geometry import to_4326_densified, to_4326_densified_many
+
+    cells = _mollweide_lattice()
+    for max_segment_m in (25.0, None):
+        scalar = [
+            to_4326_densified(c, source_crs=_MOLLWEIDE, max_segment_m=max_segment_m)
+            for c in cells
+        ]
+        batched = to_4326_densified_many(
+            cells, source_crs=_MOLLWEIDE, max_segment_m=max_segment_m
+        )
+        assert [shapely.to_wkb(g) for g in batched] == [
+            shapely.to_wkb(g) for g in scalar
+        ], f"batched reprojection drifted from the scalar helper at {max_segment_m=}"
+
+
+@pytest.mark.unit
+def test_batched_reprojection_does_not_mutate_its_input() -> None:
+    """``shapely.set_coordinates`` replaces the slots of the array it is handed.
+
+    The grid paths reuse the very cells they pass in — afterwards, still in the
+    grid's CRS, to allocate from the raster — so reprojecting them in place would
+    be silent and total. Immutable geometries make this safe today; the test is
+    what keeps it that way if the batch ever reaches for an in-place API.
+    """
+    import numpy as np
+    import shapely
+
+    from ghsci.roi._geometry import to_4326_densified_many
+
+    # Both container kinds: a list is what the grid paths pass today, an ndarray
+    # is what `set_coordinates` would overwrite the slots of.
+    for as_array in (False, True):
+        for max_segment_m in (25.0, None):
+            cells = _mollweide_lattice()
+            given = np.array(cells, dtype=object) if as_array else cells
+            before = [shapely.to_wkb(c) for c in cells]
+            to_4326_densified_many(
+                given, source_crs=_MOLLWEIDE, max_segment_m=max_segment_m
+            )
+            assert [shapely.to_wkb(c) for c in given] == before, (
+                f"input was reprojected in place at {max_segment_m=}, {as_array=}"
+            )
+
+
+@pytest.mark.unit
+def test_batched_reprojection_passes_a_4326_source_through_untouched() -> None:
+    from ghsci.roi._geometry import to_4326_densified_many
+
+    cells = [box(0.0, 0.0, 1.0, 1.0), box(2.0, 2.0, 3.0, 3.0)]
+    out = to_4326_densified_many(cells, source_crs="EPSG:4326", max_segment_m=0.1)
+    assert [g is c for g, c in zip(out, cells, strict=True)] == [True, True]
+
+
+@pytest.mark.unit
+def test_batched_reprojection_of_nothing_is_nothing() -> None:
+    from ghsci.roi._geometry import to_4326_densified_many, transform_densified
+
+    assert to_4326_densified_many([], source_crs=_MOLLWEIDE, max_segment_m=25.0) == []
+    assert (
+        transform_densified([], transform=lambda x, y: (x, y), max_segment_m=None) == []
+    )
+
+
+@pytest.mark.unit
+def test_transform_densified_matches_shapely_ops_transform() -> None:
+    """The arbitrary-target form, against the per-geometry call it replaces."""
+    import shapely
+    import shapely.ops as sops
+
+    from ghsci.roi._geometry import transform_densified
+    from ghsci.spatial.geo import _transformer
+
+    to_utm = _transformer(_MOLLWEIDE, "EPSG:32628").transform
+    cells = _mollweide_lattice()
+    scalar = [
+        sops.transform(to_utm, shapely.segmentize(c, max_segment_length=12.5))
+        for c in cells
+    ]
+    batched = transform_densified(cells, transform=to_utm, max_segment_m=12.5)
+    assert [shapely.to_wkb(g) for g in batched] == [shapely.to_wkb(g) for g in scalar]

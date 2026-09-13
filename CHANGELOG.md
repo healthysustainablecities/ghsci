@@ -10,6 +10,23 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
+- Grid cells are reprojected in one batch instead of one at a time. Building a
+  grid transformed every cell into EPSG:4326 through a separate call, and the
+  off-frame path then transformed every cell again into the raster's CRS; each
+  loop paid a Python call and a PROJ call per cell, over hundreds of thousands of
+  cells. The vertices now go out as two coordinate arrays, get projected in a
+  single call and are written back, which is the same arithmetic on the same
+  values in the same order: the emitted cells, observations and lineage are
+  byte-identical (checked as a sha256 over 80k features on both allocation
+  paths). In isolation the derive step goes 86 → 63 us/cell where the source is
+  congruent with the grid and 242 → 191 us/cell where it is not; driven through
+  the real workflow API on a whole city (Monaco, 18,384 cells, two runs per arm
+  in fresh data directories) its grid step goes 4.53 s → 3.90 s, −14%, with
+  every one of the 48 tasks succeeding and all 49 indicator value digests
+  unchanged. On Rome's last run the grid step was 129.8 s of 195.2 s, so expect
+  18-27 s off it. Nothing about the science moves; this is the same footprint of
+  record, computed faster.
+
 - Turning the population gate off actually reaches new projects. The frontend
   kept its own copy of the backend's defaults and seeded every new project's
   draft with the old on-at-one-person value, so a change made in the settings
