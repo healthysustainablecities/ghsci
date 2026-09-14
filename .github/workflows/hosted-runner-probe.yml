@@ -1,0 +1,16 @@
+# Throwaway probe: does a GitHub-HOSTED runner start for this org again?
+# Every real workflow pins the self-hosted runner via CI_RUNNER_LABELS, so a
+# green CI says nothing about the Actions billing block of 2026-08-24. Opened
+# as a PR, read, then closed — never merged.
+name: Hosted runner probe
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/hosted-runner-probe.yml"
+jobs:
+  probe:
+    name: GitHub-hosted runner starts
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - run: echo "hosted runner OK on $(uname -sr)"
