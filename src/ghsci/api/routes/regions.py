@@ -15,11 +15,14 @@ from ghsci.api.region_service import (
     CurrentRegionResponse,
     PlaceResolveRequest,
     PlaceResolveResponse,
+    PlaceSearchRequest,
+    PlaceSearchResponse,
     RegionPreviewRequest,
     RegionSummary,
     current_region_response,
     preview_region,
     resolve_place,
+    search_places,
 )
 from ghsci.geocoding import GeocodingService
 from ghsci.settings.deployment import DeploymentConfig
@@ -67,6 +70,26 @@ async def preview(request: Request, body: RegionPreviewRequest) -> dict[str, Any
         geocoder=geocoder,
         deployment=deployment,
         owner_id=request_owner_id(request),
+    )
+    return result.model_dump(mode="json")
+
+
+@router.post(
+    "/place/search",
+    status_code=status.HTTP_200_OK,
+    response_model=PlaceSearchResponse,
+)
+async def search_place_candidates(
+    request: Request, body: PlaceSearchRequest
+) -> dict[str, Any]:
+    """Ranked areal candidates for a place query — the picker's read.
+
+    Separate from ``/place/resolve`` because this one is called per keystroke:
+    it must not resolve full geometry, and a no-match is a 200 with an empty
+    list rather than an error.
+    """
+    result = await run_in_threadpool(
+        search_places, body, geocoder=_geocoder_from_request(request)
     )
     return result.model_dump(mode="json")
 

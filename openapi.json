@@ -2507,6 +2507,53 @@
         ]
       }
     },
+    "/api/v1/regions/place/search": {
+      "post": {
+        "tags": [
+          "regions"
+        ],
+        "summary": "Search Place Candidates",
+        "description": "Ranked areal candidates for a place query \u2014 the picker's read.\n\nSeparate from ``/place/resolve`` because this one is called per keystroke:\nit must not resolve full geometry, and a no-match is a 200 with an empty\nlist rather than an error.",
+        "operationId": "search_place_candidates_api_v1_regions_place_search_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlaceSearchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaceSearchResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ]
+      }
+    },
     "/api/v1/regions/place/resolve": {
       "post": {
         "tags": [
@@ -5637,6 +5684,17 @@
             "type": "number",
             "title": "Area Sqkm"
           },
+          "boundary_area_sqkm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Boundary Area Sqkm"
+          },
           "provenance": {
             "additionalProperties": true,
             "type": "object",
@@ -7811,6 +7869,103 @@
         ],
         "title": "PhaseSummary"
       },
+      "PlaceCandidate": {
+        "properties": {
+          "display_name": {
+            "type": "string",
+            "title": "Display Name"
+          },
+          "osm_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Osm Type"
+          },
+          "osm_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Osm Id"
+          },
+          "country_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Country Code"
+          },
+          "place_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Place Type"
+          },
+          "bbox": {
+            "anyOf": [
+              {
+                "prefixItems": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  }
+                ],
+                "type": "array",
+                "maxItems": 4,
+                "minItems": 4
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bbox"
+          },
+          "area_sqkm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Area Sqkm"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "display_name"
+        ],
+        "title": "PlaceCandidate",
+        "description": "One pickable boundary. Carries no geometry: a candidate is chosen, then\nresolved by its OSM pin, and the resolve is what returns the real shape."
+      },
       "PlaceResolveRequest": {
         "properties": {
           "query": {
@@ -7882,6 +8037,12 @@
               }
             ],
             "title": "Simplify Tolerance"
+          },
+          "buffer_m": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Buffer M",
+            "default": 1600.0
           }
         },
         "additionalProperties": false,
@@ -7939,6 +8100,17 @@
           "area_sqkm": {
             "type": "number",
             "title": "Area Sqkm"
+          },
+          "boundary_area_sqkm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Boundary Area Sqkm"
           },
           "provenance": {
             "additionalProperties": true,
@@ -8046,6 +8218,59 @@
           "region"
         ],
         "title": "PlaceResolveResponse"
+      },
+      "PlaceSearchRequest": {
+        "properties": {
+          "query": {
+            "type": "string",
+            "minLength": 3,
+            "title": "Query"
+          },
+          "country_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Country Code"
+          },
+          "limit": {
+            "type": "integer",
+            "maximum": 20.0,
+            "minimum": 1.0,
+            "title": "Limit",
+            "default": 10
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "query"
+        ],
+        "title": "PlaceSearchRequest",
+        "description": "A keystroke-rate place lookup \u2014 candidates only, never a resolve."
+      },
+      "PlaceSearchResponse": {
+        "properties": {
+          "candidates": {
+            "items": {
+              "$ref": "#/components/schemas/PlaceCandidate"
+            },
+            "type": "array",
+            "title": "Candidates"
+          },
+          "filtered_out": {
+            "type": "integer",
+            "title": "Filtered Out",
+            "default": 0
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "PlaceSearchResponse"
       },
       "ProbeRequest": {
         "properties": {
@@ -8880,6 +9105,17 @@
           "area_sqkm": {
             "type": "number",
             "title": "Area Sqkm"
+          },
+          "boundary_area_sqkm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Boundary Area Sqkm"
           },
           "provenance": {
             "additionalProperties": true,

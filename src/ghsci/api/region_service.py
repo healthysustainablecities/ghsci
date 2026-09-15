@@ -19,10 +19,15 @@ from pydantic import BaseModel, ConfigDict, Field
 from pyproj import Geod
 
 from ghsci._hashing import canonical_digest
-from ghsci.api.errors import RegionResolutionError
+from ghsci.api.errors import GeocoderUnavailableError, RegionResolutionError
 from ghsci.bundled_data import resolve_source_locator
 from ghsci.caching import get_cache
-from ghsci.geocoding import GeocodingError, GeocodingService
+from ghsci.geocoding import (
+    GeocodeCandidate,
+    GeocodingError,
+    GeocodingService,
+    GeocodingUnavailable,
+)
 from ghsci.loaders._fingerprint import stream_file_into
 from ghsci.roi import (
     ROI,
@@ -35,7 +40,11 @@ from ghsci.roi import (
     WKTSpec,
     resolve_roi,
 )
-from ghsci.roi._geometry import buffer_polygon
+from ghsci.roi._geometry import (
+    LEGACY_STUDY_BUFFER_M,
+    buffer_polygon,
+    geometry_from_geojson,
+)
 from ghsci.settings.project_config import CRSReference
 from ghsci.settings.region import (
     RegionDefinition,
@@ -102,6 +111,53 @@ class PlaceResolveRequest(BaseModel):
     osm_id: int | None = None
     include_geometry: bool = True
     simplify_tolerance: float | None = Field(default=None, ge=0.0)
+    buffer_m: float = Field(default=LEGACY_STUDY_BUFFER_M, ge=0.0)
+    """The acquisition buffer the resolved region will carry, so this response
+    describes the SAME footprint ``/regions/preview`` would for the same region.
+    Without it a resolve returned an unbuffered ``bbox``/``area_sqkm`` and a null
+    ``buffer_geojson`` — a different shape from every other kind, which a client
+    cannot reuse as a preview."""
+
+
+class PlaceSearchRequest(BaseModel):
+    """A keystroke-rate place lookup — candidates only, never a resolve."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    query: str = Field(min_length=3)
+    """Three characters minimum: shorter prefixes match half a continent and
+    spend the shared 1 req/s geocoder budget for a list nobody can choose from."""
+    country_code: str | None = None
+    limit: int = Field(default=10, ge=1, le=20)
+
+
+class PlaceCandidate(BaseModel):
+    """One pickable boundary. Carries no geometry: a candidate is chosen, then
+    resolved by its OSM pin, and the resolve is what returns the real shape."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    display_name: str
+    osm_type: str | None = None
+    osm_id: int | None = None
+    country_code: str | None = None
+    place_type: str | None = None
+    bbox: tuple[float, float, float, float] | None = None
+    area_sqkm: float | None = None
+    """Geodesic area of the SIMPLIFIED search polygon — a disambiguator ("is this
+    the municipality or the province?"), accurate to the simplification
+    tolerance, not the number the study area is reported as. Same measure as
+    ``RegionSummary.boundary_area_sqkm``, so the two agree once resolved."""
+
+
+class PlaceSearchResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    candidates: list[PlaceCandidate] = Field(default_factory=list)
+    filtered_out: int = 0
+    """Ranked results dropped for having no areal geometry. An empty list with
+    ``filtered_out > 0`` means "matches exist but none is a boundary", which
+    wants different advice than "no such place" — so it is a field, not a log line."""
 
 
 class RegionSummary(BaseModel):
@@ -112,6 +168,14 @@ class RegionSummary(BaseModel):
     bbox: tuple[float, float, float, float]
     centroid: tuple[float, float]
     area_sqkm: float
+    boundary_area_sqkm: float | None = None
+    """Geodesic area of the UNBUFFERED analysis boundary, when it is known.
+
+    ``area_sqkm`` describes whatever the map has to frame — the buffered
+    acquisition footprint when ``buffer_m > 0`` — which is not the number a
+    study area is reported as. Both are kept so a UI can label them apart
+    instead of silently quoting the larger one. ``None`` where the caller holds
+    only one geometry and cannot say which it is (see ``current_region_response``)."""
     provenance: dict[str, Any]
     geometry_geojson: dict[str, Any] | None = None
     buffer_geojson: dict[str, Any] | None = None
@@ -219,6 +283,7 @@ def _summary_from_roi(
     preview_hash: str | None,
     buffer_geom: Any | None = None,
     grid_size_m: float | None = None,
+    boundary_geom: Any | None = None,
 ) -> RegionSummary:
     # ``roi.geometry`` is the REAL analysis boundary (drawn solid). ``buffer_geom``
     # (when ``region.buffer_m > 0``) is the acquisition footprint you'll actually
@@ -227,6 +292,10 @@ def _summary_from_roi(
     # the halo for the AOI map (solid boundary + dashed buffer).
     centroid = roi.geometry.centroid
     extent_geom = buffer_geom if buffer_geom is not None else roi.geometry
+    # `boundary_geom` is passed, not inferred from `roi.geometry`: the callers
+    # that resolve with `buffer_m=0` know theirs is the analysis boundary, and
+    # `current_region_response` — which reads back a stored feature that may be
+    # either the region or its buffered twin — honestly passes nothing.
     # The fishnet is built over the acquisition footprint (buffer included), so
     # that is what the cell estimate must measure.
     estimated_cells, grid_warning = _grid_estimate(extent_geom, grid_size_m)
@@ -241,6 +310,9 @@ def _summary_from_roi(
         ),
         centroid=(float(centroid.x), float(centroid.y)),
         area_sqkm=_geodesic_area_sqkm(extent_geom),
+        boundary_area_sqkm=(
+            None if boundary_geom is None else _geodesic_area_sqkm(boundary_geom)
+        ),
         provenance=roi.provenance,
         geometry_geojson=_geometry_geojson(
             roi.geometry,
@@ -406,10 +478,10 @@ def preview_region(
         # still won't re-hit Nominatim.
         cache = get_cache("region_preview", deployment)
         cache_key = (
-            # v3: the summary now carries the grid-cell estimate, which also
-            # depends on the requested grid_size_m — bump and fold it in so
-            # pre-change cached shapes aren't served.
-            f"region_preview:v3:{preview_hash}:"
+            # v4: the summary now carries `boundary_area_sqkm`. The field is
+            # OPTIONAL, so a v3 entry would validate happily and serve null —
+            # the version segment is the only thing that retires it.
+            f"region_preview:v4:{preview_hash}:"
             f"{int(request.include_geometry)}:{request.simplify_tolerance}:"
             f"{request.grid_size_m}"
         )
@@ -460,6 +532,7 @@ def preview_region(
             preview_hash=preview_hash,
             buffer_geom=buffer_geom,
             grid_size_m=request.grid_size_m,
+            boundary_geom=roi.geometry,
         )
         cache.set(cache_key, summary.model_dump(mode="json"))
         return summary
@@ -480,6 +553,59 @@ def preview_region(
             shutil.rmtree(staged_dir, ignore_errors=True)
 
 
+def _candidate_area_sqkm(candidate: GeocodeCandidate) -> float | None:
+    """Area of the candidate's simplified polygon, or ``None`` if unreadable.
+
+    A malformed candidate geometry must not fail the whole list: the picker can
+    still show the name, and the authoritative area arrives on resolve."""
+
+    try:
+        return _geodesic_area_sqkm(geometry_from_geojson(candidate.geojson_geometry))
+    except (ValueError, TypeError):
+        return None
+
+
+def search_places(
+    request: PlaceSearchRequest,
+    *,
+    geocoder: GeocodingService,
+) -> PlaceSearchResponse:
+    """Ranked areal candidates for a place query.
+
+    Deliberately NOT funnelled into ``RegionResolutionError`` like the rest of
+    this module: a picker has to tell "no such place" (a 200 with an empty list)
+    from "the geocoder is down" (a 503 the client may retry). Collapsing both
+    into one 400 is what left the old editor printing a raw Nominatim URL.
+    """
+
+    try:
+        found = geocoder.search(
+            request.query,
+            country_code=request.country_code,
+            limit=request.limit,
+        )
+    except GeocodingUnavailable as exc:
+        raise GeocoderUnavailableError(str(exc)) from exc
+    except (GeocodingError, ValueError) as exc:
+        raise RegionResolutionError(str(exc)) from exc
+
+    return PlaceSearchResponse(
+        candidates=[
+            PlaceCandidate(
+                display_name=candidate.display_name,
+                osm_type=candidate.osm_type,
+                osm_id=candidate.osm_id,
+                country_code=candidate.country_code,
+                place_type=candidate.place_type,
+                bbox=candidate.bbox,
+                area_sqkm=_candidate_area_sqkm(candidate),
+            )
+            for candidate in found.candidates
+        ],
+        filtered_out=found.filtered_out,
+    )
+
+
 def resolve_place(
     request: PlaceResolveRequest,
     *,
@@ -496,12 +622,23 @@ def resolve_place(
         identity = request.model_dump(mode="json")
         preview_hash = canonical_digest(identity)
         roi = resolve_roi(spec, geocoder=geocoder)
+        # Derive the halo exactly as `preview_region` does, so a resolve and a
+        # preview of the same region agree field for field — that equivalence is
+        # what lets a client reuse this response instead of asking twice.
+        # `crs=None` auto-picks the UTM zone from the centroid, preview's default.
+        buffer_geom = (
+            buffer_polygon(roi.geometry, request.buffer_m, crs=None)
+            if request.buffer_m > 0
+            else None
+        )
         summary = _summary_from_roi(
             roi,
             kind="place",
             include_geometry=request.include_geometry,
             simplify_tolerance=request.simplify_tolerance,
             preview_hash=preview_hash,
+            buffer_geom=buffer_geom,
+            boundary_geom=roi.geometry,
         )
         return PlaceResolveResponse(
             **summary.model_dump(mode="python"),
@@ -515,6 +652,7 @@ def resolve_place(
                 or request.country_code,
                 "osm_type": roi.provenance.get("osm_type"),
                 "osm_id": roi.provenance.get("osm_id"),
+                "buffer_m": request.buffer_m,
             },
         )
     except (GeocodingError, ROIError, ValueError, FileNotFoundError, OSError) as exc:

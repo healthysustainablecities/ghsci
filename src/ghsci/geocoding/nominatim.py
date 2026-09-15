@@ -34,7 +34,9 @@ from typing import Any
 from ghsci._hashing import canonical_digest
 from ghsci.caching import Cache
 from ghsci.geocoding import (
+    GeocodeCandidate,
     GeocodeResult,
+    GeocodeSearchResult,
     GeocodingNotFound,
     GeocodingUnavailable,
 )
@@ -43,6 +45,34 @@ from ghsci.retrying import RetryPolicy, retry_transient
 _LOG = logging.getLogger("ghsci.geocoding.nominatim")
 
 _AREAL_TYPES = frozenset({"Polygon", "MultiPolygon"})
+
+# Douglas-Peucker tolerance (degrees) applied to SEARCH results only. Ten
+# candidate boundaries at full precision is megabytes on the wire for a payload
+# whose geometry is never the study area; ~0.0005 deg is well under a pixel at
+# the zoom a picker previews at, and simplification preserves the GeoJSON
+# `type`, so `_is_areal` is unaffected. The authoritative `geocode()` request
+# does NOT carry it — see `_search_candidates_request`.
+_SEARCH_POLYGON_THRESHOLD = 0.0005
+
+# How long a search waits for the request lock before shedding. `_throttle`
+# sleeps INSIDE the lock, so the holder owns it for >= min_interval_s; a search
+# that waits that long is already superseded by the next keystroke. Shedding as
+# 503 keeps the picker responsive and leaves the authoritative resolve path
+# first in line.
+_SEARCH_LOCK_TIMEOUT_S = 0.5
+
+# What a search may spend ONCE it holds the lock. The 0.5 s above bounds how long
+# a search WAITS; without these it was unbounded in how long it HOLDS, and the
+# hold is what starves the authoritative path: `_get`'s default budget is four
+# attempts at a 30 s timeout, and a server-sent `Retry-After` becomes a delay
+# floor that `maximum_delay_seconds` deliberately does not cap
+# (`retrying.retry_transient`). One keystroke answered with `429 Retry-After: 300`
+# would therefore sleep 300 s three times while `geocode()` and
+# `reverse_country_code()` — which take the same lock untimed — wait behind it.
+# One attempt, short timeout: a picker that cannot be answered quickly should
+# shed as 503, not queue the resolve behind it.
+_SEARCH_ATTEMPTS = 1
+_SEARCH_TIMEOUT_S = 5.0
 
 
 class _TransientNominatimError(Exception):
@@ -114,10 +144,15 @@ class NominatimGeocoder:
         osm_type: str | None,
         osm_id: int | None,
     ) -> str:
+        pinned = osm_type is not None and osm_id is not None
         payload = {
             "q": (query or "").strip().lower(),
             "cc": ((country_code or "").strip().lower() or None),
-            "wr": which_result,
+            # A pinned request goes to /lookup, which ignores `which_result`
+            # entirely — folding it in anyway would give one boundary two cache
+            # entries and send a legacy draft back through the throttle for a
+            # result it already has.
+            "wr": None if pinned else which_result,
             "ot": ((osm_type or "").strip().lower() or None),
             "oid": osm_id,
         }
@@ -132,6 +167,65 @@ class NominatimGeocoder:
         except Exception:  # noqa: BLE001
             _LOG.warning("discarding unreadable geocoding cache entry")
             return None
+
+    def _search_cache_key(
+        self, query: str, country_code: str | None, limit: int
+    ) -> str:
+        payload = {
+            "q": (query or "").strip().lower(),
+            "cc": ((country_code or "").strip().lower() or None),
+            "limit": limit,
+            "thr": _SEARCH_POLYGON_THRESHOLD,
+        }
+        # A separate namespace from `geocode:`: same query, different payload
+        # (many simplified candidates vs one authoritative boundary).
+        return f"geocode_search:{self._cache_version}:{canonical_digest(payload)}"
+
+    def _search_from_cache(self, key: str | None) -> GeocodeSearchResult | None:
+        """Cached candidates, or ``None`` for a miss / unreadable entry."""
+
+        if key is None or self._cache is None:
+            return None
+        hit = self._cache.get(key)
+        if hit is None:
+            return None
+        try:
+            return GeocodeSearchResult.model_validate(hit)
+        except Exception:  # noqa: BLE001 — schema drift is a miss, not an error
+            _LOG.warning("discarding unreadable geocoding search cache entry")
+            return None
+
+    def _candidate_from_result(self, result: dict[str, Any]) -> GeocodeCandidate:
+        return GeocodeCandidate(
+            display_name=str(result.get("display_name") or ""),
+            osm_type=result.get("osm_type"),
+            osm_id=(
+                int(result["osm_id"]) if result.get("osm_id") is not None else None
+            ),
+            country_code=self._country_code_from_result(result),
+            # jsonv2 names the administrative level in `addresstype`; `type` is
+            # the raw OSM tag value and is the only thing older payloads carry.
+            place_type=(result.get("addresstype") or result.get("type") or None),
+            bbox=self._bbox_from_result(result),
+            geojson_geometry=result["geojson"],
+        )
+
+    @staticmethod
+    def _bbox_from_result(
+        result: dict[str, Any],
+    ) -> tuple[float, float, float, float] | None:
+        """Nominatim's ``boundingbox`` is ``[south, north, west, east]`` strings;
+        every other bbox in GHSCI is lon/lat-ordered, so reorder here rather
+        than leaving the swap to each caller."""
+
+        raw = result.get("boundingbox")
+        if not isinstance(raw, (list, tuple)) or len(raw) != 4:
+            return None
+        try:
+            south, north, west, east = (float(value) for value in raw)
+        except (TypeError, ValueError):
+            return None
+        return (west, south, east, north)
 
     def geocode(
         self,
@@ -169,14 +263,27 @@ class NominatimGeocoder:
                     if result is not None:
                         return result
 
+            # Narrowed in the branch rather than via a precomputed bool: mypy
+            # only learns `osm_type`/`osm_id` are non-None from the `is not None`
+            # test itself.
             if osm_type is not None and osm_id is not None:
+                pinned = True
                 url, params = self._lookup_request(osm_type, osm_id)
             else:
+                pinned = False
                 url, params = self._search_request(query, country_code)
 
             raw = self._get(url, params)
             results = self._parse(raw, url)
-            chosen = self._select(results, which_result=which_result, query=query)
+            # /lookup answers with exactly one row, so a `which_result` a legacy
+            # draft still carries alongside a pin would index past the end and
+            # raise GeocodingNotFound for a boundary we can resolve exactly. The
+            # pin IS the disambiguation; drop the index when it is present.
+            chosen = self._select(
+                results,
+                which_result=None if pinned else which_result,
+                query=query,
+            )
             result = GeocodeResult(
                 geojson_geometry=chosen["geojson"],
                 display_name=chosen.get("display_name", query),
@@ -193,6 +300,72 @@ class NominatimGeocoder:
             if key is not None and self._cache is not None:
                 self._cache.set(key, result.model_dump())
             return result
+
+    def search(
+        self,
+        query: str,
+        *,
+        country_code: str | None = None,
+        limit: int | None = None,
+    ) -> GeocodeSearchResult:
+        """Ranked areal candidates for a free-text query (no exception on zero).
+
+        Shares the throttle, the retry policy and the result cache with
+        ``geocode`` but NOT its cache key or its request bytes: the candidates
+        request adds ``polygon_threshold`` so ten boundaries stay small, and a
+        simplified polygon must never be served to a caller that asked for the
+        authoritative one.
+        """
+
+        max_results = int(limit) if limit is not None else self._max_results
+        key = (
+            self._search_cache_key(query, country_code, max_results)
+            if self._cache is not None
+            else None
+        )
+        cached = self._search_from_cache(key)
+        if cached is not None:
+            return cached
+
+        # Bounded acquire, unlike `geocode`'s `with self._request_lock`: a
+        # keystroke-rate caller must shed rather than queue behind the 1 req/s
+        # throttle (and FastAPI does not cancel a threadpool call when the
+        # client disconnects, so queueing here burns real upstream seconds).
+        if not self._request_lock.acquire(timeout=_SEARCH_LOCK_TIMEOUT_S):
+            raise GeocodingUnavailable(
+                "Nominatim is busy with another request; retry the search."
+            )
+        try:
+            cached = self._search_from_cache(key)
+            if cached is not None:
+                return cached
+
+            url, params = self._search_candidates_request(
+                query, country_code, max_results
+            )
+            results = self._parse(
+                self._get(
+                    url,
+                    params,
+                    attempts=_SEARCH_ATTEMPTS,
+                    timeout_s=_SEARCH_TIMEOUT_S,
+                ),
+                url,
+            )
+            candidates = tuple(
+                self._candidate_from_result(result)
+                for result in results
+                if self._is_areal(result)
+            )
+            found = GeocodeSearchResult(
+                candidates=candidates,
+                filtered_out=len(results) - len(candidates),
+            )
+            if key is not None and self._cache is not None:
+                self._cache.set(key, found.model_dump())
+            return found
+        finally:
+            self._request_lock.release()
 
     def reverse_country_code(self, lon: float, lat: float) -> str | None:
         """Reverse-geocode a lon/lat point to an ISO alpha-2 country code."""
@@ -261,6 +434,24 @@ class NominatimGeocoder:
             params["countrycodes"] = country_code.lower()
         return f"{self._endpoint}/search", params
 
+    def _search_candidates_request(
+        self, query: str, country_code: str | None, limit: int
+    ) -> tuple[str, dict[str, Any]]:
+        """The ranked-search request, simplified and re-limited for a picker.
+
+        Built by copying ``_search_request`` rather than by parameterising it:
+        ``geocode`` must keep sending byte-identical params, or its cache
+        namespace would end up half full-precision and half simplified with no
+        version to invalidate on.
+        """
+
+        url, params = self._search_request(query, country_code)
+        return url, {
+            **params,
+            "limit": limit,
+            "polygon_threshold": _SEARCH_POLYGON_THRESHOLD,
+        }
+
     def _lookup_request(self, osm_type: str, osm_id: int) -> tuple[str, dict[str, Any]]:
         prefix = _OSM_TYPE_PREFIX.get(osm_type.lower())
         if prefix is None:
@@ -279,8 +470,21 @@ class NominatimGeocoder:
 
     # ---- transport (throttle + retry/backoff) -----------------------
 
-    def _get(self, url: str, params: dict[str, Any]) -> bytes:
+    def _get(
+        self,
+        url: str,
+        params: dict[str, Any],
+        *,
+        attempts: int | None = None,
+        timeout_s: float | None = None,
+    ) -> bytes:
         """GET with ≤1 req/s throttle and bounded exponential backoff.
+
+        ``attempts`` and ``timeout_s`` cap the budget for one call. They exist
+        for ``search``: it runs at keystroke rate behind the same process-wide
+        lock as the authoritative requests, so it must not be able to hold that
+        lock for the full retry ladder. Omitted, the authoritative budget applies
+        — ``geocode`` and ``reverse_country_code`` are unchanged.
 
         The caller (``geocode``) holds ``self._request_lock`` for the whole
         miss path, so this method does NOT re-acquire it (the lock is not
@@ -297,8 +501,10 @@ class NominatimGeocoder:
         import httpx
 
         headers = {"User-Agent": self._user_agent}
+        max_attempts = self._max_retries + 1 if attempts is None else max(1, attempts)
+        per_attempt_timeout = self._timeout_s if timeout_s is None else timeout_s
         policy = RetryPolicy(
-            max_attempts=self._max_retries + 1,
+            max_attempts=max_attempts,
             initial_delay_seconds=1.0,
             backoff_multiplier=2.0,
             maximum_delay_seconds=60.0,
@@ -312,7 +518,7 @@ class NominatimGeocoder:
                     url,
                     params=params,
                     headers=headers,
-                    timeout=self._timeout_s,
+                    timeout=per_attempt_timeout,
                     follow_redirects=True,
                 )
             except httpx.HTTPError as exc:
@@ -355,7 +561,7 @@ class NominatimGeocoder:
             )
         except _TransientNominatimError as exc:
             raise GeocodingUnavailable(
-                f"Nominatim unreachable after {self._max_retries + 1} attempts "
+                f"Nominatim unreachable after {max_attempts} attempts "
                 f"({url}): {exc.__cause__ or exc}"
             ) from exc
 
