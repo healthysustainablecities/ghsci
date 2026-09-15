@@ -131,5 +131,20 @@
 	"region_facts_kind_file": "Uploaded boundary",
 	"region_facts_kind_bounds": "Coordinates",
 	"region_facts_kind_wkt": "Pasted WKT",
-	"region_facts_kind_geojson": "Pasted GeoJSON"
+	"region_facts_kind_geojson": "Pasted GeoJSON",
+	"region_facts_study_area": "Study area",
+	"region_facts_study_area_hint": "What every indicator is measured over.",
+	"region_facts_acquired": "Data acquired over",
+	"region_facts_acquired_hint": "The boundary plus the acquisition buffer, so edge features aren't cut off.",
+	"region_facts_details": "Boundary details",
+	"region_facts_resolved": "Resolved",
+	"region_facts_kind": "Defined by",
+	"region_facts_area_tiny": "under 0.1 km²",
+	"region_facts_pin": "Pinned boundary",
+	"region_facts_centroid": "Centroid",
+	"region_facts_bbox": "Bounding box",
+	"region_grid_warning_title": "Too many grid cells at this grain",
+	"region_grid_check_failed_title": "Grid size not checked",
+	"region_grid_check_failed_desc": "The cell-count estimate could not be fetched, so nothing here would flag a study area too large for the current grain.",
+	"region_grid_warning_action": "Open Aggregation"
 }
