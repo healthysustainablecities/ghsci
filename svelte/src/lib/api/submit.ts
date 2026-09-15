@@ -85,6 +85,11 @@ export function shouldRetryQuery(failureCount: number, error: unknown): boolean 
 // Shared mapping of an RFC 9457 problem+json error (what the GHSCI API returns)
 // into a human message for the UI. Reused by every config section.
 export function problemMessage(error: unknown, fallback = 'Request failed.'): string {
+	// A native fetch rejection is a TypeError carrying the browser's own wording
+	// ("Failed to fetch", "NetworkError when attempting to fetch resource"). It is
+	// not an RFC 9457 problem and names nothing the user can act on, so the
+	// caller's fallback — which at least says WHICH operation failed — wins.
+	if (error instanceof TypeError) return fallback;
 	if (error && typeof error === 'object') {
 		const e = error as Record<string, unknown>;
 

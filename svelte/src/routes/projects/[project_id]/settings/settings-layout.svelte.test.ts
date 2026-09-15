@@ -7,6 +7,17 @@ const { goto, pageState } = vi.hoisted(() => ({
 }));
 vi.mock('$app/navigation', () => ({ goto }));
 vi.mock('$app/state', () => ({ page: pageState }));
+// Assigning to `projectStore.config` below arms the debounced autosave, and an
+// unmocked PUT reaches the real API, 401s, and the client's global handler sends
+// the whole test iframe to /login mid-run. Whether that lands before the suite
+// finishes is a race this file used to win by a hair.
+vi.mock('$lib/api/client', () => ({
+	api: {
+		PUT: vi.fn().mockResolvedValue({ error: undefined }),
+		POST: vi.fn().mockResolvedValue({ data: undefined, error: undefined }),
+		GET: vi.fn().mockResolvedValue({ data: undefined, error: undefined, response: { status: 200 } })
+	}
+}));
 
 import SettingsLayoutHarness from './SettingsLayoutTestHarness.svelte';
 import { projectStore } from '$lib/stores/project.svelte';
@@ -57,7 +68,7 @@ test('settings layout marks missing sections in nav and shows guidance above act
 		.toHaveAttribute('href', '/projects/p1/settings/region');
 	await expect.element(screen.getByText('Study area required')).toBeInTheDocument();
 	await expect
-		.element(screen.getByText('Define and update the study area before building the map.'))
+		.element(screen.getByText('Define the study area before building the map.'))
 		.toBeInTheDocument();
 });
 

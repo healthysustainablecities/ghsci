@@ -1,5 +1,5 @@
 import AxeBuilder from '@axe-core/playwright';
-import { test as base, expect } from '@playwright/test';
+import { test as base, expect, type Page } from '@playwright/test';
 import { mkdir, writeFile } from 'node:fs/promises';
 
 type BrowserMetrics = {
@@ -119,3 +119,16 @@ export const test = base.extend<{ releaseEvidence: void }>({
 });
 
 export { expect };
+
+/** Audit the CURRENT DOM, mid-journey.
+ *
+ *  The fixture above audits once, after the test body, so it only ever sees the
+ *  state a journey happens to end in — a combobox popup that was opened and
+ *  picked from, or a disclosure panel that was closed again, is never looked at.
+ *  Same rule set, so a violation found here fails for the same reason. */
+export async function expectNoViolations(page: Page, state: string): Promise<void> {
+	const result = await new AxeBuilder({ page })
+		.withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
+		.analyze();
+	expect(result.violations, `WCAG 2 A/AA violations (${state})`).toEqual([]);
+}

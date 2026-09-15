@@ -32,7 +32,7 @@ const SECTION_GUIDES: Record<string, Omit<SettingsGuide, 'href'>> = {
 	name: { slug: 'general', label: 'General', hint: 'Set project name, country, and target year.' },
 	country: { slug: 'general', label: 'General', hint: 'Set the project country code.' },
 	target_year: { slug: 'general', label: 'General', hint: 'Set the analysis target year.' },
-	region: { slug: 'region', label: 'Region', hint: 'Define and update the study area.' },
+	region: { slug: 'region', label: 'Region', hint: 'Define the study area.' },
 	aggregation: {
 		slug: 'aggregation',
 		label: 'Aggregation',
@@ -92,7 +92,11 @@ function validCountry(value: unknown): boolean {
 	return typeof value === 'string' && /^[A-Z]{2}$/.test(value);
 }
 
-function regionComplete(region: ProjectDraftConfig['region']): boolean {
+/** The APPLY gate for a study area: a place also needs its resolved OSM pin,
+ *  because apply rejects a bare name. Deliberately stricter than
+ *  `regionPreviewable`, which only asks whether a boundary can be DRAWN — the
+ *  region page uses both, one per question. */
+export function regionComplete(region: ProjectDraftConfig['region'] | null | undefined): boolean {
 	if (!region) return false;
 	switch (region.kind) {
 		case 'place':
@@ -171,7 +175,7 @@ function guidanceFor(
 		return {
 			...base,
 			guidanceTitle: 'Study area required',
-			guidanceMessage: 'Define and update the study area before building the map.'
+			guidanceMessage: 'Define the study area before building the map.'
 		};
 	}
 	if (slug === 'population') {
@@ -225,9 +229,7 @@ export function getProjectReadiness(config: ProjectDraftConfig): ProjectReadines
 			label: 'Region',
 			status: regionComplete(config.region) ? 'complete' : 'missing',
 			required: true,
-			message: regionComplete(config.region)
-				? 'Study area is ready.'
-				: 'Define and update the study area.'
+			message: regionComplete(config.region) ? 'Study area is ready.' : 'Define the study area.'
 		},
 		{
 			slug: 'population',
