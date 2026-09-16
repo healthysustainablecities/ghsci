@@ -126,12 +126,12 @@
 	"region_restore_title": "Previously: {name}",
 	"region_restore_description": "Applying a study area marks data preparation and indicators out of date.",
 	"region_restore_action": "Restore",
-	"region_map_empty_prompt": "Search for a place, or define it another way.",
 	"region_facts_kind_place": "Place search",
 	"region_facts_kind_file": "Uploaded boundary",
 	"region_facts_kind_bounds": "Coordinates",
 	"region_facts_kind_wkt": "Pasted WKT",
 	"region_facts_kind_geojson": "Pasted GeoJSON",
+	"region_map_empty_prompt": "Search for a place, draw it on the map, or define it another way.",
 	"region_facts_study_area": "Study area",
 	"region_facts_study_area_hint": "What every indicator is measured over.",
 	"region_facts_acquired": "Data acquired over",
@@ -146,5 +146,12 @@
 	"region_grid_warning_title": "Too many grid cells at this grain",
 	"region_grid_check_failed_title": "Grid size not checked",
 	"region_grid_check_failed_desc": "The cell-count estimate could not be fetched, so nothing here would flag a study area too large for the current grain.",
-	"region_grid_warning_action": "Open Aggregation"
+	"region_grid_warning_action": "Open Aggregation",
+	"region_draw_rectangle": "Draw a box",
+	"region_draw_polygon": "Draw an outline",
+	"region_draw_cancel": "Stop drawing",
+	"region_draw_hint_rectangle": "Click one corner on the map, then the opposite one.",
+	"region_draw_hint_polygon": "Click to place corners; click the first one again to close.",
+	"region_draw_done": "Drawn area applied.",
+	"region_map_fit": "Fit the map to the study area"
 }

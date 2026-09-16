@@ -16,7 +16,7 @@
 	import ConfigSection from '$lib/components/config/ConfigSection.svelte';
 	import RegionEditor from '$lib/components/region/RegionEditor.svelte';
 	import RegionFacts from '$lib/components/region/RegionFacts.svelte';
-	import MapPreview from '$lib/components/widgets/MapPreview.svelte';
+	import RegionMap from '$lib/components/region/RegionMap.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import { InlineMessage } from '$lib/components/ui/inline-message';
 	import { StatusPill } from '$lib/components/ui/status-pill';
@@ -346,7 +346,14 @@
 			 judge. `lg:order-last` puts it back on the right at full width. -->
 		<div class="relative min-h-[320px] lg:order-last lg:min-h-[420px]">
 			{#if showMap}
-				<MapPreview regionGeometry={geometry} {bufferGeometry} {bbox} {loading} />
+				<RegionMap
+					regionGeometry={geometry}
+					{bufferGeometry}
+					{bbox}
+					{loading}
+					bufferM={savedRegion?.buffer_m ?? 1600}
+					ondrawn={(region) => void applyRegion(region)}
+				/>
 			{:else}
 				<div
 					class="border-border bg-card text-muted-foreground flex h-full min-h-[320px] items-center justify-center rounded-lg border p-6 text-center text-sm"

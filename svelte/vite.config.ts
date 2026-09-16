@@ -57,7 +57,12 @@ export default defineConfig({
 			// registry. Pre-bundling them keeps Vitest from re-optimizing mid-run (which
 			// reloads a test → flaky/duplicated runs).
 			'd3-array',
-			'd3-scale-chromatic'
+			'd3-scale-chromatic',
+			// Loaded through a dynamic import when the region draw tool is first
+			// used. Without pre-bundling, vitest browser mode re-optimizes mid-run
+			// the first time a test reaches that import, which reloads the test file.
+			'terra-draw',
+			'terra-draw-maplibre-gl-adapter'
 		]
 	},
 	resolve: {
