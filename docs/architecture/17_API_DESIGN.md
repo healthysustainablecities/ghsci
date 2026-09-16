@@ -98,6 +98,7 @@ GET    /api/v1/runs/{run_id}/events                   # SSE
 POST   /api/v1/runs/{run_id}/cancel
 # Region + uploads + app catalog
 POST   /api/v1/regions/place/resolve
+POST   /api/v1/regions/place/search
 POST   /api/v1/regions/preview
 POST   /api/v1/uploads                                # (+ GET /uploads/profiles)
 GET    /api/v1/catalog/enums

@@ -1219,6 +1219,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/regions/place/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Search Place Candidates
+         * @description Ranked areal candidates for a place query — the picker's read.
+         *
+         *     Separate from ``/place/resolve`` because this one is called per keystroke:
+         *     it must not resolve full geometry, and a no-match is a 200 with an empty
+         *     list rather than an error.
+         */
+        post: operations["search_place_candidates_api_v1_regions_place_search_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/regions/place/resolve": {
         parameters: {
             query?: never;
@@ -2550,6 +2574,8 @@ export interface components {
             ];
             /** Area Sqkm */
             area_sqkm: number;
+            /** Boundary Area Sqkm */
+            boundary_area_sqkm?: number | null;
             /** Provenance */
             provenance: {
                 [key: string]: unknown;
@@ -3369,6 +3395,32 @@ export interface components {
             /** Tasks */
             tasks?: components["schemas"]["TaskSummary"][];
         };
+        /**
+         * PlaceCandidate
+         * @description One pickable boundary. Carries no geometry: a candidate is chosen, then
+         *     resolved by its OSM pin, and the resolve is what returns the real shape.
+         */
+        PlaceCandidate: {
+            /** Display Name */
+            display_name: string;
+            /** Osm Type */
+            osm_type?: string | null;
+            /** Osm Id */
+            osm_id?: number | null;
+            /** Country Code */
+            country_code?: string | null;
+            /** Place Type */
+            place_type?: string | null;
+            /** Bbox */
+            bbox?: [
+                number,
+                number,
+                number,
+                number
+            ] | null;
+            /** Area Sqkm */
+            area_sqkm?: number | null;
+        };
         /** PlaceResolveRequest */
         PlaceResolveRequest: {
             /** Query */
@@ -3388,6 +3440,11 @@ export interface components {
             include_geometry: boolean;
             /** Simplify Tolerance */
             simplify_tolerance?: number | null;
+            /**
+             * Buffer M
+             * @default 1600
+             */
+            buffer_m: number;
         };
         /** PlaceResolveResponse */
         PlaceResolveResponse: {
@@ -3412,6 +3469,8 @@ export interface components {
             ];
             /** Area Sqkm */
             area_sqkm: number;
+            /** Boundary Area Sqkm */
+            boundary_area_sqkm?: number | null;
             /** Provenance */
             provenance: {
                 [key: string]: unknown;
@@ -3440,6 +3499,31 @@ export interface components {
             region: {
                 [key: string]: unknown;
             };
+        };
+        /**
+         * PlaceSearchRequest
+         * @description A keystroke-rate place lookup — candidates only, never a resolve.
+         */
+        PlaceSearchRequest: {
+            /** Query */
+            query: string;
+            /** Country Code */
+            country_code?: string | null;
+            /**
+             * Limit
+             * @default 10
+             */
+            limit: number;
+        };
+        /** PlaceSearchResponse */
+        PlaceSearchResponse: {
+            /** Candidates */
+            candidates?: components["schemas"]["PlaceCandidate"][];
+            /**
+             * Filtered Out
+             * @default 0
+             */
+            filtered_out: number;
         };
         /** ProbeRequest */
         ProbeRequest: {
@@ -3815,6 +3899,8 @@ export interface components {
             ];
             /** Area Sqkm */
             area_sqkm: number;
+            /** Boundary Area Sqkm */
+            boundary_area_sqkm?: number | null;
             /** Provenance */
             provenance: {
                 [key: string]: unknown;
@@ -6200,6 +6286,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RegionSummary"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    search_place_candidates_api_v1_regions_place_search_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlaceSearchRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlaceSearchResponse"];
                 };
             };
             /** @description Validation Error */

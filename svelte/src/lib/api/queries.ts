@@ -28,6 +28,12 @@ export type RegionInput = ProjectDraftConfig['region'];
 // unmount); AbortSignal.any preserves both cancellation reasons.
 const PROJECT_LIST_TIMEOUT_MS = 8_000;
 
+/** The backend's own default acquisition buffer (`roi/_geometry.py`'s
+ *  `LEGACY_STUDY_BUFFER_M`). Named here because the generated request type marks
+ *  the field required, so every caller has to send a number rather than let the
+ *  server pick one. */
+const LEGACY_STUDY_BUFFER_M = 1600;
+
 function projectListSignal(callerSignal?: AbortSignal): AbortSignal {
 	const deadline = AbortSignal.timeout(PROJECT_LIST_TIMEOUT_MS);
 	return callerSignal ? AbortSignal.any([callerSignal, deadline]) : deadline;
@@ -95,10 +101,19 @@ export async function resolvePlace(place: {
 	query: string;
 	country_code?: string | null;
 	which_result?: number | null;
+	buffer_m?: number | null;
 }) {
 	return unwrap(
 		await api.POST('/api/v1/regions/place/resolve', {
-			body: { ...place, include_geometry: true }
+			body: {
+				...place,
+				include_geometry: true,
+				// Sent explicitly, and last so it wins over the spread: the generated
+				// request type marks server-defaulted fields REQUIRED, and a project
+				// saved with its own buffer must not have this response computed at
+				// the 1600 m default — the two would describe different footprints.
+				buffer_m: place.buffer_m ?? LEGACY_STUDY_BUFFER_M
+			}
 		})
 	);
 }

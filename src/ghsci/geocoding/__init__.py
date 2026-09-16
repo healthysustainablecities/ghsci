@@ -66,6 +66,45 @@ class GeocodeResult(BaseModel):
     raw_bytes: bytes
 
 
+class GeocodeCandidate(BaseModel):
+    """One areal boundary candidate from a ranked place search.
+
+    A search candidate is for *disambiguation only*: ``geojson_geometry`` is
+    the simplified polygon the search asked for (``polygon_threshold``), never
+    the study area. The caller picks one and re-resolves it by its
+    ``osm_type`` + ``osm_id`` pin, which returns the full-precision boundary.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    display_name: str
+    osm_type: str | None = None
+    osm_id: int | None = None
+    country_code: str | None = None
+    place_type: str | None = None
+    """Nominatim's ``addresstype`` (falling back to ``type``) — the badge a
+    picker shows to tell a municipality from the province of the same name."""
+    bbox: tuple[float, float, float, float] | None = None
+    geojson_geometry: dict[str, Any]
+
+
+class GeocodeSearchResult(BaseModel):
+    """Areal candidates, plus how many ranked results were dropped.
+
+    ``filtered_out`` is what lets a caller distinguish "nothing matched" from
+    "things matched but none is a boundary" — the second wants a different
+    message ("add a country or a district"), and without the count it reads as
+    the first. Zero candidates is a RESULT, not an error: unlike
+    :meth:`GeocodingService.geocode`, a search that finds nothing returns an
+    empty tuple rather than raising ``GeocodingNotFound``.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    candidates: tuple[GeocodeCandidate, ...] = ()
+    filtered_out: int = 0
+
+
 class GeocodingService(Protocol):
     """Narrow port: place name (+ optional disambiguators) → polygon.
 
@@ -84,11 +123,29 @@ class GeocodingService(Protocol):
         osm_id: int | None = None,
     ) -> GeocodeResult: ...
 
+    def search(
+        self,
+        query: str,
+        *,
+        country_code: str | None = None,
+        limit: int | None = None,
+    ) -> GeocodeSearchResult:
+        """Ranked areal candidates for a free-text place query.
+
+        Separate from :meth:`geocode` because the two answer different
+        questions: ``geocode`` resolves ONE authoritative boundary, this offers
+        a choice. Adapters must not spend the authoritative request budget here
+        — a picker calls it per keystroke.
+        """
+        ...
+
     def reverse_country_code(self, lon: float, lat: float) -> str | None: ...
 
 
 __all__ = [
+    "GeocodeCandidate",
     "GeocodeResult",
+    "GeocodeSearchResult",
     "GeocodingError",
     "GeocodingNotFound",
     "GeocodingService",
