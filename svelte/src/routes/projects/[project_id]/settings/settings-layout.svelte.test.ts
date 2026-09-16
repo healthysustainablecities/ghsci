@@ -53,12 +53,41 @@ test('settings layout marks missing sections in nav and shows guidance above act
 	// rail is a `nav` already labelled "Settings sections".
 	expect(screen.getByRole('heading', { name: 'Settings' }).query()).toBeNull();
 	await expect
-		.element(screen.getByRole('link', { name: /region, needs attention/i }))
+		.element(screen.getByRole('link', { name: /region, required/i }))
 		.toHaveAttribute('href', '/projects/p1/settings/region');
 	await expect.element(screen.getByText('Study area required')).toBeInTheDocument();
 	await expect
 		.element(screen.getByText('Define and update the study area before building the map.'))
 		.toBeInTheDocument();
+});
+
+test('an unset optional section says so, instead of looking finished', async () => {
+	// It used to render EXACTLY like a completed one: `guidanceFor` returned an
+	// empty marker for `complete` AND `optional`, so "not set, and that is fine"
+	// and "done" were the same pixels. That makes the rail unreadable as a status
+	// list — silence has to mean one thing.
+	const screen = render(SettingsLayoutHarness);
+
+	await expect
+		.element(screen.getByRole('link', { name: /public transport, optional/i }))
+		.toBeInTheDocument();
+	// And a section that IS complete stays silent.
+	await expect.element(screen.getByRole('link', { name: /^population$/i })).toBeInTheDocument();
+});
+
+test('a required gap reads as a word, not a punctuation mark', async () => {
+	// `*` means "required field" in every form convention, which is the opposite
+	// of "you have not filled this in" — and it was drawn aria-hidden in a colour
+	// that all but vanished against the rail.
+	render(SettingsLayoutHarness);
+
+	// Queried from the DOM, not through a locator: the badge is aria-hidden on
+	// purpose (the link's accessible name already carries the status), so the
+	// accessibility-tree locators cannot see it — which is exactly right, and
+	// exactly why the VISIBLE text needs its own assertion.
+	const rail = document.querySelector('nav[aria-label="Settings sections"]') as HTMLElement;
+	expect(rail.textContent).toContain('Required');
+	expect(rail.textContent).not.toContain('*');
 });
 
 test('settings layout hides markers and guidance when required setup is complete', async () => {
@@ -77,7 +106,7 @@ test('settings layout hides markers and guidance when required setup is complete
 	await expect.element(screen.getByText(/setup complete/i)).toBeInTheDocument();
 	await expect.element(screen.getByText('Study area required')).not.toBeInTheDocument();
 	await expect
-		.element(screen.getByRole('link', { name: /region, needs attention/i }))
+		.element(screen.getByRole('link', { name: /region, required/i }))
 		.not.toBeInTheDocument();
 });
 

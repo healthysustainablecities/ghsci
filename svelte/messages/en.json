@@ -71,5 +71,9 @@
 	"settings_setup_progress": "{done} of {total} required",
 	"settings_sync_saved": "Changes saved",
 	"settings_sync_saving": "Autosaving…",
-	"settings_sync_error": "Sync error"
+	"settings_sync_error": "Sync error",
+	"settings_status_required": "Required",
+	"settings_status_check": "Check",
+	"settings_status_optional": "Optional",
+	"settings_section_aria": "{section}, {status}"
 }

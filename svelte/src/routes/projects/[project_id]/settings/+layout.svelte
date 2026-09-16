@@ -40,9 +40,21 @@
 			(section) => page.url.pathname === projectPath(projectStore.id, section.href)
 		)
 	);
-	const markerBySlug = $derived.by(() =>
+	const sectionBySlug = $derived.by(() =>
 		Object.fromEntries(readiness.sections.map((section) => [section.slug, section]))
 	);
+
+	// A word per row, not a glyph. `*` reads as "this field is required" wherever
+	// typography is involved, which is the opposite of "you have not filled this
+	// in", and it was drawn `aria-hidden` in a colour that all but vanished.
+	// `optional` earns a word too: it used to render EXACTLY like `complete`, so
+	// an unconfigured-but-fine section was indistinguishable from a done one and
+	// the rail could not be read as a status list at all.
+	const STATUS_LABEL: Record<string, () => string> = {
+		missing: m.settings_status_required,
+		warning: m.settings_status_check,
+		optional: m.settings_status_optional
+	};
 </script>
 
 <!-- `min-h-full` + `flex-col`: `<main>` is the app's only scroll pane, so the two
@@ -87,7 +99,7 @@
 						</p>
 						<div class="bg-muted mt-2 h-1.5 overflow-hidden rounded-full">
 							<div
-								class="bg-attention h-full rounded-full transition-all"
+								class="bg-primary h-full rounded-full transition-all"
 								style={`width: ${(readiness.completedRequiredCount / readiness.requiredCount) * 100}%`}
 							></div>
 						</div>
@@ -100,12 +112,15 @@
 					{#each settingsSections as s (s.slug)}
 						{@const href = settingsHref(projectStore.id, s.slug)}
 						{@const active = page.url.pathname === href || page.url.pathname.startsWith(href + '/')}
-						{@const readinessSection = markerBySlug[s.slug]}
+						{@const readinessSection = sectionBySlug[s.slug]}
+						{@const statusLabel = STATUS_LABEL[readinessSection?.status ?? '']?.()}
 						<li>
 							<a
 								{href}
 								aria-current={active ? 'page' : undefined}
-								aria-label={readinessSection?.marker ? `${s.label}, needs attention` : s.label}
+								aria-label={statusLabel
+									? m.settings_section_aria({ section: s.label, status: statusLabel })
+									: s.label}
 								class={cn(
 									'flex items-center justify-between gap-2 rounded-md px-3 py-2 text-sm transition-colors',
 									active
@@ -113,14 +128,20 @@
 										: 'text-muted-foreground hover:bg-accent hover:text-accent-foreground'
 								)}
 							>
-								<span>{s.label}</span>
-								{#if readinessSection?.marker}
+								<span class="truncate">{s.label}</span>
+								{#if statusLabel}
+									<!-- aria-hidden: the link's own accessible name already carries
+										 the status, and announcing it twice is worse than once. -->
 									<span
 										aria-hidden="true"
 										class={cn(
-											'text-xs font-bold',
-											active ? 'text-primary-foreground' : 'text-amber-500'
-										)}>{readinessSection.marker}</span
+											'shrink-0 rounded-full px-1.5 text-[11px] font-medium',
+											active
+												? 'text-primary-foreground/80'
+												: readinessSection?.status === 'optional'
+													? 'text-muted-foreground'
+													: 'bg-attention/15 text-attention-foreground'
+										)}>{statusLabel}</span
 									>
 								{/if}
 							</a>

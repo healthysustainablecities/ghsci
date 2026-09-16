@@ -10,7 +10,6 @@ export type ReadinessSection = {
 	href: string;
 	status: ReadinessStatus;
 	severity: 'none' | 'warning';
-	marker: '*' | '•' | '';
 	guidanceTitle: string;
 	guidanceMessage: string;
 	required: boolean;
@@ -155,13 +154,11 @@ function gtfsStatus(config: ProjectDraftConfig): Pick<ReadinessSection, 'status'
 function guidanceFor(
 	slug: string,
 	status: ReadinessStatus
-): Pick<ReadinessSection, 'guidanceTitle' | 'guidanceMessage' | 'severity' | 'marker'> {
+): Pick<ReadinessSection, 'guidanceTitle' | 'guidanceMessage' | 'severity'> {
 	if (status === 'complete' || status === 'optional') {
-		return { guidanceTitle: '', guidanceMessage: '', severity: 'none', marker: '' };
+		return { guidanceTitle: '', guidanceMessage: '', severity: 'none' };
 	}
-	const required = status === 'missing';
-	const marker = required ? '*' : '•';
-	const base = { severity: 'warning' as const, marker: marker as '*' | '•' };
+	const base = { severity: 'warning' as const };
 	if (slug === 'general') {
 		return {
 			...base,
@@ -214,7 +211,7 @@ export function getProjectReadiness(config: ProjectDraftConfig): ProjectReadines
 	const gtfs = gtfsStatus(config);
 
 	const baseSections: Array<
-		Omit<ReadinessSection, 'guidanceTitle' | 'guidanceMessage' | 'severity' | 'marker' | 'href'>
+		Omit<ReadinessSection, 'guidanceTitle' | 'guidanceMessage' | 'severity' | 'href'>
 	> = [
 		{
 			slug: 'general',
