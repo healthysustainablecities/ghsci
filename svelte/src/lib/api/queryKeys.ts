@@ -22,6 +22,12 @@ export const queryKeys = {
 	uploadProfiles: () => ['upload-profiles'] as const,
 	configSchema: () => ['config', 'schema'] as const,
 	regionPreview: (region: RegionInput | null) => ['region-preview', region] as const,
+	// Place candidates are a property of the query, not of the project, so this
+	// key is deliberately project-free: two projects searching "Turin" share one
+	// cached list. The page clears the field on a project switch, since
+	// `keepPreviousData` would otherwise leave the old project's list on screen.
+	placeSearch: (query: string, countryCode: string | null) =>
+		['place-search', query, countryCode] as const,
 	// Separate from regionPreview: the estimate varies by cell size, and folding
 	// grid_size_m into the shared key would churn every plain-preview call site.
 	regionGridEstimate: (region: RegionInput | null, gridSizeM: number | null) =>

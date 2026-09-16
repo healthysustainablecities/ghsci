@@ -1,35 +1,155 @@
 import { render } from 'vitest-browser-svelte';
-import { expect, test, vi } from 'vitest';
+import { beforeEach, expect, test, vi } from 'vitest';
+import { QueryClient } from '@tanstack/svelte-query';
+
+const { post } = vi.hoisted(() => ({ post: vi.fn() }));
+vi.mock('$lib/api/client', () => ({
+	api: { POST: post, PUT: vi.fn(), GET: vi.fn() }
+}));
+
+import Harness from '$lib/test/EditorQueryHarness.svelte';
 import RegionEditor from './RegionEditor.svelte';
 
-test('Update emits the assembled bounds region from entered values', async () => {
-	const onupdate = vi.fn();
-	const screen = render(RegionEditor, { onupdate });
+function candidates(...items: Record<string, unknown>[]) {
+	return { data: { candidates: items, filtered_out: 0 }, error: undefined };
+}
 
-	// The editor opens on the draft's default kind ('place'); switch to bounds.
-	await screen.getByRole('combobox').selectOptions('bounds');
-	// Fields start empty (no Las Palmas pre-fill) — enter a bbox.
-	await screen.getByRole('spinbutton', { name: 'Min lon' }).fill('-15.5');
-	await screen.getByRole('spinbutton', { name: 'Min lat' }).fill('28');
-	await screen.getByRole('spinbutton', { name: 'Max lon' }).fill('-15.3');
-	await screen.getByRole('spinbutton', { name: 'Max lat' }).fill('28.2');
-	await screen.getByRole('button', { name: /update/i }).click();
+function mount(props: Record<string, unknown>) {
+	// The explicit `props:` form, because the harness has a prop OF THAT NAME —
+	// testing-library treats a bare `props` key as the whole prop bag.
+	return render(Harness, {
+		props: {
+			client: new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+			editor: RegionEditor as never,
+			props
+		}
+	});
+}
 
-	expect(onupdate).toHaveBeenCalledTimes(1);
-	expect(onupdate.mock.calls[0][0]).toMatchObject({
-		kind: 'bounds',
-		bbox: [-15.5, 28, -15.3, 28.2]
+beforeEach(() => {
+	post.mockReset();
+});
+
+test('picking a candidate emits a pinned place region, carrying the buffer over', async () => {
+	post.mockResolvedValue(
+		candidates({
+			display_name: 'Las Palmas de Gran Canaria, Canarias, España',
+			osm_type: 'relation',
+			osm_id: 6543210,
+			country_code: 'ES',
+			place_type: 'administrative',
+			area_sqkm: 63
+		})
+	);
+	const onregion = vi.fn();
+	// A project that deliberately collects no buffer: the pick must not quietly
+	// reset it to the 1600 m default.
+	const screen = mount({ region: { kind: 'bounds', buffer_m: 0 }, onregion });
+
+	await screen.getByPlaceholder(/search for a city/i).fill('las palmas');
+	await screen.getByText('Las Palmas de Gran Canaria').click();
+
+	expect(onregion).toHaveBeenCalledTimes(1);
+	expect(onregion.mock.calls[0][0]).toEqual({
+		kind: 'place',
+		query: 'Las Palmas de Gran Canaria, Canarias, España',
+		country_code: 'ES',
+		osm_type: 'relation',
+		osm_id: 6543210,
+		buffer_m: 0
 	});
 });
 
-test('invalid GeoJSON shows an error and does not emit', async () => {
-	const onupdate = vi.fn();
-	const screen = render(RegionEditor, { onupdate });
+test('a candidate whose name does not contain the typed string still shows', async () => {
+	// The geocoder ranks by its own rules — "turin" returns "Torino". bits-ui's
+	// Command filters client-side unless told not to, which would hide exactly the
+	// results a place search exists to surface.
+	post.mockResolvedValue(
+		candidates({
+			display_name: 'Torino, Piemonte, Italia',
+			osm_type: 'relation',
+			osm_id: 1,
+			place_type: 'administrative'
+		})
+	);
+	const screen = mount({ region: null, onregion: vi.fn() });
 
-	await screen.getByRole('combobox').selectOptions('geojson');
-	await screen.getByRole('textbox').fill('{ not json');
-	await screen.getByRole('button', { name: /update/i }).click();
+	await screen.getByPlaceholder(/search for a city/i).fill('turin');
 
-	await expect.element(screen.getByText(/invalid geojson/i)).toBeInTheDocument();
-	expect(onupdate).not.toHaveBeenCalled();
+	await expect.element(screen.getByText('Torino')).toBeInTheDocument();
+});
+
+test('searching does not start until the query is long enough', async () => {
+	post.mockResolvedValue(candidates());
+	const screen = mount({ region: null, onregion: vi.fn() });
+
+	await screen.getByPlaceholder(/search for a city/i).fill('la');
+
+	await expect.element(screen.getByText(/three characters at least/i)).toBeInTheDocument();
+	expect(post).not.toHaveBeenCalled();
+});
+
+test('coordinates are validated before anything is emitted', async () => {
+	const onregion = vi.fn();
+	const screen = mount({ region: null, onregion });
+
+	await screen.getByRole('button', { name: /coordinates/i }).click();
+	// West/east reversed: the backend enforces the same rule, but a round trip to
+	// be told so is a round trip wasted.
+	await screen.getByLabelText('Min lon').fill('10');
+	await screen.getByLabelText('Min lat').fill('45');
+	await screen.getByLabelText('Max lon').fill('9');
+	await screen.getByLabelText('Max lat').fill('46');
+	await screen.getByRole('button', { name: /use this area/i }).click();
+
+	await expect.element(screen.getByText(/west and south/i)).toBeInTheDocument();
+	expect(onregion).not.toHaveBeenCalled();
+
+	await screen.getByLabelText('Max lon').fill('11');
+	await screen.getByRole('button', { name: /use this area/i }).click();
+
+	expect(onregion).toHaveBeenCalledWith({
+		kind: 'bounds',
+		bbox: [10, 45, 11, 46],
+		buffer_m: 1600
+	});
+});
+
+test('pasted geometry is sniffed as GeoJSON or WKT', async () => {
+	const onregion = vi.fn();
+	const screen = mount({ region: null, onregion });
+
+	await screen.getByRole('button', { name: /paste wkt or geojson/i }).click();
+	await screen
+		.getByRole('textbox', { name: 'WKT or GeoJSON' })
+		.fill('POLYGON((0 0, 0 1, 1 1, 0 0))');
+	await screen.getByRole('button', { name: /use this area/i }).click();
+
+	expect(onregion.mock.calls[0][0]).toMatchObject({
+		kind: 'wkt',
+		wkt: 'POLYGON((0 0, 0 1, 1 1, 0 0))',
+		crs: 'EPSG:4326'
+	});
+
+	await screen
+		.getByRole('textbox', { name: 'WKT or GeoJSON' })
+		.fill('{ "type": "Point", "coordinates": [0, 0] }');
+	await screen.getByRole('button', { name: /use this area/i }).click();
+
+	expect(onregion.mock.calls[1][0]).toMatchObject({
+		kind: 'geojson',
+		geojson: { type: 'Point', coordinates: [0, 0] }
+	});
+});
+
+test('geometry that starts like GeoJSON but does not parse is refused locally', async () => {
+	const onregion = vi.fn();
+	const screen = mount({ region: null, onregion });
+
+	await screen.getByRole('button', { name: /paste wkt or geojson/i }).click();
+	await screen.getByRole('textbox', { name: 'WKT or GeoJSON' }).fill('{ not json');
+	await screen.getByRole('button', { name: /use this area/i }).click();
+
+	await expect.element(screen.getByText(/does not parse/i)).toBeInTheDocument();
+	expect(onregion).not.toHaveBeenCalled();
 });

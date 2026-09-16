@@ -7,7 +7,7 @@
 // Adding a cached read = one factory here. Queries are gated to `browser` so
 // nothing fetches during SSR.
 import { browser } from '$app/environment';
-import { createQuery, queryOptions } from '@tanstack/svelte-query';
+import { createQuery, keepPreviousData, queryOptions } from '@tanstack/svelte-query';
 import { api } from '$lib/api/client';
 import { queryKeys } from '$lib/api/queryKeys';
 import { unwrap } from '$lib/api/submit';
@@ -27,12 +27,6 @@ export type RegionInput = ProjectDraftConfig['region'];
 // recovery path responsive. Callers may also cancel it (TanStack does on
 // unmount); AbortSignal.any preserves both cancellation reasons.
 const PROJECT_LIST_TIMEOUT_MS = 8_000;
-
-/** The backend's own default acquisition buffer (`roi/_geometry.py`'s
- *  `LEGACY_STUDY_BUFFER_M`). Named here because the generated request type marks
- *  the field required, so every caller has to send a number rather than let the
- *  server pick one. */
-const LEGACY_STUDY_BUFFER_M = 1600;
 
 function projectListSignal(callerSignal?: AbortSignal): AbortSignal {
 	const deadline = AbortSignal.timeout(PROJECT_LIST_TIMEOUT_MS);
@@ -91,29 +85,78 @@ export function regionGridEstimateQuery(
 	}));
 }
 
-/** Geocode a place query to its exact OSM boundary identity.
+/** Ranked areal candidates for a free-text place query — the picker's read.
+ *
+ *  Distinct from `resolvePlace` on purpose: this runs per keystroke and must not
+ *  resolve full geometry behind the geocoder's 1 req/s lock. `signal` is
+ *  forwarded so a superseded search is dropped rather than awaited. */
+export async function fetchPlaceCandidates(
+	search: { query: string; country_code?: string | null; limit?: number },
+	signal?: AbortSignal
+) {
+	return unwrap(
+		await api.POST('/api/v1/regions/place/search', {
+			body: {
+				query: search.query,
+				country_code: search.country_code ?? null,
+				// Sent explicitly because the generated request type marks defaulted
+				// fields required; 10 is the server's own default and the geocoder's
+				// configured `max_results`.
+				limit: search.limit ?? 10
+			},
+			signal
+		})
+	);
+}
+
+/** The debounced candidate list behind the region search field.
+ *
+ *  `placeholderData: keepPreviousData` because the debounced string is part of
+ *  the key: without it every keystroke swaps in a fresh cache entry and the list
+ *  blanks between renders, which reads as "no matches" rather than "searching". */
+export function placeSearchQuery(
+	input: () => { query: string; countryCode: string | null } | null
+) {
+	return createQuery(() => ({
+		queryKey: queryKeys.placeSearch(input()?.query ?? '', input()?.countryCode ?? null),
+		enabled: browser && input() != null,
+		staleTime: Infinity,
+		placeholderData: keepPreviousData,
+		queryFn: ({ signal }) => {
+			const current = input() as { query: string; countryCode: string | null };
+			return fetchPlaceCandidates(
+				{ query: current.query, country_code: current.countryCode },
+				signal
+			);
+		}
+	}));
+}
+
+/** Resolve a place to its exact OSM boundary identity.
  *
  *  Returns the resolved geometry/bbox/area AND the `osm_type` + `osm_id` that
  *  PIN the boundary — apply requires these for a `kind="place"` region so the
  *  study area is reproducible (a bare name can drift as OSM/ranking changes).
- *  The region editor calls this on Update and stores the pin in the config. */
+ *
+ *  Forwards the pin when the caller already has one: pinned requests take the
+ *  geocoder's `/lookup` path, which returns that exact boundary, instead of
+ *  re-running a ranked search that can hand back a DIFFERENT place. `buffer_m`
+ *  goes with it so the response describes the same footprint a preview of the
+ *  saved region would — the page reuses it as one. */
 export async function resolvePlace(place: {
 	query: string;
 	country_code?: string | null;
 	which_result?: number | null;
-	buffer_m?: number | null;
+	osm_type?: 'node' | 'way' | 'relation' | null;
+	osm_id?: number | null;
+	/** Required, not defaulted: the generated request type marks it so (the same
+	 *  shape as `include_geometry`), and a caller that forgets it would silently
+	 *  get a 1600 m footprint back for a region that has none. */
+	buffer_m: number;
 }) {
 	return unwrap(
 		await api.POST('/api/v1/regions/place/resolve', {
-			body: {
-				...place,
-				include_geometry: true,
-				// Sent explicitly, and last so it wins over the spread: the generated
-				// request type marks server-defaulted fields REQUIRED, and a project
-				// saved with its own buffer must not have this response computed at
-				// the 1600 m default — the two would describe different footprints.
-				buffer_m: place.buffer_m ?? LEGACY_STUDY_BUFFER_M
-			}
+			body: { ...place, include_geometry: true }
 		})
 	);
 }
