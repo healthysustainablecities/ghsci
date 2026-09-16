@@ -163,3 +163,9 @@ non-public EXECUTE. A restricted-role contract proves feature and observation
 statistics are present before the apply transaction commits, including lineage
 insertion. COPY remains experimental because its incremental gain did not pass
 the adoption gate.
+
+After integration with main, 61 targeted tests passed, including the newer
+indicator-result statistics contract exercised as both owner and restricted
+runtime role. Ruff and targeted source type checking passed. The implementation
+therefore also covers indicator-result publication through the same shared
+statistics helper; it does not introduce a second maintenance mechanism.
