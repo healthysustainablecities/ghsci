@@ -91,6 +91,9 @@ beforeEach(() => {
 	projectStore.id = 'p-test';
 	projectStore.config.country = null;
 	projectStore.config.region = { kind: 'place' };
+	// The grain drives a second query keyed on its value, so a case that sets it
+	// would otherwise decide what the NEXT case's ceiling check asks for.
+	projectStore.config.aggregation = undefined;
 });
 
 test('picking a candidate applies it — there is no button to press', async () => {
@@ -394,4 +397,103 @@ test('Re-check re-validates the saved region', async () => {
 	// A file's bytes can change at the same path, so the check must reach the
 	// backend rather than answer from the query cache.
 	await expect.poll(() => callsTo('/api/v1/regions/preview')).toBeGreaterThan(before);
+});
+
+test('the grid ceiling is checked at the project grain, not the API default', async () => {
+	// The plain preview never sends a grid_size_m, so its `grid_cell_warning`
+	// always describes the 100 m default. A project on a 30 m fishnet would be
+	// told it is fine while data preparation refuses the run.
+	post.mockImplementation((path: string, init?: { body?: Record<string, unknown> }) => {
+		if (path !== '/api/v1/regions/preview') {
+			return Promise.resolve({ data: { candidates: [], filtered_out: 0 }, error: undefined });
+		}
+		const grain = init?.body?.grid_size_m;
+		return Promise.resolve({
+			data: summary({
+				kind: 'bounds',
+				grid_cell_warning:
+					grain === 30 ? 'a 30 m aggregation grid on this region would retain too many cells' : null
+			}),
+			error: undefined
+		});
+	});
+	projectStore.config.aggregation = { method: 'metric_regular', grid_size_m: 30 };
+	projectStore.config.region = { kind: 'bounds', bbox: [0, 0, 1, 1] };
+	const screen = mount();
+
+	await expect
+		.poll(() =>
+			post.mock.calls.some(
+				(call) =>
+					call[0] === '/api/v1/regions/preview' &&
+					(call[1] as { body?: Record<string, unknown> })?.body?.grid_size_m === 30
+			)
+		)
+		.toBe(true);
+	await expect.element(screen.getByText(/too many grid cells/i)).toBeInTheDocument();
+});
+
+test('an unconfigured grain is checked at the backend default, not skipped', async () => {
+	// `defaultProjectDraft()` seeds no aggregation section, so this is the normal
+	// state of a project that has never opened that tab. The run would use
+	// `RegularGridAggregation()` — metric_regular at 100 m — and a region too big
+	// for it must be said here rather than discovered when preparation refuses.
+	post.mockImplementation((path: string, init?: { body?: Record<string, unknown> }) => {
+		if (path !== '/api/v1/regions/preview') {
+			return Promise.resolve({ data: { candidates: [], filtered_out: 0 }, error: undefined });
+		}
+		return Promise.resolve({
+			data: summary({
+				kind: 'bounds',
+				grid_cell_warning:
+					init?.body?.grid_size_m === 100 ? 'this region would retain too many cells' : null
+			}),
+			error: undefined
+		});
+	});
+	projectStore.config.region = { kind: 'bounds', bbox: [0, 0, 1, 1] };
+	const screen = mount();
+
+	await expect.element(screen.getByText(/too many grid cells/i)).toBeInTheDocument();
+});
+
+test('the ceiling warning links to Aggregation from anywhere in the settings tree', async () => {
+	// A bare `settings/aggregation` resolves against the CURRENT directory, so the
+	// warning's only affordance 404s at /projects/<id>/settings/settings/aggregation.
+	post.mockImplementation((path: string, init?: { body?: Record<string, unknown> }) => {
+		if (path !== '/api/v1/regions/preview') {
+			return Promise.resolve({ data: { candidates: [], filtered_out: 0 }, error: undefined });
+		}
+		return Promise.resolve({
+			data: summary({
+				kind: 'bounds',
+				grid_cell_warning: init?.body?.grid_size_m ? 'too many cells' : null
+			}),
+			error: undefined
+		});
+	});
+	projectStore.config.region = { kind: 'bounds', bbox: [0, 0, 1, 1] };
+	const screen = mount();
+
+	const link = screen.getByRole('link', { name: /open aggregation/i });
+	await expect.element(link).toBeInTheDocument();
+	expect((link.element() as HTMLAnchorElement).getAttribute('href')).toBe(
+		'/projects/p-test/settings/aggregation'
+	);
+});
+
+test('a failed ceiling check says so rather than reading as an all-clear', async () => {
+	post.mockImplementation((path: string, init?: { body?: Record<string, unknown> }) => {
+		if (path !== '/api/v1/regions/preview') {
+			return Promise.resolve({ data: { candidates: [], filtered_out: 0 }, error: undefined });
+		}
+		// The geometry-free estimate fails; the plain preview still renders the map.
+		return init?.body?.grid_size_m
+			? Promise.resolve({ data: undefined, error: { detail: 'boom' } })
+			: Promise.resolve({ data: summary({ kind: 'bounds' }), error: undefined });
+	});
+	projectStore.config.region = { kind: 'bounds', bbox: [0, 0, 1, 1] };
+	const screen = mount();
+
+	await expect.element(screen.getByText(/grid size not checked/i)).toBeInTheDocument();
 });
