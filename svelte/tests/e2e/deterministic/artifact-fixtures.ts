@@ -389,8 +389,63 @@ export async function installArtifactFixture(
 				percentiles: Array.from({ length: 101 }, (_, index) => index)
 			});
 		}
+		// The region picker's two endpoints. The search is what the field calls per
+		// keystroke; the resolve is what a pick commits through, and it answers with
+		// the pin it was asked for — the page refuses a response naming a different
+		// boundary.
+		if (path === '/api/v1/regions/place/search') {
+			return json(route, {
+				candidates: [
+					{
+						display_name: 'Deterministic City, Piemonte, Italia',
+						osm_type: 'relation',
+						osm_id: 424242,
+						country_code: 'IT',
+						place_type: 'administrative',
+						area_sqkm: 100
+					}
+				],
+				filtered_out: 1
+			});
+		}
+		if (path === '/api/v1/regions/place/resolve') {
+			return json(route, {
+				kind: 'place',
+				crs: 'EPSG:4326',
+				area_sqkm: 100,
+				boundary_area_sqkm: 100,
+				bbox: [7.6, 45.0, 7.7, 45.1],
+				centroid: [7.65, 45.05],
+				provenance: { display_name: 'Deterministic City, Piemonte, Italia' },
+				geometry_geojson: {
+					type: 'Polygon',
+					coordinates: [
+						[
+							[7.6, 45.0],
+							[7.7, 45.0],
+							[7.7, 45.1],
+							[7.6, 45.1],
+							[7.6, 45.0]
+						]
+					]
+				},
+				buffer_geojson: null,
+				display_name: 'Deterministic City, Piemonte, Italia',
+				osm_type: 'relation',
+				osm_id: 424242,
+				region: {
+					kind: 'place',
+					query: 'Deterministic City, Piemonte, Italia',
+					country_code: 'IT',
+					osm_type: 'relation',
+					osm_id: 424242,
+					buffer_m: 1600
+				}
+			});
+		}
 		if (path === '/api/v1/regions/preview') {
 			return json(route, {
+				boundary_area_sqkm: 100,
 				area_sqkm: 100,
 				bbox: [7.6, 45.0, 7.7, 45.1],
 				geometry_geojson: {

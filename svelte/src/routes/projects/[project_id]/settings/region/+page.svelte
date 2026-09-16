@@ -1,136 +1,244 @@
 <script lang="ts">
 	import type * as GeoJSON from 'geojson';
 	import { useQueryClient } from '@tanstack/svelte-query';
+	import { toast } from 'svelte-sonner';
 	import { projectStore } from '$lib/stores/project.svelte';
 	import {
-		catalogEnumsQuery,
 		regionPreviewQuery,
 		fetchRegionPreview,
 		resolvePlace,
 		type RegionInput
 	} from '$lib/api/queries';
 	import { queryKeys } from '$lib/api/queryKeys';
+	import { problemMessage } from '$lib/api/submit';
 	import ConfigSection from '$lib/components/config/ConfigSection.svelte';
 	import RegionEditor from '$lib/components/region/RegionEditor.svelte';
 	import MapPreview from '$lib/components/widgets/MapPreview.svelte';
+	import { Button } from '$lib/components/ui/button';
+	import { InlineMessage } from '$lib/components/ui/inline-message';
 	import { StatusPill } from '$lib/components/ui/status-pill';
-	import { cn, formatNumber } from '$lib/utils';
+	import { formatNumber } from '$lib/utils';
 	import { regionPreviewable as previewable } from '$lib/region/previewable';
+	import { regionComplete } from '$lib/settings/readiness';
 	import * as m from '$lib/paraglide/messages';
 
-	// `committed` = the last region that previewed successfully. It drives the
-	// map AND is what's persisted to the draft. It's replaced ONLY by a NEW
-	// successful preview — switching kind or a failed preview never touch it, so
-	// you never lose the last valid region (the user's "valid area" rule).
+	// `committed` = the last region that previewed successfully. It drives the map
+	// and is what's persisted. Gated on the LAX predicate: the question the map
+	// asks is "can this be drawn", not "can this be run" — the strict one would
+	// blank the map for a saved place that has no pin, which is exactly the state
+	// the pill exists to name.
 	const initial = projectStore.config.region;
 	let committed = $state<RegionInput | null>(previewable(initial) ? { ...initial } : null);
 
-	// The OSM identity a `kind="place"` region resolves to. Apply REQUIRES this
-	// pin (osm_type + osm_id) so the boundary is reproducible; we capture it on
-	// Update and persist it into the config. Seeded from an already-pinned config.
-	let pinnedOsm = $state<{ osm_type: string; osm_id: number } | null>(
-		initial && initial.kind === 'place' && initial.osm_type && initial.osm_id
-			? { osm_type: initial.osm_type, osm_id: initial.osm_id }
-			: null
-	);
+	// The project as it was before the last apply, so one click puts it back. Null
+	// until something has been applied in this session — Restore offers to undo a
+	// change the user just made, not to revert a project to its own saved state.
+	// The country travels with the region: an apply can rewrite `config.country`,
+	// and an undo that leaves that behind contradicts the toast that announced it.
+	type RestorePoint = { region: RegionInput; country: string | null };
+	let restorePoint = $state<RestorePoint | null>(null);
 
 	const queryClient = useQueryClient();
-	const enumsQuery = catalogEnumsQuery();
-	const countries = $derived(
-		((enumsQuery.data as { countries?: { code: string; name: string }[] } | undefined)?.countries ??
-			[]) as { code: string; name: string }[]
-	);
-	const projectCountryCode = $derived(projectStore.config.country?.code ?? '');
-	let validating = $state(false);
-	let attemptError = $state<string | null>(null);
-	// `dirty` = the editor has user edits not yet applied. Set on every edit,
-	// cleared once an Update commits — drives the "Unsaved changes" status.
-	let dirty = $state(false);
-	// Monotonic token (plain, non-reactive): each Update claims one, so a stale or
-	// out-of-order resolve can tell it's been superseded.
-	let commitSeq = 0;
 
-	// Update = validate (the backend resolves the area) THEN commit. The query is
-	// the TanStack Query we already use; fetchQuery throws on an invalid area.
-	// staleTime:0 forces a real backend validation even for a region previewed
-	// earlier — the cached display query must not stand in for re-validation
-	// (a file's bytes at the same path can change between preview and Update).
-	async function commitRegion(region: RegionInput): Promise<void> {
-		// Capture identity BEFORE the await: a superseding Update bumps `commitSeq`;
-		// a project switch changes `projectStore.id`; an external config reassignment
+	let applying = $state(false);
+	let applyError = $state<string | null>(null);
+	let searchValue = $state(initial?.kind === 'place' && initial.query ? initial.query : '');
+
+	// Candidates are cached per query string, not per project, and the list is kept
+	// across a refetch — so without this a project switch leaves the previous
+	// project's search sitting in the field.
+	let lastProjectId = projectStore.id;
+	$effect(() => {
+		if (projectStore.id === lastProjectId) return;
+		lastProjectId = projectStore.id;
+		const region = projectStore.config.region;
+		searchValue = region?.kind === 'place' && region.query ? region.query : '';
+		restorePoint = null;
+	});
+
+	// Monotonic token (plain, non-reactive): each apply claims one, so a stale or
+	// out-of-order resolve can tell it's been superseded. With the Update button
+	// gone this now also guards two rapid candidate picks — the button being
+	// disabled mid-validation used to make that race unreachable.
+	let applySeq = 0;
+
+	/** Does this region still need the geocoder?
+	 *
+	 *  A pinned place whose pin and query are unchanged does not: only `buffer_m`
+	 *  moved, and re-resolving would spend a trip through the geocoder's
+	 *  process-wide 1 req/s lock to be told what we already know. */
+	function needsResolve(region: RegionInput, current: RegionInput | null): boolean {
+		if (region.kind !== 'place') return false;
+		if (!region.osm_type || !region.osm_id) return true;
+		if (!current || current.kind !== 'place') return true;
+		return (
+			current.osm_type !== region.osm_type ||
+			current.osm_id !== region.osm_id ||
+			current.query !== region.query
+		);
+	}
+
+	// The kinds `describe()` cannot name from their own contents. Without these the
+	// toast and the Restore line read "Previously: wkt".
+	const KIND_LABELS: Record<string, () => string> = {
+		place: m.region_facts_kind_place,
+		file: m.region_facts_kind_file,
+		bounds: m.region_facts_kind_bounds,
+		wkt: m.region_facts_kind_wkt,
+		geojson: m.region_facts_kind_geojson
+	};
+
+	function describe(region: RegionInput): string {
+		if (region.kind === 'place' && region.query) return region.query;
+		if (region.kind === 'file') {
+			return region.original_filename ?? (region.path ?? '').split('/').filter(Boolean).pop() ?? '';
+		}
+		if (region.kind === 'bounds' && region.bbox) {
+			return region.bbox.map((n) => formatNumber(n, { maximumFractionDigits: 3 })).join(', ');
+		}
+		return KIND_LABELS[region.kind]?.() ?? region.kind;
+	}
+
+	/** Same region, field for field. Key order differs between a region this page
+	 *  assembled and one that came back from the draft, so compare sorted. */
+	function sameRegion(a: RegionInput, b: RegionInput): boolean {
+		const norm = (r: RegionInput) =>
+			JSON.stringify(Object.fromEntries(Object.entries(r).sort(([x], [y]) => x.localeCompare(y))));
+		return norm(a) === norm(b);
+	}
+
+	async function applyRegion(region: RegionInput): Promise<void> {
+		// Capture identity BEFORE the await: a superseding apply bumps `applySeq`; a
+		// project switch changes `projectStore.id`; an external config reassignment
 		// (hydrate()/open()/create()/forget()) replaces the `config` proxy object —
-		// whereas our own `config.region = …` mutation keeps it. So `=== configRef`
-		// distinguishes "nothing external changed" from "the store moved under us".
-		const mine = ++commitSeq;
+		// whereas our own `config.region = …` mutation keeps it.
+		const mine = ++applySeq;
 		const projectId = projectStore.id;
 		const configRef = projectStore.config;
 		const stillCurrent = () =>
-			mine === commitSeq && projectStore.id === projectId && projectStore.config === configRef;
+			mine === applySeq && projectStore.id === projectId && projectStore.config === configRef;
 
-		validating = true;
-		attemptError = null;
+		const previous = { ...projectStore.config.region } as RegionInput;
+		const previousCountry = projectStore.config.country?.code ?? null;
+		applying = true;
+		applyError = null;
 		try {
 			let toPersist: RegionInput = region;
-			if (region.kind === 'place') {
-				// Resolve the exact OSM boundary: this both VALIDATES the place
-				// (it geocodes) and returns osm_type/osm_id. Persist the pin so the
-				// apply has a reproducible region (a bare name is rejected at apply).
+			let resolvedCountry: string | null = null;
+
+			if (needsResolve(region, committed)) {
 				const resolved = await resolvePlace({
 					query: region.query ?? '',
 					country_code: region.country_code ?? null,
-					which_result: region.which_result ?? null
+					osm_type: region.osm_type ?? null,
+					osm_id: region.osm_id ?? null,
+					buffer_m: region.buffer_m ?? 1600
 				});
 				if (!stillCurrent()) return;
-				const resolvedCountry =
+				// A pinned request goes to the geocoder's /lookup path, which answers
+				// with that exact boundary. If it somehow came back as a different one,
+				// persisting it would silently swap the user's study area.
+				if (region.osm_id && resolved.osm_id != null && resolved.osm_id !== region.osm_id) {
+					throw new Error(m.region_apply_failed());
+				}
+				resolvedCountry =
 					typeof resolved.region.country_code === 'string'
 						? resolved.region.country_code.toUpperCase()
 						: null;
+				// `resolved.region` is persist-ready and carries the buffer it was
+				// computed at, but it is typed as an open bag by the generated client,
+				// so the region is assembled field by field rather than spread.
 				toPersist = {
-					...region,
+					kind: 'place',
+					query: region.query ?? '',
 					...(resolvedCountry ? { country_code: resolvedCountry } : {}),
-					// The geocoder only returns node/way/relation; cast the API's
-					// broader `string | null` to the config's literal union.
 					osm_type: (resolved.osm_type ?? undefined) as 'node' | 'way' | 'relation' | undefined,
-					osm_id: resolved.osm_id ?? undefined
+					osm_id: resolved.osm_id ?? undefined,
+					buffer_m: region.buffer_m ?? 1600
 				};
-				pinnedOsm =
-					resolved.osm_type && resolved.osm_id
-						? { osm_type: resolved.osm_type, osm_id: resolved.osm_id }
-						: null;
-				if (resolvedCountry) {
-					projectStore.config.country = { code: resolvedCountry };
+				// The resolve response IS a region summary computed at this buffer, so
+				// seeding it here is the difference between one round trip per pick and
+				// two. Only valid because the buffers match — nothing later corrects a
+				// seeded mismatch.
+				const echoedBuffer = resolved.region?.buffer_m;
+				if (typeof echoedBuffer === 'number' && echoedBuffer === toPersist.buffer_m) {
+					queryClient.setQueryData(queryKeys.regionPreview(toPersist), resolved);
 				}
 			} else {
-				// SAME key as the display `regionPreviewQuery` (no suffix): this
-				// staleTime:0 fetch both re-validates AND refreshes the display
-				// query's cache entry, so the map render below is a cache hit —
-				// one POST per Update, not two. The derive-country response is a
-				// superset of the display payload, so sharing the entry is safe.
+				// staleTime:0 forces a real backend validation even for a region
+				// previewed earlier — a file's bytes at the same path can change between
+				// applies, and the preview hash folds them in.
 				const preview = await queryClient.fetchQuery({
 					queryKey: queryKeys.regionPreview(region),
 					queryFn: () => fetchRegionPreview(region, { deriveCountryCode: true }),
 					staleTime: 0
 				});
-				if (!stillCurrent()) return; // a newer commit / project / config won
-				const derivedCountry = preview.provenance?.country_code;
-				if (typeof derivedCountry === 'string' && derivedCountry.length === 2) {
-					projectStore.config.country = { code: derivedCountry.toUpperCase() };
+				if (!stillCurrent()) return;
+				const derived = preview.provenance?.country_code;
+				if (typeof derived === 'string' && derived.length === 2) {
+					resolvedCountry = derived.toUpperCase();
 				}
-				pinnedOsm = null; // non-place kinds need no pin
 			}
-			committed = { ...toPersist }; // valid → becomes the good region (drives map)
-			projectStore.config.region = toPersist; // persist (incl. the OSM pin)
-			dirty = false; // applied — no pending edits
+
+			if (resolvedCountry && projectStore.config.country?.code !== resolvedCountry) {
+				projectStore.config.country = { code: resolvedCountry };
+			} else {
+				resolvedCountry = null; // nothing changed, so say nothing about it
+			}
+
+			committed = { ...toPersist };
+			projectStore.config.region = toPersist;
+			// Only a real change is undoable. Re-check re-applies the region that is
+			// already current, and arming there offers to restore what is already
+			// there — a banner that undoes nothing and re-arms itself on every click.
+			restorePoint =
+				previewable(previous) && !sameRegion(previous, toPersist)
+					? { region: previous, country: previousCountry }
+					: null;
+			// Always, not only for a place: restoring a `bounds` region while the
+			// field still shows the place name it replaced is a field describing
+			// something that is no longer the study area.
+			searchValue = toPersist.kind === 'place' ? (toPersist.query ?? '') : '';
+
+			const name = describe(toPersist);
+			toast.success(
+				resolvedCountry
+					? m.region_applied_toast_country({ name, country: resolvedCountry })
+					: m.region_applied_toast({ name })
+			);
 		} catch (e) {
-			if (mine !== commitSeq) return; // a newer commit owns the UI now
-			attemptError = e instanceof Error ? e.message : 'Preview failed';
+			if (mine !== applySeq) return; // a newer apply owns the UI now
+			applyError = problemMessage(e, m.region_apply_failed());
 		} finally {
-			if (mine === commitSeq) validating = false;
+			if (mine === applySeq) applying = false;
 		}
 	}
 
-	// The map shows the committed (last-known-good) region — a cache hit once
-	// commitRegion has validated it.
+	/** Put back the region as it was before the last apply. A region that was never
+	 *  previewable (a fresh project's bare `{kind:'place'}`) is assigned straight
+	 *  back rather than sent to the API, which would only reject an empty query. */
+	async function restore(): Promise<void> {
+		const target = restorePoint;
+		if (!target) return;
+		if (!previewable(target.region)) {
+			restorePoint = null;
+			projectStore.config.region = target.region;
+			projectStore.config.country = target.country ? { code: target.country } : null;
+			committed = null;
+			searchValue = '';
+			return;
+		}
+		// The offer is NOT cleared up front: a transient geocoder failure would
+		// otherwise be the thing that destroys the only way back. A successful apply
+		// replaces it — with the region just undone, which is a redo and correct.
+		await applyRegion(target.region);
+		// After the apply, not before: `applyRegion` derives a country from the
+		// region it restores and would otherwise overwrite this.
+		if (applyError === null) {
+			projectStore.config.country = target.country ? { code: target.country } : null;
+		}
+	}
+
 	const query = regionPreviewQuery(() => committed);
 	const data = $derived(query.data);
 	const geometry = $derived((data?.geometry_geojson as GeoJSON.Geometry | null) ?? null);
@@ -140,43 +248,102 @@
 	const displayName = $derived(
 		typeof provenance.display_name === 'string' ? provenance.display_name : undefined
 	);
-	const loading = $derived(validating || query.isFetching);
-	const error = $derived(attemptError ?? (query.error ? (query.error as Error).message : null));
+	const loading = $derived(applying || query.isFetching);
+	const error = $derived(
+		applyError ?? (query.error ? problemMessage(query.error, m.region_preview_failed()) : null)
+	);
 	const showMap = $derived(loading || geometry != null);
-	// The map column appears only once there's a region to show — a fresh project
-	// gets a full-width editor (no empty placeholder). First validation counts too,
-	// so the map fades in with the loading curtain rather than popping in after.
-	const showMapColumn = $derived(committed != null || validating);
 
-	// One status line speaking the same visual language as the shell sync pill.
+	// The saved region, which is what readiness judges — `committed` is only what
+	// the map is drawing.
+	const savedRegion = $derived(projectStore.config.region as RegionInput | null);
+	const pinned = $derived(regionComplete(savedRegion));
+
+	// Four states, because "previewable but not pinned" is a real one: the map
+	// shows a boundary while the sidebar calls the section missing, and without a
+	// name for that the page would read "no study area" over a drawn region.
 	const status = $derived.by(() => {
-		if (validating) return { variant: 'working', label: 'Updating…' } as const;
-		if (error) return { variant: 'error', label: error } as const;
-		if (!committed) return { variant: 'idle', label: 'No region defined yet' } as const;
-		if (dirty)
-			return { variant: 'pending', label: 'Unsaved changes — press Update to apply' } as const;
-		return { variant: 'saved', label: 'Region up to date' } as const;
+		if (loading) return { variant: 'working', label: m.region_status_working() } as const;
+		if (!committed) return { variant: 'idle', label: m.region_status_idle() } as const;
+		if (!pinned) return { variant: 'pending', label: m.region_status_unpinned() } as const;
+		return { variant: 'saved', label: m.region_status_applied() } as const;
 	});
 
-	const fmt = (n: number, d = 4) => n.toFixed(d);
+	// One control, two labels: re-run the preview for a region that failed, or
+	// re-open the search for a place that never got pinned.
+	const retryLabel = $derived(
+		committed && !pinned && committed.kind === 'place'
+			? m.region_action_reselect()
+			: m.region_action_recheck()
+	);
+	const canRetry = $derived(committed != null && !loading);
+
+	function retry(): void {
+		if (!committed) return;
+		if (!pinned && committed.kind === 'place') {
+			searchValue = committed.query ?? '';
+			document.getElementById('region-search')?.focus();
+			return;
+		}
+		void applyRegion(committed);
+	}
 </script>
 
+<svelte:head>
+	<title>{m.region_page_title()}</title>
+</svelte:head>
+
 <ConfigSection
-	title="Region"
-	description="Define the study area and preview it on the map."
+	title={m.region_section_title()}
+	description={m.region_section_description()}
 	hint={m.hint_region()}
+	error={error ?? undefined}
 >
-	<div class={cn('grid gap-6', showMapColumn && 'lg:grid-cols-2')}>
+	<div class="grid gap-6 lg:grid-cols-2">
+		<!-- Map first in source order so it sits ABOVE the methods row when the
+			 columns stack; a panel whose result is off-screen is a panel you cannot
+			 judge. `lg:order-last` puts it back on the right at full width. -->
+		<div class="relative min-h-[320px] lg:order-last lg:min-h-[420px]">
+			{#if showMap}
+				<MapPreview regionGeometry={geometry} {bufferGeometry} {bbox} {loading} />
+			{:else}
+				<div
+					class="border-border bg-card text-muted-foreground flex h-full min-h-[320px] items-center justify-center rounded-lg border p-6 text-center text-sm"
+				>
+					{m.region_map_empty_prompt()}
+				</div>
+			{/if}
+		</div>
+
 		<div class="space-y-6">
 			<RegionEditor
-				onupdate={(region) => commitRegion(region)}
-				onedit={() => (dirty = true)}
+				region={savedRegion}
 				busy={loading}
-				{countries}
-				defaultCountryCode={projectCountryCode}
+				bind:searchValue
+				onregion={(region) => void applyRegion(region)}
 			/>
 
-			<StatusPill variant={status.variant} label={status.label} />
+			<div class="flex flex-wrap items-center gap-3">
+				<StatusPill variant={status.variant} label={status.label} />
+				{#if committed}
+					<!-- Disabled, never unmounted: activating it sets `loading`, and a
+						 button that vanishes under the pointer drops keyboard focus to
+						 <body> for the whole re-check. -->
+					<Button type="button" variant="outline" size="sm" disabled={!canRetry} onclick={retry}>
+						{retryLabel}
+					</Button>
+				{/if}
+			</div>
+
+			{#if restorePoint}
+				<InlineMessage
+					variant="info"
+					title={m.region_restore_title({ name: describe(restorePoint.region) })}
+					description={m.region_restore_description()}
+					actionLabel={m.region_restore_action()}
+					onAction={() => void restore()}
+				/>
+			{/if}
 
 			{#if data}
 				<dl class="bg-muted/30 grid grid-cols-2 gap-x-4 gap-y-2 rounded-lg border p-4 text-sm">
@@ -184,40 +351,12 @@
 						<dt class="text-muted-foreground col-span-2">Resolved</dt>
 						<dd class="col-span-2 -mt-1 font-medium">{displayName}</dd>
 					{/if}
-					{#if pinnedOsm}
-						<dt class="text-muted-foreground col-span-2">Pinned boundary (reproducible)</dt>
-						<dd class="col-span-2 -mt-1 font-mono text-xs">
-							OSM {pinnedOsm.osm_type}/{pinnedOsm.osm_id}
-						</dd>
-					{/if}
 					<dt class="text-muted-foreground">Kind</dt>
 					<dd>{data.kind}</dd>
 					<dt class="text-muted-foreground">Area</dt>
 					<dd>{formatNumber(data.area_sqkm, { maximumFractionDigits: 1 })} km²</dd>
-					<dt class="text-muted-foreground">Centroid</dt>
-					<dd>{fmt(data.centroid[0])}, {fmt(data.centroid[1])}</dd>
-					<dt class="text-muted-foreground">BBox</dt>
-					<dd class="tabular-nums">
-						{fmt(data.bbox[0], 3)}, {fmt(data.bbox[1], 3)} →
-						{fmt(data.bbox[2], 3)}, {fmt(data.bbox[3], 3)}
-					</dd>
 				</dl>
 			{/if}
 		</div>
-
-		{#if showMapColumn}
-			<div class="relative min-h-[420px]">
-				{#if showMap}
-					<MapPreview regionGeometry={geometry} {bufferGeometry} {bbox} {loading} />
-				{/if}
-				<!-- Labels the map as the SAVED region — so when you edit a different
-					kind, it's clear the map isn't your in-progress edit. -->
-				<span
-					class="bg-background/85 text-muted-foreground absolute top-3 left-3 z-10 rounded-md border px-2 py-1 text-xs font-medium backdrop-blur"
-				>
-					Current region
-				</span>
-			</div>
-		{/if}
 	</div>
 </ConfigSection>

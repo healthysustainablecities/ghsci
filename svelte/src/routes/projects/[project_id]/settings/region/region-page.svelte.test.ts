@@ -2,7 +2,7 @@ import { render } from 'vitest-browser-svelte';
 import { beforeEach, expect, test, vi } from 'vitest';
 import { QueryClient } from '@tanstack/svelte-query';
 
-// Controllable preview POST (hoisted so the mock factory can see it).
+// Controllable POST, routed by path (the page talks to three endpoints now).
 const { post } = vi.hoisted(() => ({ post: vi.fn() }));
 vi.mock('$lib/api/client', () => ({
 	api: {
@@ -20,27 +20,69 @@ vi.mock('$lib/components/widgets/MapPreview.svelte', async () => ({
 import Harness from './RegionPageTestHarness.svelte';
 import { projectStore } from '$lib/stores/project.svelte';
 
-function deferred<T>() {
-	let resolve!: (value: T) => void;
-	const promise = new Promise<T>((r) => (resolve = r));
-	return { promise, resolve };
-}
+const CANDIDATE = {
+	display_name: 'Las Palmas de Gran Canaria, Canarias, España',
+	osm_type: 'relation',
+	osm_id: 6543210,
+	country_code: 'ES',
+	place_type: 'administrative',
+	area_sqkm: 63
+};
 
-function ok(bbox: number[]) {
+function summary(extra: Record<string, unknown> = {}) {
 	return {
-		data: { kind: 'bounds', area_sqkm: 1, bbox, centroid: [0, 0] },
-		error: undefined
+		kind: 'place',
+		crs: 'EPSG:4326',
+		bbox: [-15.5, 28, -15.3, 28.2],
+		centroid: [-15.4, 28.1],
+		area_sqkm: 63,
+		provenance: { display_name: 'Saved boundary' },
+		...extra
 	};
 }
 
-async function fillBounds(
-	screen: ReturnType<typeof render>,
-	[minLon, minLat, maxLon, maxLat]: number[]
-) {
-	await screen.getByRole('spinbutton', { name: 'Min lon' }).fill(String(minLon));
-	await screen.getByRole('spinbutton', { name: 'Min lat' }).fill(String(minLat));
-	await screen.getByRole('spinbutton', { name: 'Max lon' }).fill(String(maxLon));
-	await screen.getByRole('spinbutton', { name: 'Max lat' }).fill(String(maxLat));
+/** Route the shared POST mock by path; `overrides` replaces one route's body. */
+function routePost(overrides: Record<string, unknown> = {}) {
+	post.mockImplementation((path: string, init?: { body?: Record<string, unknown> }) => {
+		if (path === '/api/v1/regions/place/search') {
+			return Promise.resolve(
+				overrides.search ?? { data: { candidates: [CANDIDATE], filtered_out: 0 }, error: undefined }
+			);
+		}
+		if (path === '/api/v1/regions/place/resolve') {
+			return Promise.resolve(
+				overrides.resolve ?? {
+					data: summary({
+						display_name: CANDIDATE.display_name,
+						osm_type: 'relation',
+						osm_id: 6543210,
+						region: {
+							kind: 'place',
+							query: CANDIDATE.display_name,
+							country_code: 'ES',
+							osm_type: 'relation',
+							osm_id: 6543210,
+							buffer_m: init?.body?.buffer_m ?? 1600
+						}
+					}),
+					error: undefined
+				}
+			);
+		}
+		return Promise.resolve(overrides.preview ?? { data: summary(), error: undefined });
+	});
+}
+
+function callsTo(path: string): number {
+	return post.mock.calls.filter((call) => call[0] === path).length;
+}
+
+function mount(queries: Record<string, unknown> = {}) {
+	return render(Harness, {
+		props: {
+			client: new QueryClient({ defaultOptions: { queries: { retry: false, ...queries } } })
+		}
+	});
 }
 
 beforeEach(() => {
@@ -48,71 +90,308 @@ beforeEach(() => {
 	post.mockReset();
 	projectStore.id = 'p-test';
 	projectStore.config.country = null;
-	projectStore.config.region = { kind: 'bounds' };
+	projectStore.config.region = { kind: 'place' };
 });
 
-test('place country selector reuses project country by default', async () => {
-	post.mockResolvedValue(ok([0, 0, 1, 1]));
-	projectStore.config.country = { code: 'ES' };
-	projectStore.config.region = { kind: 'place', query: 'Las Palmas' };
+test('picking a candidate applies it — there is no button to press', async () => {
+	routePost();
+	const screen = mount();
 
-	const screen = render(Harness, { client: new QueryClient() });
+	await screen.getByPlaceholder(/search for a city/i).fill('las palmas');
+	await screen.getByRole('option', { name: /Las Palmas de Gran Canaria/ }).click();
 
-	await expect.element(screen.getByText(/^ES$/)).toBeInTheDocument();
-	await expect.element(screen.getByRole('textbox', { name: 'Place' })).toHaveValue('Las Palmas');
+	await expect.poll(() => projectStore.config.region.osm_id).toBe(6543210);
+	expect(projectStore.config.region.kind).toBe('place');
+	// Resolved through the pinned lookup, and the country comes back with it.
+	expect(projectStore.config.country?.code).toBe('ES');
 });
 
-test('saved place country overrides project country in region settings', async () => {
-	post.mockResolvedValue(ok([0, 0, 1, 1]));
-	projectStore.config.country = { code: 'ES' };
-	projectStore.config.region = { kind: 'place', query: 'Turin', country_code: 'IT' };
-
-	const screen = render(Harness, { client: new QueryClient() });
-
-	await expect.element(screen.getByText(/^IT$/)).toBeInTheDocument();
-	await expect.element(screen.getByRole('textbox', { name: 'Place' })).toHaveValue('Turin');
-});
-
-test('a commit resolving after an external config change is dropped', async () => {
-	// The double-Update race is UI-guarded (the button is disabled while
-	// validating), so the reachable stale-commit path is an EXTERNAL config
-	// reassignment — hydrate()/open() replacing the whole config object — landing
-	// while a preview is still in flight. The id/configRef guard must drop the
-	// stale write.
-	const a = deferred<ReturnType<typeof ok>>();
-	post.mockReturnValueOnce(a.promise);
-
-	const screen = render(Harness, { client: new QueryClient() });
-
-	// Update region A → its preview POST is left pending.
-	await fillBounds(screen, [-1, -1, 1, 1]);
-	await screen.getByRole('button', { name: /update/i }).click();
-	expect(post).toHaveBeenCalledTimes(1);
-
-	// External reassignment (mimics ProjectStore.hydrate()/open() swapping the
-	// whole config to a different region) while A's preview is pending.
-	projectStore.config = {
-		...projectStore.config,
-		region: { kind: 'bounds', bbox: [9, 9, 10, 10] }
+test('a buffer change does not go back to the geocoder', async () => {
+	routePost();
+	projectStore.config.region = {
+		kind: 'place',
+		query: 'Las Palmas',
+		osm_type: 'relation',
+		osm_id: 6543210,
+		buffer_m: 1600
 	};
+	const screen = mount();
 
-	// A's preview now resolves — it must NOT overwrite the externally-set region.
-	a.resolve(ok([-1, -1, 1, 1]));
-	await new Promise((r) => setTimeout(r, 50));
-	expect(projectStore.config.region.bbox).toEqual([9, 9, 10, 10]);
+	await expect.poll(() => callsTo('/api/v1/regions/preview')).toBeGreaterThan(0);
+	const resolvesBefore = callsTo('/api/v1/regions/place/resolve');
+
+	const buffer = screen.getByRole('spinbutton');
+	await buffer.fill('800');
+	// Typing is not a choice; leaving the field is — the control commits on blur.
+	(buffer.element() as HTMLElement).blur();
+
+	await expect.poll(() => projectStore.config.region.buffer_m).toBe(800);
+	// The pin and the query are unchanged, so nothing about the boundary needs
+	// re-deciding — only the halo around it.
+	expect(callsTo('/api/v1/regions/place/resolve')).toBe(resolvesBefore);
 });
 
-test('repeat Update of the same region re-validates against the backend (staleTime:0)', async () => {
-	post.mockResolvedValue(ok([-1, -1, 1, 1]));
+test('a failed apply leaves the saved region alone', async () => {
+	routePost({
+		resolve: {
+			data: undefined,
+			error: { detail: 'Nominatim found no match' },
+			response: { status: 400 }
+		}
+	});
+	projectStore.config.region = { kind: 'bounds', bbox: [0, 0, 1, 1] };
+	const screen = mount();
 
-	const screen = render(Harness, { client: new QueryClient() });
-	await fillBounds(screen, [-1, -1, 1, 1]);
+	await screen.getByPlaceholder(/search for a city/i).fill('las palmas');
+	await screen.getByRole('option', { name: /Las Palmas de Gran Canaria/ }).click();
 
-	await screen.getByRole('button', { name: /update/i }).click();
-	await expect.poll(() => post.mock.calls.length).toBe(1);
+	await expect.element(screen.getByText(/nominatim found no match/i)).toBeInTheDocument();
+	expect(projectStore.config.region.kind).toBe('bounds');
+});
 
-	// Same region again → with staleTime:0 the commit gate must still POST (a
-	// cached display result is not a substitute for re-validation).
-	await screen.getByRole('button', { name: /update/i }).click();
-	await expect.poll(() => post.mock.calls.length).toBe(2);
+test('Restore puts back the pinned place that was applied before', async () => {
+	// The plan's named case, and the one with a trap: restoring a place goes back
+	// through the geocoder, so the pin has to survive the round trip. A `bounds`
+	// region would never exercise that path.
+	const TURIN = {
+		display_name: 'Torino, Piemonte, Italia',
+		osm_type: 'relation',
+		osm_id: 999,
+		country_code: 'IT',
+		place_type: 'administrative',
+		area_sqkm: 130
+	};
+	post.mockImplementation((path: string, init?: { body?: Record<string, unknown> }) => {
+		if (path === '/api/v1/regions/place/search') {
+			const q = String(init?.body?.query ?? '');
+			return Promise.resolve({
+				data: { candidates: q.includes('tor') ? [TURIN] : [CANDIDATE], filtered_out: 0 },
+				error: undefined
+			});
+		}
+		if (path === '/api/v1/regions/place/resolve') {
+			const osmId = init?.body?.osm_id as number;
+			const place = osmId === TURIN.osm_id ? TURIN : CANDIDATE;
+			return Promise.resolve({
+				data: summary({
+					osm_type: 'relation',
+					osm_id: osmId,
+					region: {
+						kind: 'place',
+						query: place.display_name,
+						country_code: place.country_code,
+						osm_type: 'relation',
+						osm_id: osmId,
+						buffer_m: init?.body?.buffer_m ?? 1600
+					}
+				}),
+				error: undefined
+			});
+		}
+		return Promise.resolve({ data: summary(), error: undefined });
+	});
+	projectStore.config.region = {
+		kind: 'place',
+		query: TURIN.display_name,
+		country_code: 'IT',
+		osm_type: 'relation',
+		osm_id: TURIN.osm_id,
+		buffer_m: 1600
+	};
+	projectStore.config.country = { code: 'IT' };
+	const screen = mount();
+
+	await screen.getByPlaceholder(/search for a city/i).fill('las palmas');
+	await screen.getByRole('option', { name: /Las Palmas de Gran Canaria/ }).click();
+	await expect.poll(() => projectStore.config.region.osm_id).toBe(CANDIDATE.osm_id);
+	expect(projectStore.config.country?.code).toBe('ES');
+
+	await screen.getByRole('button', { name: /restore/i }).click();
+
+	await expect.poll(() => projectStore.config.region.osm_id).toBe(TURIN.osm_id);
+	expect(projectStore.config.region.kind).toBe('place');
+	// The apply announced "Project country is now ES"; undoing it has to undo that
+	// too, or the toast stays true after the thing that caused it is gone.
+	expect(projectStore.config.country?.code).toBe('IT');
+});
+
+test('a fresh project offers nothing to restore, even after its first apply', async () => {
+	routePost();
+	const screen = mount();
+
+	// `{kind:'place'}` with no query is what a new project starts with. Applying
+	// the FIRST region is what would arm Restore, and replaying that bare region
+	// would POST an empty query — so the offer must not appear even then.
+	await screen.getByPlaceholder(/search for a city/i).fill('las palmas');
+	await screen.getByRole('option', { name: /Las Palmas de Gran Canaria/ }).click();
+	await expect.poll(() => projectStore.config.region.osm_id).toBe(6543210);
+
+	await expect.element(screen.getByRole('button', { name: /restore/i })).not.toBeInTheDocument();
+});
+
+test('Re-check does not offer to restore the region it just re-checked', async () => {
+	// Re-check re-applies what is already current. Arming Restore there produces a
+	// banner that undoes nothing and re-arms itself on every click.
+	routePost();
+	projectStore.config.region = { kind: 'file', path: '/uploads/boundary.gpkg' };
+	const screen = mount();
+
+	await expect.poll(() => callsTo('/api/v1/regions/preview')).toBeGreaterThan(0);
+	await screen.getByRole('button', { name: /re-check/i }).click();
+	await expect.poll(() => callsTo('/api/v1/regions/preview')).toBeGreaterThan(1);
+
+	await expect.element(screen.getByRole('button', { name: /restore/i })).not.toBeInTheDocument();
+});
+
+test('a failed Restore keeps the offer, so the way back is not lost', async () => {
+	// Clearing the offer up front made one transient geocoder failure the thing
+	// that destroyed the only route back to the previous study area.
+	let resolveFails = false;
+	post.mockImplementation((path: string, init?: { body?: Record<string, unknown> }) => {
+		if (path === '/api/v1/regions/place/search') {
+			return Promise.resolve({
+				data: { candidates: [CANDIDATE], filtered_out: 0 },
+				error: undefined
+			});
+		}
+		if (path === '/api/v1/regions/place/resolve') {
+			if (resolveFails) {
+				return Promise.resolve({
+					data: undefined,
+					error: { detail: 'Nominatim unreachable' },
+					response: { status: 503 }
+				});
+			}
+			return Promise.resolve({
+				data: summary({
+					osm_type: 'relation',
+					osm_id: init?.body?.osm_id as number,
+					region: {
+						kind: 'place',
+						query: CANDIDATE.display_name,
+						country_code: 'ES',
+						osm_type: 'relation',
+						osm_id: init?.body?.osm_id as number,
+						buffer_m: 1600
+					}
+				}),
+				error: undefined
+			});
+		}
+		return Promise.resolve({ data: summary(), error: undefined });
+	});
+	projectStore.config.region = {
+		kind: 'place',
+		query: 'Torino, Piemonte, Italia',
+		osm_type: 'relation',
+		osm_id: 999,
+		buffer_m: 1600
+	};
+	const screen = mount();
+
+	await screen.getByPlaceholder(/search for a city/i).fill('las palmas');
+	await screen.getByRole('option', { name: /Las Palmas de Gran Canaria/ }).click();
+	await expect.poll(() => projectStore.config.region.osm_id).toBe(CANDIDATE.osm_id);
+
+	resolveFails = true;
+	await screen.getByRole('button', { name: /restore/i }).click();
+	await expect.element(screen.getByText(/nominatim unreachable/i)).toBeInTheDocument();
+
+	// Still offered, because the previous region is still the one to go back to.
+	await expect.element(screen.getByRole('button', { name: /restore/i })).toBeInTheDocument();
+});
+
+test('Re-select the place sends focus to the search field', async () => {
+	// The not-pinned state's only affordance. It focuses an id, so the id has to
+	// resolve — when it did not, the control was inert and nothing said so.
+	routePost();
+	projectStore.config.region = { kind: 'place', query: 'Las Palmas' };
+	const screen = mount();
+
+	await expect.poll(() => callsTo('/api/v1/regions/preview')).toBeGreaterThan(0);
+	await screen.getByRole('button', { name: /re-select the place/i }).click();
+
+	const field = screen.getByPlaceholder(/search for a city/i);
+	await expect.poll(() => document.activeElement).toBe(field.element());
+});
+
+test('an apply superseded mid-flight does not overwrite the newer one', async () => {
+	// While an apply is in flight every other control disables itself, so the one
+	// gesture that stays open is searching again — which is exactly what a user
+	// does when a slow geocoder makes them doubt the first pick. The token is what
+	// keeps the abandoned resolve from landing on top of the newer one.
+	const PROVINCE = {
+		display_name: 'Las Palmas, Canarias, España',
+		osm_type: 'relation',
+		osm_id: 111,
+		country_code: 'ES',
+		place_type: 'province',
+		area_sqkm: 4065
+	};
+	let releaseFirst: (value: unknown) => void = () => {};
+	const held = new Promise((resolve) => (releaseFirst = resolve));
+	post.mockImplementation((path: string, init?: { body?: Record<string, unknown> }) => {
+		if (path === '/api/v1/regions/place/search') {
+			const q = String(init?.body?.query ?? '');
+			return Promise.resolve({
+				data: {
+					candidates: q.includes('gran') ? [CANDIDATE] : [PROVINCE],
+					filtered_out: 0
+				},
+				error: undefined
+			});
+		}
+		if (path === '/api/v1/regions/place/resolve') {
+			const osmId = init?.body?.osm_id as number;
+			const body = {
+				data: summary({
+					osm_type: 'relation',
+					osm_id: osmId,
+					region: {
+						kind: 'place',
+						query: CANDIDATE.display_name,
+						osm_type: 'relation',
+						osm_id: osmId,
+						buffer_m: 1600
+					}
+				}),
+				error: undefined
+			};
+			return osmId === PROVINCE.osm_id ? held.then(() => body) : Promise.resolve(body);
+		}
+		return Promise.resolve({ data: summary(), error: undefined });
+	});
+	const screen = mount();
+
+	const field = screen.getByPlaceholder(/search for a city/i);
+	await field.fill('las palmas');
+	await screen.getByRole('option', { name: /Las Palmas Canarias/ }).click();
+
+	// Its resolve is still hanging; search again and take a different place.
+	await field.fill('gran canaria');
+	await screen.getByRole('option', { name: /Las Palmas de Gran Canaria/ }).click();
+	await expect.poll(() => projectStore.config.region.osm_id).toBe(CANDIDATE.osm_id);
+
+	// The abandoned resolve lands LAST and must be dropped, not written.
+	releaseFirst(null);
+	await new Promise((r) => setTimeout(r, 80));
+	expect(projectStore.config.region.osm_id).toBe(CANDIDATE.osm_id);
+});
+
+test('Re-check re-validates the saved region', async () => {
+	routePost();
+	projectStore.config.region = { kind: 'file', path: '/uploads/boundary.gpkg' };
+	// `staleTime: Infinity` by DEFAULT, so only the explicit `staleTime: 0` on the
+	// re-check's own fetch can reach the backend. Under the client default of 0
+	// this test passes whether that line is there or not.
+	const screen = mount({ staleTime: Infinity });
+
+	await expect.poll(() => callsTo('/api/v1/regions/preview')).toBeGreaterThan(0);
+	const before = callsTo('/api/v1/regions/preview');
+
+	await screen.getByRole('button', { name: /re-check/i }).click();
+
+	// A file's bytes can change at the same path, so the check must reach the
+	// backend rather than answer from the query cache.
+	await expect.poll(() => callsTo('/api/v1/regions/preview')).toBeGreaterThan(before);
 });

@@ -40,7 +40,7 @@ describe('project readiness', () => {
 		expect(readiness.missingRequired[0]).toMatchObject({
 			severity: 'warning',
 			guidanceTitle: 'Study area required',
-			guidanceMessage: 'Define and update the study area before building the map.'
+			guidanceMessage: 'Define the study area before building the map.'
 		});
 		// Relative: readiness is a pure module and must not depend on which project
 		// is open — the consumer prefixes with projectPath().
