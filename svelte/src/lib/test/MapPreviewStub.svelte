@@ -2,6 +2,7 @@
 	// Test stub for MapPreview — renders nothing (no MapLibre/WebGL) but accepts
 	// the same props so mocking it in component tests is warning-free.
 	let {
+		map = $bindable(),
 		geometry = null,
 		regionGeometry = null,
 		bufferGeometry = null,
@@ -10,8 +11,10 @@
 		attribution = 'default',
 		interactive = true,
 		fit = undefined,
+		refit = true,
 		class: className = ''
 	}: {
+		map?: unknown;
 		geometry?: unknown;
 		regionGeometry?: unknown;
 		bufferGeometry?: unknown;
@@ -20,6 +23,7 @@
 		attribution?: string;
 		interactive?: boolean;
 		fit?: unknown;
+		refit?: boolean;
 		class?: string;
 	} = $props();
 </script>
@@ -30,5 +34,6 @@
 	data-attribution={attribution}
 	data-interactive={interactive}
 	data-fit={fit ? JSON.stringify(fit) : ''}
+	data-refit={refit}
 	class={className}
 ></div>

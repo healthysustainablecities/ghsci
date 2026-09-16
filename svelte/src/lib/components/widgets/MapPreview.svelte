@@ -29,6 +29,7 @@
 	// curtain fades out — so the world→region jump and the tile pop-in are never
 	// seen. A re-fetch shows a lighter blur instead, keeping the map visible.
 	let {
+		map = $bindable(),
 		regionGeometry = null,
 		bufferGeometry = null,
 		bbox = null,
@@ -38,8 +39,13 @@
 		interactive = true,
 		attribution = 'default',
 		attributionPosition = 'bottom-right',
+		refit = true,
 		class: className
 	}: {
+		/** The live MapLibre instance, for a sibling that needs to attach to it
+		 *  (the region draw tool). Read-only in practice: this component owns the
+		 *  lifecycle and nothing outside it should assign one. */
+		map?: MlMap;
 		regionGeometry?: GeoJSON.Geometry | null;
 		bufferGeometry?: GeoJSON.Geometry | null;
 		bbox?: [number, number, number, number] | null;
@@ -55,11 +61,14 @@
 		 *  so a bottom-corner icon floats on flat background with nothing to credit;
 		 *  it goes top-left, on the map itself. */
 		attributionPosition?: 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
+		/** Frame the camera on a new bbox. Turn it OFF for a boundary the user just
+		 *  drew: they are looking at the shape they made, and re-fitting would pull
+		 *  the view out from under the cursor the moment they finish. */
+		refit?: boolean;
 		class?: string;
 	} = $props();
 
 	let container: HTMLDivElement;
-	let map: MlMap | undefined = $state();
 	let ready = $state(false);
 	// Bumped on every `style.load`. A basemap swap wipes the style's sources and
 	// layers, so the AOI effect below depends on this to re-add its own after one.
@@ -110,6 +119,10 @@
 		});
 		return () => {
 			cancelled = true;
+			// Clear the binding BEFORE removing it: a sibling that still holds this
+			// instance (the draw tool) would otherwise act on a destroyed map, and
+			// sibling teardown order is not guaranteed.
+			map = undefined;
 			m?.remove();
 		};
 	});
@@ -163,7 +176,7 @@
 				paint: aoiRegionLinePaint(true, undefined, themeStore.resolved)
 			});
 		}
-		camera.sync(map, bbox, 'preview', {
+		camera.sync(map, refit ? bbox : null, 'preview', {
 			loading,
 			fit: {
 				padding: fit.padding ?? 40,
@@ -193,7 +206,11 @@
 		<div
 			class={cn(
 				'absolute inset-0 flex items-center justify-center rounded-lg border transition-all duration-500',
-				curtainHidden ? 'pointer-events-none opacity-0' : 'opacity-100',
+				curtainHidden ? 'opacity-0' : 'opacity-100',
+				// Click-through as soon as the map beneath is real: only the FIRST
+				// paint's opaque curtain should block, and a refetch veil that eats
+				// the opening click of a drawing is indistinguishable from a dead map.
+				camera.revealed && 'pointer-events-none',
 				camera.revealed && loading ? 'bg-background/50 backdrop-blur-sm' : 'bg-card'
 			)}
 			role="status"
