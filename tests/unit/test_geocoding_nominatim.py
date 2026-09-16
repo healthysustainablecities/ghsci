@@ -449,3 +449,308 @@ def test_retry_after_floors_the_backoff_delay(
     _geocoder(max_retries=2).geocode("Las Palmas")
 
     assert slept == [7.0]
+
+
+class _DictCache:
+    """Minimal ``Cache`` (get/set) so tests can see which keys were written."""
+
+    def __init__(self) -> None:
+        self.store: dict[str, Any] = {}
+
+    def get(self, key: str) -> Any | None:
+        return self.store.get(key)
+
+    def set(self, key: str, value: Any, timeout: int | None = None) -> bool | None:
+        self.store[key] = value
+        return True
+
+
+@pytest.mark.unit
+def test_search_returns_areal_candidates_and_counts_the_rest(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The picker needs both halves: what can be chosen, and how many matches
+    were dropped for having no boundary — the second is the difference between
+    "no such place" and "narrow the query"."""
+
+    _capture_get(monkeypatch, [_FakeResponse(content=_FIXTURE_BYTES)])
+    found = _geocoder().search("Las Palmas de Gran Canaria", country_code="ES")
+
+    # The fixture's first result is a Point (a place node), the second the
+    # administrative MultiPolygon.
+    assert found.filtered_out == 1
+    assert len(found.candidates) == 1
+    candidate = found.candidates[0]
+    assert candidate.osm_type == "relation"
+    assert candidate.osm_id == 6543210
+    # `addresstype`, not `type`. Real Nominatim answers "administrative" in
+    # `type` for BOTH the Las Palmas municipality and the province of the same
+    # name; only `addresstype` tells them apart, which is the disambiguation the
+    # picker row exists to show. The fixture carries both, and they differ.
+    assert candidate.place_type == "city"
+    assert candidate.geojson_geometry["type"] == "MultiPolygon"
+
+
+@pytest.mark.unit
+def test_filtered_out_counts_the_dropped_results_not_the_kept_ones(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The one payload that tells the two apart: several matches, none areal.
+    That is the state the picker branches on — "N places matched but none has a
+    boundary" rather than "no places match" — and with one-areal-one-point
+    fixtures `len(results) - len(candidates)` and `len(candidates)` agree."""
+
+    payload = json.dumps(
+        [
+            {
+                "osm_type": "node",
+                "osm_id": index,
+                "addresstype": "suburb",
+                "display_name": f"Main Street {index}",
+                "geojson": {"type": "Point", "coordinates": [0.0, 0.0]},
+            }
+            for index in range(3)
+        ]
+    ).encode()
+    _capture_get(monkeypatch, [_FakeResponse(content=payload)])
+    found = _geocoder().search("main street")
+
+    assert found.candidates == ()
+    assert found.filtered_out == 3
+
+
+@pytest.mark.unit
+def test_search_returns_empty_rather_than_raising(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Unlike ``geocode``, a search that matches nothing is a RESULT. A picker
+    calls this per keystroke; raising would make "still typing" an error."""
+
+    _capture_get(monkeypatch, [_FakeResponse(content=b"[]")])
+    found = _geocoder().search("qqqqqq")
+
+    assert found.candidates == ()
+    assert found.filtered_out == 0
+
+
+@pytest.mark.unit
+def test_search_simplifies_its_geometry_and_geocode_does_not(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The authoritative request must stay byte-identical: `geocode` and
+    `search` share a cache namespace version, so a simplified boundary leaking
+    into the geocode path would be unretirable."""
+
+    calls = _capture_get(
+        monkeypatch,
+        [
+            _FakeResponse(content=_FIXTURE_BYTES),
+            _FakeResponse(content=_FIXTURE_BYTES),
+        ],
+    )
+    geocoder = _geocoder()
+    geocoder.search("Las Palmas", limit=5)
+    geocoder.geocode("Las Palmas")
+
+    assert calls[0]["params"]["polygon_threshold"] > 0
+    assert calls[0]["params"]["limit"] == 5
+    assert "polygon_threshold" not in calls[1]["params"]
+    assert calls[1]["params"]["limit"] == 10
+
+
+@pytest.mark.unit
+def test_search_and_geocode_do_not_share_cache_entries(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Same query, different payloads (many simplified candidates vs one
+    authoritative boundary) — one must never be served for the other."""
+
+    calls = _capture_get(
+        monkeypatch,
+        [
+            _FakeResponse(content=_FIXTURE_BYTES),
+            _FakeResponse(content=_FIXTURE_BYTES),
+        ],
+    )
+    cache = _DictCache()
+    geocoder = _geocoder(cache=cache)
+
+    geocoder.search("Las Palmas")
+    geocoder.geocode("Las Palmas")
+    assert len(calls) == 2  # neither answered from the other's entry
+
+    prefixes = {key.split(":", 1)[0] for key in cache.store}
+    assert prefixes == {"geocode_search", "geocode"}
+
+    # Both are now warm: a repeat of either costs no request.
+    geocoder.search("Las Palmas")
+    geocoder.geocode("Las Palmas")
+    assert len(calls) == 2
+
+
+@pytest.mark.unit
+def test_pinned_lookup_ignores_a_stale_which_result(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A draft saved before pinning can still carry `which_result`. /lookup
+    answers with exactly one row, so honouring the index would raise for a
+    boundary we can resolve exactly — the pin IS the disambiguation."""
+
+    body = json.dumps(
+        [
+            {
+                "osm_type": "relation",
+                "osm_id": 6543210,
+                "display_name": "Las Palmas de Gran Canaria",
+                "geojson": {
+                    "type": "Polygon",
+                    "coordinates": [[[0, 0], [0, 1], [1, 1], [1, 0], [0, 0]]],
+                },
+            }
+        ]
+    ).encode("utf-8")
+    calls = _capture_get(monkeypatch, [_FakeResponse(content=body)])
+
+    result = _geocoder().geocode(
+        "Las Palmas", which_result=3, osm_type="relation", osm_id=6543210
+    )
+
+    assert calls[0]["url"].endswith("/lookup")
+    assert result.osm_id == 6543210
+
+
+@pytest.mark.unit
+def test_pinned_cache_key_ignores_which_result(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Otherwise one boundary gets two cache entries and a legacy draft pays a
+    second trip through the 1 req/s throttle for bytes we already hold."""
+
+    body = json.dumps(
+        [
+            {
+                "osm_type": "relation",
+                "osm_id": 6543210,
+                "display_name": "Las Palmas de Gran Canaria",
+                "geojson": {
+                    "type": "Polygon",
+                    "coordinates": [[[0, 0], [0, 1], [1, 1], [1, 0], [0, 0]]],
+                },
+            }
+        ]
+    ).encode("utf-8")
+    calls = _capture_get(monkeypatch, [_FakeResponse(content=body)])
+    geocoder = _geocoder(cache=_DictCache())
+
+    geocoder.geocode("x", which_result=2, osm_type="relation", osm_id=6543210)
+    geocoder.geocode("x", which_result=None, osm_type="relation", osm_id=6543210)
+
+    assert len(calls) == 1
+
+
+@pytest.mark.unit
+def test_search_sheds_instead_of_queueing_behind_the_throttle() -> None:
+    """The request lock is held for >= the throttle interval. A keystroke-rate
+    caller that waits on it is already superseded, and FastAPI will not cancel
+    it on disconnect — so it sheds as an unavailable, not a queued second."""
+
+    geocoder = _geocoder()
+    geocoder._request_lock.acquire()
+    try:
+        with pytest.raises(GeocodingUnavailable):
+            geocoder.search("Las Palmas")
+    finally:
+        geocoder._request_lock.release()
+
+
+@pytest.mark.unit
+def test_search_spends_one_short_attempt_while_it_holds_the_lock(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A search runs INSIDE the process-wide request lock, and `geocode()` and
+    `reverse_country_code()` take that lock untimed. On the authoritative budget
+    one keystroke answered `429 Retry-After: 300` would sleep 300 s three times
+    before releasing — `retry_transient` treats `Retry-After` as a floor that
+    `maximum_delay_seconds` deliberately does not cap — hanging the very resolve
+    the picker is about to need. One attempt, short timeout: shed, do not queue."""
+
+    calls = _capture_get(
+        monkeypatch,
+        [_FakeResponse(429, b"", {"retry-after": "300"}) for _ in range(4)],
+    )
+    with pytest.raises(GeocodingUnavailable):
+        _geocoder().search("Las Palmas")
+
+    assert len(calls) == 1
+    assert calls[0]["timeout"] < 30.0
+
+
+@pytest.mark.unit
+def test_geocode_keeps_the_full_retry_budget(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The bound above is for the keystroke path only. An authoritative resolve
+    is worth retrying — it is one request the user is waiting on, not one of
+    twenty they typed past."""
+
+    calls = _capture_get(
+        monkeypatch,
+        [_FakeResponse(503, b"") for _ in range(4)],
+    )
+    with pytest.raises(GeocodingUnavailable):
+        _geocoder().geocode("Las Palmas")
+
+    assert len(calls) == 4
+
+
+@pytest.mark.unit
+def test_a_cached_search_answers_without_taking_the_request_lock(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Re-typing a query already in the cache must not shed. The bytes are held;
+    waiting 0.5 s for a lock a resolve is holding, then answering 503, would make
+    the picker fail hardest exactly when it has the answer."""
+
+    geocoder = _geocoder(cache=_DictCache())
+    _capture_get(monkeypatch, [_FakeResponse(content=_FIXTURE_BYTES)])
+    warm = geocoder.search("Las Palmas de Gran Canaria")
+
+    geocoder._request_lock.acquire()
+    try:
+        again = geocoder.search("Las Palmas de Gran Canaria")
+    finally:
+        geocoder._request_lock.release()
+
+    assert again == warm
+
+
+@pytest.mark.unit
+def test_candidate_bbox_is_reordered_to_lon_lat(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Nominatim ships `[south, north, west, east]`; every other bbox in GHSCI
+    is `(min_lon, min_lat, max_lon, max_lat)`."""
+
+    body = json.dumps(
+        [
+            {
+                "osm_type": "relation",
+                "osm_id": 1,
+                "display_name": "Somewhere",
+                "boundingbox": ["28.0", "28.2", "-15.5", "-15.3"],
+                "addresstype": "city",
+                "address": {"country_code": "es"},
+                "geojson": {
+                    "type": "Polygon",
+                    "coordinates": [[[0, 0], [0, 1], [1, 1], [1, 0], [0, 0]]],
+                },
+            }
+        ]
+    ).encode("utf-8")
+    _capture_get(monkeypatch, [_FakeResponse(content=body)])
+
+    candidate = _geocoder().search("Somewhere").candidates[0]
+
+    assert candidate.bbox == (-15.5, 28.0, -15.3, 28.2)
+    assert candidate.place_type == "city"
+    assert candidate.country_code == "ES"

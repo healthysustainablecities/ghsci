@@ -74,6 +74,25 @@ class RegionResolutionError(ProblemError):
     problem_title = "Region could not be resolved"
 
 
+class GeocoderUnavailableError(ProblemError):
+    """The geocoding provider could not be reached.
+
+    Separate from :class:`RegionResolutionError` on purpose. That one is a 400
+    meaning "this region cannot be resolved", which the client's retry policy
+    correctly skips; a provider outage is transient, is nobody's input error,
+    and a place picker must be able to say "try again" rather than printing the
+    upstream URL. 503 + ``Retry-After`` is what makes the shared retry helper do
+    the right thing without the UI special-casing a message.
+    """
+
+    http_status = 503
+    problem_code = "geocoder_unavailable"
+    problem_title = "Place search is temporarily unavailable"
+
+    def problem_headers(self) -> dict[str, str] | None:
+        return {"Retry-After": "2"}
+
+
 class ActiveWorkflowConflictError(ProblemError):
     """A workflow is already in flight for this project and scenario.
 
