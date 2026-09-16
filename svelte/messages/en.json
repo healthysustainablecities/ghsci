@@ -58,5 +58,22 @@
 	"auth_unavailable_description": "The application could not verify your session. Your project data remains hidden until the connection is restored.",
 	"try_again": "Try again",
 	"trying_again": "Trying again…",
-	"legend_overview_unbaked": "zoom in to see this indicator — overview blocks cannot show it"
+	"legend_overview_unbaked": "zoom in to see this indicator — overview blocks cannot show it",
+	"settings_breadcrumb_label": "Breadcrumb",
+	"settings_breadcrumb_overview": "Project overview",
+	"settings_breadcrumb_settings": "Settings",
+	"settings_next_step_label": "Setup navigation",
+	"settings_next_step_next": "Next: {section}",
+	"settings_next_step_finish_here": "Finish this section to complete setup.",
+	"settings_next_step_complete": "Setup complete",
+	"settings_next_step_analysis": "Go to Analysis",
+	"settings_sections_label": "Settings sections",
+	"settings_setup_progress": "{done} of {total} required",
+	"settings_sync_saved": "Changes saved",
+	"settings_sync_saving": "Autosaving…",
+	"settings_sync_error": "Sync error",
+	"settings_status_required": "Required",
+	"settings_status_check": "Check",
+	"settings_status_optional": "Optional",
+	"settings_section_aria": "{section}, {status}"
 }

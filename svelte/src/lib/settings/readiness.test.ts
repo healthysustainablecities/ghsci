@@ -38,7 +38,6 @@ describe('project readiness', () => {
 		expect(readiness.complete).toBe(false);
 		expect(readiness.missingRequired.map((section) => section.slug)).toEqual(['region']);
 		expect(readiness.missingRequired[0]).toMatchObject({
-			marker: '*',
 			severity: 'warning',
 			guidanceTitle: 'Study area required',
 			guidanceMessage: 'Define and update the study area before building the map.'
@@ -117,7 +116,6 @@ describe('project readiness', () => {
 		expect(readiness.missingRequired.map((section) => section.slug)).toEqual(['region']);
 		expect(readiness.warnings.map((section) => section.slug)).toEqual(['gtfs']);
 		expect(readiness.warnings[0]).toMatchObject({
-			marker: '•',
 			guidanceTitle: 'Public transport needs attention'
 		});
 	});
