@@ -188,7 +188,7 @@
 </svelte:head>
 
 <ConfigSection
-	title="Project maintenance"
+	title="Maintenance"
 	description="Audit, reset, or delete data belonging to this project. Deployment-wide storage and reset controls are available in Administration."
 	error={pageError}
 >

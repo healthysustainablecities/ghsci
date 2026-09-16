@@ -60,3 +60,32 @@ test('the application shell exposes locale, landmark, and keyboard bypass contra
 	await page.keyboard.press('Enter');
 	await expect(page.getByRole('main')).toBeFocused();
 });
+
+test('settings keeps both directions on screen without scrolling', async ({ page }) => {
+	// The defect this replaced: ONE bar at the end of the content carried both
+	// directions, so the only exit from settings and the primary forward action
+	// were both below the fold — 316px down on Region, 1314px on Indicators — and
+	// the sidebar's progress meter had scrolled away by the time you reached them.
+	await installArtifactFixture(page, ARTIFACT_SCENARIOS.ready_to_run);
+	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/settings/indicators`);
+
+	const back = page.getByTestId('settings-breadcrumb-back');
+	const forward = page.getByTestId('settings-next-step');
+	const sidebar = page.getByRole('navigation', { name: 'Settings sections' });
+
+	// Without touching the scroll position. `toBeInViewport` is the whole claim:
+	// asserting visibility alone passes for an element a page-and-a-half down.
+	await expect(back).toBeInViewport();
+	await expect(forward).toBeInViewport();
+	await expect(sidebar).toBeInViewport();
+
+	// And they stay put once the pane is scrolled to its end.
+	await page.locator('main').evaluate((el) => el.scrollTo(0, el.scrollHeight));
+	await expect(back).toBeInViewport();
+	await expect(forward).toBeInViewport();
+	await expect(sidebar).toBeInViewport();
+
+	// Back belongs to the breadcrumb now; a back link in the bottom bar would put
+	// both directions in one strip again.
+	await expect(forward.getByRole('link', { name: /project overview/i })).toHaveCount(0);
+});
