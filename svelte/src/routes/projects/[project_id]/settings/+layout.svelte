@@ -9,6 +9,7 @@
 	import { settingsSections } from '$lib/settings/sections';
 	import { projectStore } from '$lib/stores/project.svelte';
 	import { cn } from '$lib/utils';
+	import * as m from '$lib/paraglide/messages';
 	import type { Snippet } from 'svelte';
 
 	let { children }: { children: Snippet } = $props();
@@ -25,10 +26,10 @@
 	);
 	const syncLabel = $derived(
 		projectStore.syncStatus === 'synced'
-			? 'Changes saved'
+			? m.settings_sync_saved()
 			: projectStore.syncStatus === 'saving'
-				? 'Autosaving…'
-				: 'Sync error'
+				? m.settings_sync_saving()
+				: m.settings_sync_error()
 	);
 
 	// Settings actions are inline in each section body — no top-bar action here.
@@ -68,34 +69,33 @@
 			 because eleven sections plus the meter can outgrow a short viewport. -->
 		<nav
 			class="w-full shrink-0 lg:sticky lg:top-11 lg:max-h-[calc(100dvh-8rem)] lg:w-52 lg:overflow-y-auto"
-			aria-label="Settings sections"
+			aria-label={m.settings_sections_label()}
 		>
 			<div class="space-y-5">
-				<section>
-					<div class="flex items-center justify-between gap-3">
-						<h3 class="text-muted-foreground text-xs font-semibold tracking-wide uppercase">
-							Project setup
-						</h3>
-						<span class="text-muted-foreground text-xs tabular-nums">
-							{readiness.completedRequiredCount}/{readiness.requiredCount}
-						</span>
-					</div>
-					<!-- The numeral above and the bar below already say this; a sentence
-					 spelling it out a third time is three tellings in one 200px column. -->
-					<div class="bg-muted mt-2 h-1.5 overflow-hidden rounded-full">
-						<div
-							class={cn(
-								'h-full rounded-full transition-all',
-								readiness.complete ? 'bg-ok' : 'bg-attention'
-							)}
-							style={`width: ${(readiness.completedRequiredCount / readiness.requiredCount) * 100}%`}
-						></div>
-					</div>
-				</section>
+				{#if !readiness.complete}
+					<!-- Only while there is something left to do. Finished, the pinned bar
+						 already says "Setup complete", and a full green meter is a
+						 permanent congratulation taking 60px off the top of the rail.
+						 The label names its own referent: the list below has twelve
+						 entries and "4/4" never said which four it counted. -->
+					<section>
+						<p class="text-muted-foreground text-xs">
+							{m.settings_setup_progress({
+								done: String(readiness.completedRequiredCount),
+								total: String(readiness.requiredCount)
+							})}
+						</p>
+						<div class="bg-muted mt-2 h-1.5 overflow-hidden rounded-full">
+							<div
+								class="bg-attention h-full rounded-full transition-all"
+								style={`width: ${(readiness.completedRequiredCount / readiness.requiredCount) * 100}%`}
+							></div>
+						</div>
+					</section>
+				{/if}
 
-				<h3 class="text-muted-foreground mb-3 text-xs font-semibold tracking-wide uppercase">
-					Settings
-				</h3>
+				<!-- No "Settings" heading: the breadcrumb above says it, and this list is
+					 already a `nav` labelled "Settings sections". -->
 				<ul class="space-y-1">
 					{#each settingsSections as s (s.slug)}
 						{@const href = settingsHref(projectStore.id, s.slug)}

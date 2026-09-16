@@ -66,5 +66,10 @@
 	"settings_next_step_next": "Next: {section}",
 	"settings_next_step_finish_here": "Finish this section to complete setup.",
 	"settings_next_step_complete": "Setup complete",
-	"settings_next_step_analysis": "Go to Analysis"
+	"settings_next_step_analysis": "Go to Analysis",
+	"settings_sections_label": "Settings sections",
+	"settings_setup_progress": "{done} of {total} required",
+	"settings_sync_saved": "Changes saved",
+	"settings_sync_saving": "Autosaving…",
+	"settings_sync_error": "Sync error"
 }

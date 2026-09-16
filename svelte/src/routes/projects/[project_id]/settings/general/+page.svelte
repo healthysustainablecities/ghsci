@@ -50,7 +50,7 @@
 </svelte:head>
 
 <ConfigSection
-	title="General Settings"
+	title="General"
 	description="Configure the primary identity and metadata of this indicators project."
 >
 	<div class="max-w-2xl space-y-6">
@@ -82,11 +82,14 @@
 						placeholder="Select country"
 					/>
 					<p class="text-muted-foreground text-xs">
+						<!-- Nothing for the resolved case: the control itself already reads
+							 "IT · Italy", and repeating the half of it under the field says
+							 the same thing twice. The slot still earns its place for the two
+							 states the control CANNOT show — a code that matches no country,
+							 and an empty field that needs to say what belongs in it. -->
 						{#if normalizedCountry && !countryIsValid}
 							<span class="text-destructive">Choose a country from the list.</span>
-						{:else if selectedCountry}
-							{selectedCountry.name}
-						{:else}
+						{:else if !selectedCountry}
 							Required ISO 3166-1 alpha-2 country.
 						{/if}
 					</p>

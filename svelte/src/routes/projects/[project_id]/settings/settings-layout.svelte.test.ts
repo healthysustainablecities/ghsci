@@ -46,10 +46,12 @@ beforeEach(() => {
 
 test('settings layout marks missing sections in nav and shows guidance above active content', async () => {
 	const screen = render(SettingsLayoutHarness);
-	await expect.element(screen.getByText('Project setup')).toBeInTheDocument();
-	// The count is the numeral beside the heading; the sentence that repeated it
-	// a third time (numeral, sentence, bar) is gone.
-	await expect.element(screen.getByText('3/4')).toBeInTheDocument();
+	// The meter names what it counts. "3/4" sat above a list of twelve entries
+	// with nothing saying which four were being counted.
+	await expect.element(screen.getByText('3 of 4 required')).toBeInTheDocument();
+	// And "Settings" is not printed a third time: the breadcrumb says it, and the
+	// rail is a `nav` already labelled "Settings sections".
+	expect(screen.getByRole('heading', { name: 'Settings' }).query()).toBeNull();
 	await expect
 		.element(screen.getByRole('link', { name: /region, needs attention/i }))
 		.toHaveAttribute('href', '/projects/p1/settings/region');
@@ -68,7 +70,11 @@ test('settings layout hides markers and guidance when required setup is complete
 		osm_id: 44880
 	};
 	const screen = render(SettingsLayoutHarness);
-	await expect.element(screen.getByText('4/4')).toBeInTheDocument();
+	// The meter stands down when there is nothing left to complete. The pinned bar
+	// already says "Setup complete"; a full green bar beside it is a third telling
+	// and a permanent congratulation.
+	await expect.element(screen.getByText(/of 4 required/)).not.toBeInTheDocument();
+	await expect.element(screen.getByText(/setup complete/i)).toBeInTheDocument();
 	await expect.element(screen.getByText('Study area required')).not.toBeInTheDocument();
 	await expect
 		.element(screen.getByRole('link', { name: /region, needs attention/i }))

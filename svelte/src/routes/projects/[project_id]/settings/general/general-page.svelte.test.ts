@@ -1,6 +1,13 @@
 import { render } from 'vitest-browser-svelte';
 import { beforeEach, expect, test, vi } from 'vitest';
 
+vi.mock('$lib/api/client', () => ({
+	api: {
+		PUT: vi.fn().mockResolvedValue({ error: undefined }),
+		POST: vi.fn().mockResolvedValue({ data: undefined, error: undefined }),
+		GET: vi.fn().mockResolvedValue({ data: undefined, error: undefined, response: { status: 200 } })
+	}
+}));
 vi.mock('$lib/api/queries', () => ({
 	catalogEnumsQuery: () => ({
 		data: {
@@ -30,8 +37,10 @@ test('general settings does not expose the internal codename', async () => {
 	const screen = render(GeneralSettingsPage);
 	await expect.element(screen.getByLabelText('Project name')).toBeInTheDocument();
 	await expect.element(screen.getByLabelText('Country code')).toBeInTheDocument();
-	// The selected country's name is surfaced as the field's helper text.
-	await expect.element(screen.getByText('Italy', { exact: true })).toBeInTheDocument();
+	// The country is named ONCE, by the control itself. It used to be repeated in
+	// a helper line underneath, which said half of what the control already said.
+	await expect.element(screen.getByLabelText('Country code')).toHaveTextContent('IT · Italy');
+	expect(screen.getByText('Italy', { exact: true }).query()).toBeNull();
 	await expect.element(screen.getByText(/codename/i)).not.toBeInTheDocument();
 	await expect.element(screen.getByText('it_turin_mobility_2026_prj')).not.toBeInTheDocument();
 });
