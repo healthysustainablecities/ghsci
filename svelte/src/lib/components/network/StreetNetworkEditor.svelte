@@ -44,7 +44,7 @@
 	});
 	const sp = $derived(projectStore.config.sample_points);
 
-	const inputClass = 'transition-all duration-200 focus-visible:ring-2 focus-visible:ring-primary';
+	const inputClass = 'transition-all duration-200';
 
 	const PROFILES = [
 		{ value: 'ghsci_pedestrian', label: 'GHSCI pedestrian (default — published methodology)' },

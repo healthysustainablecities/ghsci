@@ -211,7 +211,7 @@
 												{#snippet children({ selected: isSelected, disabled: isDisabled })}
 													<Calendar.Day
 														class={cn(
-															'hover:bg-accent hover:text-accent-foreground focus-visible:ring-ring/50 flex size-8 cursor-pointer items-center justify-center rounded-md text-sm outline-none focus-visible:ring-3',
+															'hover:bg-accent hover:text-accent-foreground focus-visible:ring-ring flex size-8 cursor-pointer items-center justify-center rounded-md text-sm outline-none focus-visible:ring-2',
 															date.month !== month.value.month && 'text-muted-foreground/40',
 															isSameDay(date, today(getLocalTimeZone())) &&
 																!isSelected &&

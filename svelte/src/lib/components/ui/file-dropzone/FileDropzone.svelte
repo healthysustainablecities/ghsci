@@ -103,7 +103,7 @@
 		aria-label="Choose a file or drag and drop"
 		class={cn(
 			'flex w-full flex-col items-center justify-center gap-1 rounded-lg border border-dashed px-4 py-8 text-center transition-colors',
-			'focus-visible:border-ring focus-visible:ring-ring/50 outline-none focus-visible:ring-2',
+			'focus-visible:border-ring focus-visible:ring-ring outline-none focus-visible:ring-2',
 			dragActive
 				? 'border-primary bg-primary/5'
 				: 'border-input hover:border-ring/60 hover:bg-accent',
