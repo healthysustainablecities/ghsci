@@ -4,6 +4,8 @@
 	import { toast } from 'svelte-sonner';
 	import { projectStore } from '$lib/stores/project.svelte';
 	import {
+		catalogGridsQuery,
+		regionGridEstimateQuery,
 		regionPreviewQuery,
 		fetchRegionPreview,
 		resolvePlace,
@@ -13,12 +15,15 @@
 	import { problemMessage } from '$lib/api/submit';
 	import ConfigSection from '$lib/components/config/ConfigSection.svelte';
 	import RegionEditor from '$lib/components/region/RegionEditor.svelte';
+	import RegionFacts from '$lib/components/region/RegionFacts.svelte';
 	import MapPreview from '$lib/components/widgets/MapPreview.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import { InlineMessage } from '$lib/components/ui/inline-message';
 	import { StatusPill } from '$lib/components/ui/status-pill';
 	import { formatNumber } from '$lib/utils';
 	import { regionPreviewable as previewable } from '$lib/region/previewable';
+	import { gridEstimateInput, type GridLattice } from '$lib/region/gridEstimate';
+	import { settingsHref } from '$lib/nav/paths';
 	import { regionComplete } from '$lib/settings/readiness';
 	import * as m from '$lib/paraglide/messages';
 
@@ -239,15 +244,51 @@
 		}
 	}
 
+	// The grain the run will actually use. The plain preview cannot answer this:
+	// `grid_cell_warning` is only computed when the request carries a `grid_size_m`,
+	// and the preview call never sends one — so it would always describe the 100 m
+	// default rather than this project's grid.
+	const grids = catalogGridsQuery();
+	const lattices = $derived(
+		((grids.data as { items?: GridLattice[] } | undefined)?.items ?? []) as GridLattice[]
+	);
+	// The backend's own defaults, applied here rather than inside the shared rule:
+	// the aggregation editor passes a DEBOUNCED grain that is legitimately null
+	// mid-edit, and defaulting that to 100 would make it quote the wrong ceiling
+	// for a project configured at 1000 m. Here a missing value means the draft
+	// never said, and the run will use `RegularGridAggregation()` — metric_regular
+	// at 100 m, the finest default and the one most likely to hit the ceiling. A
+	// draft that has never been through the Aggregation tab is the normal case,
+	// since `defaultProjectDraft()` does not seed the section.
+	const aggregation = $derived(projectStore.config.aggregation ?? null);
+	const effectiveAggregation = $derived({
+		method: aggregation?.method ?? 'metric_regular',
+		grid_size_m: aggregation?.grid_size_m ?? 100,
+		active_grid_name: aggregation?.active_grid_name ?? 'g1_mollweide_100m'
+	});
+	const selectedLattice = $derived(
+		lattices.find((g) => g.name === effectiveAggregation.active_grid_name) ?? null
+	);
+	const estimate = regionGridEstimateQuery(() =>
+		gridEstimateInput(
+			committed,
+			effectiveAggregation,
+			effectiveAggregation.grid_size_m,
+			selectedLattice
+		)
+	);
+	const gridWarning = $derived(estimate.data?.grid_cell_warning ?? null);
+	// An estimate that never answered is not an all-clear. Silence here would read
+	// as "your grid is fine" for a region the run may well refuse.
+	const gridCheckFailed = $derived(
+		estimate.isError || (effectiveAggregation.method === 'canonical' && grids.isError)
+	);
+
 	const query = regionPreviewQuery(() => committed);
 	const data = $derived(query.data);
 	const geometry = $derived((data?.geometry_geojson as GeoJSON.Geometry | null) ?? null);
 	const bufferGeometry = $derived((data?.buffer_geojson as GeoJSON.Geometry | null) ?? null);
 	const bbox = $derived((data?.bbox as [number, number, number, number] | null) ?? null);
-	const provenance = $derived((data?.provenance ?? {}) as Record<string, unknown>);
-	const displayName = $derived(
-		typeof provenance.display_name === 'string' ? provenance.display_name : undefined
-	);
 	const loading = $derived(applying || query.isFetching);
 	const error = $derived(
 		applyError ?? (query.error ? problemMessage(query.error, m.region_preview_failed()) : null)
@@ -346,16 +387,12 @@
 			{/if}
 
 			{#if data}
-				<dl class="bg-muted/30 grid grid-cols-2 gap-x-4 gap-y-2 rounded-lg border p-4 text-sm">
-					{#if displayName}
-						<dt class="text-muted-foreground col-span-2">Resolved</dt>
-						<dd class="col-span-2 -mt-1 font-medium">{displayName}</dd>
-					{/if}
-					<dt class="text-muted-foreground">Kind</dt>
-					<dd>{data.kind}</dd>
-					<dt class="text-muted-foreground">Area</dt>
-					<dd>{formatNumber(data.area_sqkm, { maximumFractionDigits: 1 })} km²</dd>
-				</dl>
+				<RegionFacts
+					summary={data}
+					{gridWarning}
+					{gridCheckFailed}
+					aggregationHref={settingsHref(projectStore.id, 'aggregation')}
+				/>
 			{/if}
 		</div>
 	</div>
