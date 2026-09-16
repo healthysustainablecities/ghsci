@@ -121,6 +121,7 @@ def test_opening_a_backend_twice_does_not_reapply_the_migrations(backend: Any) -
         "0011_partition_curated_by_project.sql",
         "0012_index_fillfactor.sql",
         "0013_partition_autovacuum.sql",
+        "0014_scoped_partition_statistics.sql",
     ]
 
 

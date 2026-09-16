@@ -24,6 +24,7 @@ from typing import Any
 from psycopg.types.json import Jsonb
 
 from ghsci.loaders.columnar import ColumnarCuratedBatch, LiteRow
+from ghsci.performance import task_performance_phase
 from ghsci.storage.errors import CycleDetectedError, PreconditionFailedError
 from ghsci.storage.ids import new_row_id
 from ghsci_server.storage_postgres._partitions import analyze_project_partition
@@ -48,17 +49,21 @@ def apply_columnar_batch(
     project_id = project_backend.project_id
 
     with connections.unit_of_work(), connections.connection() as conn:
-        applied_ids, applied_features, features_changed, retired_ids = _apply_features(
-            conn, project_id, batch, now
-        )
+        with task_performance_phase("persist_curated.features"):
+            applied_ids, applied_features, features_changed, retired_ids = (
+                _apply_features(conn, project_id, batch, now)
+            )
         # The same inter-repo hygiene ordering as the row path — scoped to the
         # features THIS batch retired, so the sweeps cost follows the batch
         # rather than project history (the startup reconcile audits residue).
-        _retire_dependents_of_retired_features(conn, project_id, retired_ids, now)
-        applied_obs = _apply_observations(conn, project_id, batch, applied_ids, now)
-        applied_rels = _apply_relationships(
-            project_backend, conn, project_id, batch, applied_ids, now
-        )
+        with task_performance_phase("persist_curated.retire_dependents"):
+            _retire_dependents_of_retired_features(conn, project_id, retired_ids, now)
+        with task_performance_phase("persist_curated.observations"):
+            applied_obs = _apply_observations(conn, project_id, batch, applied_ids, now)
+        with task_performance_phase("persist_curated.relationships"):
+            applied_rels = _apply_relationships(
+                project_backend, conn, project_id, batch, applied_ids, now
+            )
 
         terms = []
         if features_changed:

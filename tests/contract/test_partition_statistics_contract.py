@@ -91,8 +91,9 @@ def _cell_batch(handle: Any, n: int) -> ColumnarCuratedBatch:
     )
 
 
+@pytest.mark.parametrize("restricted", [False, True])
 def test_apply_analyzes_partitions_inside_transaction(
-    backend_kind: str, tmp_path: Path
+    backend_kind: str, tmp_path: Path, restricted: bool
 ) -> None:
     if backend_kind != "postgres":
         pytest.skip("partition statistics are a Postgres-edition concern")
@@ -103,6 +104,15 @@ def test_apply_analyzes_partitions_inside_transaction(
         assert _reltuples(handle, "feature") <= 0
         assert _reltuples(handle, "observation") <= 0
         with handle.unit_of_work():
+            if restricted:
+                with handle._connections.connection() as conn:
+                    conn.execute("SET LOCAL ROLE ghsci_app")
+                    conn.execute(
+                        "SELECT set_config('ghsci.principal', 'stats-test', true)"
+                    )
+                    assert conn.execute(
+                        "SELECT row_security_active('feature'::regclass)"
+                    ).fetchone()[0]
             handle.apply_curated_write_batch(batch)
             # Still inside the transaction: the post-commit ANALYZE has not run,
             # so any statistics here came from the apply itself.
