@@ -59,7 +59,7 @@
 		title={`Style ${label}`}
 		data-testid={`layer-style-${slug}`}
 		class={[
-			'text-muted-foreground hover:text-accent-foreground hover:bg-accent focus-visible:ring-ring/50 flex size-6 shrink-0 items-center justify-center rounded-md outline-none focus-visible:ring-2',
+			'text-muted-foreground hover:text-accent-foreground hover:bg-accent focus-visible:ring-ring flex size-6 shrink-0 items-center justify-center rounded-md outline-none focus-visible:ring-2',
 			className
 		]}
 	>

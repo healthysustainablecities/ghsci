@@ -641,7 +641,7 @@
 										href={`/admin/users/${user.id}${page.url.search}`}
 										aria-label={`Open account ${user.email}`}
 										title="Open account"
-										class="text-muted-foreground hover:bg-accent hover:text-accent-foreground focus-visible:ring-ring/50 inline-flex size-7 items-center justify-center rounded-md outline-none focus-visible:ring-2"
+										class="text-muted-foreground hover:bg-accent hover:text-accent-foreground focus-visible:ring-ring inline-flex size-7 items-center justify-center rounded-md outline-none focus-visible:ring-2"
 									>
 										<ChevronRight class="size-4" aria-hidden="true" />
 									</a>

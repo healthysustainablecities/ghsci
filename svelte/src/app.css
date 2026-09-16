@@ -33,7 +33,7 @@
 	      subtle: it should register as depth, not as a grey box.
 	   2. `ring` was a light grey at 2.59:1, which FAILS WCAG 2.2 SC 1.4.11 (3:1
 	      for non-text UI) — the focus indicator was nearly invisible, and the
-	      inputs' `ring-ring/50` halo doubly so. It is now a real blue at 3.63:1,
+	      inputs' `ring-ring` halo doubly so. It is now a real blue at 3.63:1,
 	      on the same hue as the `busy` status mark.
 	   Every grey also carries a trace of blue (chroma 0.003–0.016 around hue
 	   250-258). It is below the threshold where anyone would call it "blue", but
@@ -61,7 +61,13 @@
 	--destructive: oklch(0.55 0.22 27);
 	--border: oklch(0.903 0.005 255);
 	--input: oklch(0.878 0.007 255);
-	--ring: oklch(0.62 0.14 250);
+	/* Near-neutral slate, drawn SOLID at 2px by every control. The saturated blue
+	   it replaces was only ever drawn as a 3px `ring-ring/50` wash, and the wash is
+	   what made it fail: composited over this page background that measures 1.77:1,
+	   where WCAG 1.4.11 wants 3:1 for a focus indicator. Solid at this value
+	   measures 6.12:1 — more contrast than the blue ever achieved, and quiet
+	   enough to read as a deliberate ring rather than a glow. */
+	--ring: oklch(0.48 0.05 250);
 	--sidebar: oklch(0.965 0.004 252);
 	--sidebar-foreground: oklch(0.18 0.012 258);
 	--sidebar-primary: oklch(0.22 0.014 258);
@@ -111,11 +117,12 @@
 	--destructive: oklch(0.704 0.191 22.216);
 	--border: oklch(1 0 0 / 10%);
 	--input: oklch(1 0 0 / 15%);
-	/* Same blue as the light theme's ring (lighter, for a dark ground): a focus
-	   affordance that changes colour between themes reads as two products. The
-	   grey it replaces passed 1.4.11 at 3.79:1 but disappeared behind the
-	   `ring-ring/50` halo the inputs draw; this is 5.55:1. */
-	--ring: oklch(0.65 0.15 250);
+	/* The light theme's ring lifted for a dark ground — a focus affordance that
+	   changes hue between themes reads as two products. The note this replaces
+	   measured 5.55:1 on the SOLID colour while every input drew it at
+	   `ring-ring/50`, so that figure never described what shipped — the exact trap
+	   the same note warned about for the grey before it. Solid, this is 9.94:1. */
+	--ring: oklch(0.78 0.04 250);
 	--sidebar: oklch(0.205 0 0);
 	--sidebar-foreground: oklch(0.985 0 0);
 	--sidebar-primary: oklch(0.922 0 0);

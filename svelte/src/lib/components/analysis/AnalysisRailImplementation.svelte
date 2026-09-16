@@ -108,7 +108,7 @@
 						onclick={() => selectTool(panel.id)}
 						data-testid={`rail-icon-${panel.id}`}
 						class={cn(
-							'focus-visible:ring-ring/50 flex items-center justify-center rounded-md p-2 focus-visible:ring-2 focus-visible:outline-none',
+							'focus-visible:ring-ring flex items-center justify-center rounded-md p-2 focus-visible:ring-2 focus-visible:outline-none',
 							// Selected uses the SAME token as hover, not the quieter `muted`:
 							// `muted` is the passive fill, so a selected tool was rendering
 							// weaker than a merely hovered one.

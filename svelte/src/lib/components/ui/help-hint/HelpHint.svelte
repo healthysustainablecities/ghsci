@@ -19,7 +19,7 @@
 		type="button"
 		aria-label={label}
 		title={label}
-		class="text-muted-foreground hover:text-foreground focus-visible:ring-ring/60 inline-flex size-5 items-center justify-center rounded-full outline-none focus-visible:ring-2"
+		class="text-muted-foreground hover:text-foreground focus-visible:ring-ring inline-flex size-5 items-center justify-center rounded-full outline-none focus-visible:ring-2"
 	>
 		<Info class="size-3.5" />
 	</Popover.Trigger>
