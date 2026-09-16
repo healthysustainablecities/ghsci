@@ -109,10 +109,11 @@
 				/>
 			</div>
 
-			<Command.List class="overflow-y-auto p-1">
-				{#if filteredCountries.length === 0}
-					<p class="text-muted-foreground px-2 py-4 text-center text-xs">No country matches.</p>
-				{:else}
+			<!-- `Command.List` IS the listbox, so the empty line is its sibling, not its
+				 child — a non-option inside a listbox is read as one. Viewport is what
+				 `Command.Input`'s `aria-controls` resolves to. -->
+			<Command.List class="overflow-y-auto">
+				<Command.Viewport class="p-1">
 					{#each filteredCountries as country (country.code)}
 						<Command.Item
 							value={`${country.code} ${country.name}`}
@@ -126,8 +127,9 @@
 							{/if}
 						</Command.Item>
 					{/each}
-				{/if}
+				</Command.Viewport>
 			</Command.List>
+			<Command.Empty>No country matches.</Command.Empty>
 		</Command.Root>
 	</Popover.Content>
 </Popover.Root>
