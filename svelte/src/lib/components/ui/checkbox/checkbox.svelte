@@ -19,7 +19,7 @@
 	bind:indeterminate
 	data-slot="checkbox"
 	class={cn(
-		'border-input data-[state=checked]:bg-primary data-[state=checked]:text-primary-foreground data-[state=checked]:border-primary focus-visible:border-ring focus-visible:ring-ring/50 peer flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-[4px] border bg-transparent transition-colors focus-visible:ring-3 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50',
+		'border-input data-[state=checked]:bg-primary data-[state=checked]:text-primary-foreground data-[state=checked]:border-primary focus-visible:border-ring focus-visible:ring-ring peer flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-[4px] border bg-transparent transition-colors focus-visible:ring-2 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50',
 		className
 	)}
 	{...restProps}

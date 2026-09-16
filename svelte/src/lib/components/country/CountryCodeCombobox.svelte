@@ -77,7 +77,7 @@
 		aria-label="Country code"
 		data-slot="country-code-combobox"
 		class={cn(
-			'border-input bg-background hover:bg-accent focus-visible:border-ring focus-visible:ring-ring/50 dark:bg-input/30 flex h-8 w-full min-w-0 items-center justify-between gap-2 rounded-lg border px-2.5 py-1 text-left text-sm outline-none transition-colors focus-visible:ring-3 disabled:pointer-events-none disabled:opacity-50',
+			'border-input bg-background hover:bg-accent focus-visible:border-ring focus-visible:ring-ring dark:bg-input/30 flex h-8 w-full min-w-0 items-center justify-between gap-2 rounded-lg border px-2.5 py-1 text-left text-sm outline-none transition-colors focus-visible:ring-2 disabled:pointer-events-none disabled:opacity-50',
 			className
 		)}
 	>

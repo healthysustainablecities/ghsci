@@ -116,14 +116,14 @@
 				<a
 					href={projectPath(projectStore.id)}
 					aria-current={activeSection === 'overview' ? 'page' : undefined}
-					class="text-foreground hover:bg-accent focus-visible:ring-ring/50 max-w-[14rem] truncate rounded-md px-2 py-1 text-sm font-medium outline-none focus-visible:ring-2"
+					class="text-foreground hover:bg-accent focus-visible:ring-ring max-w-[14rem] truncate rounded-md px-2 py-1 text-sm font-medium outline-none focus-visible:ring-2"
 				>
 					{projectStore.config.name || 'Unnamed Project'}
 				</a>
 				<DropdownMenu.Trigger
 					aria-label="Switch project"
 					title="Switch project"
-					class="text-muted-foreground hover:bg-accent hover:text-accent-foreground data-[state=open]:bg-accent focus-visible:ring-ring/50 inline-flex size-6 shrink-0 items-center justify-center rounded-md outline-none focus-visible:ring-2"
+					class="text-muted-foreground hover:bg-accent hover:text-accent-foreground data-[state=open]:bg-accent focus-visible:ring-ring inline-flex size-6 shrink-0 items-center justify-center rounded-md outline-none focus-visible:ring-2"
 				>
 					<ChevronDown class="size-3.5" />
 				</DropdownMenu.Trigger>
