@@ -90,7 +90,7 @@ described here but are not yet on the model or in the front matter.
 | `feature_type_id` | `str` | — | always | Implemented | The pre-registered `feature_type.id` for `region`, stamped on the feature row. |
 | `buffer_m` | `float` | `1600.0` | optional | Implemented | Edge-effect-mitigation buffer (metres) for **data acquisition** (default `1600`, the legacy `study_buffer`; `0` disables). The resolver sets this from `ProjectConfig.region.buffer_m`. `0` emits only the analysis `project_region`. When `> 0`, `derive` also emits a second `project_region_buffered` feature — the analysis region buffered by this distance in `buffer_crs` — which acquisition loaders (network / POIs / open-space / sample-points) select via their `region_record_ref`. The analysis region (population grid, indicators, area, reporting) stays unbuffered. |
 | `buffer_crs` | `str \| None` | `None` | optional | Implemented | Metric CRS the buffer is computed in (the resolver passes the project's `metric_crs`). `None` auto-picks the UTM zone from the region centroid. |
-| `place` | `ghsci.roi.PlaceSpec \| None` | `None` | `kind="place"` | Implemented | The geocoding request: a `query` place-name string, optional `country_code` (ISO 3166-1 alpha-2 bias), `which_result` (1-based disambiguation index, osmnx convention), and `osm_type` + `osm_id` (pin an exact OSM boundary for reproducible re-resolution — both or neither). |
+| `place` | `ghsci.roi.PlaceSpec \| None` | `None` | `kind="place"` | Implemented | The geocoding request: a `query` place-name string, optional `country_code` (ISO 3166-1 alpha-2 bias), `which_result` (1-based disambiguation index, osmnx convention — **ignored when a pin is present**, since `/lookup` returns one row), and `osm_type` + `osm_id` (pin an exact OSM boundary for reproducible re-resolution — both or neither). The web picker always resolves through the pin, so a region it saves never depends on ranking. |
 | `wkt` | `ghsci.roi.WKTSpec \| None` | `None` | `kind="wkt"` | Implemented | Inline WKT geometry (`wkt`) with optional source `crs` (default `EPSG:4326`); resolved and reprojected to EPSG:4326. |
 | `geojson` | `ghsci.roi.GeoJSONSpec \| None` | `None` | `kind="geojson"` | Implemented | Inline GeoJSON geometry, Feature, or FeatureCollection. GeoJSON is interpreted as EPSG:4326 per RFC 7946. |
 
@@ -191,11 +191,12 @@ registry error):
   or two polygons that only touch at their boundary.
 
 `place`-mode geocoding errors are raised from the `GeocodingService` adapter
-(subclasses of `GeocodingError` in `ghsci.loaders.geocoding`):
+(subclasses of `GeocodingError` in `ghsci.geocoding`):
 
 - `GeocodingNotFound` — the geocoder returns **zero matches**, **no areal
   boundary** (only points/lines; the candidate names are listed), or an
-  explicit `which_result` that is out of range or non-areal.
+  explicit `which_result` that is out of range or non-areal — except on a
+  pinned request, where `which_result` is ignored (see §9).
 - `GeocodingUnavailable` — the service **times out** or keeps returning
   `429` / `5xx` after the configured retries/backoff, or returns a
   non-JSON / unexpected payload.
@@ -263,7 +264,7 @@ external data source the catalog tracks. To keep this honest and
 reproducible:
 
 - Geocoding is encapsulated behind a small **`GeocodingService` port**
-  (`ghsci.loaders.geocoding`) — a narrow `Protocol` with one real adapter
+  (`ghsci.geocoding`) — a narrow `Protocol` with two methods and one real adapter
   (`NominatimGeocoder`) and a fake injected in tests. This makes the `place`
   mode **offline-testable** (Tier 1–3) and lets the backend be swapped (a
   self-hosted Nominatim, or a future offline gazetteer) without touching the
@@ -277,12 +278,31 @@ reproducible:
   `429`/`5xx` (honouring `Retry-After`), plus a configurable `endpoint` for
   self-hosting. It also selects the first **areal** result (Nominatim returns
   points for many places) and supports an `osm_id` **pin** (`/lookup`) for
-  deterministic re-resolution. `osmnx` stays for network extraction; it is
+  deterministic re-resolution. A pinned request ignores `which_result`
+  entirely: `/lookup` answers with exactly one row, so honouring an index a
+  legacy draft still carries would raise "not found" for a boundary we can
+  resolve exactly. The pin IS the disambiguation, and it is left out of the
+  cache key for the same reason. `osmnx` stays for network extraction; it is
   not used here because its global caching / User-Agent state makes the
   endpoint, ToS-compliant UA, and Raw-zone caching harder to control.
 - **Cache the geocoder response.** The raw response is written to the
   content-addressed Raw zone — Nominatim's policy requires client-side
   caching, and it gives an audit trail of the resolved boundary.
+- **`search()` is the port's second method, and a different contract.** The
+  loader never calls it; it exists for the API's place picker, which runs per
+  keystroke. Where `geocode()` resolves ONE authoritative boundary and raises
+  when it cannot, `search()` returns the ranked areal candidates plus a count
+  of those dropped for having no boundary — zero matches is a RESULT, not an
+  error, because "still typing" is not a failure. Its request carries
+  `polygon_threshold` so ten candidate boundaries stay small on the wire, which
+  means **its geometry is simplified and must never be persisted as a region**;
+  the caller picks one and re-resolves it by pin. It keeps its own cache-key
+  prefix for that reason, and `geocode()`'s request bytes are deliberately left
+  untouched — one shared namespace holding both full-precision and simplified
+  shapes would have no version to invalidate on. It also acquires the throttle
+  lock with a timeout rather than waiting: a superseded keystroke should shed
+  as unavailable, not queue behind a second of upstream budget that the
+  authoritative path may want.
 
 ### File-format support for the `file` mode
 
