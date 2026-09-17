@@ -236,15 +236,33 @@ server enforces. The **region "file" kind** is the first consumer
 (`<FileUploadField kind="region_boundary" …/>`); population raster / GTFS zip / config import reuse
 it unchanged.
 
+**The study-area picker (`lib/components/region/`).** The second worked example of the same
+split, and the one that shows where the seam falls when a surface is bigger than one component.
+`PlaceSearch` owns a debounced query and a candidate list; `RegionMethods` owns the disclosure
+row and the upload / coordinate / paste panels; `RegionMap` composes the shared `MapPreview`
+with the controls only this screen wants (fit, and the terra-draw toolbar in
+`RegionDrawControl`); `RegionFacts` is pure presentation over a region summary. `RegionEditor`
+is layout — it holds no draft state, and every child hands a finished region up to the page,
+which owns the single function that applies one. Two rules came out of building it, both worth
+copying:
+
+- **The shared component stays shared.** `MapPreview` has three consumers and the dashboard
+  mounts it non-interactive, so the draw toolbar lives in `RegionMap`, not in it. It exposes
+  the map instance (`map = $bindable()`) and nothing else changes.
+- **No mirrored state.** A component that copies store values into local `$state` has to be
+  re-seeded whenever the store changes underneath it, and that re-seeding is what the old
+  editor's `untrack` guard existed to paper over. Controlled values plus a commit callback
+  (`ui/slider`'s `onValueCommit`, the panels' explicit buttons) remove the class.
+
 ## Settings sections + schema-driven forms
 
-Config authoring is **modular**: the project config is edited through a registry of **settings sections** (`src/lib/settings/sections.ts`), each `{ slug, label }` mapped to a route under `settings/<slug>/` and a `ConfigSection` editor. **Adding a section = one registry entry + one editor**. The shipped sections are **General**, **Region**, **Population**, **OSM Data**, **Street Network** (travel-mode profile + origin model + topology), **Public transport** (GTFS), **Indicators** (per-indicator overrides + disable), and **Config (YAML)** (annotated import/export). The remaining accessibility-pipeline knobs (`sample_points`/`poi`/`open_space`) round-trip through the store and the YAML editor but have no dedicated editor page yet. The settings shell renders the nav from the registry; each editor binds its slice of `projectStore.config` and rides the store's autosave. No monolithic config form.
+Config authoring is **modular**: the project config is edited through a registry of **settings sections** (`src/lib/settings/sections.ts`), each `{ slug, label }` mapped to a route under `settings/<slug>/` and a `ConfigSection` editor. **Adding a section = one registry entry + one editor**. The shipped sections are **General**, **Region**, **Aggregation** (the analysis lattice), **Population**, **OSM Data**, **Street Network** (travel-mode profile + origin model + topology), **Open space**, **Public transport** (GTFS), **Indicators** (per-indicator overrides + disable), **Config (YAML)** (annotated import/export) and **Maintenance**. Open space is one of the schema-driven ones (`<ConfigForm section="open_space" />`); the remaining accessibility-pipeline knobs (`sample_points`/`poi`) round-trip through the store and the YAML editor but have no dedicated editor page yet. The settings shell renders the nav from the registry; each editor binds its slice of `projectStore.config` and rides the store's autosave. No monolithic config form, and **no per-tab save button** — Region was the one exception, with an `Update` button that also did the geocoding, and it no longer is. Where a change is expensive enough to want a second look, the answer is a gesture that already IS a choice plus a way back (the study-area picker applies on selection and offers Restore), not a form the user must remember to submit.
 
 The dashboard exposes a **single Settings entry point** (one button, the standard `Settings` gear icon from shadcn-svelte's bundled `@lucide/svelte` set) that routes into the settings shell — the registry-driven **section nav inside the shell** is how sections are reached. So adding a section never adds buttons or chrome anywhere else.
 
 Section editors come in two flavours:
 
-1. **Custom widgets** for sections that need bespoke UX (e.g. the Region editor with its map preview).
+1. **Custom widgets** for sections that need bespoke UX — the study-area picker is the largest: a search field over a geocoder, a live map preview, and drawing, none of which a generated form can express.
 2. **Schema-driven forms** — generated from the typed config model's JSON Schema (Pydantic v2 `model_json_schema()` → form) for plain sections. Per `04_CONFIGURATION_MANAGEMENT.md`, a **form ⇄ YAML editor** toggle presents two equivalent views over the same draft document (the YAML editor validates/autocompletes against the same schema). This surface (SJSF + CodeMirror + `codemirror-json-schema`) is a **later slice**; the commitment is **forms are generated from typed schemas**, not a specific library.
 
 **Scenario authoring** reuses the same schema-driven generation for declaring scenario deltas.
