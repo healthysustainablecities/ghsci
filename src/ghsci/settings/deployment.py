@@ -386,6 +386,23 @@ class ExecutorSettings(BaseModel):
     rollback. (The percent-based ``canary`` mode retired with the finished
     columnar_v1 rollout.)
     """
+    loader_workers: int = 1
+    """Max loaders run concurrently within one data-preparation phase.
+
+    ``1`` (sequential) is the safe default and the only correct value on an
+    embedded DuckDB backend, whose writes all serialise on a process-wide lock:
+    extra workers there queue on that lock and buy nothing. On a server backend
+    with a real connection pool the loader DAG has genuine width — London's
+    critical path is region -> osm -> network -> sample_point, while
+    raster_grid depends only on region and can run alongside the whole OSM
+    chain.
+
+    What makes this safe to raise at all: scratch is role-scoped per loader,
+    the artifact cache is leased with a heartbeat and an atomic promote, and
+    task-row transitions stay on the dispatch thread. What bounds the gain:
+    loaders writing to the same project partition contend on the in-apply
+    ANALYZE's ShareUpdateExclusiveLock, so measure rather than assume."""
+
     indicator_workers: int = 1
     """Max indicator kernels computed concurrently within one indicator run
     (the orchestrator's thread pool). ``1`` (sequential) is the measured

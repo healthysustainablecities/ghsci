@@ -134,6 +134,7 @@ class Orchestrator:
         params_by_slug: dict[str, dict[str, Any]] | None = None,
         disabled_slugs: set[str] | None = None,
         indicator_max_workers: int = 1,
+        loader_max_workers: int = 1,
         scenario_id: ScenarioId | None = None,
         network_mode: str | None = None,
         methodology: str = "legacy_v0",
@@ -241,6 +242,9 @@ class Orchestrator:
         # ``ThreadSafeConnection``, and the ready-set scheduler only submits a
         # slug once every ``IndicatorResultInput`` dependency is terminal.
         self._indicator_max_workers = max(1, indicator_max_workers)
+        # Loader-phase width (``deployment.executor.loader_workers``;
+        # 1 = the original sequential chain).
+        self._loader_max_workers = max(1, loader_max_workers)
         self._scenario_id = scenario_id
         self._network_mode = network_mode
         self._methodology = methodology
@@ -507,121 +511,102 @@ class Orchestrator:
         failed_roles: set[str] = set()
         loader_results: dict[str, Any] = {}
         prefetch_pool: _cf.ThreadPoolExecutor | None = None
-        for idx, (cls, tid) in enumerate(
-            zip(plan.loader_classes, plan.loader_task_ids, strict=True)
-        ):
-            if self._is_cancelled(run_id):
-                cancelled = True
-                self._cancel_remaining(
-                    plan.loader_task_ids[idx:] + plan.indicator_task_ids
-                )
-                break
+        # Bounded-concurrency dispatch over the SAME dependency graph the
+        # sequential chain walked. ``loader_workers`` is 1 by default, which
+        # degenerates this to the original one-at-a-time behaviour instead of
+        # keeping a second code path alive. Raising it is only meaningful on a
+        # backend whose writes are genuinely concurrent: DuckDB serialises every
+        # write on a process-wide lock, so extra workers there add contention
+        # and buy nothing (see ``DeploymentConfig.loader_workers``).
+        #
+        # Everything a worker touches is already isolated: scratch is
+        # role-scoped (``LoaderRunner`` builds ``scratch_dir/<role>``), the
+        # artifact cache is leased with a heartbeat and an atomic promote, and
+        # ``run_one`` returns a NEW results dict rather than mutating the one it
+        # was given. Task-row transitions, SSE publishes and the
+        # ``loader_results`` merge all stay on this dispatch thread.
+        by_role: dict[str, tuple[type, Any]] = {}
+        for cls, tid in zip(plan.loader_classes, plan.loader_task_ids, strict=True):
+            role_spec: Any = cls.__loader_spec__  # type: ignore[attr-defined]
+            by_role[role_spec.integration_role] = (cls, tid)
+        loader_sorter: graphlib.TopologicalSorter[str] = graphlib.TopologicalSorter()
+        for role, (role_cls, _tid) in by_role.items():
+            role_spec = role_cls.__loader_spec__  # type: ignore[attr-defined]
+            # Only edges INSIDE the plan. An upstream that is not scheduled in
+            # this run is already satisfied or not needed — the same assumption
+            # the sequential topological order made.
+            loader_sorter.add(
+                role, *[u for u in role_spec.upstream_loaders if u in by_role]
+            )
+        loader_sorter.prepare()
+        loader_max = max(1, min(self._loader_max_workers, len(by_role) or 1))
+        loader_terminal: set[str] = set()
+        loader_ready: deque[str] = deque()
+        loader_in_flight: dict[_cf.Future[Any], str] = {}
+        perf_by_role: dict[str, TaskPerformanceRecorder] = {}
 
-            # Acquisition overlap: once the region result exists (every fetch
-            # loader's only prerequisite — it supplies the AOI bbox), warm the
-            # remaining loaders' source caches concurrently while the chain
-            # proceeds serially. Turin measured serial downloads of 74.6 s
-            # (OSM) + ~20 s (population) + 7 s (GTFS); prefetching hides the
-            # smaller two under the largest. Transformation stays serial and
-            # single-writer; only cache warming runs on threads, and each
-            # fetch path is single-flight (artifact-cache lease / fetcher
-            # lock), so a loader arriving mid-download joins it.
-            if (
-                prefetch_pool is None
-                and "region" in loader_results
-                and not self._force_refresh
-                and self._source_update_mode == "use_available"
+        def _remaining_loader_tids() -> list[Any]:
+            """Order-independent replacement for the sequential ``[idx:]`` slice."""
+            return [t for r, (_c, t) in by_role.items() if r not in loader_terminal]
+
+        def _run_loader(
+            loader_cls: type,
+            upstreams: dict[str, Any],
+            performance: TaskPerformanceRecorder,
+        ) -> dict[str, Any]:
+            with (
+                bind_task_performance(performance),
+                # The same cooperative cancellation the indicator path binds,
+                # for the same reason and against a worse case. The poll in the
+                # scheduling loop only runs BETWEEN loaders, so a cancel landing
+                # inside one waited for that loader to finish: a metro-scale
+                # population grid materialises hundreds of thousands of cells in
+                # a single task, and Cancel did nothing at all for its whole
+                # duration while still reporting success.
+                #
+                # Binding is half of it — `raise_if_aborted` is a no-op unless
+                # something is bound, so the loaders that poll it were polling
+                # nothing.
+                bind_abort_check(lambda: self._is_cancelled(run_id)),
             ):
-                prefetch_pool = self._start_source_prefetch(
-                    run_id, plan.loader_classes[idx:], loader_results
+                return runner.run_one(
+                    loader_cls,
+                    results=upstreams,
+                    sources=self._sources,
+                    params_by_role=self._params_by_role,
                 )
 
-            spec: Any = cls.__loader_spec__  # type: ignore[attr-defined]
-            # A relaunched phase keeps succeeded task rows. A resumed loader
-            # still runs through its idempotent/cache-aware adapter to rebuild
-            # the in-memory result map downstream loaders need, but its durable
-            # row is immutable: no dispatch outcome on THIS attempt — skip,
-            # failure, cancellation — may rewrite work that already completed.
+        def _settle_loader(fut: _cf.Future[Any], role: str) -> None:
+            nonlocal loader_failed, any_failed, cancelled, loader_results
+            loader_cls, tid = by_role[role]
+            settle_spec: Any = loader_cls.__loader_spec__  # type: ignore[attr-defined]
             resumed = tid in self._resumed_task_ids
-
-            blocking = set(spec.upstream_loaders) & failed_roles
-            if blocking:
-                # An upstream this loader depends on failed on this attempt —
-                # it cannot (re-)run, so its in-memory result is unavailable
-                # and its own downstreams must block too.
-                loader_failed = True
-                any_failed = True
-                failed_roles.add(spec.integration_role)
-                if not resumed:
-                    self._complete(
-                        tid,
-                        "skipped",
-                        error=f"upstream task failed: {sorted(blocking)}",
-                    )
-                continue
-
-            if not resumed:
-                self._transition_ready(tid)
-                self._mark_running(tid)
-            performance = TaskPerformanceRecorder()
-            performance.sample_memory("start")
+            performance = perf_by_role[role]
+            loader_terminal.add(role)
             try:
-                with (
-                    bind_task_performance(performance),
-                    # The same cooperative cancellation the indicator path
-                    # binds, for the same reason and against a worse case. The
-                    # poll above only runs BETWEEN loaders, so a cancel landing
-                    # inside one waited for that loader to finish: a metro-scale
-                    # population grid materialises hundreds of thousands of
-                    # cells in a single task, and Cancel did nothing at all for
-                    # its whole duration while still reporting success.
-                    #
-                    # Binding is half of it — `raise_if_aborted` is a no-op
-                    # unless something is bound, so the loaders that poll it
-                    # were polling nothing.
-                    bind_abort_check(lambda: self._is_cancelled(run_id)),
-                ):
-                    loader_results = runner.run_one(
-                        cls,
-                        results=loader_results,
-                        sources=self._sources,
-                        params_by_role=self._params_by_role,
-                    )
-                result = loader_results[spec.integration_role]
-                if not resumed:
-                    self._complete(
-                        tid,
-                        "succeeded",
-                        ingestion_run_id=result.ingestion_run_id,
-                        performance=performance.snapshot(),
-                    )
+                produced = fut.result()
             except IndicatorAbortedError:
-                # Cancelled mid-loader, exited at a block boundary. Settled
-                # exactly like the between-loader poll above: the task lands
-                # `cancelled`, the rest are cancelled with it, and the run
+                # Cancelled mid-loader, exited at a block boundary. The task
+                # lands `cancelled`, the rest are cancelled with it, and the run
                 # aggregates to cancelled. Not a failure — no envelope, no
                 # incident, and `failed_roles` stays empty so nothing is
                 # reported as having broken.
                 cancelled = True
                 if not resumed:
                     self._complete(tid, "cancelled", performance=performance.snapshot())
-                self._cancel_remaining(
-                    plan.loader_task_ids[idx + 1 :] + plan.indicator_task_ids
-                )
-                break
             except DatabaseInvalidatedError as exc:
                 # FAIL-STOP. Unlike an ordinary loader failure below, nothing
                 # downstream can run: the project database is dead, so every
                 # remaining loader would fail identically on the same dead
                 # connection and bury the one root cause under N copies of its
-                # consequences. Stop dispatching and skip the rest.
+                # consequences. Stop scheduling; in-flight work drains.
                 loader_failed = True
                 any_failed = True
                 self._db_invalidated = True
-                failed_roles.add(spec.integration_role)
+                failed_roles.add(role)
                 failure = self._envelope(
                     exc,
-                    component=f"loader.{spec.integration_role}",
+                    component=f"loader.{settle_spec.integration_role}",
                     operation="execute",
                     role="invalidation_root",
                 )
@@ -633,25 +618,16 @@ class Orchestrator:
                         failure=failure,
                         performance=performance.snapshot(),
                     )
-                # ``idx + 1``, not ``idx``: this task is already terminal from
-                # the _complete above (the cancellation path at the top of the
-                # loop uses ``idx`` because there it has NOT been completed).
-                self._cancel_remaining(
-                    plan.loader_task_ids[idx + 1 :],
-                    error=(
-                        "project database invalidated by a fatal error; "
-                        "remaining loaders not attempted"
-                    ),
-                    terminal_status="skipped",
-                )
-                break
             except Exception as exc:
+                # Independent loaders elsewhere in the graph may still be
+                # runnable. Their own ``blocking`` check decides whether they
+                # skip, which is why this does not stop scheduling.
                 loader_failed = True
                 any_failed = True
-                failed_roles.add(spec.integration_role)
+                failed_roles.add(role)
                 failure = self._envelope(
                     exc,
-                    component=f"loader.{spec.integration_role}",
+                    component=f"loader.{settle_spec.integration_role}",
                     operation="execute",
                 )
                 if not resumed:
@@ -662,10 +638,130 @@ class Orchestrator:
                         failure=failure,
                         performance=performance.snapshot(),
                     )
-                # Do NOT break — independent loaders downstream in the
-                # iteration may still be runnable. Their own ``blocking``
-                # check decides whether they skip.
-                continue
+            else:
+                loader_results[role] = produced[role]
+                if not resumed:
+                    self._complete(
+                        tid,
+                        "succeeded",
+                        ingestion_run_id=produced[role].ingestion_run_id,
+                        performance=performance.snapshot(),
+                    )
+            finally:
+                # ALWAYS release the node, including on failure: graphlib only
+                # hands out a generation's dependents once every predecessor is
+                # marked done, so skipping this on the failure path would leave
+                # the sorter permanently active with nothing able to run.
+                loader_sorter.done(role)
+
+        with _cf.ThreadPoolExecutor(
+            max_workers=loader_max, thread_name_prefix="loader"
+        ) as loader_pool:
+            while loader_sorter.is_active() or loader_ready or loader_in_flight:
+                if cancelled or self._is_cancelled(run_id):
+                    # ``cancelled`` may already be set by a loader that aborted
+                    # mid-flight; do not schedule another generation behind it.
+                    cancelled = True
+                    break
+                if self._db_invalidated:
+                    # Stop SCHEDULING but fall through to the drain rather than
+                    # cancelling in-flight futures: they are executing native
+                    # work and holding their own transactions.
+                    break
+                loader_ready.extend(loader_sorter.get_ready())
+                while loader_ready and len(loader_in_flight) < loader_max:
+                    role = loader_ready.popleft()
+                    loader_cls, tid = by_role[role]
+                    ready_spec: Any = loader_cls.__loader_spec__  # type: ignore[attr-defined]
+                    resumed = tid in self._resumed_task_ids
+                    blocking = set(ready_spec.upstream_loaders) & failed_roles
+                    if blocking:
+                        # An upstream this loader depends on failed on this
+                        # attempt — it cannot (re-)run, so its in-memory result
+                        # is unavailable and its own downstreams must block too.
+                        loader_failed = True
+                        any_failed = True
+                        failed_roles.add(role)
+                        loader_terminal.add(role)
+                        if not resumed:
+                            self._complete(
+                                tid,
+                                "skipped",
+                                error=f"upstream task failed: {sorted(blocking)}",
+                            )
+                        loader_sorter.done(role)
+                        continue
+                    if not resumed:
+                        self._transition_ready(tid)
+                        self._mark_running(tid)
+                    performance = TaskPerformanceRecorder()
+                    performance.sample_memory("start")
+                    perf_by_role[role] = performance
+                    # Snapshot is final for THIS loader: every in-plan upstream
+                    # is already terminal (the sorter released it), so a later
+                    # merge for an unrelated role cannot change what it reads.
+                    loader_in_flight[
+                        loader_pool.submit(
+                            _run_loader, loader_cls, dict(loader_results), performance
+                        )
+                    ] = role
+                if not loader_in_flight:
+                    # Nothing running and nothing queued. That is the end of the
+                    # graph only if the sorter agrees: a whole generation can
+                    # resolve WITHOUT dispatching when every role in it was
+                    # skipped by a failed upstream, and ``done`` has just
+                    # released that generation's dependents.
+                    if not loader_ready and not loader_sorter.is_active():
+                        break
+                    continue
+                settled, _ = _cf.wait(
+                    set(loader_in_flight), return_when=_cf.FIRST_COMPLETED
+                )
+                for fut in settled:
+                    _settle_loader(fut, loader_in_flight.pop(fut))
+                # Acquisition overlap: once the region result exists (every
+                # fetch loader's only prerequisite — it supplies the AOI bbox),
+                # warm the remaining loaders' source caches concurrently while
+                # the chain proceeds. Turin measured serial downloads of 74.6 s
+                # (OSM) + ~20 s (population) + 7 s (GTFS); prefetching hides the
+                # smaller two under the largest. Each fetch path is single-flight
+                # (artifact-cache lease / fetcher lock), so a loader arriving
+                # mid-download joins it.
+                if (
+                    prefetch_pool is None
+                    and "region" in loader_results
+                    and not self._force_refresh
+                    and self._source_update_mode == "use_available"
+                ):
+                    prefetch_pool = self._start_source_prefetch(
+                        run_id,
+                        [
+                            c
+                            for r, (c, _t) in by_role.items()
+                            if r not in loader_terminal
+                        ],
+                        loader_results,
+                    )
+
+            # Drain: submitted loaders are all actively running (submission is
+            # capacity-bounded), so let them finish and record their outcomes.
+            for fut, role in list(loader_in_flight.items()):
+                _settle_loader(fut, role)
+            loader_in_flight.clear()
+
+        if cancelled:
+            self._cancel_remaining(
+                _remaining_loader_tids() + list(plan.indicator_task_ids)
+            )
+        elif self._db_invalidated:
+            self._cancel_remaining(
+                _remaining_loader_tids(),
+                error=(
+                    "project database invalidated by a fatal error; "
+                    "remaining loaders not attempted"
+                ),
+                terminal_status="skipped",
+            )
 
         if prefetch_pool is not None:
             # Bounded: every fetch carries its own HTTP timeout, and a loader

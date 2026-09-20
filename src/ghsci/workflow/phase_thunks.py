@@ -497,6 +497,11 @@ def data_preparation_thunks(
                 ),
                 code_version=code_version(),
                 loader_classes=args.loader_classes,
+                loader_max_workers=(
+                    context.deployment.executor.loader_workers
+                    if context.deployment
+                    else 1
+                ),
                 # Ingest only. Indicators are their own phase, which is the
                 # whole point of the workflow owning the sequence.
                 indicator_slugs=[],

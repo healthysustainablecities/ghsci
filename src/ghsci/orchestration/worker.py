@@ -405,6 +405,7 @@ def main() -> int:
             params_by_slug=phases["params_by_slug"],
             disabled_slugs=phases["disabled_slugs"],
             indicator_max_workers=deployment.executor.indicator_workers,
+            loader_max_workers=deployment.executor.loader_workers,
             network_mode=phases["network_mode"],
             methodology=phases["methodology"],
             force_refresh=(
