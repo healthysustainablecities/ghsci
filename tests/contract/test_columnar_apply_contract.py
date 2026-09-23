@@ -78,9 +78,24 @@ def _run(
             # Force the runtime role so row-level security is ACTIVE for the
             # apply. On Postgres this selects the unnest writer, because
             # `COPY FROM` is not supported with RLS; the owner path takes COPY.
+            #
+            # Assuming that role is a privilege this test's own login may not
+            # hold. A development database usually connects as a superuser that
+            # can `SET ROLE` to anything; the deploy gate's database connects as
+            # an ordinary owner that cannot. Skip there rather than fail — the
+            # alternative is a test that passes locally and blocks every
+            # deployment, which is precisely what it did.
+            import psycopg
+
             with backend.unit_of_work():
                 with backend._connections.connection() as conn:
-                    conn.execute("SET LOCAL ROLE ghsci_app")
+                    try:
+                        conn.execute("SET LOCAL ROLE ghsci_app")
+                    except psycopg.errors.InsufficientPrivilege:
+                        pytest.skip(
+                            "this login cannot SET ROLE ghsci_app, so the RLS "
+                            "write path cannot be exercised here"
+                        )
                     conn.execute(
                         "SELECT set_config('ghsci.principal', 'apply-parity', true)"
                     )
