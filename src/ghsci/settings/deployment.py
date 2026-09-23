@@ -397,7 +397,22 @@ class ExecutorSettings(BaseModel):
     process-wide DuckDB serialization lock, so extra workers only queue on
     the lock (accumulated db_wait 0 s at 1 worker vs 314 s at 8) and raise
     peak RSS (3.76 GB vs 4.56 GB). Raise only for workloads whose kernels
-    are proven lock-light."""
+    are proven lock-light.
+
+    **A PostgreSQL deployment is such a workload, and the default stays 1
+    anyway.** The lock named above is a DuckDB artifact; the Postgres adapter
+    has no process-wide serialiser, and London measures summed ``db_wait`` of
+    0.11 s at 1 worker against 2.74 s at 4 — lock-light by exactly the test
+    this docstring asks for. Measured on the London fixture 2026-09-18, n=4
+    per arm, all ten result digests identical: 561.3 s at 1 worker, 450.8 s at
+    4 (**1.24x**), 482.7 s at 8 (worse — the single-flight shared artifacts are
+    the floor, and ``kernel.shared.*.wait`` climbs 0 -> 215 -> 865 s). Peak RSS
+    11.51 -> 12.35 GiB, +7.3%, about half the 24 GiB per-tree ceiling.
+
+    The default is NOT raised, because it would be wrong for the embedded
+    edition where the original measurement still holds. Set
+    ``GHSCI_EXECUTOR__INDICATOR_WORKERS=4`` per deployment on a server
+    backend."""
     run_timeout_s: int = 7200
     """Wall-clock ceiling on one data-preparation subprocess.
 
