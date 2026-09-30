@@ -168,7 +168,7 @@ def _derive_street_origins(
     cell_geoms = shapely.from_wkb(
         [bytes.fromhex(cell.geometry_wkb_hex) for cell in cells]
     )
-    keep = ~shapely.is_empty(shapely.intersection(cell_geoms, analysis_region))
+    keep = ~shapely.is_empty(_overlay_with_region(cell_geoms, analysis_region))
     if not bool(keep.any()):
         return None
     cell_ids = tuple(
@@ -194,6 +194,42 @@ def _derive_street_origins(
         tuple(int(i) for i in covering[inside]),
         tuple(origin_geoms[inside]),
     )
+
+
+def _overlay_with_region(geometries: Any, region: Any) -> Any:
+    """``shapely.intersection(geometries, region)``, value for value, without
+    overlaying every geometry with the whole region.
+
+    An overlay cannot use a prepared geometry, so GEOS walks the entire region
+    for every call: 195,992 London cells against the 12,919-vertex Greater
+    London boundary took 48.8 s (243 us per cell), although only 3,120 of them
+    cross that boundary. A prepared predicate classifies the whole grid in
+    0.13 s, and only the crossing cells still need the region overlay.
+
+    A cell the region contains properly is overlaid with its own bounding box
+    rather than returned as it is. The overlay's output ring is what
+    ``point_on_surface`` reads, and handing back the input cell moved 5,039
+    London origins by ~1e-16 degrees; the bounding-box overlay reproduces the
+    region overlay exactly (all 160,824 London origins, and the Turin and Las
+    Palmas grids). "Properly" matters: a region boundary that merely touches a
+    cell can add a vertex to the overlay's ring, so those cells take the region
+    overlay too.
+
+    Cells that miss the region come back as an empty polygon, which is all the
+    callers read of them.
+    """
+    import numpy as np
+
+    shapely.prepare(region)
+    touching = shapely.intersects(region, geometries)
+    inside = touching & shapely.contains_properly(region, geometries)
+    crossing = touching & ~inside
+    overlay = np.full(len(geometries), shapely.Polygon(), dtype=object)
+    overlay[inside] = shapely.intersection(
+        geometries[inside], shapely.box(*shapely.bounds(geometries[inside]).T)
+    )
+    overlay[crossing] = shapely.intersection(geometries[crossing], region)
+    return overlay
 
 
 def _covering_cell_index(points: Any, cell_geoms: Any) -> Any:
@@ -248,7 +284,7 @@ def _derive_grid_origins(
     if len(region_geometries) == 0:
         return ()
     analysis_region = shapely.union_all(region_geometries)
-    support = shapely.intersection(geometries, analysis_region)
+    support = _overlay_with_region(geometries, analysis_region)
     valid = ~shapely.is_empty(support)
     if not bool(valid.any()):
         return ()

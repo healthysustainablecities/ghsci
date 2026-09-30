@@ -206,3 +206,97 @@ def test_grid_rows_surface_unconnected_origins_as_low_coverage() -> None:
     cut = by_id[cut_id]
     assert (cut.value, cut.quality_flag) == (0.0, "low_coverage")
     assert cut.lineage_json["reason"] == "origin_unconnected"
+
+
+def _connect_one_origin_at_a_time(
+    edge_index: _EdgeIndex, points: list[Any], policy: Any = None
+) -> list[NetworkLocation]:
+    """The per-origin loop ``connect_points_to_network`` replaced, kept as the
+    oracle for its batched GEOS calls."""
+    import math
+
+    import numpy as np
+
+    scale_units = bool(policy is not None and policy.offset_unit_scaling)
+    cap = policy.max_snap_m if policy is not None else None
+    nearest = np.atleast_1d(edge_index.tree.nearest(points))
+    out = []
+    for point, position in zip(points, nearest, strict=True):
+        index = int(position)
+        edge = edge_index.geoms[index]
+        n1, n2 = edge_index.endpoints[index]
+        along = max(0.0, float(edge.project(point)))
+        projected = edge.interpolate(along)
+        n1_off = along
+        n2_off = max(0.0, edge_index.lengths[index] - along)
+        if scale_units:
+            k = edge_index.scales[index] if index < len(edge_index.scales) else 1.0
+            n1_off *= k
+            n2_off *= k
+        connector = float(point.distance(projected))
+        forward_ok, backward_ok = (
+            (edge_index.forward_ok[index], edge_index.backward_ok[index])
+            if index < len(edge_index.forward_ok)
+            and index < len(edge_index.backward_ok)
+            else (True, True)
+        )
+        out.append(
+            NetworkLocation(
+                n1_idx=n1,
+                n2_idx=n2,
+                n1_distance=n1_off if backward_ok else math.inf,
+                n2_distance=n2_off if forward_ok else math.inf,
+                connector_distance=connector,
+                unconnected=bool(cap is not None and connector > cap),
+            )
+        )
+    return out
+
+
+@pytest.mark.parametrize("policy", [None, V0, V1], ids=["none", "legacy_v0", "v1"])
+@pytest.mark.parametrize("directed", [False, True], ids=["symmetric", "directed"])
+def test_batched_connector_matches_the_per_origin_loop(
+    policy: Any, directed: bool
+) -> None:
+    """Batching the three GEOS calls must not move a single offset: every
+    field of every ``NetworkLocation`` equals the per-origin loop's, over bent
+    multi-vertex edges, scaled offsets, one-way legality, origins on vertices
+    and on edges, and origins far enough out to trip the v1 snap cap."""
+    import numpy as np
+
+    rng = np.random.default_rng(20260930)
+    geoms, endpoints, lengths, scales = [], [], [], []
+    for i in range(300):
+        start = rng.uniform(0, 5_000, size=2)
+        steps = rng.normal(0, 60, size=(int(rng.integers(1, 6)), 2))
+        line = LineString(np.vstack([start, start + np.cumsum(steps, axis=0)]))
+        geoms.append(line)
+        endpoints.append((2 * i, 2 * i + 1))
+        lengths.append(float(line.length))
+        scales.append(float(rng.uniform(0.95, 1.08)))
+    forward_ok = [bool(v) for v in rng.random(300) < 0.8] if directed else []
+    backward_ok = (
+        [
+            bool(v) or not f
+            for v, f in zip(rng.random(300) < 0.8, forward_ok, strict=True)
+        ]
+        if directed
+        else []
+    )
+    index = _EdgeIndex(
+        tree=shapely.STRtree(geoms),
+        geoms=geoms,
+        endpoints=endpoints,
+        lengths=lengths,
+        scales=scales,
+        forward_ok=forward_ok,
+        backward_ok=backward_ok,
+    )
+    points = [Point(xy) for xy in rng.uniform(-500, 5_500, size=(2_000, 2))]
+    points += [Point(c) for g in geoms[:50] for c in g.coords]  # exactly on vertices
+    points += [g.interpolate(0.37, normalized=True) for g in geoms[50:100]]
+    points += [Point(-4_000, -4_000), Point(9_000, 200)]  # beyond any snap cap
+
+    assert connect_points_to_network(index, points, policy) == (
+        _connect_one_origin_at_a_time(index, points, policy)
+    )
