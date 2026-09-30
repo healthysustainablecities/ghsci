@@ -13,7 +13,7 @@ destination preparation, and bounded multi-source shortest-path engine.
 from __future__ import annotations
 
 import math
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any, Self
 
@@ -28,7 +28,6 @@ from ghsci.indicators.builtins._accessibility_config import (
 )
 from ghsci.indicators.builtins._accessibility_core import (
     NetworkLocation,
-    _batch_nearest_distance,
     connect_points_to_network,
     distance_from_network_location,
 )
@@ -42,7 +41,7 @@ from ghsci.indicators.builtins._params import AccessScoreParams
 from ghsci.indicators.builtins.accessibility import (
     _entry_model_all_fallback,
     _entry_model_lineage,
-    _filter_destinations,
+    nearest_destination_field,
     shared_network_routing,
 )
 from ghsci.indicators.decorator import indicator
@@ -128,6 +127,9 @@ class _GridRoutingContext:
     many origins map to one cell and cells with no origin still emit a row."""
     origin_cell_index: tuple[int, ...] = ()
     """Position in ``cell_ids`` of each origin's covering cell."""
+    network_key: str = ""
+    """The network artifact's content hash: the identity under which a
+    destination category's field is shared with the sample-point producers."""
 
 
 def _derive_street_origins(
@@ -332,7 +334,7 @@ def _prepare_grid_routing(
     if not origins:
         return None
     return _GridRoutingContext(
-        rx_graph=routing.rx_template.copy(),
+        rx_graph=routing.rx_template,
         edge_index=routing.edge_index,
         origins=origins,
         origin_support=(
@@ -341,6 +343,7 @@ def _prepare_grid_routing(
         cell_ids=(street[0] if street is not None else ()),
         origin_cell_index=(street[1] if street is not None else ()),
         network_crs=routing.net_crs,
+        network_key=str(sentinel.attributes_json.get("artifact_sha256", "")),
     )
 
 
@@ -363,19 +366,18 @@ def _accessibility_kernel(
     routing = _prepare_grid_routing(ctx, inputs)
     if routing is None:
         return
-    stats: dict[str, int] = {}
-    destinations = list(
-        _filter_destinations(
-            inputs["destinations"],
-            spec.destination,
-            _CURATED_CRS,
-            routing.network_crs,
-            edge_index=routing.edge_index,
-            policy=ctx.methodology,
-            stats=stats,
-        )
+    field = nearest_destination_field(
+        network_key=routing.network_key,
+        rx_graph=routing.rx_graph,
+        edge_index=routing.edge_index,
+        network_crs=routing.network_crs,
+        destination_rows=inputs["destinations"],
+        destination=spec.destination,
+        max_distance_m=params.accessibility_distance_m,
+        policy=ctx.methodology,
+        shared_artifacts=ctx.shared_artifacts,
     )
-    if not destinations:
+    if not field.found:
         for feature_id, _location in routing.origins:
             yield IndicatorResultRow(
                 feature_id=feature_id,
@@ -384,23 +386,17 @@ def _accessibility_kernel(
                 lineage_json={"reason": "no_destination_in_aoi"},
             )
         return
-    node_distances = _batch_nearest_distance(
-        rx_graph=routing.rx_graph,
-        edge_index=routing.edge_index,
-        destinations=destinations,
-        max_distance_m=params.accessibility_distance_m,
-        policy=ctx.methodology,
-        stats=stats,
+    yield from _score_rows(
+        routing, field.node_distances(), params, spec, stats=field.stats
     )
-    yield from _score_rows(routing, node_distances, params, spec, stats=stats)
 
 
 def _score_rows(
     routing: _GridRoutingContext,
-    node_distances: dict[int, float],
+    node_distances: Mapping[int, float],
     params: GridAccessibilityParams,
     spec: GridAccessibilitySpec,
-    stats: dict[str, int] | None = None,
+    stats: Mapping[str, int] | None = None,
 ) -> Iterable[IndicatorResultRow]:
     """Score every origin against the finished search — the kernel's tail.
 
@@ -466,10 +462,10 @@ def _score_rows(
 
 def _score_cells_from_origins(
     routing: _GridRoutingContext,
-    node_distances: dict[int, float],
+    node_distances: Mapping[int, float],
     params: GridAccessibilityParams,
     spec: GridAccessibilitySpec,
-    stats: dict[str, int] | None = None,
+    stats: Mapping[str, int] | None = None,
 ) -> Iterable[IndicatorResultRow]:
     """Score every street-sample origin, then aggregate to its covering cell.
 
