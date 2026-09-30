@@ -135,10 +135,7 @@ def _region_population_total(inputs: dict[str, Any], region_feat: Any) -> float 
     overlap_by_cell = inputs["cell_overlap"].get(region_feat.id, {})
     if not overlap_by_cell:
         return None
-    pop_by_cell = {
-        obs.feature_id: obs.value_numeric
-        for obs in inputs["pop"].get(region_feat.id, [])
-    }
+    pop_by_cell = inputs["pop"]
     context = f"region population total, region_id={region_feat.id!r}"
     return sum(
         effective_population_weight(
@@ -179,7 +176,7 @@ def _region_population_total(inputs: dict[str, Any], region_feat: Any) -> float 
         "pop": ObservationInput(
             attribute_key="population_total",
             feature_type_slug="grid_cell",
-            grouped_by="region",
+            projection="values_with_nulls",
         ),
         "cell_overlap": FeatureAttributeInput(
             feature_type_slug="grid_cell",
@@ -504,7 +501,7 @@ def compute_region_area_sqkm(
         "pop": ObservationInput(
             attribute_key="population_total",
             feature_type_slug="grid_cell",
-            grouped_by="region",
+            projection="values_with_nulls",
         ),
         "cell_overlap": FeatureAttributeInput(
             feature_type_slug="grid_cell",

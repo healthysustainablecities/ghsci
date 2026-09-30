@@ -224,11 +224,10 @@ def test_catalog_pushdown_coverage_does_not_erode() -> None:
         # the projection would buy nothing. ``population_per_sqkm`` moved from
         # here to the pushdown below (38,545 ObservationRow objects on Turin).
         "observation_rows_flat": 1,
-        # Both are ``grouped_by="region"``: ObservationInput has no
-        # ``aggregation`` field, so there is no grouped-values pushdown to
-        # promote them to. Known gap, separately scoped.
-        "observation_rows_grouped": 2,
-        "observation_values_pushdown": 3,
+        # Includes ``pop_per_sqkm`` and ``region_population``: their grouped
+        # overlap attribute is the containment set, so the population is
+        # looked up by cell and needs no grouping of its own.
+        "observation_values_pushdown": 5,
         "feature_count_pushdown": 1,
         "feature_ids_pushdown": 1,
     }, (

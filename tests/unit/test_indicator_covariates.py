@@ -90,15 +90,6 @@ def _feat(
     )
 
 
-class _Obs:
-    """Minimal observation row — the kernel reads ``.value_numeric`` and, to look up
-    the cell's coverage fraction, ``.feature_id``."""
-
-    def __init__(self, value_numeric: float | None, feature_id: Any = None) -> None:
-        self.feature_id = feature_id or uuid4()
-        self.value_numeric = value_numeric
-
-
 def _network_sentinel(graph: Any, tmp_path: Path) -> FeatureRow:
     from ghsci.spatial.network_io import write_network_parquet
 
@@ -219,8 +210,8 @@ def test_pop_per_sqkm_sums_grouped_population_over_region_area() -> None:
     c0, c1 = uuid4(), uuid4()
     inputs = {
         "region": [region],
-        # grouped_by="region" → dict[region_id, list[obs]].
-        "pop": {region.id: [_Obs(600.0, c0), _Obs(400.0, c1)]},
+        # projection="values_with_nulls" → dict[cell_id, population | None].
+        "pop": {c0: 600.0, c1: 400.0},
         # cell_overlap is ALSO grouped_by="region": it is the containment set, so it
         # names every cell in the region. Both lie wholly inside, so the coverage
         # weighting is a no-op and the regional population is the plain sum.
@@ -248,13 +239,7 @@ def test_pop_per_sqkm_weights_boundary_cells_by_coverage() -> None:
     inside, boundary, sliver = uuid4(), uuid4(), uuid4()
     inputs = {
         "region": [region],
-        "pop": {
-            region.id: [
-                _Obs(1000.0, inside),
-                _Obs(1000.0, boundary),
-                _Obs(1000.0, sliver),
-            ]
-        },
+        "pop": {inside: 1000.0, boundary: 1000.0, sliver: 1000.0},
         "cell_overlap": {region.id: {inside: 1.0, boundary: 0.3, sliver: 0.05}},
     }
     rows = list(compute_pop_per_sqkm(None, inputs, None))
@@ -278,7 +263,7 @@ def test_pop_per_sqkm_raises_when_a_contributing_cell_has_no_coverage() -> None:
     cell = uuid4()
     inputs: dict[str, Any] = {
         "region": [region],
-        "pop": {region.id: [_Obs(1000.0, cell)]},
+        "pop": {cell: 1000.0},
         # The cell IS in the region (it has an edge) but carries no fraction.
         "cell_overlap": {region.id: {cell: None}},
     }
@@ -302,7 +287,7 @@ def test_pop_per_sqkm_raises_when_a_contained_cell_has_no_population() -> None:
     inputs: dict[str, Any] = {
         "region": [region],
         # `removed` is in the region (it has an edge) but its observation is gone.
-        "pop": {region.id: [_Obs(600.0, present)]},
+        "pop": {present: 600.0},
         "cell_overlap": {region.id: {present: 1.0, removed: 1.0}},
     }
     with pytest.raises(PreconditionFailedError, match="no population observation"):
@@ -317,7 +302,7 @@ def test_pop_per_sqkm_raises_on_a_null_population() -> None:
     cell = uuid4()
     inputs: dict[str, Any] = {
         "region": [region],
-        "pop": {region.id: [_Obs(None, cell)]},
+        "pop": {cell: None},
         "cell_overlap": {region.id: {cell: 1.0}},
     }
     with pytest.raises(PreconditionFailedError, match="no population observation"):
@@ -334,7 +319,7 @@ def test_pop_per_sqkm_picks_unbuffered_region_only() -> None:
     c_in, c_buf = uuid4(), uuid4()
     inputs = {
         "region": [buffered, unbuffered],
-        "pop": {unbuffered.id: [_Obs(500.0, c_in)], buffered.id: [_Obs(9999.0, c_buf)]},
+        "pop": {c_in: 500.0, c_buf: 9999.0},
         "cell_overlap": {unbuffered.id: {c_in: 1.0}, buffered.id: {c_buf: 1.0}},
     }
     rows = list(compute_pop_per_sqkm(None, inputs, None))
@@ -605,7 +590,7 @@ def _pop_region_inputs() -> tuple[FeatureRow, dict[str, Any]]:
     inside, boundary = uuid4(), uuid4()
     inputs: dict[str, Any] = {
         "region": [region],
-        "pop": {region.id: [_Obs(1000.0, inside), _Obs(1000.0, boundary)]},
+        "pop": {inside: 1000.0, boundary: 1000.0},
         "cell_overlap": {region.id: {inside: 1.0, boundary: 0.3}},
     }
     return region, inputs
