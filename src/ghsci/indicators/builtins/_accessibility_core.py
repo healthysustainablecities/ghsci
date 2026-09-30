@@ -78,37 +78,86 @@ def _build_rx_network_tables(
         if bidirectional
         else rx.PyDiGraph(multigraph=False)
     )
-    nid_to_idx: dict[Any, int] = {}
-    coords: list[tuple[float, float]] = []
-    node_xy: dict[Any, tuple[float, float]] = {}
-    for row in tables.nodes.itertuples(index=False):
-        xy = (float(row.x), float(row.y))
-        idx = rx_graph.add_node({"osmnx_id": row.osmid})
-        nid_to_idx[row.osmid] = idx
-        node_xy[row.osmid] = xy
-        coords.append(xy)
+    # Array operations over the tables, not a Python loop over their rows: on
+    # London (617k nodes, 1.69M edge rows) the row loop took 4.2 s and this
+    # 0.6 s, for the identical graph (same edges, order and weights).
+    node_ids = tables.nodes["osmid"].tolist()
+    coords_arr = tables.nodes[["x", "y"]].to_numpy(dtype=float).reshape(-1, 2)
+    rx_graph.add_nodes_from([{"osmnx_id": node_id} for node_id in node_ids])
+    # A dict built row by row, as before: a repeated id keeps its first place
+    # in the mapping and its last row's index.
+    nid_to_idx: dict[Any, int] = dict(zip(node_ids, range(len(node_ids)), strict=True))
 
-    edge_min_len: dict[tuple[int, int], float] = {}
-    for row in tables.edges.itertuples(index=False):
-        ui = nid_to_idx.get(row.u)
-        vi = nid_to_idx.get(row.v)
-        if ui is None or vi is None or ui == vi:
-            continue
-        key = (min(ui, vi), max(ui, vi)) if bidirectional else (ui, vi)
-        length = float(row.length or 0.0)
-        if length == 0.0:
-            u_xy = node_xy[row.u]
-            v_xy = node_xy[row.v]
-            length = math.hypot(u_xy[0] - v_xy[0], u_xy[1] - v_xy[1])
-        current = edge_min_len.get(key)
-        if current is None or length < current:
-            edge_min_len[key] = length
-    for (a, b), length in edge_min_len.items():
-        rx_graph.add_edge(a, b, length)
+    ui = _lookup_positions(nid_to_idx, tables.edges["u"])
+    vi = _lookup_positions(nid_to_idx, tables.edges["v"])
+    lengths = _routing_lengths(tables.edges["length"])
+    kept = np.flatnonzero((ui >= 0) & (vi >= 0) & (ui != vi))
+    ui, vi, lengths = ui[kept], vi[kept], lengths[kept]
+    for i in np.flatnonzero(lengths == 0.0):
+        # The straight-line fallback, with the same math.hypot the loop used.
+        (ux, uy), (vx, vy) = coords_arr[ui[i]], coords_arr[vi[i]]
+        lengths[i] = math.hypot(ux - vx, uy - vy)
+    tails, heads = (
+        (np.minimum(ui, vi), np.maximum(ui, vi)) if bidirectional else (ui, vi)
+    )
+    starts, order = _groups_in_table_order(tails * max(len(node_ids), 1) + heads)
+    grouped = lengths[order]
+    # Parallel edges fold to the shortest, with the loop's order semantics: a
+    # NaN length seen first sticks, a NaN seen later never replaces a number.
+    folded = np.where(
+        np.isnan(grouped[starts]), np.nan, np.fmin.reduceat(grouped, starts)
+    )
+    first_rows = order[starts]
+    emit = np.argsort(first_rows, kind="stable")
+    rx_graph.add_edges_from(
+        list(
+            zip(
+                tails[first_rows][emit].tolist(),
+                heads[first_rows][emit].tolist(),
+                folded[emit].tolist(),
+                strict=True,
+            )
+        )
+    )
 
-    coords_arr = np.asarray(coords, dtype=float).reshape(-1, 2)
     kdtree = KDTree(coords_arr) if len(coords_arr) > 0 else None
     return rx_graph, kdtree, nid_to_idx
+
+
+def _lookup_positions(mapping: dict[Any, int], values: Any) -> Any:
+    """``mapping[value]`` for every value, ``-1`` where it is absent."""
+    import numpy as np
+    import pandas as pd
+
+    if not mapping:
+        return np.full(len(values), -1, dtype=np.int64)
+    found = pd.Index(list(mapping)).get_indexer(values)
+    positions = np.fromiter(mapping.values(), dtype=np.int64, count=len(mapping))
+    return np.where(found >= 0, positions[found], -1)
+
+
+def _routing_lengths(column: Any) -> Any:
+    """Each edge row's routing length as ``float(length or 0.0)`` would read it:
+    a missing length is 0.0 (and then falls back to a straight line), while a
+    NaN length is kept as NaN."""
+    import numpy as np
+
+    if column.dtype == object:
+        return np.array([float(value or 0.0) for value in column], dtype=float)
+    return column.to_numpy(dtype=float, copy=True)
+
+
+def _groups_in_table_order(keys: Any) -> tuple[Any, Any]:
+    """``(starts, order)``: ``order`` sorts rows by key, keeping table order
+    within a key, and ``starts`` marks where each key's run begins in it."""
+    import numpy as np
+
+    order = np.argsort(keys, kind="stable")
+    sorted_keys = keys[order]
+    starts = np.flatnonzero(
+        np.concatenate([[True], sorted_keys[1:] != sorted_keys[:-1]])
+    )
+    return starts, order
 
 
 def _snap_points_to_nodes(
@@ -223,69 +272,92 @@ def _build_edge_index_tables(
     (u→v and v→u) whose geometries coincide, so a per-row index would let the
     STRtree pick either arc and then snap a destination as if only that arc's
     direction existed. One entry with two flags cannot lose the other way."""
+    import numpy as np
     import shapely
-    from shapely.geometry import LineString
 
-    node_xy = {
-        row.osmid: (float(row.x), float(row.y))
-        for row in tables.nodes.itertuples(index=False)
-    }
-    geoms: list[Any] = []
-    endpoints: list[tuple[int, int]] = []
-    lengths: list[float] = []
-    scales: list[float] = []
+    # Array operations over the tables, not a Python loop over their rows: on
+    # London's 1.69M edge rows the row loop took 14.0 s and this 0.8 s, for
+    # identical geometries, endpoints, lengths and scales.
+    node_ids = tables.nodes["osmid"].tolist()
+    node_xy = tables.nodes[["x", "y"]].to_numpy(dtype=float).reshape(-1, 2)
+    # Coordinates are looked up by id as the loop's {id: xy} dict did: the last
+    # row of a repeated id wins.
+    last_row = dict(zip(node_ids, range(len(node_ids)), strict=True))
+    edges = tables.edges
+    u_row = _lookup_positions(last_row, edges["u"])
+    v_row = _lookup_positions(last_row, edges["v"])
+    tails = _lookup_positions(nid_to_idx, edges["u"])
+    heads = _lookup_positions(nid_to_idx, edges["v"])
+    kept = np.flatnonzero(
+        (tails >= 0) & (heads >= 0) & (tails != heads) & (u_row >= 0) & (v_row >= 0)
+    )
+    tails, heads = tails[kept], heads[kept]
+    u_xy, v_xy = node_xy[u_row[kept]], node_xy[v_row[kept]]
+    routing_lengths = _routing_lengths(edges["length"])[kept]
+    geoms = np.asarray(edges["geometry"].to_numpy(), dtype=object)[kept]
+    straight = (shapely.get_type_id(geoms) != 1) | (shapely.length(geoms) == 0)
+    if straight.any():
+        geoms[straight] = shapely.linestrings(
+            np.stack([u_xy[straight], v_xy[straight]], axis=1)
+        )
+    first = shapely.get_coordinates(shapely.get_point(geoms, 0))
+    # Orient each entry from the endpoint its geometry starts at. Squared
+    # distances settle every clear case; a near-tie is decided with the
+    # math.dist comparison the loop made, so a tie breaks the same way.
+    to_u = ((first - u_xy) ** 2).sum(axis=1)
+    to_v = ((first - v_xy) ** 2).sum(axis=1)
+    swap = to_u > to_v
+    for i in np.flatnonzero(np.abs(to_u - to_v) <= 1e-9 * np.fmax(to_u, to_v)):
+        swap[i] = math.dist(first[i], u_xy[i]) > math.dist(first[i], v_xy[i])
+    n1 = np.where(swap, heads, tails)
+    n2 = np.where(swap, tails, heads)
+    planar = shapely.length(geoms)
+    scales = np.where(
+        (routing_lengths > 0.0) & (planar > 0.0),
+        routing_lengths / np.where(planar > 0.0, planar, 1.0),
+        1.0,
+    )
     forward_ok: list[bool] = []
     backward_ok: list[bool] = []
-    pair_position: dict[tuple[int, int], int] = {}
-    for row in tables.edges.itertuples(index=False):
-        ui = nid_to_idx.get(row.u)
-        vi = nid_to_idx.get(row.v)
-        u_xy = node_xy.get(row.u)
-        v_xy = node_xy.get(row.v)
-        if ui is None or vi is None or ui == vi or u_xy is None or v_xy is None:
-            continue
-        geom = row.geometry
-        if geom is None or geom.geom_type != "LineString" or geom.length == 0:
-            geom = LineString([u_xy, v_xy])
-        first = geom.coords[0]
-        if math.dist(first, u_xy) > math.dist(first, v_xy):
-            ui, vi = vi, ui
-        if bidirectional:
-            geoms.append(geom)
-            endpoints.append((ui, vi))
-            lengths.append(float(geom.length))
-            scales.append(_unit_scale(float(row.length or 0.0), float(geom.length)))
-            continue
+    if not bidirectional:
         # Directed: one entry per unordered pair, carrying both legalities.
         # Legality is expressed against the STORED entry's orientation, never
         # against the row's own: a two-way street's second row carries the
         # mirrored geometry, so reading its direction from its own coordinates
         # marks the same way legal twice and leaves the other way forbidden —
-        # a two-way street silently becomes one-way.
-        key = (min(ui, vi), max(ui, vi))
-        arc_tail = nid_to_idx.get(row.u)
-        position = pair_position.get(key)
-        if position is None:
-            pair_position[key] = len(geoms)
-            geoms.append(geom)
-            endpoints.append((ui, vi))
-            lengths.append(float(geom.length))
-            scales.append(_unit_scale(float(row.length or 0.0), float(geom.length)))
-            forward_ok.append(arc_tail == ui)
-            backward_ok.append(arc_tail != ui)
-            continue
-        stored_n1, _stored_n2 = endpoints[position]
-        if arc_tail == stored_n1:
-            forward_ok[position] = True
-        else:
-            backward_ok[position] = True
-    tree = shapely.STRtree(geoms) if geoms else None
+        # a two-way street silently becomes one-way. The stored entry is the
+        # pair's first row; an arc is forward when its tail is that entry's n1.
+        pair = np.minimum(n1, n2) * max(len(node_ids), 1) + np.maximum(n1, n2)
+        starts, order = _groups_in_table_order(pair)
+        group = np.empty(len(pair), dtype=np.int64)
+        run_starts = np.zeros(len(pair), dtype=bool)
+        run_starts[starts] = True
+        group[order] = np.cumsum(run_starts) - 1
+        first_rows = order[starts]
+        forward = np.bincount(
+            group, weights=tails == n1[first_rows][group], minlength=len(starts)
+        )
+        backward = np.bincount(
+            group, weights=tails != n1[first_rows][group], minlength=len(starts)
+        )
+        emit = np.argsort(first_rows, kind="stable")
+        forward_ok = (forward[emit] > 0).tolist()
+        backward_ok = (backward[emit] > 0).tolist()
+        rows = first_rows[emit]
+        geoms, n1, n2, planar, scales = (
+            geoms[rows],
+            n1[rows],
+            n2[rows],
+            planar[rows],
+            scales[rows],
+        )
+    geom_list = geoms.tolist()
     return _EdgeIndex(
-        tree=tree,
-        geoms=geoms,
-        endpoints=endpoints,
-        lengths=lengths,
-        scales=scales,
+        tree=shapely.STRtree(geom_list) if geom_list else None,
+        geoms=geom_list,
+        endpoints=list(zip(n1.tolist(), n2.tolist(), strict=True)),
+        lengths=planar.tolist(),
+        scales=scales.tolist(),
         forward_ok=forward_ok,
         backward_ok=backward_ok,
     )
