@@ -10,8 +10,9 @@ walk, the SQL-aggregate fast path, and the scenario Python-aggregation path.
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from itertools import repeat
 from typing import Any, Literal, cast
 
 from ghsci._hashing import canonical_digest
@@ -112,6 +113,67 @@ class _EphemeralResultRow:
 
     feature_id: Any
     value_numeric: float | None
+
+
+def _parent_index(relationships: list[Any]) -> tuple[list[Any], dict[Any, int]]:
+    """Each containment parent once, and each child's position in that list.
+
+    A child with several edges keeps its last, as the ``{child: parent}`` dict
+    built from the same rows does."""
+    parents: list[Any] = []
+    position: dict[Any, int] = {}
+    parent_of_child: dict[Any, int] = {}
+    for rel in relationships:
+        index = position.get(rel.parent_feature_id)
+        if index is None:
+            index = position[rel.parent_feature_id] = len(parents)
+            parents.append(rel.parent_feature_id)
+        parent_of_child[rel.child_feature_id] = index
+    return parents, parent_of_child
+
+
+def grouped_mean_of_values(
+    values: Mapping[Any, float | None],
+    parents: list[Any],
+    parent_of_child: Mapping[Any, int],
+) -> dict[Any, float]:
+    """``{parent: mean}`` of an intermediate's values over their parents.
+
+    Exactly what grouping the values into rows by parent and running
+    ``grouped_mean`` returns, without an object per child: each parent's
+    finite values are summed with the builtin ``sum`` in the values' own order
+    and divided by their count, a child without a parent is dropped, and
+    parents come out in the order their first child appears — a child whose
+    value is null or non-finite still places its parent, as its row did."""
+    import numpy as np
+
+    codes = np.fromiter(
+        map(parent_of_child.get, values, repeat(-1)),
+        dtype=np.int64,
+        count=len(values),
+    )
+    numbers = np.array(list(values.values()), dtype=np.float64)  # None -> NaN
+    contained = np.flatnonzero(codes >= 0)
+    usable = contained[np.isfinite(numbers[contained])]
+    if not usable.size:
+        return {}
+    first_codes, first_at = np.unique(codes[contained], return_index=True)
+    order = usable[np.argsort(codes[usable], kind="stable")]
+    grouped = codes[order]
+    starts = np.flatnonzero(np.r_[True, grouped[1:] != grouped[:-1]])
+    ends = np.r_[starts[1:], order.size]
+    ordered = numbers[order].tolist()
+    means = {
+        code: sum(ordered[start:end]) / (end - start)
+        for code, start, end in zip(
+            grouped[starts].tolist(), starts.tolist(), ends.tolist(), strict=True
+        )
+    }
+    return {
+        parents[code]: means[code]
+        for code in first_codes[np.argsort(first_at)].tolist()
+        if code in means
+    }
 
 
 def _empty_ir_container(input_obj: IndicatorResultInput) -> Any:
@@ -457,6 +519,18 @@ class InputResolver:
         )
         return digest
 
+    def _rollup_digests(
+        self, upstream_rs: Any, child_type_slug: str, parent_type_slug: str
+    ) -> dict[str, str]:
+        """Identity of a grouped rollup without its high-cardinality rows: the
+        upstream set, and the current containment and parents as the
+        repository's maintained digests."""
+        return {
+            "upstream_result_set": f"{upstream_rs.id}|{upstream_rs.input_fingerprint}",
+            "relationships": self._relationship_digest(child_type_slug),
+            "parents": self._feature_digest(parent_type_slug),
+        }
+
     def _relationship_digest(self, child_type_slug: str) -> str:
         digest: str = self._cached(
             ("digest_rels", child_type_slug),
@@ -632,13 +706,9 @@ class InputResolver:
                 child_type_slug=child_type_slug,
                 parent_type_slug=input_obj.grouped_by,
             )
-            database_digests = {
-                "upstream_result_set": (
-                    f"{upstream_rs.id}|{upstream_rs.input_fingerprint}"
-                ),
-                "relationships": self._relationship_digest(child_type_slug),
-                "parents": self._feature_digest(input_obj.grouped_by),
-            }
+            database_digests = self._rollup_digests(
+                upstream_rs, child_type_slug, input_obj.grouped_by
+            )
             if input_obj.aggregation == "weighted_mean":
                 # Family 5 weighted mean. The weight comes from a sibling
                 # ObservationInput named via weight_input; the coverage multiplier,
@@ -813,6 +883,47 @@ class InputResolver:
                 relationships=[],
                 upstream_result_set=upstream_rs,
                 strategy="ephemeral_values",
+            )
+        if input_obj.grouped_by is not None and input_obj.aggregation == "mean":
+            self._validate_direct_grouping(
+                alias=alias,
+                indicator_slug=spec.slug,
+                child_type_slug=child_type_slug,
+                parent_type_slug=input_obj.grouped_by,
+            )
+            relationships = self._relationships_for_grouping(
+                child_type_slug=child_type_slug,
+                parent_type_slug=input_obj.grouped_by,
+                scenario_id=scenario_id,
+            )
+            parents, parent_of_child = self._cached(
+                (
+                    "rels_parent_index",
+                    child_type_slug,
+                    input_obj.grouped_by,
+                    str(scenario_id),
+                ),
+                lambda: _parent_index(relationships),
+            )
+            data = grouped_mean_of_values(values, parents, parent_of_child)
+            if scenario_id is None:
+                # The persisted rollup pushdown's identity terms: the edges
+                # grouped here are the current containment those digests
+                # cover, so fingerprinting ~1.6M relationship pairs per
+                # rollup would add nothing but time.
+                return _ResolvedInput(
+                    data=data,
+                    upstream_result_set=upstream_rs,
+                    database_digests=self._rollup_digests(
+                        upstream_rs, child_type_slug, input_obj.grouped_by
+                    ),
+                    strategy="ephemeral_rollup",
+                )
+            return _ResolvedInput(
+                data=data,
+                relationships=relationships,
+                upstream_result_set=upstream_rs,
+                strategy="ephemeral_rollup",
             )
         rows: list[Any] = [
             _EphemeralResultRow(feature_id, value)
@@ -1242,9 +1353,18 @@ class InputResolver:
         # requested type. v1 schema invariants make this case impossible in
         # well-formed data, but a malformed scenario overlay could otherwise leak
         # through silently.
-        valid_parent_ids = {
-            f.id for f in self._current_features(parent_type_slug, scenario_id)
-        }
+        if scenario_id is None:
+            parent_ids: list[Any] = self._cached(
+                ("feature_ids", parent_type_slug, "None"),
+                lambda: self._backend.feature.list_current_feature_ids(
+                    feature_type_slug=parent_type_slug
+                ),
+            )
+        else:
+            parent_ids = [
+                f.id for f in self._current_features(parent_type_slug, scenario_id)
+            ]
+        valid_parent_ids = set(parent_ids)
         valid_relationships = [
             r for r in relationships if r.parent_feature_id in valid_parent_ids
         ]
