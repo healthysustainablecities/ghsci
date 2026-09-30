@@ -8,7 +8,7 @@ project-scoped (see ``StorageManager.open_project_backend``), so no
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from datetime import datetime
 from pathlib import Path
 from typing import Any, NamedTuple, Protocol
@@ -293,7 +293,6 @@ class FeatureRepository(Protocol):
         output_path: Path,
         include_observation: str | None = None,
         include_indicators: tuple[str, ...] = (),
-        aggregate_block_m: float | None = None,
     ) -> None:
         """Stream a current baseline layer to EPSG:4326 FlatGeobuf.
 
@@ -304,13 +303,35 @@ class FeatureRepository(Protocol):
         This is the build-plane handoff to an external tile materializer. It
         must use database-native export rather than materializing domain rows or
         geometry in Python. ``output_path`` must not already exist.
+        """
 
-        ``aggregate_block_m`` — when set, features are aggregated into square
-        blocks of that side length (Web-Mercator meters, keyed on feature
-        centroids): geometry is the union of members, ``id``/``name`` come from
-        one member (``min``), and the observation is averaged. Used to build
-        low-zoom overview levels whose per-tile cost is bounded regardless of
-        region size. Not supported for the ``network`` layer.
+    def export_layer_overviews_flatgeobuf(
+        self,
+        *,
+        type_slug: str,
+        finest_block_m: float,
+        output_paths: Sequence[Path],
+        include_observation: str | None = None,
+        include_indicators: tuple[str, ...] = (),
+    ) -> None:
+        """Stream a layer's overview levels, one EPSG:4326 FlatGeobuf each.
+
+        ``output_paths[i]`` aggregates features into square blocks of side
+        ``finest_block_m * 2**i`` (Web-Mercator meters, keyed on feature
+        centroids). A block's geometry is the union of its members, its
+        ``id``/``name`` come from one member (``min``), the observation is
+        averaged, and each indicator is averaged. Slugs whose definition
+        declares ``aggregation_method = 'weighted_mean'`` are weighted by the
+        members' ``population_total`` instead, falling back to the plain mean
+        where a block has no population. These levels feed the pyramid
+        archive's overview zooms, whose per-tile cost is then bounded however
+        large the region is.
+
+        Each block is exactly four blocks of the level below, so an engine may
+        build a level from the one below it (from sums and counts, not from
+        means). Averages may then differ from a direct aggregation in the last
+        bits. The same database-native contract as ``export_layer_flatgeobuf``
+        applies, no path may already exist, and ``network`` is not supported.
         """
 
     def digest_current_features(self, *, feature_type_slug: str) -> str:
@@ -348,8 +369,8 @@ class FeatureRepository(Protocol):
         byte-identical, and makes joins against the long-format snapshot
         tables (also id-sorted) merge-friendly.
 
-        No ``aggregate_block_m``: overview blocks are a tiling concern, and an
-        analytical reader wants native resolution. ``network`` raises
+        No overview blocks: they are a tiling concern, and an analytical
+        reader wants native resolution. ``network`` raises
         ``ValueError`` — its geometry already lives in an immutable
         GeoParquet artifact, which a snapshot references rather than copies.
 
