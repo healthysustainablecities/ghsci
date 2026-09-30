@@ -34,6 +34,7 @@ from ghsci.storage.interfaces.feature import (
     FeatureGeoJSONRow,
     FeatureRow,
     FeatureWrite,
+    PointFeatures,
     SpatialFeature,
 )
 from ghsci.storage.interfaces.scenario import ScenarioRepository
@@ -298,6 +299,43 @@ class PostgresFeatureRepository:
             )
             for r in rows
         ]
+
+    def list_current_point_features(
+        self, *, feature_type_slug: str, attribute_keys: tuple[str, ...] = ()
+    ) -> PointFeatures:
+        import numpy as np
+
+        # A key present with a JSON null reads "null", absent reads NULL — the
+        # difference a dict lookup of attributes_json sees.
+        attribute_sql = "".join(
+            ", CASE WHEN attributes_json ? %s "
+            "THEN coalesce(attributes_json ->> %s, 'null') END"
+            for _key in attribute_keys
+        )
+        with self._connections.connection() as conn:
+            cursor = conn.cursor(binary=True)
+            cursor.execute(
+                "SELECT id, ingestion_run_id, ST_X(geometry), ST_Y(geometry)"
+                f"{attribute_sql} FROM feature WHERE project_id = %s AND is_current "
+                "AND type_slug = %s ORDER BY created_at, id",
+                (
+                    *(key for key in attribute_keys for _ in range(2)),
+                    self._project_id,
+                    feature_type_slug,
+                ),
+            )
+            rows = cursor.fetchall()
+        columns = list(zip(*rows, strict=True)) or [()] * (4 + len(attribute_keys))
+        return PointFeatures(
+            ids=list(columns[0]),
+            ingestion_run_ids=list(columns[1]),
+            x=np.array(columns[2], dtype=np.float64),
+            y=np.array(columns[3], dtype=np.float64),
+            attributes={
+                key: list(column)
+                for key, column in zip(attribute_keys, columns[4:], strict=True)
+            },
+        )
 
     def list_current_feature_attribute(
         self,

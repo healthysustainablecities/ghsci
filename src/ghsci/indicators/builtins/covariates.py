@@ -55,11 +55,13 @@ from ghsci.indicators._weights import (
     ANALYSIS_REGION_OVERLAP_ATTRIBUTE,
     effective_population_weight,
 )
-from ghsci.indicators.builtins._accessibility_config import _CURATED_CRS
+from ghsci.indicators.builtins._accessibility_config import (
+    _CURATED_CRS,
+    SAMPLE_POINT_KEYS,
+)
 from ghsci.indicators.builtins._accessibility_core import _reproject
 from ghsci.indicators.builtins.accessibility import (
     _intersection_points,
-    _load_sample_points,
     _routing_structures,
 )
 from ghsci.indicators.decorator import indicator
@@ -392,7 +394,9 @@ def compute_intersections_per_sqkm(
     inputs={
         "region": FeatureInput(feature_type_slug="region"),
         "sample_points": FeatureInput(
-            feature_type_slug="sample_point", projection="spatial"
+            feature_type_slug="sample_point",
+            projection="points",
+            attribute_keys=SAMPLE_POINT_KEYS,
         ),
         "network": FeatureInput(feature_type_slug="network"),
     },
@@ -412,8 +416,8 @@ def compute_urban_sample_point_count(
     # gotcha); read that CRS straight off the sentinel (no graph load needed) and
     # reproject the region polygon to match.
     net_crs = require_target_crs(sentinel.attributes_json)
-    sample_points = _load_sample_points(inputs["sample_points"])
-    if not sample_points:
+    sample_points = inputs["sample_points"]
+    if not len(sample_points):
         return
     polygon4326, _area_km2 = _region_polygon_and_area_km2(region_feat)
     region_metric = _reproject(polygon4326, src_crs=_CURATED_CRS, dst_crs=net_crs)
@@ -421,8 +425,7 @@ def compute_urban_sample_point_count(
     count = int(
         np.count_nonzero(
             shapely.covers(
-                region_metric,
-                np.asarray([pt for _id, pt in sample_points], dtype=object),
+                region_metric, shapely.points(sample_points.x, sample_points.y)
             )
         )
     )

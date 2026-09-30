@@ -24,7 +24,9 @@ import shapely.wkb
 from pydantic import ValidationError
 
 from ghsci.indicators._artifact_cache import RunScopedArtifactCache
+from ghsci.indicators._input_resolver import point_features_of
 from ghsci.indicators._result_writer import batch_rows
+from ghsci.indicators.builtins._accessibility_config import SAMPLE_POINT_KEYS
 from ghsci.indicators.builtins._accessibility_core import _batch_nearest_distance
 from ghsci.indicators.builtins.accessibility import (
     DESTINATION_CATEGORIES,
@@ -51,6 +53,11 @@ from ghsci.storage.interfaces.feature import FeatureRow
 # ---------------------------------------------------------------------
 # Param models.
 # ---------------------------------------------------------------------
+
+
+def _points(rows: list[Any]) -> Any:
+    """Sample-point rows as the ``points`` projection the resolver hands over."""
+    return point_features_of(rows, SAMPLE_POINT_KEYS)
 
 
 def _rows(output: Any) -> list[Any]:
@@ -966,7 +973,11 @@ def test_distance_kernel_two_node_adds_along_edge_offset(tmp_path: Path) -> None
         for d in DESTINATION_CATEGORIES
         if d.producer_slug == "sp_distance_convenience_m"
     )
-    inputs = {"network": [sentinel], "sample_points": [sp], "destinations": [poi]}
+    inputs = {
+        "network": [sentinel],
+        "sample_points": _points([sp]),
+        "destinations": [poi],
+    }
 
     # node1→POI = 200, node2→POI = 100. two_node: min(200+50, 100+50) = 150.
     two_node = _rows(
@@ -1006,7 +1017,11 @@ def test_distance_kernel_emits_numeric_rows(tmp_path: Path) -> None:
     )
     rows = _rows(
         _distance_kernel(
-            {"network": [sentinel], "sample_points": [sp1, sp2], "destinations": [poi]},
+            {
+                "network": [sentinel],
+                "sample_points": _points([sp1, sp2]),
+                "destinations": [poi],
+            },
             DistanceProducerParams(accessibility_distance_m=1500.0),
             dest,
         )
@@ -1037,7 +1052,7 @@ def test_distance_kernel_nulls_a_point_beyond_the_search_radius(tmp_path: Path) 
         _distance_kernel(
             {
                 "network": [sentinel],
-                "sample_points": [near, far],
+                "sample_points": _points([near, far]),
                 "destinations": [poi],
             },
             DistanceProducerParams(accessibility_distance_m=150.0),
@@ -1066,7 +1081,7 @@ def test_distance_kernel_emits_null_rows_when_no_destinations(tmp_path: Path) ->
     )
     rows = _rows(
         _distance_kernel(
-            {"network": [sentinel], "sample_points": [sp], "destinations": []},
+            {"network": [sentinel], "sample_points": _points([sp]), "destinations": []},
             DistanceProducerParams(),
             dest,
         )
@@ -1099,7 +1114,7 @@ def test_density_kernel_computes_population_density(tmp_path: Path) -> None:
         _density_kernel(
             {
                 "network": [sentinel],
-                "sample_points": [sp],
+                "sample_points": _points([sp]),
                 "grid_cells": [cell],
                 "pop": {cell_id: 1000.0},
             },
@@ -1135,7 +1150,7 @@ def test_density_kernel_computes_intersection_density(tmp_path: Path) -> None:
         _density_kernel(
             {
                 "network": [sentinel],
-                "sample_points": [sp],
+                "sample_points": _points([sp]),
                 "grid_cells": [cell],
                 "pop": {cell_id: 1000.0},
             },
@@ -1182,7 +1197,7 @@ def test_density_producers_share_one_single_pass(
     cell = _grid_cell_feat(cell_id, sg.box(-200, -200, 200, 200), area_km2=0.16)
     inputs = {
         "network": [sentinel],
-        "sample_points": sps,
+        "sample_points": _points(sps),
         "grid_cells": [cell],
         "pop": {cell_id: 1000.0},
     }
@@ -1568,7 +1583,7 @@ def test_prepare_routing_shares_prep_and_the_read_only_graph(
         sg.Point(50, 0),
         attrs={"n1": "1", "n2": "2", "n1_distance": 50.0, "n2_distance": 50.0},
     )
-    inputs = {"network": [sentinel], "sample_points": [sp]}
+    inputs = {"network": [sentinel], "sample_points": _points([sp])}
 
     shared_artifacts = RunScopedArtifactCache()
     first = _prepare_routing(inputs, shared_artifacts)
@@ -1599,11 +1614,14 @@ def test_prepare_routing_rebuilds_for_a_different_sample_set(
     sp_b = _feat("sample_point", sg.Point(200, 0))
 
     shared_artifacts = RunScopedArtifactCache()
+    # Held for the whole test, as the resolver holds a phase's inputs: the prep
+    # is keyed by the input's identity, which a freed object hands on.
+    points_a, points_b = _points([sp_a]), _points([sp_b])
     prep_a = _prepare_routing(
-        {"network": [sentinel], "sample_points": [sp_a]}, shared_artifacts
+        {"network": [sentinel], "sample_points": points_a}, shared_artifacts
     )
     prep_b = _prepare_routing(
-        {"network": [sentinel], "sample_points": [sp_b]}, shared_artifacts
+        {"network": [sentinel], "sample_points": points_b}, shared_artifacts
     )
     assert prep_a is not None and prep_b is not None
     assert [sid for sid, _ in prep_a.sp_node_ids] == [sp_a.id]
@@ -1681,7 +1699,7 @@ def test_density_mean_is_fsum_end_to_end(tmp_path: Path) -> None:
         pop[cell_id] = 0.31 if i % 2 else 1.0 + i * 293.7
     inputs = {
         "network": [sentinel],
-        "sample_points": [_feat("sample_point", sg.Point(0, 0))],
+        "sample_points": _points([_feat("sample_point", sg.Point(0, 0))]),
         "grid_cells": cells,
         "pop": pop,
     }

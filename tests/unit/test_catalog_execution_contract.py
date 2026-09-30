@@ -82,6 +82,11 @@ class _FeatureRepo:
     def list_current_spatial_features(self, **_: Any) -> list[Any]:
         return []
 
+    def list_current_point_features(self, **_: Any) -> Any:
+        from ghsci.storage.interfaces.feature import PointFeatures
+
+        return PointFeatures(ids=[], ingestion_run_ids=[], x=[], y=[], attributes={})
+
     def list_current_features(self, **_: Any) -> list[Any]:
         return []
 
@@ -204,12 +209,13 @@ def test_catalog_pushdown_coverage_does_not_erode() -> None:
     # Weight and coverage multiplier aliases are consumed by aggregation and
     # not resolved alone.
     #
-    # 40 -> 48 is the eight new ``sample_points`` aliases, and each is a
-    # ``projection="spatial"`` PUSHDOWN, not a row materialisation — a RISE in
-    # a ``*_pushdown`` count is the direction this test wants.
+    # Every ``sample_points`` alias (16: eight grid families, the distance and
+    # density producers, the urban count) is a ``projection="points"``
+    # PUSHDOWN — columns, not rows — so it left the spatial count for its own.
     assert counts == {
         "rollup_pushdown": 17,
-        "feature_spatial_pushdown": 48,
+        "feature_spatial_pushdown": 32,
+        "feature_points_pushdown": 16,
         "feature_rows_flat": 24,
         "result_values_pushdown": 16,
         "feature_attribute_grouped": 2,

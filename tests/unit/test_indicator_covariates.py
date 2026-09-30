@@ -22,6 +22,8 @@ import shapely.geometry as sg
 import shapely.wkb
 
 from ghsci.indicators import indicator_registry
+from ghsci.indicators._input_resolver import point_features_of
+from ghsci.indicators.builtins._accessibility_config import SAMPLE_POINT_KEYS
 from ghsci.indicators.builtins.covariates import (
     IntersectionCountParams,
     compute_grid_sample_point_count,
@@ -43,6 +45,11 @@ from ghsci.storage.ids import (
 from ghsci.storage.interfaces.feature import FeatureRow
 
 pytestmark = pytest.mark.unit
+
+
+def _points(rows: list[Any]) -> Any:
+    """Sample-point rows as the ``points`` projection the resolver hands over."""
+    return point_features_of(rows, SAMPLE_POINT_KEYS)
 
 
 @pytest.fixture(autouse=True)
@@ -361,7 +368,7 @@ def test_urban_sample_point_count_clips_to_analysis_region() -> None:
     inputs = {
         "region": [region],
         "network": [sentinel],
-        "sample_points": inside + outside,
+        "sample_points": _points(inside + outside),
     }
     rows = list(compute_urban_sample_point_count(None, inputs, None))
     assert len(rows) == 1
@@ -386,7 +393,7 @@ def test_urban_sample_point_count_includes_points_on_the_region_boundary() -> No
     inputs = {
         "region": [region],
         "network": [sentinel],
-        "sample_points": [_feat("sample_point", sg.Point(10, 10)), *on_edge],
+        "sample_points": _points([_feat("sample_point", sg.Point(10, 10)), *on_edge]),
     }
     (row,) = compute_urban_sample_point_count(None, inputs, None)
     assert row.value == 3
@@ -399,7 +406,7 @@ def test_urban_sample_point_count_needs_network_sentinel() -> None:
     inputs: dict[str, Any] = {
         "region": [region],
         "network": [],
-        "sample_points": [_feat("sample_point", sg.Point(10, 10))],
+        "sample_points": _points([_feat("sample_point", sg.Point(10, 10))]),
     }
     assert list(compute_urban_sample_point_count(None, inputs, None)) == []
 
