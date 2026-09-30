@@ -53,8 +53,7 @@ the legacy loader's null-observation behaviour.
 
 from __future__ import annotations
 
-import math
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any, cast
@@ -77,7 +76,6 @@ from ghsci.indicators.builtins._accessibility_core import (
     _build_rx_network_tables,
     _EdgeIndex,
     _interpolate_density,
-    _interpolate_distance,
     _points_near_network,
     _reachable_nodes,
     _reproject,
@@ -91,6 +89,7 @@ from ghsci.indicators.builtins._factory import KernelBody, register_from_table
 from ghsci.indicators.idl import (
     FeatureInput,
     IndicatorContext,
+    IndicatorResultBatch,
     IndicatorResultRow,
     ObservationInput,
 )
@@ -155,6 +154,47 @@ class _RoutingCtx:
     sp_node_ids: list[tuple[Any, int]]
     sp_endpoints: dict[Any, _SPEndpoints]
     net_crs: str
+    samples: _SampleArrays
+
+
+@dataclass(frozen=True)
+class _SampleArrays:
+    """The snapped sample points as arrays aligned to ``ids``: the snapped
+    node, and each point's two edge endpoints (``-1`` where the node is not in
+    the graph) with their along-edge offsets. ``has_endpoints`` is False where
+    a point carries no endpoint metadata."""
+
+    ids: list[Any]
+    node: Any
+    n1: Any
+    n2: Any
+    n1_distance: Any
+    n2_distance: Any
+    has_endpoints: Any
+
+
+def _sample_arrays(
+    sp_node_ids: Iterable[tuple[Any, int]], sp_endpoints: Mapping[Any, _SPEndpoints]
+) -> _SampleArrays:
+    import numpy as np
+
+    ids = [sp_id for sp_id, _node in sp_node_ids]
+    endpoints = [sp_endpoints.get(sp_id) for sp_id in ids]
+
+    def column(read: Callable[[_SPEndpoints], Any], missing: Any, dtype: Any) -> Any:
+        return np.array(
+            [missing if e is None else read(e) for e in endpoints], dtype=dtype
+        )
+
+    return _SampleArrays(
+        ids=ids,
+        node=np.array([node for _sp_id, node in sp_node_ids], dtype=np.int64),
+        n1=column(lambda e: -1 if e.n1_idx is None else e.n1_idx, -1, np.int64),
+        n2=column(lambda e: -1 if e.n2_idx is None else e.n2_idx, -1, np.int64),
+        n1_distance=column(lambda e: e.n1_distance, 0.0, np.float64),
+        n2_distance=column(lambda e: e.n2_distance, 0.0, np.float64),
+        has_endpoints=np.array([e is not None for e in endpoints], dtype=bool),
+    )
 
 
 @dataclass(frozen=True)
@@ -173,6 +213,7 @@ class _SharedRoutingPrep:
     sp_node_ids: tuple[tuple[Any, int], ...]
     sp_endpoints: Any
     net_crs: str
+    samples: _SampleArrays
 
 
 @dataclass(frozen=True)
@@ -256,6 +297,15 @@ def _shared_routing_prep(
         sample_points = _load_sample_points(sample_point_rows)
         if not sample_points:
             return None
+        sp_node_ids = tuple(_map_sample_points_to_nodes(routing.kdtree, sample_points))
+        sp_endpoints = FrozenDict(
+            _load_sample_point_endpoints(
+                sample_point_rows,
+                routing.nid_to_idx,
+                rx_graph=routing.rx_template,
+                policy=policy,
+            )
+        )
         return _SharedRoutingPrep(
             rx_template=routing.rx_template,
             kdtree=routing.kdtree,
@@ -264,18 +314,10 @@ def _shared_routing_prep(
             # refusing mutation (see _input_cache.FrozenDict).
             nid_to_idx=routing.nid_to_idx,
             edge_index=routing.edge_index,
-            sp_node_ids=tuple(
-                _map_sample_points_to_nodes(routing.kdtree, sample_points)
-            ),
-            sp_endpoints=FrozenDict(
-                _load_sample_point_endpoints(
-                    sample_point_rows,
-                    routing.nid_to_idx,
-                    rx_graph=routing.rx_template,
-                    policy=policy,
-                )
-            ),
+            sp_node_ids=sp_node_ids,
+            sp_endpoints=sp_endpoints,
             net_crs=routing.net_crs,
+            samples=_sample_arrays(sp_node_ids, sp_endpoints),
         )
 
     if shared_artifacts is None:
@@ -337,6 +379,7 @@ def _prepare_routing(
             sp_node_ids=list(shared.sp_node_ids),
             sp_endpoints=shared.sp_endpoints,
             net_crs=shared.net_crs,
+            samples=shared.samples,
         )
 
 
@@ -671,17 +714,17 @@ def _distance_kernel(
     params: DistanceProducerParams,
     dest: _DestSpec,
     kernel_ctx: IndicatorContext | None = None,
-) -> Iterable[IndicatorResultRow]:
+) -> IndicatorResultBatch | list[IndicatorResultRow]:
     """Shared body for every distance producer: load the shared routing graph,
-    snap sample points, run that category's multi-source Dijkstra, yield one
-    numeric (or null) ``IndicatorResultRow`` per sample point."""
+    snap sample points, run that category's multi-source Dijkstra, return one
+    distance (or null) per sample point as a batch."""
     # getattr, not attribute access: direct kernel calls pass partial context
     # fakes (a supported test pattern) and a missing policy means legacy_v0.
     policy = getattr(kernel_ctx, "methodology", None)
     shared_artifacts = None if kernel_ctx is None else kernel_ctx.shared_artifacts
     ctx = _prepare_routing(inputs, shared_artifacts, policy=policy)
     if ctx is None:
-        return
+        return []
 
     field = nearest_destination_field(
         network_key=str(ctx.sentinel.attributes_json.get("artifact_sha256", "")),
@@ -699,43 +742,78 @@ def _distance_kernel(
     entry_quality: QualityFlag = (
         "low_coverage" if _entry_model_all_fallback(stats) else "ok"
     )
+    samples = ctx.samples
     if not field.found:
         # No destinations of this category in the AOI (e.g. a no-GTFS project
         # has no pt_stop features) → null on every sample point.
-        for sp_id, _node_id in ctx.sp_node_ids:
-            yield _null_row(sp_id, reason="no_destination_in_aoi")
-        return
+        return IndicatorResultBatch(
+            feature_ids=samples.ids,
+            values=[0.0] * len(samples.ids),
+            nulls=[True] * len(samples.ids),
+            null_lineage_json={"reason": "no_destination_in_aoi"},
+        )
 
-    distances = field.node_distances()
+    import numpy as np
+
     unsnapped = stats.get("unsnapped_destinations", 0)
-    two_node = params.sample_point_snap == "two_node_interpolation"
-    for sp_id, node_id in ctx.sp_node_ids:
-        # Two-node interpolation uses the sample point's stored edge endpoints +
-        # along-edge offsets (legacy v0); the nearest-node snap uses the single
-        # snapped node. A two-node SP missing endpoint metadata (e.g. grid
-        # origins) falls back to the snapped node.
-        endpoints = ctx.sp_endpoints.get(sp_id) if two_node else None
-        if endpoints is not None:
-            d = _interpolate_distance(endpoints, distances)
-        else:
-            d = distances.get(node_id)
-        if d is None or math.isinf(d):
-            # A destination exists in the AOI but none is reachable from this
-            # sample point within the search radius.
-            yield _null_row(sp_id, reason="beyond_max_distance")
-        else:
-            yield IndicatorResultRow(
-                feature_id=sp_id,
-                value=float(d),
-                quality_flag=entry_quality,
-                lineage_json={
-                    "category": dest.criterion or dest.predicate_kind,
-                    "max_distance_m": params.accessibility_distance_m,
-                    "snap": params.sample_point_snap,
-                    **({"unsnapped_destinations": unsnapped} if unsnapped else {}),
-                    **entry_lineage,
-                },
-            )
+    distance = _sample_distances(
+        field.distances,
+        samples,
+        two_node=params.sample_point_snap == "two_node_interpolation",
+    )
+    return IndicatorResultBatch(
+        feature_ids=samples.ids,
+        values=distance.tolist(),
+        quality_flag=entry_quality,
+        lineage_json={
+            "category": dest.criterion or dest.predicate_kind,
+            "max_distance_m": params.accessibility_distance_m,
+            "snap": params.sample_point_snap,
+            **({"unsnapped_destinations": unsnapped} if unsnapped else {}),
+            **entry_lineage,
+        },
+        # A destination exists in the AOI but none is reachable from this
+        # sample point within the search radius.
+        nulls=np.isinf(distance).tolist(),
+        null_lineage_json={"reason": "beyond_max_distance"},
+    )
+
+
+def _sample_distances(
+    node_distance: Any, samples: _SampleArrays, *, two_node: bool
+) -> Any:
+    """Each sample point's distance to the nearest destination, ``inf`` where
+    none is within reach, from the field's distances over nodes (``inf``
+    beyond reach).
+
+    Two-node interpolation (legacy ``setup_sp.create_full_nodes``): a point
+    on an endpoint (offset 0) takes that node's distance; otherwise the
+    smaller of ``node distance + along-edge offset`` over the endpoints within
+    reach (the first on a tie), and ``inf`` when neither is. The result is not
+    re-clipped to the search radius — legacy keeps ``node_dist + offset`` and
+    the score thresholds it downstream. A point without endpoint metadata, or nearest-node snapping,
+    reads its snapped node."""
+    import numpy as np
+
+    snapped = node_distance[samples.node]
+    if not two_node:
+        return snapped
+    v1 = np.where(samples.n1 >= 0, node_distance[samples.n1], np.inf)
+    v2 = np.where(samples.n2 >= 0, node_distance[samples.n2], np.inf)
+    has1, has2 = np.isfinite(v1), np.isfinite(v2)
+    p1 = v1 + samples.n1_distance
+    p2 = v2 + samples.n2_distance
+    nearest = np.where(
+        has1 & has2,
+        np.where(p2 < p1, p2, p1),
+        np.where(has1, p1, np.where(has2, p2, np.inf)),
+    )
+    interpolated = np.where(
+        samples.n1_distance == 0,
+        v1,
+        np.where(samples.n2_distance == 0, v2, nearest),
+    )
+    return np.where(samples.has_endpoints, interpolated, snapped)
 
 
 @dataclass(frozen=True)
@@ -844,20 +922,6 @@ def _entry_model_all_fallback(stats: Mapping[str, int] | None) -> bool:
     return total > 0 and stats.get("entry_fallback_polygons", 0) == total
 
 
-def _null_row(sp_id: Any, *, reason: str) -> IndicatorResultRow:
-    """Null metric for a sample point with no reachable destination. The
-    downstream ``projection='values'`` path filters NULLs, so the scorer lands
-    at "no access" — matching the legacy loader's null observation. ``reason``
-    distinguishes ``no_destination_in_aoi`` (category absent everywhere) from
-    ``beyond_max_distance`` (present but unreachable from this point)."""
-    return IndicatorResultRow(
-        feature_id=sp_id,
-        value=None,
-        quality_flag="null",
-        lineage_json={"reason": reason},
-    )
-
-
 def _build_distance(dest: _DestSpec) -> tuple[dict[str, Any], KernelBody]:
     """The ``indicator(...)`` kwargs + the per-destination kernel body for one
     distance producer. The body closes over ``dest`` (each row routes to a
@@ -868,7 +932,7 @@ def _build_distance(dest: _DestSpec) -> tuple[dict[str, Any], KernelBody]:
         ctx: IndicatorContext,
         inputs: dict[str, Any],
         params: Any,
-    ) -> Iterable[IndicatorResultRow]:
+    ) -> IndicatorResultBatch | list[IndicatorResultRow]:
         return _distance_kernel(inputs, params, dest, ctx)
 
     kwargs = dict(
@@ -1462,7 +1526,7 @@ def _density_kernel(
     params: DensityProducerParams,
     attribute_kind: str,
     kernel_ctx: IndicatorContext | None = None,
-) -> Iterable[IndicatorResultRow]:
+) -> IndicatorResultBatch | list[IndicatorResultRow]:
     """Per-sample-point neighbourhood density (population or intersection) within
     ``density_buffer_m`` network distance. Both densities are computed together
     by ``_density_per_sample`` (memoized — the second producer reuses the first's
@@ -1475,7 +1539,7 @@ def _density_kernel(
     policy = getattr(kernel_ctx, "methodology", None)
     ctx = _prepare_routing(inputs, shared_artifacts, policy=policy)
     if ctx is None:
-        return
+        return []
     per_sample = _density_per_sample(
         ctx,
         grid_cells=inputs["grid_cells"],
@@ -1484,15 +1548,11 @@ def _density_kernel(
         shared_artifacts=shared_artifacts,
     )
     idx = 0 if attribute_kind == "population" else 1
-    for sp_id, values in per_sample.items():
-        yield IndicatorResultRow(
-            feature_id=sp_id,
-            value=float(values[idx]),
-            quality_flag="ok",
-            lineage_json={
-                "buffer_m": params.density_buffer_m,
-            },
-        )
+    return IndicatorResultBatch(
+        feature_ids=list(per_sample),
+        values=[values[idx] for values in per_sample.values()],
+        lineage_json={"buffer_m": params.density_buffer_m},
+    )
 
 
 def _build_density(
@@ -1508,7 +1568,7 @@ def _build_density(
         ctx: IndicatorContext,
         inputs: dict[str, Any],
         params: Any,
-    ) -> Iterable[IndicatorResultRow]:
+    ) -> IndicatorResultBatch | list[IndicatorResultRow]:
         return _density_kernel(inputs, params, attribute_kind, ctx)
 
     kwargs = dict(

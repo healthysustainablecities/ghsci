@@ -171,7 +171,7 @@ def _snap_points_to_nodes(
     ``[]`` when the network is empty (no nodes).
 
     **Origins only.** A sample point is generated ON the network, so its nearest node is
-    genuinely where it sits, and ``_interpolate_distance`` charges the along-edge offset
+    genuinely where it sits, and the distance producers charge the along-edge offset
     from there. A DESTINATION is off-network and must snap to the nearest EDGE instead —
     see ``_snap_points_to_edges``."""
     if kdtree is None or not points:
@@ -564,35 +564,6 @@ def _points_near_network(
         for pt, ei in zip(points, nearest, strict=True)
         if edge_index.geoms[int(ei)].distance(pt) <= max_distance_m
     ]
-
-
-def _interpolate_distance(
-    endpoints: _SPEndpoints, node_distances: Mapping[int, float]
-) -> float | None:
-    """Legacy two-node distance interpolation (``setup_sp.create_full_nodes``):
-    a coincident endpoint (offset 0) uses that node's nearest-destination
-    distance directly; otherwise take ``min`` over the two endpoints of
-    ``node_distance + along_edge_offset``. Endpoints with no destination within
-    the search radius (absent from ``node_distances``) drop out; ``None`` when
-    neither endpoint can reach a destination. The result is intentionally NOT
-    re-clipped to the search radius — legacy keeps ``node_dist + offset`` and the
-    score thresholds it downstream."""
-    n1_d = (
-        node_distances.get(endpoints.n1_idx) if endpoints.n1_idx is not None else None
-    )
-    n2_d = (
-        node_distances.get(endpoints.n2_idx) if endpoints.n2_idx is not None else None
-    )
-    if endpoints.n1_distance == 0:
-        return n1_d
-    if endpoints.n2_distance == 0:
-        return n2_d
-    parts = []
-    if n1_d is not None:
-        parts.append(n1_d + endpoints.n1_distance)
-    if n2_d is not None:
-        parts.append(n2_d + endpoints.n2_distance)
-    return min(parts) if parts else None
 
 
 def _interpolate_density(
@@ -1106,7 +1077,6 @@ __all__ = [
     "_build_rx_network_tables",
     "_edge_length",
     "_interpolate_density",
-    "_interpolate_distance",
     "_points_near_network",
     "_reachable_nodes",
     "_reproject",

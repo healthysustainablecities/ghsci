@@ -4,10 +4,17 @@ from uuid import uuid4
 
 import pytest
 
-from ghsci.indicators._result_writer import auto_columnar_batch, to_persisted_rows
+from ghsci.indicators._result_writer import (
+    auto_columnar_batch,
+    batch_rows,
+    intermediate_values,
+    to_persisted_batch,
+    to_persisted_rows,
+)
 from ghsci.indicators._worker_errors import IndicatorWorkerError
 from ghsci.indicators.decorator import IndicatorSpec
-from ghsci.indicators.idl import FeatureInput, IndicatorResultRow
+from ghsci.indicators.idl import FeatureInput, IndicatorResultBatch, IndicatorResultRow
+from ghsci.indicators.worker import _values_from_kernel_output
 from ghsci.storage.ids import FeatureId, IndicatorResultSetId
 
 
@@ -136,3 +143,62 @@ def test_intermediate_values_keep_the_contract_checks(
 
     with pytest.raises(IndicatorWorkerError, match=message):
         intermediate_values(_spec(value_type=value_type), [_row(value)])
+
+
+def _null_bearing_batch() -> IndicatorResultBatch:
+    """A distance-producer batch: values, and nulls whose entries are inf."""
+    ids = [FeatureId(uuid4()) for _ in range(2_000)]
+    values = [float("inf") if i % 7 == 0 else float(i) for i in range(len(ids))]
+    return IndicatorResultBatch(
+        feature_ids=ids,
+        values=values,
+        quality_flag="low_coverage",
+        lineage_json={"category": "convenience"},
+        nulls=[i % 7 == 0 for i in range(len(ids))],
+        null_lineage_json={"reason": "beyond_max_distance"},
+    )
+
+
+def test_a_batch_stands_for_its_rows() -> None:
+    """Values carry the batch's flag and lineage; nulls are rows of their own."""
+    batch = _null_bearing_batch()
+    rows = batch_rows(batch)
+
+    assert [r.feature_id for r in rows] == list(batch.feature_ids)
+    assert rows[0] == IndicatorResultRow(
+        feature_id=batch.feature_ids[0],
+        value=None,
+        quality_flag="null",
+        lineage_json={"reason": "beyond_max_distance"},
+    )
+    assert rows[1] == IndicatorResultRow(
+        feature_id=batch.feature_ids[1],
+        value=1.0,
+        quality_flag="low_coverage",
+        lineage_json={"category": "convenience"},
+    )
+
+
+def test_intermediate_values_of_a_batch_match_its_rows() -> None:
+    """In memory, a null-bearing batch holds what its rows would have: the
+    values, None for each null, in the same order."""
+    spec = _spec(valid_min=0.0)
+    batch = _null_bearing_batch()
+    rs_id = IndicatorResultSetId(uuid4())
+
+    from_batch = _values_from_kernel_output(spec, rs_id, batch)
+    from_rows = intermediate_values(spec, batch_rows(batch))
+
+    assert list(from_batch.items()) == list(from_rows.items())
+
+
+def test_a_null_entry_is_not_validated_but_a_value_is() -> None:
+    spec = _spec()
+    batch = _null_bearing_batch()
+    to_persisted_batch(spec, IndicatorResultSetId(uuid4()), batch)  # inf at nulls
+
+    unflagged = IndicatorResultBatch(
+        feature_ids=batch.feature_ids, values=batch.values, nulls=None
+    )
+    with pytest.raises(IndicatorWorkerError, match="finite"):
+        to_persisted_batch(spec, IndicatorResultSetId(uuid4()), unflagged)

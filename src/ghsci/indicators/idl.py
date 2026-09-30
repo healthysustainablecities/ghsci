@@ -389,6 +389,10 @@ class IndicatorResultBatch:
     heterogeneous quality/lineage remain on ``IndicatorResultRow``; kernels
     may split those into separate future batches rather than weakening this
     fast path's simple invariant.
+
+    ``nulls`` marks features without a value: each stands for the row
+    ``value=None, quality_flag="null"`` with ``null_lineage_json``, and its
+    entry in ``values`` is ignored.
     """
 
     feature_ids: Sequence[Any]
@@ -396,10 +400,14 @@ class IndicatorResultBatch:
     quality_flag: QualityFlag = "ok"
     confidence: float | None = None
     lineage_json: dict[str, Any] | None = None
+    nulls: Sequence[bool] | None = None
+    null_lineage_json: dict[str, Any] | None = None
 
     def __post_init__(self) -> None:
         if len(self.feature_ids) != len(self.values):
             raise ValueError("feature_ids and values must have identical lengths")
+        if self.nulls is not None and len(self.nulls) != len(self.values):
+            raise ValueError("nulls and values must have identical lengths")
         if self.quality_flag == "null":
             raise ValueError("columnar batches do not encode null values")
 
