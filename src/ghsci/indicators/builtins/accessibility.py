@@ -52,7 +52,6 @@ the legacy loader's null-observation behaviour.
 
 from __future__ import annotations
 
-import logging
 import math
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -80,11 +79,10 @@ from ghsci.indicators.builtins._accessibility_core import (
     _interpolate_distance,
     _points_near_network,
     _reachable_nodes,
-    _reachable_nodes_batch,
     _reproject,
     _snap_points_to_nodes,
     _SPEndpoints,
-    iter_reachable_pair_blocks,
+    reached_cell_means,
 )
 from ghsci.indicators.builtins._factory import KernelBody, register_from_table
 from ghsci.indicators.idl import (
@@ -93,9 +91,8 @@ from ghsci.indicators.idl import (
     IndicatorResultRow,
     ObservationInput,
 )
+from ghsci.spatial.geo import reproject_many
 from ghsci.storage.interfaces.observation import QualityFlag
-
-_log = logging.getLogger("ghsci.indicators.accessibility")
 
 # ---------------------------------------------------------------------
 # Routing-structure build (shared graph + rustworkx PyGraph + KDTree).
@@ -1057,62 +1054,68 @@ def _build_density_node_attrs(
         shared_artifacts=shared_artifacts,
     )
 
-    node_to_cells: dict[int, list[Any]] = {}
     cell_pop_per_sqkm: dict[Any, float] = {}
     cell_int_per_sqkm: dict[Any, float] = {}
 
     if not cell_pop:
-        return (
-            node_to_cells,
-            cell_pop_per_sqkm,
-            cell_int_per_sqkm,
-        )
+        return {}, cell_pop_per_sqkm, cell_int_per_sqkm
 
+    import numpy as np
     from shapely.strtree import STRtree
 
-    node_indices = list(rx_graph.node_indices())
-    node_points = [shapely.geometry.Point(*kdtree.data[idx]) for idx in node_indices]
+    node_indices = np.asarray(rx_graph.node_indices(), dtype=np.int64)
+    node_points = np.asarray(shapely.points(np.asarray(kdtree.data)[node_indices]))
     node_tree = STRtree(node_points)
-    intersection_geoms = [shapely.geometry.Point(x, y) for x, y in intersection_pts]
-    intersection_tree = STRtree(intersection_geoms)
+    intersection_tree = STRtree(
+        np.asarray(shapely.points(np.asarray(intersection_pts).reshape(-1, 2)))
+    )
 
-    for feat in grid_cells:
-        if getattr(feat, "type_slug", None) != "grid_cell":
-            continue
-        cell_id = feat.id
-        pop = cell_pop.get(cell_id)
-        if pop is None:
-            continue
-        polygon = shapely.wkb.loads(bytes.fromhex(feat.geometry_wkb_hex))
-        polygon = _reproject(polygon, src_crs=grid_cells_crs, dst_crs=network_crs)
-        candidate_idxs = node_tree.query(polygon, predicate="intersects")
-        in_cell_node_idxs = [
-            node_indices[int(ci)]
-            for ci in candidate_idxs
-            if polygon.covers(node_points[int(ci)])
-        ]
+    cells = [
+        feat
+        for feat in grid_cells
+        if getattr(feat, "type_slug", None) == "grid_cell"
+        and cell_pop.get(feat.id) is not None
+    ]
+    # One WKB decode, one PROJ call and one query per tree for the whole grid,
+    # with the same predicates the per-cell loop evaluated one cell at a time.
+    polygons = reproject_many(
+        shapely.from_wkb([feat.geometry_wkb_hex for feat in cells]),
+        src_crs=grid_cells_crs,
+        dst_crs=network_crs,
+    )
+    cell_pos, node_pos = node_tree.query(polygons, predicate="intersects")
+    covered = shapely.covers(polygons[cell_pos], node_points[node_pos])
+    cell_pos, node_pos = cell_pos[covered], node_pos[covered]
+    # Count intersection POINTS in the cell (legacy ST_Contains — boundary-
+    # exclusive, so a shared-boundary centroid is not double-counted), not
+    # nodes flagged by snapping.
+    int_counts = np.bincount(
+        intersection_tree.query(polygons, predicate="contains")[0],
+        minlength=len(cells),
+    )
+    for feat, in_cell_int_count in zip(cells, int_counts.tolist(), strict=True):
         attrs = getattr(feat, "attributes_json", None) or {}
         area_km2 = attrs.get("area_km2")
         if area_km2 and area_km2 > 0:
-            cell_pop_per_sqkm[cell_id] = pop / area_km2
-            # Count intersection POINTS in the cell (legacy ST_Contains —
-            # boundary-exclusive, so a shared-boundary centroid is not
-            # double-counted), not nodes flagged by snapping.
-            in_cell_int_count = len(
-                intersection_tree.query(polygon, predicate="contains")
-            )
-            cell_int_per_sqkm[cell_id] = in_cell_int_count / area_km2
-        if not in_cell_node_idxs:
-            continue
-        for nidx in in_cell_node_idxs:
-            # Legacy v0 assigns each node exactly ONE grid_id (a single spatial
-            # join). Grid cells tessellate, so a node lands in two cells only on a
-            # shared boundary (``covers`` is boundary-inclusive); first cell in
-            # iteration order wins, deterministic across re-applies — keeping the
-            # list single-valued avoids double-counting boundary nodes in the
-            # ``unique_cell_mean`` ``touched`` average.
-            if int(nidx) not in node_to_cells:
-                node_to_cells[int(nidx)] = [cell_id]
+            cell_pop_per_sqkm[feat.id] = cell_pop[feat.id] / area_km2
+            cell_int_per_sqkm[feat.id] = in_cell_int_count / area_km2
+
+    # Legacy v0 assigns each node exactly ONE grid_id (a single spatial join).
+    # Grid cells tessellate, so a node lands in two cells only on a shared
+    # boundary (``covers`` is boundary-inclusive); the first cell in iteration
+    # order wins, deterministic across re-applies — keeping the list
+    # single-valued avoids double-counting boundary nodes in the
+    # ``unique_cell_mean`` ``touched`` average.
+    order = np.lexsort((cell_pos, node_pos))
+    first = order[np.flatnonzero(np.diff(node_pos[order], prepend=-1))]
+    node_to_cells = {
+        node: [cells[position].id]
+        for node, position in zip(
+            node_indices[node_pos[first]].tolist(),
+            cell_pos[first].tolist(),
+            strict=True,
+        )
+    }
 
     return (
         node_to_cells,
@@ -1133,7 +1136,6 @@ def _density_per_sample(
     cell_pop: dict[Any, float],
     params: DensityProducerParams,
     shared_artifacts: RunScopedArtifactCache | None = None,
-    scratch: Any = None,
 ) -> _DensityPerSample:
     """``{sample_point_id: (pop_density, intersection_density)}`` — both metrics
     in a single pass, memoized (thread-safely) so the two density producers share
@@ -1147,7 +1149,6 @@ def _density_per_sample(
             cell_pop=cell_pop,
             params=params,
             shared_artifacts=shared_artifacts,
-            scratch=scratch,
         )
 
     if shared_artifacts is None:
@@ -1177,35 +1178,23 @@ def _densities_for_nodes(
     cell_pop_per_sqkm: dict[Any, float],
     cell_int_per_sqkm: dict[Any, float],
     buffer_m: float,
-    scratch: Any,
 ) -> dict[int, tuple[float, float]]:
-    """``{node_idx: (pop_density, intersection_density)}`` for ``nodes``, reduced
-    relationally.
+    """``{node_idx: (pop_density, intersection_density)}`` for ``nodes``.
 
     The per-node value is the ``unique_cell_mean``: the mean density over the
-    DISTINCT grid cells reachable within ``buffer_m``. That is a join plus a
-    grouped distinct — 27.6 M reachability pairs at Turin scale — so it runs as
-    one hash aggregate over Arrow instead of ~32 k Python set comprehensions.
+    DISTINCT grid cells reachable within ``buffer_m``. The search reduces it
+    per source as it goes (``reached_cell_means``), so the reachability pairs
+    — ~5 billion on London — are never materialised.
 
-    Two properties the caller depends on:
-
-    - **Bit-exact.** The relational stage carries no floats: it only resolves
-      which distinct cells each node touches. The mean itself is ``math.fsum``,
-      which is correctly rounded and therefore order-independent — DuckDB's own
-      float aggregates are neither (measured: ``sum`` differs across input order
-      in 2,497/3,000 groups, ``kahan_sum`` in 219/5,000), so they are not used
-      here. ``np.mean``/``np.add.reduce`` are pairwise and equally unusable.
-    - **Partial by design.** Returns ``{}`` when there is no scratch database
-      (direct kernel unit calls) and omits nothing else; the caller's lazy
-      per-node path recomputes anything missing, so this stays an optimisation
-      rather than a correctness precondition.
+    **Bit-exact.** The mean is ``math.fsum(densities) / count``: correctly
+    rounded, and therefore independent of the order the search reaches the
+    cells in. DuckDB's float aggregates are not (measured: ``sum`` differs
+    across input order in 2,497/3,000 groups, ``kahan_sum`` in 219/5,000), and
+    ``np.mean``/``np.add.reduce`` are pairwise and equally unusable.
     """
-    if not nodes or not node_to_cells or scratch is None:
+    if not nodes:
         return {}
-    import math
-
     import numpy as np
-    import pyarrow as pa
 
     # Dense cell indices. ``cell_pop_per_sqkm``/``cell_int_per_sqkm`` are keyed
     # by cell id and may be MISSING a cell that node_to_cells references (a cell
@@ -1223,73 +1212,36 @@ def _densities_for_nodes(
                 cell_index[cell] = idx
             pair_nodes.append(int(node))
             pair_cells.append(idx)
-    pop = np.zeros(len(cell_index), dtype=np.float64)
-    inten = np.zeros(len(cell_index), dtype=np.float64)
+    densities = np.zeros((len(cell_index), 2), dtype=np.float64)
     for cell, idx in cell_index.items():
-        pop[idx] = cell_pop_per_sqkm.get(cell, 0.0)
-        inten[idx] = cell_int_per_sqkm.get(cell, 0.0)
+        densities[idx] = (
+            cell_pop_per_sqkm.get(cell, 0.0),
+            cell_int_per_sqkm.get(cell, 0.0),
+        )
+    # node -> cells as CSR over the graph's node indices.
+    node_of_pair = np.asarray(pair_nodes, dtype=np.int64)
+    n_nodes = ctx.rx_graph.num_nodes()
+    cell_ptr = np.zeros(n_nodes + 1, dtype=np.int64)
+    np.cumsum(np.bincount(node_of_pair, minlength=n_nodes), out=cell_ptr[1:])
+    cell_idx = np.asarray(pair_cells, dtype=np.int32)[
+        np.argsort(node_of_pair, kind="stable")
+    ]
 
-    # Aggregate EACH BLOCK as it arrives; never hold the whole relation. The
-    # pairs are 8 bytes each and there are ~7,978 per source on a dense city, so
-    # binding them all at once is 220 MB at Turin's 27.6 M but ~40 GB at
-    # London's 4.97 BILLION (622,635 sources) — the allocation that killed the
-    # London worker at 13.4 GB before it could finish collecting.
-    #
-    # Aggregating per block is EXACT, not an approximation, because a source's
-    # pairs never span two blocks: the kernel fills a block source by source and
-    # rolls back a source whole rather than splitting it (see
-    # iter_reachable_pair_blocks). So a source's distinct-cell set
-    # is complete within the block that carries it, and the mean below sees the
-    # same cells the single-relation group-by saw.
-    scratch.register(
-        "_node_cell",
-        pa.table(
-            {
-                "n": np.asarray(pair_nodes, dtype=np.int32),
-                "c": np.asarray(pair_cells, dtype=np.int32),
-            }
-        ),
+    means = reached_cell_means(
+        ctx.rx_graph,
+        nodes,
+        cell_ptr=cell_ptr,
+        cell_idx=cell_idx,
+        values=densities,
+        max_distance_m=buffer_m,
     )
-    out: dict[int, tuple[float, float]] = {}
-    for sources_block, targets_block in iter_reachable_pair_blocks(
-        ctx.rx_graph, nodes, buffer_m
-    ):
-        scratch.register(
-            "_reach",
-            pa.table({"s": pa.array(sources_block), "d": pa.array(targets_block)}),
+    return dict(
+        zip(
+            (int(node) for node in nodes),
+            zip(means[:, 0].tolist(), means[:, 1].tolist(), strict=True),
+            strict=True,
         )
-        grouped = scratch.arrow(
-            "SELECT s, c FROM _reach JOIN _node_cell ON _reach.d = _node_cell.n "
-            "GROUP BY s, c ORDER BY s, c"
-        )
-        block_srcs = grouped.column("s").to_numpy(zero_copy_only=False)
-        if block_srcs.size == 0:
-            continue
-        cells_out = grouped.column("c").to_numpy(zero_copy_only=False)
-        pop_values = pop[cells_out]
-        int_values = inten[cells_out]
-        boundaries = [
-            *(np.flatnonzero(np.diff(block_srcs)) + 1).tolist(),
-            len(block_srcs),
-        ]
-        previous = 0
-        for boundary in boundaries:
-            count = boundary - previous
-            if count <= 0:
-                continue
-            # fsum is correctly rounded and therefore order-independent, so
-            # summing a source's cells here yields the identical double the
-            # whole-relation form produced.
-            out[int(block_srcs[previous])] = (
-                math.fsum(pop_values[previous:boundary].tolist()) / count,
-                math.fsum(int_values[previous:boundary].tolist()) / count,
-            )
-            previous = boundary
-    # A node whose reach touches no mapped cell has an empty ``touched`` set and
-    # scores zero — it simply never appears in the grouped output.
-    for node in nodes:
-        out.setdefault(int(node), (0.0, 0.0))
-    return out
+    )
 
 
 def _compute_density_per_sample(
@@ -1299,7 +1251,6 @@ def _compute_density_per_sample(
     cell_pop: dict[Any, float],
     params: DensityProducerParams,
     shared_artifacts: RunScopedArtifactCache | None = None,
-    scratch: Any = None,
 ) -> _DensityPerSample:
     """Cold-cache body of :func:`_density_per_sample`."""
     (
@@ -1328,11 +1279,9 @@ def _compute_density_per_sample(
     # memoized per node.
     #
     # The distinct nodes are known before any of them is needed, so they go to
-    # ``_reachable_nodes_batch`` in ONE call rather than one search at a time:
-    # the per-search cost is dominated by Python callbacks that a batched native
-    # search does not pay at all (8.9x on a Las-Palmas-scale network — see that
-    # function). Collecting them here is what unlocks it; one source per call is
-    # only 1.6x.
+    # ``_densities_for_nodes`` in ONE call, which searches and reduces them
+    # natively; one Python-driven search per node would pay a callback per
+    # discovered vertex.
     nodes_to_reach: set[int] = set()
     for sp_id, source_node in ctx.sp_node_ids:
         endpoints = ctx.sp_endpoints.get(sp_id) if two_node else None
@@ -1344,50 +1293,22 @@ def _compute_density_per_sample(
         if endpoints.n2_idx is not None:
             nodes_to_reach.add(endpoints.n2_idx)
 
-    prefetch = sorted(nodes_to_reach)
-    # The scratch database changes only HOW the reachable sets are reduced to a
-    # per-node mean, never whether the traversal is batched: without it the
-    # prefetch still runs as one batched native search and the reduction happens
-    # in Python below. Dropping to single-source searches here would cost the
-    # 8.9x the batch exists for.
-    density_by_node: dict[int, tuple[float, float]] = {}
+    density_by_node = _densities_for_nodes(
+        ctx,
+        sorted(nodes_to_reach),
+        node_to_cells=node_to_cells,
+        cell_pop_per_sqkm=cell_pop_per_sqkm,
+        cell_int_per_sqkm=cell_int_per_sqkm,
+        buffer_m=buffer_m,
+    )
     reach_by_node: dict[int, set[int]] = {}
-    if scratch is not None:
-        try:
-            density_by_node = _densities_for_nodes(
-                ctx,
-                prefetch,
-                node_to_cells=node_to_cells,
-                cell_pop_per_sqkm=cell_pop_per_sqkm,
-                cell_int_per_sqkm=cell_int_per_sqkm,
-                buffer_m=buffer_m,
-                scratch=scratch,
-            )
-        except Exception:
-            # The scratch database is an optimisation, never a dependency: it
-            # carries a memory ceiling precisely so that exceeding it raises
-            # here instead of tripping the worker's external RSS kill. The row
-            # reduction below produces bit-identical values (pinned by
-            # test_relational_and_row_density_paths_agree), so falling back
-            # costs time and nothing else — failing the indicator outright
-            # would be strictly worse.
-            _log.warning(
-                "relational density reduction failed; falling back to the "
-                "in-process path",
-                exc_info=True,
-            )
-            density_by_node = {}
-    if not density_by_node:
-        reach_by_node = _reachable_nodes_batch(ctx.rx_graph, prefetch, buffer_m)
 
     def _reach(source_node: int) -> set[int]:
         cached_reach = reach_by_node.get(source_node)
         if cached_reach is None:
             # Not prefetched: a two-node sample point whose interpolation came
             # back None falls back to its snapped node, which the prefetch does
-            # not enumerate. Rare, so a single-source search is right — and this
-            # keeps the batch an optimisation rather than a correctness
-            # precondition.
+            # not enumerate. Rare, so a single-source search is right.
             cached_reach = _reachable_nodes(
                 ctx.rx_graph, source_node, max_distance_m=buffer_m
             )
@@ -1458,10 +1379,6 @@ def _density_kernel(
         cell_pop=inputs["pop"],
         params=params,
         shared_artifacts=shared_artifacts,
-        # getattr: lightweight stand-in contexts in unit tests carry only the
-        # fields they exercise, and a missing scratch correctly means "reduce in
-        # Python" rather than an error.
-        scratch=getattr(kernel_ctx, "scratch", None),
     )
     idx = 0 if attribute_kind == "population" else 1
     for sp_id, values in per_sample.items():

@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import logging
 import math
-from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -619,70 +618,10 @@ def _reachable_nodes(
     """Bounded single-source Dijkstra; node indices reachable within
     ``max_distance_m`` (inclusive).
 
-    Kept for one-off lookups. When many sources are needed at once — the density
-    pass wants ~5 000 — ``_reachable_nodes_batch`` is an order of magnitude
-    faster; see its docstring for why.
+    Kept for one-off lookups. The density pass, which needs one search per
+    distinct node (~600k on London), reduces them in ``reached_cell_means``.
     """
     return set(_bounded_dijkstra_distances(rx_graph, [source_node], max_distance_m))
-
-
-#: Cap on the per-chunk distance matrix scipy materialises, in float64 entries.
-#: 4M entries = 32 MB, which keeps the working set comfortable while leaving the
-#: chunk wide enough to amortise the call. The chunk narrows automatically as the
-#: graph grows, so a large region trades batch width for memory rather than
-#: allocating an unbounded matrix.
-_REACH_BATCH_ENTRIES = 4_000_000
-
-
-def _reachable_nodes_batch(
-    rx_graph: Any, sources: list[int], max_distance_m: float
-) -> dict[int, set[int]]:
-    """``{source: reachable node indices}`` for many sources at once.
-
-    Same answer as calling :func:`_reachable_nodes` per source, an order of
-    magnitude faster, because it never crosses the Python boundary mid-search.
-    ``rx.dijkstra_search`` runs in Rust but calls back into Python once per
-    discovered vertex (the cutoff visitor) and once per edge relaxation (the cost
-    function); at ~200 discovered nodes per search that is millions of callbacks
-    per density pass, and the callbacks — not the algorithm — are the cost.
-    ``scipy.sparse.csgraph.dijkstra`` takes the whole source chunk into C and
-    returns a distance matrix, with ``limit`` doing the same pruning the visitor
-    did.
-
-    Measured on the real Las-Palmas-scale network (5 041 nodes, 9 940 edges,
-    5 029 sources, 1 000 m cutoff): 766ms -> 86ms (8.9x), reachable sets
-    identical for every source, and every one of the 29 400 published density
-    values bit-for-bit unchanged. Batching is what wins — one source per scipy
-    call is only 1.6x — hence the caller collects its distinct nodes up front.
-
-    scipy is already a dependency of this module (it supplies the KDTree), so
-    this adds no new one. rustworkx stays the engine for
-    ``_bounded_dijkstra_distances``, whose caller needs distance *values* rather
-    than a reachable set.
-    """
-    if not sources:
-        return {}
-    import numpy as np
-
-    out: dict[int, set[int]] = {}
-    for block_sources, block_targets in iter_reachable_pair_blocks(
-        rx_graph, sources, max_distance_m
-    ):
-        # `limit` leaves unreachable entries as inf, so the comparison inside the
-        # block iterator is what selects the reachable set — inclusive, as the
-        # visitor was.
-        boundaries = np.flatnonzero(np.diff(block_sources)) + 1
-        for chunk_sources, chunk_targets in zip(
-            np.split(block_sources, boundaries),
-            np.split(block_targets, boundaries),
-            strict=True,
-        ):
-            if chunk_sources.size:
-                out[int(chunk_sources[0])] = set(chunk_targets.tolist())
-    for source in sources:
-        # A source with no edges at all emits no pairs; it still reaches itself.
-        out.setdefault(int(source), {int(source)})
-    return out
 
 
 def is_directed_graph(rx_graph: Any) -> bool:
@@ -853,309 +792,86 @@ def _reach_csr_arrays(
     return built
 
 
-def _bounded_dijkstra_kernel() -> Any:
-    """The compiled kernel, built once per process.
-
-    Compilation is ~0.3 s cold and ~0.1 s against numba's on-disk cache, paid
-    once; each call afterwards is native. Kept behind a function so importing
-    this module does not compile anything — a config-only code path should not
-    pay for a search it never runs.
-    """
-    global _BOUNDED_DIJKSTRA
-    if _BOUNDED_DIJKSTRA is not None:
-        return _BOUNDED_DIJKSTRA
-    import numpy as np
-    from numba import njit
-
-    @njit(cache=True, nogil=True)
-    def _kernel(
-        indptr: np.ndarray,
-        indices: np.ndarray,
-        weights: np.ndarray,
-        sources: np.ndarray,
-        cutoff: float,
-        out_src: np.ndarray,
-        out_tgt: np.ndarray,
-    ) -> tuple[int, int]:
-        """Bounded multi-source Dijkstra writing only the pairs it settles.
-
-        Returns ``(written, sources_done)``. Cost tracks the OUTPUT rather than
-        the graph: scipy's ``dijkstra`` returns a dense row over every node per
-        source, so a 1.6 km neighbourhood in a 622k-node city paid for the city.
-
-        ``sources_done`` is how the block contract survives a fixed buffer. A
-        source that would overflow is rolled back whole and reported unstarted,
-        so a source's pairs NEVER span two blocks — which is what lets the
-        density pass aggregate per block instead of materialising ~5 billion
-        pairs.
-        """
-        n = indptr.size - 1
-        capacity = out_src.size
-        dist = np.full(n, np.inf, np.float64)
-        touched = np.empty(n, np.int32)
-        # One push per directed edge at most: an edge relaxes only when its
-        # tail settles, and a node settles once per source.
-        heap_d = np.empty(indices.size + 1, np.float64)
-        heap_v = np.empty(indices.size + 1, np.int32)
-        written = 0
-        for si in range(sources.size):
-            source = sources[si]
-            before = written
-            n_touched = 0
-            heap_size = 1
-            heap_d[0] = 0.0
-            heap_v[0] = source
-            dist[source] = 0.0
-            touched[n_touched] = source
-            n_touched += 1
-            while heap_size > 0:
-                best_d = heap_d[0]
-                best_v = heap_v[0]
-                heap_size -= 1
-                heap_d[0] = heap_d[heap_size]
-                heap_v[0] = heap_v[heap_size]
-                i = 0
-                while True:
-                    left = 2 * i + 1
-                    right = left + 1
-                    smallest = i
-                    if left < heap_size and heap_d[left] < heap_d[smallest]:
-                        smallest = left
-                    if right < heap_size and heap_d[right] < heap_d[smallest]:
-                        smallest = right
-                    if smallest == i:
-                        break
-                    heap_d[i], heap_d[smallest] = heap_d[smallest], heap_d[i]
-                    heap_v[i], heap_v[smallest] = heap_v[smallest], heap_v[i]
-                    i = smallest
-                if best_d > dist[best_v]:
-                    continue  # stale heap entry (lazy deletion)
-                if written < capacity:
-                    out_src[written] = source
-                    out_tgt[written] = best_v
-                written += 1  # counted even past capacity, to size the rollback
-                for k in range(indptr[best_v], indptr[best_v + 1]):
-                    neighbour = indices[k]
-                    relaxed = best_d + weights[k]
-                    if relaxed <= cutoff and relaxed < dist[neighbour]:
-                        if dist[neighbour] == np.inf:
-                            touched[n_touched] = neighbour
-                            n_touched += 1
-                        dist[neighbour] = relaxed
-                        heap_d[heap_size] = relaxed
-                        heap_v[heap_size] = neighbour
-                        j = heap_size
-                        heap_size += 1
-                        while j > 0:
-                            parent = (j - 1) // 2
-                            if heap_d[parent] <= heap_d[j]:
-                                break
-                            heap_d[parent], heap_d[j] = heap_d[j], heap_d[parent]
-                            heap_v[parent], heap_v[j] = heap_v[j], heap_v[parent]
-                            j = parent
-            for t in range(n_touched):
-                dist[touched[t]] = np.inf  # clear only what this source touched
-            if written > capacity:
-                return before, si
-        return written, sources.size
-
-    _BOUNDED_DIJKSTRA = _kernel
-    return _kernel
+#: Sources per kernel call: the unit of work a thread takes, and the
+#: granularity at which a cancelled run stops (~0.3 s of London's search).
+_REACH_CHUNK_SOURCES = 4_096
 
 
-_BOUNDED_DIJKSTRA: Any = None
-
-
-def _reach_blocks_inline(
-    kernel: Any,
-    indptr: Any,
-    indices: Any,
-    weights: Any,
-    sources: Any,
-    cutoff: float,
-    block_entries: int,
-) -> Iterator[tuple[Any, Any]]:
-    """Blocks for one run of sources, on the calling thread.
-
-    Also the body each worker thread runs, so the two paths cannot drift.
-    """
-    import numpy as np
-
-    buffer_src = np.empty(block_entries, dtype=np.int32)
-    buffer_tgt = np.empty(block_entries, dtype=np.int32)
-    position = 0
-    while position < sources.size:
-        written, advanced = kernel(
-            indptr,
-            indices,
-            weights,
-            sources[position:],
-            cutoff,
-            buffer_src,
-            buffer_tgt,
-        )
-        if advanced == 0:
-            raise RuntimeError(
-                "a single source reaches more than one block holds "
-                f"({block_entries} pairs); raise _REACH_BATCH_ENTRIES or "
-                "lower the search radius"
-            )
-        # Copied out: the buffer is reused by the next call, and the consumer
-        # holds the block past that point.
-        yield buffer_src[:written].copy(), buffer_tgt[:written].copy()
-        position += advanced
-
-
-def iter_reachable_pair_blocks(
+def reached_cell_means(
     rx_graph: Any,
-    sources: list[int],
-    max_distance_m: float,
+    sources: Any,
     *,
+    cell_ptr: Any,
+    cell_idx: Any,
+    values: Any,
+    max_distance_m: float,
     max_workers: int | None = None,
-) -> Iterator[tuple[Any, Any]]:
-    """Yield ``(source_ids, reached_node_ids)`` int32 arrays, one pair per block.
+) -> Any:
+    """For each source, the mean of each column of ``values`` over the
+    distinct cells of the nodes it reaches within ``max_distance_m``
+    (inclusive), or 0.0 when it reaches none: a ``(len(sources), columns)``
+    float64 array. Node ``n`` lies in cells
+    ``cell_idx[cell_ptr[n]:cell_ptr[n + 1]]``.
 
-    The reachable set is never turned into Python objects: the kernel writes the
-    pairs columnar, so a consumer that wants to reduce them relationally can
-    hand them straight to Arrow.
+    The mean is ``math.fsum(terms) / len(terms)``, bit for bit (see
+    ``_reach_kernel.fsum_cells``). It is reduced inside the search, per
+    source, so the reachability pairs are never materialised: London's density
+    pass reaches ~5 billion of them to average a few hundred cells per source.
 
-    **A source's pairs never span two blocks**, and sources within a block are
-    emitted in ascending order. The density pass depends on both: it aggregates
-    each block to one value per source, which is only exact because a source's
-    distinct-cell set is complete within its block.
-
-    Cost tracks the neighbourhood, not the city. scipy's bounded ``dijkstra``
-    returns a dense distance row over EVERY node in the graph per source —
-    measured with the cutoff and source count held constant, 56 us per source at
-    10k nodes and 1,969 us at 624k while the pairs found stayed flat, which is
-    why London's density pass (622,635 nodes) once ran ~25 minutes and held
-    ~13 GB before the worker was killed.
+    Cost tracks the neighbourhood, not the city: the search writes only what
+    it settles. scipy's bounded ``dijkstra`` returns a dense row over EVERY
+    node per source — 56 us per source at 10k nodes and 1,969 us at 624k with
+    the cutoff and the pairs found held constant.
     """
-    if not sources:
-        return
-    import queue
-    import threading
-    import time
-
     import numpy as np
 
+    from ghsci.indicators.builtins._reach_kernel import reached_cell_means_chunk
+
+    kernel: Any = reached_cell_means_chunk  # numba's stub hides the signature
     source_ids = np.asarray(sources, dtype=np.int32)
+    values = np.ascontiguousarray(values, dtype=np.float64)
+    out = np.zeros((source_ids.size, values.shape[1]), dtype=np.float64)
     csr = _reach_csr_arrays(rx_graph)
     if csr is None:
         # No edges: each source reaches only itself (distance 0 <= cutoff).
-        yield source_ids, source_ids
-        return
-    indptr, indices, weights = csr
-    kernel = _bounded_dijkstra_kernel()
-
-    workers = _reach_worker_count(max_workers, len(source_ids))
-    n_nodes = indptr.size - 1
-    if workers == 1:
-        # Inline: the generator IS the search, so a small region pays neither
-        # thread startup nor a queue hop. Block granularity is also the
-        # cancellation granularity — this loop is the multi-minute path that
-        # used to pin a cancelled run until it finished on its own.
-        for block in _reach_blocks_inline(
-            kernel,
-            indptr,
-            indices,
-            weights,
-            source_ids,
-            float(max_distance_m),
-            min(_REACH_BATCH_ENTRIES, max(1, len(source_ids) * n_nodes)),
-        ):
-            raise_if_aborted()
-            yield block
-        return
-    slices = [chunk for chunk in np.array_split(source_ids, workers) if chunk.size]
-    # A slice cannot emit more than one pair per (source, node), so a small
-    # graph gets a small buffer. Allocating the full block for every call cost
-    # 6 x 32 MB on graphs that never need it.
-    block_entries = min(
-        _REACH_BATCH_ENTRIES, max(1, max(chunk.size for chunk in slices) * n_nodes)
-    )
-    blocks: queue.Queue[Any] = queue.Queue(maxsize=len(slices))
-    failures: list[BaseException] = []
-    stop = threading.Event()
-    _DONE = object()
-
-    def _put(item: Any) -> bool:
-        """Bounded put that gives up once the consumer has stopped consuming.
-
-        A plain ``put`` deadlocks on cancellation: the consumer raises out of
-        the yield loop, nothing drains the full queue, and every producer
-        wedges forever holding its buffers — the exact class of leak the abort
-        exists to end."""
-        while not stop.is_set():
-            try:
-                blocks.put(item, timeout=0.1)
-                return True
-            except queue.Full:
-                continue
-        return False
-
-    def _search(slice_sources: Any) -> None:
-        try:
-            for block in _reach_blocks_inline(
-                kernel,
-                indptr,
-                indices,
-                weights,
-                slice_sources,
-                float(max_distance_m),
-                block_entries,
-            ):
-                if not _put(block):
-                    return
-        except BaseException as exc:  # noqa: BLE001 - re-raised on the consumer
-            failures.append(exc)
-        finally:
-            # A sentinel per thread, so the consumer learns a thread finished
-            # from the queue itself. Polling with a timeout instead cost a fixed
-            # 50 ms tail on EVERY call. Best-effort under ``stop``: the drain
-            # in the consumer's ``finally`` no longer needs the sentinel.
-            _put(_DONE)
-
-    threads = [
-        threading.Thread(
-            target=_search, args=(chunk,), name="reach-search", daemon=True
+        csr = (
+            np.zeros(rx_graph.num_nodes() + 1, dtype=np.int32),
+            np.empty(0, dtype=np.int32),
+            np.empty(0, dtype=np.float64),
         )
-        for chunk in slices
-    ]
-    for thread in threads:
-        thread.start()
+    arrays = (
+        *csr,
+        np.asarray(cell_ptr, dtype=np.int64),
+        np.asarray(cell_idx, dtype=np.int32),
+        values,
+    )
+    cutoff = float(max_distance_m)
 
-    try:
-        remaining = len(threads)
-        while remaining:
-            # Cancellation check per block: this queue is fed by the
-            # multi-minute searches, so the consumer boundary is where a
-            # cancelled run actually gets to stop.
+    def search(chunk: slice) -> None:
+        kernel(*arrays, source_ids[chunk], cutoff, out[chunk])
+
+    chunks = [
+        slice(start, start + _REACH_CHUNK_SOURCES)
+        for start in range(0, source_ids.size, _REACH_CHUNK_SOURCES)
+    ]
+    workers = _reach_worker_count(max_workers, source_ids.size)
+    if workers == 1:
+        for chunk in chunks:
             raise_if_aborted()
-            block = blocks.get()
-            if block is _DONE:
-                remaining -= 1
-                continue
-            yield block
+            search(chunk)
+        return out
+    from concurrent.futures import ThreadPoolExecutor
+
+    pool = ThreadPoolExecutor(workers, thread_name_prefix="reach-search")
+    try:
+        # One cancellation check per finished chunk. On abort (or a failed
+        # chunk) the queued chunks are dropped; only those already running
+        # finish, which bounds the wait to one chunk per thread.
+        for _ in pool.map(search, chunks):
+            raise_if_aborted()
     finally:
-        # Normal completion: producers are already done (their sentinels were
-        # consumed) and this is a no-op. Abort/error: wake every producer
-        # blocked on a full queue so the daemon threads exit instead of
-        # wedging with their buffers pinned. Bounded: a producer mid-search
-        # can't be interrupted, so past the deadline it is abandoned — ``stop``
-        # is set, its next put attempt exits it, and it is a daemon.
-        stop.set()
-        deadline = time.monotonic() + 5.0
-        for thread in threads:
-            while thread.is_alive() and time.monotonic() < deadline:
-                try:
-                    while True:
-                        blocks.get_nowait()
-                except queue.Empty:
-                    pass
-                thread.join(timeout=0.2)
-    if failures:
-        raise failures[0]
+        pool.shutdown(wait=True, cancel_futures=True)
+    return out
 
 
 _CUTOFF_VISITOR_CLS: Any = None
@@ -1255,7 +971,6 @@ __all__ = [
     "_interpolate_distance",
     "_points_near_network",
     "_reachable_nodes",
-    "_reachable_nodes_batch",
     "_reproject",
     "_snap_points_to_edges",
     "_snap_points_to_nodes",

@@ -1,10 +1,11 @@
 """In-memory analytical scratch for indicator kernels.
 
 Some kernels produce a large intermediate relation that is cheapest to reduce
-relationally — the neighbourhood-density memo joins ~27.6 M ``(source, node)``
-reachability pairs to a node→cell map and aggregates per source. Expressed as
-Python sets and dicts that is 6.7 s and ~2.6 GB at Turin scale; as one hash
-aggregate over Arrow it is 0.8 s and a bounded working set.
+relationally — the neighbourhood-density memo did, joining ~27.6 M
+``(source, node)`` reachability pairs to a node→cell map and aggregating per
+source: 6.7 s and ~2.6 GB as Python sets and dicts at Turin scale, 0.8 s and a
+bounded working set as one hash aggregate over Arrow. It now reduces inside its
+search instead, so no built-in kernel binds anything here.
 
 This is a **scratch** surface, deliberately not a repository port:
 
@@ -32,8 +33,8 @@ from ghsci.storage.duckdb.transactions import serialization_lock
 _MEMORY_LIMIT = "2GB"
 """Ceiling for one indicator's scratch database.
 
-Generous against the workload it exists for — the density reduction binds ~220 MB
-of Arrow at Turin scale — and deliberately well under the worker's own RSS
+Generous against the workload it was sized for — the density reduction bound
+~220 MB of Arrow at Turin scale — and deliberately well under the worker's own RSS
 budget, so exceeding it raises a catchable DuckDB error rather than tripping the
 external SIGTERM that would take the whole run down.
 """
