@@ -11,9 +11,9 @@ These helpers are pure: no I/O, no repository access, deterministic
 output for given inputs. Tested in isolation against hand-computed
 expected values (``tests/unit/test_indicator_kernels.py``).
 
-Imports the existing ``IndicatorResultRow`` from the IDL — every
-helper yields these rows so the worker's bulk-write path is
-unchanged.
+Per-element helpers return an ``IndicatorResultBatch`` (one array per
+result, not a row object per feature); the grouping helpers yield
+``IndicatorResultRow``.
 """
 
 from __future__ import annotations
@@ -27,7 +27,11 @@ from ghsci.indicators._weights import (
     validated_multiplier,
     validated_population_weight,
 )
-from ghsci.indicators.idl import IndicatorContext, IndicatorResultRow
+from ghsci.indicators.idl import (
+    IndicatorContext,
+    IndicatorResultBatch,
+    IndicatorResultRow,
+)
 
 type CompositeInput = list[Any] | dict[Any, float | None]
 
@@ -151,11 +155,75 @@ def _index_by_feature(
     return by_feature
 
 
+def _column(rows: CompositeInput) -> tuple[list[Any], Any]:
+    """An input's feature ids and float64 values, NaN for a null."""
+    import numpy as np
+
+    if isinstance(rows, dict):
+        return list(rows), np.array(list(rows.values()), dtype=np.float64)
+    return (
+        [r.feature_id for r in rows],
+        np.array([r.value_numeric for r in rows], dtype=np.float64),
+    )
+
+
+def _aligned(input_rows_by_alias: dict[str, CompositeInput]) -> tuple[list[Any], Any]:
+    """``(feature_ids, values)`` with ``values[a, i]`` alias ``a``'s finite
+    value for feature ``i`` and NaN where it has none, in
+    :func:`_index_by_feature`'s order: aliases in order, each feature where it
+    first gets a finite value.
+
+    Inputs that are dicts over the same keys in the same order — every
+    sample-point intermediate of one run — align as arrays; anything else goes
+    through :func:`_index_by_feature` itself."""
+    import numpy as np
+
+    columns = [_column(rows) for rows in input_rows_by_alias.values()]
+    if not columns:
+        return [], np.empty((0, 0))
+    ids = columns[0][0]
+    if all(isinstance(rows, dict) for rows in input_rows_by_alias.values()) and all(
+        other == ids for other, _ in columns[1:]
+    ):
+        values = np.array([column for _, column in columns], dtype=np.float64)
+        finite = np.isfinite(values)
+        seen = np.zeros(len(ids), dtype=bool)
+        order = []
+        for alias_finite in finite:
+            order.append(np.flatnonzero(alias_finite & ~seen))
+            seen |= alias_finite
+        positions = np.concatenate(order)
+        return (
+            [ids[i] for i in positions.tolist()],
+            np.where(finite, values, np.nan)[:, positions],
+        )
+    by_feature = _index_by_feature(input_rows_by_alias)
+    aliases = list(input_rows_by_alias)
+    values = np.full((len(aliases), len(by_feature)), np.nan)
+    for i, alias_values in enumerate(by_feature.values()):
+        for a, alias in enumerate(aliases):
+            if alias in alias_values:
+                values[a, i] = alias_values[alias]
+    return list(by_feature), values
+
+
+def _complete(
+    input_rows_by_alias: dict[str, CompositeInput],
+) -> tuple[list[Any], Any]:
+    """Features with a finite value in EVERY alias, and one row of values per
+    alias (a plain list, in alias order) over those features."""
+    import numpy as np
+
+    ids, values = _aligned(input_rows_by_alias)
+    present = np.flatnonzero(np.all(~np.isnan(values), axis=0)).tolist()
+    return [ids[i] for i in present], values[:, present]
+
+
 def sum_components(
     input_rows_by_alias: dict[str, CompositeInput],
-) -> Iterable[IndicatorResultRow]:
-    """Per ``feature_id`` present in EVERY input alias, emit
-    ``sum(values)`` across aliases.
+) -> IndicatorResultBatch:
+    """Per ``feature_id`` present in EVERY input alias, the builtin
+    ``sum`` of its values in alias order.
 
     Used by Family 3.2 ``sp_daily_living_score`` under its default
     ``formula="sum"``: sums three binary access scores
@@ -166,47 +234,43 @@ def sum_components(
     report a sum if a component is absent — would silently
     under-count).
     """
-    n_aliases = len(input_rows_by_alias)
-    by_feature = _index_by_feature(input_rows_by_alias)
-    for feature_id, alias_values in by_feature.items():
-        if len(alias_values) < n_aliases:
-            continue
-        yield IndicatorResultRow(
-            feature_id=feature_id,
-            value=sum(alias_values.values()),
-        )
+    ids, values = _complete(input_rows_by_alias)
+    return IndicatorResultBatch(
+        feature_ids=ids, values=list(map(sum, zip(*values.tolist(), strict=True)))
+    )
 
 
 def element_wise_max(
     input_rows_by_alias: dict[str, CompositeInput],
-) -> Iterable[IndicatorResultRow]:
-    """Per ``feature_id`` present in EVERY input alias, emit
-    ``max(values)``.
+) -> IndicatorResultBatch:
+    """Per ``feature_id`` present in EVERY input alias, ``max(values)``:
+    the first alias holding the largest value, as the builtin ``max`` picks.
 
     Features that are missing from any one alias are dropped (the
     composite cannot report a maximum if a component is absent).
 
-    1 caller: Family 3.1 ``sp_access_pt_any_score`` (max of OSM-PT
-    access score and GTFS-PT access score per sample point).
+    Callers: Family 3.1 ``sp_access_pt_any_score`` (max of OSM-PT and
+    GTFS-PT access score per sample point) and its grid counterpart.
     """
-    n_aliases = len(input_rows_by_alias)
-    by_feature = _index_by_feature(input_rows_by_alias)
-    for feature_id, alias_values in by_feature.items():
-        if len(alias_values) < n_aliases:
-            continue
-        yield IndicatorResultRow(
-            feature_id=feature_id,
-            value=max(alias_values.values()),
-        )
+    import numpy as np
+
+    ids, values = _complete(input_rows_by_alias)
+    if not len(values):
+        return IndicatorResultBatch(feature_ids=[], values=[])
+    best = values[0]
+    for alias_values in values[1:]:
+        best = np.where(alias_values > best, alias_values, best)
+    return IndicatorResultBatch(feature_ids=ids, values=best.tolist())
 
 
 def element_wise_weighted_mean(
     input_rows_by_alias: dict[str, CompositeInput],
     *,
     weights: dict[str, float],
-) -> Iterable[IndicatorResultRow]:
-    """Per ``feature_id`` present in EVERY input alias, emit the
-    weighted mean ``sum(w[a] * v[a]) / sum(w[a])`` over aliases.
+) -> IndicatorResultBatch:
+    """Per ``feature_id`` present in EVERY input alias, the weighted mean
+    ``sum(w[a] * v[a]) / sum(w[a])`` over aliases, each sum the builtin
+    ``sum`` in alias order.
 
     Validates that ``weights`` covers exactly the input aliases
     (extra/missing weights are an authoring error). Weights must be
@@ -216,6 +280,8 @@ def element_wise_weighted_mean(
     fresh_food_market / convenience / pt_any / open_space access
     scores; default = equal weights = 0.25 each).
     """
+    import numpy as np
+
     if set(weights.keys()) != set(input_rows_by_alias.keys()):
         raise ValueError(
             "element_wise_weighted_mean: weights keys "
@@ -232,29 +298,27 @@ def element_wise_weighted_mean(
     if total_weight <= 0:
         raise ValueError("element_wise_weighted_mean: sum(weights) must be positive")
 
-    n_aliases = len(input_rows_by_alias)
-    by_feature = _index_by_feature(input_rows_by_alias)
-    for feature_id, alias_values in by_feature.items():
-        if len(alias_values) < n_aliases:
-            continue
-        numerator = sum(weights[a] * alias_values[a] for a in alias_values)
-        yield IndicatorResultRow(
-            feature_id=feature_id,
-            value=numerator / total_weight,
-        )
+    ids, values = _complete(input_rows_by_alias)
+    weighted = [
+        (weights[alias] * alias_values).tolist()
+        for alias, alias_values in zip(input_rows_by_alias, values, strict=True)
+    ]
+    numerators = np.array(list(map(sum, zip(*weighted, strict=True))), dtype=float)
+    return IndicatorResultBatch(
+        feature_ids=ids, values=(numerators / total_weight).tolist()
+    )
 
 
 # ---- Pattern D: within-city z-score sum (Family 3.3 default) -------
 
 
 def within_city_z_sum(
-    # Values are Pydantic-row lists or a dict-projection (Slice 10);
-    # the loop below dispatches on isinstance, so keep this permissive.
+    # Values are Pydantic-row lists or a dict-projection (Slice 10).
     input_rows_by_alias: dict[str, Any],
     *,
     component_aliases: dict[str, str],
-) -> Iterable[IndicatorResultRow]:
-    """Per feature, emit the within-city z-score sum across
+) -> IndicatorResultBatch:
+    """Per feature, the within-city z-score sum across
     components, mirroring legacy pandas semantics.
 
     Reproduces legacy v0's
@@ -282,6 +346,11 @@ def within_city_z_sum(
     - Features with no finite values in any component are still
       emitted (sum of empty = 0.0, matching pandas default).
 
+    Column statistics are the builtin ``sum`` over each component's values
+    in input order, the variance over ``(x - mean) ** 2`` (``pow``, which is
+    not ``x * x`` in the last bit everywhere); features come out in the
+    iteration order of the set of every feature id, added alias by alias.
+
     This is intentionally permissive — legacy pandas was
     permissive. The opt-in benchmark branch
     (``z_score_sum_against_benchmark``) keeps fail-loud semantics.
@@ -289,6 +358,11 @@ def within_city_z_sum(
     1 caller: Family 3.3 ``sp_walkability_index`` under its default
     ``reference="within_city"``.
     """
+    import operator
+    from itertools import repeat
+
+    import numpy as np
+
     if not component_aliases:
         raise ValueError("within_city_z_sum: component_aliases must not be empty")
     missing_aliases = [
@@ -303,95 +377,72 @@ def within_city_z_sum(
             f"aliases ({sorted(input_rows_by_alias.keys())!r})"
         )
 
-    component_input_rows = {
-        alias: input_rows_by_alias[alias] for alias in component_aliases.values()
+    columns = {
+        alias: _column(input_rows_by_alias[alias])
+        for alias in component_aliases.values()
     }
-
-    # Pandas semantics for column stats:
-    # - None / NaN cells are SKIPPED in mean()/std() (default
-    #   skipna=True).
-    # - +/-Inf cells PARTICIPATE: mean(... Inf ...) = Inf;
-    #   std(... Inf ...) = NaN (because variance = mean((x-Inf)^2)
-    #   contains NaN). That degenerate std → every z-score becomes
-    #   NaN → entire component contributes 0 in row sum.
-    # We mirror that by detecting any Inf in the alias's values and
-    # marking the alias's stats as None — same effect as legacy
-    # without the Inf arithmetic.
-    per_alias_values: dict[str, list[float]] = {
-        alias: [] for alias in component_input_rows
-    }
-    per_alias_per_feature: dict[str, dict[Any, float]] = {
-        alias: {} for alias in component_input_rows
-    }
-    per_alias_has_inf: dict[str, bool] = {
-        alias: False for alias in component_input_rows
-    }
-    # Universe of feature_ids encountered across all aliases — we
-    # emit one row per feature_id (pandas's full row index of the
-    # joined dataframe).
+    # Universe of feature_ids across all aliases, one row per feature
+    # (pandas's full row index of the joined dataframe) — nulls included.
     all_feature_ids: set[Any] = set()
+    for ids, _values in columns.values():
+        all_feature_ids.update(ids)
 
-    for alias, rows in component_input_rows.items():
-        # Slice 10: support both Pydantic-row lists and dict-projection.
-        if isinstance(rows, dict):
-            iterator = ((fid, v if v is None else float(v)) for fid, v in rows.items())
-        else:
-            iterator = ((r.feature_id, r.value_numeric) for r in rows)
-        for feature_id, v in iterator:
-            all_feature_ids.add(feature_id)
-            if v is None:
-                continue
-            fv = float(v)
-            if math.isnan(fv):
-                continue  # NaN: pandas skips in stats AND row sum
-            if math.isinf(fv):
-                # Inf participates in pandas mean (yields Inf) and
-                # poisons std (NaN). Track so we can mark stats=None.
-                # Don't store the value in per_alias_per_feature —
-                # it would otherwise feed (Inf - mean)/sd → NaN
-                # downstream, which we want to skip in the row sum.
-                per_alias_has_inf[alias] = True
-                continue
-            per_alias_values[alias].append(fv)
-            per_alias_per_feature[alias][feature_id] = fv
-
-    # Per-component stats; None means "z-score for this component
-    # is NaN for every feature" (matches pandas constant-column,
-    # too-few-values, and Inf-poisoned cases).
-    stats_per_alias: dict[str, dict[str, float] | None] = {}
-    for alias, values in per_alias_values.items():
-        if per_alias_has_inf[alias]:
-            # Inf in column → pandas std yields NaN → all z-scores NaN.
+    # Pandas semantics for column stats: None / NaN are skipped; +/-Inf
+    # participates and poisons std (NaN), so the whole component then
+    # contributes nothing — stats None. Constant or < 2 values: None too.
+    stats_per_alias: dict[str, tuple[float, float] | None] = {}
+    for alias, (_ids, values) in columns.items():
+        finite = values[np.isfinite(values)]
+        n = finite.size
+        if np.isinf(values).any() or n < 2:
             stats_per_alias[alias] = None
             continue
-        n = len(values)
-        if n < 2:
-            stats_per_alias[alias] = None
-            continue
-        mean = sum(values) / n
+        mean = sum(finite.tolist()) / n
         # Sample standard deviation (ddof=1) — pandas default.
-        var = sum((x - mean) ** 2 for x in values) / (n - 1)
+        var = sum(map(operator.pow, (finite - mean).tolist(), repeat(2))) / (n - 1)
         sd = math.sqrt(var)
-        if sd <= 0:
-            # Constant column → undefined z-score → NaN per pandas.
-            stats_per_alias[alias] = None
-            continue
-        stats_per_alias[alias] = {"mean": mean, "sd": sd}
+        stats_per_alias[alias] = None if sd <= 0 else (mean, sd)
 
-    # Per feature: sum of finite z-scores across components.
-    # Pandas .sum(axis=1) default is skipna=True, min_count=0:
-    # NaN cells skip; all-NaN row sums to 0.0.
-    for feature_id in all_feature_ids:
-        z_sum = 0.0
+    order = list(all_feature_ids)
+    first_ids = next(iter(columns.values()))[0]
+    if all(isinstance(input_rows_by_alias[a], dict) for a in columns) and all(
+        ids == first_ids for ids, _ in columns.values()
+    ):
+        position = {feature_id: i for i, feature_id in enumerate(first_ids)}
+        take = np.fromiter(
+            map(position.__getitem__, order), dtype=np.int64, count=len(order)
+        )
+        z_sum = np.zeros(len(order))
         for alias in component_aliases.values():
-            stats = stats_per_alias.get(alias)
+            stats = stats_per_alias[alias]
             if stats is None:
                 continue  # z-score for this component is NaN
-            v = per_alias_per_feature[alias].get(feature_id)
-            if v is None:
+            v = columns[alias][1][take]
+            usable = np.isfinite(v)
+            z_sum = np.where(usable, z_sum + (v - stats[0]) / stats[1], z_sum)
+        return IndicatorResultBatch(feature_ids=order, values=z_sum.tolist())
+
+    per_alias_per_feature = {
+        alias: {
+            feature_id: value
+            for feature_id, value in zip(ids, values.tolist(), strict=True)
+            if math.isfinite(value)
+        }
+        for alias, (ids, values) in columns.items()
+    }
+    sums: list[float] = []
+    for feature_id in order:
+        z = 0.0
+        for alias in component_aliases.values():
+            alias_stats = stats_per_alias[alias]
+            if alias_stats is None:
+                continue
+            v_one = per_alias_per_feature[alias].get(feature_id)
+            if v_one is None:
                 continue  # this feature's value for this alias is NaN
-            z_sum += (v - stats["mean"]) / stats["sd"]
-        yield IndicatorResultRow(feature_id=feature_id, value=z_sum)
+            z += (v_one - alias_stats[0]) / alias_stats[1]
+        sums.append(z)
+    return IndicatorResultBatch(feature_ids=order, values=sums)
 
 
 # ---- Pattern D: z-score sum vs benchmark (Family 3.3 modern) -------
@@ -402,9 +453,9 @@ def z_score_sum_against_benchmark(
     *,
     benchmark_obs: list[Any],
     component_aliases: dict[str, str],
-) -> Iterable[IndicatorResultRow]:
-    """Per ``feature_id`` present in EVERY component, emit the sum
-    of z-scores ``Σ_i (v_i − μ_i) / σ_i``.
+) -> IndicatorResultBatch:
+    """Per ``feature_id`` present in EVERY component, the builtin ``sum``
+    of its z-scores ``Σ_i (v_i − μ_i) / σ_i`` in component order.
 
     The boundary between catalog component names and per-decorator
     input aliases is explicit: ``component_aliases`` maps
@@ -507,20 +558,27 @@ def z_score_sum_against_benchmark(
                 f"component={component!r} must be positive, got {stats['sd']}"
             )
 
-    n_components = len(component_aliases)
     component_input_rows = {
         alias: input_rows_by_alias[alias] for alias in component_aliases.values()
     }
-    by_feature = _index_by_feature(component_input_rows)
-    for feature_id, alias_values in by_feature.items():
-        if len(alias_values) < n_components:
-            continue
-        z_sum = sum(
-            (alias_values[component_aliases[component]] - bench[component]["mean"])
+    if len(component_input_rows) < len(component_aliases):
+        # Two components read one alias: no feature holds a value per
+        # component, so none is complete.
+        return IndicatorResultBatch(feature_ids=[], values=[])
+    ids, values = _complete(component_input_rows)
+    row_of = {
+        alias: row for alias, row in zip(component_input_rows, values, strict=True)
+    }
+    terms = [
+        (
+            (row_of[component_aliases[component]] - bench[component]["mean"])
             / bench[component]["sd"]
-            for component in component_aliases
-        )
-        yield IndicatorResultRow(feature_id=feature_id, value=z_sum)
+        ).tolist()
+        for component in component_aliases
+    ]
+    return IndicatorResultBatch(
+        feature_ids=ids, values=list(map(sum, zip(*terms, strict=True)))
+    )
 
 
 # ---- Pattern E: group-and-mean (Family 4) ---------------------------

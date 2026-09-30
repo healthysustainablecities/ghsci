@@ -49,6 +49,7 @@ from ghsci.indicators.decorator import indicator
 from ghsci.indicators.idl import (
     FeatureInput,
     IndicatorContext,
+    IndicatorResultBatch,
     IndicatorResultInput,
     IndicatorResultRow,
 )
@@ -651,15 +652,13 @@ def grid_access_pt_any(
     _ctx: IndicatorContext,
     inputs: dict[str, Any],
     _params: Any,
-) -> Iterable[IndicatorResultRow]:
+) -> IndicatorResultBatch:
     present = {
         alias: values
         for alias in ("osm", "gtfs")
         if (values := inputs.get(alias) or {})
     }
-    if not present:
-        return
-    yield from element_wise_max(present)
+    return element_wise_max(present)
 
 
 __all__ = [

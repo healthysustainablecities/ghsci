@@ -25,19 +25,15 @@ Adding a new "access to X" indicator is one declaration block.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+import math
 from typing import Any
 
 from ghsci.indicators.builtins._factory import KernelBody, register_from_table
-from ghsci.indicators.builtins._kernels import (
-    binary_access_score,
-    soft_threshold_score,
-)
 from ghsci.indicators.builtins._params import AccessScoreParams
 from ghsci.indicators.idl import (
     IndicatorContext,
+    IndicatorResultBatch,
     IndicatorResultInput,
-    IndicatorResultRow,
 )
 
 
@@ -45,14 +41,14 @@ def _score_kernel(
     ctx: IndicatorContext,
     inputs: dict[str, Any],
     params: AccessScoreParams,
-) -> Iterable[IndicatorResultRow]:
+) -> IndicatorResultBatch:
     """Shared kernel body for every Family-1 indicator.
 
     Reads ``inputs['distance_m']`` (the upstream distance producer's
     per-feature values) and applies the scoring method selected by
-    ``params.scoring`` per row: ``binary`` (1 if d ≤ threshold_m else 0,
-    published default) or ``soft_threshold`` (sigmoid). Yields one result row
-    per sample point.
+    ``params.scoring``: ``binary`` (1 if d ≤ threshold_m else 0, published
+    default) or ``soft_threshold`` (sigmoid) — ``binary_access_score`` and
+    ``soft_threshold_score`` over the whole column, one score per sample point.
     """
     # IndicatorResultInput(projection="values_with_nulls") delivers
     # inputs["distance_m"] as dict[FeatureId, float | None]: an origin that
@@ -61,17 +57,24 @@ def _score_kernel(
     # None) == 0.0), so the unreachable origin scores 0 and is counted in the
     # grid mean — the "unify on 0" rule, matching legacy parity. (GTFS-absent is
     # handled by *not scheduling* the pt_gtfs_* chain, not by null rows.)
-    binary = params.scoring == "binary"
-    for feature_id, distance_m in inputs["distance_m"].items():
-        if binary:
-            score = binary_access_score(distance_m, threshold_m=params.threshold_m)
-        else:
-            score = soft_threshold_score(
-                distance_m,
-                threshold_m=params.threshold_m,
-                slope=params.slope,
-            )
-        yield IndicatorResultRow(feature_id=feature_id, value=score)
+    import numpy as np
+
+    distances = inputs["distance_m"]
+    d = np.array(list(distances.values()), dtype=np.float64)  # None -> NaN
+    # None / non-finite / negative -> 0.0 under both methods.
+    usable = np.isfinite(d) & (d >= 0)
+    if params.scoring == "binary":
+        scores = np.where(usable & (d <= params.threshold_m), 1.0, 0.0)
+    else:
+        with np.errstate(invalid="ignore"):
+            exponent = params.slope * (d - params.threshold_m) / params.threshold_m
+        scored = usable & ~(exponent > 700)  # exp() would overflow: score 0.0
+        scores = np.zeros(d.size)
+        # math.exp per value, as soft_threshold_score calls it: numpy's exp
+        # is not the platform's in the last bit.
+        exp = np.array(list(map(math.exp, exponent[scored].tolist())), dtype=float)
+        scores[scored] = 1.0 / (1.0 + exp)
+    return IndicatorResultBatch(feature_ids=list(distances), values=scores.tolist())
 
 
 # Manifest used to instantiate each Family-1 indicator. Keeping the
