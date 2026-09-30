@@ -266,3 +266,30 @@ def test_the_fixture_reaches_every_awkward_case() -> None:
         to_v = math.dist(g.coords[0], xy[row.v]) ** 2
         ties += abs(to_u - to_v) <= 1e-9 * max(to_u, to_v)
     assert ties > 0
+
+
+def test_edge_index_endpoints_share_the_node_index_objects() -> None:
+    """Endpoints reuse the int objects ``nid_to_idx`` already holds, as the row
+    loop did. Fresh ints per endpoint held 3.4M extra objects (+103 MiB on
+    London) for a whole indicator phase. Past 256 nodes, so CPython's small-int
+    cache cannot make the check pass by itself."""
+    n = 1_000
+    nodes = pd.DataFrame({"osmid": range(n), "x": np.arange(n) * 10.0, "y": 0.0})
+    edges = pd.DataFrame(
+        {
+            "u": range(n - 1),
+            "v": range(1, n),
+            "key": 0,
+            "length": 10.0,
+            "geometry": [
+                LineString([(i * 10.0, 0.0), (i * 10.0 + 10.0, 0.0)])
+                for i in range(n - 1)
+            ],
+        }
+    )
+    tables = SimpleNamespace(nodes=nodes, edges=edges)
+    _graph, _kdtree, nid_to_idx = _build_rx_network_tables(tables)
+    index = _build_edge_index_tables(tables, nid_to_idx)
+
+    shared = {id(value) for value in nid_to_idx.values()}
+    assert all(id(a) in shared and id(b) in shared for a, b in index.endpoints)

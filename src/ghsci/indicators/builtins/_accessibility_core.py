@@ -352,10 +352,21 @@ def _build_edge_index_tables(
             scales[rows],
         )
     geom_list = geoms.tolist()
+    # The endpoint tuples hold the int objects already in ``nid_to_idx``, as the
+    # loop's did: fresh ints from ``tolist`` held 3.4M objects (+103 MiB on
+    # London) for the whole phase.
+    shared_ints = {index: index for index in nid_to_idx.values()}
+    endpoints = list(
+        zip(
+            map(shared_ints.__getitem__, n1.tolist()),
+            map(shared_ints.__getitem__, n2.tolist()),
+            strict=True,
+        )
+    )
     return _EdgeIndex(
         tree=shapely.STRtree(geom_list) if geom_list else None,
         geoms=geom_list,
-        endpoints=list(zip(n1.tolist(), n2.tolist(), strict=True)),
+        endpoints=endpoints,
         lengths=planar.tolist(),
         scales=scales.tolist(),
         forward_ok=forward_ok,
