@@ -821,6 +821,14 @@ class PostgresIndicatorResultRepository:
                 chunk = []
         if chunk:
             written += self._write_chunk(conn, result_set_id, chunk, seen_feature_ids)
+        if written:
+            # Once per result set, after its last chunk, not after every chunk:
+            # nothing reads this partition between the chunks of one write
+            # (their foreign-key checks read ``feature``), and statistics
+            # refreshed inside the transaction reach other sessions at commit
+            # either way. Per chunk it was 17 whole-partition samples for a
+            # 160k-row London grid set, 108 per run.
+            self._analyze_partition(conn)
         return written
 
     def _write_chunk(
@@ -887,7 +895,6 @@ class PostgresIndicatorResultRepository:
                     [r.computed_at for r in materialized],
                 ),
             )
-        self._analyze_partition(conn)
         return n
 
     def _write_batch(
