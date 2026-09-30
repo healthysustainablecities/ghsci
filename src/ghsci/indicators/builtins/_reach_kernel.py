@@ -1,9 +1,7 @@
 """Compiled kernel of the neighbourhood-density search.
 
-Kept apart from ``_accessibility_core`` for two reasons: that module imports
-nothing heavy at import time, and numba caches a jitted function to disk only
-when what it calls is a module global (a closure over another jitted function
-recompiles in every process). ``reached_cell_means`` imports this lazily.
+Imported lazily by ``reached_cell_means``, so importing ``_accessibility_core``
+compiles nothing. Module-level functions, so numba's disk cache holds.
 """
 
 from __future__ import annotations

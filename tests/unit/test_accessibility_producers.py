@@ -1516,9 +1516,9 @@ def test_density_reduction_is_exactly_rounded() -> None:
     ``unique_cell_mean`` is a mean over a *set* of cells, so the summation order
     is an implementation detail — but only an exactly-rounded sum makes the
     result independent of it. CPython's ``sum`` (Neumaier since 3.12) and
-    ``math.fsum`` agree; DuckDB's ``sum``/``kahan_sum`` and numpy's pairwise
-    ``mean`` do not, and swapping the reduction for one of those would silently
-    move every published density value while looking like a pure refactor.
+    ``math.fsum`` agree; numpy's pairwise ``mean`` does not, and swapping the
+    reduction for it would silently move every published density value while
+    looking like a pure refactor.
 
     This pins the property the ``max_abs_diff == 0.0`` parity gate depends on.
     """

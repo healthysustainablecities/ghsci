@@ -655,22 +655,17 @@ def _reach_edge_arrays(rx_graph: Any) -> tuple[Any, Any, Any] | None:
 
 #: Worker threads for the bounded searches. The kernel releases the GIL, so
 #: these are threads rather than processes: no spawn, no graph serialisation,
-#: no per-worker copy of the adjacency. Measured on London (622,635 nodes,
-#: 33,018 sources, 1,600 m): the previous process pool returned 1.38x for six
-#: processes, while six threads over this kernel return 7.9x against that same
-#: six-process baseline.
+#: no per-worker copy of the adjacency.
 _REACH_MAX_WORKERS = 6
 
 
 #: Below this many sources a search runs inline, on the calling thread.
 #:
-#: Starting six threads and a queue costs ~0.5 ms, which is more than the whole
-#: search on a small region — and the searches are called once per producer, so
-#: that overhead lands dozens of times per run. Measured across the nine-city
-#: sweep: indicator_computation rose 1.4-11.6 s per city against the scipy path
-#: it replaced, while data_preparation (a handful of large searches) fell. The
-#: threshold is deliberately far above the point where threads start paying:
-#: London's density pass runs 622,635 sources.
+#: Starting six threads costs ~0.5 ms, which is more than the whole search on a
+#: small region — and the searches are called once per producer, so that
+#: overhead lands dozens of times per run. The threshold is deliberately far
+#: above the point where threads start paying: London's density pass runs
+#: 622,635 sources.
 _REACH_PARALLEL_MIN_SOURCES = 20_000
 
 
@@ -814,14 +809,7 @@ def reached_cell_means(
     ``cell_idx[cell_ptr[n]:cell_ptr[n + 1]]``.
 
     The mean is ``math.fsum(terms) / len(terms)``, bit for bit (see
-    ``_reach_kernel.fsum_cells``). It is reduced inside the search, per
-    source, so the reachability pairs are never materialised: London's density
-    pass reaches ~5 billion of them to average a few hundred cells per source.
-
-    Cost tracks the neighbourhood, not the city: the search writes only what
-    it settles. scipy's bounded ``dijkstra`` returns a dense row over EVERY
-    node per source — 56 us per source at 10k nodes and 1,969 us at 624k with
-    the cutoff and the pairs found held constant.
+    ``_reach_kernel.fsum_cells``), reduced inside the search, per source.
     """
     import numpy as np
 
@@ -899,12 +887,9 @@ def _cutoff_visitor_cls() -> Any:
             def discover_vertex(self, v: int, distance: float) -> None:
                 if distance > self.cutoff:
                     raise PruneSearch
-                # Cancellation granularity for the ONE search the grid access
-                # kernels run (a metro super-source search discovers hundreds
-                # of thousands of vertices; without this an in-flight search
-                # pinned a cancelled run — the exact failure _abort.py exists
-                # for, which until now only the density block iterators
-                # honoured). Checked at the START of every 1024-discovery
+                # Cancellation granularity inside a search (without it an
+                # in-flight search pinned a cancelled run — the exact failure
+                # _abort.py exists for). Checked at the START of every 1024-discovery
                 # window — same per-callback cost (one compare + increment),
                 # and a cancelled search dies on its next discovery instead of
                 # up to 1023 later; IndicatorAbortedError propagates out of

@@ -27,7 +27,6 @@ import argparse
 import json
 import math
 import shutil
-import statistics
 import tempfile
 import threading
 import time
@@ -71,16 +70,8 @@ _EXTRA_PROBES: tuple[tuple[str, str], ...] = (
         "ghsci.indicators.builtins.accessibility:_load_sample_points",
     ),
     (
-        "  relational reduce",
+        "  search + reduce",
         "ghsci.indicators.builtins.accessibility:_densities_for_nodes",
-    ),
-    (
-        "    scratch SQL",
-        "ghsci.storage.duckdb.scratch:DuckdbAnalyticalScratch.arrow",
-    ),
-    (
-        "    scratch bind",
-        "ghsci.storage.duckdb.scratch:DuckdbAnalyticalScratch.register",
     ),
 )
 
@@ -158,29 +149,10 @@ class _PeakRss(threading.Thread):
 
 
 def _install_distribution_capture(sink: dict[str, Any]) -> list[tuple[Any, str, Any]]:
-    """Capture the real reach / node-cell distributions the synthetic proxies
-    guessed at, from the pair-block iterator the density path actually uses."""
-    import numpy as np
-
+    """Capture the real node -> cell map the density path builds."""
     import ghsci.indicators.builtins.accessibility as acc
 
     undo: list[tuple[Any, str, Any]] = []
-    original_blocks = acc.iter_reachable_pair_blocks
-
-    def blocks(*args: Any, **kwargs: Any) -> Any:
-        sizes: list[int] = []
-        total = 0
-        for src, dst in original_blocks(*args, **kwargs):
-            counts = np.unique(src, return_counts=True)[1]
-            sizes.extend(int(c) for c in counts)
-            total += int(src.size)
-            yield src, dst
-        sink["reach_sizes"] = sizes
-        sink["pairs"] = total
-
-    acc.iter_reachable_pair_blocks = blocks
-    undo.append((acc, "iter_reachable_pair_blocks", original_blocks))
-
     original_attrs = acc._build_density_node_attrs
 
     def attrs(*args: Any, **kwargs: Any) -> Any:
@@ -236,16 +208,6 @@ def _classify_parity(
     }
 
 
-def _describe(name: str, values: list[int]) -> str:
-    if not values:
-        return f"  {name:24} (none captured)"
-    q = statistics.quantiles(values, n=100) if len(values) > 1 else [values[0]] * 99
-    return (
-        f"  {name:24} n={len(values):>8,}  mean={statistics.mean(values):8.1f}  "
-        f"p50={q[49]:8.1f}  p95={q[94]:8.1f}  max={max(values):8,}"
-    )
-
-
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--project", default=TURIN)
@@ -259,15 +221,6 @@ def main(argv: list[str] | None = None) -> int:
         help=(
             "relative tolerance separating last-place arithmetic from a changed "
             "answer; matches the repo's certification tolerance (default %(default)s)"
-        ),
-    )
-    ap.add_argument(
-        "--no-scratch",
-        action="store_true",
-        help=(
-            "force the in-process row reduction (the fallback every direct kernel "
-            "call takes) instead of the relational one, to prove they agree at "
-            "city scale rather than only on the unit fixture"
         ),
     )
     args = ap.parse_args(argv)
@@ -314,21 +267,6 @@ def main(argv: list[str] | None = None) -> int:
             recorder.install_kernel_probe(indicator_registry, args.slug)
             sink: dict[str, Any] = {}
             undo = _install_distribution_capture(sink)
-            if args.no_scratch:
-                import ghsci.indicators.builtins.accessibility as _acc
-
-                # Force scratch=None so the memo takes the batched row
-                # reduction. Stubbing _densities_for_nodes instead would drop to
-                # per-node single-source searches, which is a third path and not
-                # the fallback we want to certify.
-                original_compute = _acc._compute_density_per_sample
-
-                def _row_only(*a: Any, **k: Any) -> Any:
-                    k["scratch"] = None
-                    return original_compute(*a, **k)
-
-                _acc._compute_density_per_sample = _row_only
-                undo.append((_acc, "_compute_density_per_sample", original_compute))
 
             worker = IndicatorWorker(
                 project_backend=pb,
@@ -407,14 +345,9 @@ def main(argv: list[str] | None = None) -> int:
                 f"  peak RSS {rss.peak / 1e9:.2f} GB over {rss.samples:,} samples @5 ms"
             )
 
-            print("\n=== REAL DISTRIBUTIONS (synthetic proxies assumed reach=300) ===")
-            reach_sizes = sink.get("reach_sizes") or []
-            print(_describe("reachable nodes/source", reach_sizes))
             node_to_cells = sink.get("node_to_cells") or {}
             if node_to_cells:
-                print(f"  node_to_cells entries    {len(node_to_cells):,}")
-            if sink.get("pairs"):
-                print(f"  total (source,node) pairs {sink['pairs']:,}")
+                print(f"\n  node_to_cells entries    {len(node_to_cells):,}")
 
             if args.json_path:
                 out = Path(args.json_path)
@@ -439,7 +372,6 @@ def main(argv: list[str] | None = None) -> int:
                                 }
                                 for p in sorted(measured, key=lambda p: -p.exclusive_s)
                             ],
-                            "reach_pairs": sum(reach_sizes) if reach_sizes else None,
                         },
                         indent=2,
                     )

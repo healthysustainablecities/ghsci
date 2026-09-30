@@ -2,8 +2,7 @@
 
 ``reached_cell_means`` answers, for every source node, "the mean of each
 per-cell value over the distinct grid cells of the nodes within N metres along
-the network". It reduces inside the search, so no (source, node) pair ever
-leaves it — London's density pass reaches ~5 billion of them.
+the network". It reduces inside the search.
 
 That only stays safe if the reduction is exactly the definition, however the
 sources are chunked and threaded: the reached set of an independent Dijkstra

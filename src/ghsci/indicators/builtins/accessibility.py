@@ -1183,14 +1183,11 @@ def _densities_for_nodes(
 
     The per-node value is the ``unique_cell_mean``: the mean density over the
     DISTINCT grid cells reachable within ``buffer_m``. The search reduces it
-    per source as it goes (``reached_cell_means``), so the reachability pairs
-    — ~5 billion on London — are never materialised.
+    per source as it goes (``reached_cell_means``).
 
     **Bit-exact.** The mean is ``math.fsum(densities) / count``: correctly
     rounded, and therefore independent of the order the search reaches the
-    cells in. DuckDB's float aggregates are not (measured: ``sum`` differs
-    across input order in 2,497/3,000 groups, ``kahan_sum`` in 219/5,000), and
-    ``np.mean``/``np.add.reduce`` are pairwise and equally unusable.
+    cells in.
     """
     if not nodes:
         return {}
@@ -1279,9 +1276,7 @@ def _compute_density_per_sample(
     # memoized per node.
     #
     # The distinct nodes are known before any of them is needed, so they go to
-    # ``_densities_for_nodes`` in ONE call, which searches and reduces them
-    # natively; one Python-driven search per node would pay a callback per
-    # discovered vertex.
+    # ``_densities_for_nodes`` in ONE call.
     nodes_to_reach: set[int] = set()
     for sp_id, source_node in ctx.sp_node_ids:
         endpoints = ctx.sp_endpoints.get(sp_id) if two_node else None

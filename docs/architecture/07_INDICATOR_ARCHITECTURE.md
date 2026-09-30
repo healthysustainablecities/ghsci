@@ -114,9 +114,7 @@ Sync is **idempotent**, **fail-fast**, and **non-destructive**: missing indicato
 
 1. **Planner** resolves required canonical inputs from synced metadata, builds a DAG, and computes an input fingerprint per node.
 2. **Worker** opens a storage session via the storage manager, reads canonical inputs through repository ports, builds typed `Inputs` and `IndicatorContext`, invokes the kernel, opens a `result_set`, bulk-writes `result` rows, and optionally invokes materializers.
-3. **Kernel** is a pure-ish function `(ctx, inputs, params) -> Iterable[IndicatorResultRow]`. It must not import or call canonical persistence directly. It may use `ctx.scratch` for analytical scratch work — a disposable in-memory database the worker opens lazily and closes when the indicator finishes. `ctx.scratch` is typed as the `AnalyticalScratch` protocol (`indicators/idl.py`), so kernels stay free of database imports under lint rule TID251; the DuckDB implementation is `storage/duckdb/scratch.py`. It never attaches the project database, never sees `curated.*`, and never loads the spatial extension. Durable results still go back through the worker.
-
-   Use it when a kernel has just computed a large intermediate whose reduction is relational, and computing the intermediate cannot be avoided. The neighbourhood-density producers once bound their reachability pairs here (27.6 M at Turin); they now reduce inside the search, which never materialises the pairs. **A kernel using `ctx.scratch` must still work without it** (`None` for direct unit calls), with a contract test pinning the two paths to bit-identical output.
+3. **Kernel** is a pure-ish function `(ctx, inputs, params) -> Iterable[IndicatorResultRow]`. It must not import or call canonical persistence directly.
 
 Full contracts in [`10_INDICATOR_EXECUTION.md`](10_INDICATOR_EXECUTION.md).
 
