@@ -54,6 +54,7 @@ from ghsci.storage.interfaces.feature import (
     FeatureGeoJSONRow,
     FeatureRow,
     FeatureWrite,
+    PointFeatures,
     SpatialFeature,
 )
 from ghsci.storage.interfaces.scenario import ScenarioRepository
@@ -551,6 +552,37 @@ class DuckdbFeatureRepository:
                 feature_type_slug=feature_type_slug, scenario_id=scenario_id
             )
         ]
+
+    def list_current_point_features(
+        self, *, feature_type_slug: str, attribute_keys: tuple[str, ...] = ()
+    ) -> PointFeatures:
+        import numpy as np
+
+        # A key present with a JSON null reads "null", absent reads NULL — the
+        # difference a dict lookup of attributes_json sees.
+        attribute_sql = "".join(
+            ", CASE WHEN json_exists(attributes_json, ?) "
+            "THEN coalesce(json_extract_string(attributes_json, ?), 'null') END"
+            for _key in attribute_keys
+        )
+        paths = [f'$."{key}"' for key in attribute_keys for _ in range(2)]
+        rows = self._con.execute(
+            "SELECT id, ingestion_run_id, ST_X(geometry), ST_Y(geometry)"
+            f"{attribute_sql} FROM curated.feature WHERE is_current = TRUE "
+            "AND type_slug = ? ORDER BY created_at, id",
+            [*paths, feature_type_slug],
+        ).fetchall()
+        columns = list(zip(*rows, strict=True)) or [()] * (4 + len(attribute_keys))
+        return PointFeatures(
+            ids=[FeatureId(value) for value in columns[0]],
+            ingestion_run_ids=[IngestionRunId(value) for value in columns[1]],
+            x=np.array(columns[2], dtype=np.float64),
+            y=np.array(columns[3], dtype=np.float64),
+            attributes={
+                key: list(column)
+                for key, column in zip(attribute_keys, columns[4:], strict=True)
+            },
+        )
 
     def list_current_spatial_features(
         self,

@@ -62,14 +62,18 @@ class FeatureInput(_InputCommon):
 
     input_kind: Literal["feature"] = "feature"
     feature_type_slug: str
-    projection: Literal["ids", "spatial"] | None = None
+    projection: Literal["ids", "spatial", "points"] | None = None
     """Optional narrow projection for kernels that need identity only.
 
     ``"ids"`` resolves directly to a tuple of ``FeatureId`` values without
     selecting geometry, JSON attributes, or constructing ``FeatureRow`` models.
     ``"spatial"`` keeps only identity, type, geometry, and attributes in a
     compact tuple instead of a full SCD/source-lineage Pydantic model.
+    ``"points"`` resolves point features to ``PointFeatures`` columns: the
+    coordinates and the ``attribute_keys`` values, without WKB or JSON rows.
     """
+    attribute_keys: tuple[str, ...] = ()
+    """Attributes a ``"points"`` projection carries, as JSON value text."""
     aggregation: Literal["count"] | None = None
     """Database-side aggregation for direct containment groups.
 
@@ -90,6 +94,8 @@ class FeatureInput(_InputCommon):
             )
         if self.aggregation is not None and self.grouped_by is None:
             raise ValueError("FeatureInput aggregation requires grouped_by")
+        if self.attribute_keys and self.projection != "points":
+            raise ValueError('FeatureInput attribute_keys requires projection="points"')
         return self
 
 

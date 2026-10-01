@@ -67,6 +67,7 @@ from ghsci.indicators.builtins._accessibility_config import (
     _CURATED_CRS,
     _DENSITY_PRODUCERS,
     DESTINATION_CATEGORIES,
+    SAMPLE_POINT_KEYS,
     DensityProducerParams,
     DistanceProducerParams,
     _DestSpec,
@@ -79,7 +80,6 @@ from ghsci.indicators.builtins._accessibility_core import (
     _points_near_network,
     _reachable_nodes,
     _reproject,
-    _snap_points_to_nodes,
     _SPEndpoints,
     nearest_destination_distances,
     reached_cell_means,
@@ -94,6 +94,7 @@ from ghsci.indicators.idl import (
     ObservationInput,
 )
 from ghsci.spatial.geo import reproject_many
+from ghsci.storage.interfaces.feature import PointFeatures
 from ghsci.storage.interfaces.observation import QualityFlag
 
 # ---------------------------------------------------------------------
@@ -280,7 +281,7 @@ def shared_network_routing(
 def _shared_routing_prep(
     sentinel: Any,
     network: Any,
-    sample_point_rows: Any,
+    sample_points: PointFeatures,
     shared_artifacts: RunScopedArtifactCache | None = None,
     policy: Any = None,
 ) -> _SharedRoutingPrep | None:
@@ -294,13 +295,12 @@ def _shared_routing_prep(
         routing = shared_network_routing(sentinel, network, shared_artifacts)
         if routing is None:
             return None
-        sample_points = _load_sample_points(sample_point_rows)
-        if not sample_points:
+        if not len(sample_points):
             return None
         sp_node_ids = tuple(_map_sample_points_to_nodes(routing.kdtree, sample_points))
         sp_endpoints = FrozenDict(
             _load_sample_point_endpoints(
-                sample_point_rows,
+                sample_points,
                 routing.nid_to_idx,
                 rx_graph=routing.rx_template,
                 policy=policy,
@@ -327,7 +327,7 @@ def _shared_routing_prep(
     # sample-point row once per sibling producer.
     key = (
         str(sentinel.attributes_json.get("artifact_sha256", "")),
-        id(sample_point_rows),
+        id(sample_points),
         getattr(policy, "version", None),
     )
     return shared_artifacts.get_or_compute("routing_prep", key, compute)
@@ -383,29 +383,25 @@ def _prepare_routing(
         )
 
 
-def _load_sample_points(
-    sample_point_rows: list[Any],
-) -> list[tuple[Any, shapely.geometry.Point]]:
-    """``[(sample_point_id, Point), …]`` from the resolved ``sample_point``
-    feature rows. The points are already in the network's metric CRS (per the
-    SamplePointLoader contract — see the sample_point CRS gotcha in CLAUDE.md),
-    so they need no reprojection before the KDTree snap."""
-    rows = [feat for feat in sample_point_rows if feat.type_slug == "sample_point"]
-    # One decode over the whole column (shapely reads hex WKB directly): the
-    # per-row wkb.loads took 2.8 s on London's 1.6M points.
-    points = shapely.from_wkb([feat.geometry_wkb_hex for feat in rows])
-    return list(zip((feat.id for feat in rows), points.tolist(), strict=True))
-
-
 def _map_sample_points_to_nodes(
-    kdtree: Any, sample_points: list[tuple[Any, shapely.geometry.Point]]
+    kdtree: Any, sample_points: PointFeatures
 ) -> list[tuple[Any, int]]:
-    """Snap each sample point to its nearest node; preserve input order so
-    distance emission can zip-iterate."""
-    idxs = _snap_points_to_nodes(kdtree, [pt for _, pt in sample_points])
-    # ``idxs`` is always ``len(sample_points)`` — it's snapped from those same
-    # points — so ``strict=True`` is an invariant guard, not a behavioural change.
-    return [(sp_id, idx) for (sp_id, _pt), idx in zip(sample_points, idxs, strict=True)]
+    """``[(sample_point_id, nearest node), …]`` in the points' order. The points
+    are already in the network's metric CRS (per the SamplePointLoader contract
+    — see the sample_point CRS gotcha in CLAUDE.md), so they need no
+    reprojection before the KDTree snap; the query runs on every core.
+
+    Origins only: a sample point sits ON the network, so its nearest node is
+    where it is. A destination is off-network and snaps to the nearest EDGE
+    (``_snap_points_to_edges``)."""
+    import numpy as np
+
+    if kdtree is None or not len(sample_points):
+        return []
+    _, nodes = kdtree.query(
+        np.column_stack([sample_points.x, sample_points.y]), k=1, workers=-1
+    )
+    return list(zip(sample_points.ids, np.atleast_1d(nodes).tolist(), strict=True))
 
 
 def _endpoint_unit_scale(
@@ -430,7 +426,7 @@ def _endpoint_unit_scale(
 
 
 def _load_sample_point_endpoints(
-    sample_point_rows: list[Any],
+    sample_points: PointFeatures,
     nid_to_idx: dict[Any, int],
     rx_graph: Any = None,
     policy: Any = None,
@@ -448,22 +444,27 @@ def _load_sample_point_endpoints(
     as stored, bit-for-bit."""
     idx_by_str = {str(nid): idx for nid, idx in nid_to_idx.items()}
     rescale = bool(policy is not None and policy.offset_unit_scaling)
+    attributes = sample_points.attributes
     out: dict[Any, _SPEndpoints] = {}
-    for feat in sample_point_rows:
-        if feat.type_slug != "sample_point":
+    for feature_id, n1, n2, n1_text, n2_text in zip(
+        sample_points.ids,
+        attributes["n1"],
+        attributes["n2"],
+        attributes["n1_distance"],
+        attributes["n2_distance"],
+        strict=True,
+    ):
+        if n1 is None or n2 is None:
             continue
-        attrs = getattr(feat, "attributes_json", None) or {}
-        if "n1" not in attrs or "n2" not in attrs:
-            continue
-        n1_idx = idx_by_str.get(str(attrs["n1"]))
-        n2_idx = idx_by_str.get(str(attrs["n2"]))
-        n1_off = float(attrs.get("n1_distance", 0.0))
-        n2_off = float(attrs.get("n2_distance", 0.0))
+        n1_idx = idx_by_str.get(n1)
+        n2_idx = idx_by_str.get(n2)
+        n1_off = 0.0 if n1_text is None else float(n1_text)
+        n2_off = 0.0 if n2_text is None else float(n2_text)
         if rescale:
             k = _endpoint_unit_scale(rx_graph, n1_idx, n2_idx, n1_off + n2_off)
             n1_off *= k
             n2_off *= k
-        out[feat.id] = _SPEndpoints(
+        out[feature_id] = _SPEndpoints(
             n1_idx=n1_idx,
             n2_idx=n2_idx,
             n1_distance=n1_off,
@@ -955,7 +956,9 @@ def _build_distance(dest: _DestSpec) -> tuple[dict[str, Any], KernelBody]:
         inputs={
             "network": FeatureInput(feature_type_slug="network"),
             "sample_points": FeatureInput(
-                feature_type_slug="sample_point", projection="spatial"
+                feature_type_slug="sample_point",
+                projection="points",
+                attribute_keys=SAMPLE_POINT_KEYS,
             ),
             "destinations": FeatureInput(
                 feature_type_slug=dest.type_slug,
@@ -1595,7 +1598,9 @@ def _build_density(
         inputs={
             "network": FeatureInput(feature_type_slug="network"),
             "sample_points": FeatureInput(
-                feature_type_slug="sample_point", projection="spatial"
+                feature_type_slug="sample_point",
+                projection="points",
+                attribute_keys=SAMPLE_POINT_KEYS,
             ),
             "grid_cells": FeatureInput(
                 feature_type_slug="grid_cell", projection="spatial"

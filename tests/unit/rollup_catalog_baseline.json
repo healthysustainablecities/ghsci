@@ -3091,9 +3091,7 @@
         "filters_json": {},
         "input_alias": "pop",
         "input_kind": "observation",
-        "metadata_json": {
-          "grouped_by": "region"
-        },
+        "metadata_json": {},
         "observation_attribute_key": "population_total",
         "required": true
       },
@@ -3216,9 +3214,7 @@
         "filters_json": {},
         "input_alias": "pop",
         "input_kind": "observation",
-        "metadata_json": {
-          "grouped_by": "region"
-        },
+        "metadata_json": {},
         "observation_attribute_key": "population_total",
         "required": true
       },

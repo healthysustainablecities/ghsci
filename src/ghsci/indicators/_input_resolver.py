@@ -38,7 +38,7 @@ from ghsci.indicators.idl import (
 from ghsci.indicators.registry import IndicatorRegistry
 from ghsci.performance import current_task_performance
 from ghsci.storage.ids import ScenarioId
-from ghsci.storage.interfaces.feature import SpatialFeature
+from ghsci.storage.interfaces.feature import PointFeatures, SpatialFeature
 
 _log = logging.getLogger("ghsci.indicators.input_resolver")
 
@@ -174,6 +174,35 @@ def grouped_mean_of_values(
         for code in first_codes[np.argsort(first_at)].tolist()
         if code in means
     }
+
+
+def point_features_of(
+    rows: list[Any], attribute_keys: tuple[str, ...]
+) -> PointFeatures:
+    """``PointFeatures`` of feature rows (scenario-overlaid), holding what the
+    repository's point read would: each attribute as its JSON value's text."""
+    import json
+
+    import numpy as np
+    import shapely
+
+    def text(attributes: dict[str, Any], key: str) -> str | None:
+        if key not in attributes:
+            return None
+        value = attributes[key]
+        return value if isinstance(value, str) else json.dumps(value)
+
+    points = shapely.from_wkb([row.geometry_wkb_hex for row in rows])
+    return PointFeatures(
+        ids=[row.id for row in rows],
+        ingestion_run_ids=[row.ingestion_run_id for row in rows],
+        x=np.asarray(shapely.get_x(points), dtype=np.float64),
+        y=np.asarray(shapely.get_y(points), dtype=np.float64),
+        attributes={
+            key: [text(row.attributes_json or {}, key) for row in rows]
+            for key in attribute_keys
+        },
+    )
 
 
 def _empty_ir_container(input_obj: IndicatorResultInput) -> Any:
@@ -389,6 +418,28 @@ class InputResolver:
                 strategy = "feature_ids_materialized"
             digests = {"features": digest}
             return _ResolvedInput(data=ids, database_digests=digests, strategy=strategy)
+        if input_obj.projection == "points":
+            keys = input_obj.attribute_keys
+            if scenario_id is None:
+                points = self._cached(
+                    ("point_features", input_obj.feature_type_slug, keys),
+                    lambda: self._backend.feature.list_current_point_features(
+                        feature_type_slug=input_obj.feature_type_slug,
+                        attribute_keys=keys,
+                    ),
+                )
+                digest = self._feature_digest(input_obj.feature_type_slug)
+                strategy = "feature_points_pushdown"
+            else:
+                full_rows = self._current_features(
+                    input_obj.feature_type_slug, scenario_id
+                )
+                points = point_features_of(full_rows, keys)
+                digest = self._projected_lineage_digest(full_rows)
+                strategy = "feature_points_materialized"
+            return _ResolvedInput(
+                data=points, database_digests={"features": digest}, strategy=strategy
+            )
         if input_obj.projection == "spatial":
             if scenario_id is None:
                 rows = self._cached(

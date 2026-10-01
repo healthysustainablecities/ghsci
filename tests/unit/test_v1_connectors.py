@@ -9,7 +9,6 @@ connector 3.
 
 from __future__ import annotations
 
-from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -30,6 +29,7 @@ from ghsci.indicators.builtins.accessibility import (
     _load_sample_point_endpoints,
 )
 from ghsci.indicators.methodology import resolve_methodology
+from ghsci.storage.interfaces.feature import PointFeatures
 
 pytestmark = pytest.mark.unit
 
@@ -132,18 +132,18 @@ def test_persisted_endpoint_offsets_rescale_only_under_v1() -> None:
         g.add_node({})
     g.add_edge(0, 1, 11.0)  # geodesic weight for a planar-10 edge
 
-    rows = [
-        SimpleNamespace(
-            id="sp-a",
-            type_slug="sample_point",
-            attributes_json={
-                "n1": "10",
-                "n2": "11",
-                "n1_distance": 4.0,
-                "n2_distance": 6.0,
-            },
-        ),
-    ]
+    rows = PointFeatures(
+        ids=["sp-a"],
+        ingestion_run_ids=["run"],
+        x=[0.0],
+        y=[0.0],
+        attributes={
+            "n1": ["10"],
+            "n2": ["11"],
+            "n1_distance": ["4.0"],
+            "n2_distance": ["6.0"],
+        },
+    )
     nid_to_idx: dict[Any, int] = {10: 0, 11: 1, 12: 2}
 
     v0 = _load_sample_point_endpoints(rows, nid_to_idx, rx_graph=g, policy=V0)["sp-a"]

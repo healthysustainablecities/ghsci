@@ -8,7 +8,8 @@ project-scoped (see ``StorageManager.open_project_backend``), so no
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any, NamedTuple, Protocol
@@ -57,6 +58,23 @@ class SpatialFeature(NamedTuple):
     type_slug: str
     geometry_wkb_hex: str
     attributes_json: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class PointFeatures:
+    """Current point features of one type as columns, in ``created_at, id``
+    order: coordinates, and each requested attribute as the text of its JSON
+    value (``->>``; ``"null"`` for a JSON null, ``None`` where the key is
+    absent)."""
+
+    ids: list[FeatureId]
+    ingestion_run_ids: list[IngestionRunId]
+    x: Any
+    y: Any
+    attributes: Mapping[str, list[str | None]]
+
+    def __len__(self) -> int:
+        return len(self.ids)
 
 
 class FeatureWrite(BaseModel):
@@ -206,6 +224,12 @@ class FeatureRepository(Protocol):
         scenario_id: ScenarioId | None = None,
     ) -> list[SpatialFeature]:
         """Current spatial rows without unused source and SCD state fields."""
+        ...
+
+    def list_current_point_features(
+        self, *, feature_type_slug: str, attribute_keys: tuple[str, ...] = ()
+    ) -> PointFeatures:
+        """Current point features of one type as columns (baseline only)."""
         ...
 
     def count_current_features_by_type(
@@ -386,5 +410,6 @@ __all__ = [
     "FeatureRepository",
     "FeatureRow",
     "FeatureWrite",
+    "PointFeatures",
     "SpatialFeature",
 ]
