@@ -13,7 +13,8 @@ from __future__ import annotations
 import ast
 import functools
 import hashlib
-from collections.abc import Iterable, Iterator
+import importlib.util
+from collections.abc import Callable, Iterable, Iterator
 from importlib import metadata
 from pathlib import Path
 
@@ -42,16 +43,23 @@ _LIBRARIES = (
 )
 
 
-def import_closure(roots: Iterable[Path]) -> set[Path]:
-    """The ``roots`` plus every ``ghsci`` source file they import, transitively.
-    Function-level imports count."""
+# Inputs are read, and a loader's rows are written, through one of these, chosen
+# at run time, which static imports cannot see.
+_STORAGE_ADAPTERS = ("ghsci.storage.duckdb", "ghsci_server.storage_postgres")
+
+
+def import_closure(
+    roots: Iterable[Path], within: Callable[[Path], bool] = lambda _: True
+) -> set[Path]:
+    """The ``roots`` plus every ``ghsci`` source file they import, transitively,
+    following only files ``within`` accepts. Function-level imports count."""
     seen: set[Path] = set()
     todo = [p.resolve() for p in roots]
     while todo:
         path = todo.pop()
         if path not in seen:
             seen.add(path)
-            todo.extend(_imported_ghsci_files(path))
+            todo.extend(p for p in _imported_ghsci_files(path) if within(p))
     return seen
 
 
@@ -77,6 +85,27 @@ def _imported_ghsci_files(path: Path) -> Iterator[Path]:
             for found in (candidate / "__init__.py", candidate.with_suffix(".py")):
                 if found.is_file():
                     yield found.resolve()
+
+
+def storage_code_files() -> set[Path]:
+    """Both storage adapters plus the shared storage modules they import,
+    transitively. A read query that changes changes inputs without changing
+    their identities, and a write path that changes changes what is stored.
+    The walk stays inside the storage packages: the settings, catalog and
+    publishing modules the adapters also import are not storage code, and
+    neither is the control plane they reach through them."""
+    roots: list[Path] = []
+    for package in _STORAGE_ADAPTERS:
+        spec = importlib.util.find_spec(package)
+        if spec is not None and spec.origin is not None:
+            roots += Path(spec.origin).resolve().parent.rglob("*.py")
+    return import_closure(
+        roots,
+        within=lambda p: (
+            p.relative_to(_SRC).parts[:2]
+            in {("ghsci", "storage"), ("ghsci_server", "storage_postgres")}
+        ),
+    )
 
 
 def files_digest(files: Iterable[Path]) -> str:

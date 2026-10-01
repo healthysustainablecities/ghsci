@@ -113,6 +113,7 @@ def build_real_orchestrator(
     bbox: tuple[float, float, float, float] = (0.0, 0.0, 0.2, 0.2),
     attribute_key: str = "population_total",
     with_indicator: bool = True,
+    code_version: str = "test",
     **extra: Any,
 ) -> Orchestrator:
     """An ``Orchestrator`` wired to the real ``[RegionLoader, RasterGridLoader]``
@@ -126,7 +127,7 @@ def build_real_orchestrator(
         project_id=project_id,
         config_snapshot_id=config_snapshot_id,
         scratch_dir=scratch_dir,
-        code_version="test",
+        code_version=code_version,
         loader_classes=[RegionLoader, RasterGridLoader],
         indicator_slugs=["population_per_sqkm"] if with_indicator else [],
         sources={

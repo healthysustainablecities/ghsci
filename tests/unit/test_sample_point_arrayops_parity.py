@@ -288,7 +288,6 @@ def test_impl_version_bumped_and_rekeys() -> None:
         return ingestion_idempotency_key(
             project_id=project,
             source_id=source,
-            code_version="v1",
             spec=s,
             params={},
             upstream_ingestion_run_ids=[],

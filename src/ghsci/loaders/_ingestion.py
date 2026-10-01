@@ -16,11 +16,18 @@ collaborators:
 
 from __future__ import annotations
 
+import functools
 import hashlib
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from ghsci._code_identity import (
+    files_digest,
+    import_closure,
+    library_versions,
+    storage_code_files,
+)
 from ghsci._hashing import tagged_digest
 from ghsci.loaders.decorator import LoaderSpec
 from ghsci.loaders.types import ExternalFileReportsHook
@@ -33,11 +40,33 @@ from ghsci.storage.ids import (
 )
 
 
+def loader_code_files() -> set[Path]:
+    """Every ``ghsci`` module the loaders import, transitively, plus the
+    storage code they read inputs and write rows through."""
+    loaders = Path(__file__).resolve().parent
+    return import_closure(loaders.rglob("*.py")) | storage_code_files()
+
+
+@functools.cache
+def loader_code_version() -> str:
+    """The code a loader's output depends on (:func:`loader_code_files`) plus
+    the numeric and geometry library versions.
+
+    It replaces the deployed commit in the reuse key. The commit changes with
+    every deploy, including ones that touch nothing a loader runs (the API, the
+    frontend, the indicators, deploy scripts), and each of those made every
+    loader recompute and rewrite identical data on the next run.
+    """
+    digest = hashlib.sha256()
+    digest.update(files_digest(loader_code_files()).encode())
+    digest.update(library_versions().encode())
+    return digest.hexdigest()
+
+
 def ingestion_idempotency_key(
     *,
     project_id: ProjectId,
     source_id: DataSourceId,
-    code_version: str,
     spec: LoaderSpec,
     params: dict[str, Any],
     upstream_ingestion_run_ids: list[str],
@@ -46,7 +75,8 @@ def ingestion_idempotency_key(
 ) -> str:
     """Hash the full set of dimensions that uniquely identify the
     loader's output: project + source + transformation steps +
-    code version + **validated loader params**.
+    the loaders' code (:func:`loader_code_version`) + **validated loader
+    params**.
 
     ``params`` is included because user-controlled inputs (region
     bbox, grid cell_size_deg, population source_path/year, etc.)
@@ -112,7 +142,7 @@ def ingestion_idempotency_key(
         str(source_id),
         spec.integration_role,
         spec.transformation_steps,
-        code_version,
+        loader_code_version(),
         params_for_key,
         upstream_ingestion_run_ids,
         source_content_sha256 or "",
@@ -217,7 +247,6 @@ class IngestionRunLifecycle:
                 ingestion_idempotency_key(
                     project_id=self._project_id,
                     source_id=source_id,
-                    code_version=self._code_version,
                     spec=spec,
                     params=params,
                     upstream_ingestion_run_ids=upstream_ingestion_run_ids,
@@ -251,7 +280,6 @@ class IngestionRunLifecycle:
         idempotency_key = ingestion_idempotency_key(
             project_id=self._project_id,
             source_id=source_id,
-            code_version=self._code_version,
             spec=spec,
             params=params,
             upstream_ingestion_run_ids=upstream_ingestion_run_ids,

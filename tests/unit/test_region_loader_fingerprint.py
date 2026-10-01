@@ -62,7 +62,6 @@ def test_file_fingerprint_and_reuse_key_ignore_the_staged_path(tmp_path: Path) -
         return ingestion_idempotency_key(
             project_id=project,
             source_id=source,
-            code_version="v1",
             spec=RegionLoader.__loader_spec__,
             params=params,
             upstream_ingestion_run_ids=[],
