@@ -32,7 +32,7 @@
 # Node appears only as a build stage; nothing at runtime executes JavaScript.
 
 ARG PYTHON_VERSION=3.12
-ARG NODE_VERSION=22
+ARG NODE_VERSION=lts
 
 
 # --- stage 1: build the SPA --------------------------------------------------

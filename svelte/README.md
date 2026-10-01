@@ -9,8 +9,8 @@ SPA and its precompressed immutable assets. There is no Node production server.
 
 ## Required runtime
 
-Use the Node major pinned in `.node-version`. Bundle comparisons are valid only
-when baseline and candidate use the same Node major and run on the same machine.
+Use a current LTS release of Node. Bundle comparisons are valid only when baseline
+and candidate use the same Node major and run on the same machine.
 
 ## Development
 

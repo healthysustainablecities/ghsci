@@ -21,7 +21,7 @@ deploys and documents. Docker exists as a convenience and is a second-class path
 
 - **Python 3.12 or newer.** `python3 --version`. Older versions are rejected by
   `pyproject.toml`, not merely untested.
-- **Node 22** (`svelte/.node-version`), for the frontend build only. Nothing at
+- **Node** (a current LTS release), for the frontend build only. Nothing at
   runtime executes JavaScript.
 - **git**.
 - **Recommended: `osmium` from
