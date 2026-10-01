@@ -145,7 +145,9 @@ Every resolved ROI is validated to final EPSG:4326 lon/lat bounds within
      feature attributes for lineage.
 3. WKB-encode the polygon and emit one `region` `FeatureWrite` with
    `valid_from = ctx.started_at`, an `attributes_json` recording `crs`,
-   `kind`, and the bbox / file / place / WKT / GeoJSON provenance, and the
+   `kind`, and the bbox / file / place / WKT / GeoJSON provenance (for a
+   file: `layer`, `where` and the CRS fields, never the path, which is a
+   per-request staged copy; the file's identity is its bytes), and the
    fixed `source_record_ref` `"project_region"` (the module constant
    `REGION_SOURCE_RECORD_REF` — downstream loaders join to the region on
    this value; v1 has one region per project so it is not configurable).

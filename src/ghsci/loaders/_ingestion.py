@@ -87,6 +87,11 @@ def ingestion_idempotency_key(
     path is purely an execution/read detail. (Codex M6 review
     #18.)"""
     params_for_key = {k: v for k, v in params.items() if k != "source_path"}
+    # A region file is staged the same way, under ``file.path``.
+    if isinstance(params_for_key.get("file"), dict):
+        params_for_key["file"] = {
+            k: v for k, v in params_for_key["file"].items() if k != "path"
+        }
     # Hash the (tag, *fields) tuple via canonical JSON: embedding the params
     # dict + id lists directly (rather than a "|"-joined string) keeps field
     # boundaries unambiguous, so a params value containing the old "|"
