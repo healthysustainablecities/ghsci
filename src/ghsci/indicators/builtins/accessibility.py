@@ -350,13 +350,11 @@ def _load_sample_points(
     feature rows. The points are already in the network's metric CRS (per the
     SamplePointLoader contract — see the sample_point CRS gotcha in CLAUDE.md),
     so they need no reprojection before the KDTree snap."""
-    out: list[tuple[Any, shapely.geometry.Point]] = []
-    for feat in sample_point_rows:
-        if feat.type_slug != "sample_point":
-            continue
-        geom = shapely.wkb.loads(bytes.fromhex(feat.geometry_wkb_hex))
-        out.append((feat.id, cast(shapely.geometry.Point, geom)))
-    return out
+    rows = [feat for feat in sample_point_rows if feat.type_slug == "sample_point"]
+    # One decode over the whole column (shapely reads hex WKB directly): the
+    # per-row wkb.loads took 2.8 s on London's 1.6M points.
+    points = shapely.from_wkb([feat.geometry_wkb_hex for feat in rows])
+    return list(zip((feat.id for feat in rows), points.tolist(), strict=True))
 
 
 def _map_sample_points_to_nodes(
