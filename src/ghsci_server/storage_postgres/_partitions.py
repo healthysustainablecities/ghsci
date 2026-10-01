@@ -138,6 +138,14 @@ def analyze_project_partition(conn: Any, project_id: ProjectId, table: str) -> N
     partition; its rows live in the default one, which the post-commit ANALYZE
     of the parents covers.
     """
+    if table not in PARTITIONED_TABLES:
+        raise ValueError(f"unsupported statistics target: {table}")
+    if conn.execute("SELECT row_security_active(%s::regclass)", (table,)).fetchone()[0]:
+        # The restricted runtime role cannot ANALYZE directly. The definer
+        # validates tenant authorization and targets just this partition.
+        # Its fixed search path and non-public EXECUTE grant are migration-owned.
+        conn.execute("SELECT refresh_project_statistics(%s, %s)", (project_id, table))
+        return
     schema = _parent_schema(conn)
     name = partition_name(table, project_id)
     exists = conn.execute("SELECT to_regclass(%s)", (f"{schema}.{name}",)).fetchone()
