@@ -24,6 +24,7 @@ import shapely.wkb
 from pydantic import ValidationError
 
 from ghsci.indicators._artifact_cache import RunScopedArtifactCache
+from ghsci.indicators._result_writer import batch_rows
 from ghsci.indicators.builtins._accessibility_core import _batch_nearest_distance
 from ghsci.indicators.builtins.accessibility import (
     DESTINATION_CATEGORIES,
@@ -36,7 +37,6 @@ from ghsci.indicators.builtins.accessibility import (
     _DestSpec,
     _distance_kernel,
     _interpolate_density,
-    _interpolate_distance,
     _matches_predicate,
     _reproject,
     _SPEndpoints,
@@ -51,6 +51,11 @@ from ghsci.storage.interfaces.feature import FeatureRow
 # ---------------------------------------------------------------------
 # Param models.
 # ---------------------------------------------------------------------
+
+
+def _rows(output: Any) -> list[Any]:
+    """The rows a producer's batch stands for (a list passes through)."""
+    return output if isinstance(output, list) else batch_rows(output)
 
 
 @pytest.mark.unit
@@ -784,66 +789,130 @@ def _crs4326_line_graph(coords_lengths: list[tuple[int, float]]) -> Any:
 # ---------------------------------------------------------------------
 
 
+def _interpolate_distance(
+    endpoints: _SPEndpoints, node_distances: dict[int, float]
+) -> float | None:
+    """The per-point interpolation ``_sample_distances`` replaced (oracle)."""
+    n1_d = (
+        node_distances.get(endpoints.n1_idx) if endpoints.n1_idx is not None else None
+    )
+    n2_d = (
+        node_distances.get(endpoints.n2_idx) if endpoints.n2_idx is not None else None
+    )
+    if endpoints.n1_distance == 0:
+        return n1_d
+    if endpoints.n2_distance == 0:
+        return n2_d
+    parts = []
+    if n1_d is not None:
+        parts.append(n1_d + endpoints.n1_distance)
+    if n2_d is not None:
+        parts.append(n2_d + endpoints.n2_distance)
+    return min(parts) if parts else None
+
+
+def _distance_of(endpoints: _SPEndpoints, node_d: dict[int, float]) -> float | None:
+    """``_sample_distances`` for one point on a 32-node graph (None = beyond reach)."""
+    import numpy as np
+
+    from ghsci.indicators.builtins.accessibility import (
+        _sample_arrays,
+        _sample_distances,
+    )
+
+    nodes = np.full(32, np.inf)
+    for node, d in node_d.items():
+        nodes[node] = d
+    samples = _sample_arrays([("sp", 0)], {"sp": endpoints})
+    d = float(_sample_distances(nodes, samples, two_node=True)[0])
+    return None if math.isinf(d) else d
+
+
 @pytest.mark.unit
 def test_interpolate_distance_coincident_uses_that_node() -> None:
     node_d = {10: 200.0, 20: 50.0}
-    # n1 coincident (offset 0) → node 10's distance directly.
-    assert (
-        _interpolate_distance(
-            _SPEndpoints(n1_idx=10, n2_idx=20, n1_distance=0.0, n2_distance=40.0),
-            node_d,
-        )
-        == 200.0
-    )
-    # n2 coincident → node 20's distance directly.
-    assert (
-        _interpolate_distance(
-            _SPEndpoints(n1_idx=10, n2_idx=20, n1_distance=40.0, n2_distance=0.0),
-            node_d,
-        )
-        == 50.0
-    )
+    # n1 coincident (offset 0) → node 10's distance directly; n2 likewise.
+    assert _distance_of(_SPEndpoints(10, 20, 0.0, 40.0), node_d) == 200.0
+    assert _distance_of(_SPEndpoints(10, 20, 40.0, 0.0), node_d) == 50.0
 
 
 @pytest.mark.unit
 def test_interpolate_distance_distant_takes_min_of_node_plus_offset() -> None:
-    node_d = {10: 200.0, 20: 50.0}
     # min(200+10, 50+30) = min(210, 80) = 80.
-    assert (
-        _interpolate_distance(
-            _SPEndpoints(n1_idx=10, n2_idx=20, n1_distance=10.0, n2_distance=30.0),
-            node_d,
-        )
-        == 80.0
-    )
+    assert _distance_of(_SPEndpoints(10, 20, 10.0, 30.0), {10: 200.0, 20: 50.0}) == 80.0
 
 
 @pytest.mark.unit
 def test_interpolate_distance_drops_unreachable_side_and_nulls_when_both_unreachable() -> (
     None
 ):
-    # Only n2 reachable → 50 + 30.
-    assert (
-        _interpolate_distance(
-            _SPEndpoints(n1_idx=10, n2_idx=20, n1_distance=10.0, n2_distance=30.0),
-            {20: 50.0},
-        )
-        == 80.0
+    # Only n2 reachable → 50 + 30; neither → None; coincident node unreachable → None.
+    assert _distance_of(_SPEndpoints(10, 20, 10.0, 30.0), {20: 50.0}) == 80.0
+    assert _distance_of(_SPEndpoints(10, 20, 10.0, 30.0), {}) is None
+    assert _distance_of(_SPEndpoints(10, 20, 0.0, 40.0), {}) is None
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("two_node", [True, False], ids=["two-node", "nearest-node"])
+def test_sample_distances_match_the_per_point_interpolation(two_node: bool) -> None:
+    """Every point at once equals the per-point loop the distance producer ran:
+    endpoints outside the graph, offsets of zero, unreachable nodes, points
+    without endpoint metadata, and ties between the two endpoints."""
+    import random
+
+    import numpy as np
+
+    from ghsci.indicators.builtins.accessibility import (
+        _sample_arrays,
+        _sample_distances,
     )
-    # Neither endpoint reachable → None.
-    assert (
-        _interpolate_distance(
-            _SPEndpoints(n1_idx=10, n2_idx=20, n1_distance=10.0, n2_distance=30.0), {}
+
+    rng = random.Random(7)
+    n_nodes = 400
+    node_d = {
+        n: rng.choice([float(rng.randint(0, 900)), rng.uniform(0, 1500)])
+        for n in range(n_nodes)
+        if rng.random() < 0.7
+    }
+    nodes = np.full(n_nodes, np.inf)
+    for node, d in node_d.items():
+        nodes[node] = d
+    sp_node_ids = [(f"sp{i}", rng.randrange(n_nodes)) for i in range(5000)]
+    endpoints: dict[Any, _SPEndpoints] = {}
+    for sp_id, _node in sp_node_ids:
+        if rng.random() < 0.1:
+            continue  # no endpoint metadata: the snapped node's distance
+        endpoints[sp_id] = _SPEndpoints(
+            n1_idx=None if rng.random() < 0.05 else rng.randrange(n_nodes),
+            n2_idx=None if rng.random() < 0.05 else rng.randrange(n_nodes),
+            n1_distance=rng.choice(
+                [0.0, float(rng.randint(1, 60)), rng.uniform(0, 80), math.nan]
+            ),
+            n2_distance=rng.choice(
+                [0.0, float(rng.randint(1, 60)), rng.uniform(0, 80), math.nan]
+            ),
         )
-        is None
-    )
-    # Coincident node itself unreachable → None (no destination at that node).
-    assert (
-        _interpolate_distance(
-            _SPEndpoints(n1_idx=10, n2_idx=20, n1_distance=0.0, n2_distance=40.0), {}
+
+    expected: list[float | None] = []
+    for sp_id, node in sp_node_ids:
+        e = endpoints.get(sp_id) if two_node else None
+        expected.append(
+            _interpolate_distance(e, node_d) if e is not None else node_d.get(node)
         )
-        is None
-    )
+    got = _sample_distances(
+        nodes, _sample_arrays(sp_node_ids, endpoints), two_node=two_node
+    ).tolist()
+
+    def comparable(d: float | None) -> Any:
+        return "nan" if d is not None and math.isnan(d) else d
+
+    # A NaN offset (corrupt metadata) gives a NaN distance where the loop did
+    # (the worker then rejects it) and drops out where the loop dropped it.
+    assert [comparable(None if math.isinf(d) else d) for d in got] == [
+        comparable(d) for d in expected
+    ]
+    assert any(d is None for d in expected) and any(d is not None for d in expected)
+    assert not two_node or any(d is not None and math.isnan(d) for d in expected)
 
 
 @pytest.mark.unit
@@ -900,7 +969,7 @@ def test_distance_kernel_two_node_adds_along_edge_offset(tmp_path: Path) -> None
     inputs = {"network": [sentinel], "sample_points": [sp], "destinations": [poi]}
 
     # node1→POI = 200, node2→POI = 100. two_node: min(200+50, 100+50) = 150.
-    two_node = list(
+    two_node = _rows(
         _distance_kernel(
             inputs,
             DistanceProducerParams(sample_point_snap="two_node_interpolation"),
@@ -910,7 +979,7 @@ def test_distance_kernel_two_node_adds_along_edge_offset(tmp_path: Path) -> None
     assert two_node[0].value == pytest.approx(150.0)
     # nearest_node snaps to a single node and uses its distance (no offset),
     # so the value differs from the interpolated one.
-    nearest = list(
+    nearest = _rows(
         _distance_kernel(
             inputs,
             DistanceProducerParams(sample_point_snap="nearest_node"),
@@ -935,7 +1004,7 @@ def test_distance_kernel_emits_numeric_rows(tmp_path: Path) -> None:
         for d in DESTINATION_CATEGORIES
         if d.producer_slug == "sp_distance_convenience_m"
     )
-    rows = list(
+    rows = _rows(
         _distance_kernel(
             {"network": [sentinel], "sample_points": [sp1, sp2], "destinations": [poi]},
             DistanceProducerParams(accessibility_distance_m=1500.0),
@@ -949,6 +1018,42 @@ def test_distance_kernel_emits_numeric_rows(tmp_path: Path) -> None:
 
 
 @pytest.mark.unit
+def test_distance_kernel_nulls_a_point_beyond_the_search_radius(tmp_path: Path) -> None:
+    """A destination exists but is out of reach for one point: that point's
+    row is null with reason ``beyond_max_distance``, the other keeps its
+    distance, flag and lineage."""
+    graph = _crs4326_line_graph([(0, 100.0), (100, 100.0), (200, 100.0), (300, 0.0)])
+    sentinel = _network_sentinel(graph, tmp_path)
+    near = _feat("sample_point", sg.Point(100, 0))  # 100 m from the POI
+    far = _feat("sample_point", sg.Point(0, 0))  # 200 m from the POI
+    poi = _feat("poi", sg.Point(200, 0), attrs={"category_id": "convenience"})
+    dest = next(
+        d
+        for d in DESTINATION_CATEGORIES
+        if d.producer_slug == "sp_distance_convenience_m"
+    )
+
+    rows = _rows(
+        _distance_kernel(
+            {
+                "network": [sentinel],
+                "sample_points": [near, far],
+                "destinations": [poi],
+            },
+            DistanceProducerParams(accessibility_distance_m=150.0),
+            dest,
+        )
+    )
+
+    by_fid = {r.feature_id: r for r in rows}
+    assert by_fid[far.id].value is None
+    assert by_fid[far.id].quality_flag == "null"
+    assert by_fid[far.id].lineage_json == {"reason": "beyond_max_distance"}
+    assert by_fid[near.id].value == pytest.approx(100.0)
+    assert by_fid[near.id].lineage_json["category"] == "convenience"
+
+
+@pytest.mark.unit
 def test_distance_kernel_emits_null_rows_when_no_destinations(tmp_path: Path) -> None:
     """No destinations of the category (e.g. a no-GTFS project for pt_stop) →
     one null row per sample point (downstream scorer reads it as no access)."""
@@ -959,7 +1064,7 @@ def test_distance_kernel_emits_null_rows_when_no_destinations(tmp_path: Path) ->
     dest = next(
         d for d in DESTINATION_CATEGORIES if d.producer_slug == "sp_distance_pt_stop_m"
     )
-    rows = list(
+    rows = _rows(
         _distance_kernel(
             {"network": [sentinel], "sample_points": [sp], "destinations": []},
             DistanceProducerParams(),
@@ -990,7 +1095,7 @@ def test_density_kernel_computes_population_density(tmp_path: Path) -> None:
     cell_id = uuid4()
     cell = _grid_cell_feat(cell_id, sg.box(-200, -200, 200, 200), area_km2=0.16)
 
-    rows = list(
+    rows = _rows(
         _density_kernel(
             {
                 "network": [sentinel],
@@ -1026,7 +1131,7 @@ def test_density_kernel_computes_intersection_density(tmp_path: Path) -> None:
     cell_id = uuid4()
     cell = _grid_cell_feat(cell_id, sg.box(-200, -200, 200, 200), area_km2=0.16)
 
-    rows = list(
+    rows = _rows(
         _density_kernel(
             {
                 "network": [sentinel],
@@ -1111,8 +1216,8 @@ def test_density_producers_share_one_single_pass(
     monkeypatch.setattr(acc, "_densities_for_nodes", _counting_batch)
     monkeypatch.setattr(acc, "_reachable_nodes", _counting_single)
 
-    pop_rows = list(_density_kernel(inputs, params, "population", kernel_ctx))
-    int_rows = list(_density_kernel(inputs, params, "intersection", kernel_ctx))
+    pop_rows = _rows(_density_kernel(inputs, params, "population", kernel_ctx))
+    int_rows = _rows(_density_kernel(inputs, params, "intersection", kernel_ctx))
 
     # One pass total, shared by both producers: a single batched search over the
     # 2 distinct snapped nodes — NOT once per sample point (3) per producer
@@ -1584,7 +1689,7 @@ def test_density_mean_is_fsum_end_to_end(tmp_path: Path) -> None:
         density_buffer_m=200.0, intersection_count_tolerance_m=None
     )
 
-    rows = list(
+    rows = _rows(
         _density_kernel(
             inputs,
             params,

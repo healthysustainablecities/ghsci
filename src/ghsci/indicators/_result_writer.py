@@ -94,11 +94,19 @@ def to_persisted_batch(
         raise IndicatorWorkerError(
             f"indicator {spec.slug!r}: columnar values must be one-dimensional"
         )
-    if not np.all(np.isfinite(values)):
+    # A null's entry in ``values`` is not a value: nothing below checks it.
+    valued = (
+        np.ones(len(values), dtype=bool)
+        if batch.nulls is None
+        else ~np.asarray(batch.nulls, dtype=bool)
+    )
+    if not np.all(np.isfinite(values[valued])):
         raise IndicatorWorkerError(
             f"indicator {spec.slug!r}: columnar numeric values must be finite"
         )
-    if spec.value_type == "integer" and not np.all(values == np.trunc(values)):
+    if spec.value_type == "integer" and not np.all(
+        values[valued] == np.trunc(values[valued])
+    ):
         raise IndicatorWorkerError(
             f"indicator {spec.slug!r}: non-integral value in integer batch"
         )
@@ -108,6 +116,7 @@ def to_persisted_batch(
         out_of_bounds |= values < spec.valid_min
     if spec.valid_max is not None:
         out_of_bounds |= values > spec.valid_max
+    out_of_bounds &= valued
     quality_flags: Any = batch.quality_flag
     violation_count = int(np.count_nonzero(out_of_bounds))
     if violation_count:
@@ -134,6 +143,37 @@ def to_persisted_batch(
         lineage_json=dict(batch.lineage_json or {}),
         computed_at=datetime.now(UTC),
     )
+
+
+def batch_rows(batch: KernelResultBatch) -> list[IndicatorResultRow]:
+    """The rows a batch stands for, for the storage path that writes a row per
+    value: a null is ``value=None, quality_flag="null"`` with the batch's null
+    lineage; every other value carries the batch's flag, confidence and
+    lineage."""
+    values = batch.values.tolist() if hasattr(batch.values, "tolist") else batch.values
+    nulls = batch.nulls if batch.nulls is not None else [False] * len(values)
+    rows: list[IndicatorResultRow] = []
+    for feature_id, value, null in zip(batch.feature_ids, values, nulls, strict=True):
+        if null:
+            rows.append(
+                IndicatorResultRow(
+                    feature_id=feature_id,
+                    value=None,
+                    quality_flag="null",
+                    lineage_json=dict(batch.null_lineage_json or {}),
+                )
+            )
+        else:
+            rows.append(
+                IndicatorResultRow(
+                    feature_id=feature_id,
+                    value=value,
+                    quality_flag=batch.quality_flag,
+                    confidence=batch.confidence,
+                    lineage_json=dict(batch.lineage_json or {}),
+                )
+            )
+    return rows
 
 
 def _is_out_of_bounds(value: float | None, spec: IndicatorSpec) -> bool:

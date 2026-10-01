@@ -35,6 +35,7 @@ from ghsci.indicators._input_fingerprint import compute_input_fingerprint
 from ghsci.indicators._input_resolver import InputResolver
 from ghsci.indicators._result_writer import (
     auto_columnar_batch,
+    batch_rows,
     intermediate_values,
     iter_persisted_rows,
     to_persisted_batch,
@@ -103,12 +104,13 @@ def _values_from_kernel_output(
         )
     if isinstance(kernel_rows, IndicatorResultBatch):
         persisted = to_persisted_batch(spec, result_set_id, kernel_rows)
-        return {
-            FeatureId(feature_id): float(value)
-            for feature_id, value in zip(
-                persisted.feature_ids, persisted.values, strict=True
-            )
-        }
+        values: list[float | None] = persisted.values.tolist()
+        if kernel_rows.nulls is not None:
+            values = [
+                None if null else value
+                for null, value in zip(kernel_rows.nulls, values, strict=True)
+            ]
+        return dict(zip(map(FeatureId, persisted.feature_ids), values, strict=True))
     return intermediate_values(spec, kernel_rows)
 
 
@@ -378,12 +380,16 @@ class IndicatorWorker:
                         completion_lineage=completion_lineage,
                     )
                 if isinstance(kernel_rows, IndicatorResultBatch):
-                    return self._backend.indicator_result.write_batch_and_complete(
-                        rs.id,
-                        to_persisted_batch(spec, rs.id, kernel_rows),
-                        completed_at=datetime.now(UTC),
-                        lineage_json=completion_lineage,
-                    )
+                    if kernel_rows.nulls is None or not any(kernel_rows.nulls):
+                        return self._backend.indicator_result.write_batch_and_complete(
+                            rs.id,
+                            to_persisted_batch(spec, rs.id, kernel_rows),
+                            completed_at=datetime.now(UTC),
+                            lineage_json=completion_lineage,
+                        )
+                    # Nulls are rows of their own (flag and lineage), which
+                    # the columnar write does not carry.
+                    kernel_rows = batch_rows(kernel_rows)
                 persisted_rows = iter_persisted_rows(spec, rs.id, kernel_rows)
                 return self._backend.indicator_result.write_results_and_complete(
                     rs.id,
