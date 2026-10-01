@@ -120,6 +120,54 @@ def test_apply_analyzes_partitions_inside_transaction(
             assert _reltuples(handle, "observation") == n
 
 
+def _probe_result_set(handle: Any, n: int) -> tuple[Any, list[Any]]:
+    """A synced probe indicator, ``n`` cells, and an open result set over them."""
+    from uuid import uuid4
+
+    from ghsci.storage.ids import ConfigSnapshotId, TaskId
+    from ghsci.storage.interfaces.indicator_catalog import (
+        CatalogManifest,
+        IndicatorDefinitionRow,
+    )
+
+    handle.indicator_catalog.sync(
+        CatalogManifest(
+            definitions=[
+                IndicatorDefinitionRow(
+                    slug="partition_stats_probe",
+                    name="Partition statistics probe",
+                    version="v1",
+                    status="active",
+                    computation_kind="direct",
+                    implementation_ref="tests.contract.fake:probe",
+                    result_grain="grid_cell",
+                    value_type="numeric",
+                    synced_at=datetime.now(UTC),
+                )
+            ],
+            inputs=[],
+            dependencies=[],
+            manifest_hash="partition_stats_probe",
+        )
+    )
+    handle.apply_curated_write_batch(_cell_batch(handle, n))
+    feature_ids = [
+        row.id for row in handle.feature.list_current_features(feature_type_slug="cell")
+    ]
+    assert len(feature_ids) == n
+    result_set = handle.indicator_result.open_result_set(
+        indicator_slug="partition_stats_probe",
+        task_run_id=TaskId(uuid4()),
+        scenario_id=None,
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+        parameters_hash="h",
+        parameters_json={},
+        input_fingerprint="fp",
+        code_version="test",
+    )
+    return result_set, feature_ids
+
+
 @pytest.mark.parametrize("restricted", [False, True])
 def test_indicator_persist_analyzes_its_partition(
     backend_kind: str, tmp_path: Path, restricted: bool
@@ -129,59 +177,15 @@ def test_indicator_persist_analyzes_its_partition(
     next does not plan against an empty relation."""
     if backend_kind != "postgres":
         pytest.skip("partition statistics are a Postgres-edition concern")
-    from datetime import datetime as _dt
-    from uuid import uuid4
-
-    from ghsci.storage.ids import ConfigSnapshotId, TaskId
-    from ghsci.storage.interfaces.indicator_catalog import (
-        CatalogManifest,
-        IndicatorDefinitionRow,
-    )
     from ghsci.storage.interfaces.indicator_result import IndicatorResultBatch
 
     with open_backend(backend_kind, tmp_path) as b:
         handle = open_project(b).backend
-        now = _dt.now(UTC)
-        handle.indicator_catalog.sync(
-            CatalogManifest(
-                definitions=[
-                    IndicatorDefinitionRow(
-                        slug="partition_stats_probe",
-                        name="Partition statistics probe",
-                        version="v1",
-                        status="active",
-                        computation_kind="direct",
-                        implementation_ref="tests.contract.fake:probe",
-                        result_grain="grid_cell",
-                        value_type="numeric",
-                        synced_at=now,
-                    )
-                ],
-                inputs=[],
-                dependencies=[],
-                manifest_hash="partition_stats_probe",
-            )
-        )
         n = 200
-        handle.apply_curated_write_batch(_cell_batch(handle, n))
-        feature_ids = [
-            row.id
-            for row in handle.feature.list_current_features(feature_type_slug="cell")
-        ]
-        assert len(feature_ids) == n
-
+        result_set, feature_ids = _probe_result_set(handle, n)
         assert _reltuples(handle, "indicator_result") <= 0
 
-        result_set = handle.indicator_result.open_result_set(
-            indicator_slug="partition_stats_probe",
-            task_run_id=TaskId(uuid4()),
-            scenario_id=None,
-            config_snapshot_id=ConfigSnapshotId(uuid4()),
-            parameters_hash="h",
-            parameters_json={},
-            input_fingerprint="fp",
-            code_version="test",
-        )
+        now = datetime.now(UTC)
         batch = IndicatorResultBatch(
             result_set_id=result_set.id,
             feature_ids=feature_ids,
@@ -206,4 +210,50 @@ def test_indicator_persist_analyzes_its_partition(
 
         # The persist analyzed its own partition; no autoanalyze has had the
         # chance to, so this number can only have come from the write itself.
+        assert _reltuples(handle, "indicator_result") == n
+
+
+def test_row_persist_analyzes_once_after_its_last_chunk(
+    backend_kind: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The row path writes in chunks and refreshes the statistics once, after
+    the last one: the planner sees every chunk, and a 160k-row set no longer
+    samples the whole partition 17 times."""
+    if backend_kind != "postgres":
+        pytest.skip("partition statistics are a Postgres-edition concern")
+    import ghsci_server.storage_postgres._partitions as partitions
+    import ghsci_server.storage_postgres.indicator_result as indicator_result_module
+    from ghsci.storage.interfaces.indicator_result import IndicatorResultRow
+
+    analyzed: list[str] = []
+    real_analyze = partitions.analyze_project_partition
+
+    def counting_analyze(conn: Any, project_id: Any, table: str) -> None:
+        analyzed.append(table)
+        real_analyze(conn, project_id, table)
+
+    monkeypatch.setattr(partitions, "analyze_project_partition", counting_analyze)
+    monkeypatch.setattr(indicator_result_module, "_RESULT_WRITE_CHUNK_SIZE", 50)
+    with open_backend(backend_kind, tmp_path) as b:
+        handle = open_project(b).backend
+        n = 200
+        result_set, feature_ids = _probe_result_set(handle, n)
+        analyzed.clear()
+        now = datetime.now(UTC)
+        handle.indicator_result.write_results_and_complete(
+            result_set.id,
+            (
+                IndicatorResultRow(
+                    result_set_id=result_set.id,
+                    feature_id=feature_id,
+                    value_type="numeric",
+                    value_numeric=float(i),
+                    computed_at=now,
+                )
+                for i, feature_id in enumerate(feature_ids)
+            ),
+            completed_at=now,
+        )
+
+        assert analyzed == ["indicator_result"]  # four chunks, one ANALYZE
         assert _reltuples(handle, "indicator_result") == n

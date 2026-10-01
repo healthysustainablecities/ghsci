@@ -822,7 +822,7 @@ non-destructive parent-death recovery drill without contacting external services
 | `GHSCI_SERVER__DB_MAX_PENDING_REQUESTS` | `16` | Raise to 32–48. An admission bound, not a resource bound — this is the one beta testers hit first. |
 | `GHSCI_SERVER__DB_MAX_CONCURRENT_EXECUTION` | `8` | Raise to 12–16; must stay ≤ pending. A thread cap, not the serializer. |
 | `GHSCI_SERVER__DB_ADMISSION_TIMEOUT_S` | `2.0` | Raise to 4–5. A slow layers-manifest build legitimately exceeds two seconds. |
-| `GHSCI_EXECUTOR__INDICATOR_WORKERS` | `1` | Leave at 1. Peak memory is `concurrent applies × indicator_workers`. |
+| `GHSCI_EXECUTOR__INDICATOR_WORKERS` | `1` | **Set to 4 on this (PostgreSQL) deployment** — measured 1.24x on London, byte-identical results, and 8 is worse than 4. Leave at 1 on an embedded DuckDB deployment, whose process-wide write lock is what made sequential optimal there. Memory is *not* linear in workers as previously documented: the shared artifact cache dominates and is shared within a run, so 11.51 -> 12.35 GiB, +7.3%. |
 | `GHSCI_EXECUTOR__MAX_CONCURRENT_APPLIES` | `3` | The memory ceiling. Each apply peaks near 4 GB; over the cap a phase queues rather than failing. |
 | `GHSCI_EXECUTOR__WORKER_MEMORY_LIMIT_BYTES` | `25769803776` | Hard process-tree RSS limit, 24 GiB. Deliberately loose: it exists to stop a runaway process taking down a shared host, not to police normal work. Raised twice after a real city exceeded it — Rome hit the 12 GiB ceiling at 12.02 GiB. `0` disables. |
 | `GHSCI_EXECUTOR__HOST_MEMORY_RESERVE_BYTES` | `2147483648` | Held for API/OS. Installed RAM derives a stricter worker-slot limit automatically. |

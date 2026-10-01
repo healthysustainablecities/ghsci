@@ -91,3 +91,48 @@ def test_heterogeneous_quality_stays_on_row_path() -> None:
     rows = [_row(float(index)) for index in range(1_024)]
     rows[-1] = _row(1.0, quality_flag="suspect")
     assert auto_columnar_batch(_spec(value_type="numeric"), rows) is None
+
+
+def test_intermediate_values_match_the_storage_row_path(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A compute intermediate skips the storage rows, not their checks: same
+    ``{feature_id: value}``, same null handling, same out-of-range warning."""
+    import logging
+
+    from ghsci.indicators._result_writer import intermediate_values
+
+    spec = _spec(value_type="numeric", valid_min=0.0, valid_max=10.0)
+    rows = [_row(3.5), _row(None, quality_flag="null"), _row(11), _row(-2.0)]
+
+    with caplog.at_level(logging.WARNING):
+        expected = {
+            row.feature_id: row.value_numeric
+            for row in to_persisted_rows(spec, IndicatorResultSetId(uuid4()), rows)
+        }
+        storage_warnings = [r.getMessage() for r in caplog.records]
+        caplog.clear()
+        actual = intermediate_values(spec, rows)
+        lean_warnings = [r.getMessage() for r in caplog.records]
+
+    assert actual == expected
+    assert list(actual) == list(expected)
+    assert all(type(value) is float for value in actual.values() if value is not None)
+    assert lean_warnings == storage_warnings and len(lean_warnings) == 1
+
+
+@pytest.mark.parametrize(
+    ("value", "value_type", "message"),
+    [
+        (float("nan"), "numeric", "non-finite"),
+        (1.25, "integer", "non-integral"),
+        (True, "numeric", "boolean"),
+    ],
+)
+def test_intermediate_values_keep_the_contract_checks(
+    value: object, value_type: str, message: str
+) -> None:
+    from ghsci.indicators._result_writer import intermediate_values
+
+    with pytest.raises(IndicatorWorkerError, match=message):
+        intermediate_values(_spec(value_type=value_type), [_row(value)])

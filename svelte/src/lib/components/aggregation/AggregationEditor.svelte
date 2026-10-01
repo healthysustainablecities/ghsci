@@ -6,7 +6,7 @@
 	import { numberOrNull } from '$lib/utils';
 	import { projectStore, disabledThreshold } from '$lib/stores/project.svelte';
 	import { catalogGridsQuery, regionGridEstimateQuery, type RegionInput } from '$lib/api/queries';
-	import { regionPreviewable } from '$lib/region/previewable';
+	import { gridEstimateInput, type GridLattice } from '$lib/region/gridEstimate';
 
 	// The aggregation support — the analysis lattice every grid-grain result
 	// reports on (backend: project_config.aggregation, a discriminated union on
@@ -53,10 +53,9 @@
 	// grid renders (the grid registry is the single source of truth). The
 	// endpoint serves a plain payload (no generated response model), so this
 	// is the one documented boundary type for it.
-	type GridEntry = { name: string; cell_size_m: number; crs: string };
 	const grids = catalogGridsQuery();
 	const gridItems = $derived(
-		((grids.data as { items?: GridEntry[] } | undefined)?.items ?? []) as GridEntry[]
+		((grids.data as { items?: GridLattice[] } | undefined)?.items ?? []) as GridLattice[]
 	);
 	const selectedGrid = $derived(gridItems.find((g) => g.name === agg?.active_grid_name) ?? null);
 
@@ -69,22 +68,12 @@
 		return () => clearTimeout(t);
 	});
 
-	// The region×grain ceiling check. metric_regular uses the draft grain;
-	// canonical uses the selected lattice's grain (its loader path enforces the
-	// same ceiling). raster_pixels is the streaming legacy-parity path with its
-	// own memory profile — no claim made for it.
-	const estimateInput = $derived.by(() => {
-		if (!regionPreviewable(region)) return null;
-		if (agg?.method === 'metric_regular') {
-			return debouncedSize != null && debouncedSize > 0
-				? { region: region as RegionInput, gridSizeM: debouncedSize }
-				: null;
-		}
-		if (agg?.method === 'canonical' && selectedGrid != null) {
-			return { region: region as RegionInput, gridSizeM: selectedGrid.cell_size_m };
-		}
-		return null;
-	});
+	// The region×grain ceiling check, shared with the Region tab so both quote the
+	// same number. This tab passes the DEBOUNCED grain because its grain is a live
+	// text field.
+	const estimateInput = $derived(
+		gridEstimateInput(region, agg ?? null, debouncedSize, selectedGrid)
+	);
 	const estimate = regionGridEstimateQuery(() => estimateInput);
 
 	// The legacy-parity mode exists for byte-parity with the published v0

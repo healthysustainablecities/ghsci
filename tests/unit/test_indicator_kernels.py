@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
@@ -103,6 +104,14 @@ def test_soft_threshold_finite_negative_distance_returns_zero() -> None:
     assert soft_threshold_score(0.0, threshold_m=500, slope=5.0) > 0.99
 
 
+def _rows(batch: Any) -> list[Any]:
+    """A batch's elements as rows (``feature_id``, ``value``)."""
+    return [
+        SimpleNamespace(feature_id=fid, value=value)
+        for fid, value in zip(batch.feature_ids, batch.values, strict=True)
+    ]
+
+
 # ---- element_wise_max (Pattern C-max) -------------------------------
 
 
@@ -118,7 +127,7 @@ def test_element_wise_max_picks_per_feature_max() -> None:
             _Row(feature_id=_fid("sp2"), value_numeric=0.1),
         ],
     }
-    rows = {r.feature_id: r.value for r in element_wise_max(inputs)}
+    rows = {r.feature_id: r.value for r in _rows(element_wise_max(inputs))}
     assert rows[_fid("sp1")] == 0.7
     assert rows[_fid("sp2")] == 0.9
 
@@ -134,7 +143,7 @@ def test_element_wise_max_drops_features_missing_an_input() -> None:
             # sp2 missing here
         ],
     }
-    rows = list(element_wise_max(inputs))
+    rows = _rows(element_wise_max(inputs))
     assert len(rows) == 1
     assert rows[0].feature_id == _fid("sp1")
 
@@ -149,7 +158,7 @@ def test_element_wise_weighted_mean_default_equal_weights() -> None:
         for i in range(4)
     }
     weights = {a: 1.0 for a in inputs}
-    rows = list(element_wise_weighted_mean(inputs, weights=weights))
+    rows = _rows(element_wise_weighted_mean(inputs, weights=weights))
     assert len(rows) == 1
     # mean(1, 2, 3, 4) = 2.5
     assert rows[0].value == pytest.approx(2.5)
@@ -162,7 +171,7 @@ def test_element_wise_weighted_mean_unequal_weights() -> None:
     }
     weights = {"a": 1.0, "b": 3.0}
     # (1*10 + 3*20) / (1+3) = 70/4 = 17.5
-    rows = list(element_wise_weighted_mean(inputs, weights=weights))
+    rows = _rows(element_wise_weighted_mean(inputs, weights=weights))
     assert rows[0].value == pytest.approx(17.5)
 
 
@@ -220,7 +229,7 @@ def test_z_score_sum_against_benchmark_basic() -> None:
         "inter_density": "inter_density",
         "daily_living": "daily_living",
     }
-    rows = list(
+    rows = _rows(
         z_score_sum_against_benchmark(
             inputs,
             benchmark_obs=benchmark,
@@ -236,7 +245,7 @@ def test_z_score_sum_indirect_alias_lookup() -> None:
     up by 'pop_density' but kernel reads 'pd_input' alias rows."""
     inputs = {"pd_input": [_Row(feature_id=_fid("sp1"), value_numeric=12.0)]}
     benchmark = [_benchmark_row({"pop_density": {"mean": 10.0, "sd": 2.0}})]
-    rows = list(
+    rows = _rows(
         z_score_sum_against_benchmark(
             inputs,
             benchmark_obs=benchmark,
@@ -473,7 +482,7 @@ def test_element_wise_max_drops_features_with_nan_in_any_input() -> None:
         "a": [_Row(_fid("sp1"), float("nan")), _Row(_fid("sp2"), 0.5)],
         "b": [_Row(_fid("sp1"), 0.7), _Row(_fid("sp2"), 0.3)],
     }
-    rows = {r.feature_id: r.value for r in element_wise_max(inputs)}
+    rows = {r.feature_id: r.value for r in _rows(element_wise_max(inputs))}
     # sp1 dropped (nan in 'a'); sp2 keeps max(0.5, 0.3)=0.5
     assert _fid("sp1") not in rows
     assert rows[_fid("sp2")] == 0.5

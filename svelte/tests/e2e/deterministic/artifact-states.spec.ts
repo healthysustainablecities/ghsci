@@ -3,7 +3,7 @@ import {
 	FIXTURE_PROJECT_ID,
 	installArtifactFixture
 } from './artifact-fixtures';
-import { expect, test } from './fixtures';
+import { expect, expectNoViolations, test } from './fixtures';
 
 for (const [name, scenario] of Object.entries(ARTIFACT_SCENARIOS)) {
 	test(`${name}: renders a stable project state`, async ({ page }) => {
@@ -59,4 +59,96 @@ test('the application shell exposes locale, landmark, and keyboard bypass contra
 	await expect(skip).toBeVisible();
 	await page.keyboard.press('Enter');
 	await expect(page.getByRole('main')).toBeFocused();
+});
+
+test('the region tab applies a searched place with no save step', async ({ page }) => {
+	// The one journey that exercises the picker end to end.
+	await installArtifactFixture(page, ARTIFACT_SCENARIOS.ready_to_run);
+	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/settings/region`);
+
+	const search = page.getByPlaceholder(/search for a city/i);
+	await expect(search).toBeVisible();
+
+	// The field is the primary control, so the things that point AT it have to
+	// resolve. `aria-controls` present but dangling is the defect this asserts
+	// against — and an id nothing renders is what made "Re-select the place" inert.
+	const controls = await search.getAttribute('aria-controls');
+	expect(controls).toBeTruthy();
+	await expect(page.locator(`#${controls}`)).toHaveCount(1);
+	const labelledBy = await search.getAttribute('id');
+	expect(labelledBy).toBeTruthy();
+	await expect(page.locator(`label[for="${labelledBy}"]`)).toHaveCount(1);
+
+	// The draft PUT is the proof the pick was PERSISTED. Without it every
+	// assertion below still passes for a page that only redrew itself.
+	const savedDraft = page.waitForRequest(
+		(request) =>
+			request.method() === 'PUT' &&
+			request.url().includes('/draft') &&
+			((request.postDataJSON() as { region?: { osm_id?: number } } | null)?.region?.osm_id ??
+				null) === 424242
+	);
+
+	await search.fill('deterministic');
+	const option = page.getByRole('option', { name: /Deterministic City/ });
+	await expect(option).toBeVisible();
+	// The only moment the combobox popup is open and populated. The end-of-test
+	// audit never sees it, because picking closes it.
+	await expectNoViolations(page, 'search results open');
+	await option.click();
+
+	// No Update button to press — the pick is the commit, and the pill says so.
+	await expect(page.getByRole('button', { name: /^update$/i })).toHaveCount(0);
+	await expect(page.getByText(/study area is set/i)).toBeVisible();
+	// And the change is undoable without hunting for a toast.
+	await expect(page.getByRole('button', { name: /restore/i })).toBeVisible();
+	await savedDraft;
+
+	// The toast must have HAPPENED before its absence means anything: waiting for
+	// a count of zero is satisfied instantly by a toast that never rendered.
+	const toast = page.locator('[data-sonner-toast]');
+	await expect(toast).toHaveCount(1);
+	await expect(toast).toContainText(/deterministic city/i);
+
+	// Each disclosure panel, open, is a state the end-of-test audit cannot reach.
+	for (const label of [/coordinates/i, /paste wkt or geojson/i, /upload boundary/i]) {
+		await page.getByRole('button', { name: label }).click();
+		await expectNoViolations(page, `method panel ${label.source}`);
+		await page.keyboard.press('Escape');
+	}
+
+	// Let the confirmation toast finish before the fixture's end-of-test audit
+	// runs. Mid entry-animation it is transformed and semi-transparent, so
+	// contrast is measured against the page behind it (1.61) rather than its own
+	// surface — a false positive that would fail this journey at random.
+	await expect(toast).toHaveCount(0, { timeout: 15000 });
+});
+
+test('settings keeps both directions on screen without scrolling', async ({ page }) => {
+	// The defect this replaced: ONE bar at the end of the content carried both
+	// directions, so the only exit from settings and the primary forward action
+	// were both below the fold — 316px down on Region, 1314px on Indicators — and
+	// the sidebar's progress meter had scrolled away by the time you reached them.
+	await installArtifactFixture(page, ARTIFACT_SCENARIOS.ready_to_run);
+	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/settings/indicators`);
+
+	const back = page.getByTestId('settings-breadcrumb-back');
+	const forward = page.getByTestId('settings-next-step');
+	const sidebar = page.getByRole('navigation', { name: 'Settings sections' });
+
+	// Without touching the scroll position. `toBeInViewport` is the whole claim:
+	// asserting visibility alone passes for an element a page-and-a-half down.
+	await expect(back).toBeInViewport();
+	await expect(forward).toBeInViewport();
+	await expect(sidebar).toBeInViewport();
+
+	// And they stay put once the pane is scrolled to its end.
+	await page.locator('main').evaluate((el) => el.scrollTo(0, el.scrollHeight));
+	await expect(back).toBeInViewport();
+	await expect(forward).toBeInViewport();
+	await expect(sidebar).toBeInViewport();
+
+	// Back belongs to the breadcrumb now; a back link in the bottom bar would put
+	// both directions in one strip again.
+	await expect(forward.getByRole('link', { name: /project overview/i })).toHaveCount(0);
 });

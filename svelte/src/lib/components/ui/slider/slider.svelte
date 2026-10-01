@@ -12,6 +12,8 @@
 		step = 1,
 		disabled = false,
 		onValueChange,
+		onValueCommit,
+		ariaLabel,
 		class: className
 	}: {
 		value?: number;
@@ -22,6 +24,13 @@
 		/** Fires while dragging. Use with a one-way `value` for controlled sliders
 		 *  (e.g. a value derived from a store with sparse defaults). */
 		onValueChange?: (value: number) => void;
+		/** Fires once, on release. The one to use when each change costs something
+		 *  — a request, a recompute — since `onValueChange` fires per pixel. */
+		onValueCommit?: (value: number) => void;
+		/** Names the THUMB, which is the element carrying `role="slider"`. A
+		 *  `<Label for>` pointing at a neighbouring number input does not reach it,
+		 *  and an unnamed slider is a serious axe violation. */
+		ariaLabel?: string;
 		class?: string;
 	} = $props();
 </script>
@@ -34,6 +43,7 @@
 	{step}
 	{disabled}
 	{onValueChange}
+	{onValueCommit}
 	data-slot="slider"
 	class={cn('relative flex w-full touch-none items-center select-none', className)}
 >
@@ -44,7 +54,8 @@
 		{#each thumbItems as thumb (thumb.index)}
 			<SliderPrimitive.Thumb
 				index={thumb.index}
-				class="border-primary bg-background ring-ring/50 block size-4 shrink-0 rounded-full border shadow transition-[color,box-shadow] focus-visible:ring-3 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50"
+				aria-label={ariaLabel}
+				class="border-primary bg-background ring-ring block size-4 shrink-0 rounded-full border shadow transition-[color,box-shadow] focus-visible:ring-2 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50"
 			/>
 		{/each}
 	{/snippet}

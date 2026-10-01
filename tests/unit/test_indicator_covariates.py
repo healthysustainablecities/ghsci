@@ -369,6 +369,29 @@ def test_urban_sample_point_count_clips_to_analysis_region() -> None:
     assert rows[0].value == 3  # the 3 inside; the buffer-side point excluded
 
 
+def test_urban_sample_point_count_includes_points_on_the_region_boundary() -> None:
+    """``covers``, not ``contains``: a street sample lying exactly on the
+    region's boundary is in the region. Sample points sit on streets, and
+    streets are exactly where administrative boundaries are drawn."""
+    region = _feat(
+        "region",
+        sg.box(0.0, 0.0, 100.0, 100.0),
+        source_record_ref=REGION_SOURCE_RECORD_REF,
+    )
+    sentinel = _feat("network", sg.box(-1, -1, 1, 1), attrs={"target_crs": "EPSG:4326"})
+    on_edge = [
+        _feat("sample_point", sg.Point(0.0, 40.0)),
+        _feat("sample_point", sg.Point(100.0, 100.0)),
+    ]
+    inputs = {
+        "region": [region],
+        "network": [sentinel],
+        "sample_points": [_feat("sample_point", sg.Point(10, 10)), *on_edge],
+    }
+    (row,) = compute_urban_sample_point_count(None, inputs, None)
+    assert row.value == 3
+
+
 def test_urban_sample_point_count_needs_network_sentinel() -> None:
     region = _feat(
         "region", sg.box(0, 0, 100, 100), source_record_ref=REGION_SOURCE_RECORD_REF
@@ -425,6 +448,35 @@ def test_intersection_count_clips_to_region(tmp_path: Path) -> None:
     assert len(rows) == 1
     assert rows[0].feature_id == region.id
     assert rows[0].value == 1  # only the inside degree-4 node; outside excluded
+
+
+def test_intersection_count_excludes_intersections_on_the_region_boundary(
+    tmp_path: Path,
+) -> None:
+    """``contains``, not ``covers``: an intersection exactly on the boundary
+    is not counted inside (legacy ``ST_Contains`` semantics)."""
+    graph = _intersection_graph()
+    boundary = {
+        20: (0.002, 0.0015),
+        21: (0.0025, 0.0015),
+        22: (0.0024, 0.0018),
+        23: (0.0024, 0.0012),
+    }
+    for nid, (x, y) in boundary.items():
+        graph.add_node(nid, x=x, y=y)
+    for v in (21, 22, 23):
+        graph.add_edge(20, v, length=50.0)
+    sentinel = _network_sentinel(graph, tmp_path)
+    region = _feat(
+        "region",
+        sg.box(0.0, 0.0, 0.002, 0.002),  # node 20 sits on its right edge
+        source_record_ref=REGION_SOURCE_RECORD_REF,
+    )
+    params = IntersectionCountParams(intersection_count_tolerance_m=None)
+    (row,) = compute_intersection_count(
+        None, {"region": [region], "network": [sentinel]}, params
+    )
+    assert row.value == 1  # the inside degree-4 node only
 
 
 def test_intersection_count_consolidates_cluster_centroids(tmp_path: Path) -> None:

@@ -1011,6 +1011,29 @@ test('the compact selector filters on demand and switches the metric', async () 
 		.toHaveTextContent('Population density');
 });
 
+test('the indicator popup names a list that exists, and its empty line sits outside it', async () => {
+	// The second `ui/command` consumer. It had the identical defect the combobox
+	// had — no Viewport, so `Command.Input` emitted no `aria-controls` and
+	// `aria-activedescendant` could never resolve, plus a bare paragraph inside
+	// `role="listbox"` that a screen reader counts as an option. Without this the
+	// whole half of that fix can be reverted with the suite still green.
+	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
+		indicators: [densityItem, samplePointItem],
+		valuesByRsid: { 'rs-1': { c0: 1000, c1: 3000 } }
+	});
+	const screen = render(Harness, { client: new QueryClient() });
+	await screen.getByRole('button', { name: 'Select indicator' }).click();
+
+	const search = await screen.getByTestId('indicator-search').element();
+	const controls = search.getAttribute('aria-controls');
+	expect(controls).toBeTruthy();
+	expect(document.getElementById(controls!)).not.toBeNull();
+
+	await screen.getByTestId('indicator-search').fill('zzzzzz');
+	const empty = await screen.getByText('No indicator matches.').element();
+	expect(empty.closest('[role="listbox"]')).toBeNull();
+});
+
 test('the workflow bar keeps data preparation visible after indicators are recomputed', async () => {
 	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
 		indicators: [densityItem],

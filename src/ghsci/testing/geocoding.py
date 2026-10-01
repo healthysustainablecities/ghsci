@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from ghsci.geocoding import GeocodeResult
+from ghsci.geocoding import GeocodeCandidate, GeocodeResult, GeocodeSearchResult
 
 
 def make_geocode_result(
@@ -70,8 +70,10 @@ class FakeGeocodingService:
         *,
         reverse_country_code: str | None = None,
         error: Exception | None = None,
+        search_result: GeocodeSearchResult | None = None,
     ) -> None:
         self._result = result if result is not None else make_geocode_result()
+        self._search_result = search_result
         self._reverse_country_code = reverse_country_code
         self._error = error
         self.calls: list[dict[str, Any]] = []
@@ -97,6 +99,37 @@ class FakeGeocodingService:
         if self._error is not None:
             raise self._error
         return self._result
+
+    def search(
+        self,
+        query: str,
+        *,
+        country_code: str | None = None,
+        limit: int | None = None,
+    ) -> GeocodeSearchResult:
+        self.calls.append(
+            {"search_query": query, "country_code": country_code, "limit": limit}
+        )
+        if self._error is not None:
+            raise self._error
+        if self._search_result is not None:
+            return self._search_result
+        # Default: one candidate mirroring the canned resolve result, so a test
+        # that only cares about the search plumbing needs no extra setup.
+        return GeocodeSearchResult(
+            candidates=(
+                GeocodeCandidate(
+                    display_name=self._result.display_name,
+                    osm_type=self._result.osm_type,
+                    osm_id=self._result.osm_id,
+                    country_code=self._result.country_code,
+                    place_type="city",
+                    bbox=(0.0, 0.0, 1.0, 1.0),
+                    geojson_geometry=self._result.geojson_geometry,
+                ),
+            ),
+            filtered_out=0,
+        )
 
     def reverse_country_code(self, lon: float, lat: float) -> str | None:
         self.calls.append({"reverse_lon": lon, "reverse_lat": lat})

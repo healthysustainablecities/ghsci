@@ -510,12 +510,15 @@ def test_place_resolve_returns_pinned_identity(
     assert body["display_name"] == "Las Palmas"
     assert body["osm_type"] == "relation"
     assert body["osm_id"] == 456
+    # `region` is ready to persist AS IS — including the buffer it was resolved
+    # at, so a client never has to merge it back in from its own state.
     assert body["region"] == {
         "kind": "place",
         "query": "Las Palmas",
         "country_code": "ES",
         "osm_type": "relation",
         "osm_id": 456,
+        "buffer_m": 1600.0,
     }
     assert RegionFromPlace.model_validate(body["region"]).osm_id == 456
     assert body["geometry_geojson"]["type"] == "Polygon"
@@ -601,7 +604,7 @@ def test_place_resolve_reuses_app_region_geocoder(
 ) -> None:
     import ghsci.geocoding.nominatim as nominatim
     import ghsci.geocoding.provider as provider
-    from ghsci.geocoding import GeocodeResult
+    from ghsci.geocoding import GeocodeResult, GeocodeSearchResult
 
     app, _backend = app_and_backend
 
@@ -615,6 +618,10 @@ def test_place_resolve_reuses_app_region_geocoder(
         def geocode(self, query: str, **_kwargs: Any) -> GeocodeResult:
             self.calls.append(query)
             return make_geocode_result(display_name=query)
+
+        def search(self, query: str, **_kwargs: Any) -> GeocodeSearchResult:
+            self.calls.append(query)
+            return GeocodeSearchResult()
 
     monkeypatch.setattr(nominatim, "NominatimGeocoder", RecordingGeocoder)
     monkeypatch.setattr(provider, "NominatimGeocoder", RecordingGeocoder)
@@ -773,3 +780,207 @@ def test_config_validate_remains_full_project_validation(client: TestClient) -> 
 
     assert response.status_code == 200
     assert response.json()["codename"] == "atlas"
+
+
+@pytest.mark.e2e
+def test_place_search_returns_pickable_candidates(
+    app_and_backend: tuple[Any, Any],
+) -> None:
+    """The picker's read: names and pins, no authoritative geometry."""
+
+    from ghsci.geocoding import GeocodeCandidate, GeocodeSearchResult
+
+    app, _backend = app_and_backend
+    square = {
+        "type": "Polygon",
+        "coordinates": [[[0.0, 0.0], [0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]]],
+    }
+    fake = FakeGeocodingService(
+        search_result=GeocodeSearchResult(
+            candidates=(
+                GeocodeCandidate(
+                    display_name="Las Palmas de Gran Canaria, Canarias, España",
+                    osm_type="relation",
+                    osm_id=6543210,
+                    country_code="ES",
+                    place_type="administrative",
+                    bbox=(-15.5, 28.0, -15.3, 28.2),
+                    geojson_geometry=square,
+                ),
+            ),
+            filtered_out=2,
+        )
+    )
+    app.state.geocoder = fake
+
+    response = TestClient(app).post(
+        "/api/v1/regions/place/search",
+        json={"query": "Las Palmas", "country_code": "ES", "limit": 7},
+    )
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["filtered_out"] == 2
+    candidate = body["candidates"][0]
+    assert candidate["osm_type"] == "relation"
+    assert candidate["osm_id"] == 6543210
+    assert candidate["place_type"] == "administrative"
+    assert candidate["bbox"] == [-15.5, 28.0, -15.3, 28.2]
+    # The country is what lets a row be told from its namesake abroad, so it has
+    # to survive the mapping out of the port as well as into it.
+    assert candidate["country_code"] == "ES"
+    # And both request fields have to REACH the geocoder. Without this the bias
+    # and the bound can quietly stop being applied: a project scoped to ES
+    # searching "Springfield" would get Illinois, with nothing red.
+    assert fake.calls == [
+        {"search_query": "Las Palmas", "country_code": "ES", "limit": 7}
+    ]
+    # An area to disambiguate by, measured the same way the study area will be.
+    assert candidate["area_sqkm"] > 0
+    # No geometry: a candidate is chosen, then resolved by its pin.
+    assert "geojson_geometry" not in candidate
+
+
+@pytest.mark.e2e
+def test_place_search_no_match_is_an_empty_result_not_an_error(
+    app_and_backend: tuple[Any, Any],
+) -> None:
+    """A picker calls this per keystroke; "still typing" must not be a 4xx."""
+
+    from ghsci.geocoding import GeocodeSearchResult
+
+    app, _backend = app_and_backend
+    app.state.geocoder = FakeGeocodingService(search_result=GeocodeSearchResult())
+
+    response = TestClient(app).post(
+        "/api/v1/regions/place/search", json={"query": "qqqqqq"}
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json() == {"candidates": [], "filtered_out": 0}
+
+
+@pytest.mark.e2e
+def test_place_search_rejects_a_too_short_query(
+    app_and_backend: tuple[Any, Any],
+) -> None:
+    app, _backend = app_and_backend
+    app.state.geocoder = FakeGeocodingService()
+
+    response = TestClient(app).post(
+        "/api/v1/regions/place/search", json={"query": "La"}
+    )
+
+    # The app's shared RFC-9457 mapping: a body that fails validation is a 400
+    # carrying field-level errors, which is what the client renders.
+    assert response.status_code == 400, response.text
+    body = response.json()
+    assert body["code"] == "request_validation_failed"
+    assert body["context"]["errors"][0]["loc"] == ["body", "query"]
+
+
+@pytest.mark.e2e
+def test_place_search_reports_an_unreachable_geocoder_as_retryable(
+    app_and_backend: tuple[Any, Any],
+) -> None:
+    """503 + Retry-After, not the 400 every other region failure collapses into:
+    the client's retry policy skips 4xx, so an outage would otherwise surface as
+    a permanent "no results" carrying a raw upstream URL."""
+
+    from ghsci.geocoding import GeocodingUnavailable
+
+    app, _backend = app_and_backend
+    app.state.geocoder = FakeGeocodingService(
+        error=GeocodingUnavailable("Nominatim unreachable after 4 attempts")
+    )
+
+    response = TestClient(app).post(
+        "/api/v1/regions/place/search", json={"query": "Las Palmas"}
+    )
+
+    assert response.status_code == 503, response.text
+    assert response.json()["code"] == "geocoder_unavailable"
+    assert response.headers["Retry-After"] == "2"
+
+
+@pytest.mark.e2e
+def test_preview_reports_boundary_and_buffered_areas_apart(
+    app_and_backend: tuple[Any, Any],
+) -> None:
+    """`area_sqkm` frames the map (buffered); `boundary_area_sqkm` is what the
+    study area IS. Quoting one for the other is the defect this field closes."""
+
+    app, _backend = app_and_backend
+    client = TestClient(app)
+    region = {"kind": "bounds", "bbox": [-15.5, 28.0, -15.3, 28.2]}
+
+    buffered = client.post(
+        "/api/v1/regions/preview", json={"region": {**region, "buffer_m": 5000}}
+    ).json()
+    unbuffered = client.post(
+        "/api/v1/regions/preview", json={"region": {**region, "buffer_m": 0}}
+    ).json()
+
+    assert buffered["area_sqkm"] > buffered["boundary_area_sqkm"]
+    assert buffered["boundary_area_sqkm"] == pytest.approx(
+        unbuffered["boundary_area_sqkm"]
+    )
+    assert unbuffered["area_sqkm"] == pytest.approx(unbuffered["boundary_area_sqkm"])
+
+
+@pytest.mark.e2e
+def test_place_resolve_describes_the_same_footprint_as_preview(
+    app_and_backend: tuple[Any, Any],
+) -> None:
+    """A resolve must be substitutable for a preview of the same region — that
+    equivalence is what lets a client reuse it instead of asking twice."""
+
+    app, _backend = app_and_backend
+    app.state.geocoder = FakeGeocodingService(
+        make_geocode_result(display_name="Las Palmas", osm_type="relation", osm_id=456)
+    )
+
+    body = (
+        TestClient(app)
+        .post(
+            "/api/v1/regions/place/resolve",
+            json={"query": "Las Palmas", "buffer_m": 5000},
+        )
+        .json()
+    )
+
+    preview = (
+        TestClient(app)
+        .post(
+            "/api/v1/regions/preview",
+            json={
+                "region": {
+                    "kind": "place",
+                    "query": "Las Palmas",
+                    "osm_type": "relation",
+                    "osm_id": 456,
+                    "buffer_m": 5000,
+                },
+                "include_geometry": True,
+                "derive_country_code": False,
+            },
+        )
+        .json()
+    )
+
+    assert body["buffer_geojson"] is not None
+    assert body["area_sqkm"] > body["boundary_area_sqkm"]
+    assert body["region"]["buffer_m"] == 5000
+
+    # The actual claim. PR 3 seeds this response straight into the preview
+    # query's cache, so any field the two compute differently becomes a footprint
+    # the display query shows and the preview endpoint would never return.
+    for field in ("area_sqkm", "boundary_area_sqkm"):
+        assert body[field] == pytest.approx(preview[field]), field
+    for field in ("bbox", "centroid", "geometry_geojson", "buffer_geojson"):
+        assert body[field] == preview[field], field
+    # `preview_hash` is deliberately NOT compared: each endpoint keys its own
+    # identity (resolve hashes its request model, preview hashes region + CRS +
+    # file digest), and only preview's is a cache key. Equal footprints, separate
+    # identities.
+    assert body["preview_hash"] != preview["preview_hash"]

@@ -489,6 +489,9 @@ class PostgresFeatureRepository:
     def export_layer_flatgeobuf(self, **kwargs: Any) -> None:
         self._tiles.export_layer_flatgeobuf(**kwargs)
 
+    def export_layer_overviews_flatgeobuf(self, **kwargs: Any) -> None:
+        self._tiles.export_layer_overviews_flatgeobuf(**kwargs)
+
     # -- internals ---------------------------------------------------
 
     def _reject_duplicate_batch_keys(self, writes: list[FeatureWrite]) -> None:

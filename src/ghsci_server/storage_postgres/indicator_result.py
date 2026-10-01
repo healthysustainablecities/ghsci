@@ -7,12 +7,10 @@ context payload — and the index is the backstop that closes the race two
 writers still have between the read and the insert. A backstop hit maps to
 the same error, so callers see one behavior.
 
-``feature_id`` carries a real foreign key in this schema, so unlike the
-baseline the database already refuses a result row for a nonexistent
-feature. The pre-insert validation query is kept anyway: an FK violation
-surfaces as an untyped ``IntegrityError`` naming a constraint, and the
-worker's error handling is written against ``NotFoundError`` naming the ids.
-The check buys the error surface, the FK guarantees the invariant.
+``feature_id`` carries no foreign key (migration 0014 says why). As on the
+baseline, the pre-insert validation query, run in the transaction that
+inserts, is what refuses a result row for a nonexistent feature, with a
+``NotFoundError`` naming the ids.
 
 NaN/Infinity: Postgres float8 stores them, and — unlike IEEE — orders them
 (``NaN`` above ``Infinity``). There is no ``isfinite()``; the aggregation
@@ -821,6 +819,14 @@ class PostgresIndicatorResultRepository:
                 chunk = []
         if chunk:
             written += self._write_chunk(conn, result_set_id, chunk, seen_feature_ids)
+        if written:
+            # Once per result set, after its last chunk, not after every chunk:
+            # nothing reads this partition between the chunks of one write
+            # (their foreign-key checks read ``feature``), and statistics
+            # refreshed inside the transaction reach other sessions at commit
+            # either way. Per chunk it was 17 whole-partition samples for a
+            # 160k-row London grid set, 108 per run.
+            self._analyze_partition(conn)
         return written
 
     def _write_chunk(
@@ -887,7 +893,6 @@ class PostgresIndicatorResultRepository:
                     [r.computed_at for r in materialized],
                 ),
             )
-        self._analyze_partition(conn)
         return n
 
     def _write_batch(
@@ -1000,8 +1005,8 @@ class PostgresIndicatorResultRepository:
         analyze_project_partition(conn, self._project_id, "indicator_result")
 
     def _validate_features_exist(self, conn: Any, ids: set[str]) -> None:
-        """Typed ``NotFoundError`` before the FK can produce an untyped
-        ``IntegrityError`` (see module docstring)."""
+        """Refuse the write unless every feature exists: the only check, since
+        ``feature_id`` has no foreign key (see module docstring)."""
         if not ids:
             return
         rows = conn.execute(

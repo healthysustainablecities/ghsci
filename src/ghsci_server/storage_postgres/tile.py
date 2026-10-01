@@ -26,7 +26,7 @@ import json
 import logging
 import re
 import threading
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -39,7 +39,6 @@ from ghsci.spatial.geoparquet import (
     GEOMETRY_COLUMN,
     geo_metadata_json,
 )
-from ghsci.storage.duckdb.tile import pop_weighted_block_agg_sql
 from ghsci.storage.errors import NotFoundError
 from ghsci.storage.ids import ProjectId, ScenarioId
 from ghsci_server.storage_postgres._connection import PostgresConnections
@@ -317,16 +316,28 @@ class PostgresTileReader:
         return out
 
     def baked_indicator_slugs(self, type_slug: str) -> tuple[str, ...]:
+        # A slug qualifies when one of its published baseline sets holds an
+        # `ok`, non-null value on a current feature of this type, which is
+        # what `indicator_result_current_v` joined to `feature` asks. That
+        # DISTINCT read every result row of the project (1.89M on London,
+        # 7.9 s). This asks each published set for its FIRST such row instead
+        # (60 ms). OFFSET 0 keeps the set's own rows driving the probe: left
+        # to itself the planner walked all 196k grid cells once per set.
         with self._connections.connection() as conn:
             rows = conn.execute(
-                "SELECT DISTINCT v.indicator_slug "
-                "FROM indicator_result_current_v v "
-                "JOIN feature f "
-                "  ON f.project_id = v.project_id AND f.id = v.feature_id "
-                "WHERE v.project_id = %s AND v.scenario_id IS NULL "
-                "AND f.is_current AND f.type_slug = %s "
-                "AND v.value_numeric IS NOT NULL ORDER BY 1",
-                (self._project_id, type_slug),
+                "SELECT s.indicator_slug FROM indicator_result_set_v s "
+                "CROSS JOIN LATERAL ("
+                "  SELECT 1 FROM ("
+                "    SELECT r.feature_id FROM indicator_result r"
+                "    WHERE r.project_id = s.project_id AND r.result_set_id = s.id"
+                "    AND r.status = 'ok' AND r.value_numeric IS NOT NULL OFFSET 0"
+                "  ) r JOIN feature f ON f.project_id = s.project_id"
+                "  AND f.id = r.feature_id"
+                "  WHERE f.is_current AND f.type_slug = %s LIMIT 1"
+                ") hit "
+                "WHERE s.project_id = %s AND s.scenario_id IS NULL "
+                "GROUP BY 1 ORDER BY 1",
+                (type_slug, self._project_id),
             ).fetchall()
         slugs = [str(r[0]) for r in rows if _IDENT_RE.match(str(r[0]))]
         if len(slugs) > self.MAX_BAKED_INDICATORS:
@@ -349,15 +360,13 @@ class PostgresTileReader:
         output_path: Path,
         include_observation: str | None = None,
         include_indicators: tuple[str, ...] = (),
-        aggregate_block_m: float | None = None,
     ) -> None:
         """Stream a current baseline layer to EPSG:4326 FlatGeobuf.
 
         PostGIS has no FlatGeobuf writer, so the work splits along what
         each engine owns — the way the standard ogr2ogr-from-PostGIS
         pipeline splits it: Postgres does ALL the relational and spatial
-        work (the indicator pivot, the observation join, the pyramid block
-        aggregation, the CRS transform) and returns pure columns with
+        work (the indicator pivot, the observation join, the CRS transform) and returns pure columns with
         EPSG:4326 WKB; GDAL — via pyogrio, the binding the project already
         uses for vector I/O — writes the FlatGeobuf from those raw WKB
         arrays. No domain rows and no Python geometry objects are
@@ -369,8 +378,6 @@ class PostgresTileReader:
         output_path.parent.mkdir(parents=True, exist_ok=True)
         if output_path.exists():
             raise FileExistsError(output_path)
-        if aggregate_block_m is not None and type_slug == "network":
-            raise ValueError("aggregate_block_m is not supported for network")
 
         if type_slug == "network":
             from ghsci.storage.duckdb.tile import (
@@ -414,7 +421,6 @@ class PostgresTileReader:
             src_srid=src_srid,
             include_observation=include_observation,
             include_indicators=include_indicators,
-            aggregate_block_m=aggregate_block_m,
         )
         # Bounded batches through GDAL's Arrow write path: each server-side
         # fetch becomes one RecordBatch, so peak memory is the batch, never
@@ -485,7 +491,6 @@ class PostgresTileReader:
             src_srid=_srid(self._layer_crs(type_slug)),
             include_observation=include_observation,
             include_indicators=include_indicators,
-            aggregate_block_m=None,
         )
         # The geometry column carries the name the `geo` metadata declares as
         # primary, not the SQL alias; the writer maps columns positionally.
@@ -521,24 +526,16 @@ class PostgresTileReader:
             ).fetchall()
         return frozenset(str(r[0]) for r in rows)
 
-    def _export_sql(
-        self,
-        *,
-        type_slug: str,
-        src_srid: int,
-        include_observation: str | None,
-        include_indicators: tuple[str, ...],
-        aggregate_block_m: float | None,
-    ) -> tuple[list[str], str, list[Any]]:
-        """One Postgres query returning the export's attribute columns plus
-        EPSG:4326 WKB — as (columns, sql, params), UNEXECUTED, so both
-        exporters can feed it to a server-side cursor and stream instead of
-        materialising the layer. Identifiers are pre-validated by the caller."""
+    def _projection(
+        self, include_observation: str | None, include_indicators: tuple[str, ...]
+    ) -> tuple[str, str, str, list[Any]]:
+        """``(ind_cte, ind_join, obs_join, params)`` shared by the exports: the
+        indicator pivot and the observation join, with their bind parameters
+        in SQL-text order (the CTE's, then the join's). Identifiers are
+        pre-validated by the caller."""
         params: list[Any] = []
         ind_cte = ""
         ind_join = ""
-        ind_native = ""
-        ind_agg = ""
         if include_indicators:
             pivot = "".join(
                 f", max(CASE WHEN v.indicator_slug = '{slug}' "
@@ -558,14 +555,8 @@ class PostgresTileReader:
                 " GROUP BY v.feature_id)"
             )
             ind_join = " LEFT JOIN ind ON ind.ind_feature_id = f.id"
-            ind_native = "".join(f", ind.{slug}" for slug in include_indicators)
-            ind_agg = "".join(f", avg({slug}) AS {slug}" for slug in include_indicators)
             params.append(self._project_id)
-
         obs_join = ""
-        obs_field = ""
-        member_obs = ""
-        obs_agg = ""
         if include_observation is not None:
             obs_join = (
                 " LEFT JOIN observation o "
@@ -573,84 +564,251 @@ class PostgresTileReader:
                 "AND o.is_current AND o.quality_flag != 'null' "
                 "AND o.attribute_key = %s"
             )
-            obs_field = f", o.value_numeric AS {include_observation}"
-            member_obs = ", o.value_numeric AS obs_value"
-            obs_agg = f", avg(obs_value) AS {include_observation}"
             params.append(include_observation)
+        return ind_cte, ind_join, obs_join, params
 
-        to_4326_wkb = "ST_AsBinary(ST_Transform({g}, 4326)) AS wkb"
+    def _export_sql(
+        self,
+        *,
+        type_slug: str,
+        src_srid: int,
+        include_observation: str | None,
+        include_indicators: tuple[str, ...],
+    ) -> tuple[list[str], str, list[Any]]:
+        """One Postgres query returning the export's attribute columns plus
+        EPSG:4326 WKB — as (columns, sql, params), UNEXECUTED, so both
+        exporters can feed it to a server-side cursor and stream instead of
+        materialising the layer. Identifiers are pre-validated by the caller."""
+        ind_cte, ind_join, obs_join, params = self._projection(
+            include_observation, include_indicators
+        )
         columns = ["id", "name"]
         if include_observation is not None:
             columns.append(include_observation)
         columns.extend(include_indicators)
         columns.append("wkb")
-
-        if aggregate_block_m is None:
-            sql = (
-                ("WITH " + ind_cte + " " if ind_cte else "")
-                + "SELECT f.id::text AS id, f.name AS name"
-                + obs_field
-                + ind_native
-                + ", "
-                + to_4326_wkb.format(g="f.geometry")
-                + " FROM feature f"
-                + obs_join
-                + ind_join
-                + " WHERE f.project_id = %s AND f.is_current AND f.type_slug = %s"
-                # Ordered by the id's TEXT form, matching the DuckDB export's
-                # `f.id::VARCHAR` — the two engines must emit the same row
-                # sequence for the snapshot parity check to mean anything.
-                + " ORDER BY id"
+        sql = (
+            ("WITH " + ind_cte + " " if ind_cte else "")
+            + "SELECT f.id::text AS id, f.name AS name"
+            + (
+                f", o.value_numeric AS {include_observation}"
+                if include_observation is not None
+                else ""
             )
-            params.extend([self._project_id, type_slug])
-        else:
-            block = float(aggregate_block_m)
-            if not block > 0:
-                raise ValueError(f"aggregate_block_m must be positive: {block!r}")
-            # Population-share indicators aggregate over residents at overview
-            # zooms — same policy, SQL and rationale as the DuckDB twin (the
-            # shared fragment lives there). Gated on THIS observation being
-            # population_total: the weight reads the member CTE's obs_value.
-            if include_indicators and include_observation == "population_total":
-                weighted = self._pop_weighted_slugs(include_indicators)
-                if weighted:
-                    ind_agg = "".join(
-                        pop_weighted_block_agg_sql(slug)
-                        if slug in weighted
-                        else f", avg({slug}) AS {slug}"
-                        for slug in include_indicators
-                    )
-            # Same overview representation as the baseline and the dynamic
-            # pyramid tile: group members by the Web-Mercator block their
-            # centroid falls in, dissolve the geometry, keep one member's
-            # REAL id, and average the values so they stay on the per-feature
-            # scale the manifest's percentiles came from. Plain ST_Union
-            # here, without the dynamic tile's ST_CoverageUnion fast path: an
-            # export runs once, not per tile, so the fallback dance buys
-            # nothing a one-shot GEOS dissolve doesn't already give.
-            sql = (
-                "WITH " + (ind_cte + ", " if ind_cte else "") + "member AS ("
-                "  SELECT f.id::text AS id, f.name AS name"
-                + member_obs
-                + ind_native
-                + ",  f.geometry AS geometry,"
-                "  ST_Centroid(ST_Transform(f.geometry, 3857)) AS ctr"
-                "  FROM feature f"
-                + obs_join
-                + ind_join
-                + "  WHERE f.project_id = %s AND f.is_current AND f.type_slug = %s"
-                ") "
-                "SELECT min(id) AS id, min(name) AS name"
-                + obs_agg
-                + ind_agg
-                + ", "
-                + to_4326_wkb.format(g="ST_Union(geometry)")
-                + " FROM member"
-                f" GROUP BY floor(ST_X(ctr) / {block!r}),"
-                f"          floor(ST_Y(ctr) / {block!r})"
-            )
-            params.extend([self._project_id, type_slug])
+            + "".join(f", ind.{slug}" for slug in include_indicators)
+            + ", ST_AsBinary(ST_Transform(f.geometry, 4326)) AS wkb"
+            + " FROM feature f"
+            + obs_join
+            + ind_join
+            + " WHERE f.project_id = %s AND f.is_current AND f.type_slug = %s"
+            # Ordered by the id's TEXT form, matching the DuckDB export's
+            # `f.id::VARCHAR` — the two engines must emit the same row
+            # sequence for the snapshot parity check to mean anything.
+            + " ORDER BY id"
+        )
+        params.extend([self._project_id, type_slug])
+        return columns, sql, params
 
+    def export_layer_overviews_flatgeobuf(
+        self,
+        *,
+        type_slug: str,
+        finest_block_m: float,
+        output_paths: Sequence[Path],
+        include_observation: str | None = None,
+        include_indicators: tuple[str, ...] = (),
+    ) -> None:
+        """Every overview level from ONE statement, streamed level by level.
+
+        London's grid took 12 exports, one per zoom, and each re-ran the
+        12-indicator pivot and the member join: 62.6 s of its 93 s tile build.
+        ``_overview_sql`` runs them once and builds each level from the one
+        below. Rows arrive ordered by level, and each level's run of rows
+        goes through GDAL's Arrow writer into its own file, one bounded batch
+        at a time, as in ``export_layer_flatgeobuf``."""
+        if type_slug == "network":
+            raise ValueError("overview levels are not supported for network")
+        block = float(finest_block_m)
+        if not block > 0:
+            raise ValueError(f"finest_block_m must be positive: {block!r}")
+        for slug in include_indicators:
+            if not _IDENT_RE.match(slug):
+                raise ValueError(f"invalid indicator slug: {slug!r}")
+        if include_observation is not None and not _IDENT_RE.match(include_observation):
+            raise ValueError(f"invalid observation attribute: {include_observation!r}")
+        paths = list(output_paths)
+        for path in paths:
+            if path.exists():
+                raise FileExistsError(path)
+        if not paths:
+            return
+        for path in paths:
+            path.parent.mkdir(parents=True, exist_ok=True)
+
+        columns, sql, params = self._overview_sql(
+            type_slug=type_slug,
+            finest_block_m=block,
+            levels=len(paths),
+            include_observation=include_observation,
+            include_indicators=include_indicators,
+        )
+        schema = self._export_schema(columns, geometry_name=GEOMETRY_COLUMN)
+        with (
+            self._connections.connection() as conn,
+            conn.cursor(name=f"ghsci_export_overviews_{uuid4().hex[:12]}") as cur,
+        ):
+            cur.itersize = FETCH_BATCH
+            cur.execute(sql, params)
+            # Rows fetched past the end of one level, held for the next.
+            ahead: list[Any] = []
+
+            def level_batches(level: int) -> Iterator[pa.RecordBatch]:
+                nonlocal ahead
+                while rows := ahead or cur.fetchmany(FETCH_BATCH):
+                    ahead = []
+                    end = 0
+                    while end < len(rows) and rows[end][0] == level:
+                        end += 1
+                    if end:
+                        yield pa.record_batch(
+                            [
+                                pa.array(
+                                    [row[index + 1] for row in rows[:end]],
+                                    type=field.type,
+                                )
+                                for index, field in enumerate(schema)
+                            ],
+                            schema=schema,
+                        )
+                    if end < len(rows):
+                        ahead = rows[end:]
+                        return
+
+            for level, path in enumerate(paths):
+                write_arrow(
+                    pa.RecordBatchReader.from_batches(schema, level_batches(level)),
+                    str(path),
+                    driver="FlatGeobuf",
+                    geometry_name=GEOMETRY_COLUMN,
+                    geometry_type="Unknown",
+                    crs="EPSG:4326",
+                )
+
+    def _overview_sql(
+        self,
+        *,
+        type_slug: str,
+        finest_block_m: float,
+        levels: int,
+        include_observation: str | None,
+        include_indicators: tuple[str, ...],
+    ) -> tuple[list[str], str, list[Any]]:
+        """All overview levels as ``(lvl, <export columns>)``, ordered by level.
+
+        Level 0 groups the features by the Web-Mercator block their centroid
+        falls in, as the dynamic pyramid tile does. Level ``i`` groups level
+        ``i - 1`` by ``floor(k / 2)``. Blocks double exactly, and halving the
+        key is exact in floating point, so that is the block the same
+        centroids fall in, while the pivot and the member join run only once.
+
+        Levels carry sums and counts, never means, so every average is over the
+        members themselves; addition order can move its last bits.
+        ``id``/``name`` are ``min`` over ``min``, and geometry is the union of
+        the finer blocks' unions. Slugs declaring
+        ``aggregation_method = 'weighted_mean'`` are weighted by
+        ``population_total``, the rule of ``pop_weighted_block_agg_sql``: members
+        whose value is NULL stay out of both sums, and a block with no
+        population takes the plain mean."""
+        ind_cte, ind_join, obs_join, params = self._projection(
+            include_observation, include_indicators
+        )
+        observed = include_observation is not None
+        weighted = (
+            self._pop_weighted_slugs(include_indicators)
+            if include_indicators and include_observation == "population_total"
+            else frozenset()
+        )
+        member = (
+            "member AS (SELECT f.id::text AS id, f.name AS name"
+            + (", o.value_numeric AS obs_value" if observed else "")
+            + "".join(f", ind.{slug}" for slug in include_indicators)
+            + ", f.geometry AS geometry,"
+            " ST_Centroid(ST_Transform(f.geometry, 3857)) AS ctr"
+            " FROM feature f"
+            + obs_join
+            + ind_join
+            + " WHERE f.project_id = %s AND f.is_current AND f.type_slug = %s)"
+        )
+        params.extend([self._project_id, type_slug])
+
+        def level(i: int) -> str:
+            if i == 0:
+                sums = ["min(id) AS id", "min(name) AS name"]
+                if observed:
+                    sums += ["sum(obs_value) AS obs_s", "count(obs_value) AS obs_n"]
+                for slug in include_indicators:
+                    sums += [f"sum({slug}) AS {slug}__s", f"count({slug}) AS {slug}__n"]
+                    if slug in weighted:
+                        sums += [
+                            f"sum({slug} * coalesce(obs_value, 0))"
+                            f" FILTER (WHERE {slug} IS NOT NULL) AS {slug}__wv",
+                            "sum(coalesce(obs_value, 0))"
+                            f" FILTER (WHERE {slug} IS NOT NULL) AS {slug}__w",
+                        ]
+                return (
+                    f"lvl0 AS (SELECT floor(ST_X(ctr) / {finest_block_m!r}) AS kx,"
+                    f" floor(ST_Y(ctr) / {finest_block_m!r}) AS ky, "
+                    + ", ".join(sums)
+                    + ", ST_Union(geometry) AS geom FROM member GROUP BY 1, 2)"
+                )
+            sums = ["min(id) AS id", "min(name) AS name"]
+            if observed:
+                sums += ["sum(obs_s) AS obs_s", "sum(obs_n)::bigint AS obs_n"]
+            for slug in include_indicators:
+                sums += [
+                    f"sum({slug}__s) AS {slug}__s",
+                    f"sum({slug}__n)::bigint AS {slug}__n",
+                ]
+                if slug in weighted:
+                    sums += [
+                        f"sum({slug}__wv) AS {slug}__wv",
+                        f"sum({slug}__w) AS {slug}__w",
+                    ]
+            return (
+                f"lvl{i} AS (SELECT floor(kx / 2) AS kx, floor(ky / 2) AS ky, "
+                + ", ".join(sums)
+                + f", ST_Union(geom) AS geom FROM lvl{i - 1} GROUP BY 1, 2)"
+            )
+
+        def output(i: int) -> str:
+            cols = [f"{i} AS lvl", "id", "name"]
+            if observed:
+                cols.append(f"obs_s / nullif(obs_n, 0) AS {include_observation}")
+            for slug in include_indicators:
+                mean = f"{slug}__s / nullif({slug}__n, 0)"
+                cols.append(
+                    f"CASE WHEN {slug}__w > 0 THEN {slug}__wv / {slug}__w"
+                    f" ELSE {mean} END AS {slug}"
+                    if slug in weighted
+                    else f"{mean} AS {slug}"
+                )
+            cols.append("ST_AsBinary(ST_Transform(geom, 4326)) AS wkb")
+            return "SELECT " + ", ".join(cols) + f" FROM lvl{i}"
+
+        ctes = ([ind_cte] if ind_cte else []) + [member]
+        ctes += [level(i) for i in range(levels)]
+        sql = (
+            "WITH "
+            + ", ".join(ctes)
+            + " "
+            + " UNION ALL ".join(output(i) for i in range(levels))
+            + " ORDER BY lvl"
+        )
+        columns = ["id", "name"]
+        if observed:
+            columns.append(str(include_observation))
+        columns.extend(include_indicators)
+        columns.append("wkb")
         return columns, sql, params
 
     def _export_schema(self, columns: list[str], *, geometry_name: str) -> pa.Schema:

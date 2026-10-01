@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
 
@@ -28,6 +29,14 @@ from ghsci.storage.ids import (
     ProjectId,
 )
 from tests._support.duckdb_backend import duckdb_backend
+
+
+def _rows(batch: Any) -> list[Any]:
+    """A batch's elements as rows (``feature_id``, ``value``)."""
+    return [
+        SimpleNamespace(feature_id=fid, value=value)
+        for fid, value in zip(batch.feature_ids, batch.values, strict=True)
+    ]
 
 
 @pytest.fixture(autouse=True)
@@ -519,7 +528,7 @@ def test_kernel_filters_stale_numeric_row_keeps_composite(
             self.feature_id = fid
             self.value_numeric = v
 
-    rows = list(
+    rows = _rows(
         z_score_sum_against_benchmark(
             {
                 "pop_density": [_MinRow(sp, 11093.1)],

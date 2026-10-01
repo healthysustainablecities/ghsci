@@ -1,274 +1,167 @@
 <script lang="ts">
-	import { untrack } from 'svelte';
-	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
 	import { Label } from '$lib/components/ui/label';
-	import { Textarea } from '$lib/components/ui/textarea';
-	import { SelectField } from '$lib/components/ui/select';
-	import { CountryCodeCombobox, type CountryOption } from '$lib/components/country';
-	import { projectStore } from '$lib/stores/project.svelte';
-	import { FileUploadField } from '$lib/components/ui/file-dropzone';
+	import { Slider } from '$lib/components/ui/slider';
+	import PlaceSearch, { type PlaceCandidate } from './PlaceSearch.svelte';
+	import RegionMethods from './RegionMethods.svelte';
 	import type { RegionInput } from '$lib/api/queries';
+	import { regionPreviewable } from '$lib/region/previewable';
+	import { formatNumber } from '$lib/utils';
+	import * as m from '$lib/paraglide/messages';
 
-	// Transient editor: it assembles a region and hands it to `onupdate` (the
-	// page validates + commits). It does NOT write to the draft on every edit —
-	// that previously clobbered a valid saved region when you switched kind.
+	// Layout only. Every child hands a finished region up to the page, which owns
+	// the one function that applies one — there is no draft state in between, and
+	// so nothing to lose by navigating away.
 	let {
-		onupdate,
-		onedit,
+		region = null,
 		busy = false,
-		countries = [],
-		defaultCountryCode = ''
+		searchValue = $bindable(''),
+		onregion
 	}: {
-		onupdate: (region: RegionInput) => void;
-		onedit?: () => void;
+		region?: RegionInput | null;
 		busy?: boolean;
-		countries?: CountryOption[];
-		defaultCountryCode?: string;
+		searchValue?: string;
+		onregion: (region: RegionInput) => void;
 	} = $props();
 
-	type Kind = 'bounds' | 'place' | 'wkt' | 'geojson' | 'file';
-	let kind = $state<Kind>('place');
+	const BUFFER_MAX = 5000;
+	const BUFFER_STEP = 100;
 
-	const KINDS = [
-		{ value: 'place', label: 'Place name' },
-		{ value: 'bounds', label: 'Bounding box' },
-		{ value: 'wkt', label: 'WKT' },
-		{ value: 'geojson', label: 'GeoJSON' },
-		{ value: 'file', label: 'Boundary file' }
-	] as const satisfies readonly { value: Kind; label: string }[];
+	// The place name already applied, so the search field can tell a name it is
+	// merely displaying from one the user typed.
+	const applied = $derived(region?.kind === 'place' ? (region.query ?? '') : '');
 
-	// No pre-filled values — the user fills these in. (`null` number inputs
-	// render empty.)
-	// bounds
-	let minLon = $state<number | null>(null);
-	let minLat = $state<number | null>(null);
-	let maxLon = $state<number | null>(null);
-	let maxLat = $state<number | null>(null);
-	// place
-	let query = $state('');
-	let country = $state('');
-	// wkt (EPSG:4326 is a sensible CRS default, not a Las-Palmas value)
-	let wkt = $state('');
-	let wktCrs = $state('EPSG:4326');
-	// geojson
-	let geojsonText = $state('');
-	// file (path is the server path returned by the upload endpoint). The CRS
-	// is NOT set here: the accepted formats carry it (GeoJSON is EPSG:4326;
-	// GPKG/FGB embed it), and the project handles any fallback — see project CRS.
-	// fileName/fileSize are provenance carried alongside the opaque server path so
-	// the upload field re-shows which file is set after a tab switch.
-	let filePath = $state<string | null>(null);
-	let fileName = $state<string | null>(null);
-	let fileSize = $state<number | null>(null);
-	// Acquisition buffer (metres) — common to every kind. Default 1600 (legacy);
-	// empty input falls back to the default at assemble time, 0 disables.
-	let bufferM = $state<number | null>(1600);
+	// A buffer widens something. `ProjectDraftConfig.region` is never absent — a
+	// new project is seeded with a bare `{kind:'place'}` — so `region != null` is
+	// not the question; "is there a boundary to widen" is. Without this the buffer
+	// controls are live on a fresh project and moving either one applies that bare
+	// region, which resolves an empty query and errors.
+	const hasBoundary = $derived(regionPreviewable(region));
 
-	let formError = $state<string | null>(null);
-	const normalizedDefaultCountry = $derived(defaultCountryCode.trim().toUpperCase());
-	const selectedCountry = $derived(
-		countries.find((item) => item.code.toUpperCase() === country.trim().toUpperCase())
-	);
+	// One-way from the store plus a commit callback: a mirror would have to be
+	// re-seeded on every external change, which is the bug the old editor's
+	// `untrack` guard existed to paper over.
+	const bufferM = $derived(region?.buffer_m ?? 1600);
 
-	// JSON of the region we last emitted (Update / upload). The seed $effect reads
-	// it via `untrack` to skip re-seeding when a store change is merely the echo of
-	// our own commit — which would otherwise reformat the user's in-progress text.
-	// `untrack` keeps it OUT of the effect's dependency set, so setting it can't
-	// re-fire the effect mid-commit.
-	let lastEmittedJson = $state<string | null>(null);
+	// bits-ui fires `onValueCommit` on every arrow-key press, not only on pointer
+	// release, so a held key would be one apply — one POST, one toast, one
+	// freshness invalidation — per repeat. Short enough to feel instant on a
+	// release, long enough to collapse a key-repeat run into the value the user
+	// stopped on.
+	const COMMIT_MS = 150;
 
-	// Seed the fields from the store — on mount, and on external changes (the async
-	// draft hydrate / a project switch). Skip the echo of our OWN commit (the store
-	// now equals what we just emitted) so an Update never reformats in-progress text.
+	// TWO drafts, not one. The slider's `step` is 100, so feeding a half-typed
+	// "1234" into it makes bits-ui snap to 1200 and fire `onValueChange` back —
+	// rewriting the digits under the cursor. The typed text therefore never
+	// reaches the slider, and the slider's live position never reaches the text
+	// field while it is being edited.
+	let sliderDraft = $state<number | null>(null);
+	let typedBuffer = $state<string | null>(null);
+	const sliderValue = $derived(sliderDraft ?? bufferM);
+	const inputValue = $derived(typedBuffer ?? String(sliderValue));
+
+	// A draft is held until the apply SETTLES. Clearing it at commit time snaps
+	// the control back to the old number for the whole round trip, which reads as
+	// a rejected edit. `busy` falling is the settle signal: either the store now
+	// holds the new value, or the apply failed and the old one is the truth.
+	let wasBusy = false;
 	$effect(() => {
-		const reg = projectStore.config.region;
-		if (reg && JSON.stringify(reg) === untrack(() => lastEmittedJson)) return;
-		if (reg) {
-			kind = reg.kind;
-			bufferM = reg.buffer_m ?? 1600; // common to every kind
-			if (reg.kind === 'bounds' && reg.bbox) {
-				minLon = reg.bbox[0];
-				minLat = reg.bbox[1];
-				maxLon = reg.bbox[2];
-				maxLat = reg.bbox[3];
-			} else if (reg.kind === 'place') {
-				query = reg.query || '';
-				country = reg.country_code || normalizedDefaultCountry;
-			} else if (reg.kind === 'wkt') {
-				wkt = reg.wkt || '';
-				wktCrs = reg.crs || 'EPSG:4326';
-			} else if (reg.kind === 'geojson') {
-				geojsonText = reg.geojson ? JSON.stringify(reg.geojson, null, 2) : '';
-			} else if (reg.kind === 'file') {
-				filePath = reg.path ?? null;
-				fileName = reg.original_filename ?? null;
-				fileSize = reg.size_bytes ?? null;
-			}
+		if (wasBusy && !busy) {
+			sliderDraft = null;
+			typedBuffer = null;
 		}
+		wasBusy = busy;
 	});
 
-	// Build the typed region from the current fields (only when Update / upload
-	// fires). Every branch returns a well-formed `RegionInput`; incomplete input
-	// yields just `{ kind }`, which the page treats as not-yet-previewable.
-	function assembleRegion(): RegionInput {
-		// ``buffer_m`` is common to every kind; merge it into whatever the
-		// kind-specific branch builds. Empty input → the 1600 default; 0 disables.
-		const buffer = { buffer_m: bufferM ?? 1600 };
-		let region: RegionInput;
-		if (kind === 'bounds') {
-			region =
-				minLon != null && minLat != null && maxLon != null && maxLat != null
-					? { kind, bbox: [minLon, minLat, maxLon, maxLat] }
-					: { kind };
-		} else if (kind === 'place') {
-			region = {
-				kind,
-				...(query ? { query } : {}),
-				...(country ? { country_code: country } : {})
-			};
-		} else if (kind === 'wkt') {
-			region = wkt ? { kind, wkt, crs: wktCrs } : { kind };
-		} else if (kind === 'geojson') {
-			region = geojsonText ? { kind, geojson: JSON.parse(geojsonText) } : { kind };
-		} else {
-			region = filePath
-				? {
-						kind,
-						path: filePath,
-						...(fileName ? { original_filename: fileName } : {}),
-						...(fileSize != null ? { size_bytes: fileSize } : {})
-					}
-				: { kind };
-		}
-		return { ...region, ...buffer };
-	}
+	let commitTimer: ReturnType<typeof setTimeout> | undefined;
+	$effect(() => () => clearTimeout(commitTimer));
 
-	// Record what we emit so the seed effect can skip its echo, then hand it to the
-	// page to validate + commit. Both Update and a file upload go through here.
-	function emit(region: RegionInput): void {
-		lastEmittedJson = JSON.stringify(region);
-		onupdate(region);
-	}
-
-	function submit(event: SubmitEvent) {
-		event.preventDefault();
-		formError = null;
-		if (kind === 'geojson') {
-			try {
-				JSON.parse(geojsonText);
-			} catch {
-				formError = 'Invalid GeoJSON — please paste valid JSON.';
+	function applyBuffer(next: number): void {
+		sliderDraft = next;
+		clearTimeout(commitTimer);
+		commitTimer = setTimeout(() => {
+			if (!region || next === bufferM) {
+				// Nothing will be applied, so nothing will settle — release the draft
+				// here or the control would show it until the next apply.
+				sliderDraft = null;
+				typedBuffer = null;
 				return;
 			}
+			onregion({ ...region, buffer_m: next });
+		}, COMMIT_MS);
+	}
+
+	function onBufferInput(event: Event): void {
+		typedBuffer = (event.currentTarget as HTMLInputElement).value;
+	}
+
+	/** Typing is not a choice; leaving the field or pressing Enter is. */
+	function commitBufferInput(): void {
+		const next = Number(typedBuffer);
+		if (typedBuffer === null || typedBuffer.trim() === '' || !Number.isFinite(next) || next < 0) {
+			typedBuffer = null;
+			return;
 		}
-		emit(assembleRegion());
+		applyBuffer(next);
+	}
+
+	function onCandidate(candidate: PlaceCandidate): void {
+		// Assembled field by field, never spread from the previous region: the draft
+		// region is a flat optional bag, so spreading a `file` region under a place
+		// pick would carry `path` into a `kind:"place"` object, which the draft
+		// stores happily and the next preview rejects.
+		onregion({
+			kind: 'place',
+			query: candidate.display_name,
+			...(candidate.country_code ? { country_code: candidate.country_code } : {}),
+			osm_type: (candidate.osm_type ?? undefined) as 'node' | 'way' | 'relation' | undefined,
+			osm_id: candidate.osm_id ?? undefined,
+			buffer_m: bufferM
+		});
 	}
 </script>
 
-<!-- Form-level `oninput` fires only on user edits (typing, changing the kind
-	select) — not on the mount sync-from-store $effect — so it's a reliable
-	"the user has unsaved changes" signal. -->
-<form onsubmit={submit} oninput={() => onedit?.()} class="space-y-4">
-	<SelectField label="Kind" bind:value={kind} options={KINDS} />
-
-	{#if kind === 'bounds'}
-		<div class="grid grid-cols-2 gap-3">
-			<div class="space-y-1.5">
-				<Label for="min-lon">Min lon</Label>
-				<Input id="min-lon" type="number" step="any" bind:value={minLon} />
-			</div>
-			<div class="space-y-1.5">
-				<Label for="min-lat">Min lat</Label>
-				<Input id="min-lat" type="number" step="any" bind:value={minLat} />
-			</div>
-			<div class="space-y-1.5">
-				<Label for="max-lon">Max lon</Label>
-				<Input id="max-lon" type="number" step="any" bind:value={maxLon} />
-			</div>
-			<div class="space-y-1.5">
-				<Label for="max-lat">Max lat</Label>
-				<Input id="max-lat" type="number" step="any" bind:value={maxLat} />
-			</div>
-		</div>
-	{:else if kind === 'place'}
-		<div class="space-y-1.5">
-			<Label for="place-query">Place</Label>
-			<Input id="place-query" placeholder="e.g. Las Palmas, Spain" bind:value={query} />
-		</div>
-		<div class="space-y-1.5">
-			<Label for="place-country">Country</Label>
-			<CountryCodeCombobox
-				id="place-country"
-				bind:value={country}
-				{countries}
-				placeholder="Select country"
-				onchange={() => onedit?.()}
-			/>
-			{#if !selectedCountry}
-				<p class="text-muted-foreground text-xs">
-					{#if country}
-						Used to narrow the place search.
-					{:else}
-						Defaults to the project country when available.
-					{/if}
-				</p>
-			{/if}
-		</div>
-	{:else if kind === 'wkt'}
-		<div class="space-y-1.5">
-			<Label for="wkt">WKT</Label>
-			<Textarea id="wkt" rows={4} bind:value={wkt} />
-		</div>
-		<div class="space-y-1.5">
-			<Label for="wkt-crs">CRS</Label>
-			<Input id="wkt-crs" bind:value={wktCrs} />
-		</div>
-	{:else if kind === 'geojson'}
-		<div class="space-y-1.5">
-			<Label for="geojson">GeoJSON geometry / Feature</Label>
-			<Textarea
-				id="geojson"
-				rows={6}
-				placeholder={'{ "type": "Polygon", "coordinates": [...] }'}
-				bind:value={geojsonText}
-			/>
-		</div>
-	{:else}
-		<div class="space-y-1.5">
-			<Label>Boundary file</Label>
-			<FileUploadField
-				kind="region_boundary"
-				initialFilename={fileName}
-				initialSize={fileSize}
-				onuploaded={({ path, filename, sizeBytes }) => {
-					filePath = path;
-					fileName = filename;
-					fileSize = sizeBytes;
-					emit({
-						kind: 'file',
-						path,
-						original_filename: filename,
-						size_bytes: sizeBytes,
-						buffer_m: bufferM ?? 1600
-					});
-				}}
-			/>
-		</div>
-	{/if}
-
+<div class="space-y-5">
 	<div class="space-y-1.5">
-		<Label for="region-buffer">Acquisition buffer (metres)</Label>
-		<Input id="region-buffer" type="number" min="0" step="100" bind:value={bufferM} />
-		<p class="text-muted-foreground text-xs">
-			Expands the area data is fetched for (network, POIs, open space) so boundary-adjacent features
-			aren't cut off. Shown as a dashed halo on the map. 0 = none; 1600 = legacy default.
-		</p>
+		<Label for="region-search">{m.region_search_label()}</Label>
+		<PlaceSearch id="region-search" bind:value={searchValue} {applied} onselect={onCandidate} />
 	</div>
 
-	{#if formError}
-		<p class="text-destructive text-sm">{formError}</p>
-	{/if}
+	<RegionMethods {region} {busy} {onregion} />
 
-	<Button type="submit" disabled={busy}>{busy ? 'Updating…' : 'Update'}</Button>
-</form>
+	<div class="space-y-1.5">
+		<Label for="region-buffer">{m.region_buffer_label()}</Label>
+		<div class="flex items-center gap-3">
+			<Slider
+				value={sliderValue}
+				min={0}
+				max={BUFFER_MAX}
+				step={BUFFER_STEP}
+				disabled={busy || !hasBoundary}
+				onValueChange={(next) => (sliderDraft = next)}
+				onValueCommit={applyBuffer}
+				ariaLabel={m.region_buffer_label()}
+				class="flex-1"
+			/>
+			<Input
+				id="region-buffer"
+				type="number"
+				min="0"
+				step={BUFFER_STEP}
+				class="w-24"
+				value={inputValue}
+				disabled={busy || !hasBoundary}
+				oninput={onBufferInput}
+				onblur={commitBufferInput}
+				onkeydown={(event) => {
+					if (event.key === 'Enter') commitBufferInput();
+				}}
+			/>
+			<span class="text-muted-foreground w-8 shrink-0 text-xs">m</span>
+		</div>
+		<p class="text-muted-foreground text-xs">{m.region_buffer_hint()}</p>
+		<p class="sr-only" aria-live="polite">
+			{formatNumber(sliderValue, { maximumFractionDigits: 0 })}
+		</p>
+	</div>
+</div>

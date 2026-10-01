@@ -47,6 +47,7 @@ def _run(
     columnar: bool,
     reapply: bool = False,
     change_first: bool = False,
+    restricted: bool = False,
 ) -> tuple[Any, Any, dict[str, Any]]:
     from uuid import uuid4 as _uuid4
 
@@ -73,7 +74,37 @@ def _run(
             assert isinstance(batch, ColumnarCuratedBatch)
         else:
             batch = loader.derive(ctx, upstreams)
-        applied = backend.apply_curated_write_batch(batch)
+        if restricted:
+            # Force the runtime role so row-level security is ACTIVE for the
+            # apply. On Postgres this selects the unnest writer, because
+            # `COPY FROM` is not supported with RLS; the owner path takes COPY.
+            #
+            # Assuming that role is a privilege this test's own login may not
+            # hold. A development database usually connects as a superuser that
+            # can `SET ROLE` to anything; the deploy gate's database connects as
+            # an ordinary owner that cannot. Skip there rather than fail — the
+            # alternative is a test that passes locally and blocks every
+            # deployment, which is precisely what it did.
+            import psycopg
+
+            with backend.unit_of_work():
+                with backend._connections.connection() as conn:
+                    try:
+                        conn.execute("SET LOCAL ROLE ghsci_app")
+                    except psycopg.errors.InsufficientPrivilege:
+                        pytest.skip(
+                            "this login cannot SET ROLE ghsci_app, so the RLS "
+                            "write path cannot be exercised here"
+                        )
+                    conn.execute(
+                        "SELECT set_config('ghsci.principal', 'apply-parity', true)"
+                    )
+                    assert conn.execute(
+                        "SELECT row_security_active('feature'::regclass)"
+                    ).fetchone()[0]
+                applied = backend.apply_curated_write_batch(batch)
+        else:
+            applied = backend.apply_curated_write_batch(batch)
         extra: dict[str, Any] = {"applied": applied}
         if reapply:
             extra["ids_before"] = {
@@ -331,3 +362,36 @@ def test_scoped_sweeps_leave_zero_orphans(backend_kind: str, tmp_path: Path) -> 
         change_first=True,
     )
     assert extra["audit_orphans"] == (0, 0)
+
+
+def test_copy_and_unnest_write_paths_agree(backend_kind: str, tmp_path: Path) -> None:
+    """The two Postgres feature writers must store byte-identical rows.
+
+    `COPY FROM` is not supported with row-level security, so the writer takes
+    COPY as the table owner and the original `INSERT ... SELECT FROM unnest`
+    under the restricted runtime role. Two paths mean two geometry encodings —
+    `SRID=<srid>;<hex>` parsed by PostGIS's text input on one side,
+    `ST_SetSRID(ST_GeomFromWKB(...))` on the other — and a divergence between
+    them would be silent: both produce a valid geometry, just not necessarily
+    the same one. This pins them together.
+    """
+    if backend_kind != "postgres":
+        pytest.skip("both write paths and RLS are a Postgres-edition concern")
+    owner_rows, _owner_digest, _ = _run(
+        backend_kind, tmp_path, "ownerpath", columnar=True
+    )
+    rls_rows, _rls_digest, _ = _run(
+        backend_kind, tmp_path, "rlspath", columnar=True, restricted=True
+    )
+    # Digests are not comparable here: `digest_current_features` returns a
+    # per-project generation token, and these are two projects. The stored
+    # column values are the thing that must agree, exactly as
+    # `test_columnar_apply_matches_row_apply` compares them.
+    by_ref_owner = {r.source_record_ref: r for r in owner_rows}
+    by_ref_rls = {r.source_record_ref: r for r in rls_rows}
+    assert set(by_ref_owner) == set(by_ref_rls)
+    for ref, a in by_ref_owner.items():
+        b = by_ref_rls[ref]
+        assert a.geometry_wkb_hex.upper() == b.geometry_wkb_hex.upper(), ref
+        assert a.attributes_json == b.attributes_json, ref
+        assert a.type_slug == b.type_slug, ref

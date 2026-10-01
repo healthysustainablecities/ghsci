@@ -50,7 +50,7 @@
 </svelte:head>
 
 <ConfigSection
-	title="General Settings"
+	title="General"
 	description="Configure the primary identity and metadata of this indicators project."
 >
 	<div class="max-w-2xl space-y-6">
@@ -62,7 +62,7 @@
 					type="text"
 					bind:value={projectStore.config.name}
 					placeholder="e.g. Las Palmas Healthy City Index"
-					class="transition-all duration-200 focus-visible:ring-2 focus-visible:ring-primary"
+					class="transition-all duration-200"
 				/>
 				<p class="text-xs text-muted-foreground">
 					The human-readable name of the project. Used in maps, titles, and generated reports.
@@ -82,11 +82,14 @@
 						placeholder="Select country"
 					/>
 					<p class="text-muted-foreground text-xs">
+						<!-- Nothing for the resolved case: the control itself already reads
+							 "IT · Italy", and repeating the half of it under the field says
+							 the same thing twice. The slot still earns its place for the two
+							 states the control CANNOT show — a code that matches no country,
+							 and an empty field that needs to say what belongs in it. -->
 						{#if normalizedCountry && !countryIsValid}
 							<span class="text-destructive">Choose a country from the list.</span>
-						{:else if selectedCountry}
-							{selectedCountry.name}
-						{:else}
+						{:else if !selectedCountry}
 							Required ISO 3166-1 alpha-2 country.
 						{/if}
 					</p>
@@ -102,7 +105,7 @@
 						step="1"
 						bind:value={projectStore.config.target_year}
 						placeholder="2026"
-						class="transition-all duration-200 focus-visible:ring-2 focus-visible:ring-primary"
+						class="transition-all duration-200"
 					/>
 				</div>
 			</div>
@@ -116,7 +119,7 @@
 					bind:value={projectStore.config.description}
 					placeholder="Describe the scope, datasets, or context of this city analysis..."
 					rows={4}
-					class="resize-none transition-all duration-200 focus-visible:ring-2 focus-visible:ring-primary"
+					class="resize-none transition-all duration-200"
 				/>
 				<p class="text-xs text-muted-foreground">
 					Optional summary detailing the analytical target or bounds of this study region.

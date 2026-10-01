@@ -6,9 +6,15 @@
 	import { QueryClient, QueryClientProvider } from '@tanstack/svelte-query';
 	import type { Component } from 'svelte';
 
-	let { client, editor: Editor }: { client: QueryClient; editor: Component } = $props();
+	// `props` forwards to the editor under test — an editor that takes callbacks
+	// (rather than only reading the store) cannot be exercised without them.
+	let {
+		client,
+		editor: Editor,
+		props = {}
+	}: { client: QueryClient; editor: Component; props?: Record<string, unknown> } = $props();
 </script>
 
 <QueryClientProvider {client}>
-	<Editor />
+	<Editor {...props} />
 </QueryClientProvider>

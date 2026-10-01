@@ -60,7 +60,7 @@
 				title={workspace.indicatorVisible ? 'Hide indicator layer' : 'Show indicator layer'}
 				data-testid="indicator-visibility"
 				onclick={() => workspace.setIndicatorVisible(!workspace.indicatorVisible)}
-				class="text-muted-foreground hover:text-accent-foreground focus-visible:ring-ring/50 -my-1 rounded p-1 transition-colors focus-visible:ring-2 focus-visible:outline-none"
+				class="text-muted-foreground hover:text-accent-foreground focus-visible:ring-ring -my-1 rounded p-1 transition-colors focus-visible:ring-2 focus-visible:outline-none"
 			>
 				{#if workspace.indicatorVisible}
 					<Grid2x2 class="size-3.5" />
@@ -73,7 +73,7 @@
 	<Popover.Root bind:open>
 		<Popover.Trigger
 			aria-label="Select indicator"
-			class="border-input bg-background hover:bg-accent focus-visible:ring-ring/50 flex h-9 w-full min-w-0 items-center justify-between gap-2 rounded-lg border px-2.5 text-left text-sm outline-none transition-colors focus-visible:ring-2 disabled:cursor-not-allowed disabled:opacity-60"
+			class="border-input bg-background hover:bg-accent focus-visible:ring-ring flex h-9 w-full min-w-0 items-center justify-between gap-2 rounded-lg border px-2.5 text-left text-sm outline-none transition-colors focus-visible:ring-2 disabled:cursor-not-allowed disabled:opacity-60"
 		>
 			<span class="min-w-0 truncate">
 				{selectedName ?? 'Select indicator'}
@@ -96,10 +96,11 @@
 						class="placeholder:text-muted-foreground h-9 w-full bg-transparent text-sm outline-none"
 					/>
 				</div>
-				<Command.List class="overflow-y-auto p-1">
-					{#if filtered.length === 0}
-						<p class="text-muted-foreground px-2 py-5 text-center text-xs">No indicator matches.</p>
-					{:else}
+				<!-- Same shape as the country combobox: Viewport is what the input's
+					 `aria-controls` resolves to, and the empty line is the list's sibling
+					 because `Command.List` IS the listbox. -->
+				<Command.List class="overflow-y-auto">
+					<Command.Viewport class="p-1">
 						{#each filtered as option, index (option.key)}
 							{#if isFirstOfTopic(index)}
 								<p
@@ -128,8 +129,9 @@
 								{/if}
 							</Command.Item>
 						{/each}
-					{/if}
+					</Command.Viewport>
 				</Command.List>
+				<Command.Empty class="py-5">No indicator matches.</Command.Empty>
 			</Command.Root>
 		</Popover.Content>
 	</Popover.Root>

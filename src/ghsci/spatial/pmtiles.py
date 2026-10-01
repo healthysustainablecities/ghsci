@@ -84,6 +84,15 @@ little wall-clock at a real memory cost — London's indicator worker died at
 measured headroom.
 """
 
+PYRAMID_STAGE_WORKERS = 3
+"""How many tippecanoe stages of one pyramid layer run at once.
+
+The stages (one per overview zoom, plus native) are independent and lopsided:
+the native stage and the finest zooms carry the work, and a coarse zoom takes
+about 0.1 s. On London's baked grid, tippecanoe plus tile-join took 18.9 s one
+stage at a time, 12.1 s with two, 10.0 s with three and 14.2 s with four,
+because tippecanoe already threads each stage."""
+
 _WORLD_MERCATOR_M = 40_075_016.686
 
 
@@ -458,67 +467,75 @@ def _build_archive(
                 raise TippecanoeUnavailableError(
                     "tile-join executable not found next to tippecanoe"
                 )
-            parts: list[Path] = []
-            for zoom in range(spec.minzoom, min(PYRAMID_NATIVE_Z, spec.maxzoom + 1)):
-                source = staged(f".z{zoom}.fgb")
-                started = time.perf_counter()
-                project_backend.feature.export_layer_flatgeobuf(
+            # Finest first: each overview level is built from the one below.
+            zooms = range(
+                min(PYRAMID_NATIVE_Z, spec.maxzoom + 1) - 1, spec.minzoom - 1, -1
+            )
+            overviews = [
+                (staged(f".z{z}.fgb"), staged(f".z{z}.pmtiles"), (z, z), f"z{z}")
+                for z in zooms
+            ]
+            started = time.perf_counter()
+            if overviews:
+                project_backend.feature.export_layer_overviews_flatgeobuf(
                     type_slug=spec.type_slug,
-                    output_path=source,
+                    finest_block_m=pyramid_block_m(zooms[0]),
+                    output_paths=[source for source, _, _, _ in overviews],
                     include_observation=spec.include_observation,
                     include_indicators=baked,
-                    aggregate_block_m=pyramid_block_m(zoom),
                 )
-                export_s += time.perf_counter() - started
-                part = staged(f".z{zoom}.pmtiles")
-                started = time.perf_counter()
-                _run_build_tool(
-                    _tippecanoe_command(
-                        executable=executable,
-                        source=source,
-                        output=part,
-                        spec=spec,
-                        zoom_range=(zoom, zoom),
-                    ),
-                    timeout_s=timeout_s,
-                    label=f"{spec.type_slug} z{zoom}",
-                )
-                build_s += time.perf_counter() - started
-                parts.append(part)
+            natives = []
             if spec.maxzoom >= PYRAMID_NATIVE_Z:
                 source = staged(".native.fgb")
-                started = time.perf_counter()
                 project_backend.feature.export_layer_flatgeobuf(
                     type_slug=spec.type_slug,
                     output_path=source,
                     include_observation=spec.include_observation,
                     include_indicators=baked,
                 )
-                export_s += time.perf_counter() - started
-                part = staged(".native.pmtiles")
-                started = time.perf_counter()
+                natives.append(
+                    (
+                        source,
+                        staged(".native.pmtiles"),
+                        (max(spec.minzoom, PYRAMID_NATIVE_Z), spec.maxzoom),
+                        "native",
+                    )
+                )
+            export_s = time.perf_counter() - started
+
+            def build(stage: tuple[Path, Path, tuple[int, int], str]) -> None:
+                source, part, zoom_range, name = stage
                 _run_build_tool(
                     _tippecanoe_command(
                         executable=executable,
                         source=source,
                         output=part,
                         spec=spec,
-                        zoom_range=(max(spec.minzoom, PYRAMID_NATIVE_Z), spec.maxzoom),
+                        zoom_range=zoom_range,
                     ),
                     timeout_s=timeout_s,
-                    label=f"{spec.type_slug} native",
+                    label=f"{spec.type_slug} {name}",
                 )
-                build_s += time.perf_counter() - started
-                parts.append(part)
-            joined = staged(".joined.pmtiles")
+
             started = time.perf_counter()
+            # The longest stages first (native, then the finest overviews), so
+            # they start first and the short ones fill in around them.
+            with ThreadPoolExecutor(
+                max_workers=PYRAMID_STAGE_WORKERS,
+                thread_name_prefix="pmtiles-pyramid",
+            ) as pool:
+                list(pool.map(build, natives + overviews))
+            # Coarsest zoom first, native last, the order tile-join always had.
+            parts = [part for _, part, _, _ in reversed(overviews)]
+            parts += [part for _, part, _, _ in natives]
+            joined = staged(".joined.pmtiles")
             _run_build_tool(
                 [tile_join, "--force", "--no-tile-size-limit", f"--output={joined}"]
                 + [str(part) for part in parts],
                 timeout_s=timeout_s,
                 label=f"{spec.type_slug} tile-join",
             )
-            build_s += time.perf_counter() - started
+            build_s = time.perf_counter() - started
             _durable_replace(joined, destination)
         else:
             source = staged(".fgb")
