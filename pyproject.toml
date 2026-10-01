@@ -353,6 +353,7 @@ root_packages = ["ghsci", "ghsci_server"]
 name = "the api delivery layer is not imported below the delivery layer"
 type = "forbidden"
 source_modules = [
+    "ghsci._code_identity",
     "ghsci._hashing",
     "ghsci._params",
     "ghsci.analytics",

@@ -10,6 +10,14 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
+- Indicator results are recomputed when code they depend on changes outside
+  the indicator package (geodesic-area helpers, network profiles, the storage
+  adapters that read their inputs) or when a numeric or geometry library is
+  upgraded. Before, only the indicator package itself and the spatial core were
+  part of a result's code identity, so such a change could reuse a result the
+  new code would compute differently. The first indicator run after this build
+  recomputes every indicator once.
+
 - Grid cells are reprojected in one batch instead of one at a time. Building a
   grid transformed every cell into EPSG:4326 through a separate call, and the
   off-frame path then transformed every cell again into the raster's CRS; each
