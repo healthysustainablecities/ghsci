@@ -27,12 +27,15 @@ from ghsci.indicators.builtins.composites import (
     sp_daily_living_score,
     sp_walkability_index,
 )
+from ghsci.indicators.idl import IndicatorResultBatch
 
 A, B, C = uuid4(), uuid4(), uuid4()
 
 
-def _values(rows: Any) -> dict[Any, float]:
-    return {r.feature_id: r.value for r in rows}
+def _values(out: Any) -> dict[Any, float]:
+    if isinstance(out, IndicatorResultBatch):
+        return dict(zip(out.feature_ids, out.values, strict=True))
+    return {r.feature_id: r.value for r in out}
 
 
 @pytest.mark.unit
