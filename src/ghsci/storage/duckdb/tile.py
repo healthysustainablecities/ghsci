@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -599,7 +600,6 @@ class DuckdbTileReader:
         output_path: Path,
         include_observation: str | None = None,
         include_indicators: tuple[str, ...] = (),
-        aggregate_block_m: float | None = None,
     ) -> None:
         """Stream a layer from DuckDB/GeoParquet to EPSG:4326 FlatGeobuf.
 
@@ -619,8 +619,6 @@ class DuckdbTileReader:
         output_path.parent.mkdir(parents=True, exist_ok=True)
         if output_path.exists():
             raise FileExistsError(output_path)
-        if aggregate_block_m is not None and type_slug == "network":
-            raise ValueError("aggregate_block_m is not supported for network")
 
         if type_slug == "network":
             source = self._network_source()
@@ -637,45 +635,78 @@ class DuckdbTileReader:
             return
 
         p = self._layer_projection(type_slug, include_observation, include_indicators)
-        obs_join, obs_field, params = p.obs_join, p.obs_field, list(p.obs_params)
-        ind_cte, ind_join, ind_native = p.ind_cte, p.ind_join, p.ind_native
-        ind_member, ind_agg = p.ind_member, p.ind_agg
-        src_crs = p.src_crs
-        if aggregate_block_m is None:
-            sql = (
-                "COPY ("
-                + ind_cte
-                + 'SELECT f.id::VARCHAR AS id, f.name AS "name"'
-                + obs_field
-                + ind_native
-                + ", ST_Transform(f.geometry, ?, 'EPSG:4326', "
-                "always_xy := true) AS geometry "
-                "FROM curated.feature f"
-                + obs_join
-                + ind_join
-                + " WHERE f.is_current = TRUE AND f.type_slug = ?"
-                ") TO ? WITH (FORMAT GDAL, DRIVER 'FlatGeobuf', SRS 'EPSG:4326')"
-            )
-            self._con.execute(
-                sql,
-                [
-                    str(output_path),
-                    src_crs,
-                    *params,
-                    type_slug,
-                ],
-            )
-            return
+        sql = (
+            "COPY ("
+            + p.ind_cte
+            + 'SELECT f.id::VARCHAR AS id, f.name AS "name"'
+            + p.obs_field
+            + p.ind_native
+            + ", ST_Transform(f.geometry, ?, 'EPSG:4326', "
+            "always_xy := true) AS geometry "
+            "FROM curated.feature f"
+            + p.obs_join
+            + p.ind_join
+            + " WHERE f.is_current = TRUE AND f.type_slug = ?"
+            ") TO ? WITH (FORMAT GDAL, DRIVER 'FlatGeobuf', SRS 'EPSG:4326')"
+        )
+        self._con.execute(
+            sql,
+            [str(output_path), p.src_crs, *p.obs_params, type_slug],
+        )
 
+    def export_layer_overviews_flatgeobuf(
+        self,
+        *,
+        type_slug: str,
+        finest_block_m: float,
+        output_paths: Sequence[Path],
+        include_observation: str | None = None,
+        include_indicators: tuple[str, ...] = (),
+    ) -> None:
+        """Each overview level straight from the features, one COPY per level.
+
+        See the port for the representation. Every level re-reads and
+        re-aggregates the features; the PostgreSQL edition builds each level
+        from the one below instead, because there that re-read was most of a
+        London publication."""
+        if type_slug == "network":
+            raise ValueError("overview levels are not supported for network")
+        block = float(finest_block_m)
+        if not block > 0:
+            raise ValueError(f"finest_block_m must be positive: {block!r}")
+        for output_path in output_paths:
+            if output_path.exists():
+                raise FileExistsError(output_path)
+        for level, output_path in enumerate(output_paths):
+            output_path.parent.mkdir(parents=True, exist_ok=True)
+            self._export_overview_level(
+                type_slug=type_slug,
+                output_path=output_path,
+                include_observation=include_observation,
+                include_indicators=include_indicators,
+                block=block * 2**level,
+            )
+
+    def _export_overview_level(
+        self,
+        *,
+        type_slug: str,
+        output_path: Path,
+        include_observation: str | None,
+        include_indicators: tuple[str, ...],
+        block: float,
+    ) -> None:
         # Overview aggregation: group members by the Web-Mercator block their
         # centroid falls in, union the geometry (coverage-exact), keep one
         # member's identity (a REAL feature id — the client's feature-state
         # value join and hover must keep resolving), and average the
         # observation so it stays on the native per-feature scale that the
         # manifest's global percentiles were computed from.
-        block = float(aggregate_block_m)
-        if not block > 0:
-            raise ValueError(f"aggregate_block_m must be positive: {block!r}")
+        p = self._layer_projection(type_slug, include_observation, include_indicators)
+        obs_join, params = p.obs_join, list(p.obs_params)
+        ind_cte, ind_join = p.ind_cte, p.ind_join
+        ind_member, ind_agg = p.ind_member, p.ind_agg
+        src_crs = p.src_crs
         agg_obs = (
             f", avg(obs_value) AS {include_observation}"
             if include_observation is not None
