@@ -38,9 +38,10 @@ defaults (the indicator analogue of the loaders' ``params_by_role``).
 
 **Routing preparation** reads canonical node/edge tables without constructing
 OSMnx/NetworkX. A bounded artifact-content cache shares those tables, then the
-run-scoped routing-prep cache shares one rustworkx graph template, KDTree,
-edge STRtree, and sample-point snap across the ~10 sibling producers. Each
-producer receives only a private native rustworkx copy for super-source routing.
+run-scoped routing-prep cache shares one rustworkx graph, KDTree, edge
+STRtree, and sample-point snap across the ~10 sibling producers, and each
+destination category is routed once for all of them
+(``nearest_destination_field``). Nothing mutates the shared graph.
 
 **Null metrics**: a sample point with no destination reachable within the search
 radius (or a category with zero destinations in the AOI) yields a
@@ -54,8 +55,9 @@ from __future__ import annotations
 
 import logging
 import math
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import Any, cast
 
 import shapely.geometry
@@ -72,7 +74,6 @@ from ghsci.indicators.builtins._accessibility_config import (
     _DestSpec,
 )
 from ghsci.indicators.builtins._accessibility_core import (
-    _batch_nearest_distance,
     _build_edge_index_tables,
     _build_rx_network_tables,
     _EdgeIndex,
@@ -85,6 +86,8 @@ from ghsci.indicators.builtins._accessibility_core import (
     _snap_points_to_nodes,
     _SPEndpoints,
     iter_reachable_pair_blocks,
+    nearest_destination_distances,
+    reached_distances,
 )
 from ghsci.indicators.builtins._factory import KernelBody, register_from_table
 from ghsci.indicators.idl import (
@@ -113,7 +116,7 @@ def _routing_structures(
 
     The KDTree snaps ORIGINS (sample points, which sit on the network); the edge index
     snaps DESTINATIONS to their nearest edge so the walk along the street to the door can
-    be charged (see ``_batch_nearest_distance``).
+    be charged (see ``nearest_destination_distances``).
 
     Canonical tables are memoized at artifact-content level. No OSMnx graph or
     NetworkX dictionaries are built. The rustworkx graph, KDTree, and edge
@@ -160,9 +163,8 @@ class _RoutingCtx:
 @dataclass(frozen=True)
 class _SharedRoutingPrep:
     """The immutable, expensive prep every routing producer shares: the
-    rustworkx TEMPLATE graph (never routed on directly — each producer takes a
-    native ``copy()`` so the multi-source super-source mutation in
-    ``_batch_nearest_distance`` stays private), the KDTree, the node-id map,
+    rustworkx routing graph (read-only: searches run on its cached CSR and
+    nothing mutates it), the KDTree, the node-id map,
     the edge index, the snapped sample points and their endpoint metadata.
     All fields are read-only by construction (tuples / read-only proxies /
     scipy KDTree, whose queries are thread-safe)."""
@@ -306,8 +308,8 @@ def _prepare_routing(
     policy: Any = None,
 ) -> _RoutingCtx | None:
     """Shared kernel prologue for both the distance and density producers:
-    locate the ``network`` sentinel, reuse (or build once) the shared routing
-    prep, and hand this producer a private rustworkx copy. Returns ``None``
+    locate the ``network`` sentinel and reuse (or build once) the shared
+    routing prep. Returns ``None``
     when the sentinel, the network nodes, or the sample points are absent —
     the producer then yields nothing (its result_set is empty-but-succeeded)."""
     from ghsci.performance import task_performance_phase
@@ -332,9 +334,7 @@ def _prepare_routing(
         return _RoutingCtx(
             sentinel=sentinel,
             network=network,
-            # Native structure copy (payload dicts shared read-only): the
-            # producer's super-source add/remove mutates only its own copy.
-            rx_graph=shared.rx_template.copy(),
+            rx_graph=shared.rx_template,
             kdtree=shared.kdtree,
             edge_index=shared.edge_index,
             sp_node_ids=list(shared.sp_node_ids),
@@ -683,45 +683,35 @@ def _distance_kernel(
     # getattr, not attribute access: direct kernel calls pass partial context
     # fakes (a supported test pattern) and a missing policy means legacy_v0.
     policy = getattr(kernel_ctx, "methodology", None)
-    ctx = _prepare_routing(
-        inputs,
-        None if kernel_ctx is None else kernel_ctx.shared_artifacts,
-        policy=policy,
-    )
+    shared_artifacts = None if kernel_ctx is None else kernel_ctx.shared_artifacts
+    ctx = _prepare_routing(inputs, shared_artifacts, policy=policy)
     if ctx is None:
         return
 
-    stats: dict[str, int] = {}
-    destinations = list(
-        _filter_destinations(
-            inputs["destinations"],
-            dest,
-            _CURATED_CRS,
-            ctx.net_crs,
-            edge_index=ctx.edge_index,
-            policy=policy,
-            stats=stats,
-        )
+    field = nearest_destination_field(
+        network_key=str(ctx.sentinel.attributes_json.get("artifact_sha256", "")),
+        rx_graph=ctx.rx_graph,
+        edge_index=ctx.edge_index,
+        network_crs=ctx.net_crs,
+        destination_rows=inputs["destinations"],
+        destination=dest,
+        max_distance_m=params.accessibility_distance_m,
+        policy=policy,
+        shared_artifacts=shared_artifacts,
     )
+    stats = field.stats
     entry_lineage = _entry_model_lineage(stats)
     entry_quality: QualityFlag = (
         "low_coverage" if _entry_model_all_fallback(stats) else "ok"
     )
-    if not destinations:
+    if not field.found:
         # No destinations of this category in the AOI (e.g. a no-GTFS project
         # has no pt_stop features) → null on every sample point.
         for sp_id, _node_id in ctx.sp_node_ids:
             yield _null_row(sp_id, reason="no_destination_in_aoi")
         return
 
-    distances = _batch_nearest_distance(
-        rx_graph=ctx.rx_graph,
-        edge_index=ctx.edge_index,
-        destinations=destinations,
-        max_distance_m=params.accessibility_distance_m,
-        policy=policy,
-        stats=stats,
-    )
+    distances = field.node_distances()
     unsnapped = stats.get("unsnapped_destinations", 0)
     two_node = params.sample_point_snap == "two_node_interpolation"
     for sp_id, node_id in ctx.sp_node_ids:
@@ -753,7 +743,90 @@ def _distance_kernel(
             )
 
 
-def _entry_model_lineage(stats: dict[str, int] | None) -> dict[str, Any]:
+@dataclass(frozen=True)
+class DestinationField:
+    """One destination category routed over one network.
+
+    ``distances`` is a read-only float64 array over the graph's nodes — the
+    distance to the category's nearest destination, ``inf`` beyond reach — and
+    ``stats`` carries the counts producers put into lineage (entry model,
+    unsnapped destinations). ``found`` is False when the category has no
+    destination in the AOI at all, which producers report differently from
+    "none within reach"; ``distances`` is then ``None``."""
+
+    found: bool
+    distances: Any
+    stats: Mapping[str, int]
+
+    def node_distances(self) -> dict[int, float]:
+        """``{node: distance}`` within reach, as the consumer's own dict: the
+        shared field stays a compact array for the whole phase."""
+        return reached_distances(self.distances)
+
+
+def nearest_destination_field(
+    *,
+    network_key: str,
+    rx_graph: Any,
+    edge_index: _EdgeIndex,
+    network_crs: str,
+    destination_rows: list[Any],
+    destination: _DestSpec,
+    max_distance_m: float,
+    policy: Any,
+    shared_artifacts: RunScopedArtifactCache | None,
+) -> DestinationField:
+    """The category's nearest-destination field, computed once per run.
+
+    The sample-point producer and the grid producer of a category ask the same
+    question — same network, destinations, radius and methodology — and differ
+    only in how they read the answer at their origins. Each used to prepare the
+    destinations and run the search itself: on London, four of the five
+    categories were routed twice, open-space entry points generated twice.
+
+    ``destination_rows`` is keyed by identity: the resolver shares one frozen
+    input object per feature type across the phase, as ``routing_prep`` relies
+    on too. The methodology enters by version, like the other shared routing
+    artifacts, because one run has exactly one."""
+
+    def compute() -> DestinationField:
+        stats: dict[str, int] = {}
+        destinations = list(
+            _filter_destinations(
+                destination_rows,
+                destination,
+                _CURATED_CRS,
+                network_crs,
+                edge_index=edge_index,
+                policy=policy,
+                stats=stats,
+            )
+        )
+        if not destinations:
+            return DestinationField(False, None, MappingProxyType(stats))
+        distances = nearest_destination_distances(
+            rx_graph=rx_graph,
+            edge_index=edge_index,
+            destinations=destinations,
+            max_distance_m=max_distance_m,
+            policy=policy,
+            stats=stats,
+        )
+        return DestinationField(True, distances, MappingProxyType(stats))
+
+    if shared_artifacts is None:
+        return compute()
+    key = (
+        network_key,
+        id(destination_rows),
+        destination,
+        float(max_distance_m),
+        getattr(policy, "version", None),
+    )
+    return shared_artifacts.get_or_compute("nearest_destination", key, compute)
+
+
+def _entry_model_lineage(stats: Mapping[str, int] | None) -> dict[str, Any]:
     """Per-category entry-model counts for row lineage (v1 polygon
     destinations only; empty otherwise)."""
     if not stats or not stats.get("entry_polygons"):
@@ -766,7 +839,7 @@ def _entry_model_lineage(stats: dict[str, int] | None) -> dict[str, Any]:
     }
 
 
-def _entry_model_all_fallback(stats: dict[str, int] | None) -> bool:
+def _entry_model_all_fallback(stats: Mapping[str, int] | None) -> bool:
     """True when EVERY polygon destination of the category took the sampled-
     boundary fallback — no routable edge crosses any of them, so the category's
     access is entirely the low-confidence model and its rows say so."""

@@ -73,8 +73,9 @@ therefore deliberately separate and documented in code.
 
 There is one graph build, one node index, and one edge index per network
 artifact in an indicator phase. Grid and pedestrian origin supports reuse those
-immutable structures. Each producer copies only the native routing graph before
-adding its temporary super-source.
+immutable structures. Each destination category is routed once per phase, on
+the graph's cached CSR, and that field is shared by both origin supports;
+nothing mutates the graph.
 
 ## Result semantics
 

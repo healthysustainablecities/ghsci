@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import logging
 import math
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -73,10 +73,14 @@ def _build_rx_network_tables(
     import rustworkx as rx
     from scipy.spatial import KDTree
 
+    # ``attrs={}`` rather than the default ``None``: a rustworkx ``copy()``
+    # shares the attrs dict by reference, so the routing CSR cached there
+    # (``_reach_csr_arrays``) is built once per network and reused by every
+    # producer's copy instead of once per copy.
     rx_graph = (
-        rx.PyGraph(multigraph=False)
+        rx.PyGraph(multigraph=False, attrs={})
         if bidirectional
-        else rx.PyDiGraph(multigraph=False)
+        else rx.PyDiGraph(multigraph=False, attrs={})
     )
     nid_to_idx: dict[Any, int] = {}
     coords: list[tuple[float, float]] = []
@@ -321,17 +325,29 @@ def _snap_points_to_edges(
     scale_units = bool(policy is not None and policy.offset_unit_scaling)
     cap = policy.max_snap_m if policy is not None else None
     nearest = np.atleast_1d(edge_index.tree.nearest(points))
+    # One GEOS call per operation over the whole batch, the same operations
+    # the per-destination loop made, so every offset is bit-identical. Open
+    # spaces expand to ~178k London entry points, where the loop cost 1.4 s.
+    # ``fmax`` mirrors the builtin ``max(0.0, x)``, including for a NaN ``x``.
+    targets = np.asarray(points, dtype=object)
+    edges = np.asarray(edge_index.geoms, dtype=object)[nearest]
+    alongs = np.fmax(0.0, shapely.line_locate_point(edges, targets))
+    far_offsets = np.fmax(0.0, np.asarray(edge_index.lengths)[nearest] - alongs)
+    connectors = (
+        shapely.distance(targets, shapely.line_interpolate_point(edges, alongs))
+        if charge or cap is not None
+        else np.zeros(len(targets))
+    )
     snaps: list[_DestSnap | None] = []
-    for pt, ei in zip(points, nearest, strict=True):
-        i = int(ei)
-        geom = edge_index.geoms[i]
+    for i, along, n2_off, connector in zip(
+        nearest.tolist(),
+        alongs.tolist(),
+        far_offsets.tolist(),
+        connectors.tolist(),
+        strict=True,
+    ):
         n1, n2 = edge_index.endpoints[i]
-        along = max(0.0, float(geom.project(pt)))
         n1_off = along
-        n2_off = max(0.0, edge_index.lengths[i] - along)
-        connector = 0.0
-        if charge or cap is not None:
-            connector = float(pt.distance(geom.interpolate(along)))
         if cap is not None and connector > cap:
             snaps.append(None)
             continue
@@ -426,7 +442,7 @@ def connect_points_to_network(
 
 def distance_from_network_location(
     location: NetworkLocation,
-    node_distances: dict[int, float],
+    node_distances: Mapping[int, float],
 ) -> float | None:
     """Shortest destination distance from a connected analytical origin."""
     candidates: list[float] = []
@@ -465,7 +481,7 @@ def _points_near_network(
 
 
 def _interpolate_distance(
-    endpoints: _SPEndpoints, node_distances: dict[int, float]
+    endpoints: _SPEndpoints, node_distances: Mapping[int, float]
 ) -> float | None:
     """Legacy two-node distance interpolation (``setup_sp.create_full_nodes``):
     a coincident endpoint (offset 0) uses that node's nearest-destination
@@ -525,7 +541,44 @@ def _batch_nearest_distance(
     policy: Any = None,
     stats: dict[str, int] | None = None,
 ) -> dict[int, float]:
+    """``{node: distance}`` for every node within reach of a destination: the
+    mapping form of :func:`nearest_destination_distances`, for callers that look
+    nodes up one at a time."""
+    return reached_distances(
+        nearest_destination_distances(
+            rx_graph=rx_graph,
+            edge_index=edge_index,
+            destinations=destinations,
+            max_distance_m=max_distance_m,
+            policy=policy,
+            stats=stats,
+        )
+    )
+
+
+def reached_distances(distances: Any) -> dict[int, float]:
+    """``{node: distance}`` for the finite entries of a per-node distance array."""
+    import numpy as np
+
+    reached = np.flatnonzero(np.isfinite(distances))
+    return dict(zip(reached.tolist(), distances[reached].tolist(), strict=True))
+
+
+def nearest_destination_distances(
+    *,
+    rx_graph: Any,
+    edge_index: _EdgeIndex,
+    destinations: list[shapely.geometry.Point],
+    max_distance_m: float,
+    policy: Any = None,
+    stats: dict[str, int] | None = None,
+) -> Any:
     """Multi-source Dijkstra to the nearest destination, **charging the last leg**.
+
+    Returns a float64 array over the graph's nodes: the distance to the nearest
+    destination, ``inf`` where none is within ``max_distance_m``. A dense array
+    is 5 MB on London's 617k nodes, against ~60 MB for the same distances as a
+    dict of boxed floats — which matters once a run keeps one per category.
 
     Each destination snaps to its nearest network EDGE and seeds the virtual super-source
     with TWO edges — one to each endpoint node, weighted by the along-edge walk from that
@@ -545,9 +598,9 @@ def _batch_nearest_distance(
     (whose long coastal/ravine perimeters sit far from any intersection). That is the whole
     of the +1 % on the GTFS access scores and the +16.5 % on ``open_space_large``.
 
-    Offsets are folded with MIN per node: ``rx.PyGraph(multigraph=False)`` REPLACES a
-    duplicate edge rather than keeping both, so two destinations seeding the same node must
-    be reduced here or one silently overwrites the other.
+    Offsets are folded with MIN per node, so the super-source carries exactly one arc
+    per seeded node: two destinations seeding the same node reach it at the nearer one's
+    offset.
 
     ``max_distance_m`` now bounds ``offset + network_distance``, whereas legacy bounds
     ``pgr_drivingDistance`` on the network distance ALONE and adds the offset afterwards —
@@ -557,18 +610,27 @@ def _batch_nearest_distance(
     does the NULL. It is observable only in raw ``sp_distance_*_m`` values inside the band
     ``(max_distance_m, max_distance_m + offset]``, which no rollup consumes.
 
-    The mutate-then-restore (try/finally) leaves ``rx_graph`` exactly as it was found.
+    The search is ``scipy.sparse.csgraph.dijkstra`` from a virtual super-source
+    appended to the routing CSR as one extra row, never a mutation of
+    ``rx_graph``. It replaced a rustworkx ``dijkstra_search`` that called back
+    into a Python visitor for every settled node: on London the five
+    destination categories took 0.5-12.7 s each that way and 0.08-0.10 s here,
+    with identical reached sets and distances. ``limit`` is inclusive, as the
+    visitor's ``distance > cutoff`` pruning was.
 
     ``policy`` (a ``MethodologyPolicy``) governs how destinations snap — see
     ``_snap_points_to_edges``; destinations it rejects (connector beyond
     ``max_snap_m``) are counted into ``stats["unsnapped_destinations"]`` when a
     dict is supplied, so the caller can put the count into lineage."""
+    import numpy as np
+
     snapped = _snap_points_to_edges(edge_index, destinations, policy)
     snaps = [snap for snap in snapped if snap is not None]
     if stats is not None:
         stats["unsnapped_destinations"] = len(snapped) - len(snaps)
+    node_count = rx_graph.num_nodes()
     if not snaps:
-        return {}
+        return np.full(node_count, np.inf)
 
     seed_offsets: dict[int, float] = {}
     for snap in snaps:
@@ -582,45 +644,39 @@ def _batch_nearest_distance(
             if current is None or offset < current:
                 seed_offsets[node_idx] = offset
 
+    from scipy.sparse import csr_matrix
+    from scipy.sparse.csgraph import dijkstra
+
     # A destination-seeded search answers "how far is a destination FROM each
     # node" — which on a directed graph is the wrong question: the journey runs
     # origin → destination. Searching the TRANSPOSE from the same seeds answers
     # the right one, because a path on the transpose is its original reversed.
     # For the symmetric pedestrian graph the two coincide, so nothing changes.
-    search_graph = _reverse_graph(rx_graph) if is_directed_graph(rx_graph) else rx_graph
-
-    super_idx = search_graph.add_node({"super_source": True})
-    super_edge_indices: list[int] = []
-    for node_idx, offset in seed_offsets.items():
-        super_edge_indices.append(search_graph.add_edge(super_idx, node_idx, offset))
-    try:
-        distances = _bounded_dijkstra_distances(
-            search_graph, [super_idx], max_distance_m
-        )
-    finally:
-        for eidx in super_edge_indices:
-            search_graph.remove_edge_from_index(eidx)
-        search_graph.remove_node(super_idx)
-
-    distances.pop(super_idx, None)
-    return distances
-
-
-def _reverse_graph(rx_graph: Any) -> Any:
-    """The transpose of a directed routing graph, node indices preserved.
-
-    Built per call rather than cached on the graph: each producer already
-    routes on its own ``rx_template.copy()``, and an O(E) rebuild is far
-    cheaper than reasoning about a mutable cache shared with the super-source
-    surgery the caller performs."""
-    import rustworkx as rx
-
-    reversed_graph = rx.PyDiGraph(multigraph=False)
-    reversed_graph.add_nodes_from([None] * rx_graph.num_nodes())
-    reversed_graph.add_edges_from(
-        [(v, u, weight) for u, v, weight in rx_graph.weighted_edge_list()]
+    csr = _reach_csr_arrays(rx_graph, reverse=is_directed_graph(rx_graph))
+    if csr is None:
+        indptr = np.zeros(node_count + 1, dtype=np.int32)
+        indices = np.empty(0, dtype=np.int32)
+        weights = np.empty(0, dtype=np.float64)
+    else:
+        indptr, indices, weights = csr
+    seed_nodes = np.fromiter(seed_offsets, dtype=np.int32, count=len(seed_offsets))
+    seed_costs = np.fromiter(
+        seed_offsets.values(), dtype=np.float64, count=len(seed_offsets)
     )
-    return reversed_graph
+    super_source = node_count
+    graph = csr_matrix(
+        (
+            np.concatenate([weights, seed_costs]),
+            np.concatenate([indices, seed_nodes]),
+            np.append(indptr, indptr[-1] + seed_nodes.size),
+        ),
+        shape=(node_count + 1, node_count + 1),
+    )
+    distances = dijkstra(
+        graph, directed=True, indices=super_source, limit=max_distance_m
+    )[:node_count]
+    distances.setflags(write=False)
+    return distances
 
 
 def _reachable_nodes(
@@ -1193,12 +1249,9 @@ def _cutoff_visitor_cls() -> Any:
             def discover_vertex(self, v: int, distance: float) -> None:
                 if distance > self.cutoff:
                     raise PruneSearch
-                # Cancellation granularity for the ONE search the grid access
-                # kernels run (a metro super-source search discovers hundreds
-                # of thousands of vertices; without this an in-flight search
-                # pinned a cancelled run — the exact failure _abort.py exists
-                # for, which until now only the density block iterators
-                # honoured). Checked at the START of every 1024-discovery
+                # Cancellation granularity inside a search (without it an
+                # in-flight search pinned a cancelled run — the exact failure
+                # _abort.py exists for). Checked at the START of every 1024-discovery
                 # window — same per-callback cost (one compare + increment),
                 # and a cancelled search dies on its next discovery instead of
                 # up to 1023 later; IndicatorAbortedError propagates out of
@@ -1271,4 +1324,6 @@ __all__ = [
     "_snap_points_to_nodes",
     "connect_points_to_network",
     "distance_from_network_location",
+    "nearest_destination_distances",
+    "reached_distances",
 ]
