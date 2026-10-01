@@ -148,8 +148,12 @@ class PostgresFeatureRelationshipRepository:
                 conn, {str(w.child_feature_id) for w in writes}
             )
 
-            transitive = [w for w in writes if _is_transitive(w.relationship_kind)]
-            proximity = [w for w in writes if not _is_transitive(w.relationship_kind)]
+            # An edge already current exactly as written is kept, as in the
+            # columnar apply; only the others are retired and re-inserted.
+            kept = self._current_identical(conn, writes)
+            fresh = [w for i, w in enumerate(writes) if i not in kept]
+            transitive = [w for w in fresh if _is_transitive(w.relationship_kind)]
+            proximity = [w for w in fresh if not _is_transitive(w.relationship_kind)]
             inserted: list[str] = []
             if proximity:
                 inserted.extend(self._handle_proximity(conn, proximity, now))
@@ -162,8 +166,11 @@ class PostgresFeatureRelationshipRepository:
             # bulk_insert_features while their edges linger current. Safe here
             # because the runner writes features before relationships in one
             # batch, and the rows just inserted have validated-current endpoints.
+            changed_kinds = {w.relationship_kind for w in fresh}
             for kind in {w.relationship_kind for w in writes}:
-                self._retire_orphan_endpoints(conn, now, kind=kind)
+                if self._retire_orphan_endpoints(conn, now, kind=kind):
+                    changed_kinds.add(kind)
+            # A generation moves only when its rows did.
             bump_generations(
                 conn,
                 self._project_id,
@@ -172,17 +179,47 @@ class PostgresFeatureRelationshipRepository:
                         child_types[str(w.child_feature_id)], w.relationship_kind
                     )
                     for w in writes
+                    if w.relationship_kind in changed_kinds
                 ),
             )
-            if not inserted:
+            ids = inserted + [kept[i] for i in sorted(kept)]
+            if not ids:
                 return []
             with dict_cursor(conn) as cur:
                 cur.execute(
                     f"SELECT {_COLUMNS} FROM feature_relationship WHERE id = ANY(%s)",
-                    (inserted,),
+                    (ids,),
                 )
                 by_id = {str(r["id"]): r for r in cur.fetchall()}
-        return [_row(by_id[i]) for i in inserted]
+        return [_row(by_id[i]) for i in ids]
+
+    def _current_identical(
+        self, conn: Any, writes: list[RelationshipWrite]
+    ) -> dict[int, str]:
+        """Write index -> id of the baseline edge that is already current
+        exactly as written: endpoints, kind, metric, distance and metadata."""
+        rows = conn.execute(
+            "SELECT u.idx, r.id FROM unnest(%s::uuid[], %s::uuid[], "
+            "%s::relationship_kind[], %s::relationship_metric[], "
+            "%s::double precision[], %s::jsonb[]) WITH ORDINALITY "
+            "AS u(parent, child, kind, metric, distance_m, metadata, idx) "
+            "JOIN feature_relationship r ON r.project_id = %s AND r.is_current "
+            "AND r.scenario_id IS NULL AND r.relationship_kind = u.kind "
+            "AND r.child_feature_id = u.child AND r.parent_feature_id = u.parent "
+            "WHERE r.relationship_metric IS NOT DISTINCT FROM u.metric "
+            "AND r.distance_m IS NOT DISTINCT FROM u.distance_m "
+            "AND NOT r.is_removal AND r.metadata_json = u.metadata",
+            (
+                [str(w.parent_feature_id) for w in writes],
+                [str(w.child_feature_id) for w in writes],
+                [w.relationship_kind for w in writes],
+                [w.relationship_metric for w in writes],
+                [w.distance_m for w in writes],
+                [Jsonb(w.metadata_json or {}) for w in writes],
+                self._project_id,
+            ),
+        ).fetchall()
+        return {int(idx) - 1: str(rid) for idx, rid in rows}
 
     def retire_current_for_retired_features(self) -> int:
         with self._connections.connection() as conn:

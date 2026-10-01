@@ -150,6 +150,18 @@ def test_observation_and_relationship_generations_are_scoped(
             )
             != digest_a
         )
+        # An identical re-upsert keeps the row, so its lineage digest holds, as
+        # a feature's already does (test above).
+        lineage_a = pb.observation.digest_current_observations(
+            attribute_key="a", feature_type_slug="sample_point"
+        )
+        pb.observation.bulk_upsert_current_observations([observation("a", 3.0)])
+        assert (
+            pb.observation.digest_current_observations(
+                attribute_key="a", feature_type_slug="sample_point"
+            )
+            == lineage_a
+        )
 
         containment = RelationshipWrite(
             parent_feature_id=grid.id,
@@ -180,7 +192,32 @@ def test_observation_and_relationship_generations_are_scoped(
             )
             == rel_digest
         )
+        # An identical re-upsert keeps the edge and its digest; a containment
+        # edge that actually moves changes it.
         pb.feature_relationship.bulk_upsert_current_relationships([containment])
+        assert (
+            pb.feature_relationship.digest_current_relationship_lineage(
+                relationship_kind="spatial_containment",
+                child_type_slug="sample_point",
+            )
+            == rel_digest
+        )
+        [other_grid] = pb.feature.bulk_insert_features(
+            [
+                FeatureWrite(
+                    feature_type_id=grid.feature_type_id,
+                    type_slug="grid_cell",
+                    source_id=source.id,
+                    ingestion_run_id=run.id,
+                    geometry_wkb_hex=_POINT,
+                    source_record_ref="other_grid",
+                    valid_from=_NOW,
+                )
+            ]
+        )
+        pb.feature_relationship.bulk_upsert_current_relationships(
+            [containment.model_copy(update={"parent_feature_id": other_grid.id})]
+        )
         assert (
             pb.feature_relationship.digest_current_relationship_lineage(
                 relationship_kind="spatial_containment",

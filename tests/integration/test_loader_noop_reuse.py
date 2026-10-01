@@ -138,10 +138,7 @@ def test_identical_reapply_is_a_true_noop(
     after = _canonical_ids(project_backend)
 
     # THE gate: identical re-apply leaves every canonical id untouched.
-    # Observation/relationship ids used to be reissued as fresh uuid4s on
-    # every re-apply — id equality is only possible via the no-op path
-    # (the rewrite path cannot preserve them). And no write after the first
-    # run's two: both loaders took the no-op path.
+    # And no write after the first run's two: both loaders took the no-op path.
     assert after == before
     assert len(applies) == 2
 
@@ -195,8 +192,7 @@ def test_corrupt_manifest_falls_back_to_full_recompute(
     backends: tuple[Any, Any, ProjectId], tmp_path: Path
 ) -> None:
     """A manifest that fails validation must NEVER be trusted: the re-apply
-    takes the full recompute path (observable as the old id churn) and still
-    reaches the correct end state."""
+    takes the full recompute path and still reaches the correct end state."""
     global_backend, project_backend, _ = backends
 
     first = _orchestrator(backends, tmp_path, "scratch-1").run()
@@ -213,10 +209,12 @@ def test_corrupt_manifest_falls_back_to_full_recompute(
     assert second.status == "succeeded"
     after = _canonical_ids(project_backend)
 
-    # Full path ran: observations were retired + reinserted with fresh ids
-    # (the pre-manifest behaviour), features stayed stable (deterministic
-    # uuid5 + content no-op), and the row counts are unchanged.
-    assert after["features"] == before["features"]
-    assert after["observations"] != before["observations"]
-    assert len(after["observations"]) == len(before["observations"])
-    assert len(after["relationships"]) == len(before["relationships"])
+    # Full path ran: it recorded a fresh manifest over the one it could not
+    # trust. The data is identical, so the apply kept every row rather than
+    # re-issuing it, and the end state is exactly the original.
+    manifests = project_backend._con.execute(
+        "SELECT feature_digests_json FROM catalog.loader_output_manifest"
+    ).fetchall()
+    assert manifests
+    assert all("corrupt" not in str(row[0]) for row in manifests)
+    assert after == before

@@ -111,6 +111,16 @@ class DuckdbObservationRepository:
                 self._con, (w.feature_id for w in writes)
             )
 
+            # An identical current observation is kept, as in the columnar
+            # apply: re-issuing it only re-stamped the run that last derived it.
+            kept = _current_identical(self._con, writes)
+            new_id_of = {
+                i: str(new_row_id()) for i in range(len(writes)) if i not in kept
+            }
+            ids = [kept.get(i) or new_id_of[i] for i in range(len(writes))]
+            writes_in = writes
+            writes = [writes_in[i] for i in new_id_of]
+
             # Batched retire: one UPDATE per unique attribute_key
             # filtering by feature_id IN (...). Per-row UPDATEs were
             # 50% of the previous cost (per-indicator benchmark on
@@ -142,38 +152,43 @@ class DuckdbObservationRepository:
             # vectorized C with one bind per column instead of one per
             # row-tuple — 5-10x faster on Las Palmas-scale bulk loads.
             n = len(writes)
-            chunk_ids = [str(new_row_id()) for _ in writes]
+            chunk_ids = list(new_id_of.values())
             new_ids.extend(chunk_ids)
-            bulk_insert_arrow(
-                self._con,
-                relation="_obs_bulk_insert",
-                columns={
-                    "id": chunk_ids,
-                    "feature_id": [str(w.feature_id) for w in writes],
-                    "source_id": [str(w.source_id) for w in writes],
-                    "ingestion_run_id": [str(w.ingestion_run_id) for w in writes],
-                    "attribute_key": [w.attribute_key for w in writes],
-                    "value_type": [w.value_type for w in writes],
-                    "value_numeric": [w.value_numeric for w in writes],
-                    "value_text": [w.value_text for w in writes],
-                    "value_json": [
-                        json.dumps(w.value_json) if w.value_json is not None else None
-                        for w in writes
-                    ],
-                    "unit": [w.unit for w in writes],
-                    "quality_flag": [w.quality_flag for w in writes],
-                    "confidence": [w.confidence for w in writes],
-                    "lineage_json": [json.dumps(w.lineage_json or {}) for w in writes],
-                    "valid_from": [w.valid_from for w in writes],
-                    "valid_to": [None] * n,
-                    "is_current": [True] * n,
-                    "created_at": [now] * n,
-                },
-                insert_sql=(
-                    f"INSERT INTO curated.observation ({_BASE_COLUMNS}) "
-                    f"SELECT {_BASE_COLUMNS} FROM _obs_bulk_insert"
-                ),
-            )
+            if n:
+                bulk_insert_arrow(
+                    self._con,
+                    relation="_obs_bulk_insert",
+                    columns={
+                        "id": chunk_ids,
+                        "feature_id": [str(w.feature_id) for w in writes],
+                        "source_id": [str(w.source_id) for w in writes],
+                        "ingestion_run_id": [str(w.ingestion_run_id) for w in writes],
+                        "attribute_key": [w.attribute_key for w in writes],
+                        "value_type": [w.value_type for w in writes],
+                        "value_numeric": [w.value_numeric for w in writes],
+                        "value_text": [w.value_text for w in writes],
+                        "value_json": [
+                            json.dumps(w.value_json)
+                            if w.value_json is not None
+                            else None
+                            for w in writes
+                        ],
+                        "unit": [w.unit for w in writes],
+                        "quality_flag": [w.quality_flag for w in writes],
+                        "confidence": [w.confidence for w in writes],
+                        "lineage_json": [
+                            json.dumps(w.lineage_json or {}) for w in writes
+                        ],
+                        "valid_from": [w.valid_from for w in writes],
+                        "valid_to": [None] * n,
+                        "is_current": [True] * n,
+                        "created_at": [now] * n,
+                    },
+                    insert_sql=(
+                        f"INSERT INTO curated.observation ({_BASE_COLUMNS}) "
+                        f"SELECT {_BASE_COLUMNS} FROM _obs_bulk_insert"
+                    ),
+                )
             # Provenance lands in its satellite (migration 0015). Empty lineage
             # is not stored: the readers coalesce a missing row to `{}`, so a row
             # per observation would cost a write to say nothing.
@@ -208,18 +223,18 @@ class DuckdbObservationRepository:
                 ),
             )
 
-        if not new_ids:
+        if not ids:
             return []
-        ph = placeholders(len(new_ids))
+        ph = placeholders(len(ids))
         dicts = fetch_all_dicts(
             self._con.execute(
                 f"SELECT {_COLUMNS} FROM curated.observation o "
                 f"{_LINEAGE_JOIN} WHERE o.id IN ({ph})",
-                new_ids,
+                ids,
             )
         )
         by_id = {str(d["id"]): d for d in dicts}
-        return [_row_from_dict(by_id[i]) for i in new_ids]
+        return [_row_from_dict(by_id[i]) for i in ids]
 
     def retire_current_for_retired_features(self) -> int:
         """Retire current observations whose feature row is no longer current;
@@ -498,6 +513,66 @@ class DuckdbObservationRepository:
             f"ROW_GROUP_SIZE {PARQUET_ROW_GROUP_SIZE})",
             [str(output_path)],
         )
+
+
+def _current_identical(con: Any, writes: list[ObservationWrite]) -> dict[int, str]:
+    """Write index -> id of the current observation that already says exactly
+    what the write says: value, type, unit, flag, confidence, source and
+    lineage. Values and lineage compare as the JSON text this writer stores, so
+    a key order that differs re-issues the row, which is the safe direction."""
+    import pyarrow as pa
+
+    con.register(
+        "_obs_cmp",
+        pa.table(
+            {
+                "idx": list(range(len(writes))),
+                "feature_id": [str(w.feature_id) for w in writes],
+                "attribute_key": [w.attribute_key for w in writes],
+                "source_id": [str(w.source_id) for w in writes],
+                "value_type": [w.value_type for w in writes],
+                "value_numeric": pa.array(
+                    [w.value_numeric for w in writes], type=pa.float64()
+                ),
+                "value_text": pa.array(
+                    [w.value_text for w in writes], type=pa.string()
+                ),
+                "value_json": pa.array(
+                    [
+                        json.dumps(w.value_json) if w.value_json is not None else None
+                        for w in writes
+                    ],
+                    type=pa.string(),
+                ),
+                "unit": pa.array([w.unit for w in writes], type=pa.string()),
+                "quality_flag": [w.quality_flag for w in writes],
+                "confidence": pa.array(
+                    [w.confidence for w in writes], type=pa.float64()
+                ),
+                "lineage_json": [json.dumps(w.lineage_json or {}) for w in writes],
+            }
+        ),
+    )
+    try:
+        rows = con.execute(
+            "SELECT c.idx, CAST(o.id AS VARCHAR) FROM _obs_cmp c "
+            "JOIN curated.observation o ON o.is_current = TRUE "
+            "AND o.feature_id = CAST(c.feature_id AS UUID) "
+            "AND o.attribute_key = c.attribute_key "
+            "LEFT JOIN curated.observation_lineage l ON l.observation_id = o.id "
+            "WHERE CAST(o.source_id AS VARCHAR) = c.source_id "
+            "AND o.value_type = c.value_type "
+            "AND o.value_numeric IS NOT DISTINCT FROM c.value_numeric "
+            "AND o.value_text IS NOT DISTINCT FROM c.value_text "
+            "AND CAST(o.value_json AS VARCHAR) IS NOT DISTINCT FROM c.value_json "
+            "AND o.unit IS NOT DISTINCT FROM c.unit "
+            "AND o.quality_flag IS NOT DISTINCT FROM c.quality_flag "
+            "AND o.confidence IS NOT DISTINCT FROM c.confidence "
+            "AND coalesce(CAST(l.lineage_json AS VARCHAR), '{}') = c.lineage_json"
+        ).fetchall()
+    finally:
+        con.unregister("_obs_cmp")
+    return {int(idx): oid for idx, oid in rows}
 
 
 __all__ = ["DuckdbObservationRepository"]
