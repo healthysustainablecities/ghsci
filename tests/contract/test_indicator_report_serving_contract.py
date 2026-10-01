@@ -554,6 +554,33 @@ def test_write_columnar_batch_and_complete(project_backend: Any) -> None:
 
 
 @pytest.mark.contract
+def test_columnar_batch_rejects_an_unknown_feature_id(project_backend: Any) -> None:
+    """The existence check is the only thing refusing a result for a feature
+    that is not there: neither engine has a foreign key on ``feature_id``. One
+    bad id fails the whole batch, and nothing is written."""
+    _seed_indicator(project_backend)
+    feat_id, _, _, _ = _seed_feature(project_backend)
+    rs = _open_set(project_backend, mode="walking", fp="columnar-unknown")
+    with pytest.raises(NotFoundError):
+        project_backend.indicator_result.write_batch_and_complete(
+            rs.id,
+            IndicatorResultBatch(
+                result_set_id=rs.id,
+                feature_ids=[feat_id, FeatureId(uuid4())],
+                values=[1.0, 2.0],
+                value_type="numeric",
+                unit="count",
+                quality_flags="ok",
+                confidence=None,
+                lineage_json={},
+                computed_at=datetime.now(UTC),
+            ),
+            completed_at=datetime.now(UTC),
+        )
+    assert project_backend.indicator_result.list_results(rs.id) == []
+
+
+@pytest.mark.contract
 def test_write_indicator_results_rejects_duplicate_feature_ids(
     project_backend: Any,
 ) -> None:
