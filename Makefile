@@ -20,8 +20,9 @@ PY ?= .venv/bin/python
 # The import-linter console script next to $(PY); CI overrides it to the
 # runner-installed `lint-imports` the same way it overrides PY (no .venv there).
 LINT_IMPORTS ?= .venv/bin/lint-imports
-# uv drives the lockfile pair: uv.lock is the source, requirements.lock.txt is
-# its rendered export (deploy installs the .txt with --require-hashes).
+# uv drives the lockfiles: uv.lock is the source, and requirements.lock.txt (the
+# release) and requirements-test.lock.txt (the release gate) are its rendered
+# exports. Deploy installs both with --require-hashes.
 UV ?= uv
 # The API port, pinned the way Vite's 5180 is (svelte/vite.config.ts strictPort).
 API_PORT ?= 8000
@@ -187,6 +188,10 @@ lint:
 # built from a lock without psycopg fails at startup with no driver, after the
 # cutover. The extra stays out of `pip install -e .` (pyproject is unchanged) —
 # this is the deploy artifact, and it has to be able to build either edition.
+#
+# requirements-test.lock.txt is the same export plus `--extra test`. The release
+# gate (release.sh 3/12) installs it, so the gate tests the versions the release
+# runs instead of whatever PyPI resolves that day.
 .PHONY: lock-check
 lock-check: SHELL := /bin/bash
 lock-check:
@@ -196,6 +201,13 @@ lock-check:
 	if ! diff -q <(grep -v '^#' $$tmp) <(grep -v '^#' requirements.lock.txt) >/dev/null; then \
 		echo "requirements.lock.txt is stale — regenerate with:"; \
 		echo "  uv export --locked --format requirements.txt --no-emit-project --no-dev --extra server -o requirements.lock.txt"; \
+		rm -f $$tmp; exit 1; \
+	fi; rm -f $$tmp
+	@tmp=$$(mktemp) && \
+	$(UV) export --locked --quiet --format requirements.txt --no-emit-project --no-dev --extra server --extra test -o $$tmp && \
+	if ! diff -q <(grep -v '^#' $$tmp) <(grep -v '^#' requirements-test.lock.txt) >/dev/null; then \
+		echo "requirements-test.lock.txt is stale — regenerate with:"; \
+		echo "  uv export --locked --format requirements.txt --no-emit-project --no-dev --extra server --extra test -o requirements-test.lock.txt"; \
 		rm -f $$tmp; exit 1; \
 	fi; rm -f $$tmp
 
