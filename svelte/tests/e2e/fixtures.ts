@@ -47,12 +47,31 @@ export function apiFetch(path: string, init: RequestInit = {}): Promise<Response
 
 let projectListDiscovery: Promise<ListedProject[] | null> | undefined;
 
+/** Why discovery came back empty. A refused session and an unreachable API and
+ *  an authenticated-but-empty account are three different operational problems
+ *  with three different fixes, and collapsing them into `null` is what let this
+ *  tier fail for weeks reported as "no analysed project" — a data problem — when
+ *  the cause was a missing session. The reason is recorded here so the error the
+ *  suite raises can name it. */
+let discoveryFailure: string | null = null;
+
 async function fetchProjectList(): Promise<ListedProject[] | null> {
 	try {
 		const res = await apiFetch('/api/v1/projects');
-		if (!res.ok) return null;
+		if (res.status === 401 || res.status === 403) {
+			discoveryFailure =
+				`${API} refused the session (HTTP ${res.status}). The deployment enforces auth and ` +
+				`this run has no valid session — check that auth.setup.ts signed in, and that the ` +
+				`credentials it needs are actually present in the environment.`;
+			return null;
+		}
+		if (!res.ok) {
+			discoveryFailure = `${API} answered HTTP ${res.status} for /api/v1/projects.`;
+			return null;
+		}
 		return await res.json();
-	} catch {
+	} catch (error) {
+		discoveryFailure = `${API} is unreachable: ${(error as Error).message}`;
 		return null;
 	}
 }
@@ -71,6 +90,17 @@ export async function apiAvailable(): Promise<boolean> {
 async function findAnalysedProject(): Promise<AnalysedProject | null> {
 	const projects = await discoverProjectList();
 	if (projects === null) return null;
+	if (projects.length === 0) {
+		// Authenticated, but this identity owns nothing. `/api/v1/projects` is
+		// owner-scoped (`list_projects_for_owner`), so a correctly signed-in
+		// account with no projects of its own looks exactly like a signed-out one
+		// unless it is called out.
+		discoveryFailure =
+			`${API} answered, but this identity owns no projects. The project list is ` +
+			`owner-scoped, so the account the suite signs in as must OWN an analysed ` +
+			`project — an unowned builtin example is not visible to it.`;
+		return null;
+	}
 	// One deadline covers every state lookup after list discovery.
 	const signal = AbortSignal.timeout(API_DISCOVERY_TIMEOUT_MS);
 	for (const p of projects) {
@@ -141,8 +171,10 @@ export const test = base.extend<{ project: AnalysedProject; cspGuard: void }>({
 		const project = await discoverAnalysedProject();
 		if (project === null) {
 			throw new Error(
-				`No analysed project available at ${API}. Start the API (\`make dev\`) and run an ` +
-					`analysis once — the live tier requires real published output.`
+				discoveryFailure ??
+					`No analysed project available at ${API}: the account's projects exist but none ` +
+						`has a current published generation. Run an analysis once — the live tier ` +
+						`requires real published output.`
 			);
 		}
 		await use(project as AnalysedProject);
