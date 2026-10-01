@@ -103,6 +103,15 @@ class ProjectBackend(Protocol):
         never touch the database or raise."""
         ...
 
+    def interrupt_running_statements(self) -> None:
+        """Cancel the statements this process is running on this project.
+
+        Callable from any thread, including a signal handler's helper thread;
+        returns without waiting. Each interrupted statement raises its engine's
+        cancellation error in the thread that issued it. A run cancel needs
+        this because the cancel flag is only polled between tasks."""
+        ...
+
     source_catalog: SourceCatalogRepository
     ingestion_run: IngestionRunRepository
     ingestion_quarantine: IngestionQuarantineRepository

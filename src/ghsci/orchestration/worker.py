@@ -12,8 +12,9 @@ terminal status went out via fd 3 ``run_complete``). A nonzero exit / crash
 *without* a terminal ``run_complete`` tells the API the worker died and the run
 must be marked failed.
 
-SIGTERM → cooperative cancel: the handler flips the ``WorkerEventBus`` flag the
-orchestrator polls between tasks (``POST /runs/{id}/cancel`` sends it).
+SIGTERM → cancel: the handler flips the ``WorkerEventBus`` flag the orchestrator
+polls between tasks (``POST /runs/{id}/cancel`` sends it) and interrupts the
+statement running now, which would otherwise hold the cancel until it ends.
 """
 
 from __future__ import annotations
@@ -302,9 +303,19 @@ def main() -> int:
     )
 
     bus = WorkerEventBus()
+    opened: list[ProjectBackend] = []
 
     def _on_term(signum: int, frame: FrameType | None) -> None:
         bus.request_cancel(job.run_id)
+        # The flag is polled between tasks, so a cancel also interrupts the
+        # statement running now; otherwise it waits for that statement however
+        # long it takes. Off the signal path: a cancel request is a round trip.
+        for backend in opened:
+            threading.Thread(
+                target=backend.interrupt_running_statements,
+                name=f"worker-cancel-{job.run_id}",
+                daemon=True,
+            ).start()
 
     signal.signal(signal.SIGTERM, _on_term)
 
@@ -341,6 +352,7 @@ def main() -> int:
         )
 
         project_backend = _open_project_backend_for(deployment, job.project_id)
+        opened.append(project_backend)
 
         from ghsci.indicators import indicator_registry
 

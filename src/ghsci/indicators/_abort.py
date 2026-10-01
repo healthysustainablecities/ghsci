@@ -45,11 +45,23 @@ _ABORT_CHECK: ContextVar[Callable[[], bool] | None] = ContextVar(
 
 @contextmanager
 def bind_abort_check(check: Callable[[], bool]) -> Iterator[None]:
-    """Bind ``check`` for the duration of one kernel invocation."""
+    """Bind ``check`` for the duration of one kernel invocation.
+
+    A cancel also interrupts the statement running at that moment, which
+    surfaces as the engine's own error (``QueryCanceled``, DuckDB's
+    ``InterruptException``). Once ``check`` says the run is cancelled, that
+    error is the cancellation, so it leaves as :class:`IndicatorAbortedError`
+    and settles as one rather than as a failure with an incident."""
 
     token: Token[Callable[[], bool] | None] = _ABORT_CHECK.set(check)
     try:
         yield
+    except IndicatorAbortedError:
+        raise
+    except Exception as exc:
+        if check():
+            raise IndicatorAbortedError from exc
+        raise
     finally:
         _ABORT_CHECK.reset(token)
 

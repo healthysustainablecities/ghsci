@@ -397,6 +397,7 @@ environment variables prefixed `GHSCI_` with `__` for nested keys.
 | `max_concurrent_applies` | `int >= 1` | `3` | Operator ceiling on simultaneous apply subprocesses. RAM-derived capacity may reduce this; excess phases remain queued. |
 | `indicator_workers` | `int` | `1` | Max indicator kernels computed concurrently within one indicator run. Sequential is the measured optimum **on the embedded DuckDB edition**, whose process-wide write lock dominates. A server backend has no such lock: London measures 1.24x at 4 workers (n=4, identical digests, `db_wait` 0.11 s -> 2.74 s, RSS +7.3%), and 8 is worse than 4 because the single-flight shared artifacts are the floor. Default stays 1 for the embedded edition; set 4 per deployment. |
 | `run_timeout_s` | `int` | `7200` | Wall-clock ceiling on one data-preparation subprocess; `0` disables. Two hours is a crude outer bound, not an expected duration — a full chain is ~15 min on a city-sized region, and a slow-but-progressing large region must not be killed for being slow. Without it, a loader wedged on a socket with no read deadline hangs its run forever. |
+| `statement_timeout_s` | `int >= 0` | `1800` | Server-side ceiling on one SQL statement inside an apply worker; `0` disables. Without it a single runaway statement holds its run until the two-hour run ceiling (a London re-run spent 98 min in one query, 2026-10-01). Production's slowest statement that day was 23 s, so 30 min leaves metro-scale writes ample room. The API pool keeps `storage.pool.statement_timeout_s`. |
 | `worker_memory_limit_bytes` | `int >= 0` | `25769803776` | Hard 24 GiB RSS ceiling for the complete apply process tree. Exceeding it terminates the process group and records the measured/allowed bytes. Deliberately loose — it bounds a runaway process rather than certifying that a city fits. `0` disables enforcement. |
 | `host_memory_reserve_bytes` | `int >= 0` | `2147483648` | RAM withheld for the API, readers, and OS. Effective apply capacity is `min(max_concurrent_applies, floor((installed RAM - reserve) / worker limit))`. |
 | `worker_scratch_limit_bytes` | `int >= 0` | `42949672960` | Hard 40 GiB ceiling on allocated scratch growth during one worker. Sparse logical bytes do not count; symlinks are not followed. Free space also derives a stricter live worker-slot limit, so a worker is not admitted when its full allowance cannot fit. `0` disables both enforcement and disk-derived admission. |
@@ -847,6 +848,7 @@ startup failure rather than a default.
 | `GHSCI_EXECUTOR__INDICATOR_WORKERS` | `executor.indicator_workers` |
 | `GHSCI_EXECUTOR__MAX_CONCURRENT_APPLIES` | `executor.max_concurrent_applies` |
 | `GHSCI_EXECUTOR__RUN_TIMEOUT_S` | `executor.run_timeout_s` |
+| `GHSCI_EXECUTOR__STATEMENT_TIMEOUT_S` | `executor.statement_timeout_s` |
 | `GHSCI_EXECUTOR__WORKER_MEMORY_LIMIT_BYTES` | `executor.worker_memory_limit_bytes` |
 | `GHSCI_EXECUTOR__HOST_MEMORY_RESERVE_BYTES` | `executor.host_memory_reserve_bytes` |
 | `GHSCI_EXECUTOR__WORKER_SCRATCH_LIMIT_BYTES` | `executor.worker_scratch_limit_bytes` |
