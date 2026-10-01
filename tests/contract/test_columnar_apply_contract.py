@@ -347,6 +347,78 @@ def test_columnar_relationship_cycle_check_stays_set_based(
             backend.apply_curated_write_batch(cycle)
 
 
+def test_columnar_relationship_cycle_check_pairs_each_edge(
+    backend_kind: str, tmp_path: Path
+) -> None:
+    """A child that is an ancestor of ANOTHER edge's parent closes no cycle.
+
+    The re-applied ``a`` already parents ``b``, so the check runs, and ``a``
+    is an ancestor of ``b``. But ``b``'s edge goes to the new ``x``, and
+    r -> a -> b -> x is a chain, not a cycle.
+    """
+    import numpy as np
+    import shapely
+
+    from ghsci.storage.ids import FeatureId
+
+    with open_backend(backend_kind, tmp_path / "pairs") as b:
+        backend = open_project(b).backend
+        feature_type, source = _seed_sample_point_feature_type_and_source(backend)
+        run_id = ingestion_run(backend)
+        valid_from = datetime.now(UTC)
+        r_id, a_id, b_id = FeatureId(uuid4()), FeatureId(uuid4()), FeatureId(uuid4())
+        point_wkb = bytes(shapely.to_wkb(shapely.Point(0, 0), hex=False))
+        backend.apply_curated_write_batch(
+            CuratedWriteBatch(
+                features=[
+                    FeatureWrite(
+                        id=feature_id,
+                        feature_type_id=feature_type.id,
+                        type_slug="sample_point",
+                        source_id=source.id,
+                        ingestion_run_id=run_id,
+                        geometry_wkb_hex=point_wkb.hex().upper(),
+                        source_record_ref=ref,
+                        attributes_json={},
+                        valid_from=valid_from,
+                    )
+                    for feature_id, ref in ((r_id, "r"), (a_id, "a"), (b_id, "b"))
+                ],
+                relationships=[
+                    RelationshipWrite(
+                        parent_feature_id=a_id,
+                        child_feature_id=b_id,
+                        relationship_kind="spatial_containment",
+                        derived_from_ingestion_run_id=run_id,
+                        valid_from=valid_from,
+                    )
+                ],
+            )
+        )
+        chain = ColumnarCuratedBatch(
+            features=ColumnarFeatures(
+                ids=[a_id, FeatureId(uuid4())],
+                geometry_wkb=[point_wkb, point_wkb],
+                source_record_ref=["a", "x"],
+                attributes_json=[{}, {}],
+                feature_type_id=feature_type.id,
+                type_slug="sample_point",
+                source_id=source.id,
+                ingestion_run_id=run_id,
+                valid_from=valid_from,
+            ),
+            relationships=ColumnarRelationships(
+                parent_ids=[r_id, b_id],
+                child_idx=np.asarray([0, 1], dtype=np.int64),
+                relationship_kind="spatial_containment",
+                derived_from_ingestion_run_id=run_id,
+                valid_from=valid_from,
+            ),
+        )
+
+        backend.apply_curated_write_batch(chain)
+
+
 def test_scoped_sweeps_leave_zero_orphans(backend_kind: str, tmp_path: Path) -> None:
     """The per-batch dependent retirement is scoped to the features the batch
     itself retired (cost follows the batch, not project history). The
