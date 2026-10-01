@@ -138,6 +138,27 @@ _PROJECT_PORT_NAMES: tuple[str, ...] = (
 )
 
 
+def _refuse_two_current_cells_per_key(con: Any) -> None:
+    """At most one current grid cell per ``cell_key`` (the Postgres edition
+    enforces it with an index, migration 0016; this schema allows none). A
+    second current copy of the same lattice would count the same people twice
+    in every aggregate."""
+    duplicate = con.execute(
+        "SELECT json_extract_string(attributes_json, '$.cell_key') AS cell_key "
+        "FROM curated.feature WHERE is_current AND type_slug = 'grid_cell' "
+        "AND json_extract_string(attributes_json, '$.cell_key') IS NOT NULL "
+        "GROUP BY 1 HAVING count(*) > 1 LIMIT 1"
+    ).fetchone()
+    if duplicate is not None:
+        from ghsci.storage.errors import PreconditionFailedError
+
+        raise PreconditionFailedError(
+            "two current grid cells share a cell_key: a second current copy of "
+            "the same lattice would count the same people twice",
+            context={"cell_key": duplicate[0]},
+        )
+
+
 class DuckdbProjectBackend:
     """Per-project DuckDB handle.
 
@@ -268,17 +289,28 @@ class DuckdbProjectBackend:
         owns the outer commit/rollback.
         """
         from ghsci.loaders.columnar import ColumnarCuratedBatch
-
-        if isinstance(batch, ColumnarCuratedBatch):
-            from ghsci.storage.duckdb.columnar_apply import apply_columnar_batch
-
-            return apply_columnar_batch(self._con, batch)
-
         from ghsci.storage.curated_batch import apply_row_batch
+        from ghsci.storage.duckdb.columnar_apply import apply_columnar_batch
+        from ghsci.storage.duckdb.transactions import atomic
 
-        # The shared composer runs under unit_of_work(), which delegates to
-        # the same reentrant atomic() this method used directly.
-        return apply_row_batch(self, batch)
+        columnar = isinstance(batch, ColumnarCuratedBatch)
+        writes_cells = (
+            batch.features.type_slug == "grid_cell"
+            if columnar
+            else any(f.type_slug == "grid_cell" for f in batch.features)
+        )
+        # The shared row composer runs under unit_of_work(), which delegates to
+        # the same reentrant atomic() as the columnar apply, so the cell check
+        # below rolls back with the write it refuses.
+        with atomic(self._con):
+            applied = (
+                apply_columnar_batch(self._con, batch)
+                if columnar
+                else apply_row_batch(self, batch)
+            )
+            if writes_cells:
+                _refuse_two_current_cells_per_key(self._con)
+        return applied
 
     def unit_of_work(self) -> AbstractContextManager[None]:
         """Application-level Unit of Work over this project DB (delegates to the

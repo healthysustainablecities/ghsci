@@ -14,6 +14,7 @@ from __future__ import annotations
 from contextlib import AbstractContextManager
 from typing import Any
 
+from ghsci.storage.errors import PreconditionFailedError
 from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces.feature import FeatureRepository
 from ghsci.storage.interfaces.feature_relationship import FeatureRelationshipRepository
@@ -153,20 +154,27 @@ class PostgresProjectBackend:
         stay adapter-side (their apply IS engine tuning), and this backend
         adds the planner-statistics refresh either way.
         """
+        from psycopg.errors import UniqueViolation
+
         from ghsci.loaders.columnar import ColumnarCuratedBatch
-
-        if isinstance(batch, ColumnarCuratedBatch):
-            from ghsci_server.storage_postgres.columnar_apply import (
-                apply_columnar_batch,
-            )
-
-            applied = apply_columnar_batch(self, batch)
-            self._analyze_after_apply()
-            return applied
-
         from ghsci.storage.curated_batch import apply_row_batch
+        from ghsci_server.storage_postgres.columnar_apply import apply_columnar_batch
 
-        applied = apply_row_batch(self, batch)
+        try:
+            if isinstance(batch, ColumnarCuratedBatch):
+                applied = apply_columnar_batch(self, batch)
+            else:
+                applied = apply_row_batch(self, batch)
+        except UniqueViolation as exc:
+            # Migration 0016. A partition reports its own index name, so the
+            # key in the detail is what identifies the invariant.
+            if "cell_key" not in (exc.diag.message_detail or ""):
+                raise
+            raise PreconditionFailedError(
+                "two current grid cells share a cell_key: a second current "
+                "copy of the same lattice would count the same people twice",
+                context={"detail": exc.diag.message_detail or ""},
+            ) from exc
         self._analyze_after_apply()
         return applied
 
