@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
+from typing import Any
 from uuid import uuid4
 
 import pytest
 import shapely
-from shapely.geometry import LineString, Point, box
+from shapely.geometry import LineString, MultiPolygon, Point, Polygon, box
 
 from ghsci.indicators import indicator_registry
 from ghsci.indicators.builtins._accessibility_core import (
@@ -21,6 +22,7 @@ from ghsci.indicators.builtins.grid_accessibility import (
     _accessibility_kernel,
     _derive_grid_origins,
     _GridRoutingContext,
+    _overlay_with_region,
 )
 from ghsci.indicators.methodology import resolve_methodology
 
@@ -62,6 +64,137 @@ def test_boundary_origin_is_inside_the_analysis_region() -> None:
     )
 
     assert region_geometry.covers(point)
+
+
+def _canonical_like_cells(side: int = 40) -> Any:
+    """100 m Mollweide squares, densified and reprojected to EPSG:4326 — the
+    shape canonical grid cells take. On cells like these an overlay's output
+    ring differs from its input ring in ways ``point_on_surface`` can see,
+    which is what makes the parity test below able to fail."""
+    import numpy as np
+    from pyproj import Transformer
+
+    to_4326 = Transformer.from_crs("ESRI:54009", "EPSG:4326", always_xy=True)
+    cells = []
+    for i in range(side):
+        for j in range(side):
+            square = shapely.segmentize(
+                box(
+                    -20_000 + 100 * i,
+                    6_120_000 + 100 * j,
+                    -19_900 + 100 * i,
+                    6_120_100 + 100 * j,
+                ),
+                25.0,
+            )
+            xy = shapely.get_coordinates(square)
+            lon, lat = to_4326.transform(xy[:, 0], xy[:, 1])
+            cells.append(Polygon(zip(lon, lat, strict=True)))
+    return np.asarray(cells, dtype=object)
+
+
+def _star(centre: tuple[float, float], radius: float, vertices: int = 500) -> Polygon:
+    import numpy as np
+
+    x, y = centre
+    angles = np.linspace(0, 2 * np.pi, vertices, endpoint=False)
+    return Polygon(
+        zip(
+            x + radius * np.cos(angles) * (0.7 + 0.3 * np.sin(3 * angles)),
+            y + 0.7 * radius * np.sin(angles),
+            strict=True,
+        )
+    )
+
+
+def _region_cases() -> list[tuple[str, Any, Any]]:
+    import numpy as np
+
+    cells = _canonical_like_cells()
+    ((cx, cy),) = shapely.get_coordinates(shapely.centroid(shapely.union_all(cells)))
+    xmin, ymin, xmax, ymax = shapely.total_bounds(cells)
+    width, height = xmax - xmin, ymax - ymin
+    radius = width / 2.2
+    star = _star((cx, cy), radius)
+    hole = box(cx - radius / 8, cy - radius / 10, cx + radius / 8, cy + radius / 10)
+    squares = np.asarray(
+        [box(x, y, x + 1, y + 1) for x in range(30) for y in range(30)], dtype=object
+    )
+    return [
+        ("concave region", cells, star),
+        ("region with a hole", cells, Polygon(star.exterior, [hole.exterior])),
+        (
+            "multipolygon region",
+            cells,
+            MultiPolygon(
+                [
+                    _star((cx, cy), radius / 3),
+                    box(
+                        xmin + 0.08 * width,
+                        ymin + 0.08 * height,
+                        xmin + 0.3 * width,
+                        ymin + 0.3 * height,
+                    ),
+                ]
+            ),
+        ),
+        # Region edges running exactly along cell edges, and region vertices
+        # sitting in the middle of cell edges: the boundary TOUCHES interior
+        # cells without crossing them, which is where a shortcut would slip.
+        ("region along cell edges", squares, box(3, 4, 21, 25)),
+        (
+            "region vertices on cell edges",
+            squares,
+            Polygon([(5, 5), (5.5, 5), (20, 5), (20, 18), (12.5, 18), (5, 18)]),
+        ),
+    ]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "name,cells,region",
+    _region_cases(),
+    ids=lambda value: value if isinstance(value, str) else "",
+)
+def test_region_overlay_is_the_full_overlay_bit_for_bit(
+    name: str, cells: Any, region: Any
+) -> None:
+    """``_overlay_with_region`` skips the region overlay for cells the region
+    contains properly. Origins are read off the overlay with
+    ``point_on_surface``, so the shortcut is only acceptable if it reproduces
+    the full overlay exactly, not approximately."""
+    import numpy as np
+
+    assert region.is_valid, name
+    full = shapely.intersection(cells, region)
+    fast = _overlay_with_region(cells, region)
+
+    assert np.array_equal(shapely.is_empty(fast), shapely.is_empty(full)), name
+    kept = ~shapely.is_empty(full)
+    assert np.array_equal(
+        shapely.get_coordinates(shapely.point_on_surface(fast[kept])),
+        shapely.get_coordinates(shapely.point_on_surface(full[kept])),
+    ), name
+    # The case must exercise every branch: cells inside, crossing and outside.
+    inside = shapely.contains_properly(region, cells)
+    assert inside.any() and (kept & ~inside).any() and (~kept).any(), name
+
+
+@pytest.mark.unit
+def test_region_overlay_parity_can_see_the_raw_cell_shortcut() -> None:
+    """Returning an interior cell as it is, instead of overlaying it, looks
+    equivalent and is not: it moved 5,039 London origins by ~1e-16 degrees.
+    The parity test above is only a guard if its fixture shows that drift."""
+    import numpy as np
+
+    _name, cells, region = _region_cases()[0]
+    inside = shapely.contains_properly(region, cells)
+    full = shapely.intersection(cells[inside], region)
+
+    assert not np.array_equal(
+        shapely.get_coordinates(shapely.point_on_surface(cells[inside])),
+        shapely.get_coordinates(shapely.point_on_surface(full)),
+    )
 
 
 @pytest.mark.unit
