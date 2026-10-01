@@ -35,6 +35,7 @@ from ghsci.storage.interfaces.scenario import ScenarioRepository
 from ghsci.storage.interfaces.serving import ServingRepository
 from ghsci.storage.interfaces.source_catalog import SourceCatalogRepository
 from ghsci_server.storage_postgres._connection import PostgresConnections
+from ghsci_server.storage_postgres._partitions import analyze_project_partition
 from ghsci_server.storage_postgres.feature import PostgresFeatureRepository
 from ghsci_server.storage_postgres.feature_relationship import (
     PostgresFeatureRelationshipRepository,
@@ -172,10 +173,14 @@ class PostgresProjectBackend:
         Without this, the map build and indicator reads that follow a load run
         on pre-load statistics until autovacuum's next pass — the measured
         first-tile penalty is ~2000x (23.8 s vs 11 ms on a 200k-feature city).
-        A no-op inside an enclosing unit of work; see
-        ``PostgresConnections.analyze``.
+        Scope refreshes to this project, including under the restricted runtime
+        role. An enclosing unit of work owns the final refresh instead.
         """
-        self._connections.analyze(("feature", "observation", "feature_relationship"))
+        if self._connections.in_unit_of_work:
+            return
+        with self._connections.connection() as conn:
+            for table in ("feature", "observation", "feature_relationship"):
+                analyze_project_partition(conn, self.project_id, table)
 
     def unit_of_work(self) -> AbstractContextManager[None]:
         """The transactional boundary for one loader step — features,

@@ -91,8 +91,9 @@ def _cell_batch(handle: Any, n: int) -> ColumnarCuratedBatch:
     )
 
 
+@pytest.mark.parametrize("restricted", [False, True])
 def test_apply_analyzes_partitions_inside_transaction(
-    backend_kind: str, tmp_path: Path
+    backend_kind: str, tmp_path: Path, restricted: bool
 ) -> None:
     if backend_kind != "postgres":
         pytest.skip("partition statistics are a Postgres-edition concern")
@@ -103,6 +104,15 @@ def test_apply_analyzes_partitions_inside_transaction(
         assert _reltuples(handle, "feature") <= 0
         assert _reltuples(handle, "observation") <= 0
         with handle.unit_of_work():
+            if restricted:
+                with handle._connections.connection() as conn:
+                    conn.execute("SET LOCAL ROLE ghsci_app")
+                    conn.execute(
+                        "SELECT set_config('ghsci.principal', 'stats-test', true)"
+                    )
+                    assert conn.execute(
+                        "SELECT row_security_active('feature'::regclass)"
+                    ).fetchone()[0]
             handle.apply_curated_write_batch(batch)
             # Still inside the transaction: the post-commit ANALYZE has not run,
             # so any statistics here came from the apply itself.
@@ -158,8 +168,9 @@ def _probe_result_set(handle: Any, n: int) -> tuple[Any, list[Any]]:
     return result_set, feature_ids
 
 
+@pytest.mark.parametrize("restricted", [False, True])
 def test_indicator_persist_analyzes_its_partition(
-    backend_kind: str, tmp_path: Path
+    backend_kind: str, tmp_path: Path, restricted: bool
 ) -> None:
     """Writing a result batch leaves the project's ``indicator_result``
     partition with statistics the planner can use, so the bake that reads it
@@ -175,21 +186,27 @@ def test_indicator_persist_analyzes_its_partition(
         assert _reltuples(handle, "indicator_result") <= 0
 
         now = datetime.now(UTC)
-        handle.indicator_result.write_batch_and_complete(
-            result_set.id,
-            IndicatorResultBatch(
-                result_set_id=result_set.id,
-                feature_ids=feature_ids,
-                values=[float(i) for i in range(n)],
-                value_type="numeric",
-                unit="count",
-                quality_flags="ok",
-                confidence=None,
-                lineage_json={"execution": "contract"},
-                computed_at=now,
-            ),
-            completed_at=now,
+        batch = IndicatorResultBatch(
+            result_set_id=result_set.id,
+            feature_ids=feature_ids,
+            values=[float(i) for i in range(n)],
+            value_type="numeric",
+            unit="count",
+            quality_flags="ok",
+            confidence=None,
+            lineage_json={"execution": "contract"},
+            computed_at=now,
         )
+        with handle.unit_of_work():
+            if restricted:
+                with handle._connections.connection() as conn:
+                    conn.execute("SET LOCAL ROLE ghsci_app")
+                    conn.execute(
+                        "SELECT set_config('ghsci.principal', 'stats-test', true)"
+                    )
+            handle.indicator_result.write_batch_and_complete(
+                result_set.id, batch, completed_at=now
+            )
 
         # The persist analyzed its own partition; no autoanalyze has had the
         # chance to, so this number can only have come from the write itself.
