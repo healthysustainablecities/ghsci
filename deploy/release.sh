@@ -122,11 +122,24 @@ cp -a "$R/source" "$GATE_DIR/source"
 "$PYTHON" -m venv "$GATE_DIR/venv"
 G="$GATE_DIR/venv/bin"
 "$G/python" -m pip install --quiet --upgrade pip
-# `server` as well as `test`: the type gate covers src/ghsci_server, whose
-# imports do not resolve without psycopg. `uv` from the venv, not the host —
-# `make lint` ends in lock-check, and a missing host uv would fail the gate for
-# a reason that has nothing to do with the candidate.
-"$G/pip" install --quiet "$GATE_DIR/source[test,server]"
+# The LOCKED versions, the ones step 2 ships. This used to be
+# `pip install .[test,server]`, which resolves pyproject's ranges fresh from
+# PyPI, so the gate tested whatever was newest that day, not what the release
+# runs. On 2026-10-01 a quackosm release that removed a module the OSM loader
+# imports blocked the deploy of code that had not changed. Production was never
+# at risk, since it runs the lock.
+#
+# requirements-test.lock.txt is uv.lock's export with `--extra server --extra
+# test`: every runtime pin of requirements.lock.txt at the same version, plus
+# the test tools. `make lint` ends in lock-check, which keeps it in step with
+# uv.lock and checks it with the lock's own `uv`, not the host's. `server` is
+# needed because the type gate covers src/ghsci_server, whose imports do not
+# resolve without psycopg. The project itself goes in with no dependencies of its
+# own, built against the build lock, like the wheel in steps 4-5.
+"$G/pip" install --quiet --require-hashes -r "$GATE_DIR/source/build-requirements.lock.txt"
+"$G/pip" install --quiet --require-hashes -r "$GATE_DIR/source/requirements-test.lock.txt"
+"$G/pip" install --quiet --no-deps --no-build-isolation "$GATE_DIR/source"
+"$G/pip" check || die "the gate's locked install is inconsistent (pip check)"
 # Tiers 1-3 (decorator + unit + contract), not test-pre-merge: tier 4 also
 # reaches the network for loader fixtures, which a deploy must not depend on.
 #
