@@ -48,6 +48,7 @@ _MIGRATIONS = (
     "0011_partition_curated_by_project.sql",
     "0012_index_fillfactor.sql",
     "0013_partition_autovacuum.sql",
+    "0014_indicator_result_without_feature_fk.sql",
 )
 
 
