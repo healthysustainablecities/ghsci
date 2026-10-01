@@ -9,11 +9,39 @@
 //   GHSCI_E2E_EMAIL / GHSCI_E2E_PASSWORD / GHSCI_E2E_TOTP_SECRET
 import { test as setup, expect } from '@playwright/test';
 import * as OTPAuth from 'otpauth';
-import { STORAGE_STATE } from './fixtures';
+import { API, STORAGE_STATE } from './fixtures';
+
+/** Does the target actually enforce auth? Asked, not assumed: a 401 from an
+ *  unauthenticated read is the deployment telling us directly, and it is the
+ *  same probe the app's own docs use. Anything else (200, or unreachable) is
+ *  treated as not-enforced so local dev keeps working untouched. */
+async function authIsEnforced(): Promise<boolean> {
+	try {
+		const res = await fetch(`${API}/api/v1/projects`, { signal: AbortSignal.timeout(10_000) });
+		return res.status === 401 || res.status === 403;
+	} catch {
+		return false;
+	}
+}
 
 setup('sign in (or pass through when auth is off)', async ({ page }) => {
 	const email = process.env.GHSCI_E2E_EMAIL;
 	if (!email) {
+		// Passing through is correct ONLY when the target has auth disabled. On an
+		// enforced-auth deployment it writes an empty session, every project read
+		// 401s, and the suite reports "no analysed project" — a data problem — for
+		// what is actually a missing credential. That silent degradation is why
+		// this tier sat red for weeks after the multi-user cutover: the failure
+		// never named itself. Refuse instead.
+		if (await authIsEnforced()) {
+			throw new Error(
+				`${API} enforces authentication, but no credentials were provided. ` +
+					`GHSCI_E2E_EMAIL is unset, so this run would sign in as nobody and every ` +
+					`project read would 401. Provide GHSCI_E2E_EMAIL / GHSCI_E2E_PASSWORD / ` +
+					`GHSCI_E2E_TOTP_SECRET for a dedicated e2e account, or point this tier at a ` +
+					`target with auth disabled.`
+			);
+		}
 		// Auth-disabled target (local dev): persist an empty state so the
 		// storageState path exists for the main project either way.
 		await page.context().storageState({ path: STORAGE_STATE });
