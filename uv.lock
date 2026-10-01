@@ -920,7 +920,7 @@ requires-dist = [
     { name = "python-dotenv", specifier = ">=1.1" },
     { name = "python-multipart", specifier = ">=0.0.27" },
     { name = "pyyaml", specifier = ">=6.0.3" },
-    { name = "quackosm", specifier = ">=0.17.0" },
+    { name = "quackosm", specifier = ">=0.17.0,<0.19" },
     { name = "r5py", marker = "extra == 'validation'", specifier = ">=1.1" },
     { name = "rasterio", specifier = ">=1.5.0" },
     { name = "rio-cogeo", specifier = ">=7.0.0" },
