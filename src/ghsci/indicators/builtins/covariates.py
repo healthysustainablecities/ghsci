@@ -43,10 +43,10 @@ Region area is geodesic (``pyproj.Geod`` over the WGS84 polygon), reusing the
 from __future__ import annotations
 
 from collections.abc import Iterable
-from typing import Any, cast
+from typing import Any
 
+import numpy as np
 import shapely.geometry
-import shapely.prepared
 import shapely.wkb
 from pydantic import BaseModel, ConfigDict, PositiveFloat
 
@@ -271,11 +271,9 @@ def _count_region_intersections(
     region_metric = _reproject(
         polygon4326, src_crs=_CURATED_CRS, dst_crs=network.target_crs
     )
-    prepared = shapely.prepared.prep(region_metric)
-    count = sum(
-        1
-        for x, y in points
-        if prepared.contains(shapely.geometry.Point(float(x), float(y)))
+    shapely.prepare(region_metric)
+    count = int(
+        np.count_nonzero(shapely.contains_xy(region_metric, points[:, 0], points[:, 1]))
     )
     return region_feat, count, area_km2
 
@@ -419,8 +417,15 @@ def compute_urban_sample_point_count(
         return
     polygon4326, _area_km2 = _region_polygon_and_area_km2(region_feat)
     region_metric = _reproject(polygon4326, src_crs=_CURATED_CRS, dst_crs=net_crs)
-    prepared = shapely.prepared.prep(region_metric)
-    count = sum(1 for _id, pt in sample_points if prepared.covers(cast(Any, pt)))
+    shapely.prepare(region_metric)
+    count = int(
+        np.count_nonzero(
+            shapely.covers(
+                region_metric,
+                np.asarray([pt for _id, pt in sample_points], dtype=object),
+            )
+        )
+    )
     yield IndicatorResultRow(
         feature_id=region_feat.id,
         value=count,
