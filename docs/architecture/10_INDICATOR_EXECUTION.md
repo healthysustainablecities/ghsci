@@ -131,7 +131,7 @@ The kernel receives an `IndicatorContext` (`src/ghsci/indicators/idl.py`) with e
 - `network_mode` (`walking`/`cycling`/`driving`; `None` for pre-mode runs) — the travel-mode run dimension, a sibling of `scenario_id`. Exposed for lineage/labelling only; like `scenario_id`, kernels must **not** branch on it.
 - `work_dir`, `artifacts_dir` (per-task scratch paths).
 
-The context **does not** expose repository ports, a scratch DuckDB runtime, a logger, a cancellation token, or the resolved `params` — those are not on the v1 model. The kernel is not allowed to call repositories directly; that is the worker's job. If a kernel needs data, it must come through the typed `inputs` object (and the resolved params), which the worker passes when invoking the kernel — `kernel(ctx, inputs, params)`. Cancellation is handled by the worker (it transitions a `running` result set to `cancelled`), not via a token on the context.
+The context **does not** expose repository ports, a logger, a cancellation token, or the resolved `params` — those are not on the v1 model. The kernel is not allowed to call repositories directly; that is the worker's job. If a kernel needs data, it must come through the typed `inputs` object (and the resolved params), which the worker passes when invoking the kernel — `kernel(ctx, inputs, params)`. Cancellation is handled by the worker (it transitions a `running` result set to `cancelled`), not via a token on the context.
 
 ## Compute kernel contract (functional core)
 

@@ -1087,28 +1087,28 @@ def test_density_producers_share_one_single_pass(
         intersection_count_tolerance_m=None,
     )
 
-    # Fresh memo + spies on both bounded-Dijkstra entry points. The distinct
-    # snapped nodes are collected up front and searched in ONE batched native
-    # call, so the invariant is now "one batch covering exactly the distinct
-    # nodes" rather than "one single-source call per distinct node". The
-    # single-source spy stays: it is the interpolation fallback, and it firing
-    # here would mean the prefetch missed a node it should have enumerated.
+    # Fresh memo + spies on both search entry points. The distinct snapped
+    # nodes are collected up front and searched in ONE batched native call, so
+    # the invariant is "one batch covering exactly the distinct nodes" rather
+    # than "one single-source call per distinct node". The single-source spy
+    # stays: it is the interpolation fallback, and it firing here would mean
+    # the prefetch missed a node it should have enumerated.
     shared_artifacts = RunScopedArtifactCache()
     kernel_ctx = SimpleNamespace(shared_artifacts=shared_artifacts)
     batch_calls: list[list[int]] = []
     single_calls = {"n": 0}
-    orig_batch = acc._reachable_nodes_batch
+    orig_batch = acc._densities_for_nodes
     orig_single = acc._reachable_nodes
 
-    def _counting_batch(rx_graph: Any, sources: Any, *a: Any, **k: Any) -> Any:
-        batch_calls.append(list(sources))
-        return orig_batch(rx_graph, sources, *a, **k)
+    def _counting_batch(ctx: Any, nodes: Any, **k: Any) -> Any:
+        batch_calls.append(list(nodes))
+        return orig_batch(ctx, nodes, **k)
 
     def _counting_single(*a: Any, **k: Any) -> Any:
         single_calls["n"] += 1
         return orig_single(*a, **k)
 
-    monkeypatch.setattr(acc, "_reachable_nodes_batch", _counting_batch)
+    monkeypatch.setattr(acc, "_densities_for_nodes", _counting_batch)
     monkeypatch.setattr(acc, "_reachable_nodes", _counting_single)
 
     pop_rows = list(_density_kernel(inputs, params, "population", kernel_ctx))
@@ -1505,15 +1505,15 @@ def test_prepare_routing_rebuilds_for_a_different_sample_set(
     assert [sid for sid, _ in prep_b.sp_node_ids] == [sp_b.id]
 
 
-def test_relational_density_reduction_is_exactly_rounded() -> None:
-    """The scratch path must reduce with correctly-rounded summation.
+def test_density_reduction_is_exactly_rounded() -> None:
+    """The density mean must reduce with correctly-rounded summation.
 
     ``unique_cell_mean`` is a mean over a *set* of cells, so the summation order
     is an implementation detail — but only an exactly-rounded sum makes the
     result independent of it. CPython's ``sum`` (Neumaier since 3.12) and
-    ``math.fsum`` agree; DuckDB's ``sum``/``kahan_sum`` and numpy's pairwise
-    ``mean`` do not, and swapping the reduction for one of those would silently
-    move every published density value while looking like a pure refactor.
+    ``math.fsum`` agree; numpy's pairwise ``mean`` does not, and swapping the
+    reduction for it would silently move every published density value while
+    looking like a pure refactor.
 
     This pins the property the ``max_abs_diff == 0.0`` parity gate depends on.
     """
@@ -1532,23 +1532,23 @@ def test_relational_density_reduction_is_exactly_rounded() -> None:
             "fsum must not depend on summation order"
         )
         assert sum(values.tolist()) == math.fsum(values.tolist()), (
-            "the row path's sum() and the relational path's fsum() must agree"
+            "the fallback's sum() and the search's fsum() must agree"
         )
 
 
-def test_relational_and_row_density_paths_agree(tmp_path: Path) -> None:
-    """The scratch reduction and the Python reduction must agree bit-for-bit.
+def test_density_mean_is_fsum_end_to_end(tmp_path: Path) -> None:
+    """The published density is ``math.fsum(cell densities) / cell count``.
 
-    Sized to actually bite: a star graph whose centre reaches 300 cells over
+    Sized to actually bite: a star graph whose centre reaches 301 cells over
     unit-length edges, with densities spanning near-zero to tens of thousands.
-    That is where pairwise summation drifts from correctly-rounded — swapping
-    ``math.fsum`` for ``np.mean``/``np.add.reduce`` fails this test, and on the
+    That is where pairwise summation drifts from correctly-rounded — the
+    fixture's pairwise mean differs from the fsum mean, so swapping the
+    reduction for ``np.mean``/``np.add.reduce`` fails this test, and on the
     real Turin project the same swap moves published values by ~1.1e-11.
     A handful of cells would not detect it.
     """
     import networkx as nx
-
-    from ghsci.storage.duckdb.scratch import DuckdbAnalyticalScratch
+    import numpy as np
 
     leaves = 300
     graph = nx.MultiDiGraph()
@@ -1584,91 +1584,19 @@ def test_relational_and_row_density_paths_agree(tmp_path: Path) -> None:
         density_buffer_m=200.0, intersection_count_tolerance_m=None
     )
 
-    row_ctx = SimpleNamespace(shared_artifacts=RunScopedArtifactCache(), scratch=None)
-    row_rows = list(_density_kernel(inputs, params, "population", row_ctx))
-
-    scratch = DuckdbAnalyticalScratch()
-    try:
-        relational_ctx = SimpleNamespace(
-            shared_artifacts=RunScopedArtifactCache(), scratch=scratch
-        )
-        relational_rows = list(
-            _density_kernel(inputs, params, "population", relational_ctx)
-        )
-    finally:
-        scratch.close()
-
-    assert [r.feature_id for r in row_rows] == [r.feature_id for r in relational_rows]
-    assert any(r.value for r in row_rows), "fixture produced only zero densities"
-    for row, relational in zip(row_rows, relational_rows, strict=True):
-        assert row.value == relational.value, (
-            f"row and relational density differ for {row.feature_id}: "
-            f"{row.value!r} vs {relational.value!r}"
-        )
-
-
-def test_density_falls_back_when_the_scratch_database_fails(tmp_path: Path) -> None:
-    """A scratch failure must degrade to the row path, not fail the indicator.
-
-    The scratch database is an optimisation and carries a memory ceiling so that
-    exceeding it raises here rather than tripping the worker's external RSS kill.
-    That only helps if the raise is caught: the row reduction produces
-    bit-identical values, so falling back costs time and nothing else.
-
-    Without the guard this test raises RuntimeError instead of returning rows.
-    """
-    import networkx as nx
-
-    from ghsci.storage.duckdb.scratch import DuckdbAnalyticalScratch
-
-    class _FailingScratch(DuckdbAnalyticalScratch):
-        def register(self, name: str, relation: Any) -> None:
-            raise RuntimeError("simulated scratch exhaustion")
-
-    graph = nx.MultiDiGraph()
-    graph.graph["crs"] = "EPSG:4326"
-    for nid, x, y in [(0, 0, 0), (1, 100, 0), (2, -100, 0)]:
-        graph.add_node(nid, x=x, y=y)
-    for u, v in [(0, 1), (0, 2)]:
-        graph.add_edge(u, v, length=100.0)
-    sentinel = _network_sentinel(graph, tmp_path)
-
-    cell_id = uuid4()
-    inputs = {
-        "network": [sentinel],
-        "sample_points": [_feat("sample_point", sg.Point(0, 0))],
-        "grid_cells": [
-            _grid_cell_feat(cell_id, sg.box(-200, -200, 200, 200), area_km2=0.16)
-        ],
-        "pop": {cell_id: 1000.0},
-    }
-    params = DensityProducerParams(
-        density_buffer_m=200.0, intersection_count_tolerance_m=None
-    )
-
-    healthy = list(
+    rows = list(
         _density_kernel(
             inputs,
             params,
             "population",
-            SimpleNamespace(shared_artifacts=RunScopedArtifactCache(), scratch=None),
-        )
-    )
-    degraded = list(
-        _density_kernel(
-            inputs,
-            params,
-            "population",
-            SimpleNamespace(
-                shared_artifacts=RunScopedArtifactCache(), scratch=_FailingScratch()
-            ),
+            SimpleNamespace(shared_artifacts=RunScopedArtifactCache()),
         )
     )
 
-    assert degraded, "a scratch failure must still produce results"
-    assert [r.feature_id for r in degraded] == [r.feature_id for r in healthy]
-    for fallback, expected in zip(degraded, healthy, strict=True):
-        assert fallback.value == expected.value
+    densities = [value / 0.0064 for value in pop.values()]
+    expected = math.fsum(densities) / len(densities)
+    assert [row.value for row in rows] == [expected]
+    assert float(np.mean(densities)) != expected, "fixture too tame to bite"
 
 
 @pytest.mark.unit
