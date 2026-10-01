@@ -1011,7 +1011,6 @@ def _consolidate_table_intersections(nodes: Any, tolerance_m: float) -> Any:
     arithmetic mean is not equivalent for overlapping buffers).
     """
     import numpy as np
-    import shapely
     from scipy.sparse import coo_matrix
     from scipy.sparse.csgraph import connected_components
     from scipy.spatial import cKDTree
@@ -1070,29 +1069,67 @@ def _consolidate_table_intersections(nodes: Any, tolerance_m: float) -> Any:
                 strict=True,
             )
         )
-    for component in components:
-        if len(component) == 1:
-            continue
-        component_coordinates = coordinates[component]
-        # Build buffers one connected component at a time. GeoPandas.buffer
-        # uses 16 quadrant segments, so pin that value for legacy parity. The
-        # largest live geometry batch is now one local cluster rather than all
-        # metropolitan nodes, which is the peak-memory improvement.
-        component_buffers = shapely.buffer(
-            shapely.points(
-                component_coordinates[:, 0],
-                component_coordinates[:, 1],
-            ),
-            tolerance_m,
-            quad_segs=16,
-        )
-        merged = shapely.union_all(component_buffers)
-        polygons = list(merged.geoms) if hasattr(merged, "geoms") else [merged]
-        centroids.extend(
-            (float(polygon.centroid.x), float(polygon.centroid.y))
-            for polygon in polygons
-        )
+    clustered = [component for component in components if len(component) > 1]
+
+    def dissolve(batch: list[Any]) -> list[tuple[float, float]]:
+        out: list[tuple[float, float]] = []
+        for component in batch:
+            component_coordinates = coordinates[component]
+            # Build buffers one connected component at a time. GeoPandas.buffer
+            # uses 16 quadrant segments, so pin that value for legacy parity.
+            # The largest live geometry batch is one local cluster rather than
+            # all metropolitan nodes, which is the peak-memory improvement.
+            component_buffers = shapely.buffer(
+                shapely.points(
+                    component_coordinates[:, 0],
+                    component_coordinates[:, 1],
+                ),
+                tolerance_m,
+                quad_segs=16,
+            )
+            merged = shapely.union_all(component_buffers)
+            polygons = list(merged.geoms) if hasattr(merged, "geoms") else [merged]
+            out.extend(
+                (float(polygon.centroid.x), float(polygon.centroid.y))
+                for polygon in polygons
+            )
+        return out
+
+    workers = _consolidation_workers(len(clustered))
+    if workers == 1:
+        centroids.extend(dissolve(clustered))
+    else:
+        # Contiguous batches, reassembled in submission order: every cluster
+        # is dissolved exactly as before and the centroids come back in the
+        # sequential order, so the array is bit-identical. GEOS runs outside
+        # the GIL; London's 75k clusters took 10.2 s one at a time.
+        from concurrent.futures import ThreadPoolExecutor
+
+        size = -(-len(clustered) // (workers * 8))
+        batches = [
+            clustered[start : start + size] for start in range(0, len(clustered), size)
+        ]
+        with ThreadPoolExecutor(
+            max_workers=workers, thread_name_prefix="consolidate"
+        ) as pool:
+            for part in pool.map(dissolve, batches):
+                centroids.extend(part)
     return np.asarray(centroids, dtype=np.float64).reshape(-1, 2)
+
+
+#: Threads for the per-cluster dissolve, and the cluster count below which it
+#: stays on the calling thread: a small city has a few hundred clusters and
+#: would pay the pool's start-up for nothing.
+_CONSOLIDATION_MAX_WORKERS = 8
+_CONSOLIDATION_PARALLEL_MIN_CLUSTERS = 2_000
+
+
+def _consolidation_workers(clusters: int) -> int:
+    import os
+
+    if clusters < _CONSOLIDATION_PARALLEL_MIN_CLUSTERS:
+        return 1
+    return max(1, min(_CONSOLIDATION_MAX_WORKERS, os.cpu_count() or 1))
 
 
 def _build_density_node_attrs(
