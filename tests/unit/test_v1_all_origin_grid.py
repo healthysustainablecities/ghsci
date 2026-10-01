@@ -22,6 +22,7 @@ from ghsci.indicators.builtins.grid_accessibility import (
     _score_rows,
 )
 from ghsci.indicators.methodology import resolve_methodology
+from ghsci.storage.interfaces.feature import PointFeatures
 
 pytestmark = pytest.mark.unit
 
@@ -60,7 +61,16 @@ def test_street_origins_map_samples_to_cells_and_keep_empty_cells() -> None:
     ]
 
     cell_ids, cell_index, points = _derive_street_origins(
-        samples, [left, right], [region], network_crs="EPSG:4326"
+        PointFeatures(
+            ids=[s.id for s in samples],
+            ingestion_run_ids=[None] * len(samples),
+            x=np.array([0.2, 0.8, 5.0]),
+            y=np.array([0.5, 0.5, 5.0]),
+            attributes={},
+        ),
+        [left, right],
+        [region],
+        network_crs="EPSG:4326",
     )
     assert cell_ids == (left.id, right.id)  # the empty cell is still emitted
     assert cell_index == (0, 0)  # both samples land in the left cell

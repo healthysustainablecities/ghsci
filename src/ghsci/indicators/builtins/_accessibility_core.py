@@ -164,28 +164,6 @@ def _groups_in_table_order(keys: Any) -> tuple[Any, Any]:
     return starts, order
 
 
-def _snap_points_to_nodes(
-    kdtree: Any, points: list[shapely.geometry.Point]
-) -> list[int]:
-    """Snap each point to the nearest network-node index via the KDTree.
-    ``[]`` when the network is empty (no nodes).
-
-    **Origins only.** A sample point is generated ON the network, so its nearest node is
-    genuinely where it sits, and the distance producers charge the along-edge offset
-    from there. A DESTINATION is off-network and must snap to the nearest EDGE instead —
-    see ``_snap_points_to_edges``."""
-    if kdtree is None or not points:
-        return []
-    import numpy as np
-
-    # Coordinates read in bulk, and the query spread over every core; both give
-    # the same nearest nodes (London, 1.6M points: 4.3 s -> 0.2 s).
-    geometries = np.asarray(points, dtype=object)
-    coords = np.column_stack([shapely.get_x(geometries), shapely.get_y(geometries)])
-    _, indices = kdtree.query(coords, k=1, workers=-1)
-    return [int(i) for i in np.atleast_1d(indices)]
-
-
 @dataclass(frozen=True)
 class _DestSnap:
     """A destination snapped to its nearest network EDGE: the edge's two endpoint nodes
@@ -1081,7 +1059,6 @@ __all__ = [
     "_reachable_nodes",
     "_reproject",
     "_snap_points_to_edges",
-    "_snap_points_to_nodes",
     "connect_points_to_network",
     "distance_from_network_location",
     "nearest_destination_distances",

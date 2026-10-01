@@ -43,6 +43,8 @@ InputStrategy = Literal[
     "feature_ids_materialized",
     "feature_spatial_pushdown",
     "feature_spatial_materialized",
+    "feature_points_pushdown",
+    "feature_points_materialized",
     "feature_count_pushdown",
     "feature_count_python",
     "feature_rows_flat",

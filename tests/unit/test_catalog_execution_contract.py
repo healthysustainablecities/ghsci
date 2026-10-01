@@ -82,6 +82,11 @@ class _FeatureRepo:
     def list_current_spatial_features(self, **_: Any) -> list[Any]:
         return []
 
+    def list_current_point_features(self, **_: Any) -> Any:
+        from ghsci.storage.interfaces.feature import PointFeatures
+
+        return PointFeatures(ids=[], ingestion_run_ids=[], x=[], y=[], attributes={})
+
     def list_current_features(self, **_: Any) -> list[Any]:
         return []
 
@@ -204,12 +209,13 @@ def test_catalog_pushdown_coverage_does_not_erode() -> None:
     # Weight and coverage multiplier aliases are consumed by aggregation and
     # not resolved alone.
     #
-    # 40 -> 48 is the eight new ``sample_points`` aliases, and each is a
-    # ``projection="spatial"`` PUSHDOWN, not a row materialisation — a RISE in
-    # a ``*_pushdown`` count is the direction this test wants.
+    # Every ``sample_points`` alias (16: eight grid families, the distance and
+    # density producers, the urban count) is a ``projection="points"``
+    # PUSHDOWN — columns, not rows — so it left the spatial count for its own.
     assert counts == {
         "rollup_pushdown": 17,
-        "feature_spatial_pushdown": 48,
+        "feature_spatial_pushdown": 32,
+        "feature_points_pushdown": 16,
         "feature_rows_flat": 24,
         "result_values_pushdown": 16,
         "feature_attribute_grouped": 2,
@@ -218,11 +224,10 @@ def test_catalog_pushdown_coverage_does_not_erode() -> None:
         # the projection would buy nothing. ``population_per_sqkm`` moved from
         # here to the pushdown below (38,545 ObservationRow objects on Turin).
         "observation_rows_flat": 1,
-        # Both are ``grouped_by="region"``: ObservationInput has no
-        # ``aggregation`` field, so there is no grouped-values pushdown to
-        # promote them to. Known gap, separately scoped.
-        "observation_rows_grouped": 2,
-        "observation_values_pushdown": 3,
+        # Includes ``pop_per_sqkm`` and ``region_population``: their grouped
+        # overlap attribute is the containment set, so the population is
+        # looked up by cell and needs no grouping of its own.
+        "observation_values_pushdown": 5,
         "feature_count_pushdown": 1,
         "feature_ids_pushdown": 1,
     }, (

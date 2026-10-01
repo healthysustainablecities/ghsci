@@ -24,6 +24,7 @@ from ghsci.indicators._abort import raise_if_aborted
 from ghsci.indicators.builtins._accessibility_config import (
     _CURATED_CRS,
     DESTINATION_CATEGORIES,
+    SAMPLE_POINT_KEYS,
     _DestSpec,
 )
 from ghsci.indicators.builtins._accessibility_core import (
@@ -53,6 +54,7 @@ from ghsci.indicators.idl import (
     IndicatorResultRow,
 )
 from ghsci.spatial.geo import reproject_many
+from ghsci.storage.interfaces.feature import PointFeatures
 
 
 @dataclass(frozen=True)
@@ -134,7 +136,7 @@ class _GridRoutingContext:
 
 
 def _derive_street_origins(
-    sample_points: list[Any],
+    sample_points: PointFeatures | list[Any],
     grid_cells: list[Any],
     region_rows: list[Any],
     *,
@@ -151,10 +153,7 @@ def _derive_street_origins(
     ``no_on_network_origins``), so the published cell set never changes with
     the support."""
     cells = [cell for cell in grid_cells if cell.type_slug == "grid_cell"]
-    points = [
-        feature for feature in sample_points if feature.type_slug == "sample_point"
-    ]
-    if not cells or not points:
+    if not cells or not isinstance(sample_points, PointFeatures) or not sample_points:
         return None
     region_geometries = shapely.from_wkb(
         [
@@ -182,9 +181,7 @@ def _derive_street_origins(
     # Sample points are stored in the NETWORK's metric CRS (SamplePointLoader
     # contract); the cells are canonical 4326, so the containment test runs in
     # the cells' CRS and the routing points are reprojected after it.
-    origin_geoms = shapely.from_wkb(
-        [bytes.fromhex(feature.geometry_wkb_hex) for feature in points]
-    )
+    origin_geoms = shapely.points(sample_points.x, sample_points.y)
     origins_curated = reproject_many(
         origin_geoms, src_crs=network_crs, dst_crs=_CURATED_CRS
     )
@@ -635,7 +632,8 @@ def _build_accessibility(
                 "sample_points": FeatureInput(
                     feature_type_slug="sample_point",
                     required=False,
-                    projection="spatial",
+                    projection="points",
+                    attribute_keys=SAMPLE_POINT_KEYS,
                 ),
             },
             parameters=GridAccessibilityParams,

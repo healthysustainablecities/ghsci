@@ -196,6 +196,67 @@ def test_spatial_feature_projection_matches_wide_read(project_backend: Any) -> N
 
 
 @pytest.mark.contract
+def test_point_feature_columns_match_the_spatial_read(project_backend: Any) -> None:
+    """Point columns hold what decoding the spatial rows gives: the same
+    features in the same order, the same coordinates, and each attribute as the
+    text a dict lookup turns into the same ``str``/``float`` — a JSON null kept
+    apart from an absent key."""
+    import shapely
+    from shapely.geometry import Point
+
+    _ftype, src, run = _seed(project_backend)
+    ptype = project_backend.feature_type.upsert_feature_type(
+        type_slug="sample_point", name="Sample point", geometry_family="point"
+    )
+    attributes: list[dict[str, object]] = [
+        {"n1": "101", "n2": 202, "n1_distance": 12.5, "n2_distance": 1e-07},
+        {"n1": None, "n2": "9", "n1_distance": 0.30000000000000004},
+        {},
+    ]
+    coords = [(0.25, 51.5), (-0.125, 51.25), (1e-9, 0.0)]
+    project_backend.feature.bulk_insert_features(
+        [
+            FeatureWrite(
+                feature_type_id=ptype.id,
+                type_slug="sample_point",
+                source_id=src,
+                ingestion_run_id=run,
+                geometry_wkb_hex=shapely.to_wkb(Point(xy), hex=True),
+                source_record_ref=f"sp_{i}",
+                attributes_json=attrs,
+                valid_from=datetime.now(UTC),
+            )
+            for i, (xy, attrs) in enumerate(zip(coords, attributes, strict=True))
+        ]
+    )
+    keys = ("n1", "n2", "n1_distance", "n2_distance", "absent")
+
+    points = project_backend.feature.list_current_point_features(
+        feature_type_slug="sample_point", attribute_keys=keys
+    )
+    spatial = project_backend.feature.list_current_spatial_features(
+        feature_type_slug="sample_point"
+    )
+
+    assert points.ids == [row.id for row in spatial]
+    assert points.ingestion_run_ids == [row.ingestion_run_id for row in spatial]
+    decoded = shapely.from_wkb([row.geometry_wkb_hex for row in spatial])
+    assert points.x.tolist() == shapely.get_x(decoded).tolist()
+    assert points.y.tolist() == shapely.get_y(decoded).tolist()
+    for key in keys:
+        for text, row in zip(points.attributes[key], spatial, strict=True):
+            stored = row.attributes_json
+            if key not in stored:
+                assert text is None
+            elif stored[key] is None:
+                assert text == "null"
+            elif isinstance(stored[key], str | int):
+                assert text == str(stored[key])
+            else:
+                assert float(text) == float(stored[key])
+
+
+@pytest.mark.contract
 def test_bulk_insert_features_retires_prior_current(project_backend: Any) -> None:
     """Architectural invariant: only ONE current row per identity.
 

@@ -21,6 +21,11 @@ from pydantic import BaseModel, ConfigDict, PositiveFloat
 # storage instead, the invariant holds and the source CRS is fixed.
 _CURATED_CRS = "EPSG:4326"
 
+#: The sample-point attributes the producers read (a point's two edge
+#: endpoints and its offsets along the edge). Every sample-point input declares
+#: all of them, so a phase reads the points once, whoever asks first.
+SAMPLE_POINT_KEYS = ("n1", "n2", "n1_distance", "n2_distance")
+
 
 class _DestSpec(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
