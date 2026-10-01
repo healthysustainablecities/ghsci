@@ -271,6 +271,20 @@ def semantic_graph_sha256(graph: nx.MultiDiGraph[Any, Any]) -> str:
     return hashlib.sha256(encoded).hexdigest()
 
 
+def _described_network(meta: dict[str, Any]) -> dict[str, Any]:
+    """The cached manifest without what measures a build rather than describes
+    the network: stage timings, peak RSS and DuckDB spill bytes differ every
+    time the same network is rebuilt, which made an identical network read as a
+    changed sentinel. They stay in ``meta.json`` and in the build log."""
+    described = {k: v for k, v in meta.items() if k != "performance"}
+    extraction = described.get("extraction")
+    if isinstance(extraction, dict):
+        described["extraction"] = {
+            k: v for k, v in extraction.items() if k != "spill_bytes"
+        }
+    return described
+
+
 def _process_peak_rss_bytes() -> int:
     peak = int(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
     return peak if sys.platform == "darwin" else peak * 1024
@@ -768,7 +782,7 @@ class NetworkLoader:
             name=None,
             source_record_ref="network",
             attributes_json={
-                **meta,
+                **_described_network(meta),
                 "nodes_path": str(landing / "nodes.parquet"),
                 "edges_path": str(landing / "edges.parquet"),
                 "artifact_format": "geoparquet",
