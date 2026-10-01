@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
 
+import numpy as np
 import pytest
 import shapely
 from shapely.geometry import LineString, MultiPolygon, Point, Polygon, box
@@ -16,6 +17,7 @@ from ghsci.indicators.builtins._accessibility_core import (
     connect_points_to_network,
     distance_from_network_location,
 )
+from ghsci.indicators.builtins.accessibility import DestinationField
 from ghsci.indicators.builtins.grid_accessibility import (
     GRID_ACCESSIBILITY,
     GridAccessibilityParams,
@@ -272,15 +274,20 @@ def test_fused_kernel_emits_one_score_for_every_grid_origin(
         network_crs="EPSG:3857",
     )
     monkeypatch.setattr(module, "_prepare_grid_routing", lambda *_args: routing)
+    distances = np.full(4, np.inf)
+    distances[0] = 100.0
     monkeypatch.setattr(
-        module, "_filter_destinations", lambda *_args, **_kw: [Point(0, 0)]
+        module,
+        "nearest_destination_field",
+        lambda **_kw: DestinationField(True, distances, {}),
     )
-    monkeypatch.setattr(module, "_batch_nearest_distance", lambda **_kw: {0: 100.0})
     declaration = next(item for item in GRID_ACCESSIBILITY if item.key == "convenience")
 
     rows = list(
         _accessibility_kernel(
-            SimpleNamespace(methodology=resolve_methodology("legacy_v0")),
+            SimpleNamespace(
+                methodology=resolve_methodology("legacy_v0"), shared_artifacts=None
+            ),
             {"destinations": []},
             GridAccessibilityParams(),
             declaration,

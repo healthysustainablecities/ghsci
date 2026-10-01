@@ -24,11 +24,11 @@ import shapely.wkb
 from pydantic import ValidationError
 
 from ghsci.indicators._artifact_cache import RunScopedArtifactCache
+from ghsci.indicators.builtins._accessibility_core import _batch_nearest_distance
 from ghsci.indicators.builtins.accessibility import (
     DESTINATION_CATEGORIES,
     DensityProducerParams,
     DistanceProducerParams,
-    _batch_nearest_distance,
     _build_density_node_attrs,
     _build_edge_index_tables,
     _build_rx_network_tables,
@@ -390,8 +390,9 @@ def test_batch_nearest_distance_respects_cutoff() -> None:
 
 @pytest.mark.unit
 def test_batch_nearest_distance_restores_graph_between_calls() -> None:
-    """The mutate-restore super-source pattern leaves the shared graph clean so
-    the sibling producers reusing one rx_graph see no pollution."""
+    """The search never touches the shared graph: its super-source is a row
+    appended to a CSR copy, so the sibling producers reusing one rx_graph see
+    no pollution."""
     tables = _line_tables([(0, 100.0), (100, 100.0), (200, 0.0)])
     rx_graph, _kdtree, nid_to_idx = _build_rx_network_tables(tables)
     edge_index = _build_edge_index_tables(tables, nid_to_idx)
@@ -408,9 +409,14 @@ def test_batch_nearest_distance_restores_graph_between_calls() -> None:
 
 
 @pytest.mark.unit
-def test_batch_nearest_distance_dijkstra_is_bounded() -> None:
-    """Bounded search via PruneSearch — a 50-node chain with a 200m cutoff must
-    examine only a handful of edges, not the whole component."""
+def test_batch_nearest_distance_dijkstra_is_bounded(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Bounded search: the radius reaches scipy's Dijkstra as ``limit``, so a
+    50-node chain with a 200 m cutoff stops at the cutoff instead of settling
+    the whole component."""
+    import scipy.sparse.csgraph as csgraph
+
     tables = _tables(
         [(i, i * 100.0, 0.0) for i in range(50)],
         [(i, i + 1, 100.0, None) for i in range(49)],
@@ -418,31 +424,23 @@ def test_batch_nearest_distance_dijkstra_is_bounded() -> None:
     rx_graph, _kdtree, nid_to_idx = _build_rx_network_tables(tables)
     edge_index = _build_edge_index_tables(tables, nid_to_idx)
 
-    import rustworkx as rx_mod
+    real_dijkstra = csgraph.dijkstra
+    limits: list[float] = []
 
-    original_search = rx_mod.dijkstra_search
-    calls = {"n": 0}
+    def traced_dijkstra(*args: Any, **kwargs: Any) -> Any:
+        limits.append(kwargs["limit"])
+        return real_dijkstra(*args, **kwargs)
 
-    def traced_search(g: Any, srcs: Any, fn: Any, vis: Any) -> Any:
-        def counting_fn(w: Any) -> float:
-            calls["n"] += 1
-            return float(fn(w))
-
-        return original_search(g, srcs, counting_fn, vis)
-
-    rx_mod.dijkstra_search = traced_search
-    try:
-        distances = _batch_nearest_distance(
-            rx_graph=rx_graph,
-            edge_index=edge_index,
-            destinations=[sg.Point(0, 0)],
-            max_distance_m=200,
-        )
-    finally:
-        rx_mod.dijkstra_search = original_search
+    monkeypatch.setattr(csgraph, "dijkstra", traced_dijkstra)
+    distances = _batch_nearest_distance(
+        rx_graph=rx_graph,
+        edge_index=edge_index,
+        destinations=[sg.Point(0, 0)],
+        max_distance_m=200,
+    )
 
     assert len(distances) == 3  # nodes 0, 1, 2 within 200m
-    assert calls["n"] < 15
+    assert limits == [200]
 
 
 @pytest.mark.unit
@@ -1433,12 +1431,13 @@ def test_a_multilinestring_edge_geometry_falls_back_to_the_straight_line() -> No
 
 
 @pytest.mark.unit
-def test_prepare_routing_shares_prep_but_privatizes_the_rx_graph(
+def test_prepare_routing_shares_prep_and_the_read_only_graph(
     tmp_path: Path,
 ) -> None:
     """Two producers over the same network + sample set reuse one KDTree /
-    snap / endpoint prep, while each gets a PRIVATE rustworkx copy — the
-    super-source mutation in one kernel can never leak into a sibling.
+    snap / endpoint prep and one routing graph. Sharing the graph is safe
+    because nothing mutates it: the destination search appends its
+    super-source to a CSR copy, and the CSR itself is cached on the graph.
 
     The ``edge_index`` assertion is load-bearing and easy to read past. About
     ten accessibility producers share one compute run, and an STRtree over a
@@ -1476,12 +1475,8 @@ def test_prepare_routing_shares_prep_but_privatizes_the_rx_graph(
     assert first.edge_index is second.edge_index
     assert first.sp_endpoints is second.sp_endpoints
     assert first.sp_node_ids == second.sp_node_ids
-    # Private routing graphs.
-    assert first.rx_graph is not second.rx_graph
-    node_count = len(second.rx_graph.node_indices())
-    super_source = first.rx_graph.add_node({"super_source": True})
-    assert len(second.rx_graph.node_indices()) == node_count
-    first.rx_graph.remove_node(super_source)
+    # One read-only routing graph, so one cached CSR for every producer.
+    assert first.rx_graph is second.rx_graph
 
 
 @pytest.mark.unit
