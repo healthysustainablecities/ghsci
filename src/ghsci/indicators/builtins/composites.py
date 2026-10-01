@@ -17,7 +17,6 @@ and combines them via the kernel pattern that matches its formula:
 
 from __future__ import annotations
 
-from collections.abc import Iterable
 from typing import Any
 
 from ghsci.indicators.builtins._kernels import (
@@ -34,8 +33,8 @@ from ghsci.indicators.builtins._params import (
 from ghsci.indicators.decorator import indicator
 from ghsci.indicators.idl import (
     IndicatorContext,
+    IndicatorResultBatch,
     IndicatorResultInput,
-    IndicatorResultRow,
     ObservationInput,
 )
 
@@ -79,7 +78,7 @@ def sp_access_pt_any_score(
     ctx: IndicatorContext,
     inputs: dict[str, Any],
     params: Any,
-) -> Iterable[IndicatorResultRow]:
+) -> IndicatorResultBatch:
     # Max over the PRESENT sources only. With GTFS absent, ``gtfs`` is an empty
     # dict (optional input) → element_wise_max over {osm} returns OSM scores;
     # with both present it is the per-feature max (legacy skipna ``max``).
@@ -88,9 +87,7 @@ def sp_access_pt_any_score(
         "gtfs": inputs.get("gtfs") or {},
     }
     present: dict[str, Any] = {alias: rows for alias, rows in aliases.items() if rows}
-    if not present:
-        return
-    yield from element_wise_max(present)
+    return element_wise_max(present)
 
 
 # ---- 3.2: daily_living (element-wise weighted mean) -----------------
@@ -141,19 +138,18 @@ def sp_daily_living_score(
     ctx: IndicatorContext,
     inputs: dict[str, Any],
     params: DailyLivingParams,
-) -> Iterable[IndicatorResultRow]:
+) -> IndicatorResultBatch:
     if params.formula == "sum":
         # Legacy / published: unweighted sum of three binary components
         # (range 0–3). public_open_space_any + weights are ignored.
-        yield from sum_components(
+        return sum_components(
             {
                 "fresh_food_market": inputs["fresh_food_market"],
                 "convenience": inputs["convenience"],
                 "pt_any": inputs["pt_any"],
             }
         )
-        return
-    yield from element_wise_weighted_mean(
+    return element_wise_weighted_mean(
         {
             "fresh_food_market": inputs["fresh_food_market"],
             "convenience": inputs["convenience"],
@@ -213,7 +209,7 @@ def sp_walkability_index(
     ctx: IndicatorContext,
     inputs: dict[str, Any],
     params: WalkabilityParams,
-) -> Iterable[IndicatorResultRow]:
+) -> IndicatorResultBatch:
     component_rows = {
         "pop_density": inputs["pop_density"],
         "intersection_density": inputs["intersection_density"],
@@ -221,12 +217,11 @@ def sp_walkability_index(
     }
     if params.reference == "within_city":
         # Legacy / published: z vs this city's own mean/sd; no benchmark read.
-        yield from within_city_z_sum(
+        return within_city_z_sum(
             component_rows,
             component_aliases=dict(params.component_aliases),
         )
-        return
-    yield from z_score_sum_against_benchmark(
+    return z_score_sum_against_benchmark(
         component_rows,
         benchmark_obs=inputs["benchmark"],
         component_aliases=dict(params.component_aliases),

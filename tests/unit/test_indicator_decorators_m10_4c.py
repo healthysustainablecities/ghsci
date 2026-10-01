@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from dataclasses import dataclass
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
@@ -19,6 +20,14 @@ import pytest
 from ghsci.indicators import indicator_registry
 
 pytestmark = pytest.mark.unit
+
+
+def _rows(batch: Any) -> list[Any]:
+    """A batch's elements as rows (``feature_id``, ``value``)."""
+    return [
+        SimpleNamespace(feature_id=fid, value=value)
+        for fid, value in zip(batch.feature_ids, batch.values, strict=True)
+    ]
 
 
 @pytest.fixture(autouse=True)
@@ -134,7 +143,7 @@ def test_family_1_kernel_yields_score_per_observation() -> None:
             _fid("sp3"): 1000.0,
         }
     }
-    rows = list(kernel(None, inputs, params))
+    rows = _rows(kernel(None, inputs, params))
     assert len(rows) == 3
     # Default scoring="binary", threshold_m=500 (legacy v0 parity): 1 if
     # d ≤ 500 else 0. (soft_threshold is opt-in; see AccessScoreParams.)
@@ -150,7 +159,7 @@ def test_family_3_pt_any_takes_max_of_osm_and_gtfs() -> None:
         "osm": [_Row(_fid("sp1"), 0.3)],
         "gtfs": [_Row(_fid("sp1"), 0.8)],
     }
-    rows = list(kernel(None, inputs, None))
+    rows = _rows(kernel(None, inputs, None))
     assert rows[0].value == 0.8
 
 
@@ -165,7 +174,7 @@ def test_family_3_daily_living_default_sum_of_three_components() -> None:
         "pt_any": [_Row(_fid("sp"), 1.0)],
         "public_open_space_any": [_Row(_fid("sp"), 0.0)],
     }
-    rows = list(kernel(None, inputs, params))
+    rows = _rows(kernel(None, inputs, params))
     # "sum" default: fresh_food_market + convenience + pt_any = 1 + 0 + 1 = 2
     # (public_open_space_any + weights are ignored under "sum"; range 0–3).
     assert rows[0].value == pytest.approx(2.0)
@@ -198,7 +207,7 @@ def test_family_3_walkability_uses_component_aliases_default() -> None:
             ),
         ],
     }
-    rows = list(kernel(None, inputs, params))
+    rows = _rows(kernel(None, inputs, params))
     # z = (12-10)/2 + (140-100)/20 + (0.7-0.5)/0.1 = 1+2+2 = 5
     assert rows[0].value == pytest.approx(5.0)
 
