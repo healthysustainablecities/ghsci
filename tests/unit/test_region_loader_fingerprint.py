@@ -40,6 +40,42 @@ def test_file_fingerprint_changes_when_polygon_bytes_change(tmp_path: Path) -> N
 
 
 @pytest.mark.unit
+def test_file_fingerprint_and_reuse_key_ignore_the_staged_path(tmp_path: Path) -> None:
+    """The resolver stages every upload to a fresh random path. Identical bytes
+    at another path must be the same input, or a file region re-keys every
+    loader on every apply."""
+    from uuid import uuid4
+
+    from ghsci.loaders._ingestion import ingestion_idempotency_key
+
+    first = tmp_path / "staged_a.geojson"
+    second = tmp_path / "staged_b.geojson"
+    first.write_bytes(b"same polygon bytes")
+    second.write_bytes(b"same polygon bytes")
+    assert RegionLoader.source_fingerprint(
+        _file_params(first)
+    ) == RegionLoader.source_fingerprint(_file_params(second))
+
+    project, source = uuid4(), uuid4()
+
+    def key(params: dict) -> str:
+        return ingestion_idempotency_key(
+            project_id=project,
+            source_id=source,
+            code_version="v1",
+            spec=RegionLoader.__loader_spec__,
+            params=params,
+            upstream_ingestion_run_ids=[],
+            source_content_sha256=RegionLoader.source_fingerprint(params),
+        )
+
+    assert key(_file_params(first)) == key(_file_params(second))
+    # The rest of the file spec still counts.
+    layered = {**_file_params(second), "file": {"path": str(second), "layer": "x"}}
+    assert key(layered) != key(_file_params(second))
+
+
+@pytest.mark.unit
 def test_file_fingerprint_changes_when_source_crs_changes(tmp_path: Path) -> None:
     poly = tmp_path / "region.geojson"
     poly.write_bytes(b"same polygon bytes")

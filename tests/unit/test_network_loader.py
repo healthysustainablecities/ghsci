@@ -6,6 +6,7 @@ synthetic canonical OSMnx graph. Real PBF extraction has focused tests in
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -876,7 +877,14 @@ def test_columnar_backend_writes_contract_and_telemetry(
     assert attrs["network_builder_backend_requested"] == "columnar_v1"
     assert attrs["network_builder_backend_used"] == "columnar_v1"
     assert attrs["network_builder_fallback_used"] is False
-    performance = attrs["performance"]
+    # A rebuild of the same network measures differently, so measurements stay
+    # off the sentinel (it would read as changed) and live in meta.json.
+    assert "performance" not in attrs
+    assert "spill_bytes" not in attrs["extraction"]
+    assert attrs["extraction"]["selected_ways"] == 5
+    meta = json.loads((Path(attrs["nodes_path"]).parent / "meta.json").read_text())
+    assert meta["extraction"]["spill_bytes"] == 128
+    performance = meta["performance"]
     assert performance["stage_seconds"]["pbf_read"] == pytest.approx(0.2)
     assert performance["stage_seconds"]["serialize_and_hash"] >= 0
     assert performance["stage_seconds"]["total"] >= 0.3

@@ -283,7 +283,14 @@ def test_derive_file_reads_polygon_and_records_crs_lineage(tmp_path: Path) -> No
     geom = shapely.wkb.loads(bytes.fromhex(feat.geometry_wkb_hex))
     assert geom.equals(triangle)
     assert feat.attributes_json["kind"] == "file"
-    assert feat.attributes_json["path"] == str(region_path)
+    # The resolver stages every upload to a fresh random path, so a path on the
+    # feature made identical bytes a different feature on every apply.
+    assert "path" not in feat.attributes_json
+    copy = tmp_path / "staged_copy.gpkg"
+    copy.write_bytes(region_path.read_bytes())
+    again = _derive(p.model_copy(update={"file": FileSpec(path=str(copy))}), tmp_path)
+    assert again.attributes_json == feat.attributes_json
+    assert again.geometry_wkb_hex == feat.geometry_wkb_hex
     assert feat.attributes_json["declared_crs"] == "EPSG:4326"
     assert feat.attributes_json["source_crs_used"] is False
     assert "source_crs" not in feat.attributes_json

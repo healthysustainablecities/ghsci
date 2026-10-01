@@ -10,6 +10,15 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
+- A project whose region is an uploaded file no longer recomputes everything on
+  every run. Each upload is staged to a fresh random path, and that path was
+  part of the region's identity and stored on the region feature, so identical
+  bytes counted as a new region and every downstream loader ran again. The
+  file is now identified by its bytes. The street-network feature also stops
+  carrying build timings, which made an identical network look changed after a
+  rebuild. The first run after this build re-issues the region and network
+  features once.
+
 - Grid cells are reprojected in one batch instead of one at a time. Building a
   grid transformed every cell into EPSG:4326 through a separate call, and the
   off-frame path then transformed every cell again into the raster's CRS; each
