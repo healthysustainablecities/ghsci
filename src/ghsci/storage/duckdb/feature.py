@@ -16,7 +16,7 @@ on insert and ``ST_AsHEXWKB`` on read so the Pydantic surface
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -885,7 +885,6 @@ class DuckdbFeatureRepository:
         output_path: Path,
         include_observation: str | None = None,
         include_indicators: tuple[str, ...] = (),
-        aggregate_block_m: float | None = None,
     ) -> None:
         """Database-native, streaming build-plane export for PMTiles."""
         self._tiles.export_layer_flatgeobuf(
@@ -893,7 +892,23 @@ class DuckdbFeatureRepository:
             output_path=output_path,
             include_observation=include_observation,
             include_indicators=include_indicators,
-            aggregate_block_m=aggregate_block_m,
+        )
+
+    def export_layer_overviews_flatgeobuf(
+        self,
+        *,
+        type_slug: str,
+        finest_block_m: float,
+        output_paths: Sequence[Path],
+        include_observation: str | None = None,
+        include_indicators: tuple[str, ...] = (),
+    ) -> None:
+        self._tiles.export_layer_overviews_flatgeobuf(
+            type_slug=type_slug,
+            finest_block_m=finest_block_m,
+            output_paths=output_paths,
+            include_observation=include_observation,
+            include_indicators=include_indicators,
         )
 
     def export_layer_geoparquet(

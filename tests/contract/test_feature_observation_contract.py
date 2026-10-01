@@ -1038,6 +1038,46 @@ def test_baked_indicator_slugs_lists_numeric_baseline_results(
 
 
 @pytest.mark.contract
+def test_baked_indicator_slugs_skip_null_and_retired_values(
+    project_backend: Any,
+) -> None:
+    """Only a non-null value on a CURRENT feature makes a slug bakeable: a
+    column that is NULL on every tile feature would advertise a paint the tiles
+    cannot carry."""
+    import shapely.geometry
+    import shapely.wkb
+
+    ftype, src, run = _seed(project_backend)
+    retired, kept = project_backend.feature.bulk_insert_features(
+        [
+            _feature_write(ftype_id=ftype, src_id=src, run_id=run, record_ref="old"),
+            _feature_write(ftype_id=ftype, src_id=src, run_id=run, record_ref="new"),
+        ]
+    )
+    _seed_indicator_values(
+        project_backend, slug="on_retired", values=[(retired.id, 1.0)]
+    )
+    _seed_indicator_values(project_backend, slug="all_null", values=[(kept.id, None)])
+    _seed_indicator_values(project_backend, slug="kept_value", values=[(kept.id, 2.0)])
+    # Re-inserting "old" with new geometry retires the feature its value is on.
+    project_backend.feature.bulk_insert_features(
+        [
+            _feature_write(
+                ftype_id=ftype, src_id=src, run_id=run, record_ref="old"
+            ).model_copy(
+                update={
+                    "geometry_wkb_hex": shapely.wkb.dumps(
+                        shapely.geometry.box(2.0, 2.0, 3.0, 3.0)
+                    ).hex()
+                }
+            )
+        ]
+    )
+
+    assert project_backend.feature.baked_indicator_slugs("grid_cell") == ("kept_value",)
+
+
+@pytest.mark.contract
 def test_flatgeobuf_export_bakes_indicator_values_as_attributes(
     project_backend: Any, tmp_path: Path
 ) -> None:
@@ -1098,11 +1138,11 @@ def test_flatgeobuf_export_aggregates_into_blocks(
     )
     output = tmp_path / "grid_blocks.fgb"
 
-    project_backend.feature.export_layer_flatgeobuf(
+    project_backend.feature.export_layer_overviews_flatgeobuf(
         type_slug="grid_cell",
-        output_path=output,
+        finest_block_m=1_000_000.0,  # one block swallows both unit squares
+        output_paths=[output],
         include_observation="population_total",
-        aggregate_block_m=1_000_000.0,  # one block swallows both unit squares
     )
 
     import duckdb as _duckdb
@@ -1172,12 +1212,12 @@ def test_pyramid_blocks_population_weight_the_weighted_mean_slugs(
     )
     output = tmp_path / "grid_weighted.fgb"
 
-    project_backend.feature.export_layer_flatgeobuf(
+    project_backend.feature.export_layer_overviews_flatgeobuf(
         type_slug="grid_cell",
-        output_path=output,
+        finest_block_m=1_000_000.0,
+        output_paths=[output],
         include_observation="population_total",
         include_indicators=("plain_b", "score_a", "unit_only_c"),
-        aggregate_block_m=1_000_000.0,
     )
 
     import duckdb as _duckdb
@@ -1216,12 +1256,12 @@ def test_pyramid_blocks_fall_back_to_plain_mean_without_population(
     )
     output = tmp_path / "grid_weighted_nopop.fgb"
 
-    project_backend.feature.export_layer_flatgeobuf(
+    project_backend.feature.export_layer_overviews_flatgeobuf(
         type_slug="grid_cell",
-        output_path=output,
+        finest_block_m=1_000_000.0,
+        output_paths=[output],
         include_observation="population_total",
         include_indicators=("score_a",),
-        aggregate_block_m=1_000_000.0,
     )
 
     import duckdb as _duckdb
@@ -1233,6 +1273,100 @@ def test_pyramid_blocks_fall_back_to_plain_mean_without_population(
     ).fetchall()
     assert len(rows) == 1
     assert rows[0][0] == pytest.approx(50.0)
+
+
+@pytest.mark.contract
+def test_overview_levels_average_members_not_blocks(
+    project_backend: Any, tmp_path: Path
+) -> None:
+    """A coarser level aggregates the MEMBERS of its blocks, whatever an engine
+    builds it from.
+
+    Three cells near the equator: A and B share a 100 km block, C sits in the
+    next one, and all three share the 200 km block above. Averaging the two
+    fine blocks instead of the members would give 3.75 rather than 3 for the
+    plain slug, 40 rather than 33.3 for the population, and 37.5 rather than 40
+    for the weighted slug (populations 10, 30 and 60)."""
+    import shapely.geometry
+    import shapely.wkb
+
+    ftype, src, run = _seed(project_backend)
+    degree_m = 40_075_016.686 / 360  # Web-Mercator metres per degree of longitude
+    writes = [
+        _feature_write(
+            ftype_id=ftype, src_id=src, run_id=run, record_ref=f"cell-{ref}"
+        ).model_copy(
+            update={
+                "geometry_wkb_hex": shapely.wkb.dumps(
+                    shapely.geometry.box(
+                        x_m / degree_m - 0.005, 0.085, x_m / degree_m + 0.005, 0.095
+                    )
+                ).hex()
+            }
+        )
+        for ref, x_m in (("a", 10_000.0), ("b", 50_000.0), ("c", 150_000.0))
+    ]
+    features = project_backend.feature.bulk_insert_features(writes)
+    project_backend.observation.bulk_upsert_current_observations(
+        [
+            _obs_write(feature_id=feature.id, src_id=src, run_id=run, value_numeric=pop)
+            for feature, pop in zip(features, (10.0, 30.0, 60.0), strict=True)
+        ]
+    )
+    _seed_indicator_values(
+        project_backend,
+        slug="plain_b",
+        values=[(f.id, v) for f, v in zip(features, (1.0, 2.0, 6.0), strict=True)],
+    )
+    _seed_indicator_values(
+        project_backend,
+        slug="score_a",
+        values=[(f.id, v) for f, v in zip(features, (100.0, 0.0, 50.0), strict=True)],
+        aggregation_method="weighted_mean",
+    )
+    fine, coarse = tmp_path / "fine.fgb", tmp_path / "coarse.fgb"
+
+    project_backend.feature.export_layer_overviews_flatgeobuf(
+        type_slug="grid_cell",
+        finest_block_m=100_000.0,
+        output_paths=[fine, coarse],
+        include_observation="population_total",
+        include_indicators=("plain_b", "score_a"),
+    )
+
+    import duckdb as _duckdb
+
+    con = _duckdb.connect()
+    con.execute("INSTALL spatial; LOAD spatial")
+
+    def read(path: Path) -> list[tuple[Any, ...]]:
+        return con.execute(
+            "SELECT id, population_total, plain_b, score_a "  # noqa: S608
+            f"FROM st_read('{path}') ORDER BY plain_b"
+        ).fetchall()
+
+    ids = sorted(str(f.id) for f in features)
+    first_of_ab = min(str(f.id) for f in features[:2])
+    fine_rows = read(fine)
+    assert [row[0] for row in fine_rows] == [first_of_ab, str(features[2].id)]
+    assert fine_rows[0][1:] == pytest.approx((20.0, 1.5, 25.0))
+    assert fine_rows[1][1:] == pytest.approx((60.0, 6.0, 50.0))
+    [coarse_row] = read(coarse)
+    assert coarse_row[0] == ids[0]
+    assert coarse_row[1:] == pytest.approx((100.0 / 3, 3.0, 40.0))
+
+
+@pytest.mark.contract
+def test_overview_levels_need_fresh_paths(project_backend: Any, tmp_path: Path) -> None:
+    _seed(project_backend)
+    taken = tmp_path / "taken.fgb"
+    taken.write_bytes(b"")
+    with pytest.raises(FileExistsError):
+        project_backend.feature.export_layer_overviews_flatgeobuf(
+            type_slug="grid_cell",
+            finest_block_m=1_000.0,
+            output_paths=[tmp_path / "free.fgb", taken],
+        )
 
 
 @pytest.mark.contract
