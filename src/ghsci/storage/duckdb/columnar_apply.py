@@ -516,45 +516,40 @@ def _apply_relationships(
     finally:
         con.unregister("_col_rel_candidate_children")
     if child_is_parent:
-        # Traverse existing descendants in DuckDB rather than loading the
-        # complete containment forest into a Python dictionary. UNION (not
-        # UNION ALL) also guarantees termination if corrupt legacy data already
-        # contains a cycle.
-        con.register(
-            "_col_rel_cycle_input",
-            pa.table(
-                {
-                    "edge_idx": range(len(parents)),
-                    "parent_id": parents,
-                    "child_id": children,
-                }
-            ),
-        )
+        # parent -> child closes a cycle iff child is already an ancestor of
+        # parent, so walk UP from the distinct parents: one short chain each,
+        # since containment allows one parent per child. Walking down from the
+        # children instead visits every existing descendant (a grid re-apply
+        # walked every sample point). UNION (not UNION ALL) also guarantees
+        # termination if corrupt legacy data already contains a cycle.
+        _register_ids(con, "_col_rel_cycle_parents", list(set(parents)))
         try:
-            cycle = con.execute(
-                "WITH RECURSIVE walk(edge_idx, node_id) AS ("
-                " SELECT edge_idx, CAST(child_id AS UUID) "
-                " FROM _col_rel_cycle_input "
-                " UNION "
-                " SELECT w.edge_idx, r.child_feature_id "
-                " FROM walk w JOIN curated.feature_relationship r "
-                " ON r.parent_feature_id = w.node_id "
-                " WHERE r.is_current = TRUE AND r.scenario_id IS NULL "
-                " AND r.relationship_kind = ?"
-                ") SELECT i.parent_id, i.child_id "
-                "FROM walk w JOIN _col_rel_cycle_input i USING (edge_idx) "
-                "WHERE w.node_id = CAST(i.parent_id AS UUID) LIMIT 1",
-                [kind],
-            ).fetchone()
+            ancestors = {
+                (str(start), str(node))
+                for start, node in con.execute(
+                    "WITH RECURSIVE up(start_id, node_id) AS ("
+                    " SELECT CAST(id AS UUID), CAST(id AS UUID) "
+                    " FROM _col_rel_cycle_parents "
+                    " UNION "
+                    " SELECT u.start_id, r.parent_feature_id "
+                    " FROM up u JOIN curated.feature_relationship r "
+                    " ON r.child_feature_id = u.node_id "
+                    " WHERE r.is_current = TRUE AND r.scenario_id IS NULL "
+                    " AND r.relationship_kind = ?"
+                    ") SELECT start_id, node_id FROM up WHERE start_id <> node_id",
+                    [kind],
+                ).fetchall()
+            }
         finally:
-            con.unregister("_col_rel_cycle_input")
-        if cycle is not None:
-            from ghsci.storage.errors import CycleDetectedError
+            con.unregister("_col_rel_cycle_parents")
+        for parent, child in zip(parents, children, strict=True):
+            if (parent, child) in ancestors:
+                from ghsci.storage.errors import CycleDetectedError
 
-            raise CycleDetectedError(
-                "containment cycle would be created",
-                context={"parent": cycle[0], "child": cycle[1]},
-            )
+                raise CycleDetectedError(
+                    "containment cycle would be created",
+                    context={"parent": parent, "child": child},
+                )
 
     # One-parent-per-child retire, registered anti-join form.
     _register_ids(con, "_col_rel_children", children)

@@ -500,29 +500,33 @@ def _apply_relationships(
         (project_id, kind, children),
     ).fetchone()[0]
     if child_is_parent:
-        # Walk the existing descendants in the database rather than loading the
-        # containment forest into a Python dict. UNION rather than UNION ALL
-        # also guarantees termination if legacy data already holds a cycle.
-        cycle = conn.execute(
-            "WITH RECURSIVE input(edge_idx, parent_id, child_id) AS ("
-            "  SELECT idx, p, c FROM unnest(%s::uuid[], %s::uuid[]) "
-            "  WITH ORDINALITY AS t(p, c, idx)"
-            "), walk(edge_idx, node_id) AS ("
-            "  SELECT edge_idx, child_id FROM input "
-            "  UNION "
-            "  SELECT w.edge_idx, rel.child_feature_id FROM walk w "
-            "  JOIN feature_relationship rel ON rel.parent_feature_id = w.node_id "
-            "  WHERE rel.project_id = %s AND rel.is_current "
-            "  AND rel.scenario_id IS NULL AND rel.relationship_kind = %s"
-            ") SELECT i.parent_id, i.child_id FROM walk w "
-            "JOIN input i USING (edge_idx) WHERE w.node_id = i.parent_id LIMIT 1",
-            (parents, children, project_id, kind),
-        ).fetchone()
-        if cycle is not None:
-            raise CycleDetectedError(
-                "containment cycle would be created",
-                context={"parent": str(cycle[0]), "child": str(cycle[1])},
-            )
+        # parent -> child closes a cycle iff child is already an ancestor of
+        # parent, so walk UP from the distinct parents: one short chain each,
+        # since containment allows one parent per child. Walking down from the
+        # children instead visits every existing descendant, which on London's
+        # grid re-apply (1.6M sample points under the reused cells) ran for
+        # over an hour. UNION rather than UNION ALL also guarantees termination
+        # if legacy data already holds a cycle.
+        ancestors = {
+            (str(start), str(node))
+            for start, node in conn.execute(
+                "WITH RECURSIVE up(start_id, node_id) AS ("
+                "  SELECT p, p FROM unnest(%s::uuid[]) AS t(p) "
+                "  UNION "
+                "  SELECT u.start_id, rel.parent_feature_id FROM up u "
+                "  JOIN feature_relationship rel ON rel.child_feature_id = u.node_id "
+                "  WHERE rel.project_id = %s AND rel.is_current "
+                "  AND rel.scenario_id IS NULL AND rel.relationship_kind = %s"
+                ") SELECT start_id, node_id FROM up WHERE start_id <> node_id",
+                (list(set(parents)), project_id, kind),
+            ).fetchall()
+        }
+        for parent, child in zip(parents, children, strict=True):
+            if (parent, child) in ancestors:
+                raise CycleDetectedError(
+                    "containment cycle would be created",
+                    context={"parent": parent, "child": child},
+                )
 
     # One-parent-per-child retire.
     conn.execute(
