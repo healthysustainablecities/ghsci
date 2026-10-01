@@ -287,7 +287,14 @@ class RegionLoader:
                     "file_sha256": sha256_files(
                         [file_path], error_prefix="RegionLoader.source_fingerprint"
                     ),
-                    "file": _spec_as_plain(file_spec),
+                    # Without ``path``: the resolver stages every upload to a
+                    # fresh random path, so the path changed the fingerprint of
+                    # identical bytes on every apply.
+                    "file": {
+                        k: v
+                        for k, v in (_spec_as_plain(file_spec) or {}).items()
+                        if k != "path"
+                    },
                 }
             )
         else:
@@ -340,7 +347,6 @@ class RegionLoader:
         elif params.kind == "file":
             assert params.file is not None  # validator guarantees
             spec = params.file
-            attrs["path"] = params.file.path
             if params.file.layer is not None:
                 attrs["layer"] = params.file.layer
             if params.file.where is not None:
