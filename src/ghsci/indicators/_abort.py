@@ -11,7 +11,7 @@ two-hour wedge is this failure).
 The mechanism mirrors ``ghsci.performance``: the orchestrator binds a
 should-abort probe to a contextvar around each kernel invocation (the binding
 happens inside the pooled callable, so it rides the executor thread), and
-shared block-granular iterators call :func:`raise_if_aborted` between blocks.
+the shared search loops call :func:`raise_if_aborted` between chunks of work.
 Kernels stay pure — they never see the probe; only the iteration primitives
 they already use consult it. Unbound (direct kernel unit calls, tests) it is
 a no-op.

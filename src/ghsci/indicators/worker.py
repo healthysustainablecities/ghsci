@@ -50,7 +50,6 @@ from ghsci.indicators.methodology import (
 )
 from ghsci.indicators.registry import IndicatorRegistry
 from ghsci.performance import current_task_performance, task_performance_phase
-from ghsci.storage.duckdb.scratch import DuckdbAnalyticalScratch
 from ghsci.storage.ids import (
     ConfigSnapshotId,
     FeatureId,
@@ -325,11 +324,6 @@ class IndicatorWorker:
             )
 
         phase = "build_context"
-        # One disposable in-memory database per indicator, for kernels that
-        # reduce a large intermediate relationally. Lazy: an indicator that
-        # never touches it never opens a connection. Closed in the outer
-        # ``finally`` so a failing kernel cannot leak it.
-        scratch = DuckdbAnalyticalScratch()
         try:
             with task_performance_phase("build_context"):
                 ctx = self._build_context(
@@ -338,7 +332,6 @@ class IndicatorWorker:
                     effective_task_id,
                     scenario_id,
                     network_mode,
-                    scratch=scratch,
                     methodology_policy=policy,
                 )
             phase = "kernel"
@@ -445,8 +438,6 @@ class IndicatorWorker:
                     "failed to mark result_set %s failed after kernel error", rs.id
                 )
             raise
-        finally:
-            scratch.close()
 
     # ---- compute intermediates --------------------------------------
 
@@ -515,28 +506,23 @@ class IndicatorWorker:
             network_mode=network_mode,
             unavailable_upstreams=unavailable_upstreams,
         )
-        scratch = DuckdbAnalyticalScratch()
-        try:
-            ctx = self._build_context(
-                spec,
-                result_set_id,
-                task_id,
-                scenario_id,
-                network_mode,
-                scratch=scratch,
-                methodology_policy=policy,
-            )
-            kernel_rows, _mode = _materialize_kernel_output(
-                spec,
-                kernel(
-                    ctx,
-                    {alias: r.data for alias, r in resolved.items()},
-                    params,
-                ),
-            )
-            return _values_from_kernel_output(spec, result_set_id, kernel_rows)
-        finally:
-            scratch.close()
+        ctx = self._build_context(
+            spec,
+            result_set_id,
+            task_id,
+            scenario_id,
+            network_mode,
+            methodology_policy=policy,
+        )
+        kernel_rows, _mode = _materialize_kernel_output(
+            spec,
+            kernel(
+                ctx,
+                {alias: r.data for alias, r in resolved.items()},
+                params,
+            ),
+        )
+        return _values_from_kernel_output(spec, result_set_id, kernel_rows)
 
     # ---- internals --------------------------------------------------
 
@@ -561,7 +547,6 @@ class IndicatorWorker:
         task_id: TaskId,
         scenario_id: ScenarioId | None,
         network_mode: str | None = None,
-        scratch: Any | None = None,
         methodology_policy: MethodologyPolicy | None = None,
     ) -> IndicatorContext:
         return IndicatorContext(
@@ -576,7 +561,6 @@ class IndicatorWorker:
             work_dir=self._scratch_dir / spec.slug / "work",
             artifacts_dir=self._scratch_dir / spec.slug / "artifacts",
             shared_artifacts=self._artifact_cache,
-            scratch=scratch,
             methodology=methodology_policy or resolve_methodology(DEFAULT_METHODOLOGY),
         )
 

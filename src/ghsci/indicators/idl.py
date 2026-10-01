@@ -12,7 +12,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Annotated, Any, Literal, Protocol, runtime_checkable
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from pydantic.json_schema import SkipJsonSchema
@@ -295,26 +295,6 @@ InputBase = Annotated[
 # ---- IndicatorContext (passed to the kernel) ------------------------
 
 
-@runtime_checkable
-class AnalyticalScratch(Protocol):
-    """Disposable in-memory relational surface for one kernel's intermediates.
-
-    Declared here as a protocol so kernels stay free of database imports (lint
-    rule TID251); the DuckDB implementation lives in
-    ``ghsci.storage.duckdb.scratch``. Scratch only — it never sees canonical
-    tables, and it is discarded when the indicator finishes.
-    """
-
-    def register(self, name: str, relation: Any) -> None:
-        """Bind an Arrow table to ``name`` for subsequent queries."""
-
-    def arrow(self, sql: str, params: list[Any] | None = None) -> Any:
-        """Run ``sql``, returning an Arrow table."""
-
-    def execute(self, sql: str, params: list[Any] | None = None) -> None:
-        """Run ``sql`` for effect."""
-
-
 class IndicatorContext(BaseModel):
     """Per ``10_INDICATOR_EXECUTION.md`` "Context shape".
 
@@ -346,19 +326,6 @@ class IndicatorContext(BaseModel):
 
     This is an execution primitive, not a repository port. Direct kernel unit
     calls may leave it ``None``.
-    """
-    scratch: SkipJsonSchema[AnalyticalScratch | None] = Field(
-        default=None,
-        exclude=True,
-    )
-    """Disposable in-memory database for relational reduction of a large
-    intermediate the kernel just computed.
-
-    An execution primitive like ``shared_artifacts``, not a repository port: it
-    never sees canonical tables and is discarded when the indicator finishes, so
-    durable results still go back through the worker. Kernels type against the
-    protocol and never import a database driver. ``None`` for direct kernel unit
-    calls, so any user must fall back to an in-process path.
     """
     methodology: SkipJsonSchema[MethodologyPolicy] = Field(
         default_factory=lambda: resolve_methodology(DEFAULT_METHODOLOGY),

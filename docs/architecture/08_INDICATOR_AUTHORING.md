@@ -403,8 +403,8 @@ IndicatorContext  (src/ghsci/indicators/idl.py; read-only from the kernel's pers
 The v1 `IndicatorContext` carries exactly those fields. The resolved `params`
 and typed `inputs` are passed as **separate arguments** when the worker invokes
 the kernel — `kernel(ctx, inputs, params)` — they are not attributes on the
-context. The context does **not** expose repository ports, a scratch
-`DuckDBRuntime`/session, a `logger`, or a `cancellation_token` (cancellation is
+context. The context does **not** expose repository ports, a `logger`, or a
+`cancellation_token` (cancellation is
 the worker's responsibility — it transitions a `running` result set to
 `cancelled`). The kernel may NOT read repository ports, files outside
 `ctx.work_dir` / `ctx.artifacts_dir`, or canonical tables directly. The
@@ -696,7 +696,6 @@ Run through this before opening a review. Each item maps to a sync-time or plan-
 - **Cross-indicator imports.** A composite must declare its upstream via `IndicatorResultInput`. `from ghsci.indicators.builtins.foo import compute_foo` is a bug.
 - **Implicit parameter defaults.** All defaults belong in the JSON Schema or in the decorator declaration. Defaulting inside the kernel hides behavior from the planner and the fingerprint.
 - **Parameterless variants that should be different indicators.** If an indicator's behavior changes meaningfully based on a parameter (e.g. "distance" vs "duration"), make it two indicators with different slugs.
-- **Backend-specific SQL.** No DuckDB-only syntax in the kernel. Use the scratch session `ctx.duckdb.job` for portable SQL only.
 - **Hidden non-determinism.** Random sampling, tie-breaking, and timezone defaults must be parameterized so the input fingerprint captures them.
 - **Direct reads of `serving.*` views.** The kernel does not see serving views; consumers do.
 - **Branching on scenario state.** Reading `ctx.scenario_id` inside a kernel, or constructing different inputs based on whether a scenario is active, is forbidden. Kernels are scenario-blind by contract; the worker resolves scenario context and passes the unified input view. See [`14_SCENARIO_ARCHITECTURE.md`](14_SCENARIO_ARCHITECTURE.md).
