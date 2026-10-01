@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import logging
 import re
+import threading
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -243,6 +244,10 @@ class PostgresConnections:
         self._idle_in_transaction_timeout_s = idle_in_transaction_timeout_s
         self._statement_timeout_s = statement_timeout_s
         self._timeout_s = timeout_s
+        # Connections checked out right now, so a cancel can reach the
+        # statements running on them (`cancel_running`).
+        self._in_use: set[psycopg.Connection[Any]] = set()
+        self._in_use_lock = threading.Lock()
         self._enum_oids: tuple[int, ...] = ()
         # Resolved from the server in open(): PostGIS puts `geometry` in whatever
         # schema it was installed into, and a search_path holding only this
@@ -585,7 +590,31 @@ class PostgresConnections:
         with self._pool.connection() as conn:
             if recorder is not None:
                 recorder.record_db_wait(time.perf_counter() - started)
-            yield conn
+            with self._in_use_lock:
+                self._in_use.add(conn)
+            try:
+                yield conn
+            finally:
+                with self._in_use_lock:
+                    self._in_use.discard(conn)
+
+    def cancel_running(self) -> int:
+        """Ask the server to cancel the statement on every checked-out
+        connection; returns how many were asked. Callable from any thread.
+
+        A run's cancel flag is polled between tasks, so without this a cancel
+        waits for the running statement however long it takes — a London
+        re-run sat in `cancelling` behind one for over an hour. The
+        interrupted statement raises `QueryCanceled` in its own thread.
+        """
+        with self._in_use_lock:
+            conns = list(self._in_use)
+        for conn in conns:
+            try:
+                conn.cancel_safe(timeout=5.0)
+            except Exception:  # noqa: BLE001 - best effort, per connection
+                _log.warning("could not cancel a running statement", exc_info=True)
+        return len(conns)
 
     def pool_stats(self) -> dict[str, Any]:
         """psycopg_pool's counters (requests, waits, usage) plus this

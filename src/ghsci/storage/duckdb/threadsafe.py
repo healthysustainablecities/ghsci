@@ -364,6 +364,19 @@ class ThreadSafeConnection:
             self._cursors.clear()
             self._root.close()
 
+    def interrupt(self) -> None:
+        """Interrupt the statement running on any of this connection's cursors.
+
+        Not under the serialization lock, unlike every other call: the statement
+        to stop holds it, so a locked interrupt would wait for the very query it
+        exists to end. Each thread runs on its own cursor, so all of them are
+        interrupted; DuckDB ignores the call on a cursor that is idle.
+        """
+        with self._create_lock:
+            cursors = list(self._cursors)
+        for cursor in (self._root, *cursors):
+            cursor.interrupt()
+
     def __getattr__(self, name: str) -> Any:
         # Delegate anything else to the calling thread's private cursor. Note
         # resolution is ITSELF native — ``getattr`` touches the instance and
