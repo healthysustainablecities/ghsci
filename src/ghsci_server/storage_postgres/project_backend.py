@@ -135,6 +135,9 @@ class PostgresProjectBackend:
         project FILE, and there is no file."""
         return False
 
+    def interrupt_running_statements(self) -> None:
+        self._connections.cancel_running()
+
     def close(self) -> None:
         """Nothing to close. The connections belong to the pool, which belongs
         to the global backend."""

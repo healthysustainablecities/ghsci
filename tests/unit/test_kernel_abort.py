@@ -46,6 +46,21 @@ def test_the_probe_is_inert_unless_bound() -> None:
     raise_if_aborted()  # outer binding restored on exit
 
 
+def test_an_error_raised_after_cancel_is_the_cancellation() -> None:
+    """A cancel interrupts the running statement, which raises the engine's own
+    error. Once the run is cancelled that error is the cancellation; before,
+    it is a failure like any other."""
+    interrupted = RuntimeError("canceling statement due to user request")
+    with pytest.raises(IndicatorAbortedError) as caught:
+        with bind_abort_check(lambda: True):
+            raise interrupted
+    assert caught.value.__cause__ is interrupted
+
+    with pytest.raises(RuntimeError):
+        with bind_abort_check(lambda: False):
+            raise interrupted
+
+
 # ---- task classification through the orchestrator's settle path ----------
 # Harness shape follows test_indicator_ready_set_scheduling.py.
 

@@ -520,6 +520,33 @@ def test_statement_timeout_defaults_to_off(tmp_path: Any) -> None:
         handle.close()
 
 
+def test_an_apply_worker_takes_the_batch_statement_ceiling(
+    tmp_path: Any, monkeypatch: Any
+) -> None:
+    """A worker's runaway statement must fail promptly. Under the API pool's
+    no-limit default a London re-run spent 98 minutes in one query."""
+    dsn = os.environ.get(POSTGRES_DSN_ENV)
+    if not dsn:
+        pytest.skip(f"{POSTGRES_DSN_ENV} is not set")
+    from ghsci.settings import DeploymentConfig
+    from ghsci_server import open_postgres_backend
+
+    worker = os.environ.get("PYTEST_XDIST_WORKER", "main")
+    schema = f"ghsci_role_{worker}_{abs(hash(str(tmp_path))) % 10**8}"
+    deployment = DeploymentConfig.model_validate(
+        {"storage": {"backend": "postgres", "dsn": dsn, "schema_name": schema}}
+    )
+    monkeypatch.setenv("GHSCI_PROCESS_ROLE", "worker")
+    handle: Any = open_postgres_backend(deployment)
+    try:
+        with handle._connections.connection() as conn:
+            (value,) = conn.execute("SHOW statement_timeout").fetchone()
+        assert value == "30min"
+    finally:
+        handle.drop_schemas()
+        handle.close()
+
+
 # ---- launcher-scoped reconciliation -----------------------------------
 
 

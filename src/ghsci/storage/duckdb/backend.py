@@ -163,6 +163,9 @@ class DuckdbProjectBackend:
         """
         return bool(getattr(self._con, "is_invalidated", False))
 
+    def interrupt_running_statements(self) -> None:
+        self._con.interrupt()
+
     def __init__(
         self,
         project_id: ProjectId,

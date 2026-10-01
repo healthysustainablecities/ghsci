@@ -169,8 +169,8 @@ class ConnectionPoolSettings(BaseModel):
 
     Off deliberately, not by oversight. A curated apply legitimately runs for
     minutes on a metro-scale city, and a timeout short enough to catch a
-    runaway read would kill those writes — so this is an operator's knob for a
-    deployment that has separated those workloads, not a default to inherit."""
+    runaway read would kill those writes. This one governs the API's pool;
+    apply workers take ``executor.statement_timeout_s`` instead."""
 
 
 class QueueSettings(BaseModel):
@@ -425,6 +425,17 @@ class ExecutorSettings(BaseModel):
     outer bound rather than the expected duration — a full chain is ~15 minutes
     on a city-sized region, and a slow-but-progressing run on a large region
     must not be killed for being slow. Set 0 to disable.
+    """
+    statement_timeout_s: int = Field(default=1800, ge=0)
+    """Server-side ceiling on one SQL statement inside an apply worker.
+
+    Under the two-hour run ceiling alone, one runaway statement holds its run
+    for two hours before anything fails: a London re-run spent 98 minutes in a
+    single cycle-check query (2026-10-01). Production's slowest statement that
+    day was 23 s, so thirty minutes leaves a metro-scale write ample room while
+    turning a pathological plan into a prompt failure that names the
+    statement. Workers only; the API pool keeps
+    ``storage.pool.statement_timeout_s``. Set 0 to disable.
     """
 
     reconcile_orphaned_at_startup: bool = True

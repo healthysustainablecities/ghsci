@@ -94,7 +94,13 @@ def open_postgres_backend(deployment: DeploymentConfig) -> GlobalBackend:
             f"ghsci-{deployment.edition}-{os.environ.get('GHSCI_PROCESS_ROLE', 'api')}"
         ),
         idle_in_transaction_timeout_s=storage.pool.idle_in_transaction_timeout_s,
-        statement_timeout_s=storage.pool.statement_timeout_s,
+        # Batch work gets its own ceiling: a worker's runaway statement must
+        # fail promptly, while the API pool keeps the operator's setting.
+        statement_timeout_s=(
+            deployment.executor.statement_timeout_s
+            if os.environ.get("GHSCI_PROCESS_ROLE") == "worker"
+            else storage.pool.statement_timeout_s
+        ),
         timeout_s=storage.pool.timeout_s,
         app_dsn=(storage.app_dsn.get_secret_value() if storage.app_dsn else None),
         deployment=deployment,
