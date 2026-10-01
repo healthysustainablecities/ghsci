@@ -35,6 +35,7 @@ from ghsci.indicators._input_fingerprint import compute_input_fingerprint
 from ghsci.indicators._input_resolver import InputResolver
 from ghsci.indicators._result_writer import (
     auto_columnar_batch,
+    intermediate_values,
     iter_persisted_rows,
     to_persisted_batch,
 )
@@ -87,9 +88,9 @@ def _values_from_kernel_output(
 ) -> dict[Any, float | None]:
     """A compute intermediate's values, validated exactly as if they were stored.
 
-    Both branches go through the same ``_result_writer`` mapping the persisted
-    path uses, so the declared-contract checks (numeric shape, finiteness,
-    integrality) still raise and the out-of-range warning still fires. Skipping
+    Both branches apply the ``_result_writer`` checks the persisted path does,
+    so the declared-contract checks (numeric shape, finiteness, integrality)
+    still raise and the out-of-range warning still fires. Skipping
     the disk write must not also skip the validation that write performed —
     that is how a NaN would reach a grid rollup unannounced.
     """
@@ -108,10 +109,7 @@ def _values_from_kernel_output(
                 persisted.feature_ids, persisted.values, strict=True
             )
         }
-    return {
-        row.feature_id: row.value_numeric
-        for row in iter_persisted_rows(spec, result_set_id, kernel_rows)
-    }
+    return intermediate_values(spec, kernel_rows)
 
 
 class IndicatorWorker:

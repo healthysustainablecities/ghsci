@@ -211,22 +211,51 @@ def iter_persisted_rows(
             computed_at=now,
         )
     if out_of_bounds:
-        # One record per indicator run, not per row: a systematically broken
-        # kernel would otherwise emit one line per grid cell.
-        _log.warning(
-            "indicator %s produced %d value(s) outside its declared range "
-            "[%s, %s]; persisted with quality_flag='suspect'",
-            spec.slug,
-            out_of_bounds,
-            spec.valid_min,
-            spec.valid_max,
-            extra={
-                "event": "indicator_values_out_of_bounds",
-                "component": "indicators",
-                "indicator_slug": spec.slug,
-                "out_of_bounds_count": out_of_bounds,
-            },
-        )
+        _warn_out_of_bounds(spec, out_of_bounds)
+
+
+def intermediate_values(
+    spec: IndicatorSpec, kernel_rows: Iterable[IndicatorResultRow]
+) -> dict[FeatureId, float | None]:
+    """A numeric compute intermediate's ``{feature_id: value}``, under exactly
+    the checks :func:`iter_persisted_rows` applies, without its storage rows.
+
+    Building a storage row per value only to read ``value_numeric`` back cost
+    ~4.7 s per 1.6M-point London distance producer. The storage row re-checks
+    nothing a numeric kernel row has not already had checked: the kernel model
+    ties ``value=None`` to ``quality_flag='null'``, and the contract checks and
+    the declared-range count below are the ones the row path runs.
+    """
+    values: dict[FeatureId, float | None] = {}
+    out_of_bounds = 0
+    for row in kernel_rows:
+        validate_kernel_row_value(spec, row)
+        value = map_value_to_columns(row.value, spec.value_type)["value_numeric"]
+        if _is_out_of_bounds(value, spec):
+            out_of_bounds += 1
+        values[FeatureId(row.feature_id)] = value
+    if out_of_bounds:
+        _warn_out_of_bounds(spec, out_of_bounds)
+    return values
+
+
+def _warn_out_of_bounds(spec: IndicatorSpec, out_of_bounds: int) -> None:
+    # One record per indicator run, not per row: a systematically broken
+    # kernel would otherwise emit one line per grid cell.
+    _log.warning(
+        "indicator %s produced %d value(s) outside its declared range "
+        "[%s, %s]; persisted with quality_flag='suspect'",
+        spec.slug,
+        out_of_bounds,
+        spec.valid_min,
+        spec.valid_max,
+        extra={
+            "event": "indicator_values_out_of_bounds",
+            "component": "indicators",
+            "indicator_slug": spec.slug,
+            "out_of_bounds_count": out_of_bounds,
+        },
+    )
 
 
 def validate_kernel_row_value(spec: IndicatorSpec, row: IndicatorResultRow) -> None:
@@ -346,6 +375,7 @@ def map_value_to_columns(value: Any, value_type: ValueType) -> dict[str, Any]:
 
 __all__ = [
     "auto_columnar_batch",
+    "intermediate_values",
     "iter_persisted_rows",
     "map_value_to_columns",
     "to_persisted_rows",

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import logging
 import math
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -72,42 +73,95 @@ def _build_rx_network_tables(
     import rustworkx as rx
     from scipy.spatial import KDTree
 
+    # ``attrs={}`` rather than the default ``None``: a rustworkx ``copy()``
+    # shares the attrs dict by reference, so the routing CSR cached there
+    # (``_reach_csr_arrays``) is built once per network and reused by every
+    # producer's copy instead of once per copy.
     rx_graph = (
-        rx.PyGraph(multigraph=False)
+        rx.PyGraph(multigraph=False, attrs={})
         if bidirectional
-        else rx.PyDiGraph(multigraph=False)
+        else rx.PyDiGraph(multigraph=False, attrs={})
     )
-    nid_to_idx: dict[Any, int] = {}
-    coords: list[tuple[float, float]] = []
-    node_xy: dict[Any, tuple[float, float]] = {}
-    for row in tables.nodes.itertuples(index=False):
-        xy = (float(row.x), float(row.y))
-        idx = rx_graph.add_node({"osmnx_id": row.osmid})
-        nid_to_idx[row.osmid] = idx
-        node_xy[row.osmid] = xy
-        coords.append(xy)
+    # Array operations over the tables, not a Python loop over their rows: on
+    # London (617k nodes, 1.69M edge rows) the row loop took 4.2 s and this
+    # 0.6 s, for the identical graph (same edges, order and weights).
+    node_ids = tables.nodes["osmid"].tolist()
+    coords_arr = tables.nodes[["x", "y"]].to_numpy(dtype=float).reshape(-1, 2)
+    rx_graph.add_nodes_from([{"osmnx_id": node_id} for node_id in node_ids])
+    # A dict built row by row, as before: a repeated id keeps its first place
+    # in the mapping and its last row's index.
+    nid_to_idx: dict[Any, int] = dict(zip(node_ids, range(len(node_ids)), strict=True))
 
-    edge_min_len: dict[tuple[int, int], float] = {}
-    for row in tables.edges.itertuples(index=False):
-        ui = nid_to_idx.get(row.u)
-        vi = nid_to_idx.get(row.v)
-        if ui is None or vi is None or ui == vi:
-            continue
-        key = (min(ui, vi), max(ui, vi)) if bidirectional else (ui, vi)
-        length = float(row.length or 0.0)
-        if length == 0.0:
-            u_xy = node_xy[row.u]
-            v_xy = node_xy[row.v]
-            length = math.hypot(u_xy[0] - v_xy[0], u_xy[1] - v_xy[1])
-        current = edge_min_len.get(key)
-        if current is None or length < current:
-            edge_min_len[key] = length
-    for (a, b), length in edge_min_len.items():
-        rx_graph.add_edge(a, b, length)
+    ui = _lookup_positions(nid_to_idx, tables.edges["u"])
+    vi = _lookup_positions(nid_to_idx, tables.edges["v"])
+    lengths = _routing_lengths(tables.edges["length"])
+    kept = np.flatnonzero((ui >= 0) & (vi >= 0) & (ui != vi))
+    ui, vi, lengths = ui[kept], vi[kept], lengths[kept]
+    for i in np.flatnonzero(lengths == 0.0):
+        # The straight-line fallback, with the same math.hypot the loop used.
+        (ux, uy), (vx, vy) = coords_arr[ui[i]], coords_arr[vi[i]]
+        lengths[i] = math.hypot(ux - vx, uy - vy)
+    tails, heads = (
+        (np.minimum(ui, vi), np.maximum(ui, vi)) if bidirectional else (ui, vi)
+    )
+    starts, order = _groups_in_table_order(tails * max(len(node_ids), 1) + heads)
+    grouped = lengths[order]
+    # Parallel edges fold to the shortest, with the loop's order semantics: a
+    # NaN length seen first sticks, a NaN seen later never replaces a number.
+    folded = np.where(
+        np.isnan(grouped[starts]), np.nan, np.fmin.reduceat(grouped, starts)
+    )
+    first_rows = order[starts]
+    emit = np.argsort(first_rows, kind="stable")
+    rx_graph.add_edges_from(
+        list(
+            zip(
+                tails[first_rows][emit].tolist(),
+                heads[first_rows][emit].tolist(),
+                folded[emit].tolist(),
+                strict=True,
+            )
+        )
+    )
 
-    coords_arr = np.asarray(coords, dtype=float).reshape(-1, 2)
     kdtree = KDTree(coords_arr) if len(coords_arr) > 0 else None
     return rx_graph, kdtree, nid_to_idx
+
+
+def _lookup_positions(mapping: dict[Any, int], values: Any) -> Any:
+    """``mapping[value]`` for every value, ``-1`` where it is absent."""
+    import numpy as np
+    import pandas as pd
+
+    if not mapping:
+        return np.full(len(values), -1, dtype=np.int64)
+    found = pd.Index(list(mapping)).get_indexer(values)
+    positions = np.fromiter(mapping.values(), dtype=np.int64, count=len(mapping))
+    return np.where(found >= 0, positions[found], -1)
+
+
+def _routing_lengths(column: Any) -> Any:
+    """Each edge row's routing length as ``float(length or 0.0)`` would read it:
+    a missing length is 0.0 (and then falls back to a straight line), while a
+    NaN length is kept as NaN."""
+    import numpy as np
+
+    if column.dtype == object:
+        return np.array([float(value or 0.0) for value in column], dtype=float)
+    return column.to_numpy(dtype=float, copy=True)
+
+
+def _groups_in_table_order(keys: Any) -> tuple[Any, Any]:
+    """``(starts, order)``: ``order`` sorts rows by key, keeping table order
+    within a key, and ``starts`` marks where each key's run begins in it."""
+    import numpy as np
+
+    order = np.argsort(keys, kind="stable")
+    sorted_keys = keys[order]
+    starts = np.flatnonzero(
+        np.concatenate([[True], sorted_keys[1:] != sorted_keys[:-1]])
+    )
+    return starts, order
 
 
 def _snap_points_to_nodes(
@@ -124,8 +178,11 @@ def _snap_points_to_nodes(
         return []
     import numpy as np
 
-    coords = np.array([(p.x, p.y) for p in points], dtype=float)
-    _, indices = kdtree.query(coords, k=1)
+    # Coordinates read in bulk, and the query spread over every core; both give
+    # the same nearest nodes (London, 1.6M points: 4.3 s -> 0.2 s).
+    geometries = np.asarray(points, dtype=object)
+    coords = np.column_stack([shapely.get_x(geometries), shapely.get_y(geometries)])
+    _, indices = kdtree.query(coords, k=1, workers=-1)
     return [int(i) for i in np.atleast_1d(indices)]
 
 
@@ -222,69 +279,103 @@ def _build_edge_index_tables(
     (u→v and v→u) whose geometries coincide, so a per-row index would let the
     STRtree pick either arc and then snap a destination as if only that arc's
     direction existed. One entry with two flags cannot lose the other way."""
+    import numpy as np
     import shapely
-    from shapely.geometry import LineString
 
-    node_xy = {
-        row.osmid: (float(row.x), float(row.y))
-        for row in tables.nodes.itertuples(index=False)
-    }
-    geoms: list[Any] = []
-    endpoints: list[tuple[int, int]] = []
-    lengths: list[float] = []
-    scales: list[float] = []
+    # Array operations over the tables, not a Python loop over their rows: on
+    # London's 1.69M edge rows the row loop took 14.0 s and this 0.8 s, for
+    # identical geometries, endpoints, lengths and scales.
+    node_ids = tables.nodes["osmid"].tolist()
+    node_xy = tables.nodes[["x", "y"]].to_numpy(dtype=float).reshape(-1, 2)
+    # Coordinates are looked up by id as the loop's {id: xy} dict did: the last
+    # row of a repeated id wins.
+    last_row = dict(zip(node_ids, range(len(node_ids)), strict=True))
+    edges = tables.edges
+    u_row = _lookup_positions(last_row, edges["u"])
+    v_row = _lookup_positions(last_row, edges["v"])
+    tails = _lookup_positions(nid_to_idx, edges["u"])
+    heads = _lookup_positions(nid_to_idx, edges["v"])
+    kept = np.flatnonzero(
+        (tails >= 0) & (heads >= 0) & (tails != heads) & (u_row >= 0) & (v_row >= 0)
+    )
+    tails, heads = tails[kept], heads[kept]
+    u_xy, v_xy = node_xy[u_row[kept]], node_xy[v_row[kept]]
+    routing_lengths = _routing_lengths(edges["length"])[kept]
+    geoms = np.asarray(edges["geometry"].to_numpy(), dtype=object)[kept]
+    straight = (shapely.get_type_id(geoms) != 1) | (shapely.length(geoms) == 0)
+    if straight.any():
+        geoms[straight] = shapely.linestrings(
+            np.stack([u_xy[straight], v_xy[straight]], axis=1)
+        )
+    first = shapely.get_coordinates(shapely.get_point(geoms, 0))
+    # Orient each entry from the endpoint its geometry starts at. Squared
+    # distances settle every clear case; a near-tie is decided with the
+    # math.dist comparison the loop made, so a tie breaks the same way.
+    to_u = ((first - u_xy) ** 2).sum(axis=1)
+    to_v = ((first - v_xy) ** 2).sum(axis=1)
+    swap = to_u > to_v
+    for i in np.flatnonzero(np.abs(to_u - to_v) <= 1e-9 * np.fmax(to_u, to_v)):
+        swap[i] = math.dist(first[i], u_xy[i]) > math.dist(first[i], v_xy[i])
+    n1 = np.where(swap, heads, tails)
+    n2 = np.where(swap, tails, heads)
+    planar = shapely.length(geoms)
+    scales = np.where(
+        (routing_lengths > 0.0) & (planar > 0.0),
+        routing_lengths / np.where(planar > 0.0, planar, 1.0),
+        1.0,
+    )
     forward_ok: list[bool] = []
     backward_ok: list[bool] = []
-    pair_position: dict[tuple[int, int], int] = {}
-    for row in tables.edges.itertuples(index=False):
-        ui = nid_to_idx.get(row.u)
-        vi = nid_to_idx.get(row.v)
-        u_xy = node_xy.get(row.u)
-        v_xy = node_xy.get(row.v)
-        if ui is None or vi is None or ui == vi or u_xy is None or v_xy is None:
-            continue
-        geom = row.geometry
-        if geom is None or geom.geom_type != "LineString" or geom.length == 0:
-            geom = LineString([u_xy, v_xy])
-        first = geom.coords[0]
-        if math.dist(first, u_xy) > math.dist(first, v_xy):
-            ui, vi = vi, ui
-        if bidirectional:
-            geoms.append(geom)
-            endpoints.append((ui, vi))
-            lengths.append(float(geom.length))
-            scales.append(_unit_scale(float(row.length or 0.0), float(geom.length)))
-            continue
+    if not bidirectional:
         # Directed: one entry per unordered pair, carrying both legalities.
         # Legality is expressed against the STORED entry's orientation, never
         # against the row's own: a two-way street's second row carries the
         # mirrored geometry, so reading its direction from its own coordinates
         # marks the same way legal twice and leaves the other way forbidden —
-        # a two-way street silently becomes one-way.
-        key = (min(ui, vi), max(ui, vi))
-        arc_tail = nid_to_idx.get(row.u)
-        position = pair_position.get(key)
-        if position is None:
-            pair_position[key] = len(geoms)
-            geoms.append(geom)
-            endpoints.append((ui, vi))
-            lengths.append(float(geom.length))
-            scales.append(_unit_scale(float(row.length or 0.0), float(geom.length)))
-            forward_ok.append(arc_tail == ui)
-            backward_ok.append(arc_tail != ui)
-            continue
-        stored_n1, _stored_n2 = endpoints[position]
-        if arc_tail == stored_n1:
-            forward_ok[position] = True
-        else:
-            backward_ok[position] = True
-    tree = shapely.STRtree(geoms) if geoms else None
+        # a two-way street silently becomes one-way. The stored entry is the
+        # pair's first row; an arc is forward when its tail is that entry's n1.
+        pair = np.minimum(n1, n2) * max(len(node_ids), 1) + np.maximum(n1, n2)
+        starts, order = _groups_in_table_order(pair)
+        group = np.empty(len(pair), dtype=np.int64)
+        run_starts = np.zeros(len(pair), dtype=bool)
+        run_starts[starts] = True
+        group[order] = np.cumsum(run_starts) - 1
+        first_rows = order[starts]
+        forward = np.bincount(
+            group, weights=tails == n1[first_rows][group], minlength=len(starts)
+        )
+        backward = np.bincount(
+            group, weights=tails != n1[first_rows][group], minlength=len(starts)
+        )
+        emit = np.argsort(first_rows, kind="stable")
+        forward_ok = (forward[emit] > 0).tolist()
+        backward_ok = (backward[emit] > 0).tolist()
+        rows = first_rows[emit]
+        geoms, n1, n2, planar, scales = (
+            geoms[rows],
+            n1[rows],
+            n2[rows],
+            planar[rows],
+            scales[rows],
+        )
+    geom_list = geoms.tolist()
+    # The endpoint tuples hold the int objects already in ``nid_to_idx``, as the
+    # loop's did: fresh ints from ``tolist`` held 3.4M objects (+103 MiB on
+    # London) for the whole phase.
+    shared_ints = {index: index for index in nid_to_idx.values()}
+    endpoints = list(
+        zip(
+            map(shared_ints.__getitem__, n1.tolist()),
+            map(shared_ints.__getitem__, n2.tolist()),
+            strict=True,
+        )
+    )
     return _EdgeIndex(
-        tree=tree,
-        geoms=geoms,
+        tree=shapely.STRtree(geom_list) if geom_list else None,
+        geoms=geom_list,
         endpoints=endpoints,
-        lengths=lengths,
-        scales=scales,
+        lengths=planar.tolist(),
+        scales=scales.tolist(),
         forward_ok=forward_ok,
         backward_ok=backward_ok,
     )
@@ -320,17 +411,29 @@ def _snap_points_to_edges(
     scale_units = bool(policy is not None and policy.offset_unit_scaling)
     cap = policy.max_snap_m if policy is not None else None
     nearest = np.atleast_1d(edge_index.tree.nearest(points))
+    # One GEOS call per operation over the whole batch, the same operations
+    # the per-destination loop made, so every offset is bit-identical. Open
+    # spaces expand to ~178k London entry points, where the loop cost 1.4 s.
+    # ``fmax`` mirrors the builtin ``max(0.0, x)``, including for a NaN ``x``.
+    targets = np.asarray(points, dtype=object)
+    edges = np.asarray(edge_index.geoms, dtype=object)[nearest]
+    alongs = np.fmax(0.0, shapely.line_locate_point(edges, targets))
+    far_offsets = np.fmax(0.0, np.asarray(edge_index.lengths)[nearest] - alongs)
+    connectors = (
+        shapely.distance(targets, shapely.line_interpolate_point(edges, alongs))
+        if charge or cap is not None
+        else np.zeros(len(targets))
+    )
     snaps: list[_DestSnap | None] = []
-    for pt, ei in zip(points, nearest, strict=True):
-        i = int(ei)
-        geom = edge_index.geoms[i]
+    for i, along, n2_off, connector in zip(
+        nearest.tolist(),
+        alongs.tolist(),
+        far_offsets.tolist(),
+        connectors.tolist(),
+        strict=True,
+    ):
         n1, n2 = edge_index.endpoints[i]
-        along = max(0.0, float(geom.project(pt)))
         n1_off = along
-        n2_off = max(0.0, edge_index.lengths[i] - along)
-        connector = 0.0
-        if charge or cap is not None:
-            connector = float(pt.distance(geom.interpolate(along)))
         if cap is not None and connector > cap:
             snaps.append(None)
             continue
@@ -383,23 +486,33 @@ def connect_points_to_network(
     scale_units = bool(policy is not None and policy.offset_unit_scaling)
     cap = policy.max_snap_m if policy is not None else None
     nearest = np.atleast_1d(edge_index.tree.nearest(points))
+    # The same three GEOS operations the per-origin loop made (project,
+    # interpolate, distance), each issued once over the whole batch, so every
+    # offset is bit-identical: 160,824 London origins went from 0.96 s to
+    # 0.22 s. ``fmax`` mirrors the builtin ``max(0.0, x)`` it replaces,
+    # including for a NaN ``x``.
+    origins = np.asarray(points, dtype=object)
+    edges = np.asarray(edge_index.geoms, dtype=object)[nearest]
+    along = np.fmax(0.0, shapely.line_locate_point(edges, origins))
+    connectors = shapely.distance(origins, shapely.line_interpolate_point(edges, along))
+    n1_offsets = along
+    n2_offsets = np.fmax(0.0, np.asarray(edge_index.lengths)[nearest] - along)
+    if scale_units:
+        scales = np.array([_edge_scale(edge_index, int(i)) for i in nearest])
+        n1_offsets = n1_offsets * scales
+        n2_offsets = n2_offsets * scales
     locations: list[NetworkLocation] = []
-    for point, edge_position in zip(points, nearest, strict=True):
-        index = int(edge_position)
-        edge = edge_index.geoms[index]
-        n1, n2 = edge_index.endpoints[index]
-        along = max(0.0, float(edge.project(point)))
-        projected = edge.interpolate(along)
-        n1_off = along
-        n2_off = max(0.0, edge_index.lengths[index] - along)
-        if scale_units:
-            k = _edge_scale(edge_index, index)
-            n1_off *= k
-            n2_off *= k
-        connector = float(point.distance(projected))
+    for edge_position, n1_off, n2_off, connector in zip(
+        nearest.tolist(),
+        n1_offsets.tolist(),
+        n2_offsets.tolist(),
+        connectors.tolist(),
+        strict=True,
+    ):
+        n1, n2 = edge_index.endpoints[edge_position]
         # Mirror of the destination rule, from the other end: LEAVING the
         # projection toward n1 travels the n2→n1 way, toward n2 the n1→n2 way.
-        forward_ok, backward_ok = _edge_traversal(edge_index, index)
+        forward_ok, backward_ok = _edge_traversal(edge_index, edge_position)
         locations.append(
             NetworkLocation(
                 n1_idx=n1,
@@ -415,7 +528,7 @@ def connect_points_to_network(
 
 def distance_from_network_location(
     location: NetworkLocation,
-    node_distances: dict[int, float],
+    node_distances: Mapping[int, float],
 ) -> float | None:
     """Shortest destination distance from a connected analytical origin."""
     candidates: list[float] = []
@@ -454,7 +567,7 @@ def _points_near_network(
 
 
 def _interpolate_distance(
-    endpoints: _SPEndpoints, node_distances: dict[int, float]
+    endpoints: _SPEndpoints, node_distances: Mapping[int, float]
 ) -> float | None:
     """Legacy two-node distance interpolation (``setup_sp.create_full_nodes``):
     a coincident endpoint (offset 0) uses that node's nearest-destination
@@ -514,7 +627,44 @@ def _batch_nearest_distance(
     policy: Any = None,
     stats: dict[str, int] | None = None,
 ) -> dict[int, float]:
+    """``{node: distance}`` for every node within reach of a destination: the
+    mapping form of :func:`nearest_destination_distances`, for callers that look
+    nodes up one at a time."""
+    return reached_distances(
+        nearest_destination_distances(
+            rx_graph=rx_graph,
+            edge_index=edge_index,
+            destinations=destinations,
+            max_distance_m=max_distance_m,
+            policy=policy,
+            stats=stats,
+        )
+    )
+
+
+def reached_distances(distances: Any) -> dict[int, float]:
+    """``{node: distance}`` for the finite entries of a per-node distance array."""
+    import numpy as np
+
+    reached = np.flatnonzero(np.isfinite(distances))
+    return dict(zip(reached.tolist(), distances[reached].tolist(), strict=True))
+
+
+def nearest_destination_distances(
+    *,
+    rx_graph: Any,
+    edge_index: _EdgeIndex,
+    destinations: list[shapely.geometry.Point],
+    max_distance_m: float,
+    policy: Any = None,
+    stats: dict[str, int] | None = None,
+) -> Any:
     """Multi-source Dijkstra to the nearest destination, **charging the last leg**.
+
+    Returns a float64 array over the graph's nodes: the distance to the nearest
+    destination, ``inf`` where none is within ``max_distance_m``. A dense array
+    is 5 MB on London's 617k nodes, against ~60 MB for the same distances as a
+    dict of boxed floats — which matters once a run keeps one per category.
 
     Each destination snaps to its nearest network EDGE and seeds the virtual super-source
     with TWO edges — one to each endpoint node, weighted by the along-edge walk from that
@@ -534,9 +684,9 @@ def _batch_nearest_distance(
     (whose long coastal/ravine perimeters sit far from any intersection). That is the whole
     of the +1 % on the GTFS access scores and the +16.5 % on ``open_space_large``.
 
-    Offsets are folded with MIN per node: ``rx.PyGraph(multigraph=False)`` REPLACES a
-    duplicate edge rather than keeping both, so two destinations seeding the same node must
-    be reduced here or one silently overwrites the other.
+    Offsets are folded with MIN per node, so the super-source carries exactly one arc
+    per seeded node: two destinations seeding the same node reach it at the nearer one's
+    offset.
 
     ``max_distance_m`` now bounds ``offset + network_distance``, whereas legacy bounds
     ``pgr_drivingDistance`` on the network distance ALONE and adds the offset afterwards —
@@ -546,18 +696,27 @@ def _batch_nearest_distance(
     does the NULL. It is observable only in raw ``sp_distance_*_m`` values inside the band
     ``(max_distance_m, max_distance_m + offset]``, which no rollup consumes.
 
-    The mutate-then-restore (try/finally) leaves ``rx_graph`` exactly as it was found.
+    The search is ``scipy.sparse.csgraph.dijkstra`` from a virtual super-source
+    appended to the routing CSR as one extra row, never a mutation of
+    ``rx_graph``. It replaced a rustworkx ``dijkstra_search`` that called back
+    into a Python visitor for every settled node: on London the five
+    destination categories took 0.5-12.7 s each that way and 0.08-0.10 s here,
+    with identical reached sets and distances. ``limit`` is inclusive, as the
+    visitor's ``distance > cutoff`` pruning was.
 
     ``policy`` (a ``MethodologyPolicy``) governs how destinations snap — see
     ``_snap_points_to_edges``; destinations it rejects (connector beyond
     ``max_snap_m``) are counted into ``stats["unsnapped_destinations"]`` when a
     dict is supplied, so the caller can put the count into lineage."""
+    import numpy as np
+
     snapped = _snap_points_to_edges(edge_index, destinations, policy)
     snaps = [snap for snap in snapped if snap is not None]
     if stats is not None:
         stats["unsnapped_destinations"] = len(snapped) - len(snaps)
+    node_count = rx_graph.num_nodes()
     if not snaps:
-        return {}
+        return np.full(node_count, np.inf)
 
     seed_offsets: dict[int, float] = {}
     for snap in snaps:
@@ -571,45 +730,39 @@ def _batch_nearest_distance(
             if current is None or offset < current:
                 seed_offsets[node_idx] = offset
 
+    from scipy.sparse import csr_matrix
+    from scipy.sparse.csgraph import dijkstra
+
     # A destination-seeded search answers "how far is a destination FROM each
     # node" — which on a directed graph is the wrong question: the journey runs
     # origin → destination. Searching the TRANSPOSE from the same seeds answers
     # the right one, because a path on the transpose is its original reversed.
     # For the symmetric pedestrian graph the two coincide, so nothing changes.
-    search_graph = _reverse_graph(rx_graph) if is_directed_graph(rx_graph) else rx_graph
-
-    super_idx = search_graph.add_node({"super_source": True})
-    super_edge_indices: list[int] = []
-    for node_idx, offset in seed_offsets.items():
-        super_edge_indices.append(search_graph.add_edge(super_idx, node_idx, offset))
-    try:
-        distances = _bounded_dijkstra_distances(
-            search_graph, [super_idx], max_distance_m
-        )
-    finally:
-        for eidx in super_edge_indices:
-            search_graph.remove_edge_from_index(eidx)
-        search_graph.remove_node(super_idx)
-
-    distances.pop(super_idx, None)
-    return distances
-
-
-def _reverse_graph(rx_graph: Any) -> Any:
-    """The transpose of a directed routing graph, node indices preserved.
-
-    Built per call rather than cached on the graph: each producer already
-    routes on its own ``rx_template.copy()``, and an O(E) rebuild is far
-    cheaper than reasoning about a mutable cache shared with the super-source
-    surgery the caller performs."""
-    import rustworkx as rx
-
-    reversed_graph = rx.PyDiGraph(multigraph=False)
-    reversed_graph.add_nodes_from([None] * rx_graph.num_nodes())
-    reversed_graph.add_edges_from(
-        [(v, u, weight) for u, v, weight in rx_graph.weighted_edge_list()]
+    csr = _reach_csr_arrays(rx_graph, reverse=is_directed_graph(rx_graph))
+    if csr is None:
+        indptr = np.zeros(node_count + 1, dtype=np.int32)
+        indices = np.empty(0, dtype=np.int32)
+        weights = np.empty(0, dtype=np.float64)
+    else:
+        indptr, indices, weights = csr
+    seed_nodes = np.fromiter(seed_offsets, dtype=np.int32, count=len(seed_offsets))
+    seed_costs = np.fromiter(
+        seed_offsets.values(), dtype=np.float64, count=len(seed_offsets)
     )
-    return reversed_graph
+    super_source = node_count
+    graph = csr_matrix(
+        (
+            np.concatenate([weights, seed_costs]),
+            np.concatenate([indices, seed_nodes]),
+            np.append(indptr, indptr[-1] + seed_nodes.size),
+        ),
+        shape=(node_count + 1, node_count + 1),
+    )
+    distances = dijkstra(
+        graph, directed=True, indices=super_source, limit=max_distance_m
+    )[:node_count]
+    distances.setflags(write=False)
+    return distances
 
 
 def _reachable_nodes(
@@ -961,4 +1114,6 @@ __all__ = [
     "_snap_points_to_nodes",
     "connect_points_to_network",
     "distance_from_network_location",
+    "nearest_destination_distances",
+    "reached_distances",
 ]

@@ -21,7 +21,6 @@ from ghsci.indicators.builtins._accessibility_core import (
     _build_edge_index_tables,
     _build_rx_network_tables,
     _edge_traversal,
-    _reverse_graph,
     _snap_points_to_edges,
     connect_points_to_network,
     distance_from_network_location,
@@ -74,15 +73,6 @@ def test_a_directed_profile_keeps_its_arcs() -> None:
     # The pedestrian fold is unchanged: the same pair, once, both ways usable.
     assert symmetric.has_edge(nid2[1], nid2[2])
     assert symmetric.num_edges() == 2
-
-
-def test_the_transpose_reverses_every_arc() -> None:
-    tables = _tables(_ARCS, _XY)
-    directed, _kd, nid = _build_rx_network_tables(tables, bidirectional=False)
-    reverse = _reverse_graph(directed)
-    assert reverse.has_edge(nid[2], nid[1])
-    assert not reverse.has_edge(nid[1], nid[2])
-    assert reverse.num_nodes() == directed.num_nodes()
 
 
 def test_the_edge_index_groups_a_two_way_street_and_flags_a_one_way() -> None:
