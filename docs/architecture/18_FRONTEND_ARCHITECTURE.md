@@ -326,7 +326,7 @@ locale rather than the browser's unrelated operating-system default.
 - **Asset paths** are relative; the frontend has no hardcoded hostnames. The single external runtime origin is `https://tiles.openfreemap.org` (basemap style, tiles, glyphs, sprites), enumerated in the CSP.
 - **Precompression is not optional.** `precompress: true` produces the `.gz`/`.br` nginx serves via `gzip_static`; without it every cold load ships 2954 KiB instead of 885 KiB, and nothing fails.
 - **Hashed assets outlive their release.** `switch.sh` publishes `_app/immutable/**` into a shared, verified, append-only store before the release symlink flips, so a tab holding the previous shell can still load its chunks. See `docs/DEPLOY.md`.
-- **Build artifacts** build reproducibly from source (`npm run build`) under a pinned Node (`svelte/.node-version`); nginx terminates HTTPS in front of uvicorn when exposed.
+- **Build artifacts** build from source (`npm run build`); nginx terminates HTTPS in front of uvicorn when exposed.
 
 ## Frontend testing strategy
 
