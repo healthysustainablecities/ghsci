@@ -241,23 +241,10 @@ say "8/12 probing DuckDB geometry storage from the INSTALLED wheel"
     --extension-dir "$R/duckdb-extensions" ) || die "geometry probe failed"
 
 say "9/12 building the frontend"
-# The toolchain is pinned so the same commit produces the same bytes. Recording
-# the versions afterwards would only tell us why they differed.
+# Built with the host's Node; no version is pinned. The versions go into the
+# manifest, so a byte difference between two releases can be traced to them.
 NODE_VERSION="$(node --version)"
 NPM_VERSION="$(npm --version)"
-if [ -f "$R/source/svelte/.node-version" ]; then
-  # `.node-version` is conventionally a PREFIX — "22" pins the major, "22.23"
-  # the minor, "22.23.1" the exact build. Compare component-wise on dot
-  # boundaries rather than by string equality, which would reject v22.23.1
-  # against a pin of 22 (and, worse, accept nothing at all).
-  WANT="$(tr -d ' v\n' < "$R/source/svelte/.node-version")"
-  case "${NODE_VERSION#v}." in
-    "$WANT".*) : ;;
-    *) die "node $NODE_VERSION but svelte/.node-version pins $WANT. A build
-            container pinned by image digest is the stronger form of this —
-            see docs/DEPLOY.md." ;;
-  esac
-fi
 cp -a "$R/source/svelte" "$R/web"
 # npm ci needs package.json AND package-lock.json in its working directory.
 #

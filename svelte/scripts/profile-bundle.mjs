@@ -137,10 +137,6 @@ const report = {
 	schemaVersion: 2,
 	commit: git(['rev-parse', 'HEAD']),
 	node: process.version,
-	pinnedNode: readFileSync(resolve(root, '.node-version'), 'utf8').trim(),
-	runtimeMatchesPin:
-		Number.parseInt(process.versions.node, 10) ===
-		Number.parseInt(readFileSync(resolve(root, '.node-version'), 'utf8').trim(), 10),
 	build: {
 		client: fileMetrics(
 			Object.values(manifest)
@@ -162,7 +158,7 @@ if (outputIndex !== -1) {
 	process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
 } else {
 	console.log(`Frontend bundle profile (${report.commit?.slice(0, 12) ?? 'unknown commit'})`);
-	console.log(`Node ${report.node}; repository pin ${report.pinnedNode}`);
+	console.log(`Node ${report.node}`);
 	console.table(
 		Object.fromEntries(
 			Object.entries(report.routes).map(([name, route]) => [
