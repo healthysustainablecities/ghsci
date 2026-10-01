@@ -91,6 +91,27 @@ def _cell_batch(handle: Any, n: int) -> ColumnarCuratedBatch:
     )
 
 
+def _act_as_runtime_role(conn: Any) -> None:
+    """Switch this transaction to the restricted runtime role, or skip the test.
+
+    Switching is a privilege this test's own login may not hold. A development
+    database usually connects as a superuser, which can SET ROLE to anything;
+    the deploy gate's database connects as an ordinary owner, which cannot. The
+    COPY/unnest parity contract skips there for the same reason. Failing instead
+    blocks every deployment while passing everywhere else.
+    """
+    import psycopg
+
+    try:
+        conn.execute("SET LOCAL ROLE ghsci_app")
+    except psycopg.errors.InsufficientPrivilege:
+        pytest.skip(
+            "this login cannot SET ROLE ghsci_app, so the restricted-role "
+            "statistics path cannot be exercised here"
+        )
+    conn.execute("SELECT set_config('ghsci.principal', 'stats-test', true)")
+
+
 @pytest.mark.parametrize("restricted", [False, True])
 def test_apply_analyzes_partitions_inside_transaction(
     backend_kind: str, tmp_path: Path, restricted: bool
@@ -106,10 +127,7 @@ def test_apply_analyzes_partitions_inside_transaction(
         with handle.unit_of_work():
             if restricted:
                 with handle._connections.connection() as conn:
-                    conn.execute("SET LOCAL ROLE ghsci_app")
-                    conn.execute(
-                        "SELECT set_config('ghsci.principal', 'stats-test', true)"
-                    )
+                    _act_as_runtime_role(conn)
                     assert conn.execute(
                         "SELECT row_security_active('feature'::regclass)"
                     ).fetchone()[0]
@@ -200,10 +218,7 @@ def test_indicator_persist_analyzes_its_partition(
         with handle.unit_of_work():
             if restricted:
                 with handle._connections.connection() as conn:
-                    conn.execute("SET LOCAL ROLE ghsci_app")
-                    conn.execute(
-                        "SELECT set_config('ghsci.principal', 'stats-test', true)"
-                    )
+                    _act_as_runtime_role(conn)
             handle.indicator_result.write_batch_and_complete(
                 result_set.id, batch, completed_at=now
             )
