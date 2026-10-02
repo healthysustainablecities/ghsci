@@ -161,6 +161,11 @@ test = [
 testpaths = ["tests"]
 addopts = "-ra --strict-markers --tb=short"
 pythonpath = ["src", "."]
+# A passing test's tmp_path is deleted when the test ends, and a passing
+# session's base directory with it. pytest's default keeps the last three
+# sessions whole, several GB each; the CI runner and the deploy gate share their
+# /tmp with the production host's root filesystem, and filled it (2026-10-01).
+tmp_path_retention_policy = "failed"
 markers = [
     "decorator: Tier 1 — @indicator/@source_loader/@report registration + sync validation.",
     "unit: Tier 2 — kernel-only / pure-function unit tests (no DB, no I/O).",
