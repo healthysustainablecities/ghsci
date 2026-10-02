@@ -2,6 +2,9 @@
 	import type { FitBoundsOptions, Map as MlMap } from 'maplibre-gl';
 	import type { Snippet } from 'svelte';
 	import { AttributionControl, MapLibre } from 'svelte-maplibre-gl';
+	// MapLibre 6 runs its worker from a separate module; this points it at the
+	// bundled copy, so the CSP needs no blob: worker.
+	import 'svelte-maplibre-gl/vite';
 	import { AlertTriangle, Check, Crosshair, Map as MapIcon } from '@lucide/svelte';
 	import { Button } from '$lib/components/ui/button';
 	import { Spinner } from '$lib/components/ui/spinner';
@@ -73,7 +76,7 @@
 		camera.sync(map, contentBounds, fitKey, { loading });
 	});
 
-	function onMapError(event: { error?: Error }): void {
+	function onMapError(event: { error?: { message: string } }): void {
 		const message = event.error?.message ?? '';
 		const recoverableResourceError = /abort|cancel|fetch|glyph|sprite|source|tile|timed out/i.test(
 			message

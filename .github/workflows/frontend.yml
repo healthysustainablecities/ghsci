@@ -38,6 +38,11 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # Runtime dependencies only: nothing in devDependencies ships to the browser.
+      # This is the step that would have flagged GHSA-jrc7-96c5-q579 (maplibre-gl).
+      - name: Audit production dependencies
+        run: npm audit --omit=dev --audit-level=high
+
       # vitest runs in BROWSER mode (@vitest/browser-playwright) — the Chromium
       # browser must be present or `vitest run` fails to launch. Browser binaries
       # only: the self-hosted runner user has no sudo (docs/DEPLOY.md), so
@@ -95,3 +100,17 @@ jobs:
             exit 1
           }
           echo "$count precompressed assets"
+
+      # The shell's CSP is a <meta> tag, and MapLibre 6 runs its worker from a
+      # same-origin script: blob: in worker-src would mean the bundled worker
+      # URL was lost and MapLibre fell back to a Blob.
+      - name: The shell CSP allows the self-hosted map worker and no blob worker
+        run: |
+          csp=$(grep -o 'worker-src[^;"]*' build/index.html)
+          echo "$csp"
+          test "$csp" = "worker-src 'self'"
+
+      # nginx serves /_app/immutable with `nosniff`: a worker it cannot type as
+      # JavaScript (e.g. an .mjs it has no mapping for) fails only in production.
+      - name: The map worker ships as a .js file
+        run: ls build/_app/immutable/workers/maplibre-gl-worker-*.js

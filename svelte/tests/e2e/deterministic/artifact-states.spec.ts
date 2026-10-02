@@ -44,6 +44,16 @@ test('a tile-baked result never downloads whole-city value columns', async ({ pa
 	expect(valueRequests.some((request) => request.includes('/feature-ids'))).toBe(false);
 });
 
+test('the results map renders on a MapLibre canvas', async ({ page }) => {
+	await installArtifactFixture(page, ARTIFACT_SCENARIOS.current);
+	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/analysis`);
+	// The legend sits outside the map's error boundary, so it renders even when the
+	// map does not. Assert the map itself: a canvas exists (WebGL2 is available and
+	// MapLibre constructed) and no boundary tripped.
+	await expect(page.locator('canvas.maplibregl-canvas')).toBeVisible();
+	await expect(page.getByText('The map failed to render')).toHaveCount(0);
+});
+
 test('the application shell exposes locale, landmark, and keyboard bypass contracts', async ({
 	page
 }) => {
