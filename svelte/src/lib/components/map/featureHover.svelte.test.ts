@@ -1,118 +1,114 @@
 import { render } from 'vitest-browser-svelte';
-import { describe, expect, it, vi } from 'vitest';
-import { pickTopmost, type QueriedFeature } from './featureHover.svelte';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { pickTopmost, type HoverLayer, type QueriedFeature } from './featureHover.svelte';
 import FeatureHoverHarness from './FeatureHoverHarness.svelte';
 
-const sourceToSlug = (s: string) => (s.startsWith('mvt-') ? s.slice(4) : s);
+// The results map's shape: result cells on top of an input grid and the region.
+const RESULT = 'result-mvt-grid_cell:fill';
+const valueOf = (f: QueriedFeature) => {
+	const v = f.state?.v;
+	return typeof v === 'number' ? { v } : null;
+};
+const LAYERS = new Map<string, HoverLayer>([
+	[RESULT, { slug: 'grid_cell', nativeMinZoom: 12, resolve: valueOf }],
+	['grid_cell:fill', { slug: 'grid_cell', nativeMinZoom: 12 }],
+	['region:line', { slug: 'region' }]
+]);
+const hit = (layer: string, id: string, extra: Partial<QueriedFeature> = {}): QueriedFeature => ({
+	layer: { id: layer },
+	source: layer.split(':')[0],
+	id,
+	properties: { name: id },
+	...extra
+});
 
 describe('pickTopmost', () => {
-	it('picks the first non-cluster feature and resolves its slug', () => {
-		const feats: QueriedFeature[] = [
-			{ source: 'poi', id: 'a', properties: { name: 'X' } },
-			{ source: 'grid_cell', id: 'b', properties: {} }
+	it('takes the topmost hit: a painted result cell over the input layers', () => {
+		const picked = pickTopmost(
+			[
+				hit(RESULT, 'c1', { state: { v: 7 } }),
+				hit('grid_cell:fill', 'c1'),
+				hit('region:line', 'r')
+			],
+			LAYERS,
+			14
+		);
+		expect(picked).toMatchObject({ layerId: RESULT, slug: 'grid_cell', properties: { v: 7 } });
+	});
+
+	it('lets a result cell with nothing painted fall through to the layer below', () => {
+		const picked = pickTopmost([hit(RESULT, 'c1'), hit('grid_cell:fill', 'c1')], LAYERS, 14);
+		expect(picked).toMatchObject({ layerId: 'grid_cell:fill', properties: { name: 'c1' } });
+	});
+
+	it('treats aggregate blocks as a miss, down to a layer with no pyramid', () => {
+		const hits = [
+			hit(RESULT, 'c1', { state: { v: 7 } }),
+			hit('grid_cell:fill', 'c1'),
+			hit('region:line', 'r')
 		];
-		expect(pickTopmost(feats, sourceToSlug)).toEqual({
-			slug: 'poi',
-			source: 'poi',
-			sourceLayer: undefined,
-			id: 'a',
-			properties: { name: 'X' }
-		});
+		expect(pickTopmost(hits, LAYERS, 11)?.layerId).toBe('region:line');
+		expect(pickTopmost(hits, LAYERS, 12)?.layerId).toBe(RESULT);
 	});
 
-	it('skips cluster aggregates', () => {
-		const feats: QueriedFeature[] = [
-			{ source: 'poi', id: 1, properties: { cluster: true, point_count: 9 } },
-			{ source: 'poi', id: 'real', properties: { name: 'Y' } }
-		];
-		expect(pickTopmost(feats, sourceToSlug)?.id).toBe('real');
-	});
-
-	it('maps an mvt- source back to its slug', () => {
-		expect(pickTopmost([{ source: 'mvt-network', id: 'e1' }], sourceToSlug)?.slug).toBe('network');
-	});
-
-	it('returns null when nothing matches', () => {
-		expect(pickTopmost([], sourceToSlug)).toBeNull();
-		expect(
-			pickTopmost([{ source: 'poi', properties: { cluster: true } }], sourceToSlug)
-		).toBeNull();
+	it('skips clusters and layers it was not given; nothing left is null', () => {
+		const cluster = hit('region:line', 'k', { properties: { cluster: true } });
+		expect(pickTopmost([cluster, hit('other:fill', 'x')], LAYERS, 14)).toBeNull();
+		expect(pickTopmost([], LAYERS, 14)).toBeNull();
 	});
 });
 
 describe('createFeatureHover', () => {
-	function fakeMap(features: QueriedFeature[]) {
-		const handlers: Record<string, (e: unknown) => void> = {};
-		const canvas = { style: { cursor: '' } };
-		const map = {
-			on: (ev: string, cb: (e: unknown) => void) => {
-				handlers[ev] = cb;
-			},
-			off: () => {},
-			getLayer: (id: string) => ({ id }),
-			queryRenderedFeatures: () => features,
-			getCanvas: () => canvas,
-			getZoom: () => zoom.value
-		} as unknown as import('maplibre-gl').Map;
-		return { map, canvas, zoom, fire: (ev: string, e: unknown) => handlers[ev]?.(e) };
-	}
-	const zoom = { value: 14 };
+	const handlers: Record<string, (e: unknown) => void> = {};
+	const canvas = { style: { cursor: '' } };
+	const map = {
+		on: (ev: string, cb: (e: unknown) => void) => (handlers[ev] = cb),
+		off: () => {},
+		getLayer: (id: string) => ({ id }),
+		queryRenderedFeatures: () => [hit('region:line', 'r')],
+		getCanvas: () => canvas,
+		getZoom: () => 14
+	} as unknown as import('maplibre-gl').Map;
+	const move = () => handlers.mousemove({ point: { x: 1, y: 1 }, lngLat: { lng: 5, lat: 6 } });
 
-	it('sets the hovered feature + pointer on a hit, clears on mouseout', async () => {
-		// Run the rAF callback synchronously so the hit-test resolves in-test.
-		vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
-			cb(0);
-			return 1;
-		});
+	beforeEach(() => {
+		// Run the rAF callback at once, and return 0 so the per-frame coalescing
+		// flag resets and every move is hit-tested.
+		vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => (cb(0), 0));
 		vi.stubGlobal('cancelAnimationFrame', () => {});
+	});
+	afterEach(() => vi.unstubAllGlobals());
 
-		const { map, canvas, fire } = fakeMap([{ source: 'poi', id: 'a', properties: { name: 'X' } }]);
-		const screen = await render(FeatureHoverHarness, {
-			map,
-			layerIds: ['poi:circle'],
-			sourceToSlug
-		});
+	it('is the one cursor writer: pointer on a hit, cleared on mouseout and movestart', async () => {
+		const screen = await render(FeatureHoverHarness, { map, layers: LAYERS });
+		const hovered = screen.getByTestId('hovered');
 
-		fire('mousemove', { point: { x: 1, y: 1 }, lngLat: { lng: 5, lat: 6 } });
-		await expect.element(screen.getByTestId('slug')).toHaveTextContent('poi');
+		move();
+		await expect.element(hovered).toMatchTextContent(/^region:line/);
 		expect(canvas.style.cursor).toBe('pointer');
-
-		fire('mouseout', {});
-		await expect.element(screen.getByTestId('slug')).toHaveTextContent('none');
+		handlers.mouseout({});
+		await expect.element(hovered).toHaveTextContent('none');
 		expect(canvas.style.cursor).toBe('');
 
-		vi.unstubAllGlobals();
+		move();
+		await expect.element(hovered).toMatchTextContent(/^region:line/);
+		handlers.movestart({});
+		await expect.element(hovered).toHaveTextContent('none');
+		expect(canvas.style.cursor).toBe('');
 	});
 
-	it('drops hits on a pyramid layer below its native zoom (aggregate blocks)', async () => {
-		// Returns 0 (not 1) so the controller's per-frame coalescing flag resets
-		// and a SECOND mousemove is hit-tested too.
-		vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
-			cb(0);
-			return 0;
-		});
-		vi.stubGlobal('cancelAnimationFrame', () => {});
+	it('drops the hover when a layer is hidden, not when the same layers recompute', async () => {
+		const screen = await render(FeatureHoverHarness, { map, layers: LAYERS });
+		const hovered = screen.getByTestId('hovered');
+		move();
+		await expect.element(hovered).toMatchTextContent(/^region:line/);
 
-		const { map, canvas, zoom, fire } = fakeMap([
-			{ source: 'mvt-grid_cell', id: 'cell-1', properties: {} }
-		]);
-		const screen = await render(FeatureHoverHarness, {
-			map,
-			layerIds: ['grid_cell:fill'],
-			sourceToSlug,
-			nativeMinZoom: (slug: string) => (slug === 'grid_cell' ? 12 : null)
-		});
+		await screen.rerender({ layers: new Map(LAYERS) });
+		await expect.element(hovered).toMatchTextContent(/^region:line/);
 
-		zoom.value = 8; // overview blocks: one member's id stands for the block
-		fire('mousemove', { point: { x: 1, y: 1 }, lngLat: { lng: 5, lat: 6 } });
-		await expect.element(screen.getByTestId('slug')).toHaveTextContent('none');
-		expect(canvas.style.cursor).toBe('');
-
-		zoom.value = 12; // native cells: interaction resumes
-		fire('mousemove', { point: { x: 1, y: 1 }, lngLat: { lng: 5, lat: 6 } });
-		await expect.element(screen.getByTestId('slug')).toHaveTextContent('grid_cell');
-		expect(canvas.style.cursor).toBe('pointer');
-
-		vi.unstubAllGlobals();
+		const hidden = new Map(LAYERS);
+		hidden.delete(RESULT);
+		await screen.rerender({ layers: hidden });
+		await expect.element(hovered).toHaveTextContent('none');
 	});
 });
