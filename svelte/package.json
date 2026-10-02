@@ -56,9 +56,14 @@
 		"web-vitals": "^6.2.2"
 	},
 	"overrides": {
+		"@eslint/eslintrc": {
+			"js-yaml": "^4.3.1"
+		},
+		"@redocly/openapi-core": {
+			"js-yaml": "^4.3.1"
+		},
 		"@vitest/browser": "$vitest",
 		"@vitest/mocker": "$vitest",
-		"js-yaml": "$js-yaml",
 		"nanoid": "^3.3.17",
 		"runed": {
 			"@sveltejs/kit": "$@sveltejs/kit"
@@ -83,13 +88,12 @@
 		"@sjsf/form": "3.8.2",
 		"@sjsf/shadcn4-theme": "3.8.2",
 		"@tanstack/svelte-query": "^6.3.0",
-		"@types/js-yaml": "^4.0.9",
 		"bits-ui": "^2.19.3",
 		"clsx": "^2.1.1",
 		"d3-array": "^3.2.4",
 		"d3-scale-chromatic": "^3.1.0",
 		"driver.js": "^1.8.0",
-		"js-yaml": "^4.3.2",
+		"js-yaml": "^5.4.2",
 		"maplibre-gl": "^6.11.2",
 		"openapi-fetch": "^0.17.0",
 		"pmtiles": "^4.4.1",

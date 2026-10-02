@@ -2,8 +2,15 @@
 // directly and the `YamlEditor` component is thin glue over it. Client-side
 // validation is advisory (instant inline feedback over the SAME served JSON
 // Schema) — the server Pydantic model stays the authoritative validator.
-import jsyaml from 'js-yaml';
+import { CORE_SCHEMA, loadAll, mergeTag } from 'js-yaml';
 import { Validator } from '@cfworker/json-schema';
+
+// js-yaml 5 parses plain YAML 1.2 core by default. Project configs are written
+// for PyYAML, which merges `<<` keys, so the merge tag goes back in. The rest
+// stays YAML 1.2 core, as js-yaml 4's default was, except that a date-like
+// scalar now stays the string it is written as instead of becoming a Date the
+// JSON draft cannot hold.
+const SCHEMA = CORE_SCHEMA.withTags(mergeTag);
 
 /** A single problem: a JSON-pointer `path` into the config (`''`/`/` = root) and
  *  a human message. Structured (not pre-formatted) so the host can group by
@@ -38,12 +45,6 @@ export function makeValidator(schema: object): Validator {
 	return new Validator(schema as ConstructorParameters<typeof Validator>[0], '2020-12', false);
 }
 
-/** Dump a value to block-style YAML (no anchors, no line wrapping) — the editor's
- *  display form of the draft, matching the backend's diff-friendly conventions. */
-export function toYaml(value: unknown): string {
-	return jsyaml.dump(value, { sortKeys: false, noRefs: true, lineWidth: -1 });
-}
-
 /** cfworker reports `instanceLocation` as a `#`-prefixed JSON pointer (`#/region/kind`).
  *  Consumers — `settingsGuideForConfigPath` — split on `/` after stripping a leading
  *  `/` only, so a surviving `#` would send EVERY issue to the fallback guide. */
@@ -54,7 +55,13 @@ function pathOf(instanceLocation: string): string {
 export function evaluateYaml(text: string, validate?: Validator | null): YamlResult {
 	let value: unknown;
 	try {
-		value = text.trim() ? jsyaml.load(text) : undefined;
+		// `loadAll`, not `load`: js-yaml 5's `load` throws on a document that is
+		// empty or only comments, which the editor reads as "nothing yet".
+		const documents = loadAll(text, { schema: SCHEMA });
+		if (documents.length > 1) {
+			throw new Error('expected a single document in the stream, but found more');
+		}
+		value = documents[0];
 	} catch (e) {
 		return {
 			value: undefined,
