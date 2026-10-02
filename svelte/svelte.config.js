@@ -47,8 +47,8 @@ const config = {
 				// (see lib/components/map/basemap.ts) — style JSON, vector tiles,
 				// glyphs and sprite JSON all resolve from it.
 				'connect-src': ['self', 'https://tiles.openfreemap.org'],
-				// MapLibre builds its web worker from a Blob URL.
-				'worker-src': ['self', 'blob:'],
+				// MapLibre 6 loads its worker from a same-origin script, so no blob:.
+				'worker-src': ['self'],
 				'manifest-src': ['self'],
 				'form-action': ['self'],
 				// app.html has no <base>; 'none' stops an injected one rewriting

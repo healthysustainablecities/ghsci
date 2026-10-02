@@ -79,51 +79,67 @@
 	// One-shot framing + reveal-on-settle, shared with the declarative map shells.
 	const camera = new MapCamera();
 
+	// Set when the map cannot start: MapLibre 6 throws without WebGL2. The promise
+	// below never reaches the boundary, so the curtain shows it with a retry.
+	let initError = $state<unknown>(null);
+	let instance: MlMap | undefined;
+	let destroyed = false;
+
+	function startMap(): void {
+		initError = null;
+		// MapLibre 6 runs its worker from a separate module; `svelte-maplibre-gl/vite`
+		// points it at the bundled copy, so the CSP needs no blob: worker.
+		Promise.all([import('maplibre-gl'), import('svelte-maplibre-gl/vite')])
+			.then(([{ AttributionControl, Map }]) => {
+				if (destroyed || !container) return;
+				appliedStyle = defaultBasemapStyleFor(themeStore.resolved).url;
+				const m = new Map({
+					container,
+					style: appliedStyle,
+					center: BASEMAP_CONFIG.initialCenter,
+					zoom: BASEMAP_CONFIG.initialZoom,
+					interactive,
+					attributionControl: attribution === 'default' ? undefined : false
+				});
+				if (attribution === 'compact') {
+					m.addControl(new AttributionControl({ compact: true }), attributionPosition);
+				}
+				instance = m;
+				map = m;
+				// A basemap swap (theme change) tears the style down and rebuilds it,
+				// taking our hand-added AOI sources and layers with it. This is the
+				// signal to put them back — same contract ResultsMap works to.
+				m.on('style.load', () => {
+					styleEpoch += 1;
+				});
+				m.on('load', () => {
+					ready = true;
+					// `compact: true` renders the icon AND opens it, and MapLibre only
+					// minimizes on a resize — so a preview that never resizes shows the full
+					// credit line forever, which on the dashboard hero is a white bar across
+					// the primary action. Collapse it to the ⓘ once; the credit is one click
+					// away, which is exactly what compact attribution is for. Safe to do
+					// once: `_updateCompact` re-adds `-show` only when the container is not
+					// already `maplibregl-compact`, and by now it is.
+					m.getContainer()
+						.querySelector('.maplibregl-ctrl-attrib.maplibregl-compact')
+						?.classList.remove('maplibregl-compact-show');
+				});
+			})
+			.catch((error: unknown) => {
+				if (!destroyed) initError = error;
+			});
+	}
+
 	onMount(() => {
-		let m: MlMap | undefined;
-		let cancelled = false;
-		import('maplibre-gl').then(({ AttributionControl, Map }) => {
-			if (cancelled || !container) return;
-			appliedStyle = defaultBasemapStyleFor(themeStore.resolved).url;
-			m = new Map({
-				container,
-				style: appliedStyle,
-				center: BASEMAP_CONFIG.initialCenter,
-				zoom: BASEMAP_CONFIG.initialZoom,
-				interactive,
-				attributionControl: attribution === 'default' ? undefined : false
-			});
-			if (attribution === 'compact') {
-				m.addControl(new AttributionControl({ compact: true }), attributionPosition);
-			}
-			map = m;
-			// A basemap swap (theme change) tears the style down and rebuilds it,
-			// taking our hand-added AOI sources and layers with it. This is the
-			// signal to put them back — same contract ResultsMap works to.
-			m.on('style.load', () => {
-				styleEpoch += 1;
-			});
-			m.on('load', () => {
-				ready = true;
-				// `compact: true` renders the icon AND opens it, and MapLibre only
-				// minimizes on a resize — so a preview that never resizes shows the full
-				// credit line forever, which on the dashboard hero is a white bar across
-				// the primary action. Collapse it to the ⓘ once; the credit is one click
-				// away, which is exactly what compact attribution is for. Safe to do
-				// once: `_updateCompact` re-adds `-show` only when the container is not
-				// already `maplibregl-compact`, and by now it is.
-				m?.getContainer()
-					.querySelector('.maplibregl-ctrl-attrib.maplibregl-compact')
-					?.classList.remove('maplibregl-compact-show');
-			});
-		});
+		startMap();
 		return () => {
-			cancelled = true;
+			destroyed = true;
 			// Clear the binding BEFORE removing it: a sibling that still holds this
 			// instance (the draw tool) would otherwise act on a destroyed map, and
 			// sibling teardown order is not guaranteed.
 			map = undefined;
-			m?.remove();
+			instance?.remove();
 		};
 	});
 
@@ -219,7 +235,9 @@
 			data-testid="map-curtain"
 			data-revealed={curtainHidden}
 		>
-			{#if loading || !camera.revealed}
+			{#if initError}
+				<RenderFailure title={m.boundary_map_preview_failed()} error={initError} reset={startMap} />
+			{:else if loading || !camera.revealed}
 				<span class="text-muted-foreground flex items-center gap-2 text-sm font-medium">
 					<Spinner class="size-4" aria-hidden="true" />
 					Loading…

@@ -44,6 +44,9 @@ export default defineConfig({
 		}
 	},
 	optimizeDeps: {
+		// Sets MapLibre's worker URL through a `?worker&url` import, which only
+		// Vite's own pipeline understands; the dependency pre-bundler cannot read it.
+		exclude: ['svelte-maplibre-gl/vite'],
 		include: [
 			'@internationalized/date',
 			'@codemirror/state',
