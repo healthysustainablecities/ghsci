@@ -265,7 +265,10 @@ cp -a "$R/source/svelte" "$R/web"
 # tests/fixtures/. Every gate is chained with && because `set -e` does not apply
 # inside a subshell whose status `||` tests: a failing check would run on into
 # the next. vitest drives a real Chromium (browser mode) and CI shares this box,
-# so browser suites take one host-wide lock.
+# so browser suites take one host-wide lock. It is a DIRECTORY: CI's user and
+# this one both open it, and Linux (fs.protected_regular) refuses the O_CREAT
+# open flock makes on another user's regular file in /tmp. On a directory that
+# open fails with EISDIR and flock retries it read-only, which works for anyone.
 GATE_DIR="$(mktemp -d)"
 cp -a "$R/source" "$GATE_DIR/source"
 ( cd "$GATE_DIR/source/svelte" \
@@ -274,7 +277,8 @@ cp -a "$R/source" "$GATE_DIR/source"
   && npx playwright install --only-shell chromium \
   && npm run check \
   && npm run lint \
-  && flock /tmp/ghsci-browser-suites.lock npx vitest run ) \
+  && mkdir -p /tmp/ghsci-browser-suites.lockdir \
+  && flock /tmp/ghsci-browser-suites.lockdir npx vitest run ) \
   || die "the frontend fails its own gate (check / lint / vitest). Nothing was
    built past this point and nothing was switched — production is serving
    exactly what it was serving before."
