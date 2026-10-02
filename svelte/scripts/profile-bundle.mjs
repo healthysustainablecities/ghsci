@@ -1,128 +1,101 @@
+// Per-route bundle weight, read from SvelteKit's own build output.
+//
+// The server manifest (`.svelte-kit/output/server/manifest-full.js`) lists every
+// route with the nodes (layouts + page) it renders, and each node module exports
+// `imports` and `stylesheets`: the files SvelteKit preloads for it. A route's
+// initial graph is therefore what SvelteKit itself would load, for every route,
+// with no node numbers kept here to go stale. Both files are SvelteKit internals,
+// so a missing shape throws rather than reporting zero.
+//
+// Deferred features (dynamic imports reachable from that graph) are reported as
+// the bytes each adds on activation, from Vite's client manifest.
+//
+// Usage: node scripts/profile-bundle.mjs [--root <svelte dir>] [--json | --output <file>]
 import { brotliCompressSync, gzipSync } from 'node:zlib';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
 
-const root = resolve(import.meta.dirname, '..');
-const manifestPath = resolve(root, '.svelte-kit/output/client/.vite/manifest.json');
-const outputRoot = resolve(root, '.svelte-kit/output/client');
-const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
-
-// SvelteKit generates one client node per route/layout. Keep the route-to-node
-// declaration explicit: a new route cannot silently enter a release baseline.
-// Each node is verified against its generated source below, so route reordering
-// fails loudly instead of attributing one page's bytes to another.
-const routes = {
-	home: { path: '/', nodes: [0, 6] },
-	project_overview: { path: '/projects/[project_id]', nodes: [0, 4, 14] },
-	analysis: { path: '/projects/[project_id]/analysis', nodes: [0, 4, 15] },
-	data: { path: '/projects/[project_id]/data', nodes: [0, 4, 16] },
-	settings_config: { path: '/projects/[project_id]/settings/config', nodes: [0, 4, 5, 17] },
-	settings_gtfs: { path: '/projects/[project_id]/settings/gtfs', nodes: [0, 4, 5, 19] },
-	settings_open_space: {
-		path: '/projects/[project_id]/settings/open-space',
-		nodes: [0, 4, 5, 23]
-	}
-};
-
-const appEntry = '.svelte-kit/generated/client-optimized/app.js';
-
-function generatedNodeKey(node) {
-	return `.svelte-kit/generated/client-optimized/nodes/${node}.js`;
+function argument(name) {
+	const index = process.argv.indexOf(name);
+	if (index === -1) return null;
+	const value = process.argv[index + 1];
+	if (!value) throw new Error(`${name} requires a value`);
+	return value;
 }
 
-function generatedNodeSource(node) {
-	return readFileSync(
-		resolve(root, `.svelte-kit/generated/client-optimized/nodes/${node}.js`),
-		'utf8'
+const root = resolve(argument('--root') ?? resolve(import.meta.dirname, '..'));
+const clientRoot = resolve(root, '.svelte-kit/output/client');
+const vite = JSON.parse(readFileSync(resolve(clientRoot, '.vite/manifest.json'), 'utf8'));
+const { manifest } = await import(
+	pathToFileURL(resolve(root, '.svelte-kit/output/server/manifest-full.js')).href
+);
+if (!Array.isArray(manifest?.routes) || !Array.isArray(manifest?.nodes) || !manifest.client) {
+	throw new Error(
+		'SvelteKit server manifest has no routes/nodes/client: update profile-bundle.mjs'
 	);
 }
 
-function expectedSourceFragment(routePath, node, isLeaf) {
-	if (node === 0) return 'src/routes/+layout.svelte';
-	if (node === 4) return 'src/routes/projects/[project_id]/+layout.svelte';
-	if (node === 5) return 'src/routes/projects/[project_id]/settings/+layout.svelte';
-	if (routePath === '/') return 'src/routes/+page.svelte';
-	return `src/routes${routePath}/${isLeaf ? '+page.svelte' : '+layout.svelte'}`;
-}
-
-for (const route of Object.values(routes)) {
-	const leaf = route.nodes.at(-1);
-	for (const node of route.nodes) {
-		const expected = expectedSourceFragment(route.path, node, node === leaf);
-		if (!generatedNodeSource(node).includes(expected)) {
-			throw new Error(
-				`SvelteKit node ${node} no longer maps to ${expected}; update profile-bundle.mjs`
-			);
-		}
+async function preloads(index) {
+	const node = await manifest.nodes[index]();
+	if (!Array.isArray(node?.imports)) {
+		throw new Error(`SvelteKit node ${index} exports no imports list: update profile-bundle.mjs`);
 	}
+	return [...node.imports, ...(node.stylesheets ?? [])];
 }
 
-function collectStaticEntries(seedKeys) {
-	const visited = new Set();
-	const visit = (key) => {
-		if (visited.has(key)) return;
-		const entry = manifest[key];
-		if (!entry) throw new Error(`Missing Vite manifest entry: ${key}`);
-		visited.add(key);
-		for (const imported of entry.imports ?? []) visit(imported);
-	};
-	for (const key of seedKeys) visit(key);
-	return visited;
-}
-
-function fileMetrics(files) {
+function metrics(files) {
 	let raw = 0;
 	let gzip = 0;
 	let brotli = 0;
 	for (const file of files) {
-		const bytes = readFileSync(resolve(outputRoot, file));
+		const bytes = readFileSync(resolve(clientRoot, file));
 		raw += bytes.byteLength;
 		gzip += gzipSync(bytes, { level: 9 }).byteLength;
 		brotli += brotliCompressSync(bytes).byteLength;
 	}
-	return { raw, gzip, brotli };
+	return { files: files.size, raw, gzip, brotli };
 }
 
-function emittedFiles(entries) {
-	const files = new Set();
-	for (const key of entries) {
-		const entry = manifest[key];
-		files.add(entry.file);
-		for (const css of entry.css ?? []) files.add(css);
-	}
-	return files;
+const viteKeyByFile = new Map(Object.entries(vite).map(([key, entry]) => [entry.file, key]));
+const appEntry = viteKeyByFile.get(manifest.client.app);
+
+/** Every file a Vite manifest entry pulls in statically, itself included. */
+function staticClosure(key, into = new Set()) {
+	const entry = vite[key];
+	if (!entry) throw new Error(`Missing Vite manifest entry: ${key}`);
+	if (into.has(entry.file)) return into;
+	into.add(entry.file);
+	for (const css of entry.css ?? []) into.add(css);
+	for (const imported of entry.imports ?? []) staticClosure(imported, into);
+	return into;
 }
 
-function routeMetrics(route) {
-	const entries = collectStaticEntries([appEntry, ...route.nodes.map(generatedNodeKey)]);
-	const files = emittedFiles(entries);
-	const dynamicEntries = new Set();
-	for (const key of entries) {
-		const entry = manifest[key];
-		// The app entry dynamically imports every SvelteKit route. Those are route
-		// discovery entries, not deferred work owned by the route being measured.
-		if (key !== appEntry) {
-			for (const dynamic of entry.dynamicImports ?? []) dynamicEntries.add(dynamic);
-		}
+function deferred(initial) {
+	const entries = new Set();
+	for (const file of initial) {
+		const key = viteKeyByFile.get(file);
+		// The app entry dynamically imports every route's node: route discovery,
+		// not deferred work owned by the route being measured.
+		if (!key || key === appEntry) continue;
+		for (const dynamic of vite[key].dynamicImports ?? []) entries.add(dynamic);
 	}
-	const deferred = [...dynamicEntries]
+	return [...entries]
 		.map((key) => {
-			const activatedEntries = collectStaticEntries([key]);
-			const activatedFiles = emittedFiles(activatedEntries);
-			const incrementalFiles = new Set([...activatedFiles].filter((file) => !files.has(file)));
-			return {
-				entry: manifest[key].src ?? manifest[key].name ?? key,
-				incremental: { files: incrementalFiles.size, ...fileMetrics(incrementalFiles) }
-			};
+			const added = new Set([...staticClosure(key)].filter((file) => !initial.has(file)));
+			return { entry: vite[key].src ?? key, incremental: metrics(added) };
 		})
 		.sort((a, b) => b.incremental.brotli - a.incremental.brotli);
-	return {
-		path: route.path,
-		initial: { files: files.size, ...fileMetrics(files) },
-		deferredEntryCount: dynamicEntries.size,
-		deferred
-	};
+}
+
+const routes = {};
+for (const route of manifest.routes) {
+	if (!route.page) continue;
+	const nodes = [...route.page.layouts.filter((index) => index != null), route.page.leaf];
+	const initial = new Set([...manifest.client.imports, ...manifest.client.stylesheets]);
+	for (const index of nodes) for (const file of await preloads(index)) initial.add(file);
+	routes[route.id] = { initial: metrics(initial), deferred: deferred(initial) };
 }
 
 function git(args) {
@@ -134,26 +107,18 @@ function git(args) {
 }
 
 const report = {
-	schemaVersion: 2,
+	schemaVersion: 3,
 	commit: git(['rev-parse', 'HEAD']),
 	node: process.version,
-	build: {
-		client: fileMetrics(
-			Object.values(manifest)
-				.flatMap((entry) => [entry.file, ...(entry.css ?? [])])
-				.filter((file, index, all) => all.indexOf(file) === index)
-		)
-	},
-	routes: Object.fromEntries(
-		Object.entries(routes).map(([name, route]) => [name, routeMetrics(route)])
-	)
+	client: metrics(
+		new Set(Object.values(vite).flatMap((entry) => [entry.file, ...(entry.css ?? [])]))
+	),
+	routes
 };
 
-const outputIndex = process.argv.indexOf('--output');
-if (outputIndex !== -1) {
-	const target = process.argv[outputIndex + 1];
-	if (!target) throw new Error('--output requires a path');
-	writeFileSync(resolve(process.cwd(), target), `${JSON.stringify(report, null, 2)}\n`);
+const output = argument('--output');
+if (output) {
+	writeFileSync(resolve(process.cwd(), output), `${JSON.stringify(report, null, 2)}\n`);
 } else if (process.argv.includes('--json')) {
 	process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
 } else {
@@ -161,14 +126,13 @@ if (outputIndex !== -1) {
 	console.log(`Node ${report.node}`);
 	console.table(
 		Object.fromEntries(
-			Object.entries(report.routes).map(([name, route]) => [
-				name,
+			Object.entries(routes).map(([id, route]) => [
+				id,
 				{
-					'raw KiB': (route.initial.raw / 1024).toFixed(1),
-					'gzip KiB': (route.initial.gzip / 1024).toFixed(1),
 					'brotli KiB': (route.initial.brotli / 1024).toFixed(1),
+					'gzip KiB': (route.initial.gzip / 1024).toFixed(1),
 					files: route.initial.files,
-					'deferred entries': route.deferredEntryCount
+					deferred: route.deferred.length
 				}
 			])
 		)

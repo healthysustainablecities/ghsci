@@ -34,14 +34,21 @@ npm run profile:bundle
 node scripts/profile-bundle.mjs --json
 ```
 
-The profiler reads SvelteKit's generated node map and Vite client manifest,
-verifies that every declared node still maps to the expected route, recursively
-deduplicates its static imports and compresses the emitted bytes. It includes the
-application entry and ancestor layouts. It excludes other route entries that the
-router can load later. For each direct feature-level dynamic import it also
-reports the incremental raw, gzip and Brotli bytes needed to activate that
-feature, excluding files already present in the route's initial graph. This makes
-an activation boundary auditable: a higher deferred-entry count alone is not a
+The profiler reads SvelteKit's own build output.
+`.svelte-kit/output/server/manifest-full.js` lists every route with the nodes
+(layouts and page) it renders. Each node module exports `imports` and
+`stylesheets`, which are the files SvelteKit preloads for it. A route's initial
+graph is therefore exactly what SvelteKit loads for it: the application entry,
+the ancestor layouts and the page. Other routes the router can load later are
+excluded. Every route is measured, and no node numbers are kept in the script.
+These files are SvelteKit internals, so a changed shape throws instead of
+reporting zero. `--root <dir>` profiles another checkout's build, which is how
+the gate measures the merge base.
+
+For each feature-level dynamic import reachable from that graph, the profiler
+also reports the incremental raw, gzip and Brotli bytes needed to activate it.
+Files already in the route's initial graph are excluded. This makes an
+activation boundary auditable: a higher deferred-entry count alone is not a
 performance result.
 
 Feature boundaries use the shared `DeferredComponent` host. It activates only
@@ -77,6 +84,17 @@ The first optimization programme uses both relative and absolute gates. Relative
 gates compare merge base and candidate on the same runner. Absolute budgets
 prevent a succession of individually small regressions.
 
+The canonical budgets are
+[`svelte/scripts/bundle-budgets.json`](../../svelte/scripts/bundle-budgets.json);
+the table below records where they came from. `frontend.yml` profiles both the
+change and its merge base (`HEAD^1`) on the same runner, and
+`scripts/bundle-budget.mjs` fails the job in two cases:
+
+- **Relative:** a route's initial graph grows by more than `maxGrowthPercent`
+  (5%) Brotli. An `approvals` entry (`route`, `maxGrowthPercent`, `reason`,
+  `pr`) records reviewed growth for one route.
+- **Absolute:** an `enforced` route exceeds its `brotliBytes`.
+
 | Surface | Phase-0 Brotli | First absolute budget |
 |---|---:|---:|
 | Home | 179.7 KiB | 125 KiB |
@@ -87,7 +105,8 @@ prevent a succession of individually small regressions.
 | Advanced configuration | 285.1 KiB | 170 KiB before editor activation |
 
 Absolute budgets remain targets until a surface first meets them; once met, its
-budget becomes a red gate. The regression gate applies throughout: no route may
+budget becomes a red gate (`enforced: true`). Today only Analysis, whose initial
+graph no longer includes the map, has met its budget. The regression gate applies throughout: no route may
 grow by more than 5% Brotli without an explicit architecture approval and
 updated evidence.
 

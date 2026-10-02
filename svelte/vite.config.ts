@@ -79,6 +79,12 @@ export default defineConfig({
 		}),
 		devtoolsJson()
 	],
+	build: {
+		// MapLibre is one ~1 MB chunk, loaded only when a map activates. Vite's
+		// 500 kB warning would flag it on every build; the bundle gate
+		// (scripts/bundle-budget.mjs) is the control that matters.
+		chunkSizeWarningLimit: 1100
+	},
 	server: {
 		// GHSCI gets its own fixed dev port so it never collides with another
 		// project's dev server (which defaults to Vite's 5173). `strictPort` makes
