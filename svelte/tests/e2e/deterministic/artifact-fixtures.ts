@@ -1,5 +1,7 @@
 import type { Page, Route } from '@playwright/test';
 import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { components } from '#lib/api/schema.js';
 
 export const FIXTURE_PROJECT_ID = '00000000-0000-4000-8000-000000000001';
@@ -45,6 +47,9 @@ export type ArtifactScenario = {
 	hasComputedResults?: boolean;
 	/** How the manifest serves the grid: GeoJSON, or tiles from the PMTiles fixture. */
 	grid?: 'geojson' | 'mvt';
+	/** False: the archive carries no metric (built before the results were), so
+	 *  every grid metric is joined. */
+	tilesBake?: boolean;
 	expectedHeading: RegExp;
 };
 
@@ -92,6 +97,15 @@ export const ARTIFACT_SCENARIOS = {
 		results: 'current',
 		hasLayers: true,
 		hasRenderableResults: true
+	}),
+	current_joined: artifactScenario(/results are up to date/i, {
+		overall: 'current',
+		mapLayers: 'current',
+		indicators: 'current',
+		results: 'current',
+		hasLayers: true,
+		hasRenderableResults: true,
+		tilesBake: false
 	}),
 	current_tiles: artifactScenario(/results are up to date/i, {
 		overall: 'current',
@@ -189,8 +203,8 @@ const summaryOf = (resultSetId: string, slug: string) => ({
 	result_set_id: resultSetId,
 	indicator_slug: slug,
 	grain: 'grid_cell',
-	count: 4,
-	finite_count: 4,
+	count: GRID_FIXTURE.cells.length,
+	finite_count: GRID_FIXTURE.cells.length,
 	min: 0,
 	max: 100,
 	percentiles: Array.from({ length: 101 }, (_, index) => index)
@@ -198,10 +212,11 @@ const summaryOf = (resultSetId: string, slug: string) => ({
 
 /** The grid archive, built by scripts/make_grid_pmtiles_fixture.py the way the
  *  server builds a baked grid, and its sidecar: the only source of the cells'
- *  ids, centres and values. */
-export const GRID_FIXTURE = JSON.parse(
-	readFileSync(new URL('./fixtures/grid_cell.json', import.meta.url), 'utf8')
-) as {
+ *  ids, centres and values. The committed 2×2 grid, or one generated for the
+ *  timing qualification, which points GHSCI_GRID_FIXTURE_DIR at it. */
+const GRID_DIR =
+	process.env.GHSCI_GRID_FIXTURE_DIR ?? fileURLToPath(new URL('./fixtures/', import.meta.url));
+export const GRID_FIXTURE = JSON.parse(readFileSync(join(GRID_DIR, 'grid_cell.json'), 'utf8')) as {
 	bbox: [number, number, number, number];
 	native_min_zoom: number;
 	baked: string[];
@@ -213,7 +228,19 @@ export const GRID_FIXTURE = JSON.parse(
 		values: Record<string, number>;
 	}[];
 };
-const GRID_ARCHIVE = readFileSync(new URL('./fixtures/grid_cell.pmtiles', import.meta.url));
+const GRID_ARCHIVE = readFileSync(join(GRID_DIR, 'grid_cell.pmtiles'));
+
+/** Every grid metric's value for cell `index`: the archive's own for the baked two,
+ *  25(i+1) for the one it never bakes. */
+const GRID_METRICS: Record<string, { slug: string; value: (index: number) => number }> = {
+	...Object.fromEntries(
+		Object.entries(BAKED_RESULT_SETS).map(([id, slug]) => [
+			id,
+			{ slug, value: (index: number) => GRID_FIXTURE.cells[index].values[slug] }
+		])
+	),
+	[UNBAKED_METRIC.resultSetId]: { slug: UNBAKED_METRIC.slug, value: (index) => 25 * (index + 1) }
+};
 
 /** The grid's manifest entry, as `layers_service.py` builds it for each transport.
  *  A pyramid layer always has tiles, here the fixture archive, and advertises
@@ -284,6 +311,10 @@ export function fixtureIdOf(page: Page): string | null {
 export function unhandledEndpointsOf(page: Page): string[] {
 	return installed.get(page)?.unhandled ?? [];
 }
+
+/** Whether the scenario's grid archive carries the baked metrics. */
+const bakes = (scenario: ArtifactScenario) =>
+	scenario.hasRenderableResults && scenario.tilesBake !== false;
 
 function json(route: Route, body: unknown, status = 200) {
 	return route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
@@ -384,7 +415,7 @@ export async function installArtifactFixture(
 				network_mode: 'walking'
 			});
 			const layerItems = scenario.hasLayers
-				? [gridLayer(scenario.grid ?? 'geojson', scenario.hasRenderableResults)]
+				? [gridLayer(scenario.grid ?? 'geojson', bakes(scenario))]
 				: [];
 			return json(route, {
 				schema_version: 1,
@@ -456,9 +487,7 @@ export async function installArtifactFixture(
 				compute_running: scenario.indicators === 'running',
 				data_state: scenario.mapLayers,
 				last_run: null,
-				layers: scenario.hasLayers
-					? [gridLayer(scenario.grid ?? 'geojson', scenario.hasRenderableResults)]
-					: []
+				layers: scenario.hasLayers ? [gridLayer(scenario.grid ?? 'geojson', bakes(scenario))] : []
 			});
 		}
 		if (path.endsWith('/indicators')) {
@@ -638,29 +667,28 @@ export async function installArtifactFixture(
 				)
 			});
 		}
-		const baked = /\/indicator-results\/([^/]+)\/values$/.exec(path)?.[1];
-		if (baked && baked in BAKED_RESULT_SETS) {
-			if (url.searchParams.get('format') !== 'summary')
-				return json(route, { detail: 'Baked fixture accepts summary transport only' }, 409);
-			return json(route, summaryOf(baked, BAKED_RESULT_SETS[baked]));
-		}
-		// The unbaked metric, in both transports, positional against the grid's ids.
-		if (path.endsWith(`/indicator-results/${UNBAKED_METRIC.resultSetId}/values`)) {
+		// Grid metrics, in both transports; the arrays are positional against the ids
+		// below. A metric the tiles carry is never fetched whole.
+		const resultSet = /\/indicator-results\/([^/]+)\/values$/.exec(path)?.[1];
+		const metric = resultSet ? GRID_METRICS[resultSet] : undefined;
+		if (resultSet && metric) {
 			if (url.searchParams.get('format') === 'summary')
-				return json(route, summaryOf(UNBAKED_METRIC.resultSetId, UNBAKED_METRIC.slug));
+				return json(route, summaryOf(resultSet, metric.slug));
+			if (bakes(scenario) && resultSet in BAKED_RESULT_SETS)
+				return json(route, { detail: 'Baked fixture accepts summary transport only' }, 409);
 			return route.fulfill({
 				status: 200,
 				contentType: 'application/octet-stream',
 				body: framed(
 					{
-						result_set_id: UNBAKED_METRIC.resultSetId,
-						indicator_slug: UNBAKED_METRIC.slug,
+						result_set_id: resultSet,
+						indicator_slug: metric.slug,
 						grain: 'grid_cell',
 						count: GRID_FIXTURE.cells.length,
 						ids_digest: 'fixture-grid-ids',
 						generation: 'fixture-generation-1'
 					},
-					float64(GRID_FIXTURE.cells.map((_, index) => 25 * (index + 1)))
+					float64(GRID_FIXTURE.cells.map((_, index) => metric.value(index)))
 				)
 			});
 		}
