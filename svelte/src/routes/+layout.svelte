@@ -16,8 +16,9 @@
 	import { themeStore } from '#lib/stores/theme.svelte.js';
 	import { IdentityBoundaryTracker, resetAllClientState } from '#lib/stores/resetAll.js';
 	import { isAuthPath, loginUrl } from '#lib/nav/authPaths.js';
-	import { page } from '$app/state';
-	import { goto } from '$app/navigation';
+	import { reloadsOntoNewDeployment } from '#lib/nav/deployment.js';
+	import { page, updated } from '$app/state';
+	import { beforeNavigate, goto } from '$app/navigation';
 	import { shouldRetryQuery } from '#lib/api/submit.js';
 	import { getLocale, getTextDirection } from '#lib/paraglide/runtime.js';
 	import * as m from '#lib/paraglide/messages.js';
@@ -114,6 +115,13 @@
 	// re-runs on costs nothing.
 	$effect(() => {
 		if (showShell) projectStore.resumeIfAuthenticated();
+	});
+
+	beforeNavigate((navigation) => {
+		const state = { updated: updated.current, draftSynced: projectStore.syncStatus === 'synced' };
+		if (navigation.to && reloadsOntoNewDeployment(navigation, state)) {
+			location.href = navigation.to.url.href;
+		}
 	});
 
 	$effect(() => {
