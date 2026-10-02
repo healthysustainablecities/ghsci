@@ -3,6 +3,18 @@ import type { components } from '#lib/api/schema.js';
 
 export const FIXTURE_PROJECT_ID = '00000000-0000-4000-8000-000000000001';
 
+/** The two metrics baked into the grid tiles, so a journey can switch between
+ *  them: result set id → indicator slug. */
+export const BAKED_RESULT_SETS: Record<string, string> = {
+	'00000000-0000-4000-8000-000000000002': 'access_to_fresh_food',
+	'00000000-0000-4000-8000-000000000004': 'access_to_public_transport'
+};
+const TRANSIT = {
+	slug: 'access_to_public_transport',
+	name: 'Access to public transport',
+	summary: 'People with a frequent transit stop nearby.'
+};
+
 type Status = 'missing' | 'current' | 'stale' | 'running' | 'failed' | 'incomplete';
 type Reason =
 	| 'missing_map_layers'
@@ -126,6 +138,44 @@ const component = (status: Status, reasons: readonly Reason[] = []) => ({
 	reason_codes: reasons
 });
 
+// The study area every scenario shares: the region preview and resolve answer
+// with it, and the region layer draws it.
+const STUDY_AREA = {
+	type: 'Polygon',
+	coordinates: [
+		[
+			[7.6, 45.0],
+			[7.7, 45.0],
+			[7.7, 45.1],
+			[7.6, 45.1],
+			[7.6, 45.0]
+		]
+	]
+};
+
+/** `u32le header length + header JSON + float64le values`: the framing of
+ *  `?format=arrays` (api/routes/indicator_results.py `_framed_octets`). */
+function framed(header: Record<string, unknown>, values: number[]): Buffer {
+	const head = Buffer.from(JSON.stringify(header));
+	const length = Buffer.alloc(4);
+	length.writeUInt32LE(head.length);
+	return Buffer.concat([length, head, Buffer.from(new Float64Array(values).buffer)]);
+}
+
+const installed = new WeakMap<Page, { fixture: string; unhandled: string[] }>();
+
+/** Which scenario a page was given, for the evidence report. */
+export function fixtureIdOf(page: Page): string | null {
+	return installed.get(page)?.fixture ?? null;
+}
+
+/** API calls the fixture had no answer for. The page sees a 501, which most
+ *  surfaces render as an empty or failed state, so a journey can pass while the
+ *  thing it meant to exercise never loaded. */
+export function unhandledEndpointsOf(page: Page): string[] {
+	return installed.get(page)?.unhandled ?? [];
+}
+
 function json(route: Route, body: unknown, status = 200) {
 	return route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
 }
@@ -137,6 +187,11 @@ export async function installArtifactFixture(
 	scenario: ArtifactScenario,
 	requests?: string[]
 ): Promise<void> {
+	const record = {
+		fixture: Object.entries(ARTIFACT_SCENARIOS).find(([, s]) => s === scenario)?.[0] ?? 'custom',
+		unhandled: [] as string[]
+	};
+	installed.set(page, record);
 	await page.addInitScript(() => {
 		localStorage.clear();
 		localStorage.setItem('ghsci_onboarding', JSON.stringify({ welcomeSeen: true }));
@@ -234,7 +289,9 @@ export async function installArtifactFixture(
 							default_visible: true,
 							scenario_aware: false,
 							choropleth_attribute: 'population_total',
-							baked_indicators: scenario.hasRenderableResults ? ['access_to_fresh_food'] : [],
+							baked_indicators: scenario.hasRenderableResults
+								? Object.values(BAKED_RESULT_SETS)
+								: [],
 							geojson_url: `/api/v1/projects/${FIXTURE_PROJECT_ID}/layers/grid_cell/geojson`,
 							tile_url_template: null
 						}
@@ -269,7 +326,18 @@ export async function installArtifactFixture(
 				map_indicators: {
 					status: artifactStatus(scenario.results),
 					reason_codes: scenario.reasons ?? [],
-					items: scenario.hasRenderableResults ? [indicator('grid_cell')] : []
+					items: scenario.hasRenderableResults
+						? [
+								indicator('grid_cell'),
+								{
+									...indicator('grid_cell'),
+									slug: TRANSIT.slug,
+									name: TRANSIT.name,
+									description: TRANSIT.summary,
+									result_set_id: '00000000-0000-4000-8000-000000000004'
+								}
+							]
+						: []
 				},
 				city_indicators: {
 					status: artifactStatus(scenario.results),
@@ -307,7 +375,9 @@ export async function installArtifactFixture(
 								default_visible: true,
 								scenario_aware: false,
 								choropleth_attribute: 'population_total',
-								baked_indicators: scenario.hasRenderableResults ? ['access_to_fresh_food'] : [],
+								baked_indicators: scenario.hasRenderableResults
+									? Object.values(BAKED_RESULT_SETS)
+									: [],
 								geojson_url: `/api/v1/projects/${FIXTURE_PROJECT_ID}/layers/grid_cell/geojson`,
 								tile_url_template: null
 							}
@@ -334,7 +404,25 @@ export async function installArtifactFixture(
 						result_set_id: computed ? 'result-fixture' : null,
 						completed_at: computed ? '2026-01-01T12:00:00Z' : null,
 						network_mode: 'walking'
-					}
+					},
+					...(scenario.hasRenderableResults
+						? [
+								{
+									slug: TRANSIT.slug,
+									name: TRANSIT.name,
+									result_grain: 'grid_cell',
+									computation_kind: 'accessibility',
+									value_type: 'numeric',
+									unit: 'percent',
+									execution_order: 2,
+									parameters_schema: {},
+									computed: true,
+									result_set_id: 'result-fixture-transit',
+									completed_at: '2026-01-01T12:00:00Z',
+									network_mode: 'walking'
+								}
+							]
+						: [])
 				]
 			});
 		}
@@ -370,18 +458,84 @@ export async function installArtifactFixture(
 								unit_label: '% with access',
 								topic_label: 'Access to destinations',
 								grains
-							}
+							},
+							...(scenario.hasRenderableResults
+								? [
+										{
+											key: 'public_transport_access',
+											label: TRANSIT.name,
+											summary: TRANSIT.summary,
+											unit_label: '% with access',
+											topic_label: 'Access to destinations',
+											grains: [
+												{
+													grain: 'grid_cell',
+													slug: TRANSIT.slug,
+													label: 'Map grid',
+													unit_label: 'access score (0–100)',
+													basis_note: 'Mean across sample points.'
+												}
+											]
+										}
+									]
+								: [])
 						]
 					: []
 			});
 		}
 		if (path === '/api/v1/catalog/enums') return json(route, { countries: [] });
-		if (path.endsWith('/indicator-results/00000000-0000-4000-8000-000000000002/values')) {
+		// The registry's lattices, as `GET /catalog/grids` lists them.
+		if (path === '/api/v1/catalog/grids') {
+			return json(route, {
+				items: [100, 200, 500, 1000].map((size) => ({
+					name: `g1_mollweide_${size}m`,
+					cell_size_m: size,
+					crs: 'ESRI:54009'
+				}))
+			});
+		}
+		if (path === '/api/v1/uploads/profiles') {
+			const GiB = 1024 ** 3;
+			return json(route, {
+				region_boundary: { accept: '.fgb,.geojson,.gpkg,.json', max_size_bytes: 100 * 1024 ** 2 },
+				osm_pbf: { accept: '.pbf', max_size_bytes: GiB },
+				population_raster: { accept: '.tif,.tiff', max_size_bytes: GiB },
+				gtfs_zip: { accept: '.zip', max_size_bytes: GiB }
+			} satisfies Record<string, components['schemas']['UploadProfileInfo']>);
+		}
+		if (path === `/api/v1/projects/${FIXTURE_PROJECT_ID}/layers/region/geojson`) {
+			return json(route, {
+				type: 'FeatureCollection',
+				features: [{ type: 'Feature', properties: {}, geometry: STUDY_AREA }]
+			});
+		}
+		// The whole-city figure: one region, one value.
+		if (path.endsWith('/indicator-results/00000000-0000-4000-8000-000000000003/values')) {
+			if (url.searchParams.get('format') !== 'arrays')
+				return json(route, { detail: 'City fixture accepts arrays transport only' }, 409);
+			return route.fulfill({
+				status: 200,
+				contentType: 'application/octet-stream',
+				body: framed(
+					{
+						result_set_id: '00000000-0000-4000-8000-000000000003',
+						indicator_slug: 'city_access_to_fresh_food',
+						grain: 'region',
+						count: 1,
+						ids_digest: 'fixture-region-ids',
+						generation: 'fixture-generation-1'
+					},
+					[72.5]
+				)
+			});
+		}
+		const baked = /\/indicator-results\/([^/]+)\/values$/.exec(path)?.[1];
+		if (baked && baked in BAKED_RESULT_SETS) {
 			if (url.searchParams.get('format') !== 'summary')
 				return json(route, { detail: 'Baked fixture accepts summary transport only' }, 409);
 			return json(route, {
-				result_set_id: '00000000-0000-4000-8000-000000000002',
-				indicator_slug: 'access_to_fresh_food',
+				result_set_id: baked,
+				indicator_slug: BAKED_RESULT_SETS[baked],
 				grain: 'grid_cell',
 				count: 4,
 				finite_count: 4,
@@ -418,18 +572,7 @@ export async function installArtifactFixture(
 				bbox: [7.6, 45.0, 7.7, 45.1],
 				centroid: [7.65, 45.05],
 				provenance: { display_name: 'Deterministic City, Piemonte, Italia' },
-				geometry_geojson: {
-					type: 'Polygon',
-					coordinates: [
-						[
-							[7.6, 45.0],
-							[7.7, 45.0],
-							[7.7, 45.1],
-							[7.6, 45.1],
-							[7.6, 45.0]
-						]
-					]
-				},
+				geometry_geojson: STUDY_AREA,
 				buffer_geojson: null,
 				display_name: 'Deterministic City, Piemonte, Italia',
 				osm_type: 'relation',
@@ -453,21 +596,11 @@ export async function installArtifactFixture(
 				bbox: [7.6, 45.0, 7.7, 45.1],
 				centroid: [7.65, 45.05],
 				provenance: {},
-				geometry_geojson: {
-					type: 'Polygon',
-					coordinates: [
-						[
-							[7.6, 45.0],
-							[7.7, 45.0],
-							[7.7, 45.1],
-							[7.6, 45.1],
-							[7.6, 45.0]
-						]
-					]
-				},
+				geometry_geojson: STUDY_AREA,
 				buffer_geojson: null
 			} satisfies components['schemas']['RegionSummary']);
 		}
+		record.unhandled.push(`${route.request().method()} ${path}`);
 		return json(route, { detail: `Unhandled deterministic endpoint: ${path}` }, 501);
 	});
 }

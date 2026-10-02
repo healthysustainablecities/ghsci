@@ -52,7 +52,8 @@
 		"vite": "^8.0.12",
 		"vite-plugin-devtools-json": "^1.1.0",
 		"vitest": "^5.0.3",
-		"vitest-browser-svelte": "^3.1.0"
+		"vitest-browser-svelte": "^3.1.0",
+		"web-vitals": "^6.2.2"
 	},
 	"overrides": {
 		"@vitest/browser": "$vitest",

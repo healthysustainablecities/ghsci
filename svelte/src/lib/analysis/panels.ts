@@ -10,6 +10,7 @@
 // every user's open/closed state. Order here is the order on screen, in both the
 // expanded rail and the collapsed icon strip.
 import { Layers, MapPinned } from '@lucide/svelte';
+import { panelAvailability } from '#lib/analysis/panelAvailability.js';
 import type { AnalysisPanel } from '#lib/analysis/workspace.js';
 import CitySummaryPanel from '#lib/components/analysis/panels/CitySummaryPanel.svelte';
 import MapLayersPanel from '#lib/components/analysis/panels/MapLayersPanel.svelte';
@@ -20,13 +21,13 @@ export const analysisPanelRegistry: AnalysisPanel[] = [
 		label: 'City summary',
 		icon: MapPinned,
 		component: CitySummaryPanel,
-		isAvailable: (workspace) => workspace.hasCityIndicators
+		isAvailable: panelAvailability['city-summary']
 	},
 	{
 		id: 'layers',
 		label: 'Input layers',
 		icon: Layers,
 		component: MapLayersPanel,
-		isAvailable: (workspace) => workspace.layers.length > 0
+		isAvailable: panelAvailability.layers
 	}
 ];

@@ -66,8 +66,13 @@ jobs:
           mkdir -p /tmp/ghsci-browser-suites.lockdir
           flock /tmp/ghsci-browser-suites.lockdir npx vitest run
 
-      - name: Deterministic product journeys (Playwright)
-        run: npm run test:e2e
+      # Builds the app and serves `build/` the way nginx does, so the journeys
+      # run on the artifact that ships, and the checks below inspect that build.
+      # The same lock as vitest above; mkdir first, or flock would create a FILE.
+      - name: Deterministic product journeys (Playwright, production build)
+        run: |
+          mkdir -p /tmp/ghsci-browser-suites.lockdir
+          flock /tmp/ghsci-browser-suites.lockdir npm run test:e2e
 
       - name: Upload browser qualification evidence
         if: always()
@@ -77,9 +82,6 @@ jobs:
           path: svelte/test-results
           if-no-files-found: error
           retention-days: 14
-
-      - name: Production build (adapter-static)
-        run: npm run build
 
       # adapter-static produces a fallback shell only when `fallback` is set. Get
       # that wrong and the build still succeeds — every deep link then 404s in
