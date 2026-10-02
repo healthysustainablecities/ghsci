@@ -26,7 +26,7 @@ import json
 import logging
 import re
 import threading
-from collections.abc import Iterator, Sequence
+from collections.abc import Collection, Iterator, Sequence
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -40,7 +40,7 @@ from ghsci.spatial.geoparquet import (
     geo_metadata_json,
 )
 from ghsci.storage.errors import NotFoundError
-from ghsci.storage.ids import ProjectId, ScenarioId
+from ghsci.storage.ids import FeatureId, ProjectId, ScenarioId
 from ghsci_server.storage_postgres._connection import PostgresConnections
 from ghsci_server.storage_postgres._parquet_stream import (
     FETCH_BATCH,
@@ -360,6 +360,7 @@ class PostgresTileReader:
         output_path: Path,
         include_observation: str | None = None,
         include_indicators: tuple[str, ...] = (),
+        indicator_scope: Collection[FeatureId] | None = None,
     ) -> None:
         """Stream a current baseline layer to EPSG:4326 FlatGeobuf.
 
@@ -421,6 +422,7 @@ class PostgresTileReader:
             src_srid=src_srid,
             include_observation=include_observation,
             include_indicators=include_indicators,
+            indicator_scope=indicator_scope,
         )
         # Bounded batches through GDAL's Arrow write path: each server-side
         # fetch becomes one RecordBatch, so peak memory is the batch, never
@@ -460,6 +462,7 @@ class PostgresTileReader:
         output_path: Path,
         include_observation: str | None = None,
         include_indicators: tuple[str, ...] = (),
+        indicator_scope: Collection[FeatureId] | None = None,
     ) -> None:
         """Stream a layer to EPSG:4326 WKB GeoParquet. See the port docstring.
 
@@ -491,6 +494,7 @@ class PostgresTileReader:
             src_srid=_srid(self._layer_crs(type_slug)),
             include_observation=include_observation,
             include_indicators=include_indicators,
+            indicator_scope=indicator_scope,
         )
         # The geometry column carries the name the `geo` metadata declares as
         # primary, not the SQL alias; the writer maps columns positionally.
@@ -527,7 +531,10 @@ class PostgresTileReader:
         return frozenset(str(r[0]) for r in rows)
 
     def _projection(
-        self, include_observation: str | None, include_indicators: tuple[str, ...]
+        self,
+        include_observation: str | None,
+        include_indicators: tuple[str, ...],
+        indicator_scope: Collection[FeatureId] | None = None,
     ) -> tuple[str, str, str, list[Any]]:
         """``(ind_cte, ind_join, obs_join, params)`` shared by the exports: the
         indicator pivot and the observation join, with their bind parameters
@@ -552,10 +559,17 @@ class PostgresTileReader:
                 + " FROM indicator_result_current_v v"
                 " WHERE v.project_id = %s AND v.scenario_id IS NULL"
                 f" AND v.indicator_slug IN ({slug_list})"
-                " GROUP BY v.feature_id)"
+                + (
+                    " AND v.feature_id = ANY(%s::uuid[])"
+                    if indicator_scope is not None
+                    else ""
+                )
+                + " GROUP BY v.feature_id)"
             )
             ind_join = " LEFT JOIN ind ON ind.ind_feature_id = f.id"
             params.append(self._project_id)
+            if indicator_scope is not None:
+                params.append(list(indicator_scope))
         obs_join = ""
         if include_observation is not None:
             obs_join = (
@@ -574,13 +588,14 @@ class PostgresTileReader:
         src_srid: int,
         include_observation: str | None,
         include_indicators: tuple[str, ...],
+        indicator_scope: Collection[FeatureId] | None = None,
     ) -> tuple[list[str], str, list[Any]]:
         """One Postgres query returning the export's attribute columns plus
         EPSG:4326 WKB — as (columns, sql, params), UNEXECUTED, so both
         exporters can feed it to a server-side cursor and stream instead of
         materialising the layer. Identifiers are pre-validated by the caller."""
         ind_cte, ind_join, obs_join, params = self._projection(
-            include_observation, include_indicators
+            include_observation, include_indicators, indicator_scope
         )
         columns = ["id", "name"]
         if include_observation is not None:
@@ -617,6 +632,7 @@ class PostgresTileReader:
         output_paths: Sequence[Path],
         include_observation: str | None = None,
         include_indicators: tuple[str, ...] = (),
+        indicator_scope: Collection[FeatureId] | None = None,
     ) -> None:
         """Every overview level from ONE statement, streamed level by level.
 
@@ -651,6 +667,7 @@ class PostgresTileReader:
             levels=len(paths),
             include_observation=include_observation,
             include_indicators=include_indicators,
+            indicator_scope=indicator_scope,
         )
         schema = self._export_schema(columns, geometry_name=GEOMETRY_COLUMN)
         with (
@@ -702,6 +719,7 @@ class PostgresTileReader:
         levels: int,
         include_observation: str | None,
         include_indicators: tuple[str, ...],
+        indicator_scope: Collection[FeatureId] | None = None,
     ) -> tuple[list[str], str, list[Any]]:
         """All overview levels as ``(lvl, <export columns>)``, ordered by level.
 
@@ -720,7 +738,7 @@ class PostgresTileReader:
         whose value is NULL stay out of both sums, and a block with no
         population takes the plain mean."""
         ind_cte, ind_join, obs_join, params = self._projection(
-            include_observation, include_indicators
+            include_observation, include_indicators, indicator_scope
         )
         observed = include_observation is not None
         weighted = (

@@ -1528,6 +1528,60 @@ def test_geoparquet_export_is_ordered_and_byte_stable(
 
 
 @pytest.mark.contract
+def test_baked_values_stop_at_the_indicator_scope(
+    project_backend: Any, tmp_path: Path
+) -> None:
+    """Tiles carry exactly what ``/values`` serves. Indicators compute over the
+    buffered region, so a cell outside the reporting scope has a value; baked,
+    it would paint a cell the legend never classified, and pull its overview
+    block's average toward it."""
+    ftype, src, run = _seed(project_backend)
+    inside, outside = project_backend.feature.bulk_insert_features(
+        [
+            _feature_write(ftype_id=ftype, src_id=src, run_id=run, record_ref=ref)
+            for ref in ("inside", "outside")
+        ]
+    )
+    _seed_indicator_values(
+        project_backend,
+        slug="walkability",
+        values=[(inside.id, 7.5), (outside.id, 3.0)],
+    )
+    native = tmp_path / "grid_scoped.parquet"
+    blocks = tmp_path / "grid_scoped_blocks.fgb"
+
+    project_backend.feature.export_layer_geoparquet(
+        type_slug="grid_cell",
+        output_path=native,
+        include_indicators=("walkability",),
+        indicator_scope={inside.id},
+    )
+    project_backend.feature.export_layer_overviews_flatgeobuf(
+        type_slug="grid_cell",
+        finest_block_m=1_000_000.0,  # one block swallows both cells
+        output_paths=[blocks],
+        include_indicators=("walkability",),
+        indicator_scope={inside.id},
+    )
+
+    import duckdb as _duckdb
+
+    con = _duckdb.connect()
+    con.execute("INSTALL spatial; LOAD spatial")
+    values = dict(
+        con.execute(
+            "SELECT id, walkability FROM read_parquet(?)", [str(native)]
+        ).fetchall()
+    )
+    assert values[str(inside.id)] == pytest.approx(7.5)
+    assert values[str(outside.id)] is None
+    [(block_value,)] = con.execute(
+        f"SELECT walkability FROM st_read('{blocks}')"  # noqa: S608 - tmp path
+    ).fetchall()
+    assert block_value == pytest.approx(7.5)
+
+
+@pytest.mark.contract
 def test_geoparquet_export_bakes_indicator_values(
     project_backend: Any, tmp_path: Path
 ) -> None:

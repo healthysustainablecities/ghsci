@@ -37,7 +37,7 @@ from ghsci.api.project_db import (
     open_project_backend_or_404,
     project_db_locked,
 )
-from ghsci.loaders.builtins.region import REGION_SOURCE_RECORD_REF
+from ghsci.indicators.reporting_scope import reporting_scope_feature_ids
 from ghsci.storage.ids import FeatureId, IndicatorResultSetId, ProjectId
 from ghsci.storage.interfaces.backend import ProjectBackend
 
@@ -102,45 +102,13 @@ async def delete_indicator_results(project_id: UUID, request: Request) -> Respon
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-def _reporting_scope_feature_ids(
-    project_backend: ProjectBackend, grain: str
-) -> set[FeatureId] | None:
-    """Feature ids publishable for an indicator result grain.
-
-    Indicators may compute with buffered acquisition data to avoid boundary
-    effects, but public result surfaces are scoped to the unbuffered analysis
-    region. When a project predates the explicit region feature, return ``None``
-    so historical tests/fixtures keep their faithful full-result behaviour.
-    """
-    regions = project_backend.feature.list_current_features(feature_type_slug="region")
-    analysis_region = next(
-        (r for r in regions if r.source_record_ref == REGION_SOURCE_RECORD_REF), None
-    )
-    if analysis_region is None:
-        return None
-    if grain == "region":
-        return {analysis_region.id}
-
-    # Ids only, filtered by grain in SQL. The equivalent through
-    # ``list_descendants_of`` costs a fabricated RelationshipRow per node plus a
-    # second full read of every feature of the grain (which carries geometry and
-    # attributes) purely to intersect ids — ~605 MB and ~7 s on a real city
-    # project, against ~17 MB and ~375 ms here, and it runs under the DuckDB
-    # gate where that cost is multiplied by every concurrent reader.
-    return project_backend.feature_relationship.list_descendant_ids_of(
-        analysis_region.id,
-        relationship_kind="spatial_containment",
-        descendant_type_slug=grain,
-    )
-
-
 def _reporting_scope_memoized(
     request: Request,
     project_id: UUID,
     project_backend: ProjectBackend,
     grain: str,
 ) -> set[FeatureId] | None:
-    """``_reporting_scope_feature_ids``, memoized per built map generation.
+    """``reporting_scope_feature_ids``, memoized per built map generation.
 
     The scope is a pure function of (project, grain, published features) and does
     NOT depend on the indicator — yet it was recomputed on every read, once per
@@ -148,7 +116,7 @@ def _reporting_scope_memoized(
 
     Two layers fix that, and both are needed. The scope read itself is now a
     single id-only, type-filtered closure query (see
-    ``_reporting_scope_feature_ids``); before that it materialized every feature
+    ``reporting_scope_feature_ids``); before that it materialized every feature
     of the grain plus a row per closure node, which at eight concurrent readers
     (``db_max_concurrent_execution``) meant gigabytes of churn and turned a
     seven-second read into a multi-minute one. Memoizing on top keeps even that
@@ -174,7 +142,7 @@ def _reporting_scope_memoized(
         ProjectId(project_id),
     )
     if generation is None:
-        return _reporting_scope_feature_ids(project_backend, grain)
+        return reporting_scope_feature_ids(project_backend, grain)
 
     cache: dict[tuple[str, str], tuple[str, set[FeatureId] | None]] = (
         request.app.state.reporting_scope_cache
@@ -183,7 +151,7 @@ def _reporting_scope_memoized(
     cached = cache.get(key)
     if cached is not None and cached[0] == generation.version:
         return cached[1]
-    scope = _reporting_scope_feature_ids(project_backend, grain)
+    scope = reporting_scope_feature_ids(project_backend, grain)
     cache[key] = (generation.version, scope)
     return scope
 

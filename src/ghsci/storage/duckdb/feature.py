@@ -16,7 +16,7 @@ on insert and ``ST_AsHEXWKB`` on read so the Pydantic surface
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -917,6 +917,7 @@ class DuckdbFeatureRepository:
         output_path: Path,
         include_observation: str | None = None,
         include_indicators: tuple[str, ...] = (),
+        indicator_scope: Collection[FeatureId] | None = None,
     ) -> None:
         """Database-native, streaming build-plane export for PMTiles."""
         self._tiles.export_layer_flatgeobuf(
@@ -924,6 +925,7 @@ class DuckdbFeatureRepository:
             output_path=output_path,
             include_observation=include_observation,
             include_indicators=include_indicators,
+            indicator_scope=indicator_scope,
         )
 
     def export_layer_overviews_flatgeobuf(
@@ -934,6 +936,7 @@ class DuckdbFeatureRepository:
         output_paths: Sequence[Path],
         include_observation: str | None = None,
         include_indicators: tuple[str, ...] = (),
+        indicator_scope: Collection[FeatureId] | None = None,
     ) -> None:
         self._tiles.export_layer_overviews_flatgeobuf(
             type_slug=type_slug,
@@ -941,6 +944,7 @@ class DuckdbFeatureRepository:
             output_paths=output_paths,
             include_observation=include_observation,
             include_indicators=include_indicators,
+            indicator_scope=indicator_scope,
         )
 
     def export_layer_geoparquet(
@@ -950,6 +954,7 @@ class DuckdbFeatureRepository:
         output_path: Path,
         include_observation: str | None = None,
         include_indicators: tuple[str, ...] = (),
+        indicator_scope: Collection[FeatureId] | None = None,
     ) -> None:
         """Database-native, streaming analytics-lane export."""
         self._tiles.export_layer_geoparquet(
@@ -957,6 +962,7 @@ class DuckdbFeatureRepository:
             output_path=output_path,
             include_observation=include_observation,
             include_indicators=include_indicators,
+            indicator_scope=indicator_scope,
         )
 
 
