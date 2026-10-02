@@ -274,6 +274,29 @@ export const presentOf = (ref: ValueRef): ExpressionSpecification => {
 		: ['!=', ['feature-state', ref.key], null]) as unknown as ExpressionSpecification;
 };
 
+/** The value a hover over `feature` reports, or null for "nothing painted here".
+ *
+ *  It reads the same place `valueOf` paints from — the tile property for a baked
+ *  metric, feature-state otherwise — so the tooltip can never disagree with the
+ *  colour under the cursor. Null also covers what the paint does not claim: an
+ *  aggregate block (it carries one member's id, so a per-cell value would be
+ *  presented as the block's) and values below `hideBelowValue`. */
+export function hoverValue(
+	feature: { properties?: unknown; state?: unknown } | undefined,
+	ref: ValueRef,
+	{
+		aggregate = false,
+		hideBelowValue = null
+	}: { aggregate?: boolean; hideBelowValue?: number | null } = {}
+): number | null {
+	if (!feature || aggregate || ref.kind === 'none') return null;
+	const bag = (ref.kind === 'property' ? feature.properties : feature.state) as
+		Record<string, unknown> | null | undefined;
+	const raw = bag?.[ref.key];
+	if (typeof raw !== 'number' || !Number.isFinite(raw)) return null;
+	return hideBelowValue != null && raw < hideBelowValue ? null : raw;
+}
+
 /** The classed colour expression both choropleth paint builders share: a `step`
  *  over the value mapped to the scale's ramp colours, wrapped in a
  *  `case(present → step, NO_DATA_COLOR)` so features with no value read as "no

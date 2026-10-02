@@ -12,6 +12,7 @@ import {
 	circlePaint,
 	fillPaint,
 	hoverCase,
+	hoverValue,
 	linePaint,
 	presentOf,
 	zoomWidth,
@@ -233,5 +234,38 @@ describe("a 'none' value reference", () => {
 		expect(color[0]).toBe('case');
 		expect(color[1]).toBe(false);
 		expect(color[3]).toBe(NO_DATA_COLOR);
+	});
+});
+
+describe('hoverValue', () => {
+	const baked = { kind: 'property', key: 'access' } as const;
+	const joined = { kind: 'state', key: 'v' } as const;
+
+	it('reads a baked metric from the tile property, not feature-state', () => {
+		// The production bug: baked metrics set no feature-state, so a hover that
+		// read only state reported nothing for every painted cell.
+		expect(hoverValue({ properties: { access: 42 }, state: {} }, baked)).toBe(42);
+	});
+
+	it('reads a joined metric from feature-state, not the tile property', () => {
+		expect(hoverValue({ properties: { v: 1 }, state: { v: 7 } }, joined)).toBe(7);
+	});
+
+	it.each([
+		['a missing value', { properties: {} }],
+		['a null value', { properties: { access: null } }],
+		['a non-finite value', { properties: { access: Number.NaN } }],
+		['a non-numeric value', { properties: { access: '42' } }],
+		['no feature at all', undefined]
+	])('reports nothing for %s', (_label, feature) => {
+		expect(hoverValue(feature, baked)).toBeNull();
+	});
+
+	it('reports nothing where the paint claims no value', () => {
+		const feature = { properties: { access: 42 } };
+		expect(hoverValue(feature, { kind: 'none' })).toBeNull();
+		expect(hoverValue(feature, baked, { aggregate: true })).toBeNull();
+		expect(hoverValue(feature, baked, { hideBelowValue: 50 })).toBeNull();
+		expect(hoverValue(feature, baked, { hideBelowValue: 42 })).toBe(42);
 	});
 });
