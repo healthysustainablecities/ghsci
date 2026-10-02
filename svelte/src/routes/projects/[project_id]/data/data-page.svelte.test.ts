@@ -100,7 +100,7 @@ beforeEach(() => {
 
 test('groups the inventory by source and shows provenance', async () => {
 	get.mockResolvedValue({ data: { items: [sampleItem, osmItem] }, error: undefined });
-	const screen = render(Harness, { client: new QueryClient() });
+	const screen = await render(Harness, { client: new QueryClient() });
 	await expect.element(screen.getByText('WorldPop 100m')).toBeInTheDocument();
 	await expect
 		.element(screen.getByText('OpenStreetMap planet extract (Geofabrik)'))
@@ -111,14 +111,14 @@ test('groups the inventory by source and shows provenance', async () => {
 
 test('renders a freshness verdict per source', async () => {
 	get.mockResolvedValue({ data: { items: [sampleItem, osmItem] }, error: undefined });
-	const screen = render(Harness, { client: new QueryClient() });
+	const screen = await render(Harness, { client: new QueryClient() });
 	await expect.element(screen.getByText('Update due')).toBeInTheDocument();
 	await expect.element(screen.getByText('No cadence declared')).toBeInTheDocument();
 });
 
 test('search filters the sources and updates the count', async () => {
 	get.mockResolvedValue({ data: { items: [sampleItem, osmItem] }, error: undefined });
-	const screen = render(Harness, { client: new QueryClient() });
+	const screen = await render(Harness, { client: new QueryClient() });
 	await screen.getByRole('textbox', { name: /search sources/i }).fill('worldpop');
 	await expect.element(screen.getByText('1 of 2 sources')).toBeInTheDocument();
 	expect(screen.getByText('OpenStreetMap planet extract (Geofabrik)').query()).toBeNull();
@@ -126,7 +126,7 @@ test('search filters the sources and updates the count', async () => {
 
 test('expanding a source reveals CRS, extent, citation — and exactly one map', async () => {
 	get.mockResolvedValue({ data: { items: [sampleItem] }, error: undefined });
-	const screen = render(Harness, { client: new QueryClient() });
+	const screen = await render(Harness, { client: new QueryClient() });
 	// Collapsed: the detail block and its map are not mounted.
 	expect(screen.getByTestId('map-stub').query()).toBeNull();
 
@@ -147,7 +147,7 @@ test('expanding a source reveals CRS, extent, citation — and exactly one map',
 
 test('empty inventory points to the Analysis workflow and offers no search', async () => {
 	get.mockResolvedValue({ data: { items: [] }, error: undefined });
-	const screen = render(Harness, { client: new QueryClient() });
+	const screen = await render(Harness, { client: new QueryClient() });
 	await expect.element(screen.getByText(/nothing ingested yet/i)).toBeInTheDocument();
 	await expect
 		.element(screen.getByRole('link', { name: 'Analysis' }))

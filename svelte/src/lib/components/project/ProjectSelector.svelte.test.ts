@@ -79,11 +79,11 @@ beforeEach(() => {
 // really is an empty list — there is no built-in example row to discount.
 const NO_PROJECTS: typeof mocks.projects = [];
 
-function mount(onDeleteProject = vi.fn()) {
+async function mount(onDeleteProject = vi.fn()) {
 	const onCreateProject = vi.fn();
 	const onInstantiateTemplate = vi.fn();
 	const onOpenProject = vi.fn();
-	const screen = render(ProjectSelector, {
+	const screen = await render(ProjectSelector, {
 		currentId: '',
 		onOpenProject,
 		onCreateProject,
@@ -95,7 +95,7 @@ function mount(onDeleteProject = vi.fn()) {
 
 test('first run: the template catalog, and no tabs to find it behind', async () => {
 	mocks.projects = NO_PROJECTS;
-	const { screen } = mount();
+	const { screen } = await mount();
 	await expect
 		.element(screen.getByRole('button', { name: /Las Palmas de Gran Canaria/ }))
 		.toBeInTheDocument();
@@ -111,7 +111,7 @@ test('the catalog and the blank-project form are both on screen, no click needed
 	// I already have" became unanswerable exactly when it mattered. Neither is
 	// behind a tab or a disclosure now.
 	mocks.projects = NO_PROJECTS;
-	const { screen } = mount();
+	const { screen } = await mount();
 	await expect.element(screen.getByLabelText('Project name')).toBeInTheDocument();
 	await expect
 		.element(screen.getByRole('button', { name: /Las Palmas de Gran Canaria/ }))
@@ -124,7 +124,7 @@ test('clicking a template creates the copy — no confirm step in between', asyn
 	// project row and starts NO workflow. The 45 minutes and 3 GB are confirmed
 	// separately, on the project page.
 	mocks.projects = NO_PROJECTS;
-	const { screen, onInstantiateTemplate } = mount();
+	const { screen, onInstantiateTemplate } = await mount();
 	await screen.getByRole('button', { name: /Las Palmas de Gran Canaria/ }).click();
 	expect(onInstantiateTemplate).toHaveBeenCalledTimes(1);
 	expect(onInstantiateTemplate.mock.calls[0][0]).toMatchObject({
@@ -144,7 +144,7 @@ test('a retry after a failure reuses the idempotency key, not a fresh one', asyn
 	const onInstantiateTemplate = vi.fn((_input: { idempotencyKey: string }) =>
 		Promise.reject(new Error('boom'))
 	);
-	const screen = render(ProjectSelector, {
+	const screen = await render(ProjectSelector, {
 		currentId: '',
 		onOpenProject: vi.fn(),
 		onCreateProject: vi.fn(),
@@ -173,7 +173,7 @@ test('a template you already own OPENS your copy instead of making a second', as
 			origin_template_id: 'las-palmas'
 		}
 	];
-	const { screen, onOpenProject, onInstantiateTemplate } = mount();
+	const { screen, onOpenProject, onInstantiateTemplate } = await mount();
 	await expect.element(screen.getByText('Open your copy')).toBeInTheDocument();
 	await screen.getByRole('button', { name: /Open your copy/ }).click();
 	expect(onInstantiateTemplate).not.toHaveBeenCalled();
@@ -188,7 +188,7 @@ test('a template whose copy is mid-deletion is disabled, with a spinner', async 
 	// inside that window is refused server-side, so an enabled card would only
 	// ever produce an error the user can do nothing about.
 	mocks.projects = [];
-	const screen = render(ProjectSelector, {
+	const screen = await render(ProjectSelector, {
 		currentId: '',
 		deletingTemplateIds: ['las-palmas'],
 		onOpenProject: vi.fn(),
@@ -213,7 +213,7 @@ test('a project created blank does not claim a template card', async () => {
 			origin_template_id: null
 		}
 	];
-	const { screen, onInstantiateTemplate } = mount();
+	const { screen, onInstantiateTemplate } = await mount();
 	await expect.element(screen.getByText('Open your copy')).not.toBeInTheDocument();
 	// Matched on the action rather than the name: a blank project called the same
 	// thing puts "Delete Las Palmas…" on screen too.
@@ -223,7 +223,7 @@ test('a project created blank does not claim a template card', async () => {
 
 test('the failure alert can be dismissed, and a NEW failure still shows', async () => {
 	mocks.projects = [];
-	const screen = render(ProjectSelector, {
+	const screen = await render(ProjectSelector, {
 		currentId: '',
 		error: 'You already have a project from this template.',
 		onOpenProject: vi.fn(),
@@ -244,7 +244,7 @@ test('trash → confirm fires onDeleteProject with the project id + name', async
 			created_at: '2026-06-06T00:00:00Z'
 		}
 	];
-	const { screen, onDeleteProject } = mount();
+	const { screen, onDeleteProject } = await mount();
 	await screen.getByLabelText('Delete Las Palmas').click();
 	// The confirm dialog's destructive action (exact, to not match the trash's
 	// "Delete Las Palmas" aria-label).
@@ -254,7 +254,7 @@ test('trash → confirm fires onDeleteProject with the project id + name', async
 
 test('shows an inline error when the parent reports a failed open/create', async () => {
 	mocks.projects = [];
-	const screen = render(ProjectSelector, {
+	const screen = await render(ProjectSelector, {
 		currentId: '',
 		error: 'Could not open the project.',
 		onOpenProject: vi.fn(),
@@ -268,16 +268,18 @@ test('shows an inline error when the parent reports a failed open/create', async
 test('replaces a failed project request with an actionable retry state', async () => {
 	mocks.projects = [];
 	mocks.queryError = true;
-	const { screen } = mount();
+	const { screen } = await mount();
 
-	await expect.element(screen.getByRole('alert')).toHaveTextContent('Could not connect to the API');
+	await expect
+		.element(screen.getByRole('alert'))
+		.toMatchTextContent('Could not connect to the API');
 	await screen.getByRole('button', { name: 'Retry' }).click();
 	expect(mocks.refetch).toHaveBeenCalledOnce();
 });
 
 test('creates projects from required name, country and year details', async () => {
 	mocks.projects = [];
-	const { screen, onCreateProject } = mount();
+	const { screen, onCreateProject } = await mount();
 	await screen.getByLabelText('Project name').fill('Turin Mobility');
 	await screen.getByLabelText('Country code').click();
 	await screen.getByPlaceholder('Search country or code...').fill('Italy');
@@ -305,7 +307,7 @@ test('returning: your projects and the template that makes them, on one screen',
 			created_at: '2026-06-06T00:00:00Z'
 		}
 	];
-	const { screen } = mount();
+	const { screen } = await mount();
 	// The owned copy…
 	await expect
 		.element(screen.getByLabelText('Delete Las Palmas de Gran Canaria'))
@@ -321,7 +323,7 @@ test('returning: your projects and the template that makes them, on one screen',
 
 test('does not expose internal codenames in the creation flow', async () => {
 	mocks.projects = [];
-	const { screen } = mount();
+	const { screen } = await mount();
 	await expect.element(screen.getByText(/codename/i)).not.toBeInTheDocument();
 	await expect.element(screen.getByRole('button', { name: 'Review' })).not.toBeInTheDocument();
 });
@@ -337,7 +339,7 @@ test('disables the create CTA while instantiation is in flight (one click only)'
 				release = () => resolve();
 			})
 	);
-	const screen = render(ProjectSelector, {
+	const screen = await render(ProjectSelector, {
 		currentId: '',
 		onOpenProject: vi.fn(),
 		onCreateProject: vi.fn(),
@@ -361,7 +363,7 @@ test('trash → cancel does NOT fire onDeleteProject', async () => {
 			created_at: '2026-06-06T00:00:00Z'
 		}
 	];
-	const { screen, onDeleteProject } = mount();
+	const { screen, onDeleteProject } = await mount();
 	await screen.getByLabelText('Delete Las Palmas').click();
 	await screen.getByRole('button', { name: 'Cancel' }).click();
 	expect(onDeleteProject).not.toHaveBeenCalled();

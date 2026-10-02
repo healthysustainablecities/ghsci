@@ -132,24 +132,24 @@ beforeEach(() => {
 	projectStore.config.sources.gtfs = [];
 });
 
-function mount() {
-	return render(Harness, { editor: GtfsSourceEditor, client: new QueryClient() });
+async function mount() {
+	return await render(Harness, { editor: GtfsSourceEditor, client: new QueryClient() });
 }
 
 test('routes region recovery to the current project instead of the retired flat settings URL', async () => {
 	projectStore.config.region = { kind: 'place', query: '' };
-	const screen = mount();
+	const screen = await mount();
 	await expect
 		.element(screen.getByRole('link', { name: 'Region' }))
 		.toHaveAttribute('href', '/projects/p-test/settings/region');
 });
 
-test('settings order is what-is-measured (date, window) before where-it-comes-from (source)', () => {
+test('settings order is what-is-measured (date, window) before where-it-comes-from (source)', async () => {
 	// Deliberately the reverse of the original order. The mode select used to
 	// come first and the analysis window last — and hidden until a feed existed —
 	// which split one question across the panel and left `Source` (the mode) far
 	// from the provider select it belongs beside.
-	mount();
+	await mount();
 	const ids = ['#gtfs-date', '#gtfs-window', '#gtfs-mode'].map((sel) => {
 		const el = document.querySelector(sel);
 		expect(el).toBeTruthy();
@@ -165,7 +165,7 @@ test('the analysis window is settable before any feed exists, and reaches discov
 	// It used to be hidden until `feeds.length > 0` — so the one search where the
 	// window could not be seen was the search it silently decided, because
 	// discovery verifies every candidate against it.
-	const screen = mount();
+	const screen = await mount();
 	await screen.getByLabelText(/representative service date/i).fill('2024-05-15');
 	await screen.getByLabelText(/analysis window/i).selectOptions('saturday_daytime');
 	await screen.getByRole('button', { name: /find verified feeds/i }).click();
@@ -175,8 +175,8 @@ test('the analysis window is settable before any feed exists, and reaches discov
 	expect(request.body).toMatchObject({ time_window: 'saturday_daytime' });
 });
 
-test('GTFS starts empty and valid (no feeds, no blank entry)', () => {
-	mount();
+test('GTFS starts empty and valid (no feeds, no blank entry)', async () => {
+	await mount();
 	expect(gtfs()).toEqual([]);
 });
 
@@ -185,7 +185,7 @@ test('configured feeds preflight on page load with date and bbox', async () => {
 		seededFeed({ params: { source_path: '/uploads/a.zip', representative_date: '20240515' } })
 	];
 
-	mount();
+	await mount();
 
 	await expect
 		.poll(() => post.mock.calls.filter(([path]) => String(path).endsWith('/gtfs/preflight')).length)
@@ -199,7 +199,7 @@ test('configured feeds preflight on page load with date and bbox', async () => {
 });
 
 test('uploading a feed appends a COMPLETE entry — non-empty provenance, so the draft validates', async () => {
-	const screen = mount();
+	const screen = await mount();
 	expect(gtfs()).toEqual([]);
 	await screen.getByLabelText('Source', { exact: true }).selectOptions('upload');
 	await screen.getByLabelText(/representative service date/i).fill('2024-05-15');
@@ -224,7 +224,7 @@ test('uploading a feed appends a COMPLETE entry — non-empty provenance, so the
 });
 
 test('uploading a feed without editing the date uses today as the default', async () => {
-	const screen = mount();
+	const screen = await mount();
 	await screen.getByLabelText('Source', { exact: true }).selectOptions('upload');
 	const input = document.querySelector('input[type="file"]') as HTMLInputElement;
 	const file = new File([new Uint8Array([80, 75, 3, 4])], 'tfl-gtfs.zip', {
@@ -239,7 +239,7 @@ test('uploading a feed without editing the date uses today as the default', asyn
 
 test('editing provenance updates the feed metadata', async () => {
 	projectStore.config.sources.gtfs = [seededFeed()];
-	const screen = mount();
+	const screen = await mount();
 	await screen.getByText('Edit metadata').click();
 	await screen.getByLabelText('Feed name').fill('London');
 	await expect.poll(() => gtfs()?.[0]?.metadata.title).toBe('London');
@@ -250,7 +250,7 @@ test('the shared service date writes YYYYMMDD into every feed', async () => {
 		seededFeed({ metadata: { ...seededFeed().metadata, short_name: 'a.zip' } }),
 		seededFeed({ params: { source_path: '/uploads/b.zip' } })
 	];
-	const screen = mount();
+	const screen = await mount();
 	await screen.getByLabelText(/representative service date/i).fill('2024-05-15');
 	await expect.poll(() => gtfs()?.[0]?.params.representative_date).toBe('20240515');
 	expect(gtfs()![1].params.representative_date).toBe('20240515');
@@ -283,7 +283,7 @@ test('date change rechecks feeds and stale preflight response does not overwrite
 		}
 	);
 
-	const screen = mount();
+	const screen = await mount();
 	await screen.getByLabelText(/representative service date/i).fill('2024-05-16');
 	resolveFirst({
 		data: {
@@ -302,13 +302,13 @@ test('date change rechecks feeds and stale preflight response does not overwrite
 
 test('Remove deletes the feed', async () => {
 	projectStore.config.sources.gtfs = [seededFeed()];
-	const screen = mount();
+	const screen = await mount();
 	await screen.getByRole('button', { name: /remove feed/i }).click();
 	await expect.poll(() => gtfs()?.length).toBe(0);
 });
 
 test('Fetch mode lists region feeds; Add writes a complete fetch entry', async () => {
-	const screen = mount();
+	const screen = await mount();
 	await screen.getByLabelText(/representative service date/i).fill('2024-05-15');
 	await screen.getByLabelText('Source', { exact: true }).selectOptions('fetch');
 	await screen.getByRole('button', { name: /find verified feeds/i }).click();
@@ -349,7 +349,7 @@ test('configured feed metadata is readable and collapsed by default', async () =
 			}
 		})
 	];
-	const screen = mount();
+	const screen = await mount();
 
 	await expect
 		.poll(() => document.body.textContent?.includes('Gruppo Torinese Trasporti'))
@@ -371,7 +371,7 @@ test('candidate row shows pending state and prevents duplicate add', async () =>
 		}
 		return Promise.resolve({ data: undefined, error: undefined });
 	});
-	const screen = mount();
+	const screen = await mount();
 	await screen.getByLabelText(/representative service date/i).fill('2024-05-15');
 	await screen.getByLabelText('Source', { exact: true }).selectOptions('fetch');
 	await screen.getByRole('button', { name: /find verified feeds/i }).click();
@@ -419,7 +419,7 @@ test('hard-error preflight blocks uploaded feed', async () => {
 			});
 		return Promise.resolve({ data: undefined, error: undefined });
 	});
-	const screen = mount();
+	const screen = await mount();
 	await screen.getByLabelText('Source', { exact: true }).selectOptions('upload');
 	await screen.getByLabelText(/representative service date/i).fill('2024-05-15');
 	const input = document.querySelector('input[type="file"]') as HTMLInputElement;
@@ -472,7 +472,7 @@ test('warning preflight allows feed and displays warning state', async () => {
 			});
 		return Promise.resolve({ data: undefined, error: undefined });
 	});
-	const screen = mount();
+	const screen = await mount();
 	await screen.getByLabelText('Source', { exact: true }).selectOptions('upload');
 	await screen.getByLabelText(/representative service date/i).fill('2024-05-15');
 	const input = document.querySelector('input[type="file"]') as HTMLInputElement;
@@ -510,7 +510,7 @@ test('a feed added AFTER the window was set inherits it — else the project can
 		})
 	];
 
-	const screen = mount();
+	const screen = await mount();
 	await screen.getByLabelText('Source', { exact: true }).selectOptions('upload');
 	const input = document.querySelector('input[type="file"]') as HTMLInputElement;
 	const file = new File([new Uint8Array([80, 75, 3, 4])], 'second.zip', {
@@ -531,7 +531,7 @@ test('a freshly uploaded FIRST feed carries the window the control is displaying
 	// — but `readiness.ts` then reports "Some GTFS feeds need attention" for a feed whose
 	// window the control is showing right next to the warning, and it never clears unless
 	// the user actively touches the select. Persist what we display.
-	const screen = mount();
+	const screen = await mount();
 	expect(gtfs()).toEqual([]);
 	await screen.getByLabelText('Source', { exact: true }).selectOptions('upload');
 	await screen.getByLabelText(/representative service date/i).fill('2024-05-15');
@@ -565,7 +565,7 @@ test('a discovered feed is re-preflighted against the config it INHERITS, not th
 	];
 	post.mockClear();
 
-	mount();
+	await mount();
 	await expect.poll(() => post.mock.calls.length).toBeGreaterThan(0);
 
 	// Every preflight the editor issues must carry the feed's REAL date_range.
@@ -592,7 +592,7 @@ test('a search superseded mid-flight does not paint its feeds under the new prov
 		return Promise.resolve({ data: undefined, error: undefined });
 	});
 
-	const screen = mount();
+	const screen = await mount();
 	await screen.getByLabelText(/representative service date/i).fill('2024-05-15');
 	await screen.getByLabelText('Source', { exact: true }).selectOptions('fetch');
 	await screen.getByRole('button', { name: /find verified feeds/i }).click();
@@ -616,7 +616,7 @@ test('a search superseded mid-flight does not report its error under the new pro
 		return Promise.resolve({ data: undefined, error: undefined });
 	});
 
-	const screen = mount();
+	const screen = await mount();
 	await screen.getByLabelText(/representative service date/i).fill('2024-05-15');
 	await screen.getByLabelText('Source', { exact: true }).selectOptions('fetch');
 	await screen.getByRole('button', { name: /find verified feeds/i }).click();
@@ -643,7 +643,7 @@ test('changing the analysis window drops feeds verified against the old one', as
 			}
 		})
 	];
-	const screen = mount();
+	const screen = await mount();
 	await screen.getByLabelText('Source', { exact: true }).selectOptions('fetch');
 	await screen.getByRole('button', { name: /find verified feeds/i }).click();
 	await expect.element(screen.getByText('Transport for London')).toBeInTheDocument();
@@ -665,7 +665,7 @@ test('Cancel abandons an in-flight search without reporting it as a failure', as
 		return Promise.resolve({ data: undefined, error: undefined });
 	});
 
-	const screen = mount();
+	const screen = await mount();
 	await screen.getByLabelText(/representative service date/i).fill('2024-05-15');
 	await screen.getByRole('button', { name: /find verified feeds/i }).click();
 	// While pending the button carries an elapsed count, so a long wait reads as
@@ -700,11 +700,11 @@ test('a discovery failure shows the reason the server gave, not a generic fallba
 		return Promise.resolve({ data: undefined, error: undefined });
 	});
 
-	const screen = mount();
+	const screen = await mount();
 	await screen.getByLabelText(/representative service date/i).fill('2024-05-15');
 	await screen.getByRole('button', { name: /find verified feeds/i }).click();
 
 	await expect
 		.element(screen.getByRole('alert'))
-		.toHaveTextContent(/GHSCI_GTFS__TRANSITLAND_API_KEY/);
+		.toMatchTextContent(/GHSCI_GTFS__TRANSITLAND_API_KEY/);
 });

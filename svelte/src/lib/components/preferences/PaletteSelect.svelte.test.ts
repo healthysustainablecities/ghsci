@@ -11,7 +11,7 @@ beforeEach(() => {
 });
 
 test('marks the active palette and selecting another writes it to the store', async () => {
-	const screen = render(PaletteSelect);
+	const screen = await render(PaletteSelect);
 
 	// The default (viridis) starts checked; magma does not.
 	await expect
@@ -31,7 +31,7 @@ test('marks the active palette and selecting another writes it to the store', as
 });
 
 test('renders palette previews as discrete class swatches', async () => {
-	const screen = render(PaletteSelect);
+	const screen = await render(PaletteSelect);
 	const swatches = screen.getByTestId(`palette-${DEFAULT_PALETTE_ID}-swatches`);
 	const el = swatches.element();
 

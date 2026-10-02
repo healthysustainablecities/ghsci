@@ -169,7 +169,7 @@ function wrappableCells(tr: Element): Element[] {
 
 test('every row is one line tall, and the table fits without scrolling', async () => {
 	await browser.viewport(1440, 900);
-	const screen = render(UsersPanelHarness, { props: { client: freshClient() } });
+	const screen = await render(UsersPanelHarness, { props: { client: freshClient() } });
 	await expect.element(screen.getByText('carl@example.org')).toBeInTheDocument();
 
 	const line = lineHeight(screen.container);
@@ -201,7 +201,7 @@ test('a row carries its controls in one cell at the end, not four in a block', a
 	// leading disclosure is gone with the drawer it opened, so both controls —
 	// the link to the account and the actions menu — sit together at the end.
 	await browser.viewport(1440, 900);
-	const screen = render(UsersPanelHarness, { props: { client: freshClient() } });
+	const screen = await render(UsersPanelHarness, { props: { client: freshClient() } });
 	await expect.element(screen.getByText('carl@example.org')).toBeInTheDocument();
 
 	const cells = [...screen.container.querySelectorAll('tbody tr')[0].querySelectorAll('td')];
@@ -217,7 +217,7 @@ test('every row offers a way to the account it names', async () => {
 	// a smaller copy of the account page, so it went — which makes the route to
 	// that page the thing this table must not lose. It is stated twice: the
 	// address itself, and a control at the end of the row.
-	const screen = render(UsersPanelHarness, { props: { client: freshClient() } });
+	const screen = await render(UsersPanelHarness, { props: { client: freshClient() } });
 	await expect.element(screen.getByText('carl@example.org')).toBeInTheDocument();
 
 	for (const [i, tr] of [...screen.container.querySelectorAll('tbody tr')].entries()) {
@@ -235,7 +235,7 @@ test('the panel drops columns to fit itself, and never scrolls sideways', async 
 	// wide display the viewport said "show all eleven" and the table then
 	// scrolled sideways inside a box that could not fit them. The thresholds are
 	// container queries now, so they are asked about the width that decides.
-	const screen = render(UsersPanelHarness, { props: { client: freshClient() } });
+	const screen = await render(UsersPanelHarness, { props: { client: freshClient() } });
 	await expect.element(screen.getByText('carl@example.org')).toBeInTheDocument();
 	const line = lineHeight(screen.container);
 

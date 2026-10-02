@@ -79,8 +79,8 @@ function callsTo(path: string): number {
 	return post.mock.calls.filter((call) => call[0] === path).length;
 }
 
-function mount(queries: Record<string, unknown> = {}) {
-	return render(Harness, {
+async function mount(queries: Record<string, unknown> = {}) {
+	return await render(Harness, {
 		props: {
 			client: new QueryClient({ defaultOptions: { queries: { retry: false, ...queries } } })
 		}
@@ -100,7 +100,7 @@ beforeEach(() => {
 
 test('picking a candidate applies it — there is no button to press', async () => {
 	routePost();
-	const screen = mount();
+	const screen = await mount();
 
 	await screen.getByPlaceholder(/search for a city/i).fill('las palmas');
 	await screen.getByRole('option', { name: /Las Palmas de Gran Canaria/ }).click();
@@ -120,7 +120,7 @@ test('a buffer change does not go back to the geocoder', async () => {
 		osm_id: 6543210,
 		buffer_m: 1600
 	};
-	const screen = mount();
+	const screen = await mount();
 
 	await expect.poll(() => callsTo('/api/v1/regions/preview')).toBeGreaterThan(0);
 	const resolvesBefore = callsTo('/api/v1/regions/place/resolve');
@@ -145,7 +145,7 @@ test('a failed apply leaves the saved region alone', async () => {
 		}
 	});
 	projectStore.config.region = { kind: 'bounds', bbox: [0, 0, 1, 1] };
-	const screen = mount();
+	const screen = await mount();
 
 	await screen.getByPlaceholder(/search for a city/i).fill('las palmas');
 	await screen.getByRole('option', { name: /Las Palmas de Gran Canaria/ }).click();
@@ -204,7 +204,7 @@ test('Restore puts back the pinned place that was applied before', async () => {
 		buffer_m: 1600
 	};
 	projectStore.config.country = { code: 'IT' };
-	const screen = mount();
+	const screen = await mount();
 
 	await screen.getByPlaceholder(/search for a city/i).fill('las palmas');
 	await screen.getByRole('option', { name: /Las Palmas de Gran Canaria/ }).click();
@@ -222,7 +222,7 @@ test('Restore puts back the pinned place that was applied before', async () => {
 
 test('a fresh project offers nothing to restore, even after its first apply', async () => {
 	routePost();
-	const screen = mount();
+	const screen = await mount();
 
 	// `{kind:'place'}` with no query is what a new project starts with. Applying
 	// the FIRST region is what would arm Restore, and replaying that bare region
@@ -239,7 +239,7 @@ test('Re-check does not offer to restore the region it just re-checked', async (
 	// banner that undoes nothing and re-arms itself on every click.
 	routePost();
 	projectStore.config.region = { kind: 'file', path: '/uploads/boundary.gpkg' };
-	const screen = mount();
+	const screen = await mount();
 
 	await expect.poll(() => callsTo('/api/v1/regions/preview')).toBeGreaterThan(0);
 	await screen.getByRole('button', { name: /re-check/i }).click();
@@ -292,7 +292,7 @@ test('a failed Restore keeps the offer, so the way back is not lost', async () =
 		osm_id: 999,
 		buffer_m: 1600
 	};
-	const screen = mount();
+	const screen = await mount();
 
 	await screen.getByPlaceholder(/search for a city/i).fill('las palmas');
 	await screen.getByRole('option', { name: /Las Palmas de Gran Canaria/ }).click();
@@ -311,7 +311,7 @@ test('Re-select the place sends focus to the search field', async () => {
 	// resolve — when it did not, the control was inert and nothing said so.
 	routePost();
 	projectStore.config.region = { kind: 'place', query: 'Las Palmas' };
-	const screen = mount();
+	const screen = await mount();
 
 	await expect.poll(() => callsTo('/api/v1/regions/preview')).toBeGreaterThan(0);
 	await screen.getByRole('button', { name: /re-select the place/i }).click();
@@ -366,7 +366,7 @@ test('an apply superseded mid-flight does not overwrite the newer one', async ()
 		}
 		return Promise.resolve({ data: summary(), error: undefined });
 	});
-	const screen = mount();
+	const screen = await mount();
 
 	const field = screen.getByPlaceholder(/search for a city/i);
 	await field.fill('las palmas');
@@ -389,7 +389,7 @@ test('Re-check re-validates the saved region', async () => {
 	// `staleTime: Infinity` by DEFAULT, so only the explicit `staleTime: 0` on the
 	// re-check's own fetch can reach the backend. Under the client default of 0
 	// this test passes whether that line is there or not.
-	const screen = mount({ staleTime: Infinity });
+	const screen = await mount({ staleTime: Infinity });
 
 	await expect.poll(() => callsTo('/api/v1/regions/preview')).toBeGreaterThan(0);
 	const before = callsTo('/api/v1/regions/preview');
@@ -421,7 +421,7 @@ test('the grid ceiling is checked at the project grain, not the API default', as
 	});
 	projectStore.config.aggregation = { method: 'metric_regular', grid_size_m: 30 };
 	projectStore.config.region = { kind: 'bounds', bbox: [0, 0, 1, 1] };
-	const screen = mount();
+	const screen = await mount();
 
 	await expect
 		.poll(() =>
@@ -454,7 +454,7 @@ test('an unconfigured grain is checked at the backend default, not skipped', asy
 		});
 	});
 	projectStore.config.region = { kind: 'bounds', bbox: [0, 0, 1, 1] };
-	const screen = mount();
+	const screen = await mount();
 
 	await expect.element(screen.getByText(/too many grid cells/i)).toBeInTheDocument();
 });
@@ -475,7 +475,7 @@ test('the ceiling warning links to Aggregation from anywhere in the settings tre
 		});
 	});
 	projectStore.config.region = { kind: 'bounds', bbox: [0, 0, 1, 1] };
-	const screen = mount();
+	const screen = await mount();
 
 	const link = screen.getByRole('link', { name: /open aggregation/i });
 	await expect.element(link).toBeInTheDocument();
@@ -495,7 +495,7 @@ test('a failed ceiling check says so rather than reading as an all-clear', async
 			: Promise.resolve({ data: summary({ kind: 'bounds' }), error: undefined });
 	});
 	projectStore.config.region = { kind: 'bounds', bbox: [0, 0, 1, 1] };
-	const screen = mount();
+	const screen = await mount();
 
 	await expect.element(screen.getByText(/grid size not checked/i)).toBeInTheDocument();
 });

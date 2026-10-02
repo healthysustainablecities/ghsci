@@ -23,7 +23,7 @@ import LoginPage from './+page.svelte';
 test('signing in with a `next` that matches no route lands on the projects list', async () => {
 	// SvelteKit 3's `goto` rejects such an address, which left the visitor
 	// signed in but stuck on this form.
-	const screen = render(LoginPage);
+	const screen = await render(LoginPage);
 
 	await screen.getByLabelText('Email').fill('a@b.c');
 	await screen.getByLabelText('Password').fill('correct horse');

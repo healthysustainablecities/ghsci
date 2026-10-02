@@ -42,7 +42,7 @@ beforeEach(() => {
 // NOT on the row — they live in the ⋯ popover, so a graduated layer and a flat one
 // have the same shape and the count column never moves.
 test('renders the grid_cell layer as Population without a row subtitle', async () => {
-	const screen = render(LayerPanel, { layers: [layer({ name: 'Grid cells' })] });
+	const screen = await render(LayerPanel, { layers: [layer({ name: 'Grid cells' })] });
 
 	await expect
 		.element(screen.getByRole('checkbox', { name: 'Show Population' }))
@@ -55,7 +55,7 @@ test('renders the grid_cell layer as Population without a row subtitle', async (
 });
 
 test('a graduated layer offers the palette, not a single colour', async () => {
-	const screen = render(LayerPanel, { layers: [layer({ name: 'Grid cells' })] });
+	const screen = await render(LayerPanel, { layers: [layer({ name: 'Grid cells' })] });
 
 	await screen.getByRole('button', { name: 'Style Population' }).click();
 	await expect
@@ -66,7 +66,7 @@ test('a graduated layer offers the palette, not a single colour', async () => {
 });
 
 test('a flat layer exposes colour and size behind the styling menu', async () => {
-	const screen = render(LayerPanel, {
+	const screen = await render(LayerPanel, {
 		layers: [
 			layer({
 				type_slug: 'open_space',

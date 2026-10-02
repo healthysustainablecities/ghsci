@@ -19,7 +19,7 @@ const REGION = { slug: 'region', label: 'Region', href: 'settings/region' };
 const POP = { slug: 'population', label: 'Population', href: 'settings/population' };
 
 test('it points at the first unfinished section, never at the page it sits on', async () => {
-	const screen = render(SettingsNextStep, {
+	const screen = await render(SettingsNextStep, {
 		projectId: 'p1',
 		readiness: readiness({ missingRequired: [REGION, POP] as never }),
 		currentSlug: 'region'
@@ -32,7 +32,7 @@ test('it points at the first unfinished section, never at the page it sits on', 
 });
 
 test('when the only gap is this page it says so instead of linking nowhere', async () => {
-	const screen = render(SettingsNextStep, {
+	const screen = await render(SettingsNextStep, {
 		projectId: 'p1',
 		readiness: readiness({ missingRequired: [REGION] as never }),
 		currentSlug: 'region'
@@ -43,7 +43,7 @@ test('when the only gap is this page it says so instead of linking nowhere', asy
 });
 
 test('a complete setup offers the analysis, and does not command a run', async () => {
-	const screen = render(SettingsNextStep, {
+	const screen = await render(SettingsNextStep, {
 		projectId: 'p1',
 		readiness: readiness({ complete: true, completedRequiredCount: 4 })
 	});
@@ -60,7 +60,7 @@ test('the bar carries the forward direction only — back belongs to the breadcr
 	// The whole point of the split. A back link re-added here would put both
 	// directions in one strip at the bottom again, which is where the only exit
 	// from settings used to be buried under a page of form.
-	const screen = render(SettingsNextStep, {
+	const screen = await render(SettingsNextStep, {
 		projectId: 'p1',
 		readiness: readiness({ complete: true, completedRequiredCount: 4 })
 	});
@@ -70,6 +70,6 @@ test('the bar carries the forward direction only — back belongs to the breadcr
 });
 
 test('no project, no bar', async () => {
-	const screen = render(SettingsNextStep, { projectId: '', readiness: readiness() });
+	const screen = await render(SettingsNextStep, { projectId: '', readiness: readiness() });
 	expect(screen.getByTestId('settings-next-step').query()).toBeNull();
 });

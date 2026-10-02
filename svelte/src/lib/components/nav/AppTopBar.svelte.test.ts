@@ -64,7 +64,7 @@ beforeEach(() => {
 });
 
 test('keeps contextual routes out of the top bar and puts project settings on the right', async () => {
-	const screen = render(AppTopBarHarness, { client: new QueryClient() });
+	const screen = await render(AppTopBarHarness, { client: new QueryClient() });
 	await expect.element(screen.getByRole('link', { name: 'GHSCI' })).toBeInTheDocument();
 	const utilities = screen.getByTestId('utility-actions');
 	await expect.element(utilities.getByRole('link', { name: 'Settings' })).toBeInTheDocument();
@@ -75,7 +75,7 @@ test('keeps contextual routes out of the top bar and puts project settings on th
 
 test('project settings links to the settings workspace and highlights every settings route', async () => {
 	pageState.url.pathname = '/projects/p1/settings/network';
-	const screen = render(AppTopBarHarness, { client: new QueryClient() });
+	const screen = await render(AppTopBarHarness, { client: new QueryClient() });
 	await expect
 		.element(screen.getByTestId('utility-actions').getByRole('link', { name: 'Settings' }))
 		.toHaveAttribute('href', '/projects/p1/settings/general');
@@ -86,7 +86,7 @@ test('project settings links to the settings workspace and highlights every sett
 
 test('marks the global preferences destination current only on its own route', async () => {
 	pageState.url.pathname = '/preferences';
-	const screen = render(AppTopBarHarness, { client: new QueryClient() });
+	const screen = await render(AppTopBarHarness, { client: new QueryClient() });
 	await expect
 		.element(screen.getByRole('link', { name: 'Preferences' }))
 		.toHaveAttribute('aria-current', 'page');
@@ -94,7 +94,7 @@ test('marks the global preferences destination current only on its own route', a
 
 test('the project name is a link to that project’s Overview', async () => {
 	pageState.url.pathname = '/projects/p1/settings/network';
-	const screen = render(AppTopBarHarness, { client: new QueryClient() });
+	const screen = await render(AppTopBarHarness, { client: new QueryClient() });
 	// The Overview needs a labelled address in the chrome. The brand cannot be it:
 	// it points at `/`, which resolves through the resume pointer — the last project
 	// opened in ANY tab, not the one this address names.
@@ -108,14 +108,14 @@ test('the project name is a link to that project’s Overview', async () => {
 
 test('the project name is marked current on the Overview itself', async () => {
 	pageState.url.pathname = '/projects/p1';
-	const screen = render(AppTopBarHarness, { client: new QueryClient() });
+	const screen = await render(AppTopBarHarness, { client: new QueryClient() });
 	await expect
 		.element(screen.getByRole('link', { name: 'Alpha City' }))
 		.toHaveAttribute('aria-current', 'page');
 });
 
 test('the project switcher opens and lists the other projects', async () => {
-	const screen = render(AppTopBarHarness, { client: new QueryClient() });
+	const screen = await render(AppTopBarHarness, { client: new QueryClient() });
 	await screen.getByRole('button', { name: /switch project/i }).click();
 	await expect.element(screen.getByText('Beta City')).toBeInTheDocument();
 	await expect.element(screen.getByText(/^beta$/i)).not.toBeInTheDocument();
@@ -123,7 +123,7 @@ test('the project switcher opens and lists the other projects', async () => {
 
 test('switching project navigates to the same section under the new project', async () => {
 	pageState.url.pathname = '/projects/p1/settings/network';
-	const screen = render(AppTopBarHarness, { client: new QueryClient() });
+	const screen = await render(AppTopBarHarness, { client: new QueryClient() });
 	await screen.getByRole('button', { name: /switch project/i }).click();
 	await screen.getByRole('menuitem', { name: /beta city/i }).click();
 	expect(goto).toHaveBeenCalledWith('/projects/p2/settings/network');
@@ -135,14 +135,14 @@ test('switching project navigates to the same section under the new project', as
 
 test('switching from the Overview stays on the Overview', async () => {
 	pageState.url.pathname = '/projects/p1';
-	const screen = render(AppTopBarHarness, { client: new QueryClient() });
+	const screen = await render(AppTopBarHarness, { client: new QueryClient() });
 	await screen.getByRole('button', { name: /switch project/i }).click();
 	await screen.getByRole('menuitem', { name: /beta city/i }).click();
 	expect(goto).toHaveBeenCalledWith('/projects/p2');
 });
 
 test('selecting the project already in the address is a no-op', async () => {
-	const screen = render(AppTopBarHarness, { client: new QueryClient() });
+	const screen = await render(AppTopBarHarness, { client: new QueryClient() });
 	await screen.getByRole('button', { name: /switch project/i }).click();
 	await screen.getByRole('menuitem', { name: /alpha city/i }).click();
 	expect(goto).not.toHaveBeenCalled();
@@ -151,7 +151,7 @@ test('selecting the project already in the address is a no-op', async () => {
 test('project menu offers ONE route to the picker, not one per tab', async () => {
 	// "Switch project…" and "New project…" were two labels for the same
 	// destination once the picker stopped having a tab each.
-	const screen = render(AppTopBarHarness, { client: new QueryClient() });
+	const screen = await render(AppTopBarHarness, { client: new QueryClient() });
 	await screen.getByRole('button', { name: /switch project/i }).click();
 	await expect
 		.element(screen.getByRole('menuitem', { name: /new project/i }))
@@ -161,7 +161,7 @@ test('project menu offers ONE route to the picker, not one per tab', async () =>
 });
 
 test('"Close project" clears the open project and returns to the selector', async () => {
-	const screen = render(AppTopBarHarness, { client: new QueryClient() });
+	const screen = await render(AppTopBarHarness, { client: new QueryClient() });
 	await screen.getByRole('button', { name: /switch project/i }).click();
 	await expect
 		.element(screen.getByRole('menuitem', { name: /close project/i }))
@@ -175,7 +175,7 @@ test('"Close project" clears the open project and returns to the selector', asyn
 
 test('no project open → the brand and Preferences, but no section nav', async () => {
 	projectStore.id = '';
-	const screen = render(AppTopBarHarness, { client: new QueryClient() });
+	const screen = await render(AppTopBarHarness, { client: new QueryClient() });
 	await expect.element(screen.getByRole('link', { name: 'GHSCI' })).toBeInTheDocument();
 	expect(screen.getByRole('link', { name: 'Explore' }).query()).toBeNull();
 	// Preferences are app/device settings (theme, map display), so the link must
@@ -187,26 +187,26 @@ test('no project open → the brand and Preferences, but no section nav', async 
 test('a run in flight shows the badge on a route that does NOT own it', async () => {
 	pageState.url.pathname = '/projects/p1/settings/general'; // does not own any run
 	workflowResponse = RUNNING_WORKFLOW;
-	const screen = render(AppTopBarHarness, { client: new QueryClient() });
+	const screen = await render(AppTopBarHarness, { client: new QueryClient() });
 	await expect.element(screen.getByTestId('run-badge')).toBeInTheDocument();
 });
 
 test('the badge is suppressed on the route that OWNS the run (no duplicate)', async () => {
 	pageState.url.pathname = '/projects/p1/analysis'; // the indicator run's owner route
 	workflowResponse = RUNNING_WORKFLOW;
-	const screen = render(AppTopBarHarness, { client: new QueryClient() });
+	const screen = await render(AppTopBarHarness, { client: new QueryClient() });
 	expect(screen.getByTestId('run-badge').query()).toBeNull();
 });
 
 test('no run badge when idle', async () => {
-	const screen = render(AppTopBarHarness, { client: new QueryClient() });
+	const screen = await render(AppTopBarHarness, { client: new QueryClient() });
 	expect(screen.getByTestId('run-badge').query()).toBeNull();
 });
 
 test('clicking the run badge always routes to the analysis workspace', async () => {
 	pageState.url.pathname = '/projects/p1/settings/general';
 	workflowResponse = RUNNING_WORKFLOW;
-	const screen = render(AppTopBarHarness, { client: new QueryClient() });
+	const screen = await render(AppTopBarHarness, { client: new QueryClient() });
 	await screen.getByTestId('run-badge').click();
 	expect(goto).toHaveBeenCalledWith('/projects/p1/analysis');
 });
@@ -214,6 +214,6 @@ test('clicking the run badge always routes to the analysis workspace', async () 
 test('a workflow run on /analysis is owned there (no duplicate badge)', async () => {
 	pageState.url.pathname = '/projects/p1/analysis';
 	workflowResponse = RUNNING_WORKFLOW;
-	const screen = render(AppTopBarHarness, { client: new QueryClient() });
+	const screen = await render(AppTopBarHarness, { client: new QueryClient() });
 	expect(screen.getByTestId('run-badge').query()).toBeNull();
 });

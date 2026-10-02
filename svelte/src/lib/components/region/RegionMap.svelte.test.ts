@@ -35,7 +35,7 @@ test('a box drawn on the real map comes back as an ordered bbox region', async (
 	target.style.cssText = 'width: 400px; height: 320px';
 	document.body.append(target);
 	const ondrawn = vi.fn();
-	render(RegionMap, { target, props: { ondrawn } });
+	await render(RegionMap, { target, props: { ondrawn } });
 
 	// Enabled once MapPreview hands over the live map.
 	const drawBox = page.getByRole('button', { name: 'Draw a box' });

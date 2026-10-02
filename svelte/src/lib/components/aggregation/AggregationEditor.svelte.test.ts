@@ -48,12 +48,12 @@ beforeEach(() => {
 	projectStore.config.methodology = undefined;
 });
 
-function mount() {
-	return render(Harness, { editor: AggregationEditor, client: new QueryClient() });
+async function mount() {
+	return await render(Harness, { editor: AggregationEditor, client: new QueryClient() });
 }
 
 test('seeds the backend default: a 100 m regular metric grid', async () => {
-	mount();
+	await mount();
 	await vi.waitFor(() => {
 		expect(projectStore.config.aggregation?.method).toBe('metric_regular');
 		expect(projectStore.config.aggregation?.grid_size_m).toBe(100);
@@ -62,7 +62,7 @@ test('seeds the backend default: a 100 m regular metric grid', async () => {
 
 test('canonical receives the registered default lattice and clears the grain', async () => {
 	projectStore.config.aggregation = { method: 'canonical' };
-	const screen = mount();
+	const screen = await mount();
 	await expect.element(screen.getByLabelText('Grid method')).toHaveValue('canonical');
 	await vi.waitFor(() => {
 		expect(projectStore.config.aggregation?.active_grid_name).toBe('g1_mollweide_100m');
@@ -79,7 +79,7 @@ test('choosing a lattice that rejects rounding forces round_value off', async ()
 		threshold: { enabled: true, value: 5, on_missing: 'keep' }
 	};
 	projectStore.config.aggregation = { method: 'canonical' };
-	mount();
+	await mount();
 	await vi.waitFor(() => {
 		expect(projectStore.config.population?.round_value).toBe(false);
 		expect(projectStore.config.population?.threshold?.enabled).toBe(false);
@@ -87,7 +87,7 @@ test('choosing a lattice that rejects rounding forces round_value off', async ()
 });
 
 test('shows the neutral cell estimate when under the ceiling', async () => {
-	const screen = mount();
+	const screen = await mount();
 	await expect.element(screen.getByText(/20,000 grid cells/)).toBeInTheDocument();
 });
 
@@ -101,13 +101,13 @@ test('renders the server warning when the grain busts the ceiling', async () => 
 		error: undefined,
 		response: { status: 200 }
 	});
-	const screen = mount();
+	const screen = await mount();
 	await expect.element(screen.getByText(/city-scale ceiling/)).toBeInTheDocument();
 });
 
 test('raster_pixels makes no ceiling claim: no estimate request at all', async () => {
 	projectStore.config.aggregation = { method: 'raster_pixels' };
-	mount();
+	await mount();
 	// Let the debounce window and any effect flushes pass.
 	await new Promise((resolve) => setTimeout(resolve, 400));
 	expect(post).not.toHaveBeenCalled();
@@ -115,7 +115,7 @@ test('raster_pixels makes no ceiling claim: no estimate request at all', async (
 
 test('the resolution ladder renders from the grids catalog and writes the lattice name', async () => {
 	projectStore.config.aggregation = { method: 'canonical' };
-	const screen = mount();
+	const screen = await mount();
 	await screen.getByLabelText('Resolution').selectOptions('g1_mollweide_500m');
 	expect(projectStore.config.aggregation?.active_grid_name).toBe('g1_mollweide_500m');
 	// The ceiling estimate follows the selected grain, not a hardcoded 100.
@@ -126,14 +126,14 @@ test('the resolution ladder renders from the grids catalog and writes the lattic
 });
 
 test('the legacy raster_pixels option is hidden unless methodology is legacy_v0', async () => {
-	const screen = mount();
+	const screen = await mount();
 	await expect.element(screen.getByLabelText('Grid method')).toBeInTheDocument();
 	expect(screen.container.querySelector('option[value="raster_pixels"]')).toBeNull();
 });
 
 test('legacy_v0 methodology exposes the raster_pixels option', async () => {
 	projectStore.config.methodology = 'legacy_v0';
-	const screen = mount();
+	const screen = await mount();
 	await vi.waitFor(() => {
 		expect(screen.container.querySelector('option[value="raster_pixels"]')).not.toBeNull();
 	});
@@ -144,6 +144,6 @@ test('a parity draft already on raster_pixels keeps its option under v1', async 
 	// gate must never hide the option out from under the stored draft.
 	projectStore.config.methodology = 'v1';
 	projectStore.config.aggregation = { method: 'raster_pixels' };
-	const screen = mount();
+	const screen = await mount();
 	await expect.element(screen.getByLabelText('Grid method')).toHaveValue('raster_pixels');
 });

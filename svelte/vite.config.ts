@@ -127,13 +127,18 @@ export default defineConfig({
 		expect: { requireAssertions: true },
 		projects: [
 			{
-				extends: './vite.config.ts',
 				test: {
 					name: 'client',
 					browser: {
 						enabled: true,
 						provider: playwright(),
-						instances: [{ browser: 'chromium', headless: true }]
+						instances: [{ browser: 'chromium', headless: true }],
+						// Vitest 5 made string locators match exactly. The suite was written
+						// for substring matching, and an exact match quietly weakens every
+						// absence assertion: `getByText('Retry')` + `.not.toBeInTheDocument()`
+						// would no longer catch "Retry now". Opt in per call with
+						// `{ exact: true }`, or use a RegExp.
+						locators: { exact: false }
 					},
 					include: ['src/**/*.svelte.{test,spec}.{js,ts}'],
 					// Runs before each test file is imported — which is when the
@@ -142,7 +147,6 @@ export default defineConfig({
 				}
 			},
 			{
-				extends: './vite.config.ts',
 				test: {
 					name: 'server',
 					environment: 'node',
