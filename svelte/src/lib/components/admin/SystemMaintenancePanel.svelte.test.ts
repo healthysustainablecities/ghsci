@@ -29,7 +29,7 @@ beforeEach(() => {
 });
 
 test('factory reset is available without a current project', async () => {
-	const screen = render(SystemMaintenancePanelHarness, {
+	const screen = await render(SystemMaintenancePanelHarness, {
 		client: new QueryClient({ defaultOptions: { queries: { retry: false } } })
 	});
 

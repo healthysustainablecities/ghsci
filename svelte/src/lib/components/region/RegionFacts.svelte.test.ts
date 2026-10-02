@@ -12,8 +12,8 @@ const base = {
 	provenance: { display_name: 'Las Palmas de Gran Canaria', osm_type: 'relation', osm_id: 6543210 }
 };
 
-function mount(summary: Record<string, unknown>, extra: Record<string, unknown> = {}) {
-	return render(RegionFacts, {
+async function mount(summary: Record<string, unknown>, extra: Record<string, unknown> = {}) {
+	return await render(RegionFacts, {
 		props: { summary, aggregationHref: '/projects/p1/settings/aggregation', ...extra } as never
 	});
 }
@@ -21,7 +21,7 @@ function mount(summary: Record<string, unknown>, extra: Record<string, unknown> 
 /** The text of the card a label sits in. Asserting the two numbers exist
  *  somewhere on the panel passes just as happily when they are swapped — which
  *  is the exact defect this component was built to fix. */
-async function cardFor(screen: ReturnType<typeof mount>, label: RegExp): Promise<string> {
+async function cardFor(screen: Awaited<ReturnType<typeof mount>>, label: RegExp): Promise<string> {
 	const el = await screen.getByText(label).element();
 	return el.parentElement?.textContent ?? '';
 }
@@ -29,7 +29,7 @@ async function cardFor(screen: ReturnType<typeof mount>, label: RegExp): Promise
 test('names the study area and the acquisition footprint apart', async () => {
 	// The whole point: `area_sqkm` is the BUFFERED footprint, and reporting it as
 	// "area" told a Las Palmas user their 63 km² city was 377 km².
-	const screen = mount(base);
+	const screen = await mount(base);
 
 	await expect.element(screen.getByText(/study area/i)).toBeInTheDocument();
 	expect(await cardFor(screen, /study area/i)).toContain('63 km²');
@@ -40,14 +40,14 @@ test('names the study area and the acquisition footprint apart', async () => {
 test('a boundary smaller than the rounding does not report zero', async () => {
 	// One decimal turns a 0.04 km² campus into "0 km²", which reads as a failed
 	// measurement rather than a small one.
-	const screen = mount({ ...base, area_sqkm: 0.04, boundary_area_sqkm: 0.04 });
+	const screen = await mount({ ...base, area_sqkm: 0.04, boundary_area_sqkm: 0.04 });
 
 	await expect.element(screen.getByText(/under 0.1 km²/i)).toBeInTheDocument();
 	await expect.element(screen.getByText('0 km²')).not.toBeInTheDocument();
 });
 
 test('says how the boundary was defined in words, not in the wire enum', async () => {
-	const screen = mount({ ...base, kind: 'geojson' });
+	const screen = await mount({ ...base, kind: 'geojson' });
 
 	await expect.element(screen.getByText(/pasted geojson/i)).toBeInTheDocument();
 	await expect.element(screen.getByText('geojson', { exact: true })).not.toBeInTheDocument();
@@ -56,14 +56,14 @@ test('says how the boundary was defined in words, not in the wire enum', async (
 test('a check that never answered is not silence', async () => {
 	// `gridWarning == null` means the ceiling is fine; `gridCheckFailed` means
 	// nobody knows. Rendering both as an empty panel is the bug.
-	const screen = mount(base, { gridCheckFailed: true });
+	const screen = await mount(base, { gridCheckFailed: true });
 
 	await expect.element(screen.getByText(/grid size not checked/i)).toBeInTheDocument();
 });
 
 test('shows one number when there is no buffer to distinguish', async () => {
 	// Two identical figures under two different labels reads as a bug, not as rigour.
-	const screen = mount({ ...base, area_sqkm: 63.0, boundary_area_sqkm: 63.0 });
+	const screen = await mount({ ...base, area_sqkm: 63.0, boundary_area_sqkm: 63.0 });
 
 	await expect.element(screen.getByText('63 km²')).toBeInTheDocument();
 	await expect.element(screen.getByText(/data acquired over/i)).not.toBeInTheDocument();
@@ -72,14 +72,14 @@ test('shows one number when there is no buffer to distinguish', async () => {
 test('falls back to the only area it was given', async () => {
 	// `boundary_area_sqkm` is optional — the current-region endpoint cannot say
 	// which of its two stored features it read, so it sends none.
-	const screen = mount({ ...base, boundary_area_sqkm: null });
+	const screen = await mount({ ...base, boundary_area_sqkm: null });
 
 	await expect.element(screen.getByText('377.2 km²')).toBeInTheDocument();
 	await expect.element(screen.getByText(/data acquired over/i)).not.toBeInTheDocument();
 });
 
 test('the grid ceiling warning points at the tab that owns the grain', async () => {
-	const screen = mount(base, {
+	const screen = await mount(base, {
 		gridWarning: 'a 30 m aggregation grid on this region would retain an estimated 700,000 cells'
 	});
 
@@ -92,7 +92,7 @@ test('the grid ceiling warning points at the tab that owns the grain', async () 
 });
 
 test('says nothing about the grid when the pairing is fine', async () => {
-	const screen = mount(base);
+	const screen = await mount(base);
 
 	await expect.element(screen.getByText(/too many grid cells/i)).not.toBeInTheDocument();
 });

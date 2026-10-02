@@ -50,7 +50,7 @@ const phases = [
 // which is why `current` had to be rewritten into the run-status space before it
 // could be labelled at all.
 test('a settled phase reports its output, not its run', async () => {
-	const screen = render(WorkflowStatusTestHarness, { phases: [phases[0]] });
+	const screen = await render(WorkflowStatusTestHarness, { phases: [phases[0]] });
 	await expect.element(screen.getByText('Up to date')).toBeInTheDocument();
 	// "Complete" belongs to the task tier now — a run finishing is a different
 	// fact from an artefact being usable, and one word for both is the bug.
@@ -59,7 +59,7 @@ test('a settled phase reports its output, not its run', async () => {
 });
 
 test('a settled phase whose output was invalidated says so', async () => {
-	const screen = render(WorkflowStatusTestHarness, {
+	const screen = await render(WorkflowStatusTestHarness, {
 		phases: [{ ...phases[0], freshness: 'stale' }]
 	});
 	await expect.element(screen.getByText('Out of date')).toBeInTheDocument();
@@ -68,7 +68,7 @@ test('a settled phase whose output was invalidated says so', async () => {
 // Freshness is a verdict about an artefact and cannot describe a run that never
 // produced one; a stopped phase says stopped whatever its stale output claims.
 test('a stopped run outranks the freshness verdict', async () => {
-	const screen = render(WorkflowStatusTestHarness, {
+	const screen = await render(WorkflowStatusTestHarness, {
 		phases: [{ ...phases[0], status: 'failed', freshness: 'current' }]
 	});
 	await expect.element(screen.getByText('Stopped')).toBeInTheDocument();
@@ -77,7 +77,7 @@ test('a stopped run outranks the freshness verdict', async () => {
 
 test('shows compact active-phase progress and opens reusable details', async () => {
 	const onPhaseAction = vi.fn();
-	const screen = render(WorkflowStatusTestHarness, {
+	const screen = await render(WorkflowStatusTestHarness, {
 		phases,
 		onPhaseAction
 	});
@@ -115,7 +115,7 @@ test('shows compact active-phase progress and opens reusable details', async () 
 test('one split control offers the complete workflow and every lifecycle phase', async () => {
 	const onPhaseAction = vi.fn();
 	const onAction = vi.fn();
-	const screen = render(WorkflowStatusTestHarness, {
+	const screen = await render(WorkflowStatusTestHarness, {
 		phases,
 		action: { label: 'Run workflow', kind: 'run' },
 		onAction,
@@ -143,7 +143,7 @@ test('one split control offers the complete workflow and every lifecycle phase',
 
 test('keeps the primary workflow command beside compact progress', async () => {
 	const onAction = vi.fn();
-	const screen = render(WorkflowStatusTestHarness, {
+	const screen = await render(WorkflowStatusTestHarness, {
 		phases,
 		action: { label: 'Cancel', kind: 'cancel' },
 		onAction
@@ -161,7 +161,7 @@ test('keeps the primary workflow command beside compact progress', async () => {
 // to say so with a pulsing coloured dot, which reads as a status, not as work in
 // flight; the spinner is the same one the top-bar run pill uses.
 test('the executing phase spins and shows how long it has been running', async () => {
-	const screen = render(WorkflowStatusTestHarness, {
+	const screen = await render(WorkflowStatusTestHarness, {
 		phases: [{ ...phases[1], startedAt: new Date(Date.now() - 92_000).toISOString() }]
 	});
 	await expect.element(screen.getByText('1:32')).toBeInTheDocument();
@@ -172,7 +172,7 @@ test('the executing phase spins and shows how long it has been running', async (
 // invented one (the client stamping "now" on first sight) would restart at zero
 // on every reload of a run already an hour in.
 test('a phase with no server start instant shows no timer', async () => {
-	const screen = render(WorkflowStatusTestHarness, { phases: [phases[1]] });
+	const screen = await render(WorkflowStatusTestHarness, { phases: [phases[1]] });
 	await expect.element(screen.getByText('3/10')).toBeInTheDocument();
 	expect(screen.getByText(/^\d+:\d\d$/).query()).toBeNull();
 });
@@ -181,7 +181,7 @@ test('a phase with no server start instant shows no timer', async () => {
 // this step has been going, and — only when it is not the normal case — that it
 // is being retried.
 test('a task row reports its duration, and its attempt only on a retry', async () => {
-	const screen = render(WorkflowStatusTestHarness, {
+	const screen = await render(WorkflowStatusTestHarness, {
 		phases: [
 			{
 				...phases[1],
@@ -217,7 +217,7 @@ test('a task row reports its duration, and its attempt only on a retry', async (
 // succeeded row, and on a failed one it narrated an outcome visible in the phase
 // row above it.
 test('a task row says its status and its duration, and nothing else', async () => {
-	const screen = render(WorkflowStatusTestHarness, {
+	const screen = await render(WorkflowStatusTestHarness, {
 		phases: [
 			{
 				...phases[1],
@@ -243,7 +243,7 @@ test('a task row says its status and its duration, and nothing else', async () =
 // Same total the inspector shows, on the bar itself — so "how long did indicators
 // take last time" does not cost a panel open.
 test('a settled phase trails its total run time in the bar', async () => {
-	const screen = render(WorkflowStatusTestHarness, {
+	const screen = await render(WorkflowStatusTestHarness, {
 		phases: [
 			{
 				...phases[0],
@@ -260,7 +260,7 @@ test('a settled phase trails its total run time in the bar', async () => {
 // The phase's own total. Its task rows carried durations, but adding eight of
 // them up is not a total — the gaps between tasks belong to the phase too.
 test('a settled phase reports how long it took', async () => {
-	const screen = render(WorkflowStatusTestHarness, {
+	const screen = await render(WorkflowStatusTestHarness, {
 		phases: [
 			{
 				...phases[0],

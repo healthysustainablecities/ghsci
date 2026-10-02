@@ -71,7 +71,7 @@ test('converting a request never writes to the clipboard by itself', async () =>
 	// The behaviour this replaces: a silent `navigator.clipboard.writeText` and a
 	// toast announcing it. Invisible, unverifiable, and gone the moment the toast
 	// faded — miss the paste and the only copy of the credential was lost.
-	const screen = render(AccessRequestsPanel);
+	const screen = await render(AccessRequestsPanel);
 	await expect.element(screen.getByText('ada@example.org')).toBeInTheDocument();
 
 	await screen.getByRole('button', { name: 'Invite', exact: true }).click();
@@ -85,7 +85,7 @@ test('converting a request never writes to the clipboard by itself', async () =>
 test('the link lands in the shared panel, addressed to the person who asked', async () => {
 	// The Invitations screen reads the same store, so both screens now agree
 	// about what was just issued and to whom.
-	const screen = render(AccessRequestsPanel);
+	const screen = await render(AccessRequestsPanel);
 	await expect.element(screen.getByText('ada@example.org')).toBeInTheDocument();
 
 	await screen.getByRole('button', { name: 'Invite', exact: true }).click();
@@ -115,7 +115,7 @@ test('a rejected relay does not report success', async () => {
 			expires_at: '2126-09-01T09:00:00Z'
 		})
 	);
-	const screen = render(AccessRequestsPanel);
+	const screen = await render(AccessRequestsPanel);
 	await expect.element(screen.getByText('ada@example.org')).toBeInTheDocument();
 
 	await screen.getByRole('button', { name: 'Invite', exact: true }).click();
@@ -127,7 +127,7 @@ test('a rejected relay does not report success', async () => {
 test('the token is masked until it is revealed', async () => {
 	// This panel sits open on a screen that gets shared and screenshotted, and
 	// the fragment IS the credential.
-	const screen = render(AccessRequestsPanel);
+	const screen = await render(AccessRequestsPanel);
 	await expect.element(screen.getByText('ada@example.org')).toBeInTheDocument();
 
 	await screen.getByRole('button', { name: 'Invite', exact: true }).click();
@@ -146,7 +146,7 @@ test('the prepared email opens in its own tab, not over this list', async () => 
 	// handler registered — or none — the browser navigates the current tab. This
 	// list is memory-only, so that navigation would discard every issued link on
 	// screen, and none of them can be shown again.
-	const screen = render(AccessRequestsPanel);
+	const screen = await render(AccessRequestsPanel);
 	await expect.element(screen.getByText('ada@example.org')).toBeInTheDocument();
 
 	await screen.getByRole('button', { name: 'Invite', exact: true }).click();
@@ -161,7 +161,7 @@ test('the prepared email opens in its own tab, not over this list', async () => 
 test('Copy works while the token is still masked', async () => {
 	// Copy reads the store, not the DOM, so seeing the credential is never a
 	// precondition for passing it on.
-	const screen = render(AccessRequestsPanel);
+	const screen = await render(AccessRequestsPanel);
 	await expect.element(screen.getByText('ada@example.org')).toBeInTheDocument();
 
 	await screen.getByRole('button', { name: 'Invite', exact: true }).click();
@@ -171,7 +171,7 @@ test('Copy works while the token is still masked', async () => {
 });
 
 test('Dismiss and revoke kills the invitation, not just the row', async () => {
-	const screen = render(AccessRequestsPanel);
+	const screen = await render(AccessRequestsPanel);
 	await expect.element(screen.getByText('ada@example.org')).toBeInTheDocument();
 
 	await screen.getByRole('button', { name: 'Invite', exact: true }).click();

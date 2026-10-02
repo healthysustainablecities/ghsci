@@ -42,7 +42,7 @@ import UserDetail from './UserDetail.svelte';
 /** The <dd> paired with a given <dt>. A bare text query is useless here:
  * "2" and "—" both occur in several cells, and which one is asserted
  * should not depend on document order. */
-function stat(screen: ReturnType<typeof render>, label: string): string {
+function stat(screen: Awaited<ReturnType<typeof render>>, label: string): string {
 	const terms = [...screen.container.querySelectorAll('dt')];
 	const term = terms.find((dt) => dt.textContent?.trim() === label);
 	expect(term, `no “${label}” term`).toBeTruthy();
@@ -77,7 +77,7 @@ beforeEach(() => {
 });
 
 test('the usage figures are the ones the row showed', async () => {
-	const screen = render(UserDetail, { props: { userId: 'u-ada' } });
+	const screen = await render(UserDetail, { props: { userId: 'u-ada' } });
 	await expect.element(screen.getByText('Projects owned')).toBeInTheDocument();
 
 	expect(stat(screen, 'Projects owned')).toBe('2');
@@ -90,7 +90,7 @@ test('unavailable project counts render as unknown, never as zero', async () => 
 		oauth_providers: [],
 		projects_partial: true
 	};
-	const screen = render(UserDetail, { props: { userId: 'u-ada' } });
+	const screen = await render(UserDetail, { props: { userId: 'u-ada' } });
 	await expect.element(screen.getByText(/project counts are unavailable/i)).toBeInTheDocument();
 
 	// Unknown, not zero: the account may well own projects nobody could count.
@@ -115,7 +115,7 @@ test('the storage breakdown says what the total is made of', async () => {
 			measured_at: '2026-08-09T14:32:00Z'
 		}
 	};
-	const screen = render(UserDetail, { props: { userId: 'u-ada' } });
+	const screen = await render(UserDetail, { props: { userId: 'u-ada' } });
 
 	// Anchored on the total, not on 'Uploads': `getByText` is case-insensitive
 	// and the danger zone's copy ends '…data and uploads'.
@@ -130,7 +130,7 @@ test('the storage breakdown says what the total is made of', async () => {
 test('an unmeasured account says so rather than showing zero bytes', async () => {
 	// No sweep has run. `0 B` would read as "this account holds nothing", which
 	// is the one conclusion the absence of a measurement cannot support.
-	const screen = render(UserDetail, { props: { userId: 'u-ada' } });
+	const screen = await render(UserDetail, { props: { userId: 'u-ada' } });
 
 	await expect.element(screen.getByText(/Not measured/)).toBeInTheDocument();
 	expect(stat(screen, 'Storage')).toBe('—');
@@ -139,7 +139,7 @@ test('an unmeasured account says so rather than showing zero bytes', async () =>
 test('the breadcrumb carries the filters the administrator arrived with', async () => {
 	// Back has to return to the view they left, not to an unfiltered page one.
 	resetRoute('http://localhost/admin/users/u-ada?role=admin&q=ada');
-	const screen = render(UserDetail, { props: { userId: 'u-ada' } });
+	const screen = await render(UserDetail, { props: { userId: 'u-ada' } });
 
 	const crumb = screen.getByRole('link', { name: 'Users' });
 	await expect.element(crumb).toBeInTheDocument();
@@ -150,13 +150,13 @@ test('the sign-in method names the linked providers', async () => {
 	// "How do I actually lock this person out" — a password reset is not enough
 	// if the account also has SSO.
 	mocks.detail = { user: user(), oauth_providers: ['google'], projects_partial: false };
-	const screen = render(UserDetail, { props: { userId: 'u-ada' } });
+	const screen = await render(UserDetail, { props: { userId: 'u-ada' } });
 
 	await expect.element(screen.getByText(/Password and google/)).toBeInTheDocument();
 });
 
 test('deleting is separated from the reversible actions and needs the typed address', async () => {
-	const screen = render(UserDetail, { props: { userId: 'u-ada' } });
+	const screen = await render(UserDetail, { props: { userId: 'u-ada' } });
 	// Was `getByText('Danger zone')`, until that heading was dropped. What makes
 	// this section separate is not the label but the warning it carries — the
 	// other actions here are all reversible and this one is not — so assert THAT
@@ -182,7 +182,7 @@ test('an administrator cannot act on their own account', async () => {
 	// Same courtesy as the table: the server refuses self-deletion regardless,
 	// but a button certain to 409 is just a worse error message.
 	mocks.detail = { user: user({ id: 'u-self' }), oauth_providers: [], projects_partial: false };
-	const screen = render(UserDetail, { props: { userId: 'u-self' } });
+	const screen = await render(UserDetail, { props: { userId: 'u-self' } });
 
 	await expect.element(screen.getByRole('button', { name: 'Delete account' })).toBeDisabled();
 	await expect.element(screen.getByText(/revoke your session mid-operation/)).toBeInTheDocument();
@@ -194,7 +194,7 @@ test('an administrator without confirmed TOTP is called out', async () => {
 		oauth_providers: [],
 		projects_partial: false
 	};
-	const screen = render(UserDetail, { props: { userId: 'u-ada' } });
+	const screen = await render(UserDetail, { props: { userId: 'u-ada' } });
 
 	await expect
 		.element(screen.getByText(/every admin route refuses this account/))

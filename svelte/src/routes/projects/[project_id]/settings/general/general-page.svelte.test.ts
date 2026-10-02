@@ -34,7 +34,7 @@ beforeEach(() => {
 });
 
 test('general settings does not expose the internal codename', async () => {
-	const screen = render(GeneralSettingsPage);
+	const screen = await render(GeneralSettingsPage);
 	await expect.element(screen.getByLabelText('Project name')).toBeInTheDocument();
 	await expect.element(screen.getByLabelText('Country code')).toBeInTheDocument();
 	// The country is named ONCE, by the control itself. It used to be repeated in

@@ -70,7 +70,7 @@ test('issuing a new link rotates the invitation instead of revoking and recreati
 	// The old client-side reissue minted a NEW row, quietly rewrote `purpose`,
 	// and on half-failure left the address with nothing. One server call now
 	// rotates the token on the row that is already there.
-	const screen = render(InvitationsPanel);
+	const screen = await render(InvitationsPanel);
 	await expect.element(screen.getByText('ada@example.org')).toBeInTheDocument();
 
 	await screen.getByRole('button', { name: 'Issue new link' }).click();
@@ -92,7 +92,7 @@ test('a failed relay still yields the link, because the old one is already dead'
 			expires_at: '2126-09-01T09:00:00Z'
 		})
 	);
-	const screen = render(InvitationsPanel);
+	const screen = await render(InvitationsPanel);
 	await expect.element(screen.getByText('ada@example.org')).toBeInTheDocument();
 
 	await screen.getByRole('button', { name: 'Issue new link' }).click();
@@ -118,7 +118,7 @@ test('a revoked row offers Invite again, carrying its own role and purpose', asy
 			revoked_at: '2026-08-02T09:00:00Z'
 		}
 	];
-	const screen = render(InvitationsPanel);
+	const screen = await render(InvitationsPanel);
 	await expect.element(screen.getByText('ada@example.org')).toBeInTheDocument();
 
 	await screen.getByRole('button', { name: 'Invite again' }).click();
@@ -145,7 +145,7 @@ test('a row past the lifetime cap swaps Issue new link for Invite again', async 
 		},
 		response: new Response(null, { status: 409 })
 	});
-	const screen = render(InvitationsPanel);
+	const screen = await render(InvitationsPanel);
 	await expect.element(screen.getByText('ada@example.org')).toBeInTheDocument();
 
 	await screen.getByRole('button', { name: 'Issue new link' }).click();
@@ -166,7 +166,7 @@ test('each refusal reads differently, so the closed state set is worth having', 
 			error: { code: 'invite_not_live', detail, context: { state } },
 			response: new Response(null, { status: 409 })
 		});
-		const screen = render(InvitationsPanel);
+		const screen = await render(InvitationsPanel);
 		await expect.element(screen.getByText('ada@example.org')).toBeInTheDocument();
 		await screen.getByRole('button', { name: 'Issue new link' }).click();
 		await expect.element(screen.getByText(detail)).toBeInTheDocument();
@@ -183,7 +183,7 @@ test('a 429 says it is time rather than permission, and roughly how much', async
 		error: { code: 'rate_limited', title: 'Too many requests' },
 		response: new Response(null, { status: 429, headers: { 'Retry-After': '300' } })
 	});
-	const screen = render(InvitationsPanel);
+	const screen = await render(InvitationsPanel);
 	await expect.element(screen.getByText('ada@example.org')).toBeInTheDocument();
 
 	await screen.getByRole('button', { name: 'Issue new link' }).click();
@@ -217,7 +217,7 @@ test('delivery reads differently per state, and never overclaims', async () => {
 			delivery_last_attempt_at: '2026-08-02T09:00:00Z'
 		}
 	];
-	const screen = render(InvitationsPanel);
+	const screen = await render(InvitationsPanel);
 
 	await expect.element(screen.getByText('SMTP relay accepted')).toBeInTheDocument();
 	// A hard rejection at RCPT TO is the ONLY bounce signal a deployment with no
@@ -237,7 +237,7 @@ test('a deleted account leaves a sentinel row with no actions', async () => {
 	// and come back as a message about email format — technically correct, and
 	// no retype can fix it.
 	mocks.items = [{ ...LIVE, email: 'deleted:3f2a-1111', accepted_at: '2026-08-02T09:00:00Z' }];
-	const screen = render(InvitationsPanel);
+	const screen = await render(InvitationsPanel);
 
 	await expect.element(screen.getByText('(deleted account)')).toBeInTheDocument();
 	await expect.element(screen.getByText('No actions')).toBeInTheDocument();
@@ -246,7 +246,7 @@ test('a deleted account leaves a sentinel row with no actions', async () => {
 
 test('an empty list says what to do rather than showing an empty table', async () => {
 	mocks.items = [];
-	const screen = render(InvitationsPanel);
+	const screen = await render(InvitationsPanel);
 
 	await expect.element(screen.getByText(/No invitations yet/)).toBeInTheDocument();
 	expect(screen.container.querySelector('table')).toBeNull();
@@ -261,7 +261,7 @@ test('one row per address, with the superseded ones behind a toggle', async () =
 		{ ...LIVE, id: 'i-2', created_at: '2026-08-02T09:00:00Z', revoked_at: '2026-08-03T09:00:00Z' },
 		{ ...LIVE, id: 'i-1', created_at: '2026-08-01T09:00:00Z', revoked_at: '2026-08-02T09:00:00Z' }
 	];
-	const screen = render(InvitationsPanel);
+	const screen = await render(InvitationsPanel);
 
 	await expect.element(screen.getByText(/Show 2 superseded/)).toBeInTheDocument();
 	expect(screen.container.querySelectorAll('tbody tr')).toHaveLength(1);
@@ -290,7 +290,7 @@ test('the current row is the newest attempt when none is live', async () => {
 			revoked_at: '2026-08-06T09:00:00Z'
 		}
 	];
-	const screen = render(InvitationsPanel);
+	const screen = await render(InvitationsPanel);
 
 	await expect.element(screen.getByText(/Show 1 superseded/)).toBeInTheDocument();
 	const rows = screen.container.querySelectorAll('tbody tr');

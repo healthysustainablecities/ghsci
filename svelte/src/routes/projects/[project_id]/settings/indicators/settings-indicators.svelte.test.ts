@@ -69,14 +69,14 @@ beforeEach(() => {
 
 test('groups configurable indicators by family; one row per indicator', async () => {
 	wireGet(items());
-	const screen = render(Harness, { client: new QueryClient() });
+	const screen = await render(Harness, { client: new QueryClient() });
 	await expect.element(screen.getByText('Accessibility')).toBeInTheDocument();
 	await expect.element(screen.getByText('Market access')).toBeInTheDocument();
 });
 
 test('expanding a row reveals its parameter form; editing a number writes an override', async () => {
 	wireGet(items());
-	const screen = render(Harness, { client: new QueryClient() });
+	const screen = await render(Harness, { client: new QueryClient() });
 	// The parameter form is hidden until the row is expanded.
 	expect(screen.getByText('accessibility_distance_m').query()).toBeNull();
 	await screen.getByRole('button', { name: /market access/i }).click();
@@ -93,7 +93,7 @@ test('expanding a row reveals its parameter form; editing a number writes an ove
 
 test('the row compute checkbox toggles the indicator in config.indicators.disabled', async () => {
 	wireGet(items());
-	const screen = render(Harness, { client: new QueryClient() });
+	const screen = await render(Harness, { client: new QueryClient() });
 	await expect.element(screen.getByText('Market access')).toBeInTheDocument();
 	// Collapsed → the row's compute control is the only checkbox (the number param
 	// is a spinbutton).
@@ -120,7 +120,7 @@ test('an indicator with no parameters is not listed (nothing to configure)', asy
 			parameters_schema: {}
 		}
 	]);
-	const screen = render(Harness, { client: new QueryClient() });
+	const screen = await render(Harness, { client: new QueryClient() });
 	await expect
 		.element(screen.getByText('No configurable indicators in the catalog.'))
 		.toBeInTheDocument();

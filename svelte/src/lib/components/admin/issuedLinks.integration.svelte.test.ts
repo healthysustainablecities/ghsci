@@ -70,7 +70,7 @@ beforeEach(() => {
 
 test('a link minted in the queue is on the invitations screen too', async () => {
 	// Screen one: work the access-request queue.
-	const queue = render(AccessRequestsPanel);
+	const queue = await render(AccessRequestsPanel);
 	await expect.element(queue.getByText('queue@example.org')).toBeInTheDocument();
 	await queue.getByRole('button', { name: 'Invite', exact: true }).click();
 	await expect
@@ -80,7 +80,7 @@ test('a link minted in the queue is on the invitations screen too', async () => 
 
 	// Screen two: the administrator switches tabs. The link is still there, still
 	// addressed to the person who asked for it, still masked.
-	const invitations = render(InvitationsPanel);
+	const invitations = await render(InvitationsPanel);
 	await expect.element(invitations.getByText('queue@example.org')).toBeInTheDocument();
 	await expect
 		.element(invitations.getByRole('button', { name: 'Copy invitation link' }))
@@ -91,7 +91,7 @@ test('a link minted in the queue is on the invitations screen too', async () => 
 test('the invitations list prunes a link the queue minted, once the row is dead', async () => {
 	// Cross-screen in the other direction: only the invitations list knows an
 	// invitation has been accepted, and it must drop a link minted elsewhere.
-	const queue = render(AccessRequestsPanel);
+	const queue = await render(AccessRequestsPanel);
 	await expect.element(queue.getByText('queue@example.org')).toBeInTheDocument();
 	await queue.getByRole('button', { name: 'Invite', exact: true }).click();
 	expect(issuedInvites.list).toHaveLength(1);
@@ -113,7 +113,7 @@ test('the invitations list prunes a link the queue minted, once the row is dead'
 		}
 	];
 
-	const invitations = render(InvitationsPanel);
+	const invitations = await render(InvitationsPanel);
 	// Wait for the row to arrive, which is what proves `load()` — and so the
 	// prune inside it — has actually run.
 	await expect.element(invitations.getByText('Accepted')).toBeInTheDocument();

@@ -11,7 +11,7 @@ test('renders the note under the swatches when the scale cannot separate the dat
 	const values = [...Array(9100).fill(100), ...Array(600).fill(0), ...Array(300).fill(45)];
 	const pct = fixedScaleFor('percent_0_100')!;
 	const scale = choroplethScale(values, pct.classification, RAMP, pct.domain);
-	const screen = render(GraduatedLegend, {
+	const screen = await render(GraduatedLegend, {
 		scale,
 		label: 'Access to public transport (mapped stops)',
 		note: `Fixed 0–100 scale · ${scaleNote(scale, values, pct.classification.classes)}`
@@ -28,7 +28,7 @@ test('renders the note under the swatches when the scale cannot separate the dat
 test('omits the note line entirely when there is nothing to caveat', async () => {
 	const values = Array.from({ length: 100 }, (_, i) => i + 1);
 	const scale = choroplethScale(values, { method: 'quantile', classes: 5 }, RAMP);
-	const screen = render(GraduatedLegend, { scale, label: 'Walkability' });
+	const screen = await render(GraduatedLegend, { scale, label: 'Walkability' });
 	await expect.element(screen.getByText('Walkability')).toBeInTheDocument();
 	expect(screen.getByText(/in one class/).query()).toBeNull();
 });
