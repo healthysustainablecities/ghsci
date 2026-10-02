@@ -286,23 +286,25 @@
 	// creates its layers a frame later than a GeoJSON one did, so the single retry
 	// could miss and the layer kept the plain 0.85 from `choroplethFillPaint`.
 	// Visible result: every zero-population cell painted on the density map.
-	// Dim the whole choropleth while a newer metric loads (we're showing the previous
-	// frame). The OUTLINE takes the same expression at full base opacity: it used to
-	// be hidden by the layer `filter`, and without that it would draw a mesh of
-	// hairlines over cells whose fill is invisible.
-	const dim = $derived(pending ? 0.45 : 1);
+	// The OUTLINE takes the same expression at full base opacity: it used to be hidden
+	// by the layer `filter`, and without that it would draw a mesh of hairlines over
+	// cells whose fill is invisible.
 	const fillOpacity = $derived(
 		choroplethOpacityExpr({
 			attr: VALUE_REF,
-			dim,
 			base: grainStyle.opacity,
 			hideBelow: hideBelowValue
 		})
 	);
-
 	const outlineOpacity = $derived(
-		choroplethOpacityExpr({ attr: VALUE_REF, dim, base: 1, hideBelow: hideBelowValue })
+		choroplethOpacityExpr({ attr: VALUE_REF, base: 1, hideBelow: hideBelowValue })
 	);
+	// Dim the whole choropleth while a newer metric loads (we're showing the previous
+	// frame). Layer-wide, so it is the layer's opacity: changing a per-feature paint
+	// expression makes MapLibre re-lay out every loaded tile, and the dim toggling
+	// twice per switch doubled that work.
+	const dim = $derived(pending ? 0.45 : 1);
+
 	const fillBase = $derived(
 		choroplethFillPaint(VALUE_REF, scale, grainStyle.opacity, zoomScaling, themeStore.resolved)
 	);
@@ -310,12 +312,16 @@
 	const fillPaint = $derived<FillLayerSpecification['paint']>({
 		...fillBase.fill,
 		'fill-opacity': fillOpacity,
-		'fill-opacity-transition': NO_PAINT_TRANSITION
+		'fill-opacity-transition': NO_PAINT_TRANSITION,
+		'fill-layer-opacity': dim,
+		'fill-layer-opacity-transition': NO_PAINT_TRANSITION
 	});
 	const outlinePaint = $derived<LineLayerSpecification['paint']>({
 		...fillBase.outline,
 		'line-opacity': outlineOpacity,
-		'line-opacity-transition': NO_PAINT_TRANSITION
+		'line-opacity-transition': NO_PAINT_TRANSITION,
+		'line-layer-opacity': dim,
+		'line-layer-opacity-transition': NO_PAINT_TRANSITION
 	});
 	// Hiding the surface hides its LAYERS; the source stays mounted. Unmounting the source
 	// was the obvious reading of "off", and it does not work: MapLibre never re-requests

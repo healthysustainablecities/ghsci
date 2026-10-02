@@ -97,10 +97,11 @@ describe('choroplethOpacityExpr', () => {
 		expect(opacityOf({ v: 5, hover: true })).toBe(1);
 	});
 
-	it('scales everything by dim while a newer metric loads', () => {
-		expect(opacityOf({ v: 42 }, { dim: 0.45 })).toBeCloseTo(0.85 * 0.45);
-		// ...except the hidden branch, which stays fully hidden.
-		expect(opacityOf({}, { dim: 0.45 })).toBe(0);
+	it('never dims per feature: loading is layer-wide', () => {
+		// The loading dim is `fill-layer-opacity`; one here would make every metric
+		// switch re-lay out the tiles twice instead of once.
+		expect(opacityOf({ v: 42 })).toBeCloseTo(0.85);
+		expect(opacityOf({ v: 42, hover: true })).toBe(1);
 	});
 
 	it('honours a base override, as the outline uses', () => {
