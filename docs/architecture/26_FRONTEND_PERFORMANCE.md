@@ -154,6 +154,9 @@ An output that differs outside its contract does not receive a performance score
 - An API call the deterministic fixture does not answer: **fail**. The page would
   render it as an empty state, and the journey would pass without exercising it.
 - A journey's CLS above 0.1: **fail**.
+- A unit test that logs a console error or warning it did not declare with
+  `expectConsoleOutput`, or declares one that never appears: **fail**.
+- Any svelte-check or ESLint warning: **fail**.
 - Bundle regression above the active budget: **fail**.
 - Browser performance result without enough trials: inconclusive and **fail the
   qualification**, not necessarily the ordinary unit-test job.
