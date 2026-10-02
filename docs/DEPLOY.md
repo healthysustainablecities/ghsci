@@ -409,8 +409,12 @@ skipped, or was refused outright. The frontend leg needs Chromium for the deploy
 user: step 9 installs the headless shell with `npx playwright install
 --only-shell chromium`, which needs no root, but the system libraries come from
 the one-time `npx playwright install-deps chromium` described below. vitest runs
-under `flock /tmp/ghsci-browser-suites.lock`, the same lock `frontend.yml` takes,
-because CI shares this box and two browser-mode suites at once collide.
+under `flock /tmp/ghsci-browser-suites.lockdir`, the same lock `frontend.yml`
+takes, because CI shares this box and two browser-mode suites at once collide.
+The lock is a directory because two users take it: `fs.protected_regular`
+refuses the `O_CREAT` open `flock` makes on another user's regular file in
+`/tmp`, while on a directory that open fails with `EISDIR` and `flock` retries
+it read-only.
 
 **That file is the repo's, and it is not a formality.** `switch.sh` installs the
 release's systemd units *and* `/etc/nginx/ghsci-app.conf` through it, so every

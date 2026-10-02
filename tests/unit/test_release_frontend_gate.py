@@ -39,7 +39,8 @@ def test_the_frontend_gate_runs_in_the_whole_tree() -> None:
 
 def test_the_browser_suite_shares_ci_s_lock() -> None:
     # CI runs the same browser-mode suite on this box; two at once collide.
-    lock = "flock /tmp/ghsci-browser-suites.lock npx vitest run"
+    # A directory, not a file: two users share it (see release.sh step 9).
+    lock = "flock /tmp/ghsci-browser-suites.lockdir npx vitest run"
     workflow = _RELEASE_SH.parents[1] / ".github" / "workflows" / "frontend.yml"
     assert lock in _RELEASE_SH.read_text()
     assert lock in workflow.read_text()

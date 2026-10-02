@@ -59,9 +59,12 @@ jobs:
         run: npm run lint
 
       # The release gate runs this suite on the same box (deploy/release.sh step
-      # 9), and two browser-mode suites at once collide: one host-wide lock.
+      # 9), and two browser-mode suites at once collide: one host-wide lock, a
+      # directory so that both users can take it (see release.sh).
       - name: Unit tests (vitest, browser mode)
-        run: flock /tmp/ghsci-browser-suites.lock npx vitest run
+        run: |
+          mkdir -p /tmp/ghsci-browser-suites.lockdir
+          flock /tmp/ghsci-browser-suites.lockdir npx vitest run
 
       - name: Deterministic product journeys (Playwright)
         run: npm run test:e2e
