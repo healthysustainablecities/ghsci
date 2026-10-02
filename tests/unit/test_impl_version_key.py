@@ -33,7 +33,6 @@ def _key(spec: LoaderSpec) -> str:
     return ingestion_idempotency_key(
         project_id=_PROJECT,
         source_id=_SOURCE,
-        code_version="v1",
         spec=spec,
         params={"a": 1},
         upstream_ingestion_run_ids=["r1"],
@@ -49,6 +48,7 @@ def test_default_impl_version_leaves_key_unchanged() -> None:
     """The key with the default must equal the key computed exactly as before
     the field existed (guarded by rebuilding the digest without it)."""
     from ghsci._hashing import tagged_digest
+    from ghsci.loaders._ingestion import loader_code_version
 
     spec = _spec("1")
     legacy = tagged_digest(
@@ -57,7 +57,7 @@ def test_default_impl_version_leaves_key_unchanged() -> None:
         str(_SOURCE),
         spec.integration_role,
         spec.transformation_steps,
-        "v1",
+        loader_code_version(),
         {"a": 1},
         ["r1"],
         "",

@@ -258,6 +258,7 @@ Status values: `running`, `succeeded`, `failed`, `cancelled`.
 3. `transformation_step` / ordered `transformation_steps` for the loader invocation
 4. `parameters_hash` (resolved loader parameters)
 5. `source_content_sha256` for external inputs when present; for derived work, the upstream `ingestion_run.id` values whose outputs are being transformed.
+6. The loaders' code identity (`loader_code_version`): every `ghsci` module the loaders import, transitively, plus the storage code they read inputs and write rows through (both adapters, chosen at run time, and the shared storage modules they import), plus the numeric and geometry library versions. Not the deployed commit, which every run row still records: a deploy that changes no code a loader runs keeps every key, so the next run reuses the loaders' output instead of rewriting identical data.
 
 The backend must enforce: **at most one `ingestion_run` row exists with a given `idempotency_key` in `status IN ('running', 'succeeded')`.** `failed` and `cancelled` rows are not constrained, so retries are always allowed.
 

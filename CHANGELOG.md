@@ -10,6 +10,15 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
+- A re-run after a deploy that changed no data-preparation code reuses the
+  prepared data instead of recomputing it. Each loader's reuse key included
+  the deployed commit, so any deploy (an API, frontend, indicator or deploy
+  script change) made every loader recompute and rewrite identical rows on the
+  next run: about 14 minutes for London on production. The key now follows the
+  code the loaders actually run, including the storage code they read and
+  write through, and the numeric and geometry library versions. The first run
+  after this build recomputes data preparation and indicators once.
+
 - A project can no longer hold two current copies of the same grid cell. Each
   cell's `cell_key` (lattice, row, column) is its logical identity, and a
   second source keeping a current copy of the same lattice would count the
