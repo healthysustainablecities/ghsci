@@ -2,6 +2,9 @@ import { createExpression } from '@maplibre/maplibre-gl-style-spec';
 import { describe, expect, it } from 'vitest';
 import { choroplethOpacityExpr, type OpacityOptions } from './choroplethOpacity';
 
+// Where the expression sits in a style; MapLibre's parser requires it.
+const ROOT_KEY = 'paint.fill-opacity';
+
 // Evaluate through MapLibre's own parser rather than asserting the expression's
 // shape: the bug this guards against was semantic (a null value read as zero), and
 // a structural assertion would have happily passed.
@@ -10,7 +13,7 @@ function opacityOf(state: Record<string, unknown>, options: Partial<OpacityOptio
 		attr: { kind: 'state', key: 'v' },
 		...options
 	});
-	const parsed = createExpression(expr);
+	const parsed = createExpression(expr, ROOT_KEY);
 	if (parsed.result === 'error') throw new Error(parsed.value.map((e) => e.message).join('; '));
 	return parsed.value.evaluate({ zoom: 12 }, { type: 'Polygon', properties: {} }, state);
 }
@@ -24,14 +27,17 @@ function bakedOpacityOf(
 		attr: { kind: 'property', key: 'v' },
 		...options
 	});
-	const parsed = createExpression(expr);
+	const parsed = createExpression(expr, ROOT_KEY);
 	if (parsed.result === 'error') throw new Error(parsed.value.map((e) => e.message).join('; '));
 	return parsed.value.evaluate({ zoom: 12 }, { type: 'Polygon', properties }, {});
 }
 
 describe('choroplethOpacityExpr', () => {
 	it('parses as a valid MapLibre expression', () => {
-		const parsed = createExpression(choroplethOpacityExpr({ attr: { kind: 'state', key: 'v' } }));
+		const parsed = createExpression(
+			choroplethOpacityExpr({ attr: { kind: 'state', key: 'v' } }),
+			ROOT_KEY
+		);
 		expect(parsed.result).toBe('success');
 	});
 
