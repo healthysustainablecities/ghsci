@@ -1,11 +1,9 @@
 <script lang="ts">
-	// The map implementation: paints the selected metric's per-feature values as a
-	// choropleth that participates in the map↔chart link. The values are JOINED
-	// onto the layer geometry client-side (injected as a `__value` property), so the
-	// same component renders any indicator as graduated polygons (FillLayer) over the
-	// grid — the portal's one map grain — sharing the ONE ChoroplethScale the legend
-	// + histogram use. Reuses the shared basemap, the
-	// AOI region depiction, and the choropleth colour expressions from paint.ts.
+	// The map implementation: paints the selected metric as a choropleth over the
+	// grid — the portal's one map grain — classed by the ONE ChoroplethScale the
+	// legend uses. Values come from the tile's own attribute when the archive bakes
+	// the metric, from feature-state otherwise. Reuses the shared basemap, the AOI
+	// region depiction, and the choropleth expressions from paint.ts.
 	import type * as GeoJSON from 'geojson';
 	import type {
 		Map as MlMap,
@@ -20,7 +18,7 @@
 	import BaseMap from '$lib/components/map/BaseMap.svelte';
 	import type { MapBbox } from '$lib/components/map/mapCamera';
 	import AoiLayer from '$lib/components/map/AoiLayer.svelte';
-	import { choroplethFillPaint } from '$lib/components/layers/paint';
+	import { choroplethFillPaint, hoverValue } from '$lib/components/layers/paint';
 	import {
 		tileSourceUrls,
 		sourceZoomRange,
@@ -126,9 +124,8 @@
 		onZoom?: (zoom: number) => void;
 	} = $props();
 
-	// The metric's value per feature lives in feature-state under this key, attached
-	// by `applyFeatureValues` — never as a geometry property, so switching metric
-	// never touches the tiles.
+	// Feature-state key for a metric the tiles do not bake (`applyFeatureValues`),
+	// and the key the tooltip reads the hovered value from.
 	const ATTR = 'v';
 	// Painting from the tile's own attribute when the archive carries it, from
 	// feature-state otherwise. `paint.ts` already models both.
@@ -354,22 +351,15 @@
 
 	function onMove(e: MapLayerMouseEvent) {
 		const f = e.features?.[0];
-		// The value lives in feature-state now, and an invisible feature still
-		// hit-tests: the tiles carry every cell, including buffer-ring ones outside
-		// the reporting scope that `/values` omits, plus empty-population cells when
-		// `hideBelowValue` is set. Treat those as a miss, or the tooltip lights up over
-		// nothing AND `suppressTooltip` silences the input layer underneath.
-		// Aggregate zooms: overview blocks reuse ONE member's real id, so a
-		// per-cell hover would present that member's value as the block's. The
-		// legend's overview note explains the aggregation; interaction waits
-		// for native cells.
-		if (map && isAggregateAtZoom(grainLayer?.native_min_zoom, map.getZoom())) {
-			onLeave();
-			return;
-		}
-		const v = (f?.state as { [k: string]: unknown } | undefined)?.[ATTR];
-		const value = typeof v === 'number' && Number.isFinite(v) ? v : null;
-		if (!f || value === null || (hideBelowValue != null && value < hideBelowValue)) {
+		// An unpainted feature still hit-tests, so a feature without a value is a
+		// miss: otherwise the tooltip lights up over nothing AND `suppressTooltip`
+		// silences the input layer underneath. Aggregate zooms are a miss too; the
+		// legend's overview note explains the aggregation.
+		const value = hoverValue(f, VALUE_REF, {
+			aggregate: !!map && isAggregateAtZoom(grainLayer?.native_min_zoom, map.getZoom()),
+			hideBelowValue
+		});
+		if (!f || value === null) {
 			onLeave();
 			return;
 		}
