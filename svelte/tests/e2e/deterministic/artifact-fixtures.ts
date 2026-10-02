@@ -15,6 +15,14 @@ const TRANSIT = {
 	name: 'Access to public transport',
 	summary: 'People with a frequent transit stop nearby.'
 };
+/** A grid metric the archive does not carry: a grid small enough for the GeoJSON
+ *  transport joins it by feature-state, a tiled one shows its summary alone. */
+export const UNBAKED_METRIC = {
+	resultSetId: '00000000-0000-4000-8000-000000000005',
+	slug: 'access_to_healthcare',
+	name: 'Access to healthcare',
+	summary: 'People with a clinic nearby.'
+};
 
 type Status = 'missing' | 'current' | 'stale' | 'running' | 'failed' | 'incomplete';
 type Reason =
@@ -165,14 +173,28 @@ const STUDY_AREA = {
 	]
 };
 
-/** `u32le header length + header JSON + float64le values`: the framing of
- *  `?format=arrays` (api/routes/indicator_results.py `_framed_octets`). */
-function framed(header: Record<string, unknown>, values: number[]): Buffer {
+/** `u32le header length + header JSON + payload`: the framing of `?format=arrays`
+ *  and `/feature-ids` (api/routes/indicator_results.py `_framed_octets`). */
+function framed(header: Record<string, unknown>, payload: Uint8Array): Buffer {
 	const head = Buffer.from(JSON.stringify(header));
 	const length = Buffer.alloc(4);
 	length.writeUInt32LE(head.length);
-	return Buffer.concat([length, head, Buffer.from(new Float64Array(values).buffer)]);
+	return Buffer.concat([length, head, payload]);
 }
+
+const float64 = (values: number[]) => new Uint8Array(new Float64Array(values).buffer);
+
+/** `?format=summary`: exact counts and a 101-point percentile sample. */
+const summaryOf = (resultSetId: string, slug: string) => ({
+	result_set_id: resultSetId,
+	indicator_slug: slug,
+	grain: 'grid_cell',
+	count: 4,
+	finite_count: 4,
+	min: 0,
+	max: 100,
+	percentiles: Array.from({ length: 101 }, (_, index) => index)
+});
 
 /** The grid archive, built by scripts/make_grid_pmtiles_fixture.py the way the
  *  server builds a baked grid, and its sidecar: the only source of the cells'
@@ -193,7 +215,9 @@ export const GRID_FIXTURE = JSON.parse(
 };
 const GRID_ARCHIVE = readFileSync(new URL('./fixtures/grid_cell.pmtiles', import.meta.url));
 
-/** The grid's manifest entry, as `layers_service.py` builds it for each transport. */
+/** The grid's manifest entry, as `layers_service.py` builds it for each transport.
+ *  A pyramid layer always has tiles, here the fixture archive, and advertises
+ *  their native zoom; `transport` says how the input layer draws. */
 function gridLayer(transport: 'geojson' | 'mvt', baked: boolean) {
 	const base = `/api/v1/projects/${FIXTURE_PROJECT_ID}`;
 	return {
@@ -206,17 +230,16 @@ function gridLayer(transport: 'geojson' | 'mvt', baked: boolean) {
 		color: '#6366f1',
 		z_index: 1,
 		minzoom: 0,
-		maxzoom: transport === 'mvt' ? 14 : null,
-		native_min_zoom: transport === 'mvt' ? GRID_FIXTURE.native_min_zoom : null,
+		maxzoom: 14,
+		native_min_zoom: GRID_FIXTURE.native_min_zoom,
 		cluster: false,
 		default_visible: true,
 		scenario_aware: false,
 		choropleth_attribute: 'population_total',
 		baked_indicators: baked ? Object.values(BAKED_RESULT_SETS) : [],
 		geojson_url: transport === 'geojson' ? `${base}/layers/grid_cell/geojson` : null,
-		tile_url_template: transport === 'mvt' ? `${base}/tiles/grid_cell/{z}/{x}/{y}.mvt` : null,
-		pmtiles_url:
-			transport === 'mvt' ? `${base}/tile-archives/grid_cell.pmtiles?v=fixture-generation-1` : null
+		tile_url_template: `${base}/tiles/grid_cell/{z}/{x}/{y}.mvt`,
+		pmtiles_url: `${base}/tile-archives/grid_cell.pmtiles?v=fixture-generation-1`
 	} satisfies components['schemas']['LayerManifestEntry'];
 }
 
@@ -401,6 +424,13 @@ export async function installArtifactFixture(
 									name: TRANSIT.name,
 									description: TRANSIT.summary,
 									result_set_id: '00000000-0000-4000-8000-000000000004'
+								},
+								{
+									...indicator('grid_cell'),
+									slug: UNBAKED_METRIC.slug,
+									name: UNBAKED_METRIC.name,
+									description: UNBAKED_METRIC.summary,
+									result_set_id: UNBAKED_METRIC.resultSetId
 								}
 							]
 						: []
@@ -466,6 +496,20 @@ export async function installArtifactFixture(
 									result_set_id: 'result-fixture-transit',
 									completed_at: '2026-01-01T12:00:00Z',
 									network_mode: 'walking'
+								},
+								{
+									slug: UNBAKED_METRIC.slug,
+									name: UNBAKED_METRIC.name,
+									result_grain: 'grid_cell',
+									computation_kind: 'accessibility',
+									value_type: 'numeric',
+									unit: 'percent',
+									execution_order: 3,
+									parameters_schema: {},
+									computed: true,
+									result_set_id: 'result-fixture-healthcare',
+									completed_at: '2026-01-01T12:00:00Z',
+									network_mode: 'walking'
 								}
 							]
 						: [])
@@ -517,6 +561,22 @@ export async function installArtifactFixture(
 												{
 													grain: 'grid_cell',
 													slug: TRANSIT.slug,
+													label: 'Map grid',
+													unit_label: 'access score (0–100)',
+													basis_note: 'Mean across sample points.'
+												}
+											]
+										},
+										{
+											key: 'healthcare_access',
+											label: UNBAKED_METRIC.name,
+											summary: UNBAKED_METRIC.summary,
+											unit_label: '% with access',
+											topic_label: 'Access to destinations',
+											grains: [
+												{
+													grain: 'grid_cell',
+													slug: UNBAKED_METRIC.slug,
 													label: 'Map grid',
 													unit_label: 'access score (0–100)',
 													basis_note: 'Mean across sample points.'
@@ -574,7 +634,7 @@ export async function installArtifactFixture(
 						ids_digest: 'fixture-region-ids',
 						generation: 'fixture-generation-1'
 					},
-					[72.5]
+					float64([72.5])
 				)
 			});
 		}
@@ -582,15 +642,43 @@ export async function installArtifactFixture(
 		if (baked && baked in BAKED_RESULT_SETS) {
 			if (url.searchParams.get('format') !== 'summary')
 				return json(route, { detail: 'Baked fixture accepts summary transport only' }, 409);
-			return json(route, {
-				result_set_id: baked,
-				indicator_slug: BAKED_RESULT_SETS[baked],
-				grain: 'grid_cell',
-				count: 4,
-				finite_count: 4,
-				min: 0,
-				max: 100,
-				percentiles: Array.from({ length: 101 }, (_, index) => index)
+			return json(route, summaryOf(baked, BAKED_RESULT_SETS[baked]));
+		}
+		// The unbaked metric, in both transports, positional against the grid's ids.
+		if (path.endsWith(`/indicator-results/${UNBAKED_METRIC.resultSetId}/values`)) {
+			if (url.searchParams.get('format') === 'summary')
+				return json(route, summaryOf(UNBAKED_METRIC.resultSetId, UNBAKED_METRIC.slug));
+			return route.fulfill({
+				status: 200,
+				contentType: 'application/octet-stream',
+				body: framed(
+					{
+						result_set_id: UNBAKED_METRIC.resultSetId,
+						indicator_slug: UNBAKED_METRIC.slug,
+						grain: 'grid_cell',
+						count: GRID_FIXTURE.cells.length,
+						ids_digest: 'fixture-grid-ids',
+						generation: 'fixture-generation-1'
+					},
+					float64(GRID_FIXTURE.cells.map((_, index) => 25 * (index + 1)))
+				)
+			});
+		}
+		if (path === `/api/v1/projects/${FIXTURE_PROJECT_ID}/indicator-results/feature-ids`) {
+			return route.fulfill({
+				status: 200,
+				contentType: 'application/octet-stream',
+				body: framed(
+					{
+						grain: 'grid_cell',
+						count: GRID_FIXTURE.cells.length,
+						digest: 'fixture-grid-ids',
+						generation: 'fixture-generation-1'
+					},
+					Buffer.concat(
+						GRID_FIXTURE.cells.map((cell) => Buffer.from(cell.id.replaceAll('-', ''), 'hex'))
+					)
+				)
 			});
 		}
 		// The region picker's two endpoints. The search is what the field calls per

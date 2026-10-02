@@ -6,7 +6,8 @@
 //
 // The values arrive as columns (canonical id order + aligned Float64Array, NaN =
 // no value; see #lib/api/valuesTransport). Applying them is ONE pass of
-// setFeatureState — measured at ~0.4 µs/feature (~80 ms for Rome's 203k cells).
+// setFeatureState. Only grids small enough for the GeoJSON transport (15k
+// cells) are joined at all; ADR 0012 has the cost.
 // Replacing a previous metric is a source-wide wipe first: MapLibre's
 // removeFeatureState with no id clears the source layer in O(1), against an
 // O(n) per-id removal diff (~200 ms) — at the price of also clearing `hover`,

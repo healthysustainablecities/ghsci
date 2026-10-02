@@ -141,14 +141,19 @@ At the 75th percentile on the supported production device/network profile:
 - no metric-switch main-thread task > 50 ms;
 - an obsolete values request begins cancellation within 100 ms of a new choice;
 - ten alternating metric switches do not produce monotonically retained heap;
-- a baked metric transfers no whole-city value column.
+- a baked metric, or any metric on a grid above 15k cells, transfers no
+  whole-city value column.
 
 The result transport enforces that last budget structurally. A tile-baked metric
-uses `format=summary` (at most 101 float values, plus exact counts); only a dynamic
-feature-state join may use `format=arrays`. TanStack Query cancellation reaches
-both transports through `AbortSignal`, binary frames fail closed on malformed
-lengths, and decoded UUID sidecars use a fixed eight-entry LRU rather than growing
-for the lifetime of the tab.
+uses `format=summary` (at most 101 float values, plus exact counts); only the
+feature-state join may use `format=arrays`, and it runs only on a grid small
+enough for the GeoJSON transport (15k cells). A metric missing from a bigger
+grid's tiles is shown by its summary alone until the next run bakes it; the
+measurements behind that cap are in
+[ADR 0012](../adr/0012-metro-results-paint-from-baked-tiles.md). TanStack Query
+cancellation reaches both transports through `AbortSignal`, binary frames fail
+closed on malformed lengths, and decoded UUID sidecars use a fixed eight-entry
+LRU, at most 8 × 15k ids, rather than growing for the lifetime of the tab.
 
 Fixture dimensions and browser flags are part of the report. Results without the
 fixture identity, commit, runtime and trial count are not comparable.

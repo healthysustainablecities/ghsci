@@ -69,11 +69,11 @@
 		/** Tile attribute carrying this metric, when the archive baked it in.
 		 *  Set ⇒ paint straight from the tile and attach NO feature-state: any
 		 *  state change makes MapLibre rebuild per-vertex paint arrays on every
-		 *  cached tile, which measured 4,726 ms and 16 freeze-frames over a
-		 *  London zoom sequence against 1,062 ms and zero painting from the tile
-		 *  (maplibre-gl-js#6633). The caller fetches only a bounded summary. */
-		/** The selected metric cannot be painted faithfully at this zoom (aggregate
-		 *  blocks, values only per cell). Paint every feature as no-data. */
+		 *  cached tile (measurements in docs/adr/0012). The caller fetches only a
+		 *  bounded summary. */
+		/** The selected metric cannot be painted faithfully: it is not in the
+		 *  tiles and the grid is too big to join, or aggregate blocks are on
+		 *  screen while values are per cell. Paint every feature as no-data. */
 		/** Hide zero-value cells (e.g. the population-density map hides empty cells:
 		 *  0 density ⟺ 0 population). Display-only; the data keeps every cell. */
 		/** Floor below which a cell counts as empty, in the metric's units. */

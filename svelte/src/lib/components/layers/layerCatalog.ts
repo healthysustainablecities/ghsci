@@ -390,6 +390,15 @@ export function sourceZoomRange(layer: LayerManifestEntry): {
 	return { minzoom: layer.minzoom ?? undefined, maxzoom: layer.maxzoom ?? undefined };
 }
 
+/** Where per-feature hover starts on an input layer. The manifest's `native_min_zoom`
+ *  describes the layer's TILES, which below it carry overview blocks; a layer drawn
+ *  from GeoJSON shows native features at every zoom, so it hovers at every zoom. */
+export function hoverNativeMinZoom(
+	layer: Pick<LayerManifestEntry, 'transport' | 'native_min_zoom'>
+): number | null {
+	return layer.transport === 'mvt' ? (layer.native_min_zoom ?? null) : null;
+}
+
 /** The deterministic MapLibre layer id(s) a layer renders as, by render kind. The
  *  SINGLE source for this scheme: `GeoJsonLayer`/`MvtLayer` set these ids on their
  *  paint layers, and the hover controller hit-tests exactly this set. */

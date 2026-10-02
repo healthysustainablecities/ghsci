@@ -67,7 +67,8 @@ export interface AnalysisResultsController {
 	readonly frame: ResultFrame | null;
 	readonly grainLayer: LayerManifestEntry | null;
 	readonly bakedAttribute: string | null;
-	/** True when the selected metric cannot be painted faithfully at this zoom. */
+	/** True when the selected metric cannot be painted faithfully: it is not in the
+	 *  tiles and the grid is too big to join, or blocks are on screen. */
 	readonly paintUnavailable: boolean;
 	readonly switching: boolean;
 	readonly emptyBelow: number | null;
@@ -150,12 +151,18 @@ export function createAnalysisResultsController(
 	const selectionIsBaked = $derived(
 		!!selection.selectedSlug && !!selectedLayer?.baked_indicators?.includes(selection.selectedSlug)
 	);
+	// ponytail: the whole-grid feature-state join runs only on a grid small enough
+	// for the GeoJSON transport (GEOJSON_MAX_FEATURES, 15k cells). A bigger grid
+	// shows a metric missing from its tiles in the legend and summary alone, until
+	// the next run bakes it; ADR 0012 has the measurements. Upgrade path: an
+	// `?indicator=` dynamic tile route, or a higher bake cap.
+	const selectionJoins = $derived(!selectionIsBaked && selectedLayer?.transport === 'geojson');
 	const valuesQuery = resultValuesQuery(
 		projectId,
 		() => selection.selectedResultSetId,
-		() => !selectionIsBaked,
-		() => (selectionIsBaked ? 'summary' : 'columns'),
-		() => (selectionIsBaked && selection.selectedSlug === 'population_per_sqkm' ? 1 : null)
+		() => selectionJoins,
+		() => (selectionJoins ? 'columns' : 'summary'),
+		() => (!selectionJoins && selection.selectedSlug === 'population_per_sqkm' ? 1 : null)
 	);
 	const cityValueQuery = resultValuesQuery(
 		projectId,
@@ -212,36 +219,34 @@ export function createAnalysisResultsController(
 			fixed?.domain
 		)
 	);
-	const overviewNote = $derived.by(() => {
-		const kind = overviewNoteKind({
-			nativeMinZoom: grainLayer?.native_min_zoom,
-			mapZoom,
-			baked: Boolean(bakedAttribute),
-			aggregationMethod: frame?.item.aggregation_method
-		});
-		if (kind === null) return null;
-		if (kind === 'unbaked') return msg.legend_overview_unbaked();
-		return kind === 'pop_weighted'
-			? msg.legend_overview_pop_weighted()
-			: msg.legend_overview_averaged();
-	});
-	/** The painted metric cannot be shown on the blocks currently on screen —
-	 *  the map must paint no-data rather than one member cell's value. */
-	const paintUnavailable = $derived(
+	/** Not in the tiles and not joined: the frame is the metric's summary alone. */
+	const notInTiles = $derived(frame?.columns.representation === 'summary' && !bakedAttribute);
+	const overviewKind = $derived(
 		overviewNoteKind({
 			nativeMinZoom: grainLayer?.native_min_zoom,
 			mapZoom,
 			baked: Boolean(bakedAttribute),
 			aggregationMethod: frame?.item.aggregation_method
-		}) === 'unbaked'
+		})
 	);
+	const mapNote = $derived.by(() => {
+		if (notInTiles) return msg.legend_not_in_tiles();
+		if (overviewKind === null) return null;
+		if (overviewKind === 'unbaked') return msg.legend_overview_unbaked();
+		return overviewKind === 'pop_weighted'
+			? msg.legend_overview_pop_weighted()
+			: msg.legend_overview_averaged();
+	});
+	/** Nothing faithful to paint, so the map paints no-data: the metric is not in
+	 *  the tiles, or one member cell's value would stand for a whole block. */
+	const paintUnavailable = $derived(notInTiles || overviewKind === 'unbaked');
 	const scaleCaveat = $derived(
 		[
 			fixed ? `Fixed ${fixed.domain[0]}–${fixed.domain[1]} scale` : null,
 			frame?.columns.representation === 'summary'
 				? null
 				: scaleNote(scale, values, classification.classes),
-			overviewNote
+			mapNote
 		]
 			.filter(Boolean)
 			.join(' · ') || null
