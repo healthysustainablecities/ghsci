@@ -99,9 +99,8 @@ class LayerManifestEntry(BaseModel):
 
     A client painting one of these reads it with ``["get", slug]`` and must NOT
     fetch or apply per-feature values: MapLibre rebuilds per-vertex paint arrays
-    on every cached tile for any feature-state change, which measured 4,726 ms
-    and 16 freeze-frames over a London zoom sequence against 1,062 ms and zero
-    for the same metric read from the tile.
+    on every cached tile for any feature-state change. The measurements are in
+    docs/adr/0012-metro-results-paint-from-baked-tiles.md.
 
     Read from the ARCHIVE's build-time metadata, never re-derived: results can
     be computed after a generation is built, and advertising an attribute the
@@ -348,8 +347,13 @@ def build_layers_manifest(
         # results surface reads geometry as tiles for ANY project size, so it needs
         # the honest answer. Inert for input layers: ManifestLayers picks
         # GeoJsonLayer/MvtLayer on ``transport``, and GeoJsonLayer ignores these.
+        #
+        # For the same reason a pyramid layer always has tiles: with no archive
+        # (pmtiles disabled, or its build failed) the dynamic route serves them,
+        # and without it a small grid had no results map at all.
         archive = pmtiles_layers.get(slug)
-        tiles_available = transport == "mvt" or archive is not None
+        pyramid = slug in PYRAMID_LAYERS
+        tiles_available = transport == "mvt" or archive is not None or pyramid
         base = f"/api/v1/projects/{project_id}/layers/{slug}"
         layers.append(
             LayerManifestEntry(
@@ -363,14 +367,11 @@ def build_layers_manifest(
                 z_index=style.z_index,
                 minzoom=style.minzoom,
                 maxzoom=_tile_maxzoom(tiles_available, archive),
-                # transport, not tiles_available: an archive behind a
-                # geojson-rendered layer is only the fallback's business —
-                # the client shows blocks only when it renders tiles.
-                native_min_zoom=(
-                    PYRAMID_NATIVE_Z
-                    if transport == "mvt" and slug in PYRAMID_LAYERS
-                    else None
-                ),
+                # Whenever the tiles exist, which for a pyramid layer is always:
+                # the results surface reads them whatever ``transport`` says.
+                # ManifestLayers honours it only for an mvt-drawn input layer;
+                # GeoJSON shows native features at every zoom.
+                native_min_zoom=PYRAMID_NATIVE_Z if pyramid else None,
                 cluster=style.cluster and transport == "geojson",
                 default_visible=style.default_visible,
                 scenario_aware=style.scenario_aware,

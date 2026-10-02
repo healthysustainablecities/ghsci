@@ -1,8 +1,10 @@
 import {
 	ARTIFACT_SCENARIOS,
 	FIXTURE_PROJECT_ID,
-	installArtifactFixture
+	installArtifactFixture,
+	UNBAKED_METRIC
 } from './artifact-fixtures';
+import type { Page } from '@playwright/test';
 import { expect, expectNoViolations, test } from './fixtures';
 
 for (const [name, scenario] of Object.entries(ARTIFACT_SCENARIOS)) {
@@ -54,31 +56,72 @@ test('the results map renders on a MapLibre canvas', async ({ page }) => {
 	await expect(page.getByText('The map failed to render')).toHaveCount(0);
 });
 
-test('a baked grid paints from a real PMTiles archive', async ({ page }) => {
-	const requests: string[] = [];
-	const ranges = new Set<string>();
-	await installArtifactFixture(page, ARTIFACT_SCENARIOS.current_tiles, requests);
-	page.on('request', (request) => {
-		if (request.url().includes('/tile-archives/')) ranges.add(request.headers()['range'] ?? '');
+// Both transports: a grid drawn from GeoJSON as an input layer still has tiles,
+// and the results surface reads them, overview blocks included.
+for (const scenario of ['current', 'current_tiles'] as const) {
+	test(`a baked grid paints from a real PMTiles archive (${scenario})`, async ({ page }) => {
+		const requests: string[] = [];
+		const ranges = new Set<string>();
+		await installArtifactFixture(page, ARTIFACT_SCENARIOS[scenario], requests);
+		page.on('request', (request) => {
+			if (request.url().includes('/tile-archives/')) ranges.add(request.headers()['range'] ?? '');
+		});
+		await page.goto(`/projects/${FIXTURE_PROJECT_ID}/analysis`);
+		await expect(page.getByTestId('results-legend')).toBeVisible();
+
+		// The header and directory, then tile data: distinct byte ranges of ONE archive.
+		await expect.poll(() => ranges.size).toBeGreaterThanOrEqual(2);
+		expect(requests.some((request) => request.includes('format=arrays'))).toBe(false);
+		expect(requests.some((request) => request.includes('/feature-ids'))).toBe(false);
+		expect(requests.some((request) => request.includes('/tiles/grid_cell/'))).toBe(false);
+
+		// Below the native zoom the grid is overview blocks, and the legend says so;
+		// at it, the cells are the real ones and the note goes.
+		const overviewNote = page.getByText('overview: blocks show averaged values');
+		await page.locator('canvas.maplibregl-canvas').click();
+		await page.keyboard.press('Equal');
+		await expect(overviewNote).toHaveCount(0);
+		await page.keyboard.press('Minus');
+		await page.keyboard.press('Minus');
+		await expect(overviewNote).toBeVisible();
 	});
+}
+
+async function pickMetric(page: Page, name: string): Promise<void> {
+	await page.getByRole('button', { name: 'Select indicator' }).click();
+	await page.getByRole('option', { name: new RegExp(name) }).click();
+}
+
+test('a metric missing from a tiled grid is shown by its summary alone', async ({ page }) => {
+	const requests: string[] = [];
+	await installArtifactFixture(page, ARTIFACT_SCENARIOS.current_tiles, requests);
 	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/analysis`);
 	await expect(page.getByTestId('results-legend')).toBeVisible();
 
-	// The header and directory, then tile data: distinct byte ranges of ONE archive.
-	await expect.poll(() => ranges.size).toBeGreaterThanOrEqual(2);
-	expect(requests.some((request) => request.includes('format=arrays'))).toBe(false);
+	await pickMetric(page, UNBAKED_METRIC.name);
+	await expect(page.getByTestId('results-legend')).toContainText('not in the map tiles yet');
+	const unbaked = requests.filter((request) => request.includes(UNBAKED_METRIC.resultSetId));
+	expect(unbaked.length).toBeGreaterThan(0);
+	expect(unbaked.every((request) => request.includes('format=summary'))).toBe(true);
 	expect(requests.some((request) => request.includes('/feature-ids'))).toBe(false);
-	expect(requests.some((request) => request.includes('/tiles/grid_cell/'))).toBe(false);
+});
 
-	// Below the native zoom the grid is overview blocks, and the legend says so;
-	// at it, the cells are the real ones and the note goes.
-	const overviewNote = page.getByText('overview: blocks show averaged values');
-	await page.locator('canvas.maplibregl-canvas').click();
-	await page.keyboard.press('Equal');
-	await expect(overviewNote).toHaveCount(0);
-	await page.keyboard.press('Minus');
-	await page.keyboard.press('Minus');
-	await expect(overviewNote).toBeVisible();
+test('a grid small enough to join paints a metric its tiles lack', async ({ page }) => {
+	const requests: string[] = [];
+	await installArtifactFixture(page, ARTIFACT_SCENARIOS.current, requests);
+	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/analysis`);
+	await expect(page.getByTestId('results-legend')).toBeVisible();
+
+	await pickMetric(page, UNBAKED_METRIC.name);
+	await expect
+		.poll(() => requests.some((request) => request.includes('/feature-ids?grain=grid_cell')))
+		.toBe(true);
+	expect(
+		requests.some((request) =>
+			request.includes(`${UNBAKED_METRIC.resultSetId}/values?format=arrays`)
+		)
+	).toBe(true);
+	await expect(page.getByTestId('results-legend')).not.toContainText('not in the map tiles');
 });
 
 test('switching metric cancels the request for the metric left behind', async ({ page }) => {
