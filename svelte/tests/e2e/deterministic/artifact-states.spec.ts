@@ -54,6 +54,33 @@ test('the results map renders on a MapLibre canvas', async ({ page }) => {
 	await expect(page.getByText('The map failed to render')).toHaveCount(0);
 });
 
+test('a baked grid paints from a real PMTiles archive', async ({ page }) => {
+	const requests: string[] = [];
+	const ranges = new Set<string>();
+	await installArtifactFixture(page, ARTIFACT_SCENARIOS.current_tiles, requests);
+	page.on('request', (request) => {
+		if (request.url().includes('/tile-archives/')) ranges.add(request.headers()['range'] ?? '');
+	});
+	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/analysis`);
+	await expect(page.getByTestId('results-legend')).toBeVisible();
+
+	// The header and directory, then tile data: distinct byte ranges of ONE archive.
+	await expect.poll(() => ranges.size).toBeGreaterThanOrEqual(2);
+	expect(requests.some((request) => request.includes('format=arrays'))).toBe(false);
+	expect(requests.some((request) => request.includes('/feature-ids'))).toBe(false);
+	expect(requests.some((request) => request.includes('/tiles/grid_cell/'))).toBe(false);
+
+	// Below the native zoom the grid is overview blocks, and the legend says so;
+	// at it, the cells are the real ones and the note goes.
+	const overviewNote = page.getByText('overview: blocks show averaged values');
+	await page.locator('canvas.maplibregl-canvas').click();
+	await page.keyboard.press('Equal');
+	await expect(overviewNote).toHaveCount(0);
+	await page.keyboard.press('Minus');
+	await page.keyboard.press('Minus');
+	await expect(overviewNote).toBeVisible();
+});
+
 test('switching metric cancels the request for the metric left behind', async ({ page }) => {
 	await installArtifactFixture(page, ARTIFACT_SCENARIOS.current);
 	// Hold the first metric's values so they are still in flight when the reader
