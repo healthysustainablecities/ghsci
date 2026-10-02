@@ -2,7 +2,7 @@
 	// shadcn-style checkbox over bits-ui (mirrors the ui/switch wrapper pattern).
 	import { Checkbox as CheckboxPrimitive, type WithoutChildrenOrChild } from 'bits-ui';
 	import { Check, Minus } from '@lucide/svelte';
-	import { cn } from '$lib/utils.js';
+	import { cn } from '#lib/utils.js';
 
 	let {
 		ref = $bindable(null),

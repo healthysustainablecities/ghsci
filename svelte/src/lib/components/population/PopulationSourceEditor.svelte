@@ -1,12 +1,12 @@
 <script lang="ts">
-	import { Label } from '$lib/components/ui/label';
-	import { SelectField } from '$lib/components/ui/select';
-	import { Switch } from '$lib/components/ui/switch';
-	import { FileUploadField } from '$lib/components/ui/file-dropzone';
-	import AdvancedSection from '$lib/components/settings/AdvancedSection.svelte';
-	import ThresholdControl from '$lib/components/settings/ThresholdControl.svelte';
-	import { projectStore, disabledThreshold } from '$lib/stores/project.svelte';
-	import { sourceMode } from '$lib/components/config/sourceMode.svelte';
+	import { Label } from '#lib/components/ui/label/index.js';
+	import { SelectField } from '#lib/components/ui/select/index.js';
+	import { Switch } from '#lib/components/ui/switch/index.js';
+	import { FileUploadField } from '#lib/components/ui/file-dropzone/index.js';
+	import AdvancedSection from '#lib/components/settings/AdvancedSection.svelte';
+	import ThresholdControl from '#lib/components/settings/ThresholdControl.svelte';
+	import { projectStore, disabledThreshold } from '#lib/stores/project.svelte.js';
+	import { sourceMode } from '#lib/components/config/sourceMode.svelte.js';
 
 	// Population editor. Three SOURCE modes (mirrors the OSM editor's
 	// download/upload selector):

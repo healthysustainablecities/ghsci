@@ -11,11 +11,11 @@
 	// horizontal space, which it does not.
 	import type { Snippet } from 'svelte';
 	import { page } from '$app/state';
-	import { adminHref, adminSections, isAdminSectionActive } from '$lib/admin/sections';
-	import RecentMfaDialog from '$lib/components/admin/RecentMfaDialog.svelte';
-	import { InlineMessage } from '$lib/components/ui/inline-message';
-	import { authStore } from '$lib/stores/auth.svelte';
-	import { cn } from '$lib/utils';
+	import { adminHref, adminSections, isAdminSectionActive } from '#lib/admin/sections.js';
+	import RecentMfaDialog from '#lib/components/admin/RecentMfaDialog.svelte';
+	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
+	import { authStore } from '#lib/stores/auth.svelte.js';
+	import { cn } from '#lib/utils.js';
 
 	let { children }: { children: Snippet } = $props();
 </script>

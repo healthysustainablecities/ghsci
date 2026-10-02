@@ -3,11 +3,11 @@
 	// only the minimum needed to switch the analytical layer and reveals the list
 	// on demand, following the combobox pattern used by map viewers.
 	import { Check, ChevronsUpDown, Grid2x2, Grid2x2X, Search } from '@lucide/svelte';
-	import ExportMenu from '$lib/components/results/ExportMenu.svelte';
-	import * as Command from '$lib/components/ui/command';
-	import * as Popover from '$lib/components/ui/popover';
-	import { TOUR_ANCHORS } from '$lib/onboarding/tourAnchors';
-	import type { AnalysisWorkspace } from '$lib/analysis/workspace';
+	import ExportMenu from '#lib/components/results/ExportMenu.svelte';
+	import * as Command from '#lib/components/ui/command/index.js';
+	import * as Popover from '#lib/components/ui/popover/index.js';
+	import { TOUR_ANCHORS } from '#lib/onboarding/tourAnchors.js';
+	import type { AnalysisWorkspace } from '#lib/analysis/workspace.js';
 
 	let { workspace }: { workspace: AnalysisWorkspace } = $props();
 	let open = $state(false);

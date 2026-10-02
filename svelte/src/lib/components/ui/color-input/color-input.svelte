@@ -3,7 +3,7 @@
 	// primitive, so this is the native `<input type="color">` (every app uses it)
 	// styled with the design tokens so the swatch reads as part of the system.
 	import type { HTMLInputAttributes } from 'svelte/elements';
-	import { cn } from '$lib/utils.js';
+	import { cn } from '#lib/utils.js';
 
 	let {
 		value = $bindable('#000000'),

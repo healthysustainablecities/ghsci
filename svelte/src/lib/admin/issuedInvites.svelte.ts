@@ -12,7 +12,7 @@
 // has — a stolen backup yields no usable invitation — and `Issue new link`
 // rotates a fresh one for anything lost that way.
 
-import { isLive, type DeliveryOutcome, type Invite } from '$lib/admin/inviteTable';
+import { isLive, type DeliveryOutcome, type Invite } from '#lib/admin/inviteTable.js';
 
 export type IssuedInvite = {
 	id: string;

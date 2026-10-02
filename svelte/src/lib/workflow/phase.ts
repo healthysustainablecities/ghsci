@@ -4,7 +4,7 @@
 // Phase WORDS moved to ./vocabulary — they belong with the status words they are
 // read beside, and keeping the noun ("Prepare data") away from the gerund
 // ("Preparing data") is what let three spellings of each appear.
-import type { WorkflowPhase } from '$lib/api/workflow';
+import type { WorkflowPhase } from '#lib/api/workflow.js';
 
 const EXECUTING = new Set(['ready', 'running', 'cancelling']);
 

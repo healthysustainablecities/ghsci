@@ -13,31 +13,31 @@
 		FillLayerSpecification,
 		LineLayerSpecification
 	} from 'maplibre-gl';
-	import { browser } from '$app/environment';
+	import { browser } from '$app/env';
 	import { VectorTileSource, FillLayer, LineLayer, FeatureState, Popup } from 'svelte-maplibre-gl';
-	import BaseMap from '$lib/components/map/BaseMap.svelte';
-	import type { MapBbox } from '$lib/components/map/mapCamera';
-	import AoiLayer from '$lib/components/map/AoiLayer.svelte';
-	import { choroplethFillPaint, hoverValue } from '$lib/components/layers/paint';
+	import BaseMap from '#lib/components/map/BaseMap.svelte';
+	import type { MapBbox } from '#lib/components/map/mapCamera.js';
+	import AoiLayer from '#lib/components/map/AoiLayer.svelte';
+	import { choroplethFillPaint, hoverValue } from '#lib/components/layers/paint.js';
 	import {
 		tileSourceUrls,
 		sourceZoomRange,
 		resolveLayerStyle
-	} from '$lib/components/layers/layerCatalog';
-	import { ensurePmtilesProtocol } from '$lib/components/layers/pmtilesProtocol';
+	} from '#lib/components/layers/layerCatalog.js';
+	import { ensurePmtilesProtocol } from '#lib/components/layers/pmtilesProtocol.js';
 	import { applyFeatureValues, clearFeatureValues } from './featureValues';
-	import type { ValueRef } from '$lib/components/layers/paint';
-	import type { ValueColumns, ValueSummary } from '$lib/api/valuesTransport';
+	import type { ValueRef } from '#lib/components/layers/paint.js';
+	import type { ValueColumns, ValueSummary } from '#lib/api/valuesTransport.js';
 	import { choroplethOpacityExpr } from './choroplethOpacity';
-	import { type ChoroplethScale } from '$lib/choropleth';
-	import { prefsStore } from '$lib/stores/preferences.svelte';
-	import { formatNumber } from '$lib/utils';
-	import { themeStore } from '$lib/stores/theme.svelte';
-	import FeatureTooltip from '$lib/components/map/FeatureTooltip.svelte';
-	import ManifestLayers from '$lib/components/layers/ManifestLayers.svelte';
-	import type { LayerManifestEntry } from '$lib/api/layers';
-	import { isAggregateAtZoom } from '$lib/components/map/aggregateZoom';
-	import type { FeatureProps, TooltipDescriptor } from '$lib/components/map/tooltip';
+	import { type ChoroplethScale } from '#lib/choropleth/index.js';
+	import { prefsStore } from '#lib/stores/preferences.svelte.js';
+	import { formatNumber } from '#lib/utils.js';
+	import { themeStore } from '#lib/stores/theme.svelte.js';
+	import FeatureTooltip from '#lib/components/map/FeatureTooltip.svelte';
+	import ManifestLayers from '#lib/components/layers/ManifestLayers.svelte';
+	import type { LayerManifestEntry } from '#lib/api/layers.js';
+	import { isAggregateAtZoom } from '#lib/components/map/aggregateZoom.js';
+	import type { FeatureProps, TooltipDescriptor } from '#lib/components/map/tooltip.js';
 
 	let {
 		projectId,
@@ -60,67 +60,68 @@
 		manifestLayers = [],
 		manifestVersion = null,
 		onZoom
-	}: {
-		projectId: string;
+
 		/** The manifest entry for the grain being painted — the source of the tile
 		 *  URLs and zoom range. `null` before the manifest resolves; the surface
 		 *  simply doesn't mount until it arrives. */
-		grainLayer: LayerManifestEntry | null;
 		/** The metric's canonical columns, or its bounded distribution when values are
 		 *  already baked into the tiles; `null` before the first metric loads. */
-		columns: ValueColumns | ValueSummary | null;
 		/** Tile attribute carrying this metric, when the archive baked it in.
 		 *  Set ⇒ paint straight from the tile and attach NO feature-state: any
 		 *  state change makes MapLibre rebuild per-vertex paint arrays on every
 		 *  cached tile, which measured 4,726 ms and 16 freeze-frames over a
 		 *  London zoom sequence against 1,062 ms and zero painting from the tile
 		 *  (maplibre-gl-js#6633). The caller fetches only a bounded summary. */
-		bakedAttribute?: string | null;
 		/** The selected metric cannot be painted faithfully at this zoom (aggregate
 		 *  blocks, values only per cell). Paint every feature as no-data. */
-		paintUnavailable?: boolean;
-		scale: ChoroplethScale;
-		grain: 'grid_cell';
 		/** Hide zero-value cells (e.g. the population-density map hides empty cells:
 		 *  0 density ⟺ 0 population). Display-only; the data keeps every cell. */
 		/** Floor below which a cell counts as empty, in the metric's units. */
-		hideBelowValue?: number | null;
 		/** A newer metric is loading; dim the choropleth — the previous frame stays
 		 *  painted until the new values arrive, then swaps. */
-		pending?: boolean;
-		metricLabel?: string;
-		metricUnit?: string;
 		/** The UNBUFFERED analysis region's bounds — the map frames exactly the
 		 *  region it depicts (single stable target, so metric/grain switches never
 		 *  move the camera). */
-		regionBounds?: MapBbox | null;
 		/** The region geometry is still being fetched (gates the reveal fallback). */
-		regionLoading?: boolean;
 		/** False while the project DB is held by a subprocess — the geojson endpoint
 		 *  409s then, so the AOI layer must not ask. Reaches BOTH region draws: the
 		 *  manifest's own entry (via ManifestLayers, the path that actually fetches
 		 *  during a rebuild) and the stand-in below. */
-		regionFetchable?: boolean;
 		/** Draw the stand-in boundary. TRUE only when the manifest carries no `region`
 		 *  entry — with one, the Input layers checkbox is the single control over the
 		 *  boundary and this must stay off, or unchecking it would draw here instead. */
-		regionFallback?: boolean;
 		/** Boundary to draw when the real region geojson can't be fetched, so a
 		 *  rebuild still shows where the study area is. */
-		regionFallbackGeometry?: GeoJSON.Geometry | null;
 		/** Paint the indicator surface at all. Off sets its layers to `visibility: none`
 		 *  — the input layers underneath are then unobstructed, and nothing hit-tests
 		 *  over them either, which an opacity-0 layer would still do. The SOURCE stays
 		 *  mounted; see `hiddenWhenOff` for why unmounting it does not work. */
-		visible?: boolean;
 		/** Pipeline input/reference layers drawn UNDER the result surface, so a user
 		 *  can overlay an input on an indicator without leaving the workspace. Empty
 		 *  when the caller wants results alone. */
-		manifestLayers?: (LayerManifestEntry & { visible: boolean })[];
-		manifestVersion?: string | null;
 		/** Live camera zoom, reported on load and after every zoom movement —
 		 *  the legend uses it to say when overview blocks (z < native_min_zoom)
 		 *  are on screen. Optional: headless/test hosts omit it. */
+	}: {
+		projectId: string;
+		grainLayer: LayerManifestEntry | null;
+		columns: ValueColumns | ValueSummary | null;
+		bakedAttribute?: string | null;
+		paintUnavailable?: boolean;
+		scale: ChoroplethScale;
+		grain: 'grid_cell';
+		hideBelowValue?: number | null;
+		pending?: boolean;
+		metricLabel?: string;
+		metricUnit?: string;
+		regionBounds?: MapBbox | null;
+		regionLoading?: boolean;
+		regionFetchable?: boolean;
+		regionFallback?: boolean;
+		regionFallbackGeometry?: GeoJSON.Geometry | null;
+		visible?: boolean;
+		manifestLayers?: (LayerManifestEntry & { visible: boolean })[];
+		manifestVersion?: string | null;
 		onZoom?: (zoom: number) => void;
 	} = $props();
 
@@ -150,6 +151,7 @@
 	const tiles = $derived(
 		browser && grainLayer ? tileSourceUrls(grainLayer, window.location.origin, manifestVersion) : []
 	);
+
 	const zoom = $derived(grainLayer ? sourceZoomRange(grainLayer) : { minzoom: 0, maxzoom: 14 });
 
 	let map = $state<MlMap>();
@@ -299,18 +301,14 @@
 			hideBelow: hideBelowValue
 		})
 	);
-	const outlineOpacity = $derived(
-		choroplethOpacityExpr({
-			attr: VALUE_REF,
-			dim,
-			base: 1,
-			hideBelow: hideBelowValue
-		})
-	);
 
+	const outlineOpacity = $derived(
+		choroplethOpacityExpr({ attr: VALUE_REF, dim, base: 1, hideBelow: hideBelowValue })
+	);
 	const fillBase = $derived(
 		choroplethFillPaint(VALUE_REF, scale, grainStyle.opacity, zoomScaling, themeStore.resolved)
 	);
+
 	const fillPaint = $derived<FillLayerSpecification['paint']>({
 		...fillBase.fill,
 		'fill-opacity': fillOpacity,

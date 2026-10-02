@@ -1,10 +1,10 @@
 <script lang="ts">
 	import { Trash2 } from '@lucide/svelte';
-	import { Label } from '$lib/components/ui/label';
-	import { Input } from '$lib/components/ui/input';
-	import { Button } from '$lib/components/ui/button';
-	import type { GtfsMetadata, GtfsSource } from '$lib/stores/project.svelte';
-	import type { GtfsPreflightResponse } from '$lib/api/gtfs';
+	import { Label } from '#lib/components/ui/label/index.js';
+	import { Input } from '#lib/components/ui/input/index.js';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import type { GtfsMetadata, GtfsSource } from '#lib/stores/project.svelte.js';
+	import type { GtfsPreflightResponse } from '#lib/api/gtfs.js';
 	import GtfsPreflightStatus from './GtfsPreflightStatus.svelte';
 
 	let {

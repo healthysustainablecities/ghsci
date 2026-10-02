@@ -1,9 +1,9 @@
 <script lang="ts">
 	import { ArrowRight, MapPin } from '@lucide/svelte';
-	import { Button } from '$lib/components/ui/button';
-	import { conditionDotClass, conditionTextClass } from '$lib/components/ui/status-pill';
-	import type { Condition } from '$lib/workflow/vocabulary';
-	import { cn } from '$lib/utils';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { conditionDotClass, conditionTextClass } from '#lib/components/ui/status-pill/index.js';
+	import type { Condition } from '#lib/workflow/vocabulary.js';
+	import { cn } from '#lib/utils.js';
 	import ProjectRegionPreview from './ProjectRegionPreview.svelte';
 
 	// The dashboard's hero: the study area itself, with the project's identity and

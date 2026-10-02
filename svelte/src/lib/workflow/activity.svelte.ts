@@ -3,8 +3,8 @@
 // consume these getters instead of each mounting their own poller — the same
 // single-writer shape the legacy SSE activeRun store had, minus the SSE and
 // minus the second source of truth.
-import { isWorkflowTerminal, type WorkflowPhase, type WorkflowState } from '$lib/api/workflow';
-import { activePhase } from '$lib/workflow/phase';
+import { isWorkflowTerminal, type WorkflowPhase, type WorkflowState } from '#lib/api/workflow.js';
+import { activePhase } from '#lib/workflow/phase.js';
 
 class WorkflowActivity {
 	state = $state<WorkflowState | null>(null);

@@ -35,7 +35,7 @@ architecture docs gain a `21_MULTI_USER.md`, and `18_FRONTEND_ARCHITECTURE.md`'s
    reads (`pmtilesProtocol.ts`), and `<a download>` exports
    (`ExportMenu.svelte:16,18`).
 4. The CSP ships hash-mode in a `<meta>` tag with `connect-src ['self', …]` and
-   `form-action ['self']` and no `frame-src` (`svelte.config.js:36,49,53`), and
+   `form-action ['self']` and no `frame-src` (`svelte/vite.config.ts:55,68,72`), and
    `cspGuard` (`tests/e2e/fixtures.ts:39-60`) fails any test that trips it.
 
 ## Decision

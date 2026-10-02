@@ -1,9 +1,9 @@
 <script lang="ts">
 	import type { Map as MlMap } from 'maplibre-gl';
 	import { PenLine, Square, X } from '@lucide/svelte';
-	import { Button } from '$lib/components/ui/button';
-	import type { RegionInput } from '$lib/api/queries';
-	import * as m from '$lib/paraglide/messages';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import type { RegionInput } from '#lib/api/queries.js';
+	import * as m from '#lib/paraglide/messages.js';
 
 	let {
 		map,

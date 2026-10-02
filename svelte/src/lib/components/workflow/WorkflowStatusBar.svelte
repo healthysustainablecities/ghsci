@@ -1,12 +1,12 @@
 <script lang="ts">
-	import { Button, buttonVariants } from '$lib/components/ui/button';
-	import { Progress } from '$lib/components/ui/progress';
-	import { Spinner } from '$lib/components/ui/spinner';
-	import { cn } from '$lib/utils';
+	import { Button, buttonVariants } from '#lib/components/ui/button/index.js';
+	import { Progress } from '#lib/components/ui/progress/index.js';
+	import { Spinner } from '#lib/components/ui/spinner/index.js';
+	import { cn } from '#lib/utils.js';
 	import { ChevronDown, ChevronRight, Play, Square } from '@lucide/svelte';
-	import * as DropdownMenu from '$lib/components/ui/dropdown-menu';
-	import { conditionDotClass, conditionTextClass } from '$lib/components/ui/status-pill';
-	import { TOUR_ANCHORS } from '$lib/onboarding/tourAnchors';
+	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
+	import { conditionDotClass, conditionTextClass } from '#lib/components/ui/status-pill/index.js';
+	import { TOUR_ANCHORS } from '#lib/onboarding/tourAnchors.js';
 	import {
 		phaseState,
 		runDuration,

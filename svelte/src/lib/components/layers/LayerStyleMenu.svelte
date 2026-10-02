@@ -12,12 +12,12 @@
 	// not a second set: `layerSizeSpec`/`clampLayerSize` are shared, so a width
 	// clamped here clamps identically there.
 	import { MoreHorizontal, RotateCcw } from '@lucide/svelte';
-	import * as Popover from '$lib/components/ui/popover';
-	import { ColorInput } from '$lib/components/ui/color-input';
-	import { Input } from '$lib/components/ui/input';
-	import { Slider } from '$lib/components/ui/slider';
-	import PaletteSelect from '$lib/components/preferences/PaletteSelect.svelte';
-	import { prefsStore } from '$lib/stores/preferences.svelte';
+	import * as Popover from '#lib/components/ui/popover/index.js';
+	import { ColorInput } from '#lib/components/ui/color-input/index.js';
+	import { Input } from '#lib/components/ui/input/index.js';
+	import { Slider } from '#lib/components/ui/slider/index.js';
+	import PaletteSelect from '#lib/components/preferences/PaletteSelect.svelte';
+	import { prefsStore } from '#lib/stores/preferences.svelte.js';
 	import { clampLayerSize, layerSizeSpec } from './layerCatalog';
 	import type { RenderKind, ResolvedLayerStyle } from './paint';
 

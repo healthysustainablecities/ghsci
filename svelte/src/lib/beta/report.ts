@@ -2,10 +2,10 @@
 // issue, so a tester types the sentence they were already thinking and nothing else.
 //
 // The payload is ids and already-redacted fields ONLY. The failure path reuses
-// `technicalDetails()` verbatim (see `$lib/api/diagnostics`), whose contract is
+// `technicalDetails()` verbatim (see `#lib/api/diagnostics.js`), whose contract is
 // that `technical_summary` is a redacted one-liner by construction — a raw worker
 // log is deliberately outside the API's exposure boundary and stays there.
-import { api } from '$lib/api/client';
+import { api } from '#lib/api/client.js';
 
 const REPO = 'https://github.com/healthysustainablecities/ghsci';
 

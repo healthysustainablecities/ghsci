@@ -4,11 +4,11 @@
 	// layer exposes a threshold, so every threshold reads and behaves the same.
 	// `missingLabel` opts a layer into the missing-value policy (keep/drop) — only
 	// shown for layers whose attribute can legitimately be absent.
-	import { Switch } from '$lib/components/ui/switch';
-	import { Input } from '$lib/components/ui/input';
-	import { Select } from '$lib/components/ui/select';
-	import { numberOrNull } from '$lib/utils';
-	import type { ThresholdCfg } from '$lib/stores/project/types';
+	import { Switch } from '#lib/components/ui/switch/index.js';
+	import { Input } from '#lib/components/ui/input/index.js';
+	import { Select } from '#lib/components/ui/select/index.js';
+	import { numberOrNull } from '#lib/utils.js';
+	import type { ThresholdCfg } from '#lib/stores/project/types.js';
 
 	let {
 		threshold = $bindable(),

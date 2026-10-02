@@ -6,13 +6,13 @@
 //
 // Adding a cached read = one factory here. Queries are gated to `browser` so
 // nothing fetches during SSR.
-import { browser } from '$app/environment';
+import { browser } from '$app/env';
 import { createQuery, keepPreviousData, queryOptions } from '@tanstack/svelte-query';
-import { api } from '$lib/api/client';
-import { queryKeys } from '$lib/api/queryKeys';
-import { unwrap } from '$lib/api/submit';
-import type { components } from '$lib/api/schema';
-import type { ProjectDraftConfig } from '$lib/stores/project.svelte';
+import { api } from '#lib/api/client.js';
+import { queryKeys } from '#lib/api/queryKeys.js';
+import { unwrap } from '#lib/api/submit.js';
+import type { components } from '#lib/api/schema.js';
+import type { ProjectDraftConfig } from '#lib/stores/project.svelte.js';
 
 // The region as the editor assembles it / the store holds it — a single shape
 // across the editor, the store, and the preview query (type-only import, so no

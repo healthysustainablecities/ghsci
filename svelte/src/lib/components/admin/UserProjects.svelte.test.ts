@@ -7,7 +7,7 @@ const mocks = vi.hoisted(() => ({
 	post: vi.fn()
 }));
 
-vi.mock('$lib/api/client', () => ({
+vi.mock('#lib/api/client.js', () => ({
 	api: {
 		GET: (path: string) =>
 			Promise.resolve(
@@ -20,7 +20,7 @@ vi.mock('$lib/api/client', () => ({
 }));
 
 // The recent-MFA prompt has its own tests; here it must not swallow the call.
-vi.mock('$lib/admin/recentMfa.svelte', () => ({
+vi.mock('#lib/admin/recentMfa.svelte.js', () => ({
 	withRecentMfa: (run: () => unknown) => run()
 }));
 

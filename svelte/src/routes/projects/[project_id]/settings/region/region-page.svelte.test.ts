@@ -4,7 +4,7 @@ import { QueryClient } from '@tanstack/svelte-query';
 
 // Controllable POST, routed by path (the page talks to three endpoints now).
 const { post } = vi.hoisted(() => ({ post: vi.fn() }));
-vi.mock('$lib/api/client', () => ({
+vi.mock('#lib/api/client.js', () => ({
 	api: {
 		POST: post,
 		// autosave PUT + hydrate GET must never hit the real network.
@@ -15,12 +15,12 @@ vi.mock('$lib/api/client', () => ({
 // Stub the map so the page renders without MapLibre/WebGL. The page mounts
 // RegionMap now, which owns the draw toolbar; stubbing MapPreview underneath it
 // would still pull in terra-draw's adapter.
-vi.mock('$lib/components/region/RegionMap.svelte', async () => ({
-	default: (await import('$lib/test/MapPreviewStub.svelte')).default
+vi.mock('#lib/components/region/RegionMap.svelte', async () => ({
+	default: (await import('#lib/test/MapPreviewStub.svelte')).default
 }));
 
 import Harness from './RegionPageTestHarness.svelte';
-import { projectStore } from '$lib/stores/project.svelte';
+import { projectStore } from '#lib/stores/project.svelte.js';
 
 const CANDIDATE = {
 	display_name: 'Las Palmas de Gran Canaria, Canarias, España',

@@ -3,14 +3,14 @@
 		aoiBufferLinePaint,
 		aoiRegionFillPaint,
 		aoiRegionLinePaint
-	} from '$lib/components/map/aoi';
-	import { BASEMAP_CONFIG, defaultBasemapStyleFor } from '$lib/components/map/basemap';
-	import { MapCamera } from '$lib/components/map/mapCamera.svelte';
-	import { themeStore } from '$lib/stores/theme.svelte';
-	import { Spinner } from '$lib/components/ui/spinner';
-	import { RenderFailure } from '$lib/components/ui/render-failure';
-	import * as m from '$lib/paraglide/messages';
-	import { cn } from '$lib/utils';
+	} from '#lib/components/map/aoi.js';
+	import { BASEMAP_CONFIG, defaultBasemapStyleFor } from '#lib/components/map/basemap.js';
+	import { MapCamera } from '#lib/components/map/mapCamera.svelte.js';
+	import { themeStore } from '#lib/stores/theme.svelte.js';
+	import { Spinner } from '#lib/components/ui/spinner/index.js';
+	import { RenderFailure } from '#lib/components/ui/render-failure/index.js';
+	import * as m from '#lib/paraglide/messages.js';
+	import { cn } from '#lib/utils.js';
 	import type * as GeoJSON from 'geojson';
 	import type { GeoJSONSource, Map as MlMap, PaddingOptions } from 'maplibre-gl';
 	import { onMount } from 'svelte';

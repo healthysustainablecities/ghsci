@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { DEFAULT_PREFS } from '$lib/components/layers/paint';
+import { DEFAULT_PREFS } from '#lib/components/layers/paint.js';
 import { PreferencesStore } from './preferences.svelte';
 
 const KEY = 'ghsci_map_prefs';

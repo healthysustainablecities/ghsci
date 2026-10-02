@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { SelectField } from '$lib/components/ui/select';
+	import { SelectField } from '#lib/components/ui/select/index.js';
 
 	export type GtfsSourceMode = 'upload' | 'fetch';
 

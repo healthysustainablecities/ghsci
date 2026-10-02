@@ -1,7 +1,7 @@
 <script lang="ts">
 	// Test fixture for <svelte:boundary> + RenderFailure: throws on first
 	// render, succeeds after reset — the "transient map failure" shape.
-	import { RenderFailure } from '$lib/components/ui/render-failure';
+	import { RenderFailure } from '#lib/components/ui/render-failure/index.js';
 
 	let { fail = $bindable(true) }: { fail?: boolean } = $props();
 </script>

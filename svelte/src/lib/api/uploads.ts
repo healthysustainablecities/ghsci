@@ -1,5 +1,5 @@
-import { api } from '$lib/api/client';
-import { unwrap } from '$lib/api/submit';
+import { api } from '#lib/api/client.js';
+import { unwrap } from '#lib/api/submit.js';
 
 // Upload-profile kinds (mirror of the backend registry; the *constraints* for
 // each kind come from the server via `uploadProfilesQuery`, so only the names

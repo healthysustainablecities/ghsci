@@ -1,6 +1,6 @@
 <script lang="ts">
-	import { Label } from '$lib/components/ui/label';
-	import { DatePicker } from '$lib/components/ui/date-picker';
+	import { Label } from '#lib/components/ui/label/index.js';
+	import { DatePicker } from '#lib/components/ui/date-picker/index.js';
 
 	let {
 		value,

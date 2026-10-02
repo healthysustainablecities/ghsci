@@ -1,10 +1,10 @@
 <script lang="ts">
-	import { api } from '$lib/api/client';
-	import { Button } from '$lib/components/ui/button';
-	import { Input } from '$lib/components/ui/input';
-	import { Label } from '$lib/components/ui/label';
-	import { InlineMessage } from '$lib/components/ui/inline-message';
-	import { Textarea } from '$lib/components/ui/textarea';
+	import { api } from '#lib/api/client.js';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { Input } from '#lib/components/ui/input/index.js';
+	import { Label } from '#lib/components/ui/label/index.js';
+	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
+	import { Textarea } from '#lib/components/ui/textarea/index.js';
 
 	// "May I have an account?" — the one form here that anybody may submit.
 	//

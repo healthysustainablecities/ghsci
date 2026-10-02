@@ -1,12 +1,12 @@
 <script lang="ts">
 	import { toast } from 'svelte-sonner';
-	import { withRecentMfa } from '$lib/admin/recentMfa.svelte';
-	import { api } from '$lib/api/client';
-	import { problemMessage } from '$lib/api/submit';
-	import { Button } from '$lib/components/ui/button';
-	import { ConfirmDialog } from '$lib/components/ui/confirm-dialog';
-	import { Select } from '$lib/components/ui/select';
-	import { InlineMessage } from '$lib/components/ui/inline-message';
+	import { withRecentMfa } from '#lib/admin/recentMfa.svelte.js';
+	import { api } from '#lib/api/client.js';
+	import { problemMessage } from '#lib/api/submit.js';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { ConfirmDialog } from '#lib/components/ui/confirm-dialog/index.js';
+	import { Select } from '#lib/components/ui/select/index.js';
+	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
 
 	// What one account owns, and the one thing that can be done about it without
 	// destroying anything: hand a project to somebody else.

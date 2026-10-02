@@ -3,9 +3,9 @@
 	import { Calendar, Popover } from 'bits-ui';
 	import type { DateValue } from '@internationalized/date';
 	import { getLocalTimeZone, isSameDay, parseDate, today } from '@internationalized/date';
-	import { cn } from '$lib/utils.js';
-	import { buttonVariants } from '$lib/components/ui/button';
-	import { Input } from '$lib/components/ui/input';
+	import { cn } from '#lib/utils.js';
+	import { buttonVariants } from '#lib/components/ui/button/index.js';
+	import { Input } from '#lib/components/ui/input/index.js';
 
 	// `aria-invalid` is hyphenated, so it must be aliased (`ariaInvalid`) in the
 	// destructuring; svelte/no-unused-props can't follow the alias and false-flags

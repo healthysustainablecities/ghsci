@@ -1,15 +1,15 @@
 <script lang="ts">
-	import { Label } from '$lib/components/ui/label';
-	import { SelectField } from '$lib/components/ui/select';
-	import { FileUploadField } from '$lib/components/ui/file-dropzone';
-	import { sourceMode } from '$lib/components/config/sourceMode.svelte';
+	import { Label } from '#lib/components/ui/label/index.js';
+	import { SelectField } from '#lib/components/ui/select/index.js';
+	import { FileUploadField } from '#lib/components/ui/file-dropzone/index.js';
+	import { sourceMode } from '#lib/components/config/sourceMode.svelte.js';
 	import {
 		projectStore,
 		OSM_METADATA,
 		type OsmExtractSource,
 		type OsmMetadata,
 		type OsmSource
-	} from '$lib/stores/project.svelte';
+	} from '#lib/stores/project.svelte.js';
 
 	// OSM source editor. OSM is mandatory, so there's no enable/disable — the
 	// section always configures a source. It needs no preview/commit dance

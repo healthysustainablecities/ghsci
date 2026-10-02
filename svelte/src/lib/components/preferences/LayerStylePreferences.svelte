@@ -1,6 +1,6 @@
 <script lang="ts">
-	import { LAYER_CATALOG, resolveLayerStyle } from '$lib/components/layers/layerCatalog';
-	import { prefsStore } from '$lib/stores/preferences.svelte';
+	import { LAYER_CATALOG, resolveLayerStyle } from '#lib/components/layers/layerCatalog.js';
+	import { prefsStore } from '#lib/stores/preferences.svelte.js';
 	import PreferenceSection from './PreferenceSection.svelte';
 	import LayerStyleRow from './LayerStyleRow.svelte';
 

@@ -2,12 +2,12 @@
 // status listing, and the explicit "Compute indicators" trigger. Indicator
 // computation is a separate pipeline from data ingestion — the Explore map
 // auto-builds layers (ingest-only apply); indicators run only on demand here.
-import { browser } from '$app/environment';
+import { browser } from '$app/env';
 import { createQuery } from '@tanstack/svelte-query';
-import { api } from '$lib/api/client';
-import { queryKeys } from '$lib/api/queryKeys';
-import { unwrap } from '$lib/api/submit';
-import type { components } from '$lib/api/schema';
+import { api } from '#lib/api/client.js';
+import { queryKeys } from '#lib/api/queryKeys.js';
+import { unwrap } from '#lib/api/submit.js';
+import type { components } from '#lib/api/schema.js';
 
 export type IndicatorListItem = components['schemas']['IndicatorListItem'];
 export type IndicatorList = components['schemas']['IndicatorListResponse'];

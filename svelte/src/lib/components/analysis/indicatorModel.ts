@@ -10,8 +10,8 @@
 // rather than being alternatives: `grid_cell` paints the choropleth, `region` is
 // the city figure in the City summary tab. That is why there is no "options" list
 // and no default-grain helper — a metric paints, or reports a city number, or both.
-import type { WorkspaceIndicatorDescriptor } from '$lib/api/workspace';
-import type { PublishedMetric } from '$lib/api/metrics';
+import type { WorkspaceIndicatorDescriptor } from '#lib/api/workspace.js';
+import type { PublishedMetric } from '#lib/api/metrics.js';
 
 /** One grain of a metric, resolved to the project's result for it. Not exported —
  *  it is reachable as `PickableMetric['paint']`, and nothing outside needs the name. */

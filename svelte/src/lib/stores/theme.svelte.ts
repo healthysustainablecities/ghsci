@@ -15,7 +15,7 @@
 // `static/theme.js` is this module's pre-paint counterpart: it resolves the same
 // key before the stylesheet parses, so a light-preference user never sees a dark
 // flash. KEEP THE KEY AND VALUES IN SYNC with that file.
-import { browser } from '$app/environment';
+import { browser } from '$app/env';
 import { readJson, writeJson } from './_localStore';
 
 export type ThemeMode = 'light' | 'dark' | 'system';

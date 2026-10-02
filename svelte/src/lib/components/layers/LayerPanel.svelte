@@ -11,13 +11,13 @@
 	// behind the trailing ⋯ (see LayerStyleMenu). Both of those replace an inline
 	// colour swatch that sat beside the checkbox as a second identical square, and a
 	// reset button that appeared mid-row and shoved the count sideways.
-	import type { LayerManifestEntry } from '$lib/api/layers';
-	import { prefsStore } from '$lib/stores/preferences.svelte';
+	import type { LayerManifestEntry } from '#lib/api/layers.js';
+	import { prefsStore } from '#lib/stores/preferences.svelte.js';
 	import { CATALOG_BY_SLUG, resolveLayerStyle } from './layerCatalog';
 	import { paletteRamp } from './palettes';
 	import LayerSymbol from './LayerSymbol.svelte';
 	import LayerStyleMenu from './LayerStyleMenu.svelte';
-	import { Checkbox } from '$lib/components/ui/checkbox';
+	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
 
 	type VisibleLayer = LayerManifestEntry & { visible: boolean };
 

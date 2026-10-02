@@ -9,10 +9,10 @@
 	// by construction ("Saturday daytime" means Saturday), so the backend derives the
 	// service days from the window. A redundant day picker would only let the two
 	// disagree.
-	import { Label } from '$lib/components/ui/label';
-	import { Input } from '$lib/components/ui/input';
-	import { Select } from '$lib/components/ui/select';
-	import { TCQSM_TIME_WINDOWS, type TimeWindow } from '$lib/api/gtfs';
+	import { Label } from '#lib/components/ui/label/index.js';
+	import { Input } from '#lib/components/ui/input/index.js';
+	import { Select } from '#lib/components/ui/select/index.js';
+	import { TCQSM_TIME_WINDOWS, type TimeWindow } from '#lib/api/gtfs.js';
 
 	let {
 		value,

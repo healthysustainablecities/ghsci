@@ -5,12 +5,12 @@ import { QueryClient } from '@tanstack/svelte-query';
 // Controllable GET/PUT (hoisted so the mock factory can see them). PUT backs the
 // draft autosave; GET serves the indicator catalog.
 const { get, put } = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn() }));
-vi.mock('$lib/api/client', () => ({
+vi.mock('#lib/api/client.js', () => ({
 	api: { GET: get, PUT: put, POST: vi.fn().mockResolvedValue({ error: undefined }) }
 }));
 
 import Harness from './SettingsIndicatorsTestHarness.svelte';
-import { projectStore } from '$lib/stores/project.svelte';
+import { projectStore } from '#lib/stores/project.svelte.js';
 
 type Item = {
 	slug: string;

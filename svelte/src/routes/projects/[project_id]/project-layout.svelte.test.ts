@@ -3,14 +3,14 @@ import { beforeEach, expect, test, vi } from 'vitest';
 import { QueryClient } from '@tanstack/svelte-query';
 
 const { get, put } = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn() }));
-vi.mock('$lib/api/client', () => ({ api: { GET: get, PUT: put, POST: vi.fn() } }));
+vi.mock('#lib/api/client.js', () => ({ api: { GET: get, PUT: put, POST: vi.fn() } }));
 vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
 // Reactive address — the layout's only input. See pageMock.svelte.ts.
 vi.mock('$app/state', async () => await import('./pageMock.svelte'));
 
 import Harness from './ProjectLayoutTestHarness.svelte';
 import { setUrl } from './pageMock.svelte';
-import { projectStore } from '$lib/stores/project.svelte';
+import { projectStore } from '#lib/stores/project.svelte.js';
 
 /** A draft response whose name identifies the project it belongs to. */
 const draftFor = (id: string) => ({

@@ -1,4 +1,4 @@
-import type { RegionInput } from '$lib/api/queries';
+import type { RegionInput } from '#lib/api/queries.js';
 
 /** A region is complete enough to *preview* once it has the minimum its kind
  *  needs — so a fresh (empty) project doesn't auto-fire a failing preview.

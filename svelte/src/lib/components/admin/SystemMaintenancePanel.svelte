@@ -1,15 +1,15 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
-	import { withRecentMfa } from '$lib/admin/recentMfa.svelte';
-	import { api } from '$lib/api/client';
-	import { queryKeys } from '$lib/api/queryKeys';
-	import type { components } from '$lib/api/schema';
-	import { problemMessage } from '$lib/api/submit';
-	import { Button } from '$lib/components/ui/button';
-	import ConfirmDialog from '$lib/components/ui/confirm-dialog/ConfirmDialog.svelte';
-	import { Spinner } from '$lib/components/ui/spinner';
-	import { resetAllClientState } from '$lib/stores/resetAll';
-	import { formatBytes } from '$lib/utils';
+	import { withRecentMfa } from '#lib/admin/recentMfa.svelte.js';
+	import { api } from '#lib/api/client.js';
+	import { queryKeys } from '#lib/api/queryKeys.js';
+	import type { components } from '#lib/api/schema.js';
+	import { problemMessage } from '#lib/api/submit.js';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import ConfirmDialog from '#lib/components/ui/confirm-dialog/ConfirmDialog.svelte';
+	import { Spinner } from '#lib/components/ui/spinner/index.js';
+	import { resetAllClientState } from '#lib/stores/resetAll.js';
+	import { formatBytes } from '#lib/utils.js';
 	import { useQueryClient } from '@tanstack/svelte-query';
 	import { Database, RefreshCw, Trash2 } from '@lucide/svelte';
 	import { onMount } from 'svelte';

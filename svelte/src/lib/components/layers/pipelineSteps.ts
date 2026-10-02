@@ -7,7 +7,7 @@
 // fall back to a humanized key with no description — the checklist still
 // renders, it just omits the explanatory line.
 
-import { rankIn } from '$lib/utils';
+import { rankIn } from '#lib/utils.js';
 
 export type StepInfo = {
 	/** Short display name, e.g. "Street network". */

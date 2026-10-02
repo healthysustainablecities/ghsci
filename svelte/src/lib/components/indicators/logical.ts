@@ -10,9 +10,9 @@
 // parameters live on individual slugs (a walk threshold on the score, a snapping
 // rule on the distance producer, percent-vs-fraction on the grid rollup).
 import type { Component } from 'svelte';
-import type { IndicatorListItem } from '$lib/api/indicators';
+import type { IndicatorListItem } from '#lib/api/indicators.js';
 import { familyKey, familyLabel, familyIcon, familyRank } from './families';
-import { compareText } from '$lib/utils';
+import { compareText } from '#lib/utils.js';
 
 export type FamilyGroup = {
 	key: string;

@@ -9,7 +9,7 @@
 // key (e.g. `layers(projectId)`) and the broader PREFIX that `invalidateQueries`
 // matches against (e.g. `layersAll()` / `layerGeojsonForProject(projectId)`,
 // since TanStack invalidation matches by key prefix).
-import type { RegionInput } from '$lib/api/queries';
+import type { RegionInput } from '#lib/api/queries.js';
 
 export const queryKeys = {
 	projects: () => ['projects'] as const,

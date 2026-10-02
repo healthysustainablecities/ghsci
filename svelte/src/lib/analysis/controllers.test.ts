@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { LayerManifestEntry } from '$lib/api/layers';
+import type { LayerManifestEntry } from '#lib/api/layers.js';
 import { seedAnalysisLayers } from './layersController.svelte';
 import { paintedValues } from './resultsController.svelte';
 

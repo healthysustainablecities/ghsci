@@ -9,8 +9,8 @@
 // reloads on login.
 
 import type { QueryClient } from '@tanstack/svelte-query';
-import { recentMfa } from '$lib/admin/recentMfa.svelte';
-import { workflowActivity } from '$lib/workflow/activity.svelte';
+import { recentMfa } from '#lib/admin/recentMfa.svelte.js';
+import { workflowActivity } from '#lib/workflow/activity.svelte.js';
 import { analysisPanels } from './analysisPanels.svelte';
 import { onboardingStore } from './onboarding.svelte';
 import { prefsStore } from './preferences.svelte';

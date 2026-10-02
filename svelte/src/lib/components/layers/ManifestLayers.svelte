@@ -15,12 +15,12 @@
 	import { FeatureState, Popup } from 'svelte-maplibre-gl';
 	import GeoJsonLayer from './GeoJsonLayer.svelte';
 	import MvtLayer from './MvtLayer.svelte';
-	import AoiLayer from '$lib/components/map/AoiLayer.svelte';
+	import AoiLayer from '#lib/components/map/AoiLayer.svelte';
 	import { CATALOG_BY_SLUG, paintLayerIds, tooltipFor } from './layerCatalog';
 	import type { RenderKind } from './paint';
-	import FeatureTooltip from '$lib/components/map/FeatureTooltip.svelte';
-	import { createFeatureHover } from '$lib/components/map/featureHover.svelte';
-	import type { LayerManifestEntry } from '$lib/api/layers';
+	import FeatureTooltip from '#lib/components/map/FeatureTooltip.svelte';
+	import { createFeatureHover } from '#lib/components/map/featureHover.svelte.js';
+	import type { LayerManifestEntry } from '#lib/api/layers.js';
 
 	type VisibleLayer = LayerManifestEntry & { visible: boolean };
 

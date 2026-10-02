@@ -2,7 +2,7 @@
 	import type { Component } from 'svelte';
 	import type { HTMLAttributes } from 'svelte/elements';
 	import { type VariantProps, tv } from 'tailwind-variants';
-	import { cn, type WithElementRef } from '$lib/utils';
+	import { cn, type WithElementRef } from '#lib/utils.js';
 
 	export type InlineMessageVariant = 'info' | 'warning' | 'error' | 'success';
 

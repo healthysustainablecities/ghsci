@@ -1,6 +1,6 @@
 # GHSCI web application
 
-The GHSCI web client is a SvelteKit 2 application written for Svelte 5 runes,
+The GHSCI web client is a SvelteKit 3 application written for Svelte 5 runes,
 with an owned shadcn-svelte UI layer, TanStack Svelte Query server state,
 generated OpenAPI types, MapLibre and PMTiles.
 
@@ -65,13 +65,13 @@ the supported application boundary.
 ## User-facing strings
 
 Paraglide is configured in `project.inlang/`; `messages/en.json` is the source
-catalog and `$lib/paraglide` is generated output.
+catalog and `#lib/paraglide` is generated output.
 
 Any user-facing string in a file being changed should become a Paraglide message:
 
 - use a snake-case key prefixed by surface;
 - use placeholders for interpolation;
-- import the generated message from `$lib/paraglide/messages`;
+- import the generated message from `#lib/paraglide/messages.js`;
 - do not translate API enum values, test IDs or internal diagnostic codes.
 
 The single current locale is English. Do not machine-translate a second locale.

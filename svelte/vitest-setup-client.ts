@@ -1,7 +1,7 @@
 // Client (browser-mode) test setup.
 //
 // One browser context serves many test files, so `localStorage` survives from
-// one file to the next. That matters because `$lib/stores/project.svelte`
+// one file to the next. That matters because `#lib/stores/project.svelte`
 // builds its store singleton at *import* time, and that constructor starts an
 // unawaited `hydrate()` whenever it finds a resume pointer. A pointer left
 // behind by an earlier file therefore makes the next file to import the module

@@ -6,17 +6,17 @@
 	// an address of its own (`/projects/{id}`), so this route has one job — and the
 	// localStorage pointer demotes from "the open project" to a resume hint used
 	// only here, which is what lets two tabs hold two different projects.
-	import { afterNavigate, goto, replaceState } from '$app/navigation';
+	import { afterNavigate, goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { useQueryClient } from '@tanstack/svelte-query';
-	import { awaitProjectDeletion, deleteProjectAndReconcile } from '$lib/api/projectActions';
-	import { queryKeys } from '$lib/api/queryKeys';
-	import { instantiateTemplate, projectsQueryOptions } from '$lib/api/queries';
-	import { problemOf } from '$lib/api/submit';
-	import ProjectSelector from '$lib/components/project/ProjectSelector.svelte';
-	import { projectPath } from '$lib/nav/paths';
-	import { readPointer } from '$lib/stores/project/persistence';
-	import { projectStore, type ProjectCreateInput } from '$lib/stores/project.svelte';
+	import { awaitProjectDeletion, deleteProjectAndReconcile } from '#lib/api/projectActions.js';
+	import { queryKeys } from '#lib/api/queryKeys.js';
+	import { instantiateTemplate, projectsQueryOptions } from '#lib/api/queries.js';
+	import { problemOf } from '#lib/api/submit.js';
+	import ProjectSelector from '#lib/components/project/ProjectSelector.svelte';
+	import { projectPath } from '#lib/nav/paths.js';
+	import { readPointer } from '#lib/stores/project/persistence.js';
+	import { projectStore, type ProjectCreateInput } from '#lib/stores/project.svelte.js';
 
 	let selectorError = $state<string | null>(null);
 	let deleteError = $state<string | null>(null);
@@ -27,7 +27,9 @@
 	// to the project the user last had open. This is the ONLY consumer of the
 	// pointer now — every other surface reads the id from the URL.
 	let initialIntentHandled = false;
-	afterNavigate(() => {
+
+	afterNavigate(({ shallow }) => {
+		if (shallow) return;
 		if (initialIntentHandled) return;
 		initialIntentHandled = true;
 		const managing =
@@ -48,7 +50,7 @@
 					try {
 						const list = await queryClient.ensureQueryData(projectsQueryOptions());
 						if (list.some((p) => p.project_id === pointer)) {
-							await goto(projectPath(pointer), { replaceState: true });
+							await goto(projectPath(pointer), { replace: true });
 							return;
 						}
 					} catch {
@@ -69,7 +71,7 @@
 		// Navigation APIs are only valid after the client router has mounted; an
 		// eager effect here threw before the projects query could settle and left
 		// the page loading.
-		replaceState('/', {});
+		goto('/', { shallow: true, replace: true });
 	});
 
 	// Each handler navigates into the project ONLY on success; on failure it keeps

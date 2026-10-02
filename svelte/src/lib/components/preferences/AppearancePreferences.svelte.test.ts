@@ -1,7 +1,7 @@
 import { render } from 'vitest-browser-svelte';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import AppearancePreferences from './AppearancePreferences.svelte';
-import { themeStore } from '$lib/stores/theme.svelte';
+import { themeStore } from '#lib/stores/theme.svelte.js';
 
 // The store itself is covered by theme.svelte.test.ts; this covers the wiring —
 // that the control drives `setMode` (not a `bind:`, which would move the UI

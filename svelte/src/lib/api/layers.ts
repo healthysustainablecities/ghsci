@@ -2,19 +2,19 @@
 // bbox (for the initial fit), and per-layer GeoJSON (lazy — only fetched while a
 // layer is toggled on, since the rendering component mounts/unmounts per layer).
 import type * as GeoJSON from 'geojson';
-import { browser } from '$app/environment';
+import { browser } from '$app/env';
 import { createQuery } from '@tanstack/svelte-query';
-import { api } from '$lib/api/client';
-import { queryKeys } from '$lib/api/queryKeys';
-import { unwrap } from '$lib/api/submit';
-import type { components } from '$lib/api/schema';
+import { api } from '#lib/api/client.js';
+import { queryKeys } from '#lib/api/queryKeys.js';
+import { unwrap } from '#lib/api/submit.js';
+import type { components } from '#lib/api/schema.js';
 
 // These mirror the backend response models 1:1, so source them from the generated
 // OpenAPI client (`components['schemas']`) rather than re-declaring them — that way
 // they can't silently drift from the API. Field-level semantics live on the Pydantic
 // models in `api/layers_service.py`. A layer entry carries only `choropleth_attribute`
 // (which attribute it's a choropleth on); CLASSIFICATION is owned by the frontend
-// (`$lib/choropleth`), computed client-side from the per-feature values.
+// (`#lib/choropleth/index.js`), computed client-side from the per-feature values.
 export type LayerManifestEntry = components['schemas']['LayerManifestEntry'];
 export type LayerTransport = LayerManifestEntry['transport'];
 export type LastRun = components['schemas']['LastRun'];

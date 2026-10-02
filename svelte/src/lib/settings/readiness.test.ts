@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { getProjectReadiness, settingsGuideForConfigPath } from './readiness';
-import type { ProjectDraftConfig } from '$lib/stores/project.svelte';
+import type { ProjectDraftConfig } from '#lib/stores/project.svelte.js';
 
 function baseConfig(): ProjectDraftConfig {
 	return {
