@@ -1,8 +1,10 @@
 import { defineConfig, devices } from '@playwright/test';
 
-const e2ePort = Number(process.env.GHSCI_E2E_PORT ?? '5180');
 const live = process.env.GHSCI_E2E_MODE === 'live';
-const localOrigin = `http://localhost:${e2ePort}`;
+// The deterministic tier runs on the production build, on its own port, so a dev
+// server left running on 5180 is never mistaken for the build under test.
+const e2ePort = Number(process.env.GHSCI_E2E_PORT ?? (live ? '5180' : '4173'));
+const localOrigin = live ? `http://localhost:${e2ePort}` : `http://127.0.0.1:${e2ePort}`;
 const e2eOrigin = live ? (process.env.GHSCI_E2E_BASE_URL ?? localOrigin) : localOrigin;
 
 // Tier 3 of the frontend testing model in `docs/architecture/18_FRONTEND_ARCHITECTURE.md`
@@ -19,7 +21,7 @@ const e2eOrigin = live ? (process.env.GHSCI_E2E_BASE_URL ?? localOrigin) : local
 //   * CSP violations from a dependency fetching a stylesheet off a CDN.
 //   * A route load firing a mutation (the auto-apply this work removed).
 //
-// Default mode uses frozen HTTP-boundary fixtures and starts Vite itself. Live
+// Default mode uses frozen HTTP-boundary fixtures and serves the production build. Live
 // mode (`npm run test:e2e:live`) reads a published project from a real API. The
 // no-skips reporter makes missing evidence fail in both modes.
 export default defineConfig({
@@ -36,7 +38,10 @@ export default defineConfig({
 	fullyParallel: false,
 	workers: 1,
 	forbidOnly: !!process.env.CI,
+	// One retry, so a failure leaves a trace. A test that then passes still fails
+	// the run: a flaky journey is a finding.
 	retries: process.env.CI ? 1 : 0,
+	failOnFlakyTests: !!process.env.CI,
 	reporter: [
 		...(process.env.CI ? ([['github']] as const) : []),
 		['list'],
@@ -69,17 +74,19 @@ export default defineConfig({
 				}
 			],
 	// A remote target (GHSCI_E2E_BASE_URL) must NEVER fall back to launching a
-	// local vite: if the deployment is down, that is the finding — not a reason
-	// to silently test a dev server instead. The webServer exists only for the
-	// localhost default.
+	// local server: if the deployment is down, that is the finding — not a reason
+	// to silently test something else. Live mode against localhost needs the dev
+	// server's API proxy; the deterministic tier mocks the API and serves the
+	// production build exactly as nginx would.
 	webServer:
 		live && process.env.GHSCI_E2E_BASE_URL
 			? undefined
 			: {
-					command: `npm run dev -- --port ${e2ePort} --strictPort`,
+					command: live
+						? `npm run dev -- --port ${e2ePort} --strictPort`
+						: `npm run build && node scripts/serve-build.mjs ${e2ePort}`,
 					url: e2eOrigin,
-					// A dev server is usually already up while working; don't fight it.
-					reuseExistingServer: true,
-					timeout: 120_000
+					reuseExistingServer: !process.env.CI,
+					timeout: 180_000
 				}
 });

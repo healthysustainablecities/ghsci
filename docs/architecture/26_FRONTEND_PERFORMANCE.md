@@ -58,10 +58,18 @@ candidate under the same Node major in one CI job; a stored report from another
 machine is evidence, not a relative gate.
 The companion
 [`baselines/frontend-phase0-94c9bb8684c0.md`](baselines/frontend-phase0-94c9bb8684c0.md)
-records the pre-fixture checks, warnings and structural observations. Browser
-evidence is now attached to every deterministic Playwright result as
-`browser-performance.json`; its paired automated WCAG evidence is
-`accessibility.json`.
+records the pre-fixture checks, warnings and structural observations.
+
+Every deterministic Playwright result carries two pieces of evidence. The
+journeys run on the production build, served the way nginx serves it.
+
+- `browser-performance.json` records:
+  - CLS, LCP and INP from `web-vitals`, with their attribution (the element
+    behind the largest shift, the LCP element, the slowest interaction);
+  - the Long Animation Frames, with the script behind each;
+  - navigation timing, request count, DOM size and heap;
+  - the commit and the fixture.
+- `accessibility.json` is the paired automated WCAG evidence.
 
 ## Initial budgets
 
@@ -110,7 +118,7 @@ At the 75th percentile on the supported production device/network profile:
 
 - LCP ≤ 2.5 s;
 - INP ≤ 200 ms;
-- CLS ≤ 0.1;
+- CLS ≤ 0.1, which every deterministic journey is also held to;
 - no metric-switch main-thread task > 50 ms;
 - an obsolete values request begins cancellation within 100 ms of a new choice;
 - ten alternating metric switches do not produce monotonically retained heap;
@@ -137,7 +145,15 @@ An output that differs outside its contract does not receive a performance score
 
 - Required browser fixtures missing: **fail**, never skip.
 - Unexpected skipped product test: **fail**.
-- Serious or critical automated accessibility violation: **fail**.
+- A product test that passes only on retry: **fail**. The one retry exists to
+  record a trace.
+- Any automated WCAG 2.2 A/AA violation: **fail**. Impact ranks remediation
+  priority; it does not make a conformance failure optional.
+- A page error, or a console error not on the journey's reasoned allow-list:
+  **fail**.
+- An API call the deterministic fixture does not answer: **fail**. The page would
+  render it as an empty state, and the journey would pass without exercising it.
+- A journey's CLS above 0.1: **fail**.
 - Bundle regression above the active budget: **fail**.
 - Browser performance result without enough trials: inconclusive and **fail the
   qualification**, not necessarily the ordinary unit-test job.
