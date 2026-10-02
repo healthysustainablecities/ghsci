@@ -28,7 +28,7 @@
 		{sideOffset}
 		data-slot="dropdown-menu-content"
 		class={cn(
-			'bg-popover text-popover-foreground z-50 min-w-40 overflow-hidden rounded-md border p-1 shadow-md',
+			'bg-popover text-popover-foreground z-50 max-h-(--bits-dropdown-menu-content-available-height) min-w-40 overflow-x-hidden overflow-y-auto rounded-md border p-1 shadow-md',
 			className
 		)}
 	>

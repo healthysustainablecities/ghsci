@@ -175,19 +175,19 @@
 				>
 					<DropdownMenu.Item
 						onSelect={() => void onAction?.()}
-						class="data-highlighted:bg-accent data-highlighted:text-accent-foreground flex cursor-pointer flex-col items-start rounded-md px-2 py-1.5 text-sm outline-none"
+						class="data-highlighted:bg-accent data-highlighted:text-accent-foreground flex cursor-pointer flex-col items-start rounded-md px-2 py-1.5 text-sm"
 					>
 						<span class="font-medium">Run complete workflow</span>
 					</DropdownMenu.Item>
-					<DropdownMenu.Separator class="bg-border my-1 h-px" />
+					<DropdownMenu.Separator />
 					{#if onCheckForUpdates}
 						<DropdownMenu.Item
 							onSelect={() => void onCheckForUpdates?.()}
-							class="data-highlighted:bg-accent data-highlighted:text-accent-foreground flex cursor-pointer items-center rounded-md px-2 py-1.5 text-sm outline-none"
+							class="data-highlighted:bg-accent data-highlighted:text-accent-foreground flex cursor-pointer items-center rounded-md px-2 py-1.5 text-sm"
 						>
 							<span class="font-medium">Check for source updates</span>
 						</DropdownMenu.Item>
-						<DropdownMenu.Separator class="bg-border my-1 h-px" />
+						<DropdownMenu.Separator />
 					{/if}
 
 					{#each phaseActions as phase (phase.key)}
@@ -195,7 +195,7 @@
 							disabled={phase.action?.disabled}
 							onSelect={() => runPhase(phase)}
 							title={phase.action?.title}
-							class="data-highlighted:bg-accent data-highlighted:text-accent-foreground data-disabled:pointer-events-none data-disabled:opacity-50 flex cursor-pointer flex-col items-start rounded-md px-2 py-1.5 text-sm outline-none"
+							class="data-highlighted:bg-accent data-highlighted:text-accent-foreground data-disabled:pointer-events-none data-disabled:opacity-50 flex cursor-pointer flex-col items-start rounded-md px-2 py-1.5 text-sm"
 						>
 							<span class="font-medium">{phase.action?.label}</span>
 						</DropdownMenu.Item>
