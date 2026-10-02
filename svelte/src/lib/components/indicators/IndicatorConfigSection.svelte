@@ -1,7 +1,7 @@
 <script lang="ts">
 	// One collapsible family card in the settings editor: a header (icon, name,
 	// indicator count, "N customised") over the family's IndicatorConfigRow list.
-	import { projectStore, type IndicatorsCfg } from '$lib/stores/project.svelte';
+	import { projectStore, type IndicatorsCfg } from '#lib/stores/project.svelte.js';
 	import FamilyCard from './FamilyCard.svelte';
 	import IndicatorConfigRow from './IndicatorConfigRow.svelte';
 	import type { FamilyGroup } from './logical';

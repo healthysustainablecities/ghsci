@@ -1,6 +1,6 @@
 <script lang="ts">
-	import ConfigSection from '$lib/components/config/ConfigSection.svelte';
-	import GtfsSourceEditor from '$lib/components/gtfs/GtfsSourceEditor.svelte';
+	import ConfigSection from '#lib/components/config/ConfigSection.svelte';
+	import GtfsSourceEditor from '#lib/components/gtfs/GtfsSourceEditor.svelte';
 </script>
 
 <ConfigSection

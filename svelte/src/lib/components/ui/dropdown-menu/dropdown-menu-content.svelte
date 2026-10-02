@@ -3,7 +3,7 @@
 	// `overflow-x-auto` wrapper is not clipped by it — the reason a row-actions
 	// menu needs a portal at all.
 	import { DropdownMenu as DropdownMenuPrimitive } from 'bits-ui';
-	import { cn } from '$lib/utils.js';
+	import { cn } from '#lib/utils.js';
 	import type { Snippet } from 'svelte';
 
 	let {

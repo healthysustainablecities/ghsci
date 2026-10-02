@@ -1,8 +1,8 @@
 <script lang="ts">
 	import { Check, ChevronsUpDown, Search } from '@lucide/svelte';
-	import * as Command from '$lib/components/ui/command';
-	import * as Popover from '$lib/components/ui/popover';
-	import { cn, compareText } from '$lib/utils';
+	import * as Command from '#lib/components/ui/command/index.js';
+	import * as Popover from '#lib/components/ui/popover/index.js';
+	import { cn, compareText } from '#lib/utils.js';
 
 	export type CountryOption = {
 		code: string;

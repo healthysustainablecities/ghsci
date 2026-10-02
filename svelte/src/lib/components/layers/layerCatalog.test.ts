@@ -15,10 +15,10 @@ import {
 	tileSourceUrls,
 	tooltipFor
 } from './layerCatalog';
-import { fieldRow } from '$lib/components/map/tooltip';
-import type { LayerManifestEntry } from '$lib/api/layers';
-import { defaultProjectDraft } from '$lib/stores/project/defaults';
-import type { ThresholdCfg } from '$lib/stores/project/types';
+import { fieldRow } from '#lib/components/map/tooltip.js';
+import type { LayerManifestEntry } from '#lib/api/layers.js';
+import { defaultProjectDraft } from '#lib/stores/project/defaults.js';
+import type { ThresholdCfg } from '#lib/stores/project/types.js';
 
 const prefs = (layers: MapPrefs['layers'] = {}): MapPrefs => ({ ...DEFAULT_PREFS, layers });
 

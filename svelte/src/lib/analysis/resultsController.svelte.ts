@@ -1,20 +1,23 @@
-import { catalogMetricsQuery } from '$lib/api/metrics';
-import type { LayerManifestEntry } from '$lib/api/layers';
-import { resultValuesQuery } from '$lib/api/results';
-import type { ValueColumns, ValueSummary } from '$lib/api/valuesTransport';
+import { catalogMetricsQuery } from '#lib/api/metrics.js';
+import type { LayerManifestEntry } from '#lib/api/layers.js';
+import { resultValuesQuery } from '#lib/api/results.js';
+import type { ValueColumns, ValueSummary } from '#lib/api/valuesTransport.js';
 import type {
 	ArtifactStatus,
 	ProjectWorkspaceManifest,
 	WorkspaceIndicatorDescriptor
-} from '$lib/api/workspace';
-import { HeldFrame } from '$lib/async/heldFrame.svelte';
-import { choroplethScale, fixedScaleFor, scaleNote } from '$lib/choropleth';
-import { overviewNoteKind } from '$lib/choropleth/overviewNote';
-import { buildPickableMetrics, type PickableMetric } from '$lib/components/analysis/indicatorModel';
-import { paletteRamp } from '$lib/components/layers/palettes';
-import * as msg from '$lib/paraglide/messages';
-import { prefsStore } from '$lib/stores/preferences.svelte';
-import { ResultsSelection } from '$lib/stores/resultsSelection.svelte';
+} from '#lib/api/workspace.js';
+import { HeldFrame } from '#lib/async/heldFrame.svelte.js';
+import { choroplethScale, fixedScaleFor, scaleNote } from '#lib/choropleth/index.js';
+import { overviewNoteKind } from '#lib/choropleth/overviewNote.js';
+import {
+	buildPickableMetrics,
+	type PickableMetric
+} from '#lib/components/analysis/indicatorModel.js';
+import { paletteRamp } from '#lib/components/layers/palettes.js';
+import * as msg from '#lib/paraglide/messages.js';
+import { prefsStore } from '#lib/stores/preferences.svelte.js';
+import { ResultsSelection } from '#lib/stores/resultsSelection.svelte.js';
 import { SvelteMap } from 'svelte/reactivity';
 
 type PublishedIndicators = Pick<

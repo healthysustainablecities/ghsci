@@ -1,18 +1,18 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
-	import { api } from '$lib/api/client';
-	import { queryKeys } from '$lib/api/queryKeys';
-	import { deleteProjectAndReconcile } from '$lib/api/projectActions';
-	import { projectIndicatorsQuery } from '$lib/api/indicators';
-	import { layersManifestQuery } from '$lib/api/layers';
-	import type { components } from '$lib/api/schema';
-	import { problemMessage } from '$lib/api/submit';
-	import ConfigSection from '$lib/components/config/ConfigSection.svelte';
-	import { Button } from '$lib/components/ui/button';
-	import ConfirmDialog from '$lib/components/ui/confirm-dialog/ConfirmDialog.svelte';
-	import { projectStore } from '$lib/stores/project.svelte';
+	import { api } from '#lib/api/client.js';
+	import { queryKeys } from '#lib/api/queryKeys.js';
+	import { deleteProjectAndReconcile } from '#lib/api/projectActions.js';
+	import { projectIndicatorsQuery } from '#lib/api/indicators.js';
+	import { layersManifestQuery } from '#lib/api/layers.js';
+	import type { components } from '#lib/api/schema.js';
+	import { problemMessage } from '#lib/api/submit.js';
+	import ConfigSection from '#lib/components/config/ConfigSection.svelte';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import ConfirmDialog from '#lib/components/ui/confirm-dialog/ConfirmDialog.svelte';
+	import { projectStore } from '#lib/stores/project.svelte.js';
 	import { RefreshCw, RotateCcw, Trash2 } from '@lucide/svelte';
-	import { Spinner } from '$lib/components/ui/spinner';
+	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import { toast } from 'svelte-sonner';
 	import { useQueryClient } from '@tanstack/svelte-query';
 

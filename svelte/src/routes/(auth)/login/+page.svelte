@@ -3,16 +3,17 @@
 	// render in-page — the 401 middleware excludes /auth/* so a wrong password
 	// does not bounce us away mid-attempt.
 	import { goto } from '$app/navigation';
+	import { match } from '$app/paths';
 	import { page } from '$app/state';
-	import { api } from '$lib/api/client';
-	import { oauthFailureMessage } from '$lib/auth/oauthErrors';
-	import ProviderButtons from '$lib/components/auth/ProviderButtons.svelte';
-	import RequestAccessForm from '$lib/components/auth/RequestAccessForm.svelte';
-	import { Button } from '$lib/components/ui/button';
-	import { InlineMessage } from '$lib/components/ui/inline-message';
-	import { Input } from '$lib/components/ui/input';
-	import { Label } from '$lib/components/ui/label';
-	import { authStore } from '$lib/stores/auth.svelte';
+	import { api } from '#lib/api/client.js';
+	import { oauthFailureMessage } from '#lib/auth/oauthErrors.js';
+	import ProviderButtons from '#lib/components/auth/ProviderButtons.svelte';
+	import RequestAccessForm from '#lib/components/auth/RequestAccessForm.svelte';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
+	import { Input } from '#lib/components/ui/input/index.js';
+	import { Label } from '#lib/components/ui/label/index.js';
+	import { authStore } from '#lib/stores/auth.svelte.js';
 	import { onMount } from 'svelte';
 	import { encode } from 'uqr';
 
@@ -77,6 +78,13 @@
 		return next && next.startsWith('/') && !next.startsWith('//') ? next : '/';
 	}
 
+	// `goto` rejects an address that matches no route, and `next` is whichever
+	// address sent the visitor here, typos included.
+	async function continueToNext(): Promise<void> {
+		const next = nextTarget();
+		await goto((await match(next)) ? next : '/');
+	}
+
 	async function submitPassword(event: SubmitEvent) {
 		event.preventDefault();
 		error = null;
@@ -94,7 +102,7 @@
 			await beginTotp();
 			return;
 		}
-		await goto(nextTarget());
+		await continueToNext();
 	}
 
 	async function submitTotp(event: SubmitEvent) {
@@ -110,7 +118,7 @@
 			return;
 		}
 		authStore.setUser(data);
-		await goto(nextTarget());
+		await continueToNext();
 	}
 </script>
 

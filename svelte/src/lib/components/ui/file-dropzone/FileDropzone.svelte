@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { cn, formatBytes } from '$lib/utils';
+	import { cn, formatBytes } from '#lib/utils.js';
 
 	function extensionOf(name: string): string {
 		const i = name.lastIndexOf('.');

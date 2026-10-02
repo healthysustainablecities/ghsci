@@ -3,11 +3,11 @@ import { beforeEach, expect, test, vi } from 'vitest';
 import { QueryClient } from '@tanstack/svelte-query';
 
 const { post } = vi.hoisted(() => ({ post: vi.fn() }));
-vi.mock('$lib/api/client', () => ({
+vi.mock('#lib/api/client.js', () => ({
 	api: { POST: post, PUT: vi.fn(), GET: vi.fn() }
 }));
 
-import Harness from '$lib/test/EditorQueryHarness.svelte';
+import Harness from '#lib/test/EditorQueryHarness.svelte';
 import PlaceSearch from './PlaceSearch.svelte';
 
 const CANDIDATE = {

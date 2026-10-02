@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { IndicatorListItem } from '$lib/api/indicators';
+import type { IndicatorListItem } from '#lib/api/indicators.js';
 import { indicatorState } from './logical';
 
 function item(partial: Partial<IndicatorListItem> & { slug: string }): IndicatorListItem {

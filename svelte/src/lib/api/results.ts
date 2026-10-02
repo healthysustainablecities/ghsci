@@ -5,15 +5,15 @@
 // choropleth + chart. Fetched as the binary columns transport (valuesTransport.ts),
 // not JSON: at metro scale the JSON map's uuid keys alone are several MB per
 // metric switch, and JSON cannot carry NaN.
-import { browser } from '$app/environment';
+import { browser } from '$app/env';
 import { createQuery } from '@tanstack/svelte-query';
-import { queryKeys } from '$lib/api/queryKeys';
+import { queryKeys } from '#lib/api/queryKeys.js';
 import {
 	fetchValueColumns,
 	fetchValueSummary,
 	type ValueColumns,
 	type ValueSummary
-} from '$lib/api/valuesTransport';
+} from '#lib/api/valuesTransport.js';
 
 export type { ValueColumns, ValueSummary };
 export type ResultValues = ValueColumns | ValueSummary;

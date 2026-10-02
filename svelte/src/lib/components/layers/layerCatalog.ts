@@ -10,7 +10,11 @@
 // display concern and live only here.
 import { choroplethFillPaint, circlePaint, fillPaint, linePaint } from './paint';
 import { paletteRamp } from './palettes';
-import { choroplethScale, type Classification, type ChoroplethScale } from '$lib/choropleth';
+import {
+	choroplethScale,
+	type Classification,
+	type ChoroplethScale
+} from '#lib/choropleth/index.js';
 import type {
 	LayerStyleOverride,
 	MapPrefs,
@@ -18,10 +22,10 @@ import type {
 	RenderKind,
 	ResolvedLayerStyle
 } from './paint';
-import type { LayerManifestEntry } from '$lib/api/layers';
+import type { LayerManifestEntry } from '#lib/api/layers.js';
 import type { FilterSpecification } from 'maplibre-gl';
-import type { ProjectDraftConfig } from '$lib/stores/project.svelte';
-import { fmt, type TooltipDescriptor } from '$lib/components/map/tooltip';
+import type { ProjectDraftConfig } from '#lib/stores/project.svelte.js';
+import { fmt, type TooltipDescriptor } from '#lib/components/map/tooltip.js';
 
 /** The resolved display cutoff for a choropleth layer: show cells whose value is
  *  `> min` (inclusive=false) or `>= min` (inclusive=true). Produced by

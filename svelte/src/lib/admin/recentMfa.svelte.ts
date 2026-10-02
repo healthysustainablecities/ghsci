@@ -1,4 +1,4 @@
-import { api } from '$lib/api/client';
+import { api } from '#lib/api/client.js';
 
 // Re-verification for the recent-MFA window (§4.9).
 //

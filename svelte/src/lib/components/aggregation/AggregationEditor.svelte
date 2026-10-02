@@ -1,12 +1,16 @@
 <script lang="ts">
-	import { Label } from '$lib/components/ui/label';
-	import { SelectField } from '$lib/components/ui/select';
-	import { Input } from '$lib/components/ui/input';
-	import { InlineMessage } from '$lib/components/ui/inline-message';
-	import { numberOrNull } from '$lib/utils';
-	import { projectStore, disabledThreshold } from '$lib/stores/project.svelte';
-	import { catalogGridsQuery, regionGridEstimateQuery, type RegionInput } from '$lib/api/queries';
-	import { gridEstimateInput, type GridLattice } from '$lib/region/gridEstimate';
+	import { Label } from '#lib/components/ui/label/index.js';
+	import { SelectField } from '#lib/components/ui/select/index.js';
+	import { Input } from '#lib/components/ui/input/index.js';
+	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
+	import { numberOrNull } from '#lib/utils.js';
+	import { projectStore, disabledThreshold } from '#lib/stores/project.svelte.js';
+	import {
+		catalogGridsQuery,
+		regionGridEstimateQuery,
+		type RegionInput
+	} from '#lib/api/queries.js';
+	import { gridEstimateInput, type GridLattice } from '#lib/region/gridEstimate.js';
 
 	// The aggregation support — the analysis lattice every grid-grain result
 	// reports on (backend: project_config.aggregation, a discriminated union on

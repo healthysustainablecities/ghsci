@@ -1,14 +1,14 @@
 import { render } from 'vitest-browser-svelte';
 import { beforeEach, expect, test, vi } from 'vitest';
 
-vi.mock('$lib/api/client', () => ({
+vi.mock('#lib/api/client.js', () => ({
 	api: {
 		PUT: vi.fn().mockResolvedValue({ error: undefined }),
 		POST: vi.fn().mockResolvedValue({ data: undefined, error: undefined }),
 		GET: vi.fn().mockResolvedValue({ data: undefined, error: undefined, response: { status: 200 } })
 	}
 }));
-vi.mock('$lib/api/queries', () => ({
+vi.mock('#lib/api/queries.js', () => ({
 	catalogEnumsQuery: () => ({
 		data: {
 			countries: [
@@ -20,7 +20,7 @@ vi.mock('$lib/api/queries', () => ({
 }));
 
 import GeneralSettingsPage from './+page.svelte';
-import { projectStore } from '$lib/stores/project.svelte';
+import { projectStore } from '#lib/stores/project.svelte.js';
 
 beforeEach(() => {
 	projectStore.id = 'project-1';

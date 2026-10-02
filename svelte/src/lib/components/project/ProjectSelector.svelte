@@ -1,12 +1,12 @@
 <script lang="ts">
-	import { catalogEnumsQuery, projectsQuery } from '$lib/api/queries';
-	import ProjectCreateForm from '$lib/components/project/ProjectCreateForm.svelte';
-	import ProjectList, { type ProjectRow } from '$lib/components/project/ProjectList.svelte';
-	import TemplateCatalog from '$lib/components/project/TemplateCatalog.svelte';
-	import { buttonVariants } from '$lib/components/ui/button';
-	import { LoadingState } from '$lib/components/ui/loading-state';
-	import { type ProjectCreateInput } from '$lib/stores/project.svelte';
-	import { cn } from '$lib/utils';
+	import { catalogEnumsQuery, projectsQuery } from '#lib/api/queries.js';
+	import ProjectCreateForm from '#lib/components/project/ProjectCreateForm.svelte';
+	import ProjectList, { type ProjectRow } from '#lib/components/project/ProjectList.svelte';
+	import TemplateCatalog from '#lib/components/project/TemplateCatalog.svelte';
+	import { buttonVariants } from '#lib/components/ui/button/index.js';
+	import { LoadingState } from '#lib/components/ui/loading-state/index.js';
+	import { type ProjectCreateInput } from '#lib/stores/project.svelte.js';
+	import { cn } from '#lib/utils.js';
 	import { RefreshCw, X } from '@lucide/svelte';
 
 	// ONE screen: what you own, then how to make a new one, then the catalog you

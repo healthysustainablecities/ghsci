@@ -5,7 +5,7 @@
 	import type { UiSchemaRoot } from '@sjsf/form';
 
 	import * as formTheme from './formTheme';
-	import { projectStore } from '$lib/stores/project.svelte';
+	import { projectStore } from '#lib/stores/project.svelte.js';
 
 	let {
 		section,

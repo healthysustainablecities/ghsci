@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { type ComponentProps } from 'svelte';
-	import DeferredComponent from '$lib/components/DeferredComponent.svelte';
-	import { Skeleton } from '$lib/components/ui/skeleton';
+	import DeferredComponent from '#lib/components/DeferredComponent.svelte';
+	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import type GraduatedLegendImplementation from './GraduatedLegendImplementation.svelte';
 
 	type Props = ComponentProps<typeof GraduatedLegendImplementation>;

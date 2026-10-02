@@ -1,5 +1,5 @@
-import type { RegionInput } from '$lib/api/queries';
-import { regionPreviewable } from '$lib/region/previewable';
+import type { RegionInput } from '#lib/api/queries.js';
+import { regionPreviewable } from '#lib/region/previewable.js';
 
 /** A registered canonical lattice, as the grid catalog serves it. The endpoint
  *  has no generated response model, so this is the documented boundary type. */

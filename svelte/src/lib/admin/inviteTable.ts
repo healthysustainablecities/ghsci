@@ -8,9 +8,9 @@
 // reached these rows — a server field could be added, renamed or removed and
 // `npm run check` would say nothing. One definition, taken from `schema.d.ts`.
 
-import { api } from '$lib/api/client';
-import { problemMessage } from '$lib/api/submit';
-import type { components } from '$lib/api/schema';
+import { api } from '#lib/api/client.js';
+import { problemMessage } from '#lib/api/submit.js';
+import type { components } from '#lib/api/schema.js';
 
 export type Invite = components['schemas']['InviteOut'];
 /** What a single mint attempt reported, as returned by create/resend/convert.

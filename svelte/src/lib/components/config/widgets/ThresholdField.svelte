@@ -1,8 +1,8 @@
 <script lang="ts">
 	import type { ComponentProps } from '@sjsf/form';
 
-	import ThresholdControl from '$lib/components/settings/ThresholdControl.svelte';
-	import type { ThresholdCfg } from '$lib/stores/project/types';
+	import ThresholdControl from '#lib/components/settings/ThresholdControl.svelte';
+	import type { ThresholdCfg } from '#lib/stores/project/types.js';
 
 	// Custom OBJECT field for a `Threshold` value-object: render the app's existing
 	// ThresholdControl so a generated threshold looks and behaves exactly like the hand-built

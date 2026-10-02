@@ -2,7 +2,7 @@ import { render } from 'vitest-browser-svelte';
 import { beforeEach, expect, test } from 'vitest';
 
 import LayerStyleMenu from './LayerStyleMenu.svelte';
-import { prefsStore } from '$lib/stores/preferences.svelte';
+import { prefsStore } from '#lib/stores/preferences.svelte.js';
 
 beforeEach(() => {
 	prefsStore.resetLayer('network');

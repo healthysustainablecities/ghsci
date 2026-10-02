@@ -3,10 +3,10 @@
 // interpolators at N evenly-spaced stops; ColorBrewer sequential palettes use d3's
 // pre-quantised N-class `scheme*` arrays (defined for 3..9 classes).
 //
-// The colours feed the ONE ChoroplethScale ($lib/choropleth) that drives the map
+// The colours feed the ONE ChoroplethScale (#lib/choropleth) that drives the map
 // `step` expression, the legend, and the histogram bars — so a palette switch
 // repaints all three from a single source of truth. The CLASS COUNT is a separate,
-// frontend-owned classification preference (see `$lib/choropleth/classification`):
+// frontend-owned classification preference (see `#lib/choropleth/classification.js`):
 // `paletteRamp(id, classes)` samples the chosen palette to exactly that many colours.
 import {
 	interpolateViridis,
@@ -20,7 +20,7 @@ import {
 	schemeYlOrRd,
 	schemeYlGnBu
 } from 'd3-scale-chromatic';
-import { MAX_CLASSES, MIN_CLASSES } from '$lib/choropleth';
+import { MAX_CLASSES, MIN_CLASSES } from '#lib/choropleth/index.js';
 
 /** ColorBrewer Blues[7] — the built-in default ramp + the unknown-id fallback. */
 export const CHOROPLETH_RAMP: readonly string[] = [

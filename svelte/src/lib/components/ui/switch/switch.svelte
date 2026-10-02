@@ -1,7 +1,7 @@
 <script lang="ts">
 	// shadcn-style switch over bits-ui (mirrors the ui/button wrapper pattern).
 	import { Switch as SwitchPrimitive } from 'bits-ui';
-	import { cn } from '$lib/utils.js';
+	import { cn } from '#lib/utils.js';
 
 	let {
 		checked = $bindable(false),

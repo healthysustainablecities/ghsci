@@ -9,13 +9,13 @@
 // ProjectStore's, did not reliably fire here in the running app; this store is
 // pure synchronous localStorage with no backend/debounce, so it doesn't need
 // one.) Key is `ghsci_map_prefs`. The preference SHAPE + defaults live with the
-// pure paint builders in `$lib/components/layers/paint` (the primary consumer);
+// pure paint builders in `#lib/components/layers/paint.js` (the primary consumer);
 // this store just wraps them in reactive state + persistence.
 import {
 	DEFAULT_PREFS,
 	type LayerStyleOverride,
 	type MapPrefs
-} from '$lib/components/layers/paint';
+} from '#lib/components/layers/paint.js';
 import { readJson, writeJson } from './_localStore';
 
 const PREFS_KEY = 'ghsci_map_prefs';

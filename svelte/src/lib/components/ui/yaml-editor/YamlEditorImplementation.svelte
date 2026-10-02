@@ -8,7 +8,7 @@
 	import { oneDark } from '@codemirror/theme-one-dark';
 	import { linter, lintGutter, type Diagnostic } from '@codemirror/lint';
 	import { evaluateYaml, makeValidator, type YamlResult } from './validate';
-	import { themeStore } from '$lib/stores/theme.svelte';
+	import { themeStore } from '#lib/stores/theme.svelte.js';
 	import type { Validator } from '@cfworker/json-schema';
 
 	// CodeMirror implementation of the YAML editor. Parse errors show

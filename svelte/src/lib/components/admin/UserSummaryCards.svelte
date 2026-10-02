@@ -1,8 +1,8 @@
 <script lang="ts">
 	import type { Component } from 'svelte';
 	import { CircleSlash, FolderOpen, HardDrive, ShieldCheck, Users } from '@lucide/svelte';
-	import type { UserSummary } from '$lib/admin/usersTable';
-	import { formatBytes } from '$lib/utils';
+	import type { UserSummary } from '#lib/admin/usersTable.js';
+	import { formatBytes } from '#lib/utils.js';
 
 	// Always GLOBAL and unfiltered — labelled as such, because four numbers over
 	// a filtered table otherwise look like they contradict it. The table's own

@@ -9,7 +9,7 @@
 	// half-configured one as absent, so a button that cannot work is never
 	// rendered. Icons are inline SVG — no brand SDKs, no web fonts.
 	import { onMount } from 'svelte';
-	import { api } from '$lib/api/client';
+	import { api } from '#lib/api/client.js';
 
 	let { next = '/' }: { next?: string } = $props();
 

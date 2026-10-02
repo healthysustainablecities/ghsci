@@ -12,25 +12,25 @@
 	// global navigation. With no project open it shows only the brand and Help.
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { projectsQuery } from '$lib/api/queries';
-	import { queryKeys } from '$lib/api/queryKeys';
-	import { isWorkflowTerminal, projectWorkflowStateQuery } from '$lib/api/workflow';
-	import HelpMenu from '$lib/components/nav/HelpMenu.svelte';
-	import AccountMenu from '$lib/components/nav/AccountMenu.svelte';
-	import RunIndicator from '$lib/components/nav/RunIndicator.svelte';
-	import { projectPath, projectRouteOf } from '$lib/nav/paths';
+	import { projectsQuery } from '#lib/api/queries.js';
+	import { queryKeys } from '#lib/api/queryKeys.js';
+	import { isWorkflowTerminal, projectWorkflowStateQuery } from '#lib/api/workflow.js';
+	import HelpMenu from '#lib/components/nav/HelpMenu.svelte';
+	import AccountMenu from '#lib/components/nav/AccountMenu.svelte';
+	import RunIndicator from '#lib/components/nav/RunIndicator.svelte';
+	import { projectPath, projectRouteOf } from '#lib/nav/paths.js';
 	import {
 		activeProjectSection,
 		projectSectionHref,
 		projectSectionStatesWorkflow,
 		projectSwitchHref
-	} from '$lib/nav/sections';
-	import { projectStore } from '$lib/stores/project.svelte';
-	import { cn } from '$lib/utils';
-	import { workflowActivity } from '$lib/workflow/activity.svelte';
+	} from '#lib/nav/sections.js';
+	import { projectStore } from '#lib/stores/project.svelte.js';
+	import { cn } from '#lib/utils.js';
+	import { workflowActivity } from '#lib/workflow/activity.svelte.js';
 	import { ChevronDown, FolderOpen, Settings, SlidersHorizontal, X } from '@lucide/svelte';
 	import { useQueryClient } from '@tanstack/svelte-query';
-	import * as DropdownMenu from '$lib/components/ui/dropdown-menu';
+	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
 
 	type ProjectRow = { project_id: string; codename: string; name: string; created_at: string };
 

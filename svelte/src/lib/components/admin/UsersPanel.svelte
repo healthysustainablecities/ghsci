@@ -19,7 +19,7 @@
 	} from '@lucide/svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { withRecentMfa } from '$lib/admin/recentMfa.svelte';
+	import { withRecentMfa } from '#lib/admin/recentMfa.svelte.js';
 	import {
 		COLUMNS,
 		DEFAULT_ORDER,
@@ -37,29 +37,33 @@
 		sortRows,
 		type UserRow,
 		type UserSummary
-	} from '$lib/admin/usersTable';
-	import { api } from '$lib/api/client';
-	import { adminUsersQuery, sweepStatusQuery, useAdminActions } from '$lib/admin/usersData.svelte';
-	import { problemMessage } from '$lib/api/submit';
-	import { authStore } from '$lib/stores/auth.svelte';
-	import { Badge } from '$lib/components/ui/badge';
-	import { Button } from '$lib/components/ui/button';
+	} from '#lib/admin/usersTable.js';
+	import { api } from '#lib/api/client.js';
+	import {
+		adminUsersQuery,
+		sweepStatusQuery,
+		useAdminActions
+	} from '#lib/admin/usersData.svelte.js';
+	import { problemMessage } from '#lib/api/submit.js';
+	import { authStore } from '#lib/stores/auth.svelte.js';
+	import { Badge } from '#lib/components/ui/badge/index.js';
+	import { Button } from '#lib/components/ui/button/index.js';
 	import {
 		DropdownMenu,
 		DropdownMenuContent,
 		DropdownMenuItem,
 		DropdownMenuTrigger
-	} from '$lib/components/ui/dropdown-menu';
-	import { ConfirmDialog } from '$lib/components/ui/confirm-dialog';
-	import { InlineMessage } from '$lib/components/ui/inline-message';
-	import { Input } from '$lib/components/ui/input';
-	import { Select } from '$lib/components/ui/select';
-	import { Skeleton } from '$lib/components/ui/skeleton';
-	import { formatBytes, formatDate, formatDateTime, formatTime } from '$lib/utils';
-	import SortableHeader from '$lib/components/admin/SortableHeader.svelte';
-	import UserDeletionProgress from '$lib/components/admin/UserDeletionProgress.svelte';
-	import UserStatusBadge from '$lib/components/admin/UserStatusBadge.svelte';
-	import UserSummaryCards from '$lib/components/admin/UserSummaryCards.svelte';
+	} from '#lib/components/ui/dropdown-menu/index.js';
+	import { ConfirmDialog } from '#lib/components/ui/confirm-dialog/index.js';
+	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
+	import { Input } from '#lib/components/ui/input/index.js';
+	import { Select } from '#lib/components/ui/select/index.js';
+	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
+	import { formatBytes, formatDate, formatDateTime, formatTime } from '#lib/utils.js';
+	import SortableHeader from '#lib/components/admin/SortableHeader.svelte';
+	import UserDeletionProgress from '#lib/components/admin/UserDeletionProgress.svelte';
+	import UserStatusBadge from '#lib/components/admin/UserStatusBadge.svelte';
+	import UserSummaryCards from '#lib/components/admin/UserSummaryCards.svelte';
 
 	// Users, and the four things an administrator does to them: enable/disable,
 	// promote/demote, move their projects to somebody else, and close the account.
@@ -178,9 +182,8 @@
 
 	function navigate(patch: Record<string, string | number>) {
 		return goto(nextUrl(page.url, patch), {
-			keepFocus: true,
-			noScroll: true,
-			replaceState: true
+			reset: false,
+			replace: true
 		});
 	}
 

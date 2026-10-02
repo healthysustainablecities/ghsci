@@ -3,8 +3,8 @@
 	// each page's running action button — so the progress indicator looks the same on
 	// every route (no jarring style change when you navigate mid-run). It's the app's
 	// primary Button so it sits naturally in the bar next to the other controls.
-	import { Spinner } from '$lib/components/ui/spinner';
-	import { Button, type ButtonProps } from '$lib/components/ui/button';
+	import { Spinner } from '#lib/components/ui/spinner/index.js';
+	import { Button, type ButtonProps } from '#lib/components/ui/button/index.js';
 
 	let {
 		label,

@@ -5,8 +5,8 @@
 	// broke". Deliberately minimal — no app chrome imports, so it cannot be
 	// taken down by the same failure it reports.
 	import { page } from '$app/state';
-	import { Button } from '$lib/components/ui/button';
-	import * as m from '$lib/paraglide/messages';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import * as m from '#lib/paraglide/messages.js';
 
 	const status = $derived(page.status);
 	const message = $derived(page.error?.message ?? m.error_page_fallback_detail());

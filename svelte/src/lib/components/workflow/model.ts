@@ -1,12 +1,12 @@
-// Words and semantics live in $lib/workflow/vocabulary, paint in
-// $lib/components/ui/status-pill; this module owns only the view types and the
+// Words and semantics live in #lib/workflow/vocabulary, paint in
+// #lib/components/ui/status-pill; this module owns only the view types and the
 // one rule for WHICH axis a phase row is showing.
 import {
 	type Condition,
 	freshnessLabel,
 	runLabel,
 	statusCondition
-} from '$lib/workflow/vocabulary';
+} from '#lib/workflow/vocabulary.js';
 
 export type WorkflowPhaseAction = {
 	label: string;

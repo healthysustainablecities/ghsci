@@ -2,12 +2,12 @@
 	import type * as GeoJSON from 'geojson';
 	import type { Map as MlMap } from 'maplibre-gl';
 	import { Crosshair } from '@lucide/svelte';
-	import { Button } from '$lib/components/ui/button';
-	import MapPreview from '$lib/components/widgets/MapPreview.svelte';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import MapPreview from '#lib/components/widgets/MapPreview.svelte';
 	import RegionDrawControl from './RegionDrawControl.svelte';
-	import type { RegionInput } from '$lib/api/queries';
-	import { fitMapToBbox } from '$lib/components/map/mapCamera';
-	import * as m from '$lib/paraglide/messages';
+	import type { RegionInput } from '#lib/api/queries.js';
+	import { fitMapToBbox } from '#lib/components/map/mapCamera.js';
+	import * as m from '#lib/paraglide/messages.js';
 
 	// The region map: the shared AOI preview plus the controls only this screen
 	// wants. `MapPreview` stays a plain depiction — the dashboard hero mounts it

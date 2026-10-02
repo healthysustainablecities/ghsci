@@ -1,6 +1,6 @@
 <script lang="ts" module>
 	import type { HTMLAttributes } from 'svelte/elements';
-	import { cn, type WithElementRef } from '$lib/utils';
+	import { cn, type WithElementRef } from '#lib/utils.js';
 
 	export type LoadingStateProps = WithElementRef<HTMLAttributes<HTMLElement>> & {
 		/** Primary status line (e.g. "Loading results…"). */
@@ -14,7 +14,7 @@
 </script>
 
 <script lang="ts">
-	import { Spinner } from '$lib/components/ui/spinner';
+	import { Spinner } from '#lib/components/ui/spinner/index.js';
 
 	let {
 		ref = $bindable(null),

@@ -1,8 +1,8 @@
 <script lang="ts">
 	import { Pencil } from '@lucide/svelte';
-	import { Button } from '$lib/components/ui/button';
+	import { Button } from '#lib/components/ui/button/index.js';
 	import type { PaddingOptions } from 'maplibre-gl';
-	import MapPreview from '$lib/components/widgets/MapPreview.svelte';
+	import MapPreview from '#lib/components/widgets/MapPreview.svelte';
 
 	// `editHref` is REQUIRED. Its default used to be the literal '/settings/region',
 	// a top-level route that has never existed — every settings path is scoped to a

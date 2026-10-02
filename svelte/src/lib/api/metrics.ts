@@ -11,12 +11,12 @@
 // The types are GENERATED from openapi.json (the route declares its response model),
 // so a payload change the frontend has not absorbed is a type error rather than a
 // runtime surprise. Do not hand-write this shape again.
-import { browser } from '$app/environment';
+import { browser } from '$app/env';
 import { createQuery } from '@tanstack/svelte-query';
-import { api } from '$lib/api/client';
-import type { components } from '$lib/api/schema';
-import { queryKeys } from '$lib/api/queryKeys';
-import { unwrap } from '$lib/api/submit';
+import { api } from '#lib/api/client.js';
+import type { components } from '#lib/api/schema.js';
+import { queryKeys } from '#lib/api/queryKeys.js';
+import { unwrap } from '#lib/api/submit.js';
 
 export type PublishedGrain = components['schemas']['PublishedGrain'];
 export type PublishedMetric = components['schemas']['PublishedMetric'];

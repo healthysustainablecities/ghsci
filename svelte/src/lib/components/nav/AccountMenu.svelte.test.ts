@@ -8,15 +8,15 @@ const mocks = vi.hoisted(() => ({
 	toastError: vi.fn()
 }));
 
-vi.mock('$lib/api/client', () => ({ api: { POST: mocks.post } }));
+vi.mock('#lib/api/client.js', () => ({ api: { POST: mocks.post } }));
 vi.mock('$app/navigation', () => ({ goto: mocks.goto }));
-vi.mock('$lib/admin/issuedInvites.svelte', () => ({
+vi.mock('#lib/admin/issuedInvites.svelte.js', () => ({
 	issuedInvites: { clear: mocks.clearInvites }
 }));
 vi.mock('svelte-sonner', () => ({ toast: { error: mocks.toastError } }));
 
 import AccountMenu from './AccountMenu.svelte';
-import { authStore } from '$lib/stores/auth.svelte';
+import { authStore } from '#lib/stores/auth.svelte.js';
 
 const USER = {
 	id: 'u1',

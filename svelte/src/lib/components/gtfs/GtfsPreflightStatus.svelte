@@ -1,6 +1,6 @@
 <script lang="ts">
-	import type { GtfsPreflightResponse } from '$lib/api/gtfs';
-	import { Spinner } from '$lib/components/ui/spinner';
+	import type { GtfsPreflightResponse } from '#lib/api/gtfs.js';
+	import { Spinner } from '#lib/components/ui/spinner/index.js';
 
 	let {
 		result = null,

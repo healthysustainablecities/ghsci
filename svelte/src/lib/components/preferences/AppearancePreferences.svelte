@@ -1,8 +1,8 @@
 <script lang="ts">
-	import * as RadioGroup from '$lib/components/ui/radio-group';
+	import * as RadioGroup from '#lib/components/ui/radio-group/index.js';
 	import { Monitor, Moon, Sun } from '@lucide/svelte';
-	import { themeStore, type ThemeMode } from '$lib/stores/theme.svelte';
-	import { cn } from '$lib/utils';
+	import { themeStore, type ThemeMode } from '#lib/stores/theme.svelte.js';
+	import { cn } from '#lib/utils.js';
 	import PreferenceSection from './PreferenceSection.svelte';
 	import PreferenceRow from './PreferenceRow.svelte';
 

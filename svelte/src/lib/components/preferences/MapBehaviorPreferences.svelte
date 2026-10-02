@@ -1,6 +1,6 @@
 <script lang="ts">
-	import { Switch } from '$lib/components/ui/switch';
-	import { prefsStore } from '$lib/stores/preferences.svelte';
+	import { Switch } from '#lib/components/ui/switch/index.js';
+	import { prefsStore } from '#lib/stores/preferences.svelte.js';
 	import PreferenceSection from './PreferenceSection.svelte';
 	import PreferenceRow from './PreferenceRow.svelte';
 

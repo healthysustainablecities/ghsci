@@ -7,8 +7,8 @@
 	//
 	// PURE — props in, one link out.
 	import { ChevronRight } from '@lucide/svelte';
-	import { projectPath } from '$lib/nav/paths';
-	import * as m from '$lib/paraglide/messages';
+	import { projectPath } from '#lib/nav/paths.js';
+	import * as m from '#lib/paraglide/messages.js';
 
 	let {
 		projectId,

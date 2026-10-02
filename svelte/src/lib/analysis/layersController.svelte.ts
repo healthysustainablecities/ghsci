@@ -1,10 +1,10 @@
-import { layerGeojsonQuery } from '$lib/api/layers';
-import { regionPreviewQuery, type RegionInput } from '$lib/api/queries';
-import type { ProjectWorkspaceManifest } from '$lib/api/workspace';
-import type { VisibleLayer } from '$lib/analysis/workspace';
-import { aoiBounds } from '$lib/components/map/aoi';
-import { regionPreviewable } from '$lib/region/previewable';
-import { loadLayerVisibility, saveLayerVisibility } from '$lib/stores/exploreLayerVisibility';
+import { layerGeojsonQuery } from '#lib/api/layers.js';
+import { regionPreviewQuery, type RegionInput } from '#lib/api/queries.js';
+import type { ProjectWorkspaceManifest } from '#lib/api/workspace.js';
+import type { VisibleLayer } from '#lib/analysis/workspace.js';
+import { aoiBounds } from '#lib/components/map/aoi.js';
+import { regionPreviewable } from '#lib/region/previewable.js';
+import { loadLayerVisibility, saveLayerVisibility } from '#lib/stores/exploreLayerVisibility.js';
 
 type PreparedLayers = ProjectWorkspaceManifest['prepared_layers'];
 

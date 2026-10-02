@@ -2,7 +2,7 @@
 	// Test stub for ResultsMap — no MapLibre/WebGL. Exposes the few props the
 	// keep-previous/dim behaviour test asserts (the PAINTED metric label and whether it's
 	// dimmed) as data attributes; any other props are accepted + ignored.
-	import type { ValueColumns, ValueSummary } from '$lib/api/valuesTransport';
+	import type { ValueColumns, ValueSummary } from '#lib/api/valuesTransport.js';
 
 	let {
 		pending = false,

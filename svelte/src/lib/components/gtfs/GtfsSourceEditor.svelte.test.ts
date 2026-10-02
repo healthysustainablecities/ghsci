@@ -5,13 +5,13 @@ import { QueryClient } from '@tanstack/svelte-query';
 // Controllable GET (upload profiles, so the dropzone configures itself) + POST
 // (the upload, returning a server path).
 const { get, post } = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
-vi.mock('$lib/api/client', () => ({
+vi.mock('#lib/api/client.js', () => ({
 	api: { GET: get, POST: post, PUT: vi.fn().mockResolvedValue({ error: undefined }) }
 }));
 
-import Harness from '$lib/test/EditorQueryHarness.svelte';
+import Harness from '#lib/test/EditorQueryHarness.svelte';
 import GtfsSourceEditor from './GtfsSourceEditor.svelte';
-import { projectStore, type GtfsSource } from '$lib/stores/project.svelte';
+import { projectStore, type GtfsSource } from '#lib/stores/project.svelte.js';
 
 const gtfs = () => projectStore.config.sources.gtfs;
 

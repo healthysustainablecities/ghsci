@@ -3,8 +3,8 @@
 </script>
 
 <script lang="ts">
-	import { cn } from '$lib/utils';
-	import type { Condition } from '$lib/workflow/vocabulary';
+	import { cn } from '#lib/utils.js';
+	import type { Condition } from '#lib/workflow/vocabulary.js';
 	// Only the dot takes the condition colour here; the label stays muted (except
 	// error). This pill sits in a settings sidebar reporting save state — colouring
 	// the word too would make routine autosave shout.

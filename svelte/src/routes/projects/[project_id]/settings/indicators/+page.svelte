@@ -4,14 +4,14 @@
 	// like /indicators — collapsible family cards, each row expanding to its
 	// parameter form on demand.
 	import { SvelteSet } from 'svelte/reactivity';
-	import { projectStore } from '$lib/stores/project.svelte';
-	import { projectIndicatorsQuery } from '$lib/api/indicators';
-	import ConfigSection from '$lib/components/config/ConfigSection.svelte';
-	import { LoadingState } from '$lib/components/ui/loading-state';
-	import IndicatorConfigSection from '$lib/components/indicators/IndicatorConfigSection.svelte';
-	import { groupByFamily } from '$lib/components/indicators/logical';
-	import { hasParams } from '$lib/components/indicators/indicatorParams';
-	import * as m from '$lib/paraglide/messages';
+	import { projectStore } from '#lib/stores/project.svelte.js';
+	import { projectIndicatorsQuery } from '#lib/api/indicators.js';
+	import ConfigSection from '#lib/components/config/ConfigSection.svelte';
+	import { LoadingState } from '#lib/components/ui/loading-state/index.js';
+	import IndicatorConfigSection from '#lib/components/indicators/IndicatorConfigSection.svelte';
+	import { groupByFamily } from '#lib/components/indicators/logical.js';
+	import { hasParams } from '#lib/components/indicators/indicatorParams.js';
+	import * as m from '#lib/paraglide/messages.js';
 
 	const listing = projectIndicatorsQuery(() => projectStore.id ?? '');
 

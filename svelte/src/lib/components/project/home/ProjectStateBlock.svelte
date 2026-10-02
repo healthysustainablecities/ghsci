@@ -1,5 +1,5 @@
 <script lang="ts" module>
-	import type { Condition } from '$lib/workflow/vocabulary';
+	import type { Condition } from '#lib/workflow/vocabulary.js';
 
 	export type SetupStep = {
 		id: string;
@@ -22,8 +22,8 @@
 
 <script lang="ts">
 	import { ArrowRight, Check } from '@lucide/svelte';
-	import { conditionDotClass, conditionTextClass } from '$lib/components/ui/status-pill';
-	import { cn } from '$lib/utils';
+	import { conditionDotClass, conditionTextClass } from '#lib/components/ui/status-pill/index.js';
+	import { cn } from '#lib/utils.js';
 
 	// The project's single current condition, stated once. Exactly one branch of
 	// the page's state machine reaches here, so this renders one title, at most one

@@ -23,7 +23,7 @@ The architecture set was backend-heavy until this addition. The frontend was men
 
 | Concern | Decision | Reason |
 |---|---|---|
-| Framework | **SvelteKit 2.x** with Svelte 5 (runes era) | Already in `svelte/package.json`. Svelte 5 runes are the v1 baseline. |
+| Framework | **SvelteKit 3.x** with Svelte 5 (runes era) | Already in `svelte/package.json`. Svelte 5 runes are the v1 baseline. |
 | Build | Vite | SvelteKit-native; already configured. |
 | Type system | TypeScript strict | Generated SDK requires it; no JS files in `lib/`. |
 | Styling | Tailwind CSS + scoped Svelte styles | Tailwind already a dep (autoprefixer/postcss configured); scoped styles for component-specific overrides. |
@@ -35,7 +35,7 @@ The architecture set was backend-heavy until this addition. The frontend was men
 | Form rendering | **JSON-Schema-driven** for project config + scenario authoring; **bespoke** for fixed UI (apply button, run viewer) | The Pydantic v2 → JSON Schema pipeline (per `04_CONFIGURATION_MANAGEMENT.md`) makes generated forms cheap. |
 | Testing | Vitest unit + Playwright e2e (already in deps); component tests via Vitest browser playwright | `15_TESTING.md` Tier 1–6 are backend; this doc owns frontend tests. |
 | i18n | **Inlang/Paraglide** (`project.inlang`, `messages/en.json`) | Type-safe generated messages are implemented; migration of remaining hardcoded product copy is incremental. |
-| Build target | **`@sveltejs/adapter-static`** with `fallback: 'index.html'` and `precompress: true` (`svelte.config.js`); client-only SPA (`ssr=false` in `+layout.ts`). FastAPI serves the build via `app.frontend()` | Single-machine deployment per `16_SECURITY_AND_DEPLOYMENT.md` / `docs/DEPLOY.md`; one origin ⇒ no CORS. `precompress` is explicit because adapter-static defaults it OFF where adapter-node defaulted it on. |
+| Build target | **`@sveltejs/adapter-static`** with `fallback: 'index.html'` and `precompress: true` (`vite.config.ts`); client-only SPA (`ssr=false` in `+layout.ts`). FastAPI serves the build via `app.frontend()` | Single-machine deployment per `16_SECURITY_AND_DEPLOYMENT.md` / `docs/DEPLOY.md`; one origin ⇒ no CORS. `precompress` is explicit because adapter-static defaults it OFF where adapter-node defaulted it on. |
 | CSP | `kit.csp` in **hash** mode; the policy ships as a `<meta>` tag in `index.html` | A static shell has no per-request server to stamp a nonce. The API's own header keeps `default-src 'none'`; the SPA response carries only `frame-ancestors 'none'`, because browsers enforce the INTERSECTION of header and meta and any header fetch directive would block the shell's own hashed bootstrap script. |
 
 Anti-stack: no Next.js, no React, no Vue, no jQuery, no Bootstrap, no
@@ -288,7 +288,7 @@ Two layers of i18n:
 1. **UI strings** (button labels, error messages, table headers) — handled at the SvelteKit layer by Paraglide.
 2. **Indicator / report content** (units, indicator names, long-form descriptions) — handled at the backend layer via the localization catalogs declared in `13_REPORTS.md` ("loader-config assets" with `role='translation_catalog'`). The frontend reads the localized strings from the catalog API responses.
 
-Paraglide is implemented: `messages/en.json` is source and `$lib/paraglide` is
+Paraglide is implemented: `messages/en.json` is source and `#lib/paraglide` is
 generated output. English is currently the only locale. Migration is incremental:
 any user-facing string in a file being changed moves into the catalog. A future
 second locale reuses the same message identifiers; it does not introduce another
@@ -320,7 +320,7 @@ locale rather than the browser's unrelated operating-system default.
 
 ## Build and deployment
 
-- **`@sveltejs/adapter-static` build** (`svelte.config.js`), output flat in `svelte/build/` with a generated `index.html`. Client-only SPA (`ssr=false`), so `fallback` is what makes deep links work: any unmatched path returns the shell and the client router takes over.
+- **`@sveltejs/adapter-static` build** (`vite.config.ts`), output flat in `svelte/build/` with a generated `index.html`. Client-only SPA (`ssr=false`), so `fallback` is what makes deep links work: any unmatched path returns the shell and the client router takes over.
 - **One web-serving process** (per `16_SECURITY_AND_DEPLOYMENT.md` / `docs/DEPLOY.md`): FastAPI serves the build through `app.frontend()`, which is checked only after every API route misses. There is no Node server — the app is client-only, so the one it used to run did nothing but proxy `/api` back to the same uvicorn.
 - **One origin ⇒ no CORS.** Client code uses relative `/api/...`, so nothing changes moving local → remote. `CorsSettings.allow_origins` ships empty.
 - **Asset paths** are relative; the frontend has no hardcoded hostnames. The single external runtime origin is `https://tiles.openfreemap.org` (basemap style, tiles, glyphs, sprites), enumerated in the CSP.

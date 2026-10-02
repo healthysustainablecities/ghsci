@@ -1,7 +1,7 @@
 <script lang="ts" generics="T extends string = string">
 	import type { HTMLSelectAttributes } from 'svelte/elements';
 	import type { Snippet } from 'svelte';
-	import { cn, type WithElementRef } from '$lib/utils.js';
+	import { cn, type WithElementRef } from '#lib/utils.js';
 	import type { SelectOption } from './types';
 
 	// Minimal styled native <select> — the single source for the dropdown look the

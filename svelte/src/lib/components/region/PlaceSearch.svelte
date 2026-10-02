@@ -1,11 +1,11 @@
 <script lang="ts">
 	import { MapPin, Search } from '@lucide/svelte';
-	import * as Command from '$lib/components/ui/command';
-	import { InlineMessage } from '$lib/components/ui/inline-message';
-	import { placeSearchQuery } from '$lib/api/queries';
-	import { problemOf } from '$lib/api/submit';
-	import { formatNumber } from '$lib/utils';
-	import * as m from '$lib/paraglide/messages';
+	import * as Command from '#lib/components/ui/command/index.js';
+	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
+	import { placeSearchQuery } from '#lib/api/queries.js';
+	import { problemOf } from '#lib/api/submit.js';
+	import { formatNumber } from '#lib/utils.js';
+	import * as m from '#lib/paraglide/messages.js';
 
 	export type PlaceCandidate = {
 		display_name: string;

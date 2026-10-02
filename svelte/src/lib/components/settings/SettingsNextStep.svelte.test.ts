@@ -2,7 +2,7 @@ import { render } from 'vitest-browser-svelte';
 import { expect, test } from 'vitest';
 
 import SettingsNextStep from './SettingsNextStep.svelte';
-import type { ProjectReadiness } from '$lib/settings/readiness';
+import type { ProjectReadiness } from '#lib/settings/readiness.js';
 
 function readiness(over: Partial<ProjectReadiness> = {}): ProjectReadiness {
 	return {

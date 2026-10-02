@@ -2,8 +2,8 @@
 	// The per-indicator "compute this indicator" enable control: a styled checkbox
 	// wired to config.indicators.disabled (unchecked ⇒ slug listed in `disabled`,
 	// skipped when running). Keyed by slug.
-	import { projectStore, type IndicatorsCfg } from '$lib/stores/project.svelte';
-	import { Checkbox } from '$lib/components/ui/checkbox';
+	import { projectStore, type IndicatorsCfg } from '#lib/stores/project.svelte.js';
+	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
 
 	let { slug }: { slug: string } = $props();
 

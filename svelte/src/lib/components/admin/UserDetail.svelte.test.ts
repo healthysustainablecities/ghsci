@@ -1,7 +1,7 @@
 import { render } from 'vitest-browser-svelte';
 import { beforeEach, expect, test, vi } from 'vitest';
 
-import { resetRoute, routeState } from '$lib/admin/routeMock.svelte';
+import { resetRoute, routeState } from '#lib/admin/routeMock.svelte.js';
 
 const mocks = vi.hoisted(() => ({
 	detail: {} as Record<string, unknown>,
@@ -16,10 +16,10 @@ vi.mock('$app/state', () => ({
 	}
 }));
 vi.mock('$app/navigation', async () => ({
-	goto: (await import('$lib/admin/routeMock.svelte')).gotoMock
+	goto: (await import('#lib/admin/routeMock.svelte.js')).gotoMock
 }));
 
-vi.mock('$lib/api/client', () => ({
+vi.mock('#lib/api/client.js', () => ({
 	api: {
 		GET: (path: string) =>
 			Promise.resolve(
@@ -33,7 +33,7 @@ vi.mock('$lib/api/client', () => ({
 	}
 }));
 
-vi.mock('$lib/stores/auth.svelte', () => ({
+vi.mock('#lib/stores/auth.svelte.js', () => ({
 	authStore: { user: { id: 'u-self' }, isAdmin: true }
 }));
 

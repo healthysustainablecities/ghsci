@@ -4,7 +4,7 @@ import { QueryClient } from '@tanstack/svelte-query';
 
 // Keep autosave/hydrate off the network and feed the upload-profiles query so
 // FileUploadField can mount in upload mode.
-vi.mock('$lib/api/client', () => ({
+vi.mock('#lib/api/client.js', () => ({
 	api: {
 		GET: vi.fn().mockResolvedValue({
 			data: { osm_pbf: { accept: '.pbf', max_size_bytes: 1073741824 } },
@@ -16,9 +16,9 @@ vi.mock('$lib/api/client', () => ({
 	}
 }));
 
-import Harness from '$lib/test/EditorQueryHarness.svelte';
+import Harness from '#lib/test/EditorQueryHarness.svelte';
 import OsmSourceEditor from './OsmSourceEditor.svelte';
-import { projectStore } from '$lib/stores/project.svelte';
+import { projectStore } from '#lib/stores/project.svelte.js';
 
 const osm = () => projectStore.config.sources.osm;
 

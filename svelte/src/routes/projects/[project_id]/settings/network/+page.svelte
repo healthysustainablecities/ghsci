@@ -1,6 +1,6 @@
 <script lang="ts">
-	import ConfigSection from '$lib/components/config/ConfigSection.svelte';
-	import StreetNetworkEditor from '$lib/components/network/StreetNetworkEditor.svelte';
+	import ConfigSection from '#lib/components/config/ConfigSection.svelte';
+	import StreetNetworkEditor from '#lib/components/network/StreetNetworkEditor.svelte';
 </script>
 
 <svelte:head>

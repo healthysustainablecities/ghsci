@@ -1,8 +1,9 @@
-import { analysisStateQuery } from '$lib/api/analysis';
-import { api } from '$lib/api/client';
-import { queryKeys } from '$lib/api/queryKeys';
-import { problemMessage } from '$lib/api/submit';
-import type { ProjectWorkspaceManifest } from '$lib/api/workspace';
+import type { ReadonlyURL } from '$app/state';
+import { analysisStateQuery } from '#lib/api/analysis.js';
+import { api } from '#lib/api/client.js';
+import { queryKeys } from '#lib/api/queryKeys.js';
+import { problemMessage } from '#lib/api/submit.js';
+import type { ProjectWorkspaceManifest } from '#lib/api/workspace.js';
 import {
 	cancelWorkflow,
 	isWorkflowTerminal,
@@ -10,20 +11,20 @@ import {
 	startWorkflow,
 	workflowRunDetailQuery,
 	type WorkflowStartRequest
-} from '$lib/api/workflow';
-import { buildAnalysisWorkflowView } from '$lib/components/analysis/workflowModel';
-import type { WorkflowBarAction } from '$lib/components/workflow/model';
-import { getProjectReadiness } from '$lib/settings/readiness';
-import type { ProjectDraftConfig } from '$lib/stores/project.svelte';
-import { runCommandLabel } from '$lib/workflow/vocabulary';
+} from '#lib/api/workflow.js';
+import { buildAnalysisWorkflowView } from '#lib/components/analysis/workflowModel.js';
+import type { WorkflowBarAction } from '#lib/components/workflow/model.js';
+import { getProjectReadiness } from '#lib/settings/readiness.js';
+import type { ProjectDraftConfig } from '#lib/stores/project.svelte.js';
+import { runCommandLabel } from '#lib/workflow/vocabulary.js';
 import { useQueryClient } from '@tanstack/svelte-query';
 import { untrack } from 'svelte';
 import { SvelteMap, SvelteSet, SvelteURL } from 'svelte/reactivity';
 import { toast } from 'svelte-sonner';
 
 export interface WorkflowNavigation {
-	url: () => URL;
-	navigate: (url: URL, options: { keepFocus: true; noScroll: true; replaceState?: true }) => void;
+	url: () => ReadonlyURL;
+	navigate: (url: URL, options: { reset: false; replace?: true }) => void;
 }
 
 /** Project workflow state machine. It is the sole owner of launch/retry/cancel,
@@ -130,14 +131,10 @@ export function createAnalysisWorkflowController(options: {
 
 	function setInspector(open: boolean): void {
 		if (open === inspectorOpen) return;
-		const url = new SvelteURL(navigation.url());
+		const url = new SvelteURL(navigation.url().href);
 		if (open) url.searchParams.set('panel', 'workflow');
 		else url.searchParams.delete('panel');
-		navigation.navigate(url, {
-			keepFocus: true,
-			noScroll: true,
-			...(open ? {} : { replaceState: true })
-		});
+		navigation.navigate(url, { reset: false, ...(open ? {} : { replace: true }) });
 	}
 
 	function invalidateOutputs(): void {
@@ -253,9 +250,9 @@ export function createAnalysisWorkflowController(options: {
 	let autorunConsumed = false;
 	function consumeAutorun(): void {
 		autorunConsumed = true;
-		const url = new SvelteURL(navigation.url());
+		const url = new SvelteURL(navigation.url().href);
 		url.searchParams.delete('autorun');
-		navigation.navigate(url, { keepFocus: true, noScroll: true, replaceState: true });
+		navigation.navigate(url, { reset: false, replace: true });
 	}
 	$effect(() => {
 		if (

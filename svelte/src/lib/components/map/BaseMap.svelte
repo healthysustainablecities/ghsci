@@ -6,16 +6,16 @@
 	// bundled copy, so the CSP needs no blob: worker.
 	import 'svelte-maplibre-gl/vite';
 	import { AlertTriangle, Check, Crosshair, Map as MapIcon } from '@lucide/svelte';
-	import { Button } from '$lib/components/ui/button';
-	import { Spinner } from '$lib/components/ui/spinner';
-	import { cn } from '$lib/utils';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { Spinner } from '#lib/components/ui/spinner/index.js';
+	import { cn } from '#lib/utils.js';
 	import {
 		BASEMAP_CONFIG,
 		defaultBasemapStyleFor,
 		OPENFREEMAP_STYLES,
 		type BasemapStyleOption
 	} from './basemap';
-	import { themeStore } from '$lib/stores/theme.svelte';
+	import { themeStore } from '#lib/stores/theme.svelte.js';
 	import { fitMapToBbox, isValidBbox, type MapBbox } from './mapCamera';
 	import { MapCamera } from './mapCamera.svelte';
 

@@ -11,7 +11,7 @@
 	// without cleanup, so each flip leaks one — its handler early-returns unless
 	// the theme is `system`, which ours never is.)
 	import { Toaster as Sonner, type ToasterProps } from 'svelte-sonner';
-	import { themeStore } from '$lib/stores/theme.svelte';
+	import { themeStore } from '#lib/stores/theme.svelte.js';
 
 	let { ...restProps }: ToasterProps = $props();
 </script>

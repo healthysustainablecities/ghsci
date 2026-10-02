@@ -1,15 +1,15 @@
 <script lang="ts">
 	import { RotateCcw } from '@lucide/svelte';
-	import { Button } from '$lib/components/ui/button';
-	import { ColorInput } from '$lib/components/ui/color-input';
-	import { Input } from '$lib/components/ui/input';
-	import { Slider } from '$lib/components/ui/slider';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { ColorInput } from '#lib/components/ui/color-input/index.js';
+	import { Input } from '#lib/components/ui/input/index.js';
+	import { Slider } from '#lib/components/ui/slider/index.js';
 	import {
 		clampLayerSize,
 		layerSizeSpec,
 		type LayerCatalogEntry
-	} from '$lib/components/layers/layerCatalog';
-	import type { ResolvedLayerStyle } from '$lib/components/layers/paint';
+	} from '#lib/components/layers/layerCatalog.js';
+	import type { ResolvedLayerStyle } from '#lib/components/layers/paint.js';
 
 	let {
 		layer,

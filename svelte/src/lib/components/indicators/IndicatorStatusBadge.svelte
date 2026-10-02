@@ -4,8 +4,8 @@
 	// `state` is resolved upstream by indicatorState() so the badge and the counts
 	// stay in lockstep.
 	import { Check, Clock, CircleX, CircleDashed } from '@lucide/svelte';
-	import { Spinner } from '$lib/components/ui/spinner';
-	import { cn } from '$lib/utils';
+	import { Spinner } from '#lib/components/ui/spinner/index.js';
+	import { cn } from '#lib/utils.js';
 	import type { IndicatorState } from './logical';
 
 	let { state }: { state: IndicatorState } = $props();

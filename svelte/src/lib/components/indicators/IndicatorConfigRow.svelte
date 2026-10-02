@@ -5,14 +5,14 @@
 	// parameters. Indicators with no adjustable parameters render as a plain,
 	// non-expandable row.
 	import { ChevronDown } from '@lucide/svelte';
-	import { cn } from '$lib/utils';
-	import { projectStore, type IndicatorsCfg } from '$lib/stores/project.svelte';
+	import { cn } from '#lib/utils.js';
+	import { projectStore, type IndicatorsCfg } from '#lib/stores/project.svelte.js';
 	import IndicatorComputeCheckbox from './IndicatorComputeCheckbox.svelte';
 	import IndicatorParamForm from './IndicatorParamForm.svelte';
 	import IndicatorStatusBadge from './IndicatorStatusBadge.svelte';
 	import { hasParams } from './indicatorParams';
 	import { indicatorState } from './logical';
-	import type { IndicatorListItem } from '$lib/api/indicators';
+	import type { IndicatorListItem } from '#lib/api/indicators.js';
 
 	let { row }: { row: IndicatorListItem } = $props();
 

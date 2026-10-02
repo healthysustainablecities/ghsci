@@ -4,8 +4,8 @@
 	// with nothing to click; this keeps the failure local to the region that
 	// threw and offers the one honest remedy (re-render). MapLibre's
 	// style/tile edge cases are the motivating throwers.
-	import { InlineMessage } from '$lib/components/ui/inline-message';
-	import * as m from '$lib/paraglide/messages';
+	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
+	import * as m from '#lib/paraglide/messages.js';
 
 	let {
 		title,
@@ -17,7 +17,12 @@
 		reset: () => void;
 	} = $props();
 
-	const description = $derived(error instanceof Error ? error.message : String(error));
+	// A thrown Error, or the App.Error SvelteKit makes of it for a boundary.
+	const description = $derived(
+		typeof error === 'object' && error !== null && 'message' in error
+			? String(error.message)
+			: String(error)
+	);
 </script>
 
 <div class="p-3">

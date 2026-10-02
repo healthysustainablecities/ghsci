@@ -1,6 +1,6 @@
-import { representativeDateIsAnalysed, timeWindowIsValid } from '$lib/api/gtfs';
-import type { ProjectDraftConfig } from '$lib/stores/project.svelte';
-import { relativeSettingsPath } from '$lib/nav/paths';
+import { representativeDateIsAnalysed, timeWindowIsValid } from '#lib/api/gtfs.js';
+import type { ProjectDraftConfig } from '#lib/stores/project.svelte.js';
+import { relativeSettingsPath } from '#lib/nav/paths.js';
 
 export type ReadinessStatus = 'complete' | 'missing' | 'warning' | 'optional';
 
