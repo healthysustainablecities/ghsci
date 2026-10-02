@@ -39,7 +39,6 @@
 		{bufferGeometry}
 		{bbox}
 		{loading}
-		attribution="compact"
 		{attributionPosition}
 		interactive={false}
 		fit={{ padding: fitPadding, maxZoom: 11 }}

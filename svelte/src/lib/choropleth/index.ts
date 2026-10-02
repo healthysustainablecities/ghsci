@@ -1,5 +1,5 @@
 // The reusable choropleth kit — pure, framework-agnostic core shared by ANY
-// choropleth in the app (Explore map, Results map, legend, histogram). Import from
+// choropleth in the app (the results map and its legend). Import from
 // `#lib/choropleth`. Colour palettes live in `components/layers/palettes` and the
 // MapLibre render adapters (`choroplethFillPaint`/`choroplethCirclePaint`) in
 // `components/layers/paint` — both consume the `ChoroplethScale` produced here.

@@ -102,9 +102,13 @@ export default defineConfig({
 		}
 	},
 	optimizeDeps: {
-		// Sets MapLibre's worker URL through a `?worker&url` import, which only
-		// Vite's own pipeline understands; the dependency pre-bundler cannot read it.
-		exclude: ['svelte-maplibre-gl/vite'],
+		// `svelte-maplibre-gl/vite` sets MapLibre's worker URL through a
+		// `?worker&url` import, which only Vite's own pipeline understands; the
+		// dependency pre-bundler cannot read it. MapLibre itself stays out too: a
+		// deep import of an optimized package resolves into the optimizer's output
+		// directory, where the worker file does not exist, so a cold cache loaded
+		// a worker URL that 404s.
+		exclude: ['svelte-maplibre-gl/vite', 'maplibre-gl'],
 		include: [
 			'@internationalized/date',
 			'@codemirror/state',
@@ -123,6 +127,10 @@ export default defineConfig({
 			// used. Without pre-bundling, vitest browser mode re-optimizes mid-run
 			// the first time a test reaches that import, which reloads the test file.
 			'terra-draw',
+			// Every map sits behind a dynamic import (the deferred map units), so the
+			// optimizer's startup scan never sees it: the first test to mount a map
+			// would discover it and reload mid-run.
+			'svelte-maplibre-gl',
 			'terra-draw-maplibre-gl-adapter'
 		]
 	},

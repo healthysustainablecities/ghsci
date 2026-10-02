@@ -1,0 +1,74 @@
+<script lang="ts">
+	// The study-area map: the shared BaseMap shell with the region on it and, on
+	// the region page, the draw tool. Every map in the app is this one shell, so
+	// theme following, error handling, the reveal curtain and the camera behave
+	// here exactly as they do on the results map.
+	//
+	// The canonical AOI depiction: the real boundary SOLID with a faint fill, the
+	// acquisition halo DASHED (`AoiGeometry`, in the paint the results map uses).
+	import type * as GeoJSON from 'geojson';
+	import type { ControlPosition, Map as MlMap, PaddingOptions } from 'maplibre-gl';
+	import type { RegionInput } from '#lib/api/queries.js';
+	import AoiGeometry from '#lib/components/map/AoiGeometry.svelte';
+	import BaseMap from '#lib/components/map/BaseMap.svelte';
+	import RegionDrawControl from '#lib/components/region/RegionDrawControl.svelte';
+	import { cn } from '#lib/utils.js';
+
+	let {
+		regionGeometry = null,
+		bufferGeometry = null,
+		bbox = null,
+		loading = false,
+		fit = {},
+		interactive = true,
+		attributionPosition = 'bottom-right',
+		refit = true,
+		draw = null,
+		class: className
+	}: {
+		regionGeometry?: GeoJSON.Geometry | null;
+		bufferGeometry?: GeoJSON.Geometry | null;
+		bbox?: [number, number, number, number] | null;
+		loading?: boolean;
+		// `padding` takes PaddingOptions as well as a number, so a caller can reserve
+		// a side: the dashboard hero frames the AOI clear of its overlaid title.
+		fit?: { padding?: number | PaddingOptions; maxZoom?: number };
+		interactive?: boolean;
+		attributionPosition?: ControlPosition;
+		/** Frame the camera on a new bbox; off for a boundary the user just drew. */
+		refit?: boolean;
+		/** The region page's draw tool. A preview that only depicts has none. */
+		draw?: { bufferM: number; ondrawn: (region: RegionInput) => void } | null;
+		class?: string;
+	} = $props();
+
+	// The draw tool attaches to the live map, which exists only in here: a
+	// deferred component passes props down, not bindings back up.
+	let map = $state<MlMap | undefined>();
+	const fitOptions = $derived({ padding: fit.padding ?? 40, maxZoom: fit.maxZoom ?? 12 });
+</script>
+
+<div
+	class={cn('relative h-full min-h-[420px] w-full overflow-hidden rounded-lg border', className)}
+>
+	<BaseMap
+		bind:map
+		contentBounds={bbox}
+		autoFit
+		autoFitOptions={fitOptions}
+		{fitOptions}
+		{refit}
+		fitKey="preview"
+		reveal
+		{loading}
+		veilWhileLoading
+		{interactive}
+		{attributionPosition}
+		showFitControl={!!draw}
+	>
+		<AoiGeometry {regionGeometry} {bufferGeometry} />
+	</BaseMap>
+	{#if draw}
+		<RegionDrawControl {map} bufferM={draw.bufferM} ondrawn={draw.ondrawn} />
+	{/if}
+</div>

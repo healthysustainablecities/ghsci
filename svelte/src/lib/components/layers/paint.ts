@@ -56,7 +56,7 @@ export interface MapPrefs {
 	 *  they are exactly the pixel value at every zoom. */
 	zoomScaling: boolean;
 	/** The choropleth colour palette id (see `palettes.ts`). Applies to every
-	 *  choropleth — Explore map + legend, Results map + legend + histogram bars. */
+	 *  choropleth: the results map and its legend. */
 	palette: string;
 	/** Global default choropleth classification (method + class count), applied to
 	 *  every choropleth unless a per-layer override narrows it. Frontend-owned viz

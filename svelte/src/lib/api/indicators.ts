@@ -1,7 +1,4 @@
-// TanStack Query factories for the Indicators page: the catalog + computed
-// status listing, and the explicit "Compute indicators" trigger. Indicator
-// computation is a separate pipeline from data ingestion — the Explore map
-// auto-builds layers (ingest-only apply); indicators run only on demand here.
+// TanStack Query factory for a project's indicator catalog and computed status.
 import { browser } from '$app/env';
 import { createQuery } from '@tanstack/svelte-query';
 import { api } from '#lib/api/client.js';

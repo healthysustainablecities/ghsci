@@ -239,16 +239,19 @@ it unchanged.
 **The study-area picker (`lib/components/region/`).** The second worked example of the same
 split, and the one that shows where the seam falls when a surface is bigger than one component.
 `PlaceSearch` owns a debounced query and a candidate list; `RegionMethods` owns the disclosure
-row and the upload / coordinate / paste panels; `RegionMap` composes the shared `MapPreview`
-with the controls only this screen wants (fit, and the terra-draw toolbar in
-`RegionDrawControl`); `RegionFacts` is pure presentation over a region summary. `RegionEditor`
+row and the upload / coordinate / paste panels; `RegionMap` mounts the shared `MapPreview` with
+the terra-draw toolbar (`RegionDrawControl`) switched on; `RegionFacts` is pure presentation
+over a region summary. `RegionEditor`
 is layout — it holds no draft state, and every child hands a finished region up to the page,
 which owns the single function that applies one. Two rules came out of building it, both worth
 copying:
 
-- **The shared component stays shared.** `MapPreview` has three consumers and the dashboard
-  mounts it non-interactive, so the draw toolbar lives in `RegionMap`, not in it. It exposes
-  the map instance (`map = $bindable()`) and nothing else changes.
+- **One map shell.** Every map is `BaseMap` (svelte-maplibre-gl), so theme following, error
+  handling, the reveal curtain and the camera behave the same everywhere. `MapPreview` is the
+  deferred study-area map built on it: MapLibre stays out of the overview, data and region
+  pages' initial bundles. A deferred component passes props down, not bindings up, so the
+  draw tool, which needs the live map, is a `draw` prop inside `MapPreview` rather than a
+  sibling bound to it.
 - **No mirrored state.** A component that copies store values into local `$state` has to be
   re-seeded whenever the store changes underneath it, and that re-seeding is what the old
   editor's `untrack` guard existed to paper over. Controlled values plus a commit callback

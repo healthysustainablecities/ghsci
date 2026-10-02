@@ -1,14 +1,12 @@
 // The map-camera controller: a single state machine for one-shot keyed framing
-// + an anti-flicker reveal, shared by every map shell (the declarative BaseMap,
-// the imperative MapPreview). Built on the pure helpers in `mapCamera.ts`.
+// + an anti-flicker reveal, which BaseMap (every map in the app) drives. Built on
+// the pure helpers in `mapCamera.ts`.
 //
-// Why a controller (not a per-component effect): all three map stacks need the
-// SAME behaviour — fit the camera exactly once per distinct target (so a user's
-// pan/zoom within a project is preserved, but a project/region switch re-frames),
-// then lift an opaque curtain only once the camera has SETTLED at the target
-// (MapLibre `idle` = camera done + basemap tiles loaded), so the world→target
-// jump and the tile pop-in are never seen. Keeping that in one tested unit stops
-// the three copies from drifting (the bug this consolidates away).
+// What it guarantees: the camera fits exactly once per distinct target (so a
+// user's pan/zoom within a project is preserved, but a project/region switch
+// re-frames), and the opaque curtain lifts only once the camera has SETTLED at
+// the target (MapLibre `idle` = camera done + basemap tiles loaded), so the
+// world→target jump and the tile pop-in are never seen.
 import type { FitBoundsOptions, Map as MlMap } from 'maplibre-gl';
 import { bboxKey, fitMapToBbox, type MapBbox } from './mapCamera';
 
