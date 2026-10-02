@@ -59,22 +59,28 @@ def apply_columnar_batch(
         with task_performance_phase("persist_curated.retire_dependents"):
             _retire_dependents_of_retired_features(conn, project_id, retired_ids, now)
         with task_performance_phase("persist_curated.observations"):
-            applied_obs = _apply_observations(conn, project_id, batch, applied_ids, now)
+            applied_obs, observations_changed = _apply_observations(
+                conn, project_id, batch, applied_ids, now
+            )
         with task_performance_phase("persist_curated.relationships"):
-            applied_rels = _apply_relationships(
+            applied_rels, relationships_changed = _apply_relationships(
                 project_backend, conn, project_id, batch, applied_ids, now
             )
 
+        # A generation moves only when its rows did: an unchanged re-apply must
+        # leave the indicators' reuse keys alone.
         terms = []
         if features_changed:
             terms.append(feature_term(batch.features.type_slug))
-        if batch.observations is not None and len(batch.observations) > 0:
+        if observations_changed:
+            assert batch.observations is not None
             terms.append(
                 observation_term(
                     batch.features.type_slug, batch.observations.attribute_key
                 )
             )
-        if batch.relationships is not None and len(batch.relationships) > 0:
+        if relationships_changed:
+            assert batch.relationships is not None
             terms.append(
                 relationship_term(
                     batch.features.type_slug, batch.relationships.relationship_kind
@@ -376,26 +382,33 @@ def _apply_observations(
     batch: ColumnarCuratedBatch,
     applied_ids: list[str],
     now: datetime,
-) -> list[LiteRow]:
+) -> tuple[list[LiteRow], bool]:
+    """Apply the batch's observations, writing only those that differ from the
+    current row. Returns the applied rows in batch order and whether anything
+    was written."""
     o = batch.observations
     if o is None or len(o) == 0:
-        return []
+        return [], False
     feature_ids = [applied_ids[int(i)] for i in o.feature_idx]
     _validate_features_current(conn, project_id, feature_ids, entity="observation")
 
-    # Retire the same-key current observations for these features in ONE
-    # statement. The row path chunks a 1000-id IN list; `= ANY` needs no chunk.
-    conn.execute(
-        "UPDATE observation SET valid_to = %s, is_current = false "
-        "WHERE project_id = %s AND is_current AND attribute_key = %s "
-        "AND feature_id = ANY(%s)",
-        (now, project_id, o.attribute_key, sorted(set(feature_ids))),
-    )
-
     m = len(o)
-    new_ids = [str(new_row_id()) for _ in range(m)]
-    for start in range(0, m, _WRITE_WINDOW):
-        stop = min(start + _WRITE_WINDOW, m)
+    kept = _current_identical_observations(conn, project_id, o, feature_ids)
+    changed = [i for i in range(m) if i not in kept]
+    new_ids = {i: str(new_row_id()) for i in changed}
+    if changed:
+        changed_features = [feature_ids[i] for i in changed]
+        # Retire the same-key current observations of the changed features in
+        # ONE statement. The row path chunks a 1000-id IN list; `= ANY` needs
+        # no chunk.
+        conn.execute(
+            "UPDATE observation SET valid_to = %s, is_current = false "
+            "WHERE project_id = %s AND is_current AND attribute_key = %s "
+            "AND feature_id = ANY(%s)",
+            (now, project_id, o.attribute_key, sorted(set(changed_features))),
+        )
+    for start in range(0, len(changed), _WRITE_WINDOW):
+        window = changed[start : start + _WRITE_WINDOW]
         conn.execute(
             "INSERT INTO observation (id, project_id, feature_id, source_id, "
             "ingestion_run_id, attribute_key, value_type, value_numeric, "
@@ -415,10 +428,10 @@ def _apply_observations(
                 o.unit,
                 o.valid_from,
                 now,
-                new_ids[start:stop],
-                feature_ids[start:stop],
-                list(o.value_numeric[start:stop]),
-                list(o.quality_flag[start:stop]),
+                [new_ids[i] for i in window],
+                [feature_ids[i] for i in window],
+                [o.value_numeric[i] for i in window],
+                [o.quality_flag[i] for i in window],
             ),
         )
         if start == 0:
@@ -429,9 +442,7 @@ def _apply_observations(
         # parent. Empty lineage is not stored — the readers coalesce a missing
         # row to `{}`.
         window_lineage = [
-            (new_ids[start + offset], payload)
-            for offset, payload in enumerate(o.lineage_json[start:stop])
-            if payload
+            (new_ids[i], o.lineage_json[i]) for i in window if o.lineage_json[i]
         ]
         if window_lineage:
             conn.execute(
@@ -445,21 +456,67 @@ def _apply_observations(
                     [Jsonb(payload) for _, payload in window_lineage],
                 ),
             )
-    return [
-        LiteRow(
-            id=new_ids[i],
-            feature_id=feature_ids[i],
-            source_id=o.source_id,
-            ingestion_run_id=o.ingestion_run_id,
-            attribute_key=o.attribute_key,
-            value_numeric=o.value_numeric[i],
-            quality_flag=o.quality_flag[i],
-            unit=o.unit,
-            valid_from=o.valid_from,
-            created_at=now,
+    rows = []
+    for i in range(m):
+        stored = kept.get(i)
+        rows.append(
+            LiteRow(
+                id=stored[0] if stored else new_ids[i],
+                feature_id=feature_ids[i],
+                source_id=o.source_id,
+                ingestion_run_id=stored[1] if stored else o.ingestion_run_id,
+                attribute_key=o.attribute_key,
+                value_numeric=o.value_numeric[i],
+                quality_flag=o.quality_flag[i],
+                unit=o.unit,
+                valid_from=stored[2] if stored else o.valid_from,
+                created_at=stored[3] if stored else now,
+            )
         )
-        for i in range(m)
-    ]
+    return rows, bool(changed)
+
+
+def _current_identical_observations(
+    conn: Any, project_id: Any, o: Any, feature_ids: list[str]
+) -> dict[int, tuple[str, Any, Any, Any]]:
+    """Batch index -> (id, ingestion_run_id, valid_from, created_at) of every
+    current observation that already says exactly what the batch says: value,
+    flag, unit, type, source and lineage. Rewriting one only re-stamped the run
+    that last derived it, with a new row and a new lineage row each time."""
+    kept: dict[int, tuple[str, Any, Any, Any]] = {}
+    for start in range(0, len(feature_ids), _WRITE_WINDOW):
+        stop = min(start + _WRITE_WINDOW, len(feature_ids))
+        for idx, oid, run_id, valid_from, created_at in conn.execute(
+            "SELECT u.idx, ob.id, ob.ingestion_run_id, ob.valid_from, ob.created_at "
+            "FROM unnest(%s::uuid[], %s::double precision[], %s::quality_flag[], "
+            "%s::jsonb[]) WITH ORDINALITY "
+            "AS u(feature_id, value_numeric, quality_flag, lineage_json, idx) "
+            "JOIN observation ob ON ob.project_id = %s AND ob.is_current "
+            "AND ob.attribute_key = %s AND ob.feature_id = u.feature_id "
+            "LEFT JOIN observation_lineage l "
+            "ON l.project_id = ob.project_id AND l.observation_id = ob.id "
+            "WHERE ob.source_id = %s AND ob.value_type = %s "
+            "AND ob.value_numeric IS NOT DISTINCT FROM u.value_numeric "
+            "AND ob.value_text IS NULL AND ob.value_json IS NULL "
+            "AND ob.unit IS NOT DISTINCT FROM %s "
+            "AND ob.quality_flag IS NOT DISTINCT FROM u.quality_flag "
+            "AND ob.confidence IS NULL "
+            "AND coalesce(l.lineage_json, '{}'::jsonb) "
+            "  = coalesce(u.lineage_json, '{}'::jsonb)",
+            (
+                feature_ids[start:stop],
+                [o.value_numeric[i] for i in range(start, stop)],
+                [o.quality_flag[i] for i in range(start, stop)],
+                [Jsonb(o.lineage_json[i] or {}) for i in range(start, stop)],
+                project_id,
+                o.attribute_key,
+                str(o.source_id),
+                o.value_type,
+                o.unit,
+            ),
+        ).fetchall():
+            kept[start + int(idx) - 1] = (str(oid), run_id, valid_from, created_at)
+    return kept
 
 
 def _apply_relationships(
@@ -469,36 +526,48 @@ def _apply_relationships(
     batch: ColumnarCuratedBatch,
     applied_ids: list[str],
     now: datetime,
-) -> list[LiteRow]:
+) -> tuple[list[LiteRow], bool]:
+    """Apply the batch's containment edges, writing only those not already
+    current. Returns the applied rows in batch order (none when the batch opted
+    out of them) and whether anything was written."""
     r = batch.relationships
     if r is None or len(r) == 0:
-        return []
+        return [], False
     kind = r.relationship_kind
-    parents = [str(p) for p in r.parent_ids]
-    children = [applied_ids[int(i)] for i in r.child_idx]
+    all_parents = [str(p) for p in r.parent_ids]
+    all_children = [applied_ids[int(i)] for i in r.child_idx]
 
     _validate_features_current(
-        conn, project_id, parents + children, entity="feature_relationship"
+        conn, project_id, all_parents + all_children, entity="feature_relationship"
     )
 
     # The columnar loaders emit the containment FAST case: children are this
     # batch's fresh features and never parents. Guarded rather than silently
     # mis-handled, exactly as the baseline guards it.
-    if set(children) & set(parents):
+    if set(all_children) & set(all_parents):
         raise ValueError(
             "columnar relationship apply supports the containment fast case "
             "only (no intra-batch parent/child chains); use the row path."
         )
 
+    kept = _current_identical_edges(conn, project_id, kind, all_parents, all_children)
+    changed = [i for i in range(len(all_children)) if i not in kept]
+    parents = [all_parents[i] for i in changed]
+    children = [all_children[i] for i in changed]
+
     # A cycle is impossible when none of the proposed children is currently a
     # parent — the normal grid→sample-point shape — so the expensive walk only
-    # runs when that is not true.
-    child_is_parent = conn.execute(
-        "SELECT EXISTS (SELECT 1 FROM feature_relationship "
-        "WHERE project_id = %s AND is_current AND scenario_id IS NULL "
-        "AND relationship_kind = %s AND parent_feature_id = ANY(%s))",
-        (project_id, kind, children),
-    ).fetchone()[0]
+    # runs when that is not true. An edge that is already current closes no
+    # new cycle, so only the changed ones are checked.
+    child_is_parent = (
+        bool(children)
+        and conn.execute(
+            "SELECT EXISTS (SELECT 1 FROM feature_relationship "
+            "WHERE project_id = %s AND is_current AND scenario_id IS NULL "
+            "AND relationship_kind = %s AND parent_feature_id = ANY(%s))",
+            (project_id, kind, children),
+        ).fetchone()[0]
+    )
     if child_is_parent:
         # parent -> child closes a cycle iff child is already an ancestor of
         # parent, so walk UP from the distinct parents: one short chain each,
@@ -528,13 +597,14 @@ def _apply_relationships(
                     context={"parent": parent, "child": child},
                 )
 
-    # One-parent-per-child retire.
-    conn.execute(
-        "UPDATE feature_relationship SET valid_to = %s, is_current = false "
-        "WHERE project_id = %s AND is_current AND scenario_id IS NULL "
-        "AND relationship_kind = %s AND child_feature_id = ANY(%s)",
-        (now, project_id, kind, children),
-    )
+    if children:
+        # One-parent-per-child retire.
+        conn.execute(
+            "UPDATE feature_relationship SET valid_to = %s, is_current = false "
+            "WHERE project_id = %s AND is_current AND scenario_id IS NULL "
+            "AND relationship_kind = %s AND child_feature_id = ANY(%s)",
+            (now, project_id, kind, children),
+        )
 
     m = len(children)
     run_id = str(r.derived_from_ingestion_run_id)
@@ -548,7 +618,6 @@ def _apply_relationships(
     for start in range(0, m, _WRITE_WINDOW):
         stop = min(start + _WRITE_WINDOW, m)
         id_expr = "u.id" if materialize else "gen_random_uuid()"
-        id_array = "%s::uuid[]" if materialize else "%s::uuid[]"
         conn.execute(
             "INSERT INTO feature_relationship (id, project_id, parent_feature_id, "
             "child_feature_id, relationship_kind, relationship_metric, distance_m, "
@@ -556,7 +625,7 @@ def _apply_relationships(
             "valid_from, valid_to, is_current, created_at) "
             f"SELECT {id_expr}, %s, u.parent, u.child, %s, NULL, NULL, %s, NULL, "
             "false, '{}'::jsonb, %s, NULL, true, %s "
-            f"FROM unnest({id_array}, %s::uuid[], %s::uuid[]) AS u(id, parent, child)",
+            "FROM unnest(%s::uuid[], %s::uuid[], %s::uuid[]) AS u(id, parent, child)",
             (
                 project_id,
                 kind,
@@ -569,19 +638,52 @@ def _apply_relationships(
             ),
         )
     if not materialize:
-        return []
-    return [
-        LiteRow(
-            id=new_ids[i],
-            parent_feature_id=parents[i],
-            child_feature_id=children[i],
-            relationship_kind=kind,
-            derived_from_ingestion_run_id=r.derived_from_ingestion_run_id,
-            valid_from=r.valid_from,
-            created_at=now,
+        return [], bool(changed)
+    new_id_of = dict(zip(changed, new_ids, strict=True))
+    rows = []
+    for i in range(len(all_children)):
+        stored = kept.get(i)
+        rows.append(
+            LiteRow(
+                id=stored[0] if stored else new_id_of[i],
+                parent_feature_id=all_parents[i],
+                child_feature_id=all_children[i],
+                relationship_kind=kind,
+                derived_from_ingestion_run_id=(
+                    stored[1] if stored else r.derived_from_ingestion_run_id
+                ),
+                valid_from=stored[2] if stored else r.valid_from,
+                created_at=stored[3] if stored else now,
+            )
         )
-        for i in range(m)
-    ]
+    return rows, bool(changed)
+
+
+def _current_identical_edges(
+    conn: Any, project_id: Any, kind: str, parents: list[str], children: list[str]
+) -> dict[int, tuple[str, Any, Any, Any]]:
+    """Batch index -> (id, derived_from_ingestion_run_id, valid_from,
+    created_at) of every proposed edge that is already current, exactly as the
+    columnar path would write it. Found through the current-containment unique
+    index on the child."""
+    kept: dict[int, tuple[str, Any, Any, Any]] = {}
+    for start in range(0, len(children), _WRITE_WINDOW):
+        stop = min(start + _WRITE_WINDOW, len(children))
+        for idx, rid, run_id, valid_from, created_at in conn.execute(
+            "SELECT u.idx, rel.id, rel.derived_from_ingestion_run_id, "
+            "rel.valid_from, rel.created_at "
+            "FROM unnest(%s::uuid[], %s::uuid[]) WITH ORDINALITY "
+            "AS u(parent, child, idx) "
+            "JOIN feature_relationship rel ON rel.project_id = %s "
+            "AND rel.is_current AND rel.scenario_id IS NULL "
+            "AND rel.relationship_kind = %s AND rel.child_feature_id = u.child "
+            "WHERE rel.parent_feature_id = u.parent "
+            "AND rel.relationship_metric IS NULL AND rel.distance_m IS NULL "
+            "AND NOT rel.is_removal AND rel.metadata_json = '{}'::jsonb",
+            (parents[start:stop], children[start:stop], project_id, kind),
+        ).fetchall():
+            kept[start + int(idx) - 1] = (str(rid), run_id, valid_from, created_at)
+    return kept
 
 
 def _validate_features_current(

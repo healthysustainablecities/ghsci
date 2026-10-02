@@ -106,44 +106,97 @@ class PostgresObservationRepository:
         if not writes:
             return []
         now = datetime.now(UTC)
-        new_ids = [str(new_row_id()) for _ in writes]
 
         with self._connections.connection() as conn, conn.transaction():
             self._validate_features_current(conn, {str(w.feature_id) for w in writes})
             types = self._feature_types(conn, {str(w.feature_id) for w in writes})
 
-            # Retire in ONE statement over unnested pairs, where the baseline
-            # loops per distinct attribute_key. Same predicate, no Python
-            # grouping and no chunking — the pair list binds as two arrays.
-            conn.execute(
-                "UPDATE observation SET valid_to = %s, is_current = false "
-                "FROM unnest(%s::uuid[], %s::text[]) AS t(feature_id, attribute_key) "
-                "WHERE observation.project_id = %s AND observation.is_current "
-                "AND observation.feature_id = t.feature_id "
-                "AND observation.attribute_key = t.attribute_key",
-                (
-                    now,
-                    [str(w.feature_id) for w in writes],
-                    [w.attribute_key for w in writes],
+            # An identical current observation is kept, as in the columnar
+            # apply: re-issuing it only re-stamped the run that last derived it.
+            kept = self._current_identical(conn, writes)
+            new_ids = {
+                i: str(new_row_id()) for i in range(len(writes)) if i not in kept
+            }
+            changed = [writes[i] for i in new_ids]
+            if changed:
+                # Retire in ONE statement over unnested pairs, where the
+                # baseline loops per distinct attribute_key. Same predicate, no
+                # Python grouping and no chunking — the pair list binds as two
+                # arrays.
+                conn.execute(
+                    "UPDATE observation SET valid_to = %s, is_current = false "
+                    "FROM unnest(%s::uuid[], %s::text[]) "
+                    "AS t(feature_id, attribute_key) "
+                    "WHERE observation.project_id = %s AND observation.is_current "
+                    "AND observation.feature_id = t.feature_id "
+                    "AND observation.attribute_key = t.attribute_key",
+                    (
+                        now,
+                        [str(w.feature_id) for w in changed],
+                        [w.attribute_key for w in changed],
+                        self._project_id,
+                    ),
+                )
+                self._insert(conn, list(new_ids.values()), changed, now)
+                bump_generations(
+                    conn,
                     self._project_id,
-                ),
-            )
-            self._insert(conn, new_ids, writes, now)
-            bump_generations(
-                conn,
-                self._project_id,
-                (
-                    observation_term(types[str(w.feature_id)], w.attribute_key)
-                    for w in writes
-                ),
-            )
+                    (
+                        observation_term(types[str(w.feature_id)], w.attribute_key)
+                        for w in changed
+                    ),
+                )
+            ids = [kept.get(i) or new_ids[i] for i in range(len(writes))]
             with dict_cursor(conn) as cur:
                 cur.execute(
                     f"SELECT {_COLUMNS} FROM observation o {_LINEAGE_JOIN} WHERE o.id = ANY(%s)",
-                    (new_ids,),
+                    (ids,),
                 )
                 by_id = {str(d["id"]): d for d in cur.fetchall()}
-        return [_row(by_id[i]) for i in new_ids]
+        return [_row(by_id[i]) for i in ids]
+
+    def _current_identical(
+        self, conn: Any, writes: list[ObservationWrite]
+    ) -> dict[int, str]:
+        """Write index -> id of the current observation that already says
+        exactly what the write says: value, type, unit, flag, confidence,
+        source and lineage."""
+        rows = conn.execute(
+            "SELECT u.idx, o.id FROM unnest(%s::uuid[], %s::text[], %s::uuid[], "
+            "%s::value_type[], %s::double precision[], %s::text[], %s::jsonb[], "
+            "%s::text[], %s::quality_flag[], %s::double precision[], %s::jsonb[]) "
+            "WITH ORDINALITY AS u(feature_id, attribute_key, source_id, value_type, "
+            "value_numeric, value_text, value_json, unit, quality_flag, confidence, "
+            "lineage_json, idx) "
+            "JOIN observation o ON o.project_id = %s AND o.is_current "
+            "AND o.feature_id = u.feature_id AND o.attribute_key = u.attribute_key "
+            "LEFT JOIN observation_lineage l "
+            "ON l.project_id = o.project_id AND l.observation_id = o.id "
+            "WHERE o.source_id = u.source_id AND o.value_type = u.value_type "
+            "AND o.value_numeric IS NOT DISTINCT FROM u.value_numeric "
+            "AND o.value_text IS NOT DISTINCT FROM u.value_text "
+            "AND o.value_json IS NOT DISTINCT FROM u.value_json "
+            "AND o.unit IS NOT DISTINCT FROM u.unit "
+            "AND o.quality_flag IS NOT DISTINCT FROM u.quality_flag "
+            "AND o.confidence IS NOT DISTINCT FROM u.confidence "
+            "AND coalesce(l.lineage_json, '{}'::jsonb) "
+            "  = coalesce(u.lineage_json, '{}'::jsonb)",
+            (
+                [str(w.feature_id) for w in writes],
+                [w.attribute_key for w in writes],
+                [str(w.source_id) for w in writes],
+                [w.value_type for w in writes],
+                [w.value_numeric for w in writes],
+                [w.value_text for w in writes],
+                [None if w.value_json is None else Jsonb(w.value_json) for w in writes],
+                [w.unit for w in writes],
+                [w.quality_flag for w in writes],
+                [w.confidence for w in writes],
+                [Jsonb(w.lineage_json or {}) for w in writes],
+                self._project_id,
+            ),
+        ).fetchall()
+        return {int(idx) - 1: str(oid) for idx, oid in rows}
 
     def retire_current_for_retired_features(self) -> int:
         """Retire current observations whose feature is no longer current.

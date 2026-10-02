@@ -27,8 +27,10 @@ def test_stage_spans_preserve_apply_behavior(monkeypatch, failure: bool) -> None
         apply, "_apply_features", Mock(return_value=(["id"], features, False, []))
     )
     monkeypatch.setattr(apply, "_retire_dependents_of_retired_features", Mock())
-    monkeypatch.setattr(apply, "_apply_observations", Mock(return_value=observations))
-    writer = Mock(return_value=relationships)
+    monkeypatch.setattr(
+        apply, "_apply_observations", Mock(return_value=(observations, False))
+    )
+    writer = Mock(return_value=(relationships, False))
     error = RuntimeError("write failed")
     if failure:
         writer.side_effect = error
