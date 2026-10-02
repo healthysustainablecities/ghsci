@@ -27,6 +27,16 @@ def test_the_frontend_gates_run_before_the_frontend_is_built() -> None:
         previous = position
 
 
+def test_the_frontend_gate_runs_in_the_whole_tree() -> None:
+    # $R/web is svelte/ alone. A frontend test that reads outside it (the
+    # defaults contract test reads tests/fixtures/) fails there and nowhere else:
+    # the first deploy of this gate stopped on exactly that.
+    script = _RELEASE_SH.read_text()
+    gate = script.index("npm run check")
+    copy = script.rindex('cp -a "$R/source" "$GATE_DIR/source"', 0, gate)
+    assert 'cd "$GATE_DIR/source/svelte"' in script[copy:gate]
+
+
 def test_the_browser_suite_shares_ci_s_lock() -> None:
     # CI runs the same browser-mode suite on this box; two at once collide.
     lock = "flock /tmp/ghsci-browser-suites.lock npx vitest run"
