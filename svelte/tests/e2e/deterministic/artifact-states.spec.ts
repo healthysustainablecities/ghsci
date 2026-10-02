@@ -75,21 +75,75 @@ for (const scenario of ['current', 'current_tiles'] as const) {
 		expect(requests.some((request) => request.includes('/feature-ids'))).toBe(false);
 		expect(requests.some((request) => request.includes('/tiles/grid_cell/'))).toBe(false);
 
-		// Below the native zoom the grid is overview blocks, and the legend says so;
-		// at it, the cells are the real ones and the note goes.
-		const overviewNote = page.getByText('overview: blocks show averaged values');
-		await page.locator('canvas.maplibregl-canvas').click();
-		await page.keyboard.press('Equal');
-		await expect(overviewNote).toHaveCount(0);
+		// At the native zoom the cells are the real ones, and each reports the value
+		// the archive bakes into it.
+		await zoomToNativeCells(page);
+		const points = await probes(page);
+		expect(distinct(await hoverAt(page, 'Access to fresh food', points))).toEqual([10, 20, 30, 40]);
+
+		// Below it the grid is overview blocks: the legend says so, and no block
+		// presents one member cell's value as its own.
 		await page.keyboard.press('Minus');
 		await page.keyboard.press('Minus');
-		await expect(overviewNote).toBeVisible();
+		await expect(page.getByText('overview: blocks show averaged values')).toBeVisible();
+		expect(distinct(await hoverAt(page, 'Access to fresh food', points))).toEqual([]);
 	});
 }
 
 async function pickMetric(page: Page, name: string): Promise<void> {
 	await page.getByRole('button', { name: 'Select indicator' }).click();
 	await page.getByRole('option', { name: new RegExp(name) }).click();
+}
+
+type Point = { x: number; y: number };
+
+/** Pointer positions in square rings around the map canvas's centre, `step` px
+ *  apart, nearest first. The grid sits around the study area's centre, which is
+ *  where the map frames it, so no camera math is needed. */
+async function probes(page: Page, rings = 6, step = 25): Promise<Point[]> {
+	const box = await page.locator('canvas.maplibregl-canvas').boundingBox();
+	if (!box) throw new Error('no map canvas');
+	const points: Point[] = [];
+	for (let ring = 0; ring <= rings; ring += 1) {
+		for (let dx = -ring; dx <= ring; dx += 1) {
+			for (let dy = -ring; dy <= ring; dy += 1) {
+				if (Math.max(Math.abs(dx), Math.abs(dy)) !== ring) continue;
+				points.push({
+					x: box.x + box.width / 2 + dx * step,
+					y: box.y + box.height / 2 + dy * step
+				});
+			}
+		}
+	}
+	return points;
+}
+
+/** The value the `metric` tooltip reports at each point, null where none shows.
+ *  Two frames per point: MapLibre handles the move, then the popup renders. */
+async function hoverAt(page: Page, metric: string, points: Point[]): Promise<(number | null)[]> {
+	const tooltip = page.getByTestId('feature-tooltip').filter({ hasText: metric });
+	const values: (number | null)[] = [];
+	for (const { x, y } of points) {
+		await page.mouse.move(x, y);
+		await page.evaluate(
+			() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
+		);
+		const text = (await tooltip.count()) ? await tooltip.locator('dd').first().textContent() : '';
+		const value = Number.parseFloat(text ?? '');
+		values.push(Number.isFinite(value) ? value : null);
+	}
+	return values;
+}
+
+const distinct = (values: (number | null)[]) =>
+	[...new Set(values.filter((value) => value !== null))].sort((a, b) => a - b);
+
+/** One zoom step in from the framed study area reaches native cells: the legend's
+ *  overview note goes. */
+async function zoomToNativeCells(page: Page): Promise<void> {
+	await page.locator('canvas.maplibregl-canvas').click();
+	await page.keyboard.press('Equal');
+	await expect(page.getByTestId('results-legend')).not.toContainText('overview');
 }
 
 test('a metric missing from a tiled grid is shown by its summary alone', async ({ page }) => {
@@ -122,6 +176,39 @@ test('a grid small enough to join paints a metric its tiles lack', async ({ page
 		)
 	).toBe(true);
 	await expect(page.getByTestId('results-legend')).not.toContainText('not in the map tiles');
+
+	// At native zoom every cell reports a joined value, and it is that CELL's:
+	// the fixture gives cell i 25(i+1) joined and 10(i+1) baked, so the same
+	// pointer position must read exactly 2.5 times the baked value.
+	await zoomToNativeCells(page);
+	const points = await probes(page);
+	const joined = await hoverAt(page, UNBAKED_METRIC.name, points);
+	expect(distinct(joined)).toEqual([25, 50, 75, 100]);
+	await pickMetric(page, 'Access to fresh food');
+	const baked = await hoverAt(page, 'Access to fresh food', points);
+	const pairs = joined.flatMap((value, index) => {
+		const other = baked[index];
+		return value !== null && other !== null ? [[value, other] as const] : [];
+	});
+	expect(pairs.length).toBeGreaterThan(0);
+	for (const [joinedValue, bakedValue] of pairs) expect(joinedValue).toBe(2.5 * bakedValue);
+});
+
+test('hover survives a basemap switch', async ({ page }) => {
+	await installArtifactFixture(page, ARTIFACT_SCENARIOS.current_tiles);
+	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/analysis`);
+	await expect(page.getByTestId('results-legend')).toBeVisible();
+	await zoomToNativeCells(page);
+
+	const trigger = page.getByRole('button', { name: 'Change basemap style' });
+	await trigger.click();
+	await page.getByRole('menuitemradio', { name: 'Bright' }).click();
+	await trigger.click();
+	await expect(page.getByRole('menuitemradio', { name: 'Bright' })).toBeChecked();
+	await page.keyboard.press('Escape');
+
+	const points = await probes(page);
+	expect(distinct(await hoverAt(page, 'Access to fresh food', points))).toEqual([10, 20, 30, 40]);
 });
 
 test('switching metric cancels the request for the metric left behind', async ({ page }) => {
