@@ -11,6 +11,7 @@
 	import { cn } from '#lib/utils.js';
 	import {
 		BASEMAP_CONFIG,
+		BASEMAP_ORIGIN,
 		defaultBasemapStyleFor,
 		OPENFREEMAP_STYLES,
 		type BasemapStyleOption
@@ -18,6 +19,8 @@
 	import { themeStore } from '#lib/stores/theme.svelte.js';
 	import { fitMapToBbox, isValidBbox, type MapBbox } from './mapCamera';
 	import { MapCamera } from './mapCamera.svelte';
+	import { classifyMapError } from './mapErrors';
+	import { CATALOG_BY_SLUG } from '#lib/components/layers/layerCatalog.js';
 
 	let {
 		map = $bindable(),
@@ -57,7 +60,8 @@
 		children?: Snippet;
 	} = $props();
 
-	let errorMessage = $state<string | null>(null);
+	// What the banner over the map says, and whether the next basemap load clears it.
+	let failure = $state<{ message: string; basemap: boolean } | null>(null);
 	// Style precedence: a pick from the style menu (session-local, never
 	// persisted) beats an explicit `style` prop, which beats the theme's default
 	// basemap. So the map opens on a canvas that matches the app theme and
@@ -75,18 +79,43 @@
 		if (!autoFit) return;
 		camera.sync(map, contentBounds, fitKey, { loading });
 	});
+	$effect(() => () => camera.dispose());
 
-	function onMapError(event: { error?: { message: string } }): void {
-		const message = event.error?.message ?? '';
-		const recoverableResourceError = /abort|cancel|fetch|glyph|sprite|source|tile|timed out/i.test(
-			message
-		);
-		if (recoverableResourceError) {
-			console.warn('Recoverable map resource error:', event.error ?? event);
-			return;
+	// A basemap that loads again (a style pick, a theme flip) takes its banner away.
+	$effect(() => {
+		if (!map) return;
+		const loaded = map;
+		const clear = () => {
+			if (failure?.basemap) failure = null;
+		};
+		loaded.on('style.load', clear);
+		return () => loaded.off('style.load', clear);
+	});
+
+	function layerName(sourceId: string): string {
+		const slug = sourceId.replace(/^mvt-/, '');
+		return CATALOG_BY_SLUG[slug]?.name ?? slug;
+	}
+
+	function onMapError(event: { error?: unknown; sourceId?: string }): void {
+		const action = classifyMapError(event, BASEMAP_ORIGIN);
+		if (action.kind === 'ignore') return;
+		if (action.kind === 'transient') {
+			console.warn('A map request failed; MapLibre asks again on the next render:', event.error);
+		} else if (action.kind === 'basemap') {
+			// A third party's outage, not a defect here: the app's data still draws.
+			console.warn('The basemap could not be loaded:', event.error);
+			failure = { message: 'The basemap could not be loaded.', basemap: true };
+		} else if (action.kind === 'layer') {
+			console.error(`Map source ${action.sourceId} failed:`, event.error);
+			failure = {
+				message: `The ${layerName(action.sourceId)} layer could not be loaded.`,
+				basemap: false
+			};
+		} else {
+			console.error('Map error:', event.error ?? event);
+			failure = { message: 'The map hit an error and may be incomplete.', basemap: false };
 		}
-		errorMessage = message || 'The basemap could not be loaded.';
-		console.error('Map error:', event.error ?? event);
 	}
 
 	function fitContent(): void {
@@ -209,14 +238,14 @@
 		</div>
 	{/if}
 
-	{#if errorMessage}
+	{#if failure}
 		<div class="pointer-events-none absolute inset-x-3 top-3 z-10 flex justify-center">
 			<div
 				class="bg-card/95 text-card-foreground border-border flex max-w-md items-start gap-2 rounded-lg border px-3 py-2 text-sm shadow-lg backdrop-blur"
 				role="status"
 			>
 				<AlertTriangle class="text-muted-foreground mt-0.5 h-4 w-4 shrink-0" />
-				<span>Map tiles are temporarily unavailable.</span>
+				<span>{failure.message}</span>
 			</div>
 		</div>
 	{/if}

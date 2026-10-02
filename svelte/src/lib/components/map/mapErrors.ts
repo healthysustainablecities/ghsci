@@ -1,0 +1,38 @@
+// What to do with a MapLibre `error` event, decided from its structure, never
+// from its message text. MapLibre 6 errors carry that structure: an AJAXError
+// has the response `status` and the request `url`, an error from a source
+// carries that source's `sourceId`, and a failed WebGL start is a
+// GPUInitializationError with neither.
+//
+// Two cases never arrive here: MapLibre swallows a 404 tile (an empty tile is
+// normal), and style-spec notices from a third-party basemap reach only
+// console.warn.
+
+export type MapErrorAction =
+	/** An aborted request: superseded, not failed. */
+	| { kind: 'ignore' }
+	/** Worth a warning: MapLibre asks for the tile again on the next render. */
+	| { kind: 'transient' }
+	/** The basemap's style, sprite, glyphs or tiles. The app's data still draws. */
+	| { kind: 'basemap' }
+	/** The app's own data for one source: that layer is blank. */
+	| { kind: 'layer'; sourceId: string }
+	/** Anything else, including a map that cannot draw at all. */
+	| { kind: 'fatal' };
+
+type MapErrorEvent = { error?: unknown; sourceId?: string };
+
+function isTransient(status: number): boolean {
+	return status === 0 || status === 408 || status === 429 || status >= 500;
+}
+
+export function classifyMapError(event: MapErrorEvent, basemapOrigin: string): MapErrorAction {
+	const error = (event.error ?? {}) as { name?: unknown; status?: unknown; url?: unknown };
+	if (error.name === 'AbortError') return { kind: 'ignore' };
+	if (typeof error.status === 'number' && isTransient(error.status)) return { kind: 'transient' };
+	if (typeof error.url === 'string' && URL.canParse(error.url)) {
+		if (new URL(error.url).origin === basemapOrigin) return { kind: 'basemap' };
+	}
+	if (event.sourceId) return { kind: 'layer', sourceId: event.sourceId };
+	return { kind: 'fatal' };
+}

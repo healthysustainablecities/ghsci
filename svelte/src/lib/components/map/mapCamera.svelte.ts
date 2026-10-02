@@ -36,6 +36,7 @@ export class MapCamera {
 	revealed = $state(false);
 	#fittedKey: string | null = null;
 	#armed = false;
+	#disarm = () => {};
 
 	/** Drive from a consumer `$effect` with the live map, target bounds, and a
 	 *  stable key (e.g. the project id). Fits once per distinct key; arms the
@@ -68,10 +69,20 @@ export class MapCamera {
 			if (map.loaded()) reveal();
 			else {
 				map.once('idle', reveal);
-				setTimeout(reveal, REVEAL_TIMEOUT_MS);
+				const timer = setTimeout(reveal, REVEAL_TIMEOUT_MS);
+				this.#disarm = () => {
+					map.off('idle', reveal);
+					clearTimeout(timer);
+				};
 			}
 		} else if (!loading) {
 			this.revealed = true;
 		}
+	}
+
+	/** Drop the pending reveal: the map is going away, and neither its `idle`
+	 *  listener nor the timeout may outlive it. */
+	dispose(): void {
+		this.#disarm();
 	}
 }
