@@ -39,7 +39,7 @@ test.describe('Analysis workspace', () => {
 		await waitForMapReady(page);
 
 		const rail = page.getByRole('complementary', { name: 'Analysis panel' });
-		const palette = page.getByRole('tablist', { name: 'Analysis tools' });
+		const palette = page.getByRole('toolbar', { name: 'Analysis tools' });
 		const railBox = await rail.boundingBox();
 		const paletteBox = await palette.boundingBox();
 		const mapBox = await page.locator('.maplibregl-map').boundingBox();
@@ -126,7 +126,7 @@ test.describe('Analysis workspace', () => {
 		await waitForMapReady(page);
 
 		for (const name of ['City summary', 'Input layers']) {
-			await expect(page.getByRole('tab', { name })).toBeInViewport();
+			await expect(page.getByRole('button', { name })).toBeInViewport();
 		}
 	});
 
@@ -139,7 +139,7 @@ test.describe('Analysis workspace', () => {
 		await page.goto(`/projects/${project.id}/analysis`);
 		await waitForMapReady(page);
 
-		await page.getByRole('tab', { name: 'Input layers' }).click();
+		await page.getByRole('button', { name: 'Input layers' }).click();
 		const toggle = page.getByRole('checkbox').first();
 		await expect(toggle).toBeVisible();
 		await toggle.check();
@@ -329,7 +329,7 @@ test.describe('Analysis workspace', () => {
 			const title = await popover.locator('.driver-popover-title').textContent();
 			titles.push(title ?? '');
 			if (title?.match(/input layers/i)) {
-				await expect(page.getByRole('tabpanel')).toHaveAttribute('aria-label', 'Input layers');
+				await expect(page.getByRole('region', { name: 'Input layers' })).toBeVisible();
 			}
 
 			await page.locator('.driver-popover-next-btn').click();
@@ -370,8 +370,8 @@ test.describe('Analysis workspace', () => {
 
 		// Put the rail somewhere non-default first, so "restored" means something
 		// more than "happens to match the defaults".
-		await page.getByRole('tab', { name: 'City summary' }).click();
-		await expect(page.getByRole('tabpanel')).toHaveAttribute('aria-label', 'City summary');
+		await page.getByRole('button', { name: 'City summary' }).click();
+		await expect(page.getByRole('region', { name: 'City summary' })).toBeVisible();
 		const railBefore = await page.evaluate(() => localStorage.getItem('ghsci_analysis_panels'));
 
 		await page.getByRole('button', { name: 'Help' }).click();
@@ -390,7 +390,7 @@ test.describe('Analysis workspace', () => {
 		await expect
 			.poll(() => page.evaluate(() => localStorage.getItem('ghsci_analysis_panels')))
 			.toBe(railBefore);
-		await expect(page.getByRole('tabpanel')).toHaveAttribute('aria-label', 'City summary');
+		await expect(page.getByRole('region', { name: 'City summary' })).toBeVisible();
 
 		const runs = mutations.filter((m) => /\/(apply|analysis\/run|indicators\/run)/.test(m));
 		expect(runs, 'a tour must never launch a run').toEqual([]);

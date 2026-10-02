@@ -834,7 +834,7 @@ test('a map-only result does not expose a city-summary tool', async () => {
 	});
 	const screen = await render(Harness, { client: new QueryClient() });
 	await expect.element(screen.getByTestId('results-map')).toHaveAttribute('data-value-count', '2');
-	expect(screen.getByRole('tab', { name: 'City summary' }).query()).toBeNull();
+	expect(screen.getByRole('button', { name: 'City summary' }).query()).toBeNull();
 	expect(screen.getByTestId('city-value').query()).toBeNull();
 });
 
@@ -930,7 +930,7 @@ test('region-only results expose the city tool and the selector', async () => {
 	});
 	const screen = await render(Harness, { client: new QueryClient() });
 	await expect.element(screen.getByTestId('results-map')).toHaveAttribute('data-value-count', '0');
-	await expect.element(screen.getByRole('tab', { name: 'City summary' })).toBeInTheDocument();
+	await expect.element(screen.getByRole('button', { name: 'City summary' })).toBeInTheDocument();
 	await expect.element(screen.getByTestId('indicator-selector')).toBeInTheDocument();
 	// A city-only metric says so where the map metrics name their grain, so a
 	// blank map reads as "nothing to paint" rather than as a failure.
