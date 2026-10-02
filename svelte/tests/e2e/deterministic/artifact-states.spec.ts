@@ -21,10 +21,10 @@ for (const [name, scenario] of Object.entries(ARTIFACT_SCENARIOS)) {
 		await expect(page).toHaveTitle('GHSCI — Analysis');
 		const hasIndicators = scenario.hasRenderableResults || scenario.hasComputedResults === true;
 		await expect(page.getByTestId('indicator-selector')).toHaveCount(hasIndicators ? 1 : 0);
-		await expect(page.getByRole('tab', { name: 'City summary' })).toHaveCount(
+		await expect(page.getByRole('button', { name: 'City summary' })).toHaveCount(
 			scenario.hasComputedResults && !scenario.hasRenderableResults ? 1 : 0
 		);
-		await expect(page.getByRole('tab', { name: 'Input layers' })).toHaveCount(
+		await expect(page.getByRole('button', { name: 'Input layers' })).toHaveCount(
 			scenario.hasLayers ? 1 : 0
 		);
 	});
@@ -81,6 +81,32 @@ test('switching metric cancels the request for the metric left behind', async ({
 	release();
 	// And the metric chosen instead still paints.
 	await expect(page.getByTestId('results-legend')).toBeVisible();
+});
+
+test('the analysis rail is a toolbar of disclosure buttons', async ({ page }) => {
+	await installArtifactFixture(page, ARTIFACT_SCENARIOS.current_without_map_results);
+	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/analysis`);
+
+	const tools = page.getByRole('toolbar', { name: 'Analysis tools' });
+	await expect(tools).toMatchAriaSnapshot(`
+		- toolbar "Analysis tools":
+		  - button "City summary" [expanded]
+		  - button "Input layers" [expanded=false]
+	`);
+	// The panel is named by the tool that opened it.
+	await expect(page.getByRole('region', { name: 'City summary' })).toBeVisible();
+
+	// One tab stop: the arrow keys move between the tools, and Enter opens one.
+	await page.getByRole('button', { name: 'City summary' }).focus();
+	await page.keyboard.press('ArrowDown');
+	await expect(page.getByRole('button', { name: 'Input layers' })).toBeFocused();
+	await page.keyboard.press('Enter');
+	await expect(tools).toMatchAriaSnapshot(`
+		- toolbar "Analysis tools":
+		  - button "City summary" [expanded=false]
+		  - button "Input layers" [expanded]
+	`);
+	await expect(page.getByRole('region', { name: 'Input layers' })).toBeVisible();
 });
 
 test('the application shell exposes locale, landmark, and keyboard bypass contracts', async ({
