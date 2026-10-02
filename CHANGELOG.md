@@ -10,6 +10,12 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
+- A project can no longer hold two current copies of the same grid cell. Each
+  cell's `cell_key` (lattice, row, column) is its logical identity, and a
+  second source keeping a current copy of the same lattice would count the
+  same people twice in every aggregate. Such a write is now refused; row ids
+  stay versioned (ADR 0011). Production had no duplicate when this was added.
+
 - A project whose region is an uploaded file no longer recomputes everything on
   every run. Each upload is staged to a fresh random path, and that path was
   part of the region's identity and stored on the region feature, so identical
