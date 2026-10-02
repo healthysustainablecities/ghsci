@@ -131,7 +131,7 @@
 			<DropdownMenu.Content
 				align="end"
 				sideOffset={6}
-				class="bg-popover text-popover-foreground z-50 max-h-[70vh] min-w-[16rem] overflow-y-auto rounded-lg border p-1 shadow-md outline-none"
+				class="bg-popover text-popover-foreground z-50 min-w-[16rem] rounded-lg border p-1 shadow-md outline-none"
 			>
 				{#each rows as p (p.project_id)}
 					<DropdownMenu.Item
@@ -144,7 +144,7 @@
 						<span class="truncate">{p.name}</span>
 					</DropdownMenu.Item>
 				{/each}
-				<DropdownMenu.Separator class="bg-border my-1 h-px" />
+				<DropdownMenu.Separator />
 				<!-- One entry, because there is one destination. "Switch project…"
 						 and "New project…" were two labels for the same screen back when
 						 that screen had a tab each; the picker carries projects, the
@@ -156,7 +156,7 @@
 					<FolderOpen class="size-3.5" />
 					<span>All projects…</span>
 				</DropdownMenu.Item>
-				<DropdownMenu.Separator class="bg-border my-1 h-px" />
+				<DropdownMenu.Separator />
 				<DropdownMenu.Item
 					onSelect={() => {
 						projectStore.close();
