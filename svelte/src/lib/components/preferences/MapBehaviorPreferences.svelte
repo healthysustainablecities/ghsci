@@ -16,7 +16,11 @@
 		description="Keep points, lines and boundaries legible as you zoom in. Turn this off when you need exact pixel sizes at every zoom level."
 	>
 		<div class="flex items-center">
-			<Switch checked={prefs.zoomScaling} onCheckedChange={(v) => prefsStore.setZoomScaling(v)} />
+			<Switch
+				aria-label="Scale symbols with zoom"
+				checked={prefs.zoomScaling}
+				onCheckedChange={(v) => prefsStore.setZoomScaling(v)}
+			/>
 		</div>
 	</PreferenceRow>
 </PreferenceSection>

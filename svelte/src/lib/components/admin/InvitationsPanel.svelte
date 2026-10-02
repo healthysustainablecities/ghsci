@@ -27,6 +27,7 @@
 	import { api } from '#lib/api/client.js';
 	import { problemMessage } from '#lib/api/submit.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
+	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
@@ -225,7 +226,7 @@
 	{#if invites.length}
 		{#if superseded > 0}
 			<label class="text-muted-foreground flex items-center gap-2 text-xs">
-				<input type="checkbox" bind:checked={showHistory} />
+				<Checkbox bind:checked={showHistory} />
 				Show {superseded} superseded {superseded === 1 ? 'invitation' : 'invitations'}
 			</label>
 		{/if}
