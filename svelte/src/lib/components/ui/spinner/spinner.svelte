@@ -6,7 +6,10 @@
 	let {
 		class: className,
 		role = 'status',
-		// we add name, color, and stroke for compatibility with different icon libraries props
+		// name, color and stroke are accepted for compatibility with other icon
+		// libraries' props, and forwarded only when set: the icon spreads its props
+		// last, so `stroke={undefined}` replaced its `currentColor` and every
+		// spinner drew nothing.
 		name,
 		color,
 		stroke,
@@ -17,9 +20,9 @@
 
 <Loader2Icon
 	{role}
-	name={name === null ? undefined : name}
-	color={color === null ? undefined : color}
-	stroke={stroke === null ? undefined : stroke}
+	{...name != null ? { name } : {}}
+	{...color != null ? { color } : {}}
+	{...stroke != null ? { stroke } : {}}
 	aria-label={ariaLabel}
 	class={cn('size-4 animate-spin', className)}
 	{...restProps}
