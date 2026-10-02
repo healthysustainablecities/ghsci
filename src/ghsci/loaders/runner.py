@@ -656,7 +656,6 @@ class LoaderRunner:
             input_fingerprint=ingestion_idempotency_key(
                 project_id=self._project_id,
                 source_id=source_id,
-                code_version=self._code_version,
                 spec=spec,
                 params=params,
                 upstream_ingestion_run_ids=upstream_ingestion_run_ids,

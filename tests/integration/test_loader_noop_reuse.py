@@ -45,7 +45,10 @@ def backends(tmp_path: Path) -> Iterator[tuple[Any, Any, ProjectId]]:
 
 
 def _orchestrator(
-    backends: tuple[Any, Any, ProjectId], tmp_path: Path, scratch: str
+    backends: tuple[Any, Any, ProjectId],
+    tmp_path: Path,
+    scratch: str,
+    code_version: str = "test",
 ) -> Any:
     global_backend, project_backend, project_id = backends
     config = make_project_config(
@@ -72,6 +75,7 @@ def _orchestrator(
         scratch_dir=tmp_path / scratch,
         bbox=_BBOX,
         with_indicator=False,
+        code_version=code_version,
     )
 
 
@@ -99,11 +103,29 @@ def _canonical_ids(project_backend: Any) -> dict[str, list[str]]:
     return {"observations": obs, "relationships": rels, "features": feats}
 
 
+def _count_applies(project_backend: Any, monkeypatch: pytest.MonkeyPatch) -> list[Any]:
+    """Record every write the loaders make. The no-op path makes none, which
+    is a direct proof of reuse, independent of whether a re-derive would have
+    kept the same ids."""
+    applies: list[Any] = []
+    apply = project_backend.apply_curated_write_batch
+
+    def counted(batch: Any) -> Any:
+        applies.append(batch)
+        return apply(batch)
+
+    monkeypatch.setattr(project_backend, "apply_curated_write_batch", counted)
+    return applies
+
+
 @pytest.mark.integration
 def test_identical_reapply_is_a_true_noop(
-    backends: tuple[Any, Any, ProjectId], tmp_path: Path
+    backends: tuple[Any, Any, ProjectId],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     global_backend, project_backend, _ = backends
+    applies = _count_applies(project_backend, monkeypatch)
 
     first = _orchestrator(backends, tmp_path, "scratch-1").run()
     assert first.status == "succeeded"
@@ -118,8 +140,54 @@ def test_identical_reapply_is_a_true_noop(
     # THE gate: identical re-apply leaves every canonical id untouched.
     # Observation/relationship ids used to be reissued as fresh uuid4s on
     # every re-apply — id equality is only possible via the no-op path
-    # (the rewrite path cannot preserve them).
+    # (the rewrite path cannot preserve them). And no write after the first
+    # run's two: both loaders took the no-op path.
     assert after == before
+    assert len(applies) == 2
+
+
+@pytest.mark.integration
+def test_reapply_after_a_deploy_that_left_prep_code_alone_is_a_noop(
+    backends: tuple[Any, Any, ProjectId],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A deploy changes the commit every run records. When it touched no prep
+    code and no geometry library, the loaders' outputs cannot have changed, so
+    the re-apply must still be a true no-op rather than a full rewrite."""
+    _, project_backend, _ = backends
+    applies = _count_applies(project_backend, monkeypatch)
+
+    first = _orchestrator(backends, tmp_path, "scratch-1", "aaaaaaa/0.1.0").run()
+    assert first.status == "succeeded"
+    before = _canonical_ids(project_backend)
+
+    second = _orchestrator(backends, tmp_path, "scratch-2", "bbbbbbb/0.1.0").run()
+    assert second.status == "succeeded"
+    assert _canonical_ids(project_backend) == before
+    assert len(applies) == 2
+
+
+@pytest.mark.integration
+def test_prep_code_change_recomputes(
+    backends: tuple[Any, Any, ProjectId],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The other half: once the loaders' code identity moves, the re-apply
+    must take the full path, writing again."""
+    from ghsci.loaders import _ingestion
+
+    _, project_backend, _ = backends
+    applies = _count_applies(project_backend, monkeypatch)
+    first = _orchestrator(backends, tmp_path, "scratch-1").run()
+    assert first.status == "succeeded"
+    assert len(applies) == 2
+
+    monkeypatch.setattr(_ingestion, "loader_code_version", lambda: "edited")
+    second = _orchestrator(backends, tmp_path, "scratch-2").run()
+    assert second.status == "succeeded"
+    assert len(applies) == 4
 
 
 @pytest.mark.integration
