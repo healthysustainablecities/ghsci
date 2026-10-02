@@ -1,0 +1,10 @@
+# zizmor (https://docs.zizmor.sh) configuration.
+rules:
+  unpinned-uses:
+    config:
+      policies:
+        # GitHub-owned actions by major tag: the project pins no versions it can
+        # track (dependency lockfiles aside), and GitHub publishes these itself.
+        # Everything else still needs a commit hash.
+        "actions/*": ref-pin
+        "*": hash-pin

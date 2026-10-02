@@ -17,6 +17,15 @@ on:
       - "svelte/**"
       - ".github/workflows/frontend.yml"
 
+# Read-only by default: nothing here writes to the repository.
+permissions:
+  contents: read
+
+# A newer push supersedes a pull request's run; main's runs all complete.
+concurrency:
+  group: frontend-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   frontend:
     name: check + test + build
@@ -26,13 +35,15 @@ jobs:
       run:
         working-directory: svelte
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           # The bundle gate builds the merge base too.
           fetch-depth: 0
+          # No step pushes, and an artifact must never carry the token.
+          persist-credentials: false
 
       - name: Set up Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: lts/*
           cache: npm
@@ -45,6 +56,11 @@ jobs:
       # This is the step that would have flagged GHSA-jrc7-96c5-q579 (maplibre-gl).
       - name: Audit production dependencies
         run: npm audit --omit=dev --audit-level=high
+
+      # Every installed package's registry signature and provenance attestation
+      # checks out: a tampered tarball fails here, not in production.
+      - name: Verify package signatures
+        run: npm audit signatures
 
       # vitest runs in BROWSER mode (@vitest/browser-playwright) — the Chromium
       # browser must be present or `vitest run` fails to launch. Browser binaries
@@ -79,7 +95,7 @@ jobs:
 
       - name: Upload browser qualification evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: deterministic-browser-evidence
           path: svelte/test-results
@@ -146,7 +162,7 @@ jobs:
 
       - name: Upload bundle reports
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: bundle-reports
           path: svelte/bundle-*.json

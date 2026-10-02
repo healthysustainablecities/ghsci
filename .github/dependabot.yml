@@ -1,24 +1,36 @@
-# Dependabot — quiet, grouped version updates. MAJOR bumps are ignored (they
-# tend to be breaking and noisy); minor/patch are grouped into one PR per
-# ecosystem. Security fixes still surface as alerts regardless of these rules.
+# Dependabot: grouped version updates. Majors are proposed too, each group in a
+# PR of its own, because ignoring them is how the frontend fell a major behind on
+# almost everything at once. A release is proposed only after a 7-day cooldown:
+# a broken or compromised version is usually caught and yanked within days.
+# Security fixes still surface as alerts regardless of these rules.
 # Docs: https://docs.github.com/code-security/dependabot/dependabot-version-updates
 version: 2
 updates:
-  # Frontend (SvelteKit) npm tree — one grouped PR for dev tooling, one for
-  # runtime deps; no major-version churn.
+  # Frontend (SvelteKit) npm tree: majors in one PR, then minor/patch split into
+  # dev tooling and runtime dependencies.
   - package-ecosystem: "npm"
     directory: "/svelte"
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5
+    cooldown:
+      default-days: 7
     groups:
+      # First on purpose: an update joins the first group it matches, so a major
+      # never rides along inside a routine minor/patch PR.
+      majors:
+        update-types: ["major"]
       dev-dependencies:
         dependency-type: "development"
+        update-types: ["minor", "patch"]
       production-dependencies:
         dependency-type: "production"
+        update-types: ["minor", "patch"]
     ignore:
-      - dependency-name: "*"
-        update-types: ["version-update:semver-major"]
+      # svelte-check, SvelteKit 3 and typescript-eslint all peer-cap TypeScript
+      # at 6. Lift this when they accept 7.
+      - dependency-name: "typescript"
+        versions: [">=7"]
 
   # Backend (Python) — pyproject.toml at the repo root, one grouped PR.
   - package-ecosystem: "pip"
@@ -33,15 +45,17 @@ updates:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
 
-  # GitHub Actions — one grouped PR; no major bumps.
+  # GitHub Actions: majors in one PR, everything else in another.
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5
+    cooldown:
+      default-days: 7
     groups:
+      majors:
+        update-types: ["major"]
       actions:
         patterns: ["*"]
-    ignore:
-      - dependency-name: "*"
-        update-types: ["version-update:semver-major"]
+        update-types: ["minor", "patch"]
