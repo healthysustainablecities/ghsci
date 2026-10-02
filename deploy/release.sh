@@ -255,7 +255,24 @@ cp -a "$R/source/svelte" "$R/web"
 # regenerated on a different platform than it is installed on: npm prunes
 # optional dependencies that do not apply to the generating host, and Linux-only
 # entries vanish when `npm install` runs on macOS. Regenerate the lock on Linux.
-( cd "$R/web" && npm ci --no-audit --no-fund && npm run build --silent )
+( cd "$R/web" && npm ci --no-audit --no-fund )
+# The frontend's own gate, before a byte of it is built. deploy.yml waits on the
+# Python CI only, so a frontend that failed frontend.yml (or never ran it) would
+# otherwise build and switch in. Same isolation as step 3: no GHSCI_* from the
+# host reaches the candidate's tests. Every gate is chained with && because
+# `set -e` does not apply inside a subshell whose status `||` tests: a failing
+# check would run on into the next. vitest drives a real Chromium (browser mode)
+# and CI shares this box, so browser suites take one host-wide lock.
+( cd "$R/web" \
+  && for var in $(env | sed -n 's/^\(GHSCI_[A-Za-z0-9_]*\)=.*/\1/p'); do unset "$var"; done \
+  && npx playwright install --only-shell chromium \
+  && npm run check \
+  && npm run lint \
+  && flock /tmp/ghsci-browser-suites.lock npx vitest run ) \
+  || die "the frontend fails its own gate (check / lint / vitest). Nothing was
+   built past this point and nothing was switched — production is serving
+   exactly what it was serving before."
+( cd "$R/web" && npm run build --silent )
 # NOTE: no prod-only `npm ci --omit=dev` reinstall. adapter-static output is a
 # directory of files with no runtime dependencies — nothing in the release
 # executes JavaScript, so the release carries no node_modules at all.

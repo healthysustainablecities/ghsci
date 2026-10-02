@@ -58,8 +58,10 @@ jobs:
       - name: Lint (prettier + eslint)
         run: npm run lint
 
+      # The release gate runs this suite on the same box (deploy/release.sh step
+      # 9), and two browser-mode suites at once collide: one host-wide lock.
       - name: Unit tests (vitest, browser mode)
-        run: npx vitest run
+        run: flock /tmp/ghsci-browser-suites.lock npx vitest run
 
       - name: Deterministic product journeys (Playwright)
         run: npm run test:e2e
