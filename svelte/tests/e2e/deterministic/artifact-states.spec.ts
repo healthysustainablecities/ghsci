@@ -109,6 +109,41 @@ test('the analysis rail is a toolbar of disclosure buttons', async ({ page }) =>
 	await expect(page.getByRole('region', { name: 'Input layers' })).toBeVisible();
 });
 
+test('the basemap menu is a keyboard menu of radio items', async ({ page }) => {
+	await installArtifactFixture(page, ARTIFACT_SCENARIOS.current);
+	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/analysis`);
+	const trigger = page.getByRole('button', { name: 'Change basemap style' });
+
+	await trigger.focus();
+	await page.keyboard.press('Enter');
+	const menu = page.getByRole('menu');
+	await expect(menu).toMatchAriaSnapshot(`
+		- menu:
+		  - group "Basemap style":
+		    - menuitemradio "Dark" [checked=false]
+		    - menuitemradio "Positron" [checked]
+		    - menuitemradio "Bright" [checked=false]
+		    - menuitemradio "Liberty" [checked=false]
+		    - menuitemradio "Fiord" [checked=false]
+	`);
+	// The open menu is a state the end-of-test audit never sees.
+	await expectNoViolations(page, 'basemap menu open');
+
+	// Focus enters on the first style; two steps down is Bright.
+	await expect(page.getByRole('menuitemradio', { name: 'Dark' })).toBeFocused();
+	await page.keyboard.press('ArrowDown');
+	await page.keyboard.press('ArrowDown');
+	await page.keyboard.press('Enter');
+	await expect(menu).toHaveCount(0);
+	await expect(trigger).toBeFocused();
+
+	await page.keyboard.press('Enter');
+	await expect(page.getByRole('menuitemradio', { name: 'Bright' })).toBeChecked();
+	await page.keyboard.press('Escape');
+	await expect(menu).toHaveCount(0);
+	await expect(trigger).toBeFocused();
+});
+
 test('the application shell exposes locale, landmark, and keyboard bypass contracts', async ({
 	page
 }) => {
