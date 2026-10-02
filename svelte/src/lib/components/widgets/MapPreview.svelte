@@ -139,6 +139,7 @@
 			// instance (the draw tool) would otherwise act on a destroyed map, and
 			// sibling teardown order is not guaranteed.
 			map = undefined;
+			camera.dispose();
 			instance?.remove();
 		};
 	});

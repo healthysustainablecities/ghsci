@@ -10,6 +10,9 @@ function fakeMap({ loaded = false } = {}) {
 		loaded: () => loaded,
 		once: (ev: string, cb: () => void) => {
 			if (ev === 'idle') idle.push(cb);
+		},
+		off: (ev: string, cb: () => void) => {
+			if (ev === 'idle' && idle.includes(cb)) idle.splice(idle.indexOf(cb), 1);
 		}
 	} as unknown as MlMap;
 	return { map, fitBounds, settle: () => idle.splice(0).forEach((cb) => cb()) };
@@ -85,5 +88,21 @@ describe('MapCamera', () => {
 		const cam = new MapCamera();
 		cam.sync(undefined, [1, 2, 3, 4], 'proj-a');
 		expect(cam.revealed).toBe(false);
+	});
+
+	it('dispose drops the pending reveal: no idle listener or timer outlives the map', () => {
+		vi.useFakeTimers();
+		try {
+			const { map, settle } = fakeMap();
+			const camera = new MapCamera();
+			camera.sync(map, [7.6, 45, 7.7, 45.1], 'p1');
+			camera.dispose();
+
+			settle();
+			vi.advanceTimersByTime(10_000);
+			expect(camera.revealed).toBe(false);
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 });

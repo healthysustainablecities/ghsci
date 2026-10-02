@@ -9,6 +9,9 @@
 // hosted style's source definitions.
 export type BasemapStyleId = 'dark' | 'positron' | 'bright' | 'liberty' | 'fiord';
 
+/** Where every basemap request goes: style JSON, sprites, glyphs and tiles. */
+export const BASEMAP_ORIGIN = 'https://tiles.openfreemap.org';
+
 export type BasemapStyleOption = {
 	id: BasemapStyleId;
 	label: string;
@@ -16,11 +19,11 @@ export type BasemapStyleOption = {
 };
 
 export const OPENFREEMAP_STYLES: BasemapStyleOption[] = [
-	{ id: 'dark', label: 'Dark', url: 'https://tiles.openfreemap.org/styles/dark' },
-	{ id: 'positron', label: 'Positron', url: 'https://tiles.openfreemap.org/styles/positron' },
-	{ id: 'bright', label: 'Bright', url: 'https://tiles.openfreemap.org/styles/bright' },
-	{ id: 'liberty', label: 'Liberty', url: 'https://tiles.openfreemap.org/styles/liberty' },
-	{ id: 'fiord', label: 'Fiord', url: 'https://tiles.openfreemap.org/styles/fiord' }
+	{ id: 'dark', label: 'Dark', url: `${BASEMAP_ORIGIN}/styles/dark` },
+	{ id: 'positron', label: 'Positron', url: `${BASEMAP_ORIGIN}/styles/positron` },
+	{ id: 'bright', label: 'Bright', url: `${BASEMAP_ORIGIN}/styles/bright` },
+	{ id: 'liberty', label: 'Liberty', url: `${BASEMAP_ORIGIN}/styles/liberty` },
+	{ id: 'fiord', label: 'Fiord', url: `${BASEMAP_ORIGIN}/styles/fiord` }
 ];
 
 /** The basemap a map opens with for a given app theme. Callers pass the resolved
