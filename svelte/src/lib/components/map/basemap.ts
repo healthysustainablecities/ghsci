@@ -1,4 +1,5 @@
-// Shared basemap for every map surface (Explore map, Results map, MapPreview).
+// Shared basemap for every map, all of them BaseMap: the results map and the
+// study-area map.
 //
 // OpenFreeMap hosted vector tiles (https://openfreemap.org): no API key, no
 // usage limits, no registration. The default follows the app theme — `dark` for

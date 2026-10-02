@@ -21,7 +21,7 @@
 </script>
 
 <!-- Self-contained themed card: MapLibre's popup chrome (white box, padding, tip)
-	 is neutralized by LayerMap, so the tooltip carries its own background — readable
+	 is neutralized by BaseMap, so the tooltip carries its own background — readable
 	 regardless of the popup's default styling and the app theme. -->
 <div
 	class="bg-popover text-popover-foreground border-border max-w-[16rem] min-w-[8rem] space-y-1 rounded-lg border px-2.5 py-2 text-xs shadow-md"

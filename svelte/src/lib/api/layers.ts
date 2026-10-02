@@ -1,6 +1,6 @@
-// TanStack Query factories for the Explore map: the layer manifest, the region
-// bbox (for the initial fit), and per-layer GeoJSON (lazy — only fetched while a
-// layer is toggled on, since the rendering component mounts/unmounts per layer).
+// TanStack Query factories for the map's input layers: the layer manifest, and
+// per-layer GeoJSON (lazy — only fetched while a layer is shown, since the
+// rendering component mounts/unmounts per layer).
 import type * as GeoJSON from 'geojson';
 import { browser } from '$app/env';
 import { createQuery } from '@tanstack/svelte-query';
@@ -47,7 +47,7 @@ export function layersManifestQuery(projectId: () => string) {
  *  query key). Mounted only while the layer is visible → lazy by construction.
  *  Optional `enabled` gates the fetch on a caller predicate (e.g. /results only
  *  fetches grid_cell once the manifest confirms the layer exists, avoiding a
- *  premature 404); it shares the cache key with the Explore map's fetch. */
+ *  premature 404); it shares the cache key with every other fetch of that layer. */
 export function layerGeojsonQuery(
 	projectId: () => string,
 	typeSlug: () => string,

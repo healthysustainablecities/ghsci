@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { FitBoundsOptions, Map as MlMap } from 'maplibre-gl';
+	import type { ControlPosition, FitBoundsOptions, Map as MlMap } from 'maplibre-gl';
 	import type { Snippet } from 'svelte';
 	import { AttributionControl, MapLibre } from 'svelte-maplibre-gl';
 	// MapLibre 6 runs its worker from a separate module; this points it at the
@@ -31,9 +31,14 @@
 		contentBounds = null,
 		fitOptions = {},
 		autoFit = false,
+		autoFitOptions,
+		refit = true,
 		fitKey = null,
 		reveal = false,
 		loading = false,
+		veilWhileLoading = false,
+		interactive = true,
+		attributionPosition = 'bottom-right',
 		showFitControl = false,
 		showStyleControl = false,
 		styleOptions = OPENFREEMAP_STYLES,
@@ -48,12 +53,25 @@
 		fitOptions?: FitBoundsOptions;
 		/** Auto-frame `contentBounds` once per `fitKey` (preserves user pan/zoom). */
 		autoFit?: boolean;
+		/** fitBounds options for that auto-framing; the camera's defaults otherwise. */
+		autoFitOptions?: FitBoundsOptions;
+		/** Auto-frame new bounds at all. Off for a boundary the user just drew: they
+		 *  are looking at the shape they made, and re-framing would pull the view
+		 *  out from under the cursor. The fit control still frames on request. */
+		refit?: boolean;
 		/** Stable identity of the framing target (e.g. project id). */
 		fitKey?: string | null;
 		/** Cover the map with an opaque curtain until the first frame settles. */
 		reveal?: boolean;
 		/** The framing target is still being fetched (gates the reveal fallback). */
 		loading?: boolean;
+		/** Once revealed, blur the map while `loading` again: a re-fetch keeps the
+		 *  map in view instead of hiding it behind the opaque curtain. */
+		veilWhileLoading?: boolean;
+		/** Allow pan and zoom. A preview that only depicts turns it off. */
+		interactive?: boolean;
+		/** Where the compact credit sits, clear of anything overlaid on the map. */
+		attributionPosition?: ControlPosition;
 		showFitControl?: boolean;
 		showStyleControl?: boolean;
 		styleOptions?: BasemapStyleOption[];
@@ -72,12 +90,13 @@
 		userStyle ?? style ?? defaultBasemapStyleFor(themeStore.resolved).url
 	);
 	const hasContentBounds = $derived(isValidBbox(contentBounds));
+	const veiled = $derived(veilWhileLoading && loading);
 
 	// One-shot keyed framing + reveal-on-settle, shared with every map shell.
 	const camera = new MapCamera();
 	$effect(() => {
 		if (!autoFit) return;
-		camera.sync(map, contentBounds, fitKey, { loading });
+		camera.sync(map, refit ? contentBounds : null, fitKey, { loading, fit: autoFitOptions });
 	});
 	$effect(() => () => camera.dispose());
 
@@ -118,6 +137,17 @@
 		}
 	}
 
+	// MapLibre's compact credit opens expanded and only minimizes on a resize, so a
+	// map that never resizes shows the full credit line over its content for good.
+	// Collapse it once: the credit stays one click away, which is what compact
+	// attribution is for.
+	function collapseAttribution(): void {
+		map
+			?.getContainer()
+			.querySelector('.maplibregl-ctrl-attrib.maplibregl-compact')
+			?.classList.remove('maplibregl-compact-show');
+	}
+
 	function fitContent(): void {
 		fitMapToBbox(map, contentBounds, { padding: 40, maxZoom: 14, animate: true, ...fitOptions });
 	}
@@ -139,13 +169,15 @@
 		class="h-full w-full"
 		{center}
 		{zoom}
+		{interactive}
 		autoloadGlobalCss={false}
 		attributionControl={false}
 		onerror={onMapError}
+		onload={collapseAttribution}
 	>
 		<!-- The basemap style owns the map attribution. Project-source citations
 		     remain attached to their source records on the Data page. -->
-		<AttributionControl compact />
+		<AttributionControl compact position={attributionPosition} />
 		{@render children?.()}
 	</MapLibre>
 
@@ -156,19 +188,23 @@
 		     machine is shared (MapCamera); only this markup is shell-specific. -->
 		<div
 			class={cn(
-				'bg-card absolute inset-0 z-20 flex items-center justify-center transition-opacity duration-500',
-				camera.revealed ? 'pointer-events-none opacity-0' : 'opacity-100'
+				'absolute inset-0 z-20 flex items-center justify-center transition-all duration-500',
+				!camera.revealed && 'bg-card opacity-100',
+				camera.revealed && veiled && 'bg-background/50 pointer-events-none backdrop-blur-sm',
+				camera.revealed && !veiled && 'pointer-events-none opacity-0'
 			)}
 			role="status"
 			aria-live="polite"
-			aria-hidden={camera.revealed}
+			aria-hidden={camera.revealed && !veiled}
 			data-testid="map-curtain"
-			data-revealed={camera.revealed}
+			data-revealed={camera.revealed && !veiled}
 		>
-			<span class="text-muted-foreground flex items-center gap-2 text-sm font-medium">
-				<Spinner class="size-4" aria-hidden="true" />
-				Loading map…
-			</span>
+			{#if !camera.revealed || veiled}
+				<span class="text-muted-foreground flex items-center gap-2 text-sm font-medium">
+					<Spinner class="size-4" aria-hidden="true" />
+					Loading map…
+				</span>
+			{/if}
 		</div>
 	{/if}
 
