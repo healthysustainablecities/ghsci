@@ -1370,7 +1370,8 @@ def test_shared_core_covers_engine_helpers_and_spatial() -> None:
     underscore builtin helpers (formula library / factory / rollup table), and
     the whole ``ghsci.spatial`` package (graph I/O + reprojection the
     accessibility kernels import) — editing any of those busts every slug."""
-    names = {p.name for p in _input_fingerprint._shared_core_files()}  # noqa: SLF001
+    shared = _input_fingerprint._shared_core_files()  # noqa: SLF001
+    names = {p.name for p in shared}
     # Engine
     assert {"worker.py", "_input_resolver.py", "_input_fingerprint.py"} <= names
     # Shared builtin helpers (underscore convention)
@@ -1378,8 +1379,48 @@ def test_shared_core_covers_engine_helpers_and_spatial() -> None:
     # Spatial core
     assert {"network_io.py", "geo.py"} <= names
     # Family modules are per-slug, NOT shared — the T2 granularity win.
-    assert "covariates.py" not in names
-    assert "accessibility.py" not in names
+    # (By path: ``ghsci/settings/accessibility.py`` is shared, and is not it.)
+    builtins = Path(_input_fingerprint.__file__).resolve().parent / "builtins"
+    assert builtins / "covariates.py" not in shared
+    assert builtins / "accessibility.py" not in shared
+
+
+def test_shared_core_covers_what_the_kernels_import_from_outside() -> None:
+    """An edit to a module the indicator code imports from outside its own
+    package (geodesic areas, network profiles) or to the storage adapters it
+    reads its inputs through must re-key every slug, or a re-run reuses a
+    result the new code would compute differently. Modules the kernels never
+    reach (API routes, the control plane) must not."""
+    src = Path(_input_fingerprint.__file__).resolve().parents[2]
+    shared = {
+        p.relative_to(src).as_posix()
+        for p in _input_fingerprint._shared_core_files()  # noqa: SLF001
+    }
+    assert {
+        "ghsci/roi/_geometry.py",
+        "ghsci/loaders/builtins/network_profiles.py",
+        "ghsci/storage/duckdb/feature_relationship.py",
+        "ghsci_server/storage_postgres/observation.py",
+    } <= shared
+    assert not any(
+        p.startswith(("ghsci/api/", "ghsci/storage/sqlite/")) for p in shared
+    )
+
+
+def test_library_versions_move_code_identity(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A numeric or geometry library upgrade can move results in the last
+    bits, so it must not reuse results computed before it."""
+    import ghsci.indicators.builtins  # noqa: F401
+    from ghsci.indicators import indicator_registry as _reg
+
+    spec = _reg.get_spec("population_per_sqkm")
+    before = _input_fingerprint.indicator_code_version(spec)
+    _input_fingerprint._shared_core_hash.cache_clear()  # noqa: SLF001
+    monkeypatch.setattr(_input_fingerprint, "library_versions", lambda: "numpy=999")
+    try:
+        assert _input_fingerprint.indicator_code_version(spec) != before
+    finally:
+        _input_fingerprint._shared_core_hash.cache_clear()  # noqa: SLF001
 
 
 def test_kernel_error_not_masked_by_failed_completion(

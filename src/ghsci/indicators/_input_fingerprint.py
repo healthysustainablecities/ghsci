@@ -16,6 +16,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, Protocol
 
+from ghsci._code_identity import files_digest, import_closure, library_versions
 from ghsci._hashing import canonical_digest
 from ghsci.indicators._input_resolver import _ResolvedInput
 from ghsci.indicators.decorator import IndicatorSpec
@@ -58,18 +59,45 @@ def _shared_core_files() -> list[Path]:
         if p.name.startswith("_") or p.name == "__init__.py"
     ]
     files += list(spatial_dir.rglob("*.py"))
-    return sorted(files)
+    files += _outside_dependency_files(ind_dir, spatial_dir)
+    return sorted(set(files))
+
+
+def _outside_dependency_files(ind_dir: Path, spatial_dir: Path) -> list[Path]:
+    """Every ``ghsci`` module outside the indicator and spatial packages that
+    the indicator code imports, transitively, plus the storage adapters.
+
+    Without them an edit to, say, ``ghsci.roi._geometry`` (geodesic areas) or
+    a loader module the kernels import left the cache key unchanged, so a
+    re-run could reuse a result the new code would compute differently. The
+    walk goes through the family modules to find their imports, but adds no
+    module inside ``ghsci.indicators``: that package keeps its two levels.
+
+    The two storage adapters are added whole because indicator inputs are
+    read through one chosen at run time, which static imports cannot see, and
+    a read query that changes changes the inputs without changing their
+    identities.
+    """
+    reached = import_closure([*ind_dir.rglob("*.py"), *spatial_dir.rglob("*.py")])
+    outside = [
+        p
+        for p in reached
+        if not p.is_relative_to(ind_dir) and not p.is_relative_to(spatial_dir)
+    ]
+    for package in ("ghsci.storage.duckdb", "ghsci_server.storage_postgres"):
+        spec = importlib.util.find_spec(package)
+        if spec is not None and spec.origin is not None:
+            outside += Path(spec.origin).resolve().parent.rglob("*.py")
+    return outside
 
 
 @functools.cache
 def _shared_core_hash() -> str:
-    """SHA-256 over the shared level (see ``_shared_core_files``)."""
+    """SHA-256 over the shared level (see ``_shared_core_files``) and the
+    library versions."""
     digest = hashlib.sha256()
-    for py in _shared_core_files():
-        digest.update(py.name.encode())
-        digest.update(b"\0")
-        digest.update(py.read_bytes())
-        digest.update(b"\0")
+    digest.update(files_digest(_shared_core_files()).encode())
+    digest.update(library_versions().encode())
     return digest.hexdigest()
 
 
