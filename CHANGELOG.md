@@ -10,6 +10,16 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
+- A loader that re-runs on unchanged data no longer rewrites it. Every apply
+  used to retire and re-insert all of its observations and relationships, even
+  identical ones: new ids, new lineage rows, and a bumped generation that made
+  every indicator downstream recompute. On a London re-run that was about two
+  million new row versions and most of the data-preparation time
+  (sample_points spent 386 s re-linking 1.6 million points). An identical row
+  is now kept, with its id and the run that wrote it; only rows that differ
+  are re-issued, and generations move only when something changed. Both
+  storage engines, columnar and row writes alike.
+
 - A re-run after a deploy that changed no data-preparation code reuses the
   prepared data instead of recomputing it. Each loader's reuse key included
   the deployed commit, so any deploy (an API, frontend, indicator or deploy

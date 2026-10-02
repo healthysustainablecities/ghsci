@@ -111,6 +111,47 @@ _REL_COLUMNS = (
 )
 
 
+def _current_identical(con: Any, writes: list[RelationshipWrite]) -> dict[int, str]:
+    """Write index -> id of the baseline edge that is already current exactly
+    as written: endpoints, kind, metric, distance and metadata (compared as the
+    JSON text this writer stores)."""
+    import pyarrow as pa
+
+    con.register(
+        "_rel_cmp",
+        pa.table(
+            {
+                "idx": list(range(len(writes))),
+                "parent": [str(w.parent_feature_id) for w in writes],
+                "child": [str(w.child_feature_id) for w in writes],
+                "kind": [w.relationship_kind for w in writes],
+                "metric": pa.array(
+                    [w.relationship_metric for w in writes], type=pa.string()
+                ),
+                "distance_m": pa.array(
+                    [w.distance_m for w in writes], type=pa.float64()
+                ),
+                "metadata": [json.dumps(w.metadata_json or {}) for w in writes],
+            }
+        ),
+    )
+    try:
+        rows = con.execute(
+            "SELECT c.idx, CAST(r.id AS VARCHAR) FROM _rel_cmp c "
+            "JOIN curated.feature_relationship r ON r.is_current = TRUE "
+            "AND r.scenario_id IS NULL AND r.relationship_kind = c.kind "
+            "AND r.child_feature_id = CAST(c.child AS UUID) "
+            "AND r.parent_feature_id = CAST(c.parent AS UUID) "
+            "WHERE r.relationship_metric IS NOT DISTINCT FROM c.metric "
+            "AND r.distance_m IS NOT DISTINCT FROM c.distance_m "
+            "AND NOT r.is_removal "
+            "AND CAST(r.metadata_json AS VARCHAR) = c.metadata"
+        ).fetchall()
+    finally:
+        con.unregister("_rel_cmp")
+    return {int(idx): rid for idx, rid in rows}
+
+
 def _row_from_dict(d: dict[str, Any]) -> RelationshipRow:
     return relationship_row(d, json_of=json_field, aware=_aware)
 
@@ -170,8 +211,12 @@ class DuckdbFeatureRelationshipRepository:
                 self._con, (write.child_feature_id for write in writes)
             )
 
-            transitive = [w for w in writes if _is_transitive(w.relationship_kind)]
-            proximity = [w for w in writes if not _is_transitive(w.relationship_kind)]
+            # An edge already current exactly as written is kept, as in the
+            # columnar apply; only the others are retired and re-inserted.
+            kept = _current_identical(self._con, writes)
+            fresh = [w for i, w in enumerate(writes) if i not in kept]
+            transitive = [w for w in fresh if _is_transitive(w.relationship_kind)]
+            proximity = [w for w in fresh if not _is_transitive(w.relationship_kind)]
 
             inserted_ids: list[str] = []
             if proximity:
@@ -193,10 +238,13 @@ class DuckdbFeatureRelationshipRepository:
             # validated-current endpoints so they are never swept. (Transitive
             # reads recompute over the surviving base edges — no closure to
             # sweep.)
+            changed_kinds = {w.relationship_kind for w in fresh}
             for kind in {w.relationship_kind for w in writes}:
-                _retire_relationships_with_retired_endpoints(
+                if _retire_relationships_with_retired_endpoints(
                     self._con, now=now, kind=kind
-                )
+                ):
+                    changed_kinds.add(kind)
+            # A generation moves only when its rows did.
             bump_generations(
                 self._con,
                 (
@@ -205,21 +253,23 @@ class DuckdbFeatureRelationshipRepository:
                         write.relationship_kind,
                     )
                     for write in writes
+                    if write.relationship_kind in changed_kinds
                 ),
             )
 
-        if not inserted_ids:
+        ids = inserted_ids + [kept[i] for i in sorted(kept)]
+        if not ids:
             return []
-        ph = placeholders(len(inserted_ids))
+        ph = placeholders(len(ids))
         rows = fetch_all_dicts(
             self._con.execute(
                 f"SELECT {_REL_COLUMNS} FROM curated.feature_relationship "
                 f"WHERE id IN ({ph})",
-                inserted_ids,
+                ids,
             )
         )
         by_id = {str(r["id"]): r for r in rows}
-        return [_row_from_dict(by_id[i]) for i in inserted_ids]
+        return [_row_from_dict(by_id[i]) for i in ids]
 
     def retire_current_for_retired_features(self) -> int:
         """Retire current baseline relationships with retired endpoints;
