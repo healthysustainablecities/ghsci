@@ -7,6 +7,7 @@
 	import 'svelte-maplibre-gl/vite';
 	import { AlertTriangle, Check, Crosshair, Map as MapIcon } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
+	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import { cn } from '#lib/utils.js';
 	import {
@@ -70,7 +71,6 @@
 	const activeStyle = $derived(
 		userStyle ?? style ?? defaultBasemapStyleFor(themeStore.resolved).url
 	);
-	let styleMenuOpen = $state(false);
 	const hasContentBounds = $derived(isValidBbox(contentBounds));
 
 	// One-shot keyed framing + reveal-on-settle, shared with every map shell.
@@ -124,7 +124,6 @@
 
 	function chooseStyle(url: string): void {
 		userStyle = url;
-		styleMenuOpen = false;
 	}
 </script>
 
@@ -196,45 +195,46 @@
 				{/if}
 
 				{#if showStyleControl}
-					<Button
-						variant="ghost"
-						size="icon-sm"
-						class="hover:bg-accent hover:text-accent-foreground"
-						onclick={() => (styleMenuOpen = !styleMenuOpen)}
-						aria-label="Change basemap style"
-						aria-expanded={styleMenuOpen}
-						title="Change basemap style"
-					>
-						<MapIcon />
-					</Button>
+					<!-- A menu of radio items (bits-ui): focus moves into it on open, the
+						 arrow keys walk the styles, Escape closes it, and focus returns to
+						 this button. It is portalled, so the map's overflow cannot clip it. -->
+					<DropdownMenu.Root>
+						<DropdownMenu.Trigger
+							class="hover:bg-accent hover:text-accent-foreground"
+							aria-label="Change basemap style"
+							title="Change basemap style"
+						>
+							<MapIcon />
+						</DropdownMenu.Trigger>
+						<DropdownMenu.Content
+							side="right"
+							align="center"
+							sideOffset={8}
+							class="bg-popover/95 w-36 rounded-lg p-1 shadow-xl shadow-black/30 backdrop-blur"
+						>
+							<DropdownMenu.RadioGroup
+								value={activeStyle}
+								onValueChange={chooseStyle}
+								aria-label="Basemap style"
+							>
+								{#each styleOptions as option (option.id)}
+									<DropdownMenu.RadioItem
+										value={option.url}
+										class="data-highlighted:bg-accent data-highlighted:text-accent-foreground flex h-8 w-full cursor-pointer items-center justify-between rounded-md px-2 text-sm"
+									>
+										{#snippet children({ checked })}
+											<span>{option.label}</span>
+											{#if checked}
+												<Check class="size-4" />
+											{/if}
+										{/snippet}
+									</DropdownMenu.RadioItem>
+								{/each}
+							</DropdownMenu.RadioGroup>
+						</DropdownMenu.Content>
+					</DropdownMenu.Root>
 				{/if}
 			</div>
-
-			{#if showStyleControl && styleMenuOpen}
-				<div
-					class="border-border bg-popover/95 text-popover-foreground w-36 overflow-hidden rounded-lg border p-1 shadow-xl shadow-black/30 backdrop-blur"
-					role="menu"
-					aria-label="Basemap style"
-				>
-					{#each styleOptions as option (option.id)}
-						<button
-							type="button"
-							class={cn(
-								'hover:bg-accent hover:text-accent-foreground flex h-8 w-full items-center justify-between rounded-md px-2 text-left text-sm transition-colors',
-								activeStyle === option.url && 'bg-accent'
-							)}
-							role="menuitemradio"
-							aria-checked={activeStyle === option.url}
-							onclick={() => chooseStyle(option.url)}
-						>
-							<span>{option.label}</span>
-							{#if activeStyle === option.url}
-								<Check class="size-4" />
-							{/if}
-						</button>
-					{/each}
-				</div>
-			{/if}
 		</div>
 	{/if}
 
