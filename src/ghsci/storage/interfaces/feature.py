@@ -8,7 +8,7 @@ project-scoped (see ``StorageManager.open_project_backend``), so no
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -317,12 +317,16 @@ class FeatureRepository(Protocol):
         output_path: Path,
         include_observation: str | None = None,
         include_indicators: tuple[str, ...] = (),
+        indicator_scope: Collection[FeatureId] | None = None,
     ) -> None:
         """Stream a current baseline layer to EPSG:4326 FlatGeobuf.
 
         ``include_indicators`` bakes each named indicator's current baseline
         value onto the feature as its own tile attribute, so the choropleth can
         paint from the tile instead of MapLibre feature-state.
+        ``indicator_scope`` keeps those values on the listed features only and
+        exports NULL elsewhere, so tiles carry exactly what ``/values`` serves
+        (the reporting scope); ``None`` keeps every feature's value.
 
         This is the build-plane handoff to an external tile materializer. It
         must use database-native export rather than materializing domain rows or
@@ -337,6 +341,7 @@ class FeatureRepository(Protocol):
         output_paths: Sequence[Path],
         include_observation: str | None = None,
         include_indicators: tuple[str, ...] = (),
+        indicator_scope: Collection[FeatureId] | None = None,
     ) -> None:
         """Stream a layer's overview levels, one EPSG:4326 FlatGeobuf each.
 
@@ -381,6 +386,7 @@ class FeatureRepository(Protocol):
         output_path: Path,
         include_observation: str | None = None,
         include_indicators: tuple[str, ...] = (),
+        indicator_scope: Collection[FeatureId] | None = None,
     ) -> None:
         """Stream a current baseline layer to EPSG:4326 WKB GeoParquet.
 

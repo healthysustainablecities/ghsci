@@ -318,9 +318,10 @@ def layer_log_extra(
 
 
 #: Bumped when the tile plan itself changes shape (zoom pyramid, budgets,
-#: encoding) in a way that must invalidate existing baked archives even
-#: though their input result sets are unchanged.
-_BAKE_PLAN_VERSION = 1
+#: encoding), or what a baked value means, in a way that must invalidate
+#: existing baked archives even though their input result sets are unchanged.
+#: 2: baked values stop at the reporting scope.
+_BAKE_PLAN_VERSION = 2
 
 
 def _bake_inputs(
@@ -450,7 +451,18 @@ def _build_archive(
     in this function must receive the SAME set: the pyramid stitches per-zoom
     aggregate archives to the native one with tile-join, and a zoom whose
     attributes disagree with its neighbours paints blank on the way past.
+
+    Baked values stop at the reporting scope, the same cells ``/values``
+    serves: indicators compute over the buffered region, and a value baked
+    outside it would paint cells the legend never classified.
     """
+    # Deferred: ghsci.indicators imports the storage adapters, which import
+    # this module.
+    from ghsci.indicators.reporting_scope import reporting_scope_feature_ids
+
+    scope = (
+        reporting_scope_feature_ids(project_backend, spec.type_slug) if baked else None
+    )
     destination = generation_dir / f"{spec.type_slug}.pmtiles"
     temporaries: list[Path] = []
 
@@ -483,6 +495,7 @@ def _build_archive(
                     output_paths=[source for source, _, _, _ in overviews],
                     include_observation=spec.include_observation,
                     include_indicators=baked,
+                    indicator_scope=scope,
                 )
             natives = []
             if spec.maxzoom >= PYRAMID_NATIVE_Z:
@@ -492,6 +505,7 @@ def _build_archive(
                     output_path=source,
                     include_observation=spec.include_observation,
                     include_indicators=baked,
+                    indicator_scope=scope,
                 )
                 natives.append(
                     (
@@ -545,6 +559,7 @@ def _build_archive(
                 output_path=source,
                 include_observation=spec.include_observation,
                 include_indicators=baked,
+                indicator_scope=scope,
             )
             export_s = time.perf_counter() - started
             temporary = staged(".pmtiles")
