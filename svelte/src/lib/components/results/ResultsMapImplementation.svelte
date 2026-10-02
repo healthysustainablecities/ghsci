@@ -149,6 +149,9 @@
 	// `${grain}:fill` etc, which collide with the manifest layer of the same slug —
 	// `grid_cell` is both an input layer and the usual result grain — so MapLibre
 	// threw "Layer already exists" and one of the two silently failed to render.
+	// Sharing the input layer's SOURCE as well is slower: a metric switch would
+	// re-lay out both layers (reports/RESULTS_MAP_SOURCES_BENCH_2026-10-02.md). The
+	// two sources share their tile fetches in `pmtilesProtocol` instead.
 	const SRC = $derived(`result-mvt-${grain}`);
 	const NO_PAINT_TRANSITION = { duration: 0, delay: 0 };
 

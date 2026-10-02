@@ -90,6 +90,36 @@ for (const scenario of ['current', 'current_tiles'] as const) {
 	});
 }
 
+/** How many times the map has gone idle: every tile loaded, the frame drawn. */
+const mapIdles = (page: Page) =>
+	page.locator('.maplibregl-map').getAttribute('data-idle-count').then(Number);
+
+test('with Population on, a zoom fetches each archive range once', async ({ page }) => {
+	const ranges: string[] = [];
+	await installArtifactFixture(page, ARTIFACT_SCENARIOS.current_tiles);
+	page.on('request', (request) => {
+		if (request.url().includes('/tile-archives/')) ranges.push(request.headers()['range'] ?? '');
+	});
+	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/analysis`);
+	await expect(page.getByTestId('results-legend')).toBeVisible();
+
+	// The input grid reads the same archive through a source of its own.
+	let idles = await mapIdles(page);
+	const tool = page.getByRole('button', { name: 'Input layers' });
+	if ((await tool.getAttribute('aria-expanded')) !== 'true') await tool.click();
+	await page.getByRole('checkbox', { name: 'Show Population' }).check();
+	await expect.poll(() => mapIdles(page)).toBeGreaterThan(idles);
+
+	// A zoom step: both sources ask for the new tiles in the same frame.
+	ranges.length = 0;
+	idles = await mapIdles(page);
+	await page.locator('canvas.maplibregl-canvas').click();
+	await page.keyboard.press('Equal');
+	await expect.poll(() => mapIdles(page)).toBeGreaterThan(idles);
+	expect(ranges.length).toBeGreaterThan(0);
+	expect(ranges.filter((range, index) => ranges.indexOf(range) !== index)).toEqual([]);
+});
+
 async function pickMetric(page: Page, name: string): Promise<void> {
 	await page.getByRole('button', { name: 'Select indicator' }).click();
 	await page.getByRole('option', { name: new RegExp(name) }).click();
