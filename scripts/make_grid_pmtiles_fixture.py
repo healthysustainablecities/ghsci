@@ -12,7 +12,7 @@ The sidecar JSON written next to the archive is the only place the tests read
 its constants from. CI never runs this: tippecanoe output is not
 byte-reproducible, so the two files are regenerated and committed together.
 
-Usage: python scripts/make_grid_pmtiles_fixture.py [--side N] [--out DIR]
+Usage: python scripts/make_grid_pmtiles_fixture.py [--side N] [--cell-m M] [--out DIR]
 """
 
 from __future__ import annotations
@@ -39,7 +39,8 @@ from ghsci.spatial.pmtiles import (
 
 SPEC = next(spec for spec in DEFAULT_TILE_BUILDS if spec.type_slug == "grid_cell")
 CELL_M = 2_000.0
-"""Big enough to hover each cell at the zoom the study area fits to (~z12)."""
+"""The committed fixture's cell: big enough to hover each cell at the zoom the
+study area fits to (~z12). The qualification grids use a city's 100 m."""
 CENTER = (7.65, 45.05)
 """The middle of the deterministic fixture's study area."""
 BAKED = {
@@ -49,11 +50,11 @@ BAKED = {
 OUT = Path(__file__).resolve().parents[1] / "svelte/tests/e2e/deterministic/fixtures"
 
 
-def cells(side: int) -> list[dict]:
+def cells(side: int, cell_m: float) -> list[dict]:
     to_merc = Transformer.from_crs(4326, 3857, always_xy=True)
     x0, y0 = to_merc.transform(*CENTER)
-    x0 = math.floor(x0 / CELL_M) * CELL_M - CELL_M * side / 2
-    y0 = math.floor(y0 / CELL_M) * CELL_M - CELL_M * side / 2
+    x0 = math.floor(x0 / cell_m) * cell_m - cell_m * side / 2
+    y0 = math.floor(y0 / cell_m) * cell_m - cell_m * side / 2
     n = side * side
     out = []
     for row in range(side):
@@ -65,10 +66,10 @@ def cells(side: int) -> list[dict]:
                     "row": row,
                     "col": col,
                     "geometry": box(
-                        x0 + col * CELL_M,
-                        y0 + row * CELL_M,
-                        x0 + (col + 1) * CELL_M,
-                        y0 + (row + 1) * CELL_M,
+                        x0 + col * cell_m,
+                        y0 + row * cell_m,
+                        x0 + (col + 1) * cell_m,
+                        y0 + (row + 1) * cell_m,
                     ),
                     "population_total": 100.0 * (i + 1),
                     **{slug: value(i, n) for slug, value in BAKED.items()},
@@ -116,6 +117,9 @@ def write_stage(features: list[dict], path: Path) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--side", type=int, default=2, help="cells per side")
+    parser.add_argument(
+        "--cell-m", type=float, default=CELL_M, help="cell size, metres"
+    )
     parser.add_argument("--out", type=Path, default=OUT)
     args = parser.parse_args()
 
@@ -124,7 +128,7 @@ def main() -> None:
     if tippecanoe is None or tile_join is None:
         raise SystemExit("tippecanoe and tile-join must be on PATH")
 
-    grid = cells(args.side)
+    grid = cells(args.side, args.cell_m)
     args.out.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
