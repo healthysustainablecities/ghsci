@@ -983,7 +983,8 @@ the deployed values unless overridden.
 | `GHSCI_STORAGE__POOL__MAX_SIZE` | `10` | Ceiling on this process's concurrent connections. Deliberately small: the failure it prevents is exhausting the server's `max_connections`, which is worse than queueing briefly. Raise it against a known server limit, not speculatively. |
 | `GHSCI_STORAGE__POOL__TIMEOUT_S` | `30` | Bounded wait for a free connection. Unbounded would turn pool exhaustion into a hang that looks like a slow database. |
 | `GHSCI_STORAGE__POOL__IDLE_IN_TRANSACTION_TIMEOUT_S` | `300` | Kills sessions parked IDLE IN TRANSACTION. An abandoned transaction pins xmin and stops autovacuum across the whole database while nothing in the application looks wrong. `0` disables. |
-| `GHSCI_STORAGE__POOL__STATEMENT_TIMEOUT_S` | `0` (off) | Off deliberately: a metro-scale apply legitimately runs statements for minutes, and a timeout short enough to catch a runaway read would kill those writes. An operator's knob for a deployment that has separated the workloads. |
+| `GHSCI_STORAGE__POOL__STATEMENT_TIMEOUT_S` | `0` (off) | The API pool's ceiling. Off deliberately: a timeout short enough to catch a runaway read would kill legitimate long statements. An operator's knob for a deployment that has separated the workloads. |
+| `GHSCI_EXECUTOR__STATEMENT_TIMEOUT_S` | `1800` | The apply workers' ceiling: one runaway statement fails after 30 minutes instead of holding its run until the two-hour run ceiling (a London re-run once spent 98 minutes in one query). `0` disables. |
 
 Every session identifies itself from the moment it exists — pooled
 connections as `application_name=ghsci-server-api` (or `-worker` in the
@@ -991,6 +992,50 @@ apply worker process), plus one dedicated `…-liveness` session per process —
 so on a shared cluster `pg_stat_activity` attributes load, lock waits and
 runaway queries to this deployment and the process role that caused them,
 instead of to an anonymous client.
+
+### Slow-query plans (auto_explain)
+
+`deploy/postgres-auto-explain.sh` makes PostgreSQL log the execution plan of
+any statement in the GHSCI database slower than a threshold. Run it on the
+server as root; it is idempotent and every setting lives in the script.
+
+```bash
+sudo /opt/ghsci/deploy/postgres-auto-explain.sh apply permanent
+sudo /opt/ghsci/deploy/postgres-auto-explain.sh verify
+```
+
+- **What it does.** It runs `ALTER DATABASE ghsci SET ...`, never
+  `ALTER SYSTEM`. This keeps CI's certification database on the same cluster
+  out of the log, and the settings in the repository instead of drifting on
+  the host.
+- **Before applying,** it proves `auto_explain` loads (a library that does not
+  would break every new connection) and adds it to the existing
+  `session_preload_libraries` instead of replacing them.
+- **After changing the preload list,** it opens a new session. If that fails,
+  it restores the previous list (from the `postgres` database, which the
+  setting does not affect) and stops.
+- **`permanent`** logs statements over 60 s, without ANALYZE.
+- **`diagnostic`** is for a measured window:
+  - statements over 5 s, with ANALYZE (no per-node timing), buffers and WAL;
+  - `apply diagnostic 60` reverts itself to `permanent` after 60 minutes;
+  - it refuses to start with under 2 GiB free in `/var/log/postgresql`.
+- **Never logged:** parameter values (`log_parameter_max_length = 0`). GHSCI
+  binds arrays of millions of ids, geometries and JSON documents.
+- **When it takes effect:** settings apply to new sessions.
+  - The API's pooled connections recycle within an hour or at the next deploy.
+  - Restart `ghsci-api` sooner only when no run is in flight, because stopping
+    the API kills a running apply worker.
+  - Each apply worker connects fresh per run.
+  - `verify` checks the settings from a session using the application's own
+    DSN, and lists the sessions that predate the change.
+- **Where plans go:** to the server log,
+  `/var/log/postgresql/postgresql-17-main.log`, rotated weekly with ten
+  compressed copies.
+- **Limitation:** a plan is logged only when its statement completes. A
+  statement that is cancelled or hits the worker's 30-minute ceiling leaves
+  only its text in the log; explain it by hand with `EXPLAIN (GENERIC_PLAN)`.
+- **Undoing it:** `remove` takes `auto_explain` out of the preload list and
+  resets its settings.
 
 ### Switching is not migrating
 
