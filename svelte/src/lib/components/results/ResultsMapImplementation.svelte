@@ -7,9 +7,7 @@
 	import type * as GeoJSON from 'geojson';
 	import type {
 		Map as MlMap,
-		MapLayerMouseEvent,
 		VectorTileSource as MlVectorTileSource,
-		LngLatLike,
 		FillLayerSpecification,
 		LineLayerSpecification
 	} from 'maplibre-gl';
@@ -18,11 +16,19 @@
 	import BaseMap from '#lib/components/map/BaseMap.svelte';
 	import type { MapBbox } from '#lib/components/map/mapCamera.js';
 	import AoiLayer from '#lib/components/map/AoiLayer.svelte';
-	import { choroplethFillPaint, hoverValue } from '#lib/components/layers/paint.js';
 	import {
+		choroplethFillPaint,
+		hoverValue,
+		type RenderKind
+	} from '#lib/components/layers/paint.js';
+	import {
+		CATALOG_BY_SLUG,
+		hoverNativeMinZoom,
+		paintLayerIds,
 		tileSourceUrls,
 		sourceZoomRange,
-		resolveLayerStyle
+		resolveLayerStyle,
+		tooltipFor
 	} from '#lib/components/layers/layerCatalog.js';
 	import { ensurePmtilesProtocol } from '#lib/components/layers/pmtilesProtocol.js';
 	import { applyFeatureValues, clearFeatureValues } from './featureValues';
@@ -36,8 +42,8 @@
 	import FeatureTooltip from '#lib/components/map/FeatureTooltip.svelte';
 	import ManifestLayers from '#lib/components/layers/ManifestLayers.svelte';
 	import type { LayerManifestEntry } from '#lib/api/layers.js';
-	import { isAggregateAtZoom } from '#lib/components/map/aggregateZoom.js';
-	import type { FeatureProps, TooltipDescriptor } from '#lib/components/map/tooltip.js';
+	import { createFeatureHover, type HoverLayer } from '#lib/components/map/featureHover.svelte.js';
+	import type { TooltipDescriptor } from '#lib/components/map/tooltip.js';
 
 	let {
 		projectId,
@@ -143,8 +149,6 @@
 	// `${grain}:fill` etc, which collide with the manifest layer of the same slug —
 	// `grid_cell` is both an input layer and the usual result grain — so MapLibre
 	// threw "Layer already exists" and one of the two silently failed to render.
-	// ManifestLayers' sources are `mvt-${slug}`, and its `sourceToSlug` strips only a
-	// leading `mvt-`, so this prefix maps to itself and matches no manifest layer.
 	const SRC = $derived(`result-mvt-${grain}`);
 	const NO_PAINT_TRANSITION = { duration: 0, delay: 0 };
 
@@ -155,9 +159,6 @@
 	const zoom = $derived(grainLayer ? sourceZoomRange(grainLayer) : { minzoom: 0, maxzoom: 14 });
 
 	let map = $state<MlMap>();
-	let hoveredId = $state<string | number | undefined>(undefined);
-	let hoveredLngLat = $state<LngLatLike | null>(null);
-	let hoveredProps = $state<FeatureProps | null>(null);
 
 	// Join the metric's values onto the tiled geometry as feature-state. The tiles
 	// carry the feature uuid as their `id` property (promoted below), which is the
@@ -180,7 +181,7 @@
 	//
 	// Replacing a previous metric wipes the source layer's state wholesale instead
 	// of diffing per id (O(1) against ~200 ms at metro scale) — which also clears
-	// `hover`, so an active hover is re-set right after (one call).
+	// `hover`, so a hovered result cell is re-set right after (one call).
 	let gridSource = $state<MlVectorTileSource | undefined>();
 	let applied: { source: unknown; columns: ValueColumns | null } = {
 		source: null,
@@ -191,12 +192,9 @@
 		if (samePainted === next) return;
 		if (samePainted !== null) {
 			clearFeatureValues(m, SRC, grain);
-			// A hover that survived a zoom-out (no mouseleave fires) must not be
-			// re-applied onto an aggregate block: honour the same gate onMove does.
-			if (hoveredId != null && isAggregateAtZoom(grainLayer?.native_min_zoom, m.getZoom())) {
-				onLeave();
-			} else if (hoveredId != null) {
-				m.setFeatureState({ source: SRC, sourceLayer: grain, id: hoveredId }, { hover: true });
+			const hovered = hover.current;
+			if (hovered?.source === SRC && hovered.id != null) {
+				m.setFeatureState({ source: SRC, sourceLayer: grain, id: hovered.id }, { hover: true });
 			}
 		}
 		// `ids` is null exactly when the sidecar was skipped, which is exactly when
@@ -347,55 +345,43 @@
 		]
 	});
 
-	function onMove(e: MapLayerMouseEvent) {
-		const f = e.features?.[0];
-		// An unpainted feature still hit-tests, so a feature without a value is a
-		// miss: otherwise the tooltip lights up over nothing AND `suppressTooltip`
-		// silences the input layer underneath. Aggregate zooms are a miss too; the
-		// legend's overview note explains the aggregation.
-		const value = hoverValue(f, VALUE_REF, {
-			aggregate: !!map && isAggregateAtZoom(grainLayer?.native_min_zoom, map.getZoom()),
-			hideBelowValue
-		});
-		if (!f || value === null) {
-			onLeave();
-			return;
+	// The map's ONE hover controller: the result cells, then the visible input
+	// layers under them. Hits come topmost first, so a result cell wins, and one
+	// with nothing painted is a miss that lets the input layer below answer. A
+	// hidden surface leaves the set, which drops its hover.
+	const RESULT_FILL = $derived(`${SRC}:fill`);
+	const hoverLayers = $derived.by(() => {
+		const entries: [string, HoverLayer][] = [];
+		if (visible) {
+			entries.push([
+				RESULT_FILL,
+				{
+					slug: grain,
+					nativeMinZoom: grainLayer?.native_min_zoom,
+					resolve: (feature) => {
+						const value = hoverValue(feature, VALUE_REF, { hideBelowValue });
+						return value === null ? null : { [ATTR]: value };
+					}
+				}
+			]);
 		}
-		hoveredId = f.id;
-		hoveredLngLat = e.lngLat;
-		// Synthesised so the tooltip contract (a properties bag keyed by ATTR) is
-		// unchanged — `tooltip.ts` and `FeatureTooltip` need no knowledge of state.
-		hoveredProps = { [ATTR]: value } as FeatureProps;
-		if (map) map.getCanvas().style.cursor = 'pointer';
-	}
-	function onLeave() {
-		hoveredId = undefined;
-		hoveredLngLat = null;
-		hoveredProps = null;
-		if (map) map.getCanvas().style.cursor = '';
-	}
-
-	// Hiding the surface out from under the cursor fires no `mouseleave`, so the
-	// hover would survive its own layer: a tooltip pinned over nothing, and a
-	// FeatureState addressing a source that just unmounted — the "source does not
-	// exist" channel nobody watches. Drop it with the layer.
-	$effect(() => {
-		if (!visible) onLeave();
+		for (const layer of manifestLayers) {
+			if (!layer.visible) continue;
+			for (const id of paintLayerIds(layer.type_slug, layer.render_as as RenderKind)) {
+				entries.push([id, { slug: layer.type_slug, nativeMinZoom: hoverNativeMinZoom(layer) }]);
+			}
+		}
+		return new Map(entries);
 	});
-
-	// Zooming out past the native zoom with the pointer still over the surface
-	// fires no mouseleave; drop the hover there so no per-cell highlight or
-	// tooltip lingers over an aggregate block.
-	$effect(() => {
-		const m = map;
-		if (!m) return;
-		const drop = () => {
-			if (isAggregateAtZoom(grainLayer?.native_min_zoom, m.getZoom())) onLeave();
-		};
-		m.on('zoomend', drop);
-		return () => {
-			m.off('zoomend', drop);
-		};
+	const hover = createFeatureHover(() => map, { layers: () => hoverLayers });
+	const hoverTooltip = $derived.by(() => {
+		const hovered = hover.current;
+		if (!hovered) return null;
+		if (hovered.layerId === RESULT_FILL)
+			return { descriptor: tooltipDescriptor, title: metricLabel };
+		const layer = manifestLayers.find((entry) => entry.type_slug === hovered.slug);
+		const descriptor = layer ? tooltipFor(layer) : null;
+		return descriptor && { descriptor, title: CATALOG_BY_SLUG[hovered.slug]?.name ?? '' };
 	});
 
 	// Report the live camera zoom so the page can gate the overview legend
@@ -428,12 +414,10 @@
 	{#if manifestLayers.length}
 		<ManifestLayers
 			{projectId}
-			{map}
 			layers={manifestLayers}
 			version={manifestVersion}
 			{regionFetchable}
 			{regionFallbackGeometry}
-			suppressTooltip={hoveredId != null}
 		/>
 	{/if}
 
@@ -467,8 +451,6 @@
 					sourceLayer={grain}
 					layout={hiddenWhenOff}
 					paint={fillPaint}
-					onmousemove={onMove}
-					onmouseleave={onLeave}
 				/>
 				<LineLayer
 					id={`${SRC}:outline`}
@@ -477,12 +459,6 @@
 					paint={outlinePaint}
 				/>
 			</VectorTileSource>
-		{/if}
-
-		{#if hoveredId != null}
-			{#key `${SRC}:${hoveredId}`}
-				<FeatureState source={SRC} sourceLayer={grain} id={hoveredId} state={{ hover: true }} />
-			{/key}
 		{/if}
 	{/key}
 
@@ -503,19 +479,36 @@
 		/>
 	{/if}
 
-	{#if hoveredLngLat && hoveredProps}
-		<Popup
-			lnglat={hoveredLngLat}
-			closeButton={false}
-			closeOnClick={false}
-			offset={12}
-			class="ghsci-tooltip-popup"
-		>
-			<FeatureTooltip
-				descriptor={tooltipDescriptor}
-				properties={hoveredProps}
-				fallbackTitle={metricLabel}
-			/>
-		</Popup>
+	{#if hover.current}
+		{@const hovered = hover.current}
+		<!-- Highlight the hovered feature via feature-state, keyed so the prior one
+			 clears on change. Only features with a stable id can be highlighted. -->
+		{#if hovered.id != null}
+			{#key `${hovered.source}:${hovered.id}`}
+				<FeatureState
+					source={hovered.source}
+					sourceLayer={hovered.sourceLayer}
+					id={hovered.id}
+					state={{ hover: true }}
+				/>
+			{/key}
+		{/if}
+		<!-- A tooltip for the result surface and for input layers that declare one;
+			 the rest highlight only. -->
+		{#if hoverTooltip}
+			<Popup
+				lnglat={hovered.lngLat}
+				closeButton={false}
+				closeOnClick={false}
+				offset={12}
+				class="ghsci-tooltip-popup"
+			>
+				<FeatureTooltip
+					descriptor={hoverTooltip.descriptor}
+					properties={hovered.properties}
+					fallbackTitle={hoverTooltip.title}
+				/>
+			</Popup>
+		{/if}
 	{/if}
 </BaseMap>
