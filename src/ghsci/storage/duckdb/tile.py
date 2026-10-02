@@ -19,7 +19,7 @@ from __future__ import annotations
 import json
 import logging
 import re
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -28,7 +28,7 @@ import duckdb
 from ghsci.spatial.geoparquet import PARQUET_ROW_GROUP_SIZE, geo_metadata_json
 from ghsci.storage.duckdb._layer_crs import layer_geometry_crs
 from ghsci.storage.errors import NotFoundError
-from ghsci.storage.ids import ScenarioId
+from ghsci.storage.ids import FeatureId, ScenarioId
 
 _log = logging.getLogger(__name__)
 
@@ -73,6 +73,7 @@ class _LayerProjection(NamedTuple):
     ind_native: str
     ind_member: str
     ind_agg: str
+    ind_params: tuple[list[str], ...]
     src_crs: str
 
 
@@ -469,6 +470,7 @@ class DuckdbTileReader:
         type_slug: str,
         include_observation: str | None,
         include_indicators: tuple[str, ...],
+        indicator_scope: Collection[FeatureId] | None = None,
     ) -> _LayerProjection:
         """The SELECT scaffolding both layer exports share.
 
@@ -484,6 +486,7 @@ class DuckdbTileReader:
         # — different table, different lifecycle. `scenario_id IS NULL` pins the
         # baseline; the serving view already filters to `status = 'ok'`.
         ind_cte = ind_join = ind_native = ind_member = ind_agg = ""
+        ind_params: tuple[list[str], ...] = ()
         if include_indicators:
             pivot = "".join(
                 f", max(CASE WHEN v.indicator_slug = '{slug}' "
@@ -499,8 +502,15 @@ class DuckdbTileReader:
                 + pivot
                 + " FROM serving.indicator_result_current_v v"
                 f" WHERE v.scenario_id IS NULL AND v.indicator_slug IN ({slug_list})"
-                " GROUP BY v.feature_id) "
+                + (
+                    " AND v.feature_id IN (SELECT unnest(?::UUID[]))"
+                    if indicator_scope is not None
+                    else ""
+                )
+                + " GROUP BY v.feature_id) "
             )
+            if indicator_scope is not None:
+                ind_params = ([str(fid) for fid in indicator_scope],)
             ind_join = " LEFT JOIN ind ON ind.ind_feature_id = f.id"
             ind_native = "".join(f", ind.{slug}" for slug in include_indicators)
             ind_member = "".join(
@@ -534,6 +544,7 @@ class DuckdbTileReader:
             ind_native=ind_native,
             ind_member=ind_member,
             ind_agg=ind_agg,
+            ind_params=ind_params,
             src_crs=layer_geometry_crs(self._con, type_slug),
         )
 
@@ -544,6 +555,7 @@ class DuckdbTileReader:
         output_path: Path,
         include_observation: str | None = None,
         include_indicators: tuple[str, ...] = (),
+        indicator_scope: Collection[FeatureId] | None = None,
     ) -> None:
         """Stream a layer to EPSG:4326 WKB GeoParquet. See the port docstring.
 
@@ -563,7 +575,9 @@ class DuckdbTileReader:
                 "references rather than copies"
             )
 
-        p = self._layer_projection(type_slug, include_observation, include_indicators)
+        p = self._layer_projection(
+            type_slug, include_observation, include_indicators, indicator_scope
+        )
         sql = (
             "COPY ("
             + p.ind_cte
@@ -586,6 +600,7 @@ class DuckdbTileReader:
             sql,
             [
                 str(output_path),
+                *p.ind_params,
                 p.src_crs,
                 *p.obs_params,
                 type_slug,
@@ -600,6 +615,7 @@ class DuckdbTileReader:
         output_path: Path,
         include_observation: str | None = None,
         include_indicators: tuple[str, ...] = (),
+        indicator_scope: Collection[FeatureId] | None = None,
     ) -> None:
         """Stream a layer from DuckDB/GeoParquet to EPSG:4326 FlatGeobuf.
 
@@ -634,7 +650,9 @@ class DuckdbTileReader:
             )
             return
 
-        p = self._layer_projection(type_slug, include_observation, include_indicators)
+        p = self._layer_projection(
+            type_slug, include_observation, include_indicators, indicator_scope
+        )
         sql = (
             "COPY ("
             + p.ind_cte
@@ -651,7 +669,7 @@ class DuckdbTileReader:
         )
         self._con.execute(
             sql,
-            [str(output_path), p.src_crs, *p.obs_params, type_slug],
+            [str(output_path), *p.ind_params, p.src_crs, *p.obs_params, type_slug],
         )
 
     def export_layer_overviews_flatgeobuf(
@@ -662,6 +680,7 @@ class DuckdbTileReader:
         output_paths: Sequence[Path],
         include_observation: str | None = None,
         include_indicators: tuple[str, ...] = (),
+        indicator_scope: Collection[FeatureId] | None = None,
     ) -> None:
         """Each overview level straight from the features, one COPY per level.
 
@@ -684,6 +703,7 @@ class DuckdbTileReader:
                 output_path=output_path,
                 include_observation=include_observation,
                 include_indicators=include_indicators,
+                indicator_scope=indicator_scope,
                 block=block * 2**level,
             )
 
@@ -694,6 +714,7 @@ class DuckdbTileReader:
         output_path: Path,
         include_observation: str | None,
         include_indicators: tuple[str, ...],
+        indicator_scope: Collection[FeatureId] | None,
         block: float,
     ) -> None:
         # Overview aggregation: group members by the Web-Mercator block their
@@ -702,8 +723,11 @@ class DuckdbTileReader:
         # value join and hover must keep resolving), and average the
         # observation so it stays on the native per-feature scale that the
         # manifest's global percentiles were computed from.
-        p = self._layer_projection(type_slug, include_observation, include_indicators)
+        p = self._layer_projection(
+            type_slug, include_observation, include_indicators, indicator_scope
+        )
         obs_join, params = p.obs_join, list(p.obs_params)
+        ind_params = list(p.ind_params)
         ind_cte, ind_join = p.ind_cte, p.ind_join
         ind_member, ind_agg = p.ind_member, p.ind_agg
         src_crs = p.src_crs
@@ -757,6 +781,7 @@ class DuckdbTileReader:
             sql,
             [
                 str(output_path),
+                *ind_params,
                 src_crs,
                 *params,
                 type_slug,
