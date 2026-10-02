@@ -143,13 +143,14 @@ export default defineConfig({
 					include: ['src/**/*.svelte.{test,spec}.{js,ts}'],
 					// Runs before each test file is imported — which is when the
 					// project store's singleton is constructed. See the file.
-					setupFiles: ['./vitest-setup-client.ts']
+					setupFiles: ['./vitest-setup-client.ts', './vitest-setup-console.ts']
 				}
 			},
 			{
 				test: {
 					name: 'server',
 					environment: 'node',
+					setupFiles: ['./vitest-setup-console.ts'],
 					include: ['src/**/*.{test,spec}.{js,ts}'],
 					exclude: ['src/**/*.svelte.{test,spec}.{js,ts}']
 				}

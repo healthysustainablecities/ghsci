@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { expectConsoleOutput } from '#lib/test/consoleGuard.js';
 import { ThemeStore, type ThemeMode } from './theme.svelte';
 
 const KEY = 'ghsci_theme';
@@ -68,6 +69,7 @@ describe('ThemeStore', () => {
 	});
 
 	it('falls back to light for corrupt or unknown stored values', () => {
+		expectConsoleOutput(/Failed to read "ghsci_theme" from localStorage/);
 		localStorage.setItem(KEY, 'not json at all');
 		expect(new ThemeStore().mode).toBe('light');
 		seed('sepia');
