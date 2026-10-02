@@ -284,7 +284,17 @@ cp -a "$R/source" "$GATE_DIR/source"
    exactly what it was serving before."
 rm -rf "$GATE_DIR"
 GATE_DIR=""
-( cd "$R/web" && npm run build --silent )
+# The build that ships, held to the enforced absolute bundle budgets
+# (svelte/scripts/bundle-budgets.json). CI also compares against the merge base;
+# there is no base build here, so only the absolute budgets are judged.
+( cd "$R/web" \
+  && npm run build --silent \
+  && node scripts/profile-bundle.mjs --output "$R/.bundle-profile.json" \
+  && node scripts/bundle-budget.mjs --head "$R/.bundle-profile.json" ) \
+  || die "the frontend failed to build, or its build is over an enforced bundle
+   budget (svelte/scripts/bundle-budgets.json; the table above says which).
+   Nothing was switched — production is serving exactly what it was serving
+   before."
 # NOTE: no prod-only `npm ci --omit=dev` reinstall. adapter-static output is a
 # directory of files with no runtime dependencies — nothing in the release
 # executes JavaScript, so the release carries no node_modules at all.
