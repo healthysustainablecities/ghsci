@@ -403,8 +403,14 @@ gh api repos/healthysustainablecities/ghsci/actions/runners --jq '.runners[]|{na
 
 **The deploy gate does not depend on any of this.** `deploy/release.sh` runs
 `make lint type-check test-fast` against the candidate before it builds a wheel,
-so a red commit cannot reach `switch.sh` whether CI ran, was skipped, or was
-refused outright.
+and the frontend's own `check`, `lint` and `vitest` before it builds the
+frontend (step 9), so a red commit cannot reach `switch.sh` whether CI ran, was
+skipped, or was refused outright. The frontend leg needs Chromium for the deploy
+user: step 9 installs the headless shell with `npx playwright install
+--only-shell chromium`, which needs no root, but the system libraries come from
+the one-time `npx playwright install-deps chromium` described below. vitest runs
+under `flock /tmp/ghsci-browser-suites.lock`, the same lock `frontend.yml` takes,
+because CI shares this box and two browser-mode suites at once collide.
 
 **That file is the repo's, and it is not a formality.** `switch.sh` installs the
 release's systemd units *and* `/etc/nginx/ghsci-app.conf` through it, so every
