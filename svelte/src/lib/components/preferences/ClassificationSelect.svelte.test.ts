@@ -1,3 +1,4 @@
+import { userEvent } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
 import { beforeEach, expect, test } from 'vitest';
 import ClassificationSelect from './ClassificationSelect.svelte';
@@ -35,4 +36,18 @@ test('marks the active method + class count and selecting others writes them to 
 	await expect
 		.element(screen.getByTestId('classify-classes-7'))
 		.toHaveAttribute('aria-checked', 'false');
+});
+
+test('the method group is one tab stop, and arrow keys move the choice with the focus', async () => {
+	const screen = await render(ClassificationSelect);
+	const quantile = screen.getByTestId('classify-method-quantile');
+	const equal = screen.getByTestId('classify-method-equal');
+	await expect.element(equal).toHaveAttribute('tabindex', '-1');
+
+	await quantile.click();
+	await userEvent.keyboard('{ArrowRight}');
+
+	await expect.element(equal).toHaveAttribute('aria-checked', 'true');
+	await expect.element(equal).toHaveFocus();
+	expect(prefsStore.prefs.classification.method).toBe('equal');
 });
