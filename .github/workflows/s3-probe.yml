@@ -1,0 +1,30 @@
+name: S3 probe (throwaway, never merged)
+
+# Pre-work S3 of the frontend review plan: are the timing qualification's host
+# tools on PATH for the CI runner's user? Runs once on a PR into a throwaway base,
+# so no other workflow fires; the PR is closed and both branches deleted after.
+on: pull_request
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ${{ fromJSON(vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
+    timeout-minutes: 5
+    steps:
+      - name: Host tools for the user CI runs as
+        run: |
+          echo "user: $(id -un)  host: $(hostname)"
+          echo "PATH=$PATH"
+          for tool in tippecanoe tile-join uv python3 node; do
+            if command -v "$tool" >/dev/null; then
+              printf '%-11s %s  ' "$tool" "$(command -v "$tool")"
+              case "$tool" in
+                tile-join) tile-join --version 2>&1 | head -1 ;;
+                *) "$tool" --version 2>&1 | head -1 ;;
+              esac
+            else
+              echo "$tool MISSING"
+            fi
+          done
