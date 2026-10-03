@@ -1,7 +1,7 @@
 // Pure codename + default-factory helpers for the project store, extracted from
 // project.svelte.ts so the reactive class stays a thin coordinator. Everything
 // here is pure (no reactive state, no I/O) and individually re-exported from
-// $lib/stores/project.svelte so existing consumers' imports are unchanged.
+// #lib/stores/project.svelte so existing consumers' imports are unchanged.
 
 import { OSM_METADATA } from './types';
 import type { ProjectCreateInput, ProjectDraftConfig, StreetNetwork, ThresholdCfg } from './types';

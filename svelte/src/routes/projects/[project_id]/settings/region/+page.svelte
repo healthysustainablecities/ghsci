@@ -2,7 +2,7 @@
 	import type * as GeoJSON from 'geojson';
 	import { useQueryClient } from '@tanstack/svelte-query';
 	import { toast } from 'svelte-sonner';
-	import { projectStore } from '$lib/stores/project.svelte';
+	import { projectStore } from '#lib/stores/project.svelte.js';
 	import {
 		catalogGridsQuery,
 		regionGridEstimateQuery,
@@ -10,22 +10,22 @@
 		fetchRegionPreview,
 		resolvePlace,
 		type RegionInput
-	} from '$lib/api/queries';
-	import { queryKeys } from '$lib/api/queryKeys';
-	import { problemMessage } from '$lib/api/submit';
-	import ConfigSection from '$lib/components/config/ConfigSection.svelte';
-	import RegionEditor from '$lib/components/region/RegionEditor.svelte';
-	import RegionFacts from '$lib/components/region/RegionFacts.svelte';
-	import RegionMap from '$lib/components/region/RegionMap.svelte';
-	import { Button } from '$lib/components/ui/button';
-	import { InlineMessage } from '$lib/components/ui/inline-message';
-	import { StatusPill } from '$lib/components/ui/status-pill';
-	import { formatNumber } from '$lib/utils';
-	import { regionPreviewable as previewable } from '$lib/region/previewable';
-	import { gridEstimateInput, type GridLattice } from '$lib/region/gridEstimate';
-	import { settingsHref } from '$lib/nav/paths';
-	import { regionComplete } from '$lib/settings/readiness';
-	import * as m from '$lib/paraglide/messages';
+	} from '#lib/api/queries.js';
+	import { queryKeys } from '#lib/api/queryKeys.js';
+	import { problemMessage } from '#lib/api/submit.js';
+	import ConfigSection from '#lib/components/config/ConfigSection.svelte';
+	import RegionEditor from '#lib/components/region/RegionEditor.svelte';
+	import RegionFacts from '#lib/components/region/RegionFacts.svelte';
+	import RegionMap from '#lib/components/region/RegionMap.svelte';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
+	import { StatusPill } from '#lib/components/ui/status-pill/index.js';
+	import { formatNumber } from '#lib/utils.js';
+	import { regionPreviewable as previewable } from '#lib/region/previewable.js';
+	import { gridEstimateInput, type GridLattice } from '#lib/region/gridEstimate.js';
+	import { settingsHref } from '#lib/nav/paths.js';
+	import { regionComplete } from '#lib/settings/readiness.js';
+	import * as m from '#lib/paraglide/messages.js';
 
 	// `committed` = the last region that previewed successfully. It drives the map
 	// and is what's persisted. Gated on the LAX predicate: the question the map

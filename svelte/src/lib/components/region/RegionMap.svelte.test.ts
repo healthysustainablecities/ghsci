@@ -8,8 +8,8 @@ import { page } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
 import { afterEach, expect, test, vi } from 'vitest';
 
-vi.mock('$lib/components/map/basemap', async (importOriginal) => {
-	const actual = await importOriginal<typeof import('$lib/components/map/basemap')>();
+vi.mock('#lib/components/map/basemap.js', async (importOriginal) => {
+	const actual = await importOriginal<typeof import('#lib/components/map/basemap.js')>();
 	const emptyStyle = { version: 8, sources: {}, layers: [] };
 	return {
 		...actual,

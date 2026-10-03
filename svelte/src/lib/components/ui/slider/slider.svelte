@@ -3,7 +3,7 @@
 	// pattern). We only ever need single-value sliders, so the API is focused on
 	// that — `bind:value` is a plain number.
 	import { Slider as SliderPrimitive } from 'bits-ui';
-	import { cn } from '$lib/utils.js';
+	import { cn } from '#lib/utils.js';
 
 	let {
 		value = $bindable(0),

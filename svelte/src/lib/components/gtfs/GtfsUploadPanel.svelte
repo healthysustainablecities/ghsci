@@ -1,7 +1,7 @@
 <script lang="ts">
-	import { Label } from '$lib/components/ui/label';
-	import { FileDropzone } from '$lib/components/ui/file-dropzone';
-	import { Spinner } from '$lib/components/ui/spinner';
+	import { Label } from '#lib/components/ui/label/index.js';
+	import { FileDropzone } from '#lib/components/ui/file-dropzone/index.js';
+	import { Spinner } from '#lib/components/ui/spinner/index.js';
 
 	let {
 		accept = '.zip',

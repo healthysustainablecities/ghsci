@@ -10,17 +10,17 @@
 	// DuckDB stack message beside a Retry button told users nothing and invited an
 	// action that could not work.
 	import { RotateCw } from '@lucide/svelte';
-	import { Button } from '$lib/components/ui/button';
-	import { ConfirmDialog } from '$lib/components/ui/confirm-dialog';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { ConfirmDialog } from '#lib/components/ui/confirm-dialog/index.js';
 	import {
 		failurePresentation,
 		runDiagnosticsQuery,
 		technicalDetails,
 		type FailedStep
-	} from '$lib/api/diagnostics';
-	import { roleFromNodeRef, stepLabel } from '$lib/components/layers/pipelineSteps';
-	import { settingsHref } from '$lib/nav/paths';
-	import { emailReportUrl } from '$lib/beta/report';
+	} from '#lib/api/diagnostics.js';
+	import { roleFromNodeRef, stepLabel } from '#lib/components/layers/pipelineSteps.js';
+	import { settingsHref } from '#lib/nav/paths.js';
+	import { emailReportUrl } from '#lib/beta/report.js';
 
 	let {
 		projectId,

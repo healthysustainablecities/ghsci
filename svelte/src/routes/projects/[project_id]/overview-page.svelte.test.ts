@@ -9,15 +9,15 @@ import { QueryClient } from '@tanstack/svelte-query';
 // there. This pins the label AND the href for every branch.
 
 const { get, post } = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
-vi.mock('$lib/api/client', () => ({
+vi.mock('#lib/api/client.js', () => ({
 	api: { GET: get, POST: post, PUT: vi.fn().mockResolvedValue({ error: undefined }) }
 }));
-vi.mock('$lib/components/widgets/MapPreview.svelte', async () => ({
-	default: (await import('$lib/test/MapPreviewStub.svelte')).default
+vi.mock('#lib/components/widgets/MapPreview.svelte', async () => ({
+	default: (await import('#lib/test/MapPreviewStub.svelte')).default
 }));
 
 import Harness from './ProjectOverviewTestHarness.svelte';
-import { projectStore } from '$lib/stores/project.svelte';
+import { projectStore } from '#lib/stores/project.svelte.js';
 
 function wireGet(overallStatus: string) {
 	get.mockImplementation((path: string) => {

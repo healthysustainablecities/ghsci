@@ -1,24 +1,24 @@
 <script lang="ts">
-	import { analysisStateQuery } from '$lib/api/analysis';
-	import { projectIndicatorsQuery } from '$lib/api/indicators';
-	import { layersManifestQuery } from '$lib/api/layers';
-	import { catalogEnumsQuery, regionPreviewQuery } from '$lib/api/queries';
-	import { isWorkflowTerminal, projectWorkflowStateQuery } from '$lib/api/workflow';
-	import { featureCollectionBounds } from '$lib/components/map/bounds';
-	import ProjectOverviewHero from '$lib/components/project/home/ProjectOverviewHero.svelte';
+	import { analysisStateQuery } from '#lib/api/analysis.js';
+	import { projectIndicatorsQuery } from '#lib/api/indicators.js';
+	import { layersManifestQuery } from '#lib/api/layers.js';
+	import { catalogEnumsQuery, regionPreviewQuery } from '#lib/api/queries.js';
+	import { isWorkflowTerminal, projectWorkflowStateQuery } from '#lib/api/workflow.js';
+	import { featureCollectionBounds } from '#lib/components/map/bounds.js';
+	import ProjectOverviewHero from '#lib/components/project/home/ProjectOverviewHero.svelte';
 	import ProjectStateBlock, {
 		type SetupStep,
 		type StageSummary
-	} from '$lib/components/project/home/ProjectStateBlock.svelte';
-	import { projectPath, settingsHref } from '$lib/nav/paths';
-	import { projectSectionHref } from '$lib/nav/sections';
-	import { ONBOARDING_STEPS, stepDone, stepHref } from '$lib/onboarding/manifest';
-	import * as m from '$lib/paraglide/messages';
-	import { regionPreviewable } from '$lib/region/previewable';
-	import { getProjectReadiness } from '$lib/settings/readiness';
-	import { projectStore } from '$lib/stores/project.svelte';
-	import { activePhase, progressPct } from '$lib/workflow/phase';
-	import { formatDateTime, formatNumber } from '$lib/utils';
+	} from '#lib/components/project/home/ProjectStateBlock.svelte';
+	import { projectPath, settingsHref } from '#lib/nav/paths.js';
+	import { projectSectionHref } from '#lib/nav/sections.js';
+	import { ONBOARDING_STEPS, stepDone, stepHref } from '#lib/onboarding/manifest.js';
+	import * as m from '#lib/paraglide/messages.js';
+	import { regionPreviewable } from '#lib/region/previewable.js';
+	import { getProjectReadiness } from '#lib/settings/readiness.js';
+	import { projectStore } from '#lib/stores/project.svelte.js';
+	import { activePhase, progressPct } from '#lib/workflow/phase.js';
+	import { formatDateTime, formatNumber } from '#lib/utils.js';
 	import {
 		freshnessLabel,
 		phaseActivity,
@@ -26,7 +26,7 @@
 		runCommandLabel,
 		statusCondition,
 		type Condition
-	} from '$lib/workflow/vocabulary';
+	} from '#lib/workflow/vocabulary.js';
 
 	// The Overview names the project's single current condition and the single next
 	// action, then summarises the two outputs at a glance. It carries no progress

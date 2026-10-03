@@ -1,13 +1,13 @@
 <script lang="ts">
 	import { toast } from 'svelte-sonner';
-	import { withRecentMfa } from '$lib/admin/recentMfa.svelte';
-	import { issuedInvites } from '$lib/admin/issuedInvites.svelte';
-	import { rateLimitMessage } from '$lib/admin/inviteTable';
-	import { formatDateTime } from '$lib/utils';
-	import { api } from '$lib/api/client';
-	import { problemMessage } from '$lib/api/submit';
-	import { Button } from '$lib/components/ui/button';
-	import { InlineMessage } from '$lib/components/ui/inline-message';
+	import { withRecentMfa } from '#lib/admin/recentMfa.svelte.js';
+	import { issuedInvites } from '#lib/admin/issuedInvites.svelte.js';
+	import { rateLimitMessage } from '#lib/admin/inviteTable.js';
+	import { formatDateTime } from '#lib/utils.js';
+	import { api } from '#lib/api/client.js';
+	import { problemMessage } from '#lib/api/submit.js';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
 	import IssuedInviteLinks from './IssuedInviteLinks.svelte';
 
 	// The queue behind the public "request access" form.

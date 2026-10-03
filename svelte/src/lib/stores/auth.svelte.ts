@@ -10,7 +10,7 @@
 // GET fired before the app decides what to do). The root layout calls
 // `hydrate()` once the app is mounted.
 
-import { api } from '$lib/api/client';
+import { api } from '#lib/api/client.js';
 
 // Mirrors the API's UserOut. `role` is a plain string (the server is the
 // authority on privilege; the UI only reads it for presentation and the

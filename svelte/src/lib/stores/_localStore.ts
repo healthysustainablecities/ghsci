@@ -6,7 +6,7 @@
 // try/catch that falls back on any error/missing, and a best-effort `setItem`
 // whose try/catch swallows quota errors (a full/blocked store must never break
 // the app). These two helpers are that single source of truth.
-import { browser } from '$app/environment';
+import { browser } from '$app/env';
 
 /** Read + JSON.parse a localStorage value, returning `fallback` on SSR, a
  *  missing key, or any parse error. */

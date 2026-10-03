@@ -20,7 +20,7 @@ const GRIDS = vi.hoisted(() => ({
 		{ name: 'g1_mollweide_1000m', cell_size_m: 1000, crs: 'ESRI:54009' }
 	]
 }));
-vi.mock('$lib/api/client', () => ({
+vi.mock('#lib/api/client.js', () => ({
 	api: {
 		GET: vi.fn().mockImplementation((path: string) =>
 			Promise.resolve({
@@ -34,9 +34,9 @@ vi.mock('$lib/api/client', () => ({
 	}
 }));
 
-import Harness from '$lib/test/EditorQueryHarness.svelte';
+import Harness from '#lib/test/EditorQueryHarness.svelte';
 import AggregationEditor from './AggregationEditor.svelte';
-import { projectStore } from '$lib/stores/project.svelte';
+import { projectStore } from '#lib/stores/project.svelte.js';
 
 beforeEach(() => {
 	localStorage.clear();

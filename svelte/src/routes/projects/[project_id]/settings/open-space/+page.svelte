@@ -1,6 +1,6 @@
 <script lang="ts">
-	import ConfigSection from '$lib/components/config/ConfigSection.svelte';
-	import ConfigForm from '$lib/components/config/ConfigForm.svelte';
+	import ConfigSection from '#lib/components/config/ConfigSection.svelte';
+	import ConfigForm from '#lib/components/config/ConfigForm.svelte';
 </script>
 
 <svelte:head>

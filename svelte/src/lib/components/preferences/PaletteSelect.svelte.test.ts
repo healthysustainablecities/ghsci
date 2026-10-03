@@ -1,8 +1,8 @@
 import { render } from 'vitest-browser-svelte';
 import { beforeEach, expect, test } from 'vitest';
 import PaletteSelect from './PaletteSelect.svelte';
-import { prefsStore } from '$lib/stores/preferences.svelte';
-import { DEFAULT_PALETTE_ID } from '$lib/components/layers/palettes';
+import { prefsStore } from '#lib/stores/preferences.svelte.js';
+import { DEFAULT_PALETTE_ID } from '#lib/components/layers/palettes.js';
 
 // prefsStore is a module singleton — reset it (and localStorage) before each test.
 beforeEach(() => {

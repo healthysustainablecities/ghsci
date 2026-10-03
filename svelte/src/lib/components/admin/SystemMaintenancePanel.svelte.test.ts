@@ -9,11 +9,11 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
-vi.mock('$lib/admin/recentMfa.svelte', () => ({
+vi.mock('#lib/admin/recentMfa.svelte.js', () => ({
 	withRecentMfa: (request: () => Promise<unknown>) => request()
 }));
-vi.mock('$lib/stores/resetAll', () => ({ resetAllClientState: vi.fn() }));
-vi.mock('$lib/api/client', () => ({
+vi.mock('#lib/stores/resetAll.js', () => ({ resetAllClientState: vi.fn() }));
+vi.mock('#lib/api/client.js', () => ({
 	api: { GET: mocks.get, POST: mocks.post, DELETE: mocks.del }
 }));
 

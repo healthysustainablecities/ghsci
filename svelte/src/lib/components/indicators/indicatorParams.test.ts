@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { stripDictParams, paramDefaults, paramOverride, hasParams } from './indicatorParams';
-import type { IndicatorListItem } from '$lib/api/indicators';
+import type { IndicatorListItem } from '#lib/api/indicators.js';
 
 describe('stripDictParams', () => {
 	it('drops additionalProperties dict params + model title/description, keeps scalars/enums', () => {

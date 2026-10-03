@@ -1,10 +1,10 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
-	import { formatBytes } from '$lib/utils';
-	import { uploadFile, type UploadKind } from '$lib/api/uploads';
-	import { uploadProfilesQuery } from '$lib/api/queries';
+	import { formatBytes } from '#lib/utils.js';
+	import { uploadFile, type UploadKind } from '#lib/api/uploads.js';
+	import { uploadProfilesQuery } from '#lib/api/queries.js';
 	import FileDropzone from './FileDropzone.svelte';
-	import { Spinner } from '$lib/components/ui/spinner';
+	import { Spinner } from '#lib/components/ui/spinner/index.js';
 
 	// The reusable "pick/drop a file → get a server path" unit. Composes the
 	// presentational FileDropzone with the upload call and owns the

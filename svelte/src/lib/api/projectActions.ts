@@ -1,8 +1,8 @@
 import type { QueryClient } from '@tanstack/svelte-query';
-import { api } from '$lib/api/client';
-import { queryKeys } from '$lib/api/queryKeys';
-import { unwrap } from '$lib/api/submit';
-import { projectStore } from '$lib/stores/project.svelte';
+import { api } from '#lib/api/client.js';
+import { queryKeys } from '#lib/api/queryKeys.js';
+import { unwrap } from '#lib/api/submit.js';
+import { projectStore } from '#lib/stores/project.svelte.js';
 
 /**
  * Delete a user project and all GHSCI-owned resources, then reconcile client state:

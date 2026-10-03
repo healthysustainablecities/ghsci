@@ -8,8 +8,8 @@
 // derived run/results milestones from the workflow queries, but the dashboard
 // reports those itself, from freshness, and never read these.
 
-import * as m from '$lib/paraglide/messages';
-import type { ProjectReadiness } from '$lib/settings/readiness';
+import * as m from '#lib/paraglide/messages.js';
+import type { ProjectReadiness } from '#lib/settings/readiness.js';
 
 export type OnboardingStep = {
 	/** Stable, route-decoupled — and the readiness section slug. */

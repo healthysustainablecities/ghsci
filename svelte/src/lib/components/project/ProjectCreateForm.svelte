@@ -1,9 +1,9 @@
 <script lang="ts">
-	import { CountryCodeCombobox, type CountryOption } from '$lib/components/country';
-	import { Button } from '$lib/components/ui/button';
-	import { Input } from '$lib/components/ui/input';
-	import { Label } from '$lib/components/ui/label';
-	import type { ProjectCreateInput } from '$lib/stores/project.svelte';
+	import { CountryCodeCombobox, type CountryOption } from '#lib/components/country/index.js';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { Input } from '#lib/components/ui/input/index.js';
+	import { Label } from '#lib/components/ui/label/index.js';
+	import type { ProjectCreateInput } from '#lib/stores/project.svelte.js';
 	import { Check } from '@lucide/svelte';
 
 	let {

@@ -17,8 +17,8 @@ import type {
 	LineLayerSpecification
 } from 'maplibre-gl';
 
-import { DEFAULT_CLASSIFICATION } from '$lib/choropleth';
-import type { ChoroplethScale, Classification } from '$lib/choropleth';
+import { DEFAULT_CLASSIFICATION } from '#lib/choropleth/index.js';
+import type { ChoroplethScale, Classification } from '#lib/choropleth/index.js';
 
 /** How a layer is drawn — picks which paint builder applies. */
 export type RenderKind = 'line' | 'fill' | 'circle';
@@ -47,7 +47,7 @@ export interface ResolvedLayerStyle {
 /** App-level map display preferences.
  *
  *  This is app/device UI state persisted to localStorage — NOT project config.
- *  The reactive store wrapper lives in `$lib/stores/preferences.svelte`; the SHAPE
+ *  The reactive store wrapper lives in `#lib/stores/preferences.svelte.js`; the SHAPE
  *  and DEFAULTS live here, next to the pure builders that consume them, so this
  *  module stays self-contained and testable. `zoomScaling` is global (a behavior);
  *  everything else is per-layer (`layers`, keyed by stable `type_slug`, sparse). */
@@ -219,11 +219,11 @@ export function linePaint(
 // A choropleth layer (e.g. grid cells coloured by `population_total`) paints its
 // fill/circle from a per-feature value instead of one flat colour, via a classed
 // `step` over a `ChoroplethScale`. The scale itself (classification + colour ramp)
-// is built by the framework-agnostic `$lib/choropleth` kit from the per-feature
+// is built by the framework-agnostic `#lib/choropleth/index.js` kit from the per-feature
 // values — these builders only translate that scale into MapLibre paint, and the
 // SAME scale instance feeds the legend, so the two never drift. The render adapters
 // live here (next to the MapLibre paint helpers they depend on); the pure classify +
-// scale code lives in `$lib/choropleth`.
+// scale code lives in `#lib/choropleth/index.js`.
 
 /** Fill for features missing the attribute (no observation) — a faint tint that
  *  reads as "no data", not zero. */

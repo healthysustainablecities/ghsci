@@ -1,16 +1,20 @@
 <script lang="ts">
 	import { onMount, untrack } from 'svelte';
-	import { projectStore, type ProjectDraftConfig } from '$lib/stores/project.svelte';
-	import { projectPath } from '$lib/nav/paths';
-	import { configSchemaQuery } from '$lib/api/queries';
-	import { api } from '$lib/api/client';
-	import { problemMessage } from '$lib/api/submit';
-	import ConfigSection from '$lib/components/config/ConfigSection.svelte';
-	import { settingsGuideForConfigPath, type SettingsGuide } from '$lib/settings/readiness';
-	import { Button } from '$lib/components/ui/button';
-	import { StatusPill } from '$lib/components/ui/status-pill';
-	import { FileDropzone } from '$lib/components/ui/file-dropzone';
-	import { YamlEditor, type YamlResult, type YamlIssue } from '$lib/components/ui/yaml-editor';
+	import { projectStore, type ProjectDraftConfig } from '#lib/stores/project.svelte.js';
+	import { projectPath } from '#lib/nav/paths.js';
+	import { configSchemaQuery } from '#lib/api/queries.js';
+	import { api } from '#lib/api/client.js';
+	import { problemMessage } from '#lib/api/submit.js';
+	import ConfigSection from '#lib/components/config/ConfigSection.svelte';
+	import { settingsGuideForConfigPath, type SettingsGuide } from '#lib/settings/readiness.js';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { StatusPill } from '#lib/components/ui/status-pill/index.js';
+	import { FileDropzone } from '#lib/components/ui/file-dropzone/index.js';
+	import {
+		YamlEditor,
+		type YamlResult,
+		type YamlIssue
+	} from '#lib/components/ui/yaml-editor/index.js';
 
 	// Edit the whole project draft as YAML — a view over the SAME draft the forms
 	// edit (single source of truth). On a valid parse the editor writes the parsed

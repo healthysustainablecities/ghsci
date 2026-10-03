@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isAuthPath, loginUrl } from '$lib/nav/authPaths';
+import { isAuthPath, loginUrl } from '#lib/nav/authPaths.js';
 import { unauthorizedRedirectUrl } from './client';
 
 // The 401 redirect policy, stated as the two predicates the middleware uses.

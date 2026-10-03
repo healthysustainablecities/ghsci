@@ -9,9 +9,9 @@
 	// archive stops at the zoom tippecanoe built (z14 today), and claiming a deeper
 	// ceiling makes MapLibre request tiles the archive lacks — so the layer vanishes
 	// on zoom-in instead of overzooming the deepest zoom it actually has.
-	import { browser } from '$app/environment';
+	import { browser } from '$app/env';
 	import { VectorTileSource, FillLayer, LineLayer, CircleLayer } from 'svelte-maplibre-gl';
-	import { type LayerManifestEntry } from '$lib/api/layers';
+	import { type LayerManifestEntry } from '#lib/api/layers.js';
 	import {
 		layerPaint,
 		layerFilter,
@@ -20,9 +20,9 @@
 		sourceZoomRange,
 		tileSourceUrls
 	} from './layerCatalog';
-	import { prefsStore } from '$lib/stores/preferences.svelte';
-	import { themeStore } from '$lib/stores/theme.svelte';
-	import { projectStore } from '$lib/stores/project.svelte';
+	import { prefsStore } from '#lib/stores/preferences.svelte.js';
+	import { themeStore } from '#lib/stores/theme.svelte.js';
+	import { projectStore } from '#lib/stores/project.svelte.js';
 	import { ensurePmtilesProtocol } from './pmtilesProtocol';
 
 	let { layer, version = null }: { layer: LayerManifestEntry; version?: string | null } = $props();

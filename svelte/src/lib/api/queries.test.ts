@@ -3,7 +3,7 @@ import { QueryClient } from '@tanstack/svelte-query';
 
 // `vi.mock` is hoisted, so the mock fn must come from `vi.hoisted`.
 const { post } = vi.hoisted(() => ({ post: vi.fn() }));
-vi.mock('$lib/api/client', () => ({ api: { POST: post } }));
+vi.mock('#lib/api/client.js', () => ({ api: { POST: post } }));
 
 import { fetchRegionPreview, type RegionInput } from './queries';
 

@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 // 2026-08-31 review measured at 26 casts across 16 files). The ONLY allowed
 // site is the documented multipart wrapper — openapi-fetch cannot type
 // FormData bodies. A new cast fails here by file name; fix the backend model
-// (or add a documented wrapper in $lib/api) instead of widening this list.
+// (or add a documented wrapper in #lib/api) instead of widening this list.
 const ALLOWED = new Set(['src/lib/api/uploads.ts']);
 
 function* walk(dir: string): Generator<string> {

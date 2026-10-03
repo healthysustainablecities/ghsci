@@ -25,9 +25,9 @@
 // user does not sit in the root layout chunk (~8 KB gz) for everyone.
 
 import type { Config, DriveStep } from 'driver.js';
-import * as m from '$lib/paraglide/messages';
-import { analysisPanels } from '$lib/stores/analysisPanels.svelte';
-import { onboardingStore } from '$lib/stores/onboarding.svelte';
+import * as m from '#lib/paraglide/messages.js';
+import { analysisPanels } from '#lib/stores/analysisPanels.svelte.js';
+import { onboardingStore } from '#lib/stores/onboarding.svelte.js';
 import { TOUR_ANCHORS, TOUR_RESULTS_ATTR, anchor, type TourAnchor } from './tourAnchors';
 
 /** Panel ids from `lib/analysis/panels.ts`. Steps that need a panel open name it

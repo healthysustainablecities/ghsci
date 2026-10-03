@@ -21,12 +21,12 @@
 	// Bottom rather than top on phones: this is a map-first view, and a bottom
 	// sheet is what map apps converge on because it stays in thumb reach and
 	// covers the map's edge instead of its centre.
-	import { cn } from '$lib/utils';
-	import { analysisPanelRegistry } from '$lib/analysis/panels';
-	import { analysisPanels } from '$lib/stores/analysisPanels.svelte';
-	import type { AnalysisWorkspace } from '$lib/analysis/workspace';
-	import IndicatorsSelector from '$lib/components/analysis/IndicatorsSelector.svelte';
-	import { TOUR_ANCHORS } from '$lib/onboarding/tourAnchors';
+	import { cn } from '#lib/utils.js';
+	import { analysisPanelRegistry } from '#lib/analysis/panels.js';
+	import { analysisPanels } from '#lib/stores/analysisPanels.svelte.js';
+	import type { AnalysisWorkspace } from '#lib/analysis/workspace.js';
+	import IndicatorsSelector from '#lib/components/analysis/IndicatorsSelector.svelte';
+	import { TOUR_ANCHORS } from '#lib/onboarding/tourAnchors.js';
 
 	let { workspace }: { workspace: AnalysisWorkspace } = $props();
 

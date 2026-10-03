@@ -18,10 +18,10 @@ import {
 	zoomWidth,
 	type ResolvedLayerStyle
 } from './paint';
-import type { ChoroplethScale } from '$lib/choropleth';
+import type { ChoroplethScale } from '#lib/choropleth/index.js';
 
 /** A literal classed scale — the render adapters consume a `ChoroplethScale`; their
- *  tests build one directly (the scale BUILDER is tested in `$lib/choropleth`). */
+ *  tests build one directly (the scale BUILDER is tested in `#lib/choropleth/index.js`). */
 function scaleOf(breaks: number[], min: number, max: number): ChoroplethScale {
 	const colors = Array.from({ length: breaks.length + 1 }, (_, i) => `c${i}`);
 	return { breaks, colors, min, max };

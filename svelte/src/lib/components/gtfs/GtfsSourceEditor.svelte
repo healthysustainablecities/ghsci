@@ -1,8 +1,8 @@
 <script lang="ts">
-	import { uploadFile } from '$lib/api/uploads';
-	import { uploadProfilesQuery } from '$lib/api/queries';
-	import { regionPreviewQuery, type RegionInput } from '$lib/api/queries';
-	import { regionPreviewable as previewable } from '$lib/region/previewable';
+	import { uploadFile } from '#lib/api/uploads.js';
+	import { uploadProfilesQuery } from '#lib/api/queries.js';
+	import { regionPreviewQuery, type RegionInput } from '#lib/api/queries.js';
+	import { regionPreviewable as previewable } from '#lib/region/previewable.js';
 	import {
 		discoverVerifiedGtfs,
 		preflightGtfs,
@@ -12,8 +12,8 @@
 		type TimeWindow,
 		type GtfsVerifiedCandidate,
 		type GtfsVerifiedDiscoveryResponse
-	} from '$lib/api/gtfs';
-	import { projectStore, type GtfsMetadata, type GtfsSource } from '$lib/stores/project.svelte';
+	} from '#lib/api/gtfs.js';
+	import { projectStore, type GtfsMetadata, type GtfsSource } from '#lib/stores/project.svelte.js';
 	import { SvelteSet } from 'svelte/reactivity';
 	import GtfsDiscoveryPanel from './GtfsDiscoveryPanel.svelte';
 	import GtfsFeedList from './GtfsFeedList.svelte';
@@ -21,7 +21,7 @@
 	import GtfsAnalysisWindowControl from './GtfsAnalysisWindowControl.svelte';
 	import GtfsSourceModeControl from './GtfsSourceModeControl.svelte';
 	import GtfsUploadPanel from './GtfsUploadPanel.svelte';
-	import { settingsHref } from '$lib/nav/paths';
+	import { settingsHref } from '#lib/nav/paths.js';
 
 	const LOADER = 'gtfs_loader';
 	type GtfsSourceMode = 'upload' | 'fetch';

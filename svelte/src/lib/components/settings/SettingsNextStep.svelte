@@ -13,9 +13,9 @@
 	// PURE — props in, links out. The layout owns the store reads, so this renders
 	// standalone in a test with a hand-built readiness object.
 	import { ArrowRight } from '@lucide/svelte';
-	import { projectPath } from '$lib/nav/paths';
-	import type { ProjectReadiness } from '$lib/settings/readiness';
-	import * as m from '$lib/paraglide/messages';
+	import { projectPath } from '#lib/nav/paths.js';
+	import type { ProjectReadiness } from '#lib/settings/readiness.js';
+	import * as m from '#lib/paraglide/messages.js';
 
 	let {
 		projectId,

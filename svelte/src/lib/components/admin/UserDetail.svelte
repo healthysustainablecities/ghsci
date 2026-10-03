@@ -1,20 +1,20 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { withRecentMfa } from '$lib/admin/recentMfa.svelte';
-	import { type UserRow } from '$lib/admin/usersTable';
-	import { api } from '$lib/api/client';
-	import { problemMessage } from '$lib/api/submit';
-	import UserDeletionProgress from '$lib/components/admin/UserDeletionProgress.svelte';
-	import UserProjects from '$lib/components/admin/UserProjects.svelte';
-	import UserRoleBadge from '$lib/components/admin/UserRoleBadge.svelte';
-	import UserStatusBadge from '$lib/components/admin/UserStatusBadge.svelte';
-	import { Button } from '$lib/components/ui/button';
-	import { ConfirmDialog } from '$lib/components/ui/confirm-dialog';
-	import { InlineMessage } from '$lib/components/ui/inline-message';
-	import { Skeleton } from '$lib/components/ui/skeleton';
-	import { authStore } from '$lib/stores/auth.svelte';
-	import { formatBytes, formatDateTime } from '$lib/utils';
+	import { withRecentMfa } from '#lib/admin/recentMfa.svelte.js';
+	import { type UserRow } from '#lib/admin/usersTable.js';
+	import { api } from '#lib/api/client.js';
+	import { problemMessage } from '#lib/api/submit.js';
+	import UserDeletionProgress from '#lib/components/admin/UserDeletionProgress.svelte';
+	import UserProjects from '#lib/components/admin/UserProjects.svelte';
+	import UserRoleBadge from '#lib/components/admin/UserRoleBadge.svelte';
+	import UserStatusBadge from '#lib/components/admin/UserStatusBadge.svelte';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { ConfirmDialog } from '#lib/components/ui/confirm-dialog/index.js';
+	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
+	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
+	import { authStore } from '#lib/stores/auth.svelte.js';
+	import { formatBytes, formatDateTime } from '#lib/utils.js';
 	import {
 		Ban,
 		Check,

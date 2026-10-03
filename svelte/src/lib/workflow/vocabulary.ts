@@ -15,7 +15,7 @@
 // where they mean different things: a task that `succeeded` is "Complete" (an
 // event finished), while an output that is `current` is "Up to date" (a property
 // that can later stop being true).
-import type { components } from '$lib/api/schema';
+import type { components } from '#lib/api/schema.js';
 
 export type Condition = 'none' | 'ok' | 'busy' | 'attention' | 'error';
 

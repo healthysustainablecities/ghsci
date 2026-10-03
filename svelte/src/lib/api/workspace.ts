@@ -1,10 +1,10 @@
-import { browser } from '$app/environment';
+import { browser } from '$app/env';
 import { createQuery } from '@tanstack/svelte-query';
-import { api } from '$lib/api/client';
-import { queryKeys } from '$lib/api/queryKeys';
-import { unwrap } from '$lib/api/submit';
-import { workflowActivity } from '$lib/workflow/activity.svelte';
-import type { components } from '$lib/api/schema';
+import { api } from '#lib/api/client.js';
+import { queryKeys } from '#lib/api/queryKeys.js';
+import { unwrap } from '#lib/api/submit.js';
+import { workflowActivity } from '#lib/workflow/activity.svelte.js';
+import type { components } from '#lib/api/schema.js';
 
 export type ProjectWorkspaceManifest = components['schemas']['ProjectWorkspaceManifest'];
 export type ArtifactStatus = components['schemas']['WorkspaceLayerArtifacts']['status'];

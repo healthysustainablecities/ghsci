@@ -3,18 +3,18 @@ import { beforeEach, expect, test, vi } from 'vitest';
 import { QueryClient } from '@tanstack/svelte-query';
 
 const { get } = vi.hoisted(() => ({ get: vi.fn() }));
-vi.mock('$lib/api/client', () => ({
+vi.mock('#lib/api/client.js', () => ({
 	api: { GET: get, POST: vi.fn(), PUT: vi.fn().mockResolvedValue({ error: undefined }) }
 }));
 vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
 // WebGL is unavailable in the browser runner; the map is stubbed everywhere.
-vi.mock('$lib/components/widgets/MapPreview.svelte', async () => ({
-	default: (await import('$lib/test/MapPreviewStub.svelte')).default
+vi.mock('#lib/components/widgets/MapPreview.svelte', async () => ({
+	default: (await import('#lib/test/MapPreviewStub.svelte')).default
 }));
 
 import Harness from './DataPageTestHarness.svelte';
-import { formatBytes } from '$lib/utils';
-import { projectStore } from '$lib/stores/project.svelte';
+import { formatBytes } from '#lib/utils.js';
+import { projectStore } from '#lib/stores/project.svelte.js';
 
 const sampleItem = {
 	id: 'a1',

@@ -4,14 +4,14 @@ import { QueryClient } from '@tanstack/svelte-query';
 
 // Controllable GET/POST (hoisted so the mock factory can see it).
 const { get, post } = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
-vi.mock('$lib/api/client', () => ({
+vi.mock('#lib/api/client.js', () => ({
 	api: { GET: get, POST: post, PUT: vi.fn().mockResolvedValue({ error: undefined }) }
 }));
 // The values columns transport is a raw-fetch module (binary framing), not the
 // openapi client — mock it at the module seam and keep driving it from the same
 // Record fixtures via `wireGet`.
 const { fetchColumns } = vi.hoisted(() => ({ fetchColumns: vi.fn() }));
-vi.mock('$lib/api/valuesTransport', () => ({
+vi.mock('#lib/api/valuesTransport.js', () => ({
 	fetchValueColumns: fetchColumns,
 	fetchValueSummary: fetchColumns
 }));
@@ -22,14 +22,14 @@ vi.mock('$app/navigation', () => ({ goto, replaceState }));
 // to be settable per test rather than a constant.
 vi.mock('$app/state', async () => await import('../pageMock.svelte'));
 // Stub the map so the page renders without MapLibre/WebGL.
-vi.mock('$lib/components/results/ResultsMap.svelte', async () => ({
-	default: (await import('$lib/test/ResultsMapStub.svelte')).default
+vi.mock('#lib/components/results/ResultsMap.svelte', async () => ({
+	default: (await import('#lib/test/ResultsMapStub.svelte')).default
 }));
 
 import Harness from './AnalysisPageTestHarness.svelte';
 import { setUrl } from '../pageMock.svelte';
-import { projectStore } from '$lib/stores/project.svelte';
-import { analysisPanels } from '$lib/stores/analysisPanels.svelte';
+import { projectStore } from '#lib/stores/project.svelte.js';
+import { analysisPanels } from '#lib/stores/analysisPanels.svelte.js';
 
 /** Run launches only. The page also POSTs `/regions/preview` for the study-area
  *  overlay — that is a read dressed as a POST, not a run, and counting it made
@@ -1242,9 +1242,11 @@ test('arriving with the run intent starts the workflow — no second click', asy
 	// The intent is spent on arrival: the address it leaves behind carries no
 	// `autorun`, and it replaces its history entry, so neither a reload nor Back
 	// can fire the run a second time.
-	const [url, opts] = goto.mock.calls.at(-1) as [URL, { replaceState?: boolean }];
+	const [url, opts] = goto.mock.calls.at(-1) as [URL, { reset?: boolean; replace?: boolean }];
 	expect(new URL(url).searchParams.has('autorun')).toBe(false);
-	expect(opts.replaceState).toBe(true);
+	expect(opts.replace).toBe(true);
+	// Nor does it move the reader: scroll and focus stay where they were.
+	expect(opts.reset).toBe(false);
 });
 
 test('the run intent is spent once, however many times the effect re-runs', async () => {

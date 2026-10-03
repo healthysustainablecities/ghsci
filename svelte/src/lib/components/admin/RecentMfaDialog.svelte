@@ -1,9 +1,9 @@
 <script lang="ts">
-	import * as AlertDialog from '$lib/components/ui/alert-dialog';
-	import { recentMfa } from '$lib/admin/recentMfa.svelte';
-	import { Button } from '$lib/components/ui/button';
-	import { Input } from '$lib/components/ui/input';
-	import { Label } from '$lib/components/ui/label';
+	import * as AlertDialog from '#lib/components/ui/alert-dialog/index.js';
+	import { recentMfa } from '#lib/admin/recentMfa.svelte.js';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { Input } from '#lib/components/ui/input/index.js';
+	import { Label } from '#lib/components/ui/label/index.js';
 
 	// Mounted once per route surface that can start a challenge: by the admin
 	// layout for its panels, and by the project maintenance page for the global

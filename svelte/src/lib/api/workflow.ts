@@ -5,10 +5,10 @@
 // nobody to resume it. The server now owns the sequence: this sends what the
 // user wants and the workflow decides which phases that implies.
 import { createQuery } from '@tanstack/svelte-query';
-import { api } from '$lib/api/client';
-import { queryKeys } from '$lib/api/queryKeys';
-import { throwApiProblem } from '$lib/api/submit';
-import type { components } from '$lib/api/schema';
+import { api } from '#lib/api/client.js';
+import { queryKeys } from '#lib/api/queryKeys.js';
+import { throwApiProblem } from '#lib/api/submit.js';
+import type { components } from '#lib/api/schema.js';
 
 export type WorkflowScope = 'required' | 'phase_only' | 'through_descendants';
 

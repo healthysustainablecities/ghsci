@@ -1,12 +1,12 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
 	import { TriangleAlert, X } from '@lucide/svelte';
-	import { Button, buttonVariants } from '$lib/components/ui/button';
-	import { Progress } from '$lib/components/ui/progress';
-	import { cn } from '$lib/utils';
-	import { conditionDotClass, conditionTextClass } from '$lib/components/ui/status-pill';
+	import { Button, buttonVariants } from '#lib/components/ui/button/index.js';
+	import { Progress } from '#lib/components/ui/progress/index.js';
+	import { cn } from '#lib/utils.js';
+	import { conditionDotClass, conditionTextClass } from '#lib/components/ui/status-pill/index.js';
 	import { phaseState, runDuration, runTimes, type WorkflowPhaseView } from './model';
-	import { runLabel, statusCondition } from '$lib/workflow/vocabulary';
+	import { runLabel, statusCondition } from '#lib/workflow/vocabulary.js';
 
 	let {
 		open,

@@ -1,13 +1,13 @@
 <script lang="ts">
-	import { Input } from '$lib/components/ui/input';
-	import { Label } from '$lib/components/ui/label';
-	import { Slider } from '$lib/components/ui/slider';
+	import { Input } from '#lib/components/ui/input/index.js';
+	import { Label } from '#lib/components/ui/label/index.js';
+	import { Slider } from '#lib/components/ui/slider/index.js';
 	import PlaceSearch, { type PlaceCandidate } from './PlaceSearch.svelte';
 	import RegionMethods from './RegionMethods.svelte';
-	import type { RegionInput } from '$lib/api/queries';
-	import { regionPreviewable } from '$lib/region/previewable';
-	import { formatNumber } from '$lib/utils';
-	import * as m from '$lib/paraglide/messages';
+	import type { RegionInput } from '#lib/api/queries.js';
+	import { regionPreviewable } from '#lib/region/previewable.js';
+	import { formatNumber } from '#lib/utils.js';
+	import * as m from '#lib/paraglide/messages.js';
 
 	// Layout only. Every child hands a finished region up to the page, which owns
 	// the one function that applies one — there is no draft state in between, and

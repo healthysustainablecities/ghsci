@@ -1,19 +1,19 @@
 <script lang="ts">
 	import { toast } from 'svelte-sonner';
 	import { Eye, EyeOff, Mail, Trash2, X } from '@lucide/svelte';
-	import { issuedInvites } from '$lib/admin/issuedInvites.svelte';
+	import { issuedInvites } from '#lib/admin/issuedInvites.svelte.js';
 	import {
 		DELIVERY_VARIANTS,
 		OUTCOME_HINT,
 		OUTCOME_LABEL,
 		mailtoInvite,
 		revokeInvite
-	} from '$lib/admin/inviteTable';
-	import { formatDateTime } from '$lib/utils';
-	import { authStore } from '$lib/stores/auth.svelte';
-	import { Badge } from '$lib/components/ui/badge';
-	import { Button } from '$lib/components/ui/button';
-	import { InlineMessage } from '$lib/components/ui/inline-message';
+	} from '#lib/admin/inviteTable.js';
+	import { formatDateTime } from '#lib/utils.js';
+	import { authStore } from '#lib/stores/auth.svelte.js';
+	import { Badge } from '#lib/components/ui/badge/index.js';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
 
 	// The one place an issued invitation link is shown, rendered at the top of
 	// BOTH admin panels off one store. Before this, the two panels disagreed

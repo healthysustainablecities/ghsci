@@ -1,5 +1,5 @@
-import { api } from '$lib/api/client';
-import { problemMessage } from '$lib/api/submit';
+import { api } from '#lib/api/client.js';
+import { problemMessage } from '#lib/api/submit.js';
 import { untrack } from 'svelte';
 
 import {
@@ -20,7 +20,7 @@ import { seedFromLatestSnapshot } from './project/snapshot';
 import type { ProjectCreateInput, ProjectDraftConfig } from './project/types';
 
 // Config types live in ./project/types; pure helpers in ./project/defaults. Both
-// are re-exported below so the public surface of `$lib/stores/project.svelte` is
+// are re-exported below so the public surface of `#lib/stores/project.svelte.js` is
 // unchanged for the ~14 consumer files that import from it.
 export type {
 	GtfsMetadata,

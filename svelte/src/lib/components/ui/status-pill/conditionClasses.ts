@@ -1,9 +1,9 @@
 // How a Condition is painted — the single answer, replacing three hand-rolled
 // status-dot implementations (this pill's own table, the workflow model's, and
-// the dashboard's). Words and semantics live in $lib/workflow/vocabulary; only
+// the dashboard's). Words and semantics live in #lib/workflow/vocabulary; only
 // the classes are here, and they resolve to the --ok/--busy/--attention tokens
 // in app.css rather than to Tailwind palette steps.
-import type { Condition } from '$lib/workflow/vocabulary';
+import type { Condition } from '#lib/workflow/vocabulary.js';
 
 const DOT: Record<Condition, string> = {
 	none: 'bg-muted-foreground/35',

@@ -1,6 +1,6 @@
 import { render } from 'vitest-browser-svelte';
 import { beforeEach, expect, test } from 'vitest';
-import type { LayerManifestEntry } from '$lib/api/layers';
+import type { LayerManifestEntry } from '#lib/api/layers.js';
 import LayerPanel from './LayerPanel.svelte';
 
 type VisibleLayer = LayerManifestEntry & { visible: boolean };

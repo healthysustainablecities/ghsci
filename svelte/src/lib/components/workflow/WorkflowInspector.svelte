@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { type ComponentProps } from 'svelte';
-	import DeferredComponent from '$lib/components/DeferredComponent.svelte';
-	import { LoadingState } from '$lib/components/ui/loading-state';
+	import DeferredComponent from '#lib/components/DeferredComponent.svelte';
+	import { LoadingState } from '#lib/components/ui/loading-state/index.js';
 	import type WorkflowInspectorImplementation from './WorkflowInspectorImplementation.svelte';
 
 	type Props = ComponentProps<typeof WorkflowInspectorImplementation>;

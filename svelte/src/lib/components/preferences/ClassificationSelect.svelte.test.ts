@@ -1,8 +1,8 @@
 import { render } from 'vitest-browser-svelte';
 import { beforeEach, expect, test } from 'vitest';
 import ClassificationSelect from './ClassificationSelect.svelte';
-import { prefsStore } from '$lib/stores/preferences.svelte';
-import { DEFAULT_CLASSIFICATION } from '$lib/choropleth';
+import { prefsStore } from '#lib/stores/preferences.svelte.js';
+import { DEFAULT_CLASSIFICATION } from '#lib/choropleth/index.js';
 
 // prefsStore is a module singleton — reset it (and localStorage) before each test.
 beforeEach(() => {

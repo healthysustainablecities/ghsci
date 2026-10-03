@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { PublishedMetric } from '$lib/api/metrics';
-import type { WorkspaceIndicatorDescriptor } from '$lib/api/workspace';
+import type { PublishedMetric } from '#lib/api/metrics.js';
+import type { WorkspaceIndicatorDescriptor } from '#lib/api/workspace.js';
 import { buildPickableMetrics } from './indicatorModel';
 
 function item(

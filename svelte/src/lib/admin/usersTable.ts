@@ -9,8 +9,9 @@
 // Aliases over the generated schema, not hand-mirrors: a server field change
 // reaches every consumer through `npm run check` (the exact drift
 // `inviteTable.ts` documents having fixed).
-import type { components } from '$lib/api/schema';
-import { compareText } from '$lib/utils';
+import type { ReadonlyURL } from '$app/state';
+import type { components } from '#lib/api/schema.js';
+import { compareText } from '#lib/utils.js';
 
 export type UserRow = components['schemas']['ghsci__api__routes__admin__users__UserOut'];
 export type UserUsage = UserRow['usage'];
@@ -229,7 +230,7 @@ export type TableParams = Filters & {
 	per: number;
 };
 
-export function readParams(url: URL): TableParams {
+export function readParams(url: ReadonlyURL): TableParams {
 	const p = url.searchParams;
 	const per = Number(p.get('per'));
 	return {
@@ -260,8 +261,8 @@ export function clampPage(page: number, matching: number, per: number): number {
 
 /** The URL a control writes. Filter changes reset to page 1: staying on page 3
  * of a set that just shrank shows an empty table with no explanation. */
-export function nextUrl(url: URL, patch: Partial<TableParams>): URL {
-	const next = new URL(url);
+export function nextUrl(url: ReadonlyURL, patch: Partial<TableParams>): URL {
+	const next = new URL(url.href);
 	const resets = ['q', 'role', 'status', 'totp', 'per'];
 	for (const [key, value] of Object.entries(patch)) {
 		const text = String(value);

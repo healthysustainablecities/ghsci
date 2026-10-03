@@ -1,7 +1,7 @@
 <script lang="ts" generics="Props extends object">
 	import { onMount, type Component, type Snippet } from 'svelte';
-	import { LoadingState } from '$lib/components/ui/loading-state';
-	import { RenderFailure } from '$lib/components/ui/render-failure';
+	import { LoadingState } from '#lib/components/ui/loading-state/index.js';
+	import { RenderFailure } from '#lib/components/ui/render-failure/index.js';
 
 	let {
 		load,

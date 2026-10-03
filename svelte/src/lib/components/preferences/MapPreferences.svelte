@@ -1,6 +1,6 @@
 <script lang="ts">
-	import { Button } from '$lib/components/ui/button';
-	import { prefsStore } from '$lib/stores/preferences.svelte';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { prefsStore } from '#lib/stores/preferences.svelte.js';
 	import ChoroplethPreferences from './ChoroplethPreferences.svelte';
 	import MapBehaviorPreferences from './MapBehaviorPreferences.svelte';
 </script>

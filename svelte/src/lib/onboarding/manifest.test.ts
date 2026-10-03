@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ONBOARDING_STEPS, stepDone, stepHref } from './manifest';
-import { getProjectReadiness } from '$lib/settings/readiness';
-import { defaultProjectDraft } from '$lib/stores/project/defaults';
+import { getProjectReadiness } from '#lib/settings/readiness.js';
+import { defaultProjectDraft } from '#lib/stores/project/defaults.js';
 
 const readiness = getProjectReadiness(defaultProjectDraft());
 

@@ -5,9 +5,9 @@
 	// cell the same as a dense one and disagreed with the population-weighted number
 	// the pipeline had already computed and stored. One quantity, one formula, one
 	// place: aggregation belongs to the compute layer, this tier only formats.
-	import { compact } from '$lib/utils';
-	import { Skeleton } from '$lib/components/ui/skeleton';
-	import type { AnalysisWorkspace } from '$lib/analysis/workspace';
+	import { compact } from '#lib/utils.js';
+	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
+	import type { AnalysisWorkspace } from '#lib/analysis/workspace.js';
 
 	let { workspace }: { workspace: AnalysisWorkspace } = $props();
 </script>

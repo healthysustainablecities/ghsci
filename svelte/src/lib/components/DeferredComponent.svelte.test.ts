@@ -1,7 +1,7 @@
 import { render } from 'vitest-browser-svelte';
 import { expect, test, vi } from 'vitest';
 import DeferredComponent from './DeferredComponent.svelte';
-import Stub from '$lib/test/DeferredComponentStub.svelte';
+import Stub from '#lib/test/DeferredComponentStub.svelte';
 
 test('activates a feature after mount and forwards its props', async () => {
 	const load = vi.fn().mockResolvedValue({ default: Stub });

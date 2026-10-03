@@ -11,19 +11,19 @@
 	// invariant is also what keeps a single MapPreview mounted (it owns fixed
 	// map source ids, so two at once collide).
 	import { Check, Copy, ExternalLink } from '@lucide/svelte';
-	import { problemMessage } from '$lib/api/submit';
-	import { projectStore } from '$lib/stores/project.svelte';
-	import { projectAssetsQuery, type AssetItem } from '$lib/api/assets';
-	import { projectPath } from '$lib/nav/paths';
-	import { cn, formatBytes, formatCalendarDate, formatDateTime, rankIn } from '$lib/utils';
-	import { isValidBbox } from '$lib/components/map/mapCamera';
-	import { conditionDotClass, conditionTextClass } from '$lib/components/ui/status-pill';
-	import type { Condition } from '$lib/workflow/vocabulary';
-	import { InlineMessage } from '$lib/components/ui/inline-message';
-	import { Input } from '$lib/components/ui/input';
-	import { LoadingState } from '$lib/components/ui/loading-state';
-	import FamilyCard from '$lib/components/indicators/FamilyCard.svelte';
-	import MapPreview from '$lib/components/widgets/MapPreview.svelte';
+	import { problemMessage } from '#lib/api/submit.js';
+	import { projectStore } from '#lib/stores/project.svelte.js';
+	import { projectAssetsQuery, type AssetItem } from '#lib/api/assets.js';
+	import { projectPath } from '#lib/nav/paths.js';
+	import { cn, formatBytes, formatCalendarDate, formatDateTime, rankIn } from '#lib/utils.js';
+	import { isValidBbox } from '#lib/components/map/mapCamera.js';
+	import { conditionDotClass, conditionTextClass } from '#lib/components/ui/status-pill/index.js';
+	import type { Condition } from '#lib/workflow/vocabulary.js';
+	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
+	import { Input } from '#lib/components/ui/input/index.js';
+	import { LoadingState } from '#lib/components/ui/loading-state/index.js';
+	import FamilyCard from '#lib/components/indicators/FamilyCard.svelte';
+	import MapPreview from '#lib/components/widgets/MapPreview.svelte';
 	import type * as GeoJSON from 'geojson';
 
 	const assets = projectAssetsQuery(() => projectStore.id);

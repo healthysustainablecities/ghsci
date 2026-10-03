@@ -1,8 +1,8 @@
 import { render } from 'vitest-browser-svelte';
 import { beforeEach, expect, test, vi } from 'vitest';
 
-import { COLUMNS } from '$lib/admin/usersTable';
-import { resetRoute, routeState } from '$lib/admin/routeMock.svelte';
+import { COLUMNS } from '#lib/admin/usersTable.js';
+import { resetRoute, routeState } from '#lib/admin/routeMock.svelte.js';
 
 function row(over: Record<string, unknown> = {}) {
 	return {
@@ -56,10 +56,10 @@ vi.mock('$app/state', () => ({
 	}
 }));
 vi.mock('$app/navigation', async () => ({
-	goto: (await import('$lib/admin/routeMock.svelte')).gotoMock
+	goto: (await import('#lib/admin/routeMock.svelte.js')).gotoMock
 }));
 
-vi.mock('$lib/api/client', () => ({
+vi.mock('#lib/api/client.js', () => ({
 	api: {
 		// Path-aware: kept because the shared mock also serves the account page's
 		// project list. A catch-all returning the user list would render users there.
@@ -75,7 +75,7 @@ vi.mock('$lib/api/client', () => ({
 	}
 }));
 
-vi.mock('$lib/stores/auth.svelte', () => ({
+vi.mock('#lib/stores/auth.svelte.js', () => ({
 	authStore: { user: { id: 'u-self' }, isAdmin: true }
 }));
 

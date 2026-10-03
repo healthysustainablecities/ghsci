@@ -5,7 +5,7 @@
 // touches no geometry: no refetch, no re-parse, and no re-tiling in the worker.
 //
 // The values arrive as columns (canonical id order + aligned Float64Array, NaN =
-// no value; see $lib/api/valuesTransport). Applying them is ONE pass of
+// no value; see #lib/api/valuesTransport). Applying them is ONE pass of
 // setFeatureState — measured at ~0.4 µs/feature (~80 ms for Rome's 203k cells).
 // Replacing a previous metric is a source-wide wipe first: MapLibre's
 // removeFeatureState with no id clears the source layer in O(1), against an

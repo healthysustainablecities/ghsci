@@ -3,8 +3,12 @@
 	// directly rather than wrapping a <Button> — nesting one button inside another
 	// is invalid HTML and breaks the accessible name.
 	import { DropdownMenu as DropdownMenuPrimitive } from 'bits-ui';
-	import { buttonVariants, type ButtonSize, type ButtonVariant } from '$lib/components/ui/button';
-	import { cn } from '$lib/utils.js';
+	import {
+		buttonVariants,
+		type ButtonSize,
+		type ButtonVariant
+	} from '#lib/components/ui/button/index.js';
+	import { cn } from '#lib/utils.js';
 	import type { Snippet } from 'svelte';
 
 	let {

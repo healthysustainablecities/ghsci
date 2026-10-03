@@ -1,7 +1,7 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
-	import { InlineMessage } from '$lib/components/ui/inline-message';
-	import { HelpHint } from '$lib/components/ui/help-hint';
+	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
+	import { HelpHint } from '#lib/components/ui/help-hint/index.js';
 
 	// Shared chrome for every Settings section: title/description + a consistent
 	// RFC-9457 error banner. Each section provides only its editor body — the

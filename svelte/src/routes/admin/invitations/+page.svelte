@@ -1,5 +1,5 @@
 <script lang="ts">
-	import InvitationsPanel from '$lib/components/admin/InvitationsPanel.svelte';
+	import InvitationsPanel from '#lib/components/admin/InvitationsPanel.svelte';
 </script>
 
 <InvitationsPanel />

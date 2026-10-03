@@ -8,8 +8,8 @@
 		MailX,
 		MailQuestion
 	} from '@lucide/svelte';
-	import { withRecentMfa } from '$lib/admin/recentMfa.svelte';
-	import { issuedInvites } from '$lib/admin/issuedInvites.svelte';
+	import { withRecentMfa } from '#lib/admin/recentMfa.svelte.js';
+	import { issuedInvites } from '#lib/admin/issuedInvites.svelte.js';
 	import {
 		DELIVERY_VARIANTS,
 		STATE_VARIANTS,
@@ -22,16 +22,16 @@
 		rateLimitMessage,
 		revokeInvite,
 		type Invite
-	} from '$lib/admin/inviteTable';
-	import { formatDateTime } from '$lib/utils';
-	import { api } from '$lib/api/client';
-	import { problemMessage } from '$lib/api/submit';
-	import { Badge } from '$lib/components/ui/badge';
-	import { Button } from '$lib/components/ui/button';
-	import { Input } from '$lib/components/ui/input';
-	import { Label } from '$lib/components/ui/label';
-	import { SelectField } from '$lib/components/ui/select';
-	import { InlineMessage } from '$lib/components/ui/inline-message';
+	} from '#lib/admin/inviteTable.js';
+	import { formatDateTime } from '#lib/utils.js';
+	import { api } from '#lib/api/client.js';
+	import { problemMessage } from '#lib/api/submit.js';
+	import { Badge } from '#lib/components/ui/badge/index.js';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { Input } from '#lib/components/ui/input/index.js';
+	import { Label } from '#lib/components/ui/label/index.js';
+	import { SelectField } from '#lib/components/ui/select/index.js';
+	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
 	import IssuedInviteLinks from './IssuedInviteLinks.svelte';
 
 	// Create, issue a new link, revoke.

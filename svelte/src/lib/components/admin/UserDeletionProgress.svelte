@@ -1,8 +1,8 @@
 <script lang="ts">
-	import { withRecentMfa } from '$lib/admin/recentMfa.svelte';
-	import { api } from '$lib/api/client';
-	import { problemMessage } from '$lib/api/submit';
-	import { Button } from '$lib/components/ui/button';
+	import { withRecentMfa } from '#lib/admin/recentMfa.svelte.js';
+	import { api } from '#lib/api/client.js';
+	import { problemMessage } from '#lib/api/submit.js';
+	import { Button } from '#lib/components/ui/button/index.js';
 
 	// Follows one account deletion. **There is no cancel affordance, and that is
 	// deliberate** — a half-deleted account cannot be un-deleted, so a Cancel

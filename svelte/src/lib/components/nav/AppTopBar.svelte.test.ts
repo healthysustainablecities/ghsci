@@ -10,13 +10,13 @@ const { get, put, goto, pageState } = vi.hoisted(() => ({
 	goto: vi.fn(),
 	pageState: { url: { pathname: '/projects/p1/analysis' } }
 }));
-vi.mock('$lib/api/client', () => ({ api: { GET: get, PUT: put } }));
+vi.mock('#lib/api/client.js', () => ({ api: { GET: get, PUT: put } }));
 vi.mock('$app/navigation', () => ({ goto }));
 vi.mock('$app/state', () => ({ page: pageState }));
 
 import AppTopBarHarness from './AppTopBarHarness.svelte';
-import { projectStore } from '$lib/stores/project.svelte';
-import { workflowActivity } from '$lib/workflow/activity.svelte';
+import { projectStore } from '#lib/stores/project.svelte.js';
+import { workflowActivity } from '#lib/workflow/activity.svelte.js';
 
 let workflowResponse: unknown = null;
 const RUNNING_WORKFLOW = {

@@ -1,6 +1,6 @@
 // Config TYPE definitions for the project store's draft document, extracted from
 // project.svelte.ts so the reactive class file stays focused on coordination.
-// Re-exported wholesale from $lib/stores/project.svelte so existing consumers'
+// Re-exported wholesale from #lib/stores/project.svelte so existing consumers'
 // imports are unchanged.
 
 /** Outcome of opening/creating a project. A discriminated union so callers can
@@ -239,7 +239,7 @@ export interface GtfsSource {
 		source_path?: string;
 		representative_date?: string;
 		// A TCQSM preset name, or an explicit `{start, end}` band. Structural union —
-		// see `TimeWindow` in `$lib/api/gtfs` (kept as an inline shape here to avoid a
+		// see `TimeWindow` in `#lib/api/gtfs.js` (kept as an inline shape here to avoid a
 		// store<->api import cycle, same reason `fetch.provider` is a bare string).
 		time_window?: string | { start: string; end: string };
 		// End-exclusive YYYYMMDD span; headway is averaged over its service days.
@@ -251,7 +251,7 @@ export interface GtfsSource {
 		interpolate_stop_times?: boolean;
 		// Service-fetch (Mode B): a feed selected from an aggregator; downloaded at
 		// apply. `provider` is a string here to avoid a store↔api import cycle
-		// (the typed `GtfsProvider` lives in `$lib/api/gtfs`).
+		// (the typed `GtfsProvider` lives in `#lib/api/gtfs.js`).
 		fetch?: { provider: string; feed_id: string; download_url?: string };
 	};
 	metadata: GtfsMetadata;

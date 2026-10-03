@@ -1,8 +1,8 @@
 <script lang="ts">
-	import { InlineMessage } from '$lib/components/ui/inline-message';
-	import AdvancedSection from '$lib/components/settings/AdvancedSection.svelte';
-	import { formatNumber } from '$lib/utils';
-	import * as m from '$lib/paraglide/messages';
+	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
+	import AdvancedSection from '#lib/components/settings/AdvancedSection.svelte';
+	import { formatNumber } from '#lib/utils.js';
+	import * as m from '#lib/paraglide/messages.js';
 
 	export type RegionSummaryLike = {
 		kind: string;

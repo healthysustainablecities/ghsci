@@ -13,9 +13,9 @@
 // why it is here: `layers` is mutated by reference through LayerPanel's
 // `bind:checked`.
 import type { Component } from 'svelte';
-import type { LayerManifestEntry } from '$lib/api/layers';
-import type { ArtifactStatus, WorkspaceIndicatorDescriptor } from '$lib/api/workspace';
-import type { PickableMetric } from '$lib/components/analysis/indicatorModel';
+import type { LayerManifestEntry } from '#lib/api/layers.js';
+import type { ArtifactStatus, WorkspaceIndicatorDescriptor } from '#lib/api/workspace.js';
+import type { PickableMetric } from '#lib/components/analysis/indicatorModel.js';
 
 export type VisibleLayer = LayerManifestEntry & { visible: boolean };
 

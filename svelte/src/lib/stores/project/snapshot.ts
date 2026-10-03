@@ -2,7 +2,7 @@
 // snapshot" fallback. Extracted from ProjectStore so the reactive class only does
 // state assignment: it awaits this to get a draft (or null), then commits.
 
-import { api } from '$lib/api/client';
+import { api } from '#lib/api/client.js';
 import { defaultProjectDraft } from './defaults';
 import type { ProjectDraftConfig } from './types';
 

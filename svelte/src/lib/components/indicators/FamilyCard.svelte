@@ -4,7 +4,7 @@
 	// collapsible `children` body. One collapse implementation for both the
 	// /indicators status view and the /settings/indicators editor.
 	import { ChevronDown } from '@lucide/svelte';
-	import { cn } from '$lib/utils';
+	import { cn } from '#lib/utils.js';
 	import type { Snippet } from 'svelte';
 
 	let {
