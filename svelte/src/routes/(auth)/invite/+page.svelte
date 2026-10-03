@@ -6,14 +6,14 @@
 	// it by POST, then accept by POST.
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
-	import { api } from '$lib/api/client';
-	import { authStore } from '$lib/stores/auth.svelte';
-	import { Button } from '$lib/components/ui/button';
-	import { Input } from '$lib/components/ui/input';
-	import { Label } from '$lib/components/ui/label';
-	import { InlineMessage } from '$lib/components/ui/inline-message';
-	import ProviderButtons from '$lib/components/auth/ProviderButtons.svelte';
-	import { inviteFailureMessage } from '$lib/auth/inviteErrors';
+	import { api } from '#lib/api/client.js';
+	import { authStore } from '#lib/stores/auth.svelte.js';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { Input } from '#lib/components/ui/input/index.js';
+	import { Label } from '#lib/components/ui/label/index.js';
+	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
+	import ProviderButtons from '#lib/components/auth/ProviderButtons.svelte';
+	import { inviteFailureMessage } from '#lib/auth/inviteErrors.js';
 
 	let token = $state<string | null>(null);
 	let email = $state('');

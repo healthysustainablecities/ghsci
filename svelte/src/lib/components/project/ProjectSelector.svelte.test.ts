@@ -46,7 +46,7 @@ const mocks = vi.hoisted(() => ({
 
 // Feed the selector a static project list (no tanstack/network) so we can drive
 // the delete-confirm flow deterministically.
-vi.mock('$lib/api/queries', () => ({
+vi.mock('#lib/api/queries.js', () => ({
 	projectsQuery: () => ({
 		data: mocks.projects,
 		isLoading: mocks.queryLoading,

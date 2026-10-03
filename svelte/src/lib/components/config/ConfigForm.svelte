@@ -1,9 +1,9 @@
 <script lang="ts">
 	import type { Schema } from '@sjsf/form';
 
-	import { configSchemaQuery } from '$lib/api/queries';
-	import { Skeleton } from '$lib/components/ui/skeleton';
-	import AdvancedSection from '$lib/components/settings/AdvancedSection.svelte';
+	import { configSchemaQuery } from '#lib/api/queries.js';
+	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
+	import AdvancedSection from '#lib/components/settings/AdvancedSection.svelte';
 	import { sliceSection, toFormSchema, type JsonSchema } from './schemaConverter';
 	import { buildSectionUiSchema } from './uiSchema';
 	import { splitAdvanced, inlineSection } from './sectionSplit';

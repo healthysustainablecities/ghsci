@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { evaluateYaml, makeValidator } from './validate';
-import { settingsGuideForConfigPath } from '$lib/settings/readiness';
+import { settingsGuideForConfigPath } from '#lib/settings/readiness.js';
 
 const schema = {
 	type: 'object',

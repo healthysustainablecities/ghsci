@@ -1,8 +1,8 @@
-import type { AnalysisState } from '$lib/api/analysis';
-import type { WorkflowState } from '$lib/api/workflow';
-import type { WorkflowPhaseView } from '$lib/components/workflow/model';
-import { activePhase } from '$lib/workflow/phase';
-import { datasetName, phaseName, sentenceCase } from '$lib/workflow/vocabulary';
+import type { AnalysisState } from '#lib/api/analysis.js';
+import type { WorkflowState } from '#lib/api/workflow.js';
+import type { WorkflowPhaseView } from '#lib/components/workflow/model.js';
+import { activePhase } from '#lib/workflow/phase.js';
+import { datasetName, phaseName, sentenceCase } from '#lib/workflow/vocabulary.js';
 
 type TimelineInput = {
 	workflow: WorkflowState | null;

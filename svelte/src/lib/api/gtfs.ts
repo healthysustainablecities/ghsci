@@ -6,9 +6,9 @@
 // instead of shipping. The one remaining local pair (`GtfsFeedCandidate`,
 // `GtfsFeedsResponse`) types `GET /api/v1/catalog/gtfs-feeds`, whose backend
 // returns a raw etagged `Response` the OpenAPI document cannot type yet.
-import { api } from '$lib/api/client';
+import { api } from '#lib/api/client.js';
 import type { components } from './schema';
-import { unwrap } from '$lib/api/submit';
+import { unwrap } from '#lib/api/submit.js';
 
 export type GtfsProvider = 'mobilitydatabase' | 'transitland';
 

@@ -1,7 +1,7 @@
 import { render } from 'vitest-browser-svelte';
 import { expect, test } from 'vitest';
 import GraduatedLegend from './GraduatedLegend.svelte';
-import { choroplethScale, fixedScaleFor, scaleNote } from '$lib/choropleth';
+import { choroplethScale, fixedScaleFor, scaleNote } from '#lib/choropleth/index.js';
 
 const RAMP = ['#440154', '#3b518b', '#21918c', '#5ec962', '#fde725'];
 

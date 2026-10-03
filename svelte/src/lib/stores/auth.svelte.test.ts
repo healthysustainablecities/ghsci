@@ -1,10 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const get = vi.fn();
-vi.mock('$lib/api/client', () => ({ api: { GET: get } }));
+vi.mock('#lib/api/client.js', () => ({ api: { GET: get } }));
 
 const { authStore } = await import('./auth.svelte');
-const { isAuthPath } = await import('$lib/nav/authPaths');
+const { isAuthPath } = await import('#lib/nav/authPaths.js');
 
 describe('authStore.hydrate', () => {
 	beforeEach(() => get.mockReset());

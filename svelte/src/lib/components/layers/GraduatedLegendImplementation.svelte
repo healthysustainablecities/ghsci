@@ -4,8 +4,8 @@
 	// or the Results explorer's client-computed scale) can render the same swatches.
 	// It renders the SAME `ChoroplethScale` the map paints, so the legend always
 	// matches the drawn colours.
-	import type { ChoroplethScale } from '$lib/choropleth';
-	import { compact } from '$lib/utils';
+	import type { ChoroplethScale } from '#lib/choropleth/index.js';
+	import { compact } from '#lib/utils.js';
 	import PaletteSwatches from './PaletteSwatches.svelte';
 
 	// `note` is the honesty line under the swatches — how the scale was chosen, and

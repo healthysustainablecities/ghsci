@@ -8,10 +8,10 @@
 	import { setThemeContext } from '@sjsf/shadcn4-theme';
 	import * as components from '@sjsf/shadcn4-theme/new-york';
 
-	import { projectStore, type IndicatorsCfg } from '$lib/stores/project.svelte';
-	import type { IndicatorListItem } from '$lib/api/indicators';
-	import { toFormSchema, type JsonSchema } from '$lib/components/config/schemaConverter';
-	import * as formTheme from '$lib/components/config/formTheme';
+	import { projectStore, type IndicatorsCfg } from '#lib/stores/project.svelte.js';
+	import type { IndicatorListItem } from '#lib/api/indicators.js';
+	import { toFormSchema, type JsonSchema } from '#lib/components/config/schemaConverter.js';
+	import * as formTheme from '#lib/components/config/formTheme.js';
 	import { stripDictParams, paramDefaults, paramOverride } from './indicatorParams';
 
 	let { item }: { item: IndicatorListItem } = $props();

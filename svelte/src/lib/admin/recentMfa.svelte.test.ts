@@ -2,7 +2,7 @@ import { beforeEach, expect, test, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({ post: vi.fn() }));
 
-vi.mock('$lib/api/client', () => ({ api: { POST: mocks.post } }));
+vi.mock('#lib/api/client.js', () => ({ api: { POST: mocks.post } }));
 
 import { isRecentMfaProblem, recentMfa, withRecentMfa } from './recentMfa.svelte';
 

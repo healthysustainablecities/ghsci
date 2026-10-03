@@ -1,6 +1,6 @@
 <script lang="ts">
-	import { prefsStore } from '$lib/stores/preferences.svelte';
-	import { MIN_CLASSES, MAX_CLASSES, type ClassMethod } from '$lib/choropleth';
+	import { prefsStore } from '#lib/stores/preferences.svelte.js';
+	import { MIN_CLASSES, MAX_CLASSES, type ClassMethod } from '#lib/choropleth/index.js';
 
 	const METHODS: { id: ClassMethod; label: string; hint: string }[] = [
 		{ id: 'quantile', label: 'Quantile', hint: 'Balanced counts' },

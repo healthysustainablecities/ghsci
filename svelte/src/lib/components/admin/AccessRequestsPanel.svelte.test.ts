@@ -18,7 +18,7 @@ const mocks = vi.hoisted(() => ({
 	del: vi.fn()
 }));
 
-vi.mock('$lib/api/client', () => ({
+vi.mock('#lib/api/client.js', () => ({
 	api: {
 		GET: mocks.get,
 		POST: mocks.post,
@@ -27,7 +27,7 @@ vi.mock('$lib/api/client', () => ({
 	}
 }));
 
-import { issuedInvites } from '$lib/admin/issuedInvites.svelte';
+import { issuedInvites } from '#lib/admin/issuedInvites.svelte.js';
 import AccessRequestsPanel from './AccessRequestsPanel.svelte';
 
 function ok(body: Record<string, unknown>) {

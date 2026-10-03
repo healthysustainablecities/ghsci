@@ -1,4 +1,5 @@
 import type { Page, Route } from '@playwright/test';
+import type { components } from '#lib/api/schema.js';
 
 export const FIXTURE_PROJECT_ID = '00000000-0000-4000-8000-000000000001';
 
@@ -445,9 +446,13 @@ export async function installArtifactFixture(
 		}
 		if (path === '/api/v1/regions/preview') {
 			return json(route, {
+				kind: 'place',
+				crs: 'EPSG:4326',
 				boundary_area_sqkm: 100,
 				area_sqkm: 100,
 				bbox: [7.6, 45.0, 7.7, 45.1],
+				centroid: [7.65, 45.05],
+				provenance: {},
 				geometry_geojson: {
 					type: 'Polygon',
 					coordinates: [
@@ -461,7 +466,7 @@ export async function installArtifactFixture(
 					]
 				},
 				buffer_geojson: null
-			});
+			} satisfies components['schemas']['RegionSummary']);
 		}
 		return json(route, { detail: `Unhandled deterministic endpoint: ${path}` }, 501);
 	});

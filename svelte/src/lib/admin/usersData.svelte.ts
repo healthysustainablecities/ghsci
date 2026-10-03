@@ -6,12 +6,12 @@
 // actions run through one helper that maps RFC 9457 problems and invalidates
 // the users key, so every mutation refreshes the table the same way.
 import { useQueryClient, createQuery } from '@tanstack/svelte-query';
-import { browser } from '$app/environment';
-import { withRecentMfa } from '$lib/admin/recentMfa.svelte';
-import type { UserRow, UserSummary } from '$lib/admin/usersTable';
-import { api } from '$lib/api/client';
-import { queryKeys } from '$lib/api/queryKeys';
-import { problemMessage, throwApiProblem } from '$lib/api/submit';
+import { browser } from '$app/env';
+import { withRecentMfa } from '#lib/admin/recentMfa.svelte.js';
+import type { UserRow, UserSummary } from '#lib/admin/usersTable.js';
+import { api } from '#lib/api/client.js';
+import { queryKeys } from '#lib/api/queryKeys.js';
+import { problemMessage, throwApiProblem } from '#lib/api/submit.js';
 
 export interface UsersSnapshot {
 	rows: UserRow[];

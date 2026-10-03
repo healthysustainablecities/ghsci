@@ -1,7 +1,7 @@
 // Shared helpers for reading an indicator's parameter schema (JSON Schema from its Pydantic
 // model). `paramProps`/`hasParams` drive the settings row summary + expandability; the schema
 // itself is rendered by the schema-driven IndicatorParamForm (@sjsf/form).
-import type { IndicatorListItem } from '$lib/api/indicators';
+import type { IndicatorListItem } from '#lib/api/indicators.js';
 
 export type PropSchema = {
 	type?: string;

@@ -1,6 +1,6 @@
 <script lang="ts" generics="T extends string = string">
 	import type { ComponentProps, Snippet } from 'svelte';
-	import { Label } from '$lib/components/ui/label';
+	import { Label } from '#lib/components/ui/label/index.js';
 	import Select from './select.svelte';
 
 	// Label + Select + the small grey note underneath: the shape every settings

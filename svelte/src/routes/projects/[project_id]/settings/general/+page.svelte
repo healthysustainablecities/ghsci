@@ -1,11 +1,11 @@
 <script lang="ts">
-	import { catalogEnumsQuery } from '$lib/api/queries';
-	import ConfigSection from '$lib/components/config/ConfigSection.svelte';
-	import { CountryCodeCombobox, type CountryOption } from '$lib/components/country';
-	import { Input } from '$lib/components/ui/input';
-	import { Label } from '$lib/components/ui/label';
-	import { Textarea } from '$lib/components/ui/textarea';
-	import { projectStore } from '$lib/stores/project.svelte';
+	import { catalogEnumsQuery } from '#lib/api/queries.js';
+	import ConfigSection from '#lib/components/config/ConfigSection.svelte';
+	import { CountryCodeCombobox, type CountryOption } from '#lib/components/country/index.js';
+	import { Input } from '#lib/components/ui/input/index.js';
+	import { Label } from '#lib/components/ui/label/index.js';
+	import { Textarea } from '#lib/components/ui/textarea/index.js';
+	import { projectStore } from '#lib/stores/project.svelte.js';
 
 	const enumsQuery = catalogEnumsQuery();
 	let countryCode = $state(projectStore.config.country?.code ?? '');

@@ -3,24 +3,24 @@
 	import type { Snippet } from 'svelte';
 	import { onMount } from 'svelte';
 	import { QueryClient, QueryClientProvider } from '@tanstack/svelte-query';
-	import { Toaster } from '$lib/components/ui/sonner';
-	import { Spinner } from '$lib/components/ui/spinner';
-	import { InlineMessage } from '$lib/components/ui/inline-message';
-	import AppTopBar from '$lib/components/nav/AppTopBar.svelte';
-	import { projectStore } from '$lib/stores/project.svelte';
-	import { queryKeys } from '$lib/api/queryKeys';
+	import { Toaster } from '#lib/components/ui/sonner/index.js';
+	import { Spinner } from '#lib/components/ui/spinner/index.js';
+	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
+	import AppTopBar from '#lib/components/nav/AppTopBar.svelte';
+	import { projectStore } from '#lib/stores/project.svelte.js';
+	import { queryKeys } from '#lib/api/queryKeys.js';
 	// Importing the client here guarantees the global 401 → /login middleware is
 	// registered before any query runs (21_MULTI_USER.md §9.3).
-	import '$lib/api/client';
-	import { authStore } from '$lib/stores/auth.svelte';
-	import { themeStore } from '$lib/stores/theme.svelte';
-	import { IdentityBoundaryTracker, resetAllClientState } from '$lib/stores/resetAll';
-	import { isAuthPath, loginUrl } from '$lib/nav/authPaths';
+	import '#lib/api/client.js';
+	import { authStore } from '#lib/stores/auth.svelte.js';
+	import { themeStore } from '#lib/stores/theme.svelte.js';
+	import { IdentityBoundaryTracker, resetAllClientState } from '#lib/stores/resetAll.js';
+	import { isAuthPath, loginUrl } from '#lib/nav/authPaths.js';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
-	import { shouldRetryQuery } from '$lib/api/submit';
-	import { getLocale, getTextDirection } from '$lib/paraglide/runtime';
-	import * as m from '$lib/paraglide/messages';
+	import { shouldRetryQuery } from '#lib/api/submit.js';
+	import { getLocale, getTextDirection } from '#lib/paraglide/runtime.js';
+	import * as m from '#lib/paraglide/messages.js';
 
 	let { children }: { children: Snippet } = $props();
 
@@ -120,7 +120,7 @@
 		if (onAuthRoute) return;
 		if (authStore.phase === 'anonymous' || authStore.phase === 'pending_mfa') {
 			const next = page.url.pathname + page.url.search;
-			void goto(loginUrl(next), { replaceState: true });
+			void goto(loginUrl(next), { replace: true });
 		}
 	});
 </script>

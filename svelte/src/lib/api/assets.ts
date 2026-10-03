@@ -1,12 +1,12 @@
 // TanStack Query factory for the Data page: the project's file-asset
 // inventory (raw source files recorded at ingest time, joined with their
 // source citations). Metadata only — the page never renders raw bytes.
-import { browser } from '$app/environment';
+import { browser } from '$app/env';
 import { createQuery } from '@tanstack/svelte-query';
-import { api } from '$lib/api/client';
-import { queryKeys } from '$lib/api/queryKeys';
-import { unwrap } from '$lib/api/submit';
-import type { components } from '$lib/api/schema';
+import { api } from '#lib/api/client.js';
+import { queryKeys } from '#lib/api/queryKeys.js';
+import { unwrap } from '#lib/api/submit.js';
+import type { components } from '#lib/api/schema.js';
 
 export type AssetItem = components['schemas']['AssetItem'];
 export type AssetList = components['schemas']['AssetListResponse'];

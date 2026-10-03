@@ -4,11 +4,15 @@
 	// toggled on (the parent {#if}s it), so the query is lazy by construction and
 	// its result stays cached for instant re-show.
 	import { GeoJSONSource, FillLayer, LineLayer, CircleLayer } from 'svelte-maplibre-gl';
-	import { layerGeojsonQuery, layersManifestQuery, type LayerManifestEntry } from '$lib/api/layers';
+	import {
+		layerGeojsonQuery,
+		layersManifestQuery,
+		type LayerManifestEntry
+	} from '#lib/api/layers.js';
 	import { layerPaint, layerFilter, displayedValues, resolveDisplayCutoff } from './layerCatalog';
-	import { prefsStore } from '$lib/stores/preferences.svelte';
-	import { themeStore } from '$lib/stores/theme.svelte';
-	import { projectStore } from '$lib/stores/project.svelte';
+	import { prefsStore } from '#lib/stores/preferences.svelte.js';
+	import { themeStore } from '#lib/stores/theme.svelte.js';
+	import { projectStore } from '#lib/stores/project.svelte.js';
 
 	let {
 		projectId,

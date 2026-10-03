@@ -4,7 +4,7 @@
 // so ordering/labels live in one place (not scattered across the page markup).
 import { Users, LayoutGrid, Waypoints, MapPin, Footprints, Layers, Boxes } from '@lucide/svelte';
 import type { Component } from 'svelte';
-import { rankIn } from '$lib/utils';
+import { rankIn } from '#lib/utils.js';
 
 /** Display order of families, top to bottom. Unknown categories fall through to
  *  the `other` bucket, rendered last. */

@@ -6,12 +6,12 @@
 // invalidated by a storage fatal was shown a DuckDB stack message and invited to
 // press a button that could not possibly work, and might repeat the write that
 // broke it.
-import { browser } from '$app/environment';
+import { browser } from '$app/env';
 import { createQuery } from '@tanstack/svelte-query';
-import { api } from '$lib/api/client';
-import { queryKeys } from '$lib/api/queryKeys';
-import { unwrap } from '$lib/api/submit';
-import type { components } from '$lib/api/schema';
+import { api } from '#lib/api/client.js';
+import { queryKeys } from '#lib/api/queryKeys.js';
+import { unwrap } from '#lib/api/submit.js';
+import type { components } from '#lib/api/schema.js';
 
 export type Incident = components['schemas']['IncidentResponse'];
 export type FailedStep = components['schemas']['FailedStep'];

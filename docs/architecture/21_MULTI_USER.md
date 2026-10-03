@@ -129,7 +129,7 @@ Cookies are sent on all three. This independently forecloses bearer tokens.
 
 ### 2.5 Why no Svelte authentication library
 
-The frontend is SvelteKit 2.70 + Svelte 5.56 runes. The obvious question is which of the ecosystem's auth libraries to use. The answer is none, and it is decided by a hard constraint rather than preference.
+The frontend is SvelteKit 3 + Svelte 5 runes. The obvious question is which of the ecosystem's auth libraries to use. The answer is none, and it is decided by a hard constraint rather than preference.
 
 | Library | Status, 2026 | Usable here |
 |---|---|---|
@@ -139,7 +139,7 @@ The frontend is SvelteKit 2.70 + Svelte 5.56 runes. The obvious question is whic
 
 Better Auth's SvelteKit integration requires mounting its handler in **`hooks.server.ts`**, plus a database adapter (Drizzle/Prisma/Kysely) that owns its own user schema. Auth.js has the same shape.
 
-**This app has no server runtime.** `svelte.config.js:19` uses `adapter-static` with `fallback: 'index.html'`; `src/routes/+layout.ts:12,16` sets `ssr = false` and `prerender = false`; there is **no `hooks.server.ts`, no `+page.server.ts`, no `+server.ts`** anywhere in `src/routes/**`. FastAPI serves the built SPA (`api/app.py:433-434`), and `Dockerfile:32` states the posture: *"Node appears only as a build stage; nothing at runtime executes JavaScript."*
+**This app has no server runtime.** `svelte/vite.config.ts:38` uses `adapter-static` with `fallback: 'index.html'`; `src/routes/+layout.ts:12,16` sets `ssr = false` and `prerender = false`; there is **no `hooks.server.ts`, no `+page.server.ts`, no `+server.ts`** anywhere in `src/routes/**`. FastAPI serves the built SPA (`api/app.py:433-434`), and `Dockerfile:32` states the posture: *"Node appears only as a build stage; nothing at runtime executes JavaScript."*
 
 Adopting Better Auth therefore means reintroducing `adapter-node` (reversing commit `fd82e8c`), running a Node process beside uvicorn, giving Better Auth its own user database, and then still writing FastAPI-side validation — because FastAPI is the resource server and must authorize every request regardless. **Two runtimes, two user stores, two places to get auth wrong.**
 
@@ -358,7 +358,7 @@ One residual is named rather than hidden: `SameSite=Lax` still sends the cookie 
 
 ### 4.4 OAuth without touching the CSP
 
-The CSP ships hash-mode in a `<meta>` tag (`svelte.config.js:30-58`): `connect-src ['self','https://tiles.openfreemap.org']` (`:49`), `form-action ['self']` (`:53`), and **no `frame-src`** so it inherits `default-src 'none'` (`:36`). The e2e `cspGuard` fixture fails any test tripping a violation (`svelte/tests/e2e/fixtures.ts:53`).
+The CSP ships hash-mode in a `<meta>` tag (`svelte/vite.config.ts:49-78`): `connect-src ['self','https://tiles.openfreemap.org']` (`:68`), `form-action ['self']` (`:72`), and **no `frame-src`** so it inherits `default-src 'none'` (`:55`). The e2e `cspGuard` fixture fails any test tripping a violation (`svelte/tests/e2e/fixtures.ts:53`).
 
 | Mechanism | Result |
 |---|---|

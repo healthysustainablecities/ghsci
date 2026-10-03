@@ -1,6 +1,6 @@
 import createClient from 'openapi-fetch';
 import type { paths } from './schema';
-import { isAuthPath, loginUrl } from '$lib/nav/authPaths';
+import { isAuthPath, loginUrl } from '#lib/nav/authPaths.js';
 
 // Typed GHSCI API client (generated SDK only — see `npm run generate:api`).
 //

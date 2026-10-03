@@ -3,18 +3,18 @@
 	// project's region as the canonical AOI depiction: ONE `region` GeoJSON source
 	// split into a SOLID boundary line + a DASHED buffer line by the `buffered_from`
 	// property. Drop-in replacement for the generic region layer in Explore; the
-	// styling lives once in `$lib/components/map/aoi`.
+	// styling lives once in `#lib/components/map/aoi.js`.
 	import { GeoJSONSource, LineLayer } from 'svelte-maplibre-gl';
-	import { layerGeojsonQuery } from '$lib/api/layers';
-	import { prefsStore } from '$lib/stores/preferences.svelte';
-	import { themeStore } from '$lib/stores/theme.svelte';
-	import { resolveLayerStyle } from '$lib/components/layers/layerCatalog';
+	import { layerGeojsonQuery } from '#lib/api/layers.js';
+	import { prefsStore } from '#lib/stores/preferences.svelte.js';
+	import { themeStore } from '#lib/stores/theme.svelte.js';
+	import { resolveLayerStyle } from '#lib/components/layers/layerCatalog.js';
 	import {
 		AOI_BUFFER_FILTER,
 		AOI_REGION_FILTER,
 		aoiBufferLinePaint,
 		aoiRegionLinePaint
-	} from '$lib/components/map/aoi';
+	} from '#lib/components/map/aoi.js';
 
 	// `showBuffer` toggles the dashed acquisition halo. Explore draws it (default);
 	// Results frames + draws the real analysis boundary only.

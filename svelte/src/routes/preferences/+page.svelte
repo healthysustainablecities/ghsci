@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { page } from '$app/state';
-	import { PREFERENCE_GROUPS } from '$lib/components/preferences/registry';
-	import { cn } from '$lib/utils';
+	import { PREFERENCE_GROUPS } from '#lib/components/preferences/registry.js';
+	import { cn } from '#lib/utils.js';
 </script>
 
 <svelte:head><title>GHSCI — Preferences</title></svelte:head>

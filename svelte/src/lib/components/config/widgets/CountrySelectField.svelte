@@ -1,8 +1,8 @@
 <script lang="ts">
 	import type { ComponentProps } from '@sjsf/form';
 
-	import CountryCodeCombobox from '$lib/components/country/CountryCodeCombobox.svelte';
-	import { catalogEnumsQuery } from '$lib/api/queries';
+	import CountryCodeCombobox from '#lib/components/country/CountryCodeCombobox.svelte';
+	import { catalogEnumsQuery } from '#lib/api/queries.js';
 
 	// Custom OBJECT field for a `CountryReference` ({code}). Its allowed values are catalog data
 	// (249 countries from /catalog/enums), not static schema enum values — so it wraps the app's

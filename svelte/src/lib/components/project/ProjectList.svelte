@@ -1,7 +1,7 @@
 <script lang="ts">
-	import { Button } from '$lib/components/ui/button';
-	import { ConfirmDialog } from '$lib/components/ui/confirm-dialog';
-	import { formatDate } from '$lib/utils';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { ConfirmDialog } from '#lib/components/ui/confirm-dialog/index.js';
+	import { formatDate } from '#lib/utils.js';
 	import { Trash2 } from '@lucide/svelte';
 
 	// Renders a NON-EMPTY list, and only that. The selector owns the loading, error

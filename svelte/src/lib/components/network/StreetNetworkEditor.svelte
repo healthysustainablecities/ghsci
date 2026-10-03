@@ -4,15 +4,15 @@
 		defaultStreetNetwork,
 		disabledThreshold,
 		DEFAULT_INTERSECTION_TOLERANCE_M
-	} from '$lib/stores/project.svelte';
-	import { Input } from '$lib/components/ui/input';
-	import { Label } from '$lib/components/ui/label';
-	import { SelectField } from '$lib/components/ui/select';
-	import { Switch } from '$lib/components/ui/switch';
-	import ThresholdControl from '$lib/components/settings/ThresholdControl.svelte';
-	import AdvancedSection from '$lib/components/settings/AdvancedSection.svelte';
-	import { numberOrNull } from '$lib/utils';
-	import type { StreetNetwork } from '$lib/stores/project.svelte';
+	} from '#lib/stores/project.svelte.js';
+	import { Input } from '#lib/components/ui/input/index.js';
+	import { Label } from '#lib/components/ui/label/index.js';
+	import { SelectField } from '#lib/components/ui/select/index.js';
+	import { Switch } from '#lib/components/ui/switch/index.js';
+	import ThresholdControl from '#lib/components/settings/ThresholdControl.svelte';
+	import AdvancedSection from '#lib/components/settings/AdvancedSection.svelte';
+	import { numberOrNull } from '#lib/utils.js';
+	import type { StreetNetwork } from '#lib/stores/project.svelte.js';
 
 	// Seed the section for legacy drafts created before it existed, so the editor
 	// always has a concrete object to bind to (single source of truth for the

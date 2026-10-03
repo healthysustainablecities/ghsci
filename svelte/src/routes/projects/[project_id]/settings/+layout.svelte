@@ -1,15 +1,15 @@
 <script lang="ts">
 	import { page } from '$app/state';
-	import SettingsBreadcrumb from '$lib/components/settings/SettingsBreadcrumb.svelte';
-	import SettingsGuidanceMessage from '$lib/components/settings/SettingsGuidanceMessage.svelte';
-	import SettingsNextStep from '$lib/components/settings/SettingsNextStep.svelte';
-	import { StatusPill } from '$lib/components/ui/status-pill';
-	import { projectPath, settingsHref } from '$lib/nav/paths';
-	import { getProjectReadiness } from '$lib/settings/readiness';
-	import { settingsSections } from '$lib/settings/sections';
-	import { projectStore } from '$lib/stores/project.svelte';
-	import { cn } from '$lib/utils';
-	import * as m from '$lib/paraglide/messages';
+	import SettingsBreadcrumb from '#lib/components/settings/SettingsBreadcrumb.svelte';
+	import SettingsGuidanceMessage from '#lib/components/settings/SettingsGuidanceMessage.svelte';
+	import SettingsNextStep from '#lib/components/settings/SettingsNextStep.svelte';
+	import { StatusPill } from '#lib/components/ui/status-pill/index.js';
+	import { projectPath, settingsHref } from '#lib/nav/paths.js';
+	import { getProjectReadiness } from '#lib/settings/readiness.js';
+	import { settingsSections } from '#lib/settings/sections.js';
+	import { projectStore } from '#lib/stores/project.svelte.js';
+	import { cn } from '#lib/utils.js';
+	import * as m from '#lib/paraglide/messages.js';
 	import type { Snippet } from 'svelte';
 
 	let { children }: { children: Snippet } = $props();

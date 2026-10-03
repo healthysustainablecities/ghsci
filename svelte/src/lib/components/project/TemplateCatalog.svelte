@@ -1,8 +1,8 @@
 <script lang="ts">
 	import { Loader2 } from '@lucide/svelte';
-	import { templatesQuery } from '$lib/api/queries';
-	import { Button } from '$lib/components/ui/button';
-	import { LoadingState } from '$lib/components/ui/loading-state';
+	import { templatesQuery } from '#lib/api/queries.js';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { LoadingState } from '#lib/components/ui/loading-state/index.js';
 
 	// The template catalog: packaged definitions, never project rows. Clicking one
 	// creates your private copy immediately — no intermediate "here is what it

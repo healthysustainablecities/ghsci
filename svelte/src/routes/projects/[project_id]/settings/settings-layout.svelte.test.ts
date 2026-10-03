@@ -11,7 +11,7 @@ vi.mock('$app/state', () => ({ page: pageState }));
 // unmocked PUT reaches the real API, 401s, and the client's global handler sends
 // the whole test iframe to /login mid-run. Whether that lands before the suite
 // finishes is a race this file used to win by a hair.
-vi.mock('$lib/api/client', () => ({
+vi.mock('#lib/api/client.js', () => ({
 	api: {
 		PUT: vi.fn().mockResolvedValue({ error: undefined }),
 		POST: vi.fn().mockResolvedValue({ data: undefined, error: undefined }),
@@ -20,7 +20,7 @@ vi.mock('$lib/api/client', () => ({
 }));
 
 import SettingsLayoutHarness from './SettingsLayoutTestHarness.svelte';
-import { projectStore } from '$lib/stores/project.svelte';
+import { projectStore } from '#lib/stores/project.svelte.js';
 
 beforeEach(() => {
 	goto.mockReset();

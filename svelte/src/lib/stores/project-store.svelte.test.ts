@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // Control the draft PUT + GET so we can simulate transient failures and the
 // draft/snapshot hydration paths.
 const { put, get } = vi.hoisted(() => ({ put: vi.fn(), get: vi.fn() }));
-vi.mock('$lib/api/client', () => ({
+vi.mock('#lib/api/client.js', () => ({
 	api: { PUT: put, GET: get, POST: vi.fn() }
 }));
 
@@ -126,7 +126,7 @@ describe('ProjectStore autosave resilience', () => {
 			active_grid_name: 'g1_mollweide_100m'
 		});
 
-		const { defaultProjectDraft } = await import('$lib/stores/project/defaults');
+		const { defaultProjectDraft } = await import('#lib/stores/project/defaults.js');
 		expect(defaultProjectDraft().aggregation).toBeUndefined();
 	});
 

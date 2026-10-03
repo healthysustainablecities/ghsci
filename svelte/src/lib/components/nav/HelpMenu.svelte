@@ -1,14 +1,14 @@
 <script lang="ts">
 	// Always-reachable help entry point in the top bar.
-	import * as DropdownMenu from '$lib/components/ui/dropdown-menu';
+	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
 	import { page } from '$app/state';
 	import { Bug, CircleHelp, Compass, ExternalLink } from '@lucide/svelte';
 	import { toast } from 'svelte-sonner';
-	import * as m from '$lib/paraglide/messages';
-	import { onboardingStore } from '$lib/stores/onboarding.svelte';
-	import { startAnalysisTour } from '$lib/onboarding/analysisTour';
-	import { betaReportUrl, contextDetails, emailReportUrl } from '$lib/beta/report';
-	import { projectStore } from '$lib/stores/project.svelte';
+	import * as m from '#lib/paraglide/messages.js';
+	import { onboardingStore } from '#lib/stores/onboarding.svelte.js';
+	import { startAnalysisTour } from '#lib/onboarding/analysisTour.js';
+	import { betaReportUrl, contextDetails, emailReportUrl } from '#lib/beta/report.js';
+	import { projectStore } from '#lib/stores/project.svelte.js';
 
 	// One tour today (Analysis). Gating on the route id needs no registry (R5);
 	// add a 2nd entry here when a 2nd page tour exists.

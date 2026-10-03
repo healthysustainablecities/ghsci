@@ -1,8 +1,8 @@
 import { render } from 'vitest-browser-svelte';
 import { expect, test, vi } from 'vitest';
 
-vi.mock('$lib/components/widgets/MapPreview.svelte', async () => ({
-	default: (await import('$lib/test/MapPreviewStub.svelte')).default
+vi.mock('#lib/components/widgets/MapPreview.svelte', async () => ({
+	default: (await import('#lib/test/MapPreviewStub.svelte')).default
 }));
 
 import ProjectOverviewHero from './ProjectOverviewHero.svelte';

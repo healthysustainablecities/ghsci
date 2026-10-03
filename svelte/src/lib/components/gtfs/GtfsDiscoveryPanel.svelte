@@ -1,9 +1,9 @@
 <script lang="ts">
 	import { Plus, Search } from '@lucide/svelte';
-	import { Spinner } from '$lib/components/ui/spinner';
-	import { SelectField } from '$lib/components/ui/select';
-	import { Button } from '$lib/components/ui/button';
-	import type { GtfsProvider, GtfsVerifiedCandidate } from '$lib/api/gtfs';
+	import { Spinner } from '#lib/components/ui/spinner/index.js';
+	import { SelectField } from '#lib/components/ui/select/index.js';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import type { GtfsProvider, GtfsVerifiedCandidate } from '#lib/api/gtfs.js';
 
 	let {
 		provider,

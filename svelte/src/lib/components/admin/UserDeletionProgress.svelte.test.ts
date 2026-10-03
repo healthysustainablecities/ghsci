@@ -14,7 +14,7 @@ const mocks = vi.hoisted(() => ({
 	post: vi.fn()
 }));
 
-vi.mock('$lib/api/client', () => ({
+vi.mock('#lib/api/client.js', () => ({
 	api: {
 		GET: () => Promise.resolve({ data: mocks.deletion, error: undefined }),
 		POST: mocks.post

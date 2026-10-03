@@ -11,8 +11,8 @@
 		STATUS_VARIANTS,
 		displayStatus,
 		type UserRow
-	} from '$lib/admin/usersTable';
-	import { Badge } from '$lib/components/ui/badge';
+	} from '#lib/admin/usersTable.js';
+	import { Badge } from '#lib/components/ui/badge/index.js';
 
 	let { user }: { user: UserRow } = $props();
 

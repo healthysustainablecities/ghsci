@@ -19,9 +19,9 @@
 	// and re-opened it — undoing the switch — while the follower sat blocked on
 	// `opening`. The switcher navigates now; one direction, no cycle to arbitrate.
 	import { page } from '$app/state';
-	import { projectsQueryOptions } from '$lib/api/queries';
-	import { projectStore } from '$lib/stores/project.svelte';
-	import { LoadingState } from '$lib/components/ui/loading-state';
+	import { projectsQueryOptions } from '#lib/api/queries.js';
+	import { projectStore } from '#lib/stores/project.svelte.js';
+	import { LoadingState } from '#lib/components/ui/loading-state/index.js';
 	import { useQueryClient } from '@tanstack/svelte-query';
 
 	let { children } = $props();

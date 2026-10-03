@@ -6,7 +6,11 @@
 // MapLibre MapPreview build their region/buffer paint from here, so the two maps
 // stay pixel-consistent. Pure module (no Svelte runtime) — unit-testable.
 import type { ExpressionSpecification, LineLayerSpecification } from 'maplibre-gl';
-import { linePaint, type PaintTheme, type ResolvedLayerStyle } from '$lib/components/layers/paint';
+import {
+	linePaint,
+	type PaintTheme,
+	type ResolvedLayerStyle
+} from '#lib/components/layers/paint.js';
 import { featureCollectionBounds, type LngLatBBox } from './bounds';
 
 /** Canonical AOI hue (sky-500) — the region colour across the whole app. */
