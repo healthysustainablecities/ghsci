@@ -10,10 +10,10 @@
 		"profile:bundle": "npm run build && node scripts/profile-bundle.mjs",
 		"generate:api": "openapi-typescript ../openapi.json -o src/lib/api/schema.d.ts",
 		"prepare": "svelte-kit sync || echo ''",
-		"check": "paraglide-js compile --project ./project.inlang --outdir ./src/lib/paraglide && svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
+		"check": "paraglide-js compile --project ./project.inlang --outdir ./src/lib/paraglide && svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
 		"check:watch": "paraglide-js compile --project ./project.inlang --outdir ./src/lib/paraglide && svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
 		"format": "prettier --write .",
-		"lint": "prettier --check . && eslint .",
+		"lint": "prettier --check . && eslint --max-warnings=0 .",
 		"test:unit": "vitest",
 		"test": "npm run test:unit -- --run",
 		"test:e2e": "playwright test",
@@ -33,7 +33,7 @@
 		"@types/d3-array": "^3.2.2",
 		"@types/d3-scale-chromatic": "^3.1.0",
 		"@types/node": "^25.9.8",
-		"@vitest/browser-playwright": "^4.1.11",
+		"@vitest/browser-playwright": "^5.0.3",
 		"eslint": "^9.39.5",
 		"eslint-config-prettier": "^10.1.8",
 		"eslint-plugin-svelte": "^3.22.0",
@@ -51,8 +51,9 @@
 		"typescript-eslint": "^8.70.1",
 		"vite": "^8.0.12",
 		"vite-plugin-devtools-json": "^1.1.0",
-		"vitest": "^4.1.11",
-		"vitest-browser-svelte": "^2.2.1"
+		"vitest": "^5.0.3",
+		"vitest-browser-svelte": "^3.1.0",
+		"web-vitals": "^6.2.2"
 	},
 	"overrides": {
 		"@vitest/browser": "$vitest",

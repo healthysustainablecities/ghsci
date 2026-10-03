@@ -34,14 +34,14 @@ beforeEach(() => {
 	authStore.setUser(USER);
 });
 
-async function chooseSignOut(screen: ReturnType<typeof render>): Promise<void> {
+async function chooseSignOut(screen: Awaited<ReturnType<typeof render>>): Promise<void> {
 	await screen.getByRole('button', { name: 'Account' }).click();
 	await screen.getByRole('menuitem', { name: 'Sign out' }).click();
 }
 
 test('clears local identity only after the server invalidates the session', async () => {
 	mocks.post.mockResolvedValue({ error: undefined, response: { status: 204 } });
-	const screen = render(AccountMenu);
+	const screen = await render(AccountMenu);
 	await chooseSignOut(screen);
 
 	await expect.poll(() => mocks.goto.mock.calls.length).toBe(1);
@@ -56,7 +56,7 @@ test('keeps the authenticated identity recoverable when logout fails', async () 
 		error: { code: 'service_unavailable', detail: 'Session service is unavailable.' },
 		response: { status: 503 }
 	});
-	const screen = render(AccountMenu);
+	const screen = await render(AccountMenu);
 	await chooseSignOut(screen);
 
 	await expect.poll(() => mocks.toastError.mock.calls.length).toBe(1);

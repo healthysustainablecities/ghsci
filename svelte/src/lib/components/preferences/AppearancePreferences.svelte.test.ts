@@ -20,7 +20,7 @@ afterEach(() => {
 });
 
 test('picking a theme persists it, repaints, and shows as the checked radio', async () => {
-	const screen = render(AppearancePreferences);
+	const screen = await render(AppearancePreferences);
 
 	await expect.element(screen.getByRole('radio', { name: 'System' })).toBeChecked();
 

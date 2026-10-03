@@ -113,7 +113,7 @@ for (const branch of BRANCHES) {
 		branch.autorun ? 'issues it' : 'only navigates'
 	}`, async () => {
 		wireGet(branch.status);
-		const screen = render(Harness, { client: new QueryClient() });
+		const screen = await render(Harness, { client: new QueryClient() });
 
 		await expect.element(screen.getByRole('link', { name: branch.label })).toBeInTheDocument();
 
@@ -129,7 +129,7 @@ test('an unconfigured project points at setup and never at a run', async () => {
 	// Back to the draft defaults, i.e. 2 of 4 required sections.
 	projectStore.config = { ...projectStore.config, country: null };
 	wireGet('missing');
-	const screen = render(Harness, { client: new QueryClient() });
+	const screen = await render(Harness, { client: new QueryClient() });
 
 	await expect.element(screen.getByRole('link', { name: /continue setup/i })).toBeInTheDocument();
 	expect(cta()?.getAttribute('href') ?? '').not.toContain('autorun');
@@ -137,7 +137,7 @@ test('an unconfigured project points at setup and never at a run', async () => {
 
 test('opening the overview issues nothing — the intent travels, it does not fire here', async () => {
 	wireGet('missing');
-	render(Harness, { client: new QueryClient() });
+	await render(Harness, { client: new QueryClient() });
 
 	await expect
 		.poll(() => post.mock.calls.filter((c) => String(c[0]).endsWith('/workflow-runs')).length)

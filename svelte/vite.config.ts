@@ -79,6 +79,12 @@ export default defineConfig({
 		}),
 		devtoolsJson()
 	],
+	build: {
+		// MapLibre is one ~1 MB chunk, loaded only when a map activates. Vite's
+		// 500 kB warning would flag it on every build; the bundle gate
+		// (scripts/bundle-budget.mjs) is the control that matters.
+		chunkSizeWarningLimit: 1100
+	},
 	server: {
 		// GHSCI gets its own fixed dev port so it never collides with another
 		// project's dev server (which defaults to Vite's 5173). `strictPort` makes
@@ -127,25 +133,30 @@ export default defineConfig({
 		expect: { requireAssertions: true },
 		projects: [
 			{
-				extends: './vite.config.ts',
 				test: {
 					name: 'client',
 					browser: {
 						enabled: true,
 						provider: playwright(),
-						instances: [{ browser: 'chromium', headless: true }]
+						instances: [{ browser: 'chromium', headless: true }],
+						// Vitest 5 made string locators match exactly. The suite was written
+						// for substring matching, and an exact match quietly weakens every
+						// absence assertion: `getByText('Retry')` + `.not.toBeInTheDocument()`
+						// would no longer catch "Retry now". Opt in per call with
+						// `{ exact: true }`, or use a RegExp.
+						locators: { exact: false }
 					},
 					include: ['src/**/*.svelte.{test,spec}.{js,ts}'],
 					// Runs before each test file is imported — which is when the
 					// project store's singleton is constructed. See the file.
-					setupFiles: ['./vitest-setup-client.ts']
+					setupFiles: ['./vitest-setup-client.ts', './vitest-setup-console.ts']
 				}
 			},
 			{
-				extends: './vite.config.ts',
 				test: {
 					name: 'server',
 					environment: 'node',
+					setupFiles: ['./vitest-setup-console.ts'],
 					include: ['src/**/*.{test,spec}.{js,ts}'],
 					exclude: ['src/**/*.svelte.{test,spec}.{js,ts}']
 				}

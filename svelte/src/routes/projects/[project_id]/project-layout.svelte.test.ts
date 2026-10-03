@@ -56,7 +56,7 @@ beforeEach(() => {
 });
 
 test('a change of the route project id opens that project', async () => {
-	const screen = render(Harness, { client: new QueryClient() });
+	const screen = await render(Harness, { client: new QueryClient() });
 	await expect.element(screen.getByTestId('project-body')).toHaveTextContent('p1');
 	setUrl('/projects/p2');
 	await expect.element(screen.getByTestId('project-body')).toHaveTextContent('p2');
@@ -66,7 +66,7 @@ test('a change of the route project id opens that project', async () => {
 test('switching back to a project already visited still opens it', async () => {
 	// The in-flight flag must be CLEARED on settle. Kept as "have I ever requested
 	// this id" it wedges, which is how the old bidirectional sync went deaf.
-	const screen = render(Harness, { client: new QueryClient() });
+	const screen = await render(Harness, { client: new QueryClient() });
 	setUrl('/projects/p2');
 	await expect.element(screen.getByTestId('project-body')).toHaveTextContent('p2');
 	setUrl('/projects/p1');
@@ -76,7 +76,7 @@ test('switching back to a project already visited still opens it', async () => {
 });
 
 test('children remount on a switch so once-seeded page state re-seeds', async () => {
-	const screen = render(Harness, { client: new QueryClient() });
+	const screen = await render(Harness, { client: new QueryClient() });
 	await expect.element(screen.getByTestId('seeded-name')).toHaveTextContent('P1');
 	setUrl('/projects/p2');
 	await expect.element(screen.getByTestId('seeded-name')).toHaveTextContent('P2');
@@ -106,7 +106,7 @@ test('a superseded draft response does not settle the UI', async () => {
 	// p2 is abandoned mid-flight for p3. Its response must not clear the spinner or
 	// report a stale failure — the newer open owns the screen.
 	const drafts = deferDrafts();
-	const screen = render(Harness, { client: new QueryClient() });
+	const screen = await render(Harness, { client: new QueryClient() });
 
 	setUrl('/projects/p2');
 	await drafts.waitFor('p2');
@@ -127,7 +127,7 @@ test('an out-of-order draft response is re-opened, not left stranded', async () 
 	// The address is the source of truth, so the layout re-opens p3 — one extra GET
 	// and a flash of the spinner, but it cannot come to rest on the wrong project.
 	const drafts = deferDrafts();
-	const screen = render(Harness, { client: new QueryClient() });
+	const screen = await render(Harness, { client: new QueryClient() });
 
 	setUrl('/projects/p2');
 	await drafts.waitFor('p2');
@@ -150,7 +150,7 @@ test('closing the project does not re-open it from the address', async () => {
 	// the address still names the project, so a layout that re-opens on any
 	// store/address mismatch undid the close — it rewrote the resume pointer, `/`
 	// resumed from it, and the first click appeared to do nothing.
-	const screen = render(Harness, { client: new QueryClient() });
+	const screen = await render(Harness, { client: new QueryClient() });
 	await expect.element(screen.getByTestId('project-body')).toHaveTextContent('p1');
 
 	get.mockClear();
@@ -167,7 +167,7 @@ test('an id that is not in the project list is refused, never recreated', async 
 	// the blank default draft — a deleted project reappeared as "Untitled
 	// project", which is what a stale resume pointer did after a database reset.
 	// No PUT is the assertion that matters; the message is just what the user sees.
-	const screen = render(Harness, { client: new QueryClient() });
+	const screen = await render(Harness, { client: new QueryClient() });
 	await expect.element(screen.getByTestId('project-body')).toHaveTextContent('p1');
 
 	setUrl('/projects/gone');
@@ -190,7 +190,7 @@ test('a project in the list still opens when its draft is missing', async () => 
 		}
 		return Promise.resolve(draftFor(opts.params.path.project_id));
 	});
-	const screen = render(Harness, { client: new QueryClient() });
+	const screen = await render(Harness, { client: new QueryClient() });
 
 	setUrl('/projects/p2');
 	await expect.element(screen.getByTestId('project-body')).toHaveTextContent('p2');

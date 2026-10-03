@@ -54,6 +54,35 @@ test('the results map renders on a MapLibre canvas', async ({ page }) => {
 	await expect(page.getByText('The map failed to render')).toHaveCount(0);
 });
 
+test('switching metric cancels the request for the metric left behind', async ({ page }) => {
+	await installArtifactFixture(page, ARTIFACT_SCENARIOS.current);
+	// Hold the first metric's values so they are still in flight when the reader
+	// moves on. Registered after the fixture, so it runs first.
+	let release = () => {};
+	const held = new Promise<void>((resolve) => (release = resolve));
+	await page.route(
+		(url) =>
+			url.pathname.endsWith('/indicator-results/00000000-0000-4000-8000-000000000002/values'),
+		async (route) => {
+			await held;
+			// The page has aborted it by now; there is nothing left to answer.
+			await route.fallback().catch(() => {});
+		}
+	);
+	const abandoned = page.waitForEvent('requestfailed', (request) =>
+		request.url().includes('/00000000-0000-4000-8000-000000000002/values')
+	);
+	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/analysis`);
+
+	await page.getByRole('button', { name: 'Select indicator' }).click();
+	await page.getByRole('option', { name: /Access to public transport/ }).click();
+
+	expect((await abandoned).failure()?.errorText).toBe('net::ERR_ABORTED');
+	release();
+	// And the metric chosen instead still paints.
+	await expect(page.getByTestId('results-legend')).toBeVisible();
+});
+
 test('the application shell exposes locale, landmark, and keyboard bypass contracts', async ({
 	page
 }) => {

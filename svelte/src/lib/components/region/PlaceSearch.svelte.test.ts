@@ -29,8 +29,8 @@ function emptyLine(): string {
 	return document.querySelector('[data-slot="command-empty"]')?.textContent ?? '';
 }
 
-function mount(props: Record<string, unknown> = {}) {
-	return render(Harness, {
+async function mount(props: Record<string, unknown> = {}) {
+	return await render(Harness, {
 		props: {
 			client: new QueryClient({ defaultOptions: { queries: { retry: false } } }),
 			editor: PlaceSearch as never,
@@ -47,7 +47,7 @@ test('a result with no areal match says so, and says it differently from no matc
 	// Two states, because they call for different advice: "nothing is called that"
 	// versus "things are, but none of them is a boundary you can analyse".
 	post.mockResolvedValue(answer([], 3));
-	const screen = mount();
+	const screen = await mount();
 
 	await screen.getByPlaceholder(/search for a city/i).fill('main street');
 
@@ -55,18 +55,18 @@ test('a result with no areal match says so, and says it differently from no matc
 	// where it lives rather than by a text match that finds both.
 	await expect
 		.element(screen.getByRole('status'))
-		.toHaveTextContent(/none of them has a boundary/i);
+		.toMatchTextContent(/none of them has a boundary/i);
 	expect(emptyLine()).toMatch(/none of them has a boundary/i);
 	expect(document.body.textContent).not.toMatch(/no places match/i);
 });
 
 test('no match at all says no match', async () => {
 	post.mockResolvedValue(answer([], 0));
-	const screen = mount();
+	const screen = await mount();
 
 	await screen.getByPlaceholder(/search for a city/i).fill('zzzzzzz');
 
-	await expect.element(screen.getByRole('status')).toHaveTextContent(/no places match/i);
+	await expect.element(screen.getByRole('status')).toMatchTextContent(/no places match/i);
 	expect(emptyLine()).toMatch(/no places match/i);
 });
 
@@ -78,7 +78,7 @@ test('a geocoder outage is a retryable outage, not "no places match"', async () 
 		error: { code: 'geocoder_unavailable', title: 'Place search is temporarily unavailable' },
 		response: { status: 503 }
 	});
-	const screen = mount();
+	const screen = await mount();
 
 	await screen.getByPlaceholder(/search for a city/i).fill('las palmas');
 
@@ -92,7 +92,7 @@ test('nothing is declared empty while the search is still in flight', async () =
 	let release: (value: unknown) => void = () => {};
 	const held = new Promise((resolve) => (release = resolve));
 	post.mockReturnValue(held.then(() => answer([CANDIDATE])));
-	const screen = mount();
+	const screen = await mount();
 
 	await screen.getByPlaceholder(/search for a city/i).fill('las palmas');
 	await expect.element(screen.getByText(/searching/i)).toBeInTheDocument();
@@ -108,7 +108,7 @@ test('the name already applied is displayed, not searched for', async () => {
 	// after a Restore. Searching for it would spend a trip through a process-wide
 	// 1 req/s upstream to be told what the project already holds.
 	post.mockResolvedValue(answer([CANDIDATE]));
-	mount({ value: CANDIDATE.display_name, applied: CANDIDATE.display_name });
+	await mount({ value: CANDIDATE.display_name, applied: CANDIDATE.display_name });
 
 	await new Promise((r) => setTimeout(r, 600));
 	expect(post).not.toHaveBeenCalled();
@@ -118,7 +118,7 @@ test('the field names itself, so anything that sends focus here has a target', a
 	// The "Re-select the place" action focuses this id, and `<Label for>` names it.
 	// While it resolved to nothing, both were inert and neither said so.
 	post.mockResolvedValue(answer([]));
-	const screen = mount({ id: 'region-search' });
+	const screen = await mount({ id: 'region-search' });
 
 	await expect
 		.element(screen.getByPlaceholder(/search for a city/i))
@@ -136,14 +136,14 @@ test('the result announcement changes between searches, so each one is spoken', 
 				: answer([CANDIDATE])
 		)
 	);
-	const screen = mount();
+	const screen = await mount();
 	const field = screen.getByPlaceholder(/search for a city/i);
 
 	await field.fill('las palmas');
 	await expect
 		.element(screen.getByRole('status'))
-		.toHaveTextContent(/one place found for las palmas/i);
+		.toMatchTextContent(/one place found for las palmas/i);
 
 	await field.fill('turin');
-	await expect.element(screen.getByRole('status')).toHaveTextContent(/one place found for turin/i);
+	await expect.element(screen.getByRole('status')).toMatchTextContent(/one place found for turin/i);
 });

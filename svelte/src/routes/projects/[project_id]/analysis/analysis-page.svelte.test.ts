@@ -422,7 +422,7 @@ beforeEach(() => {
 
 test('manifest error → shows a load-failure message', async () => {
 	wireGet(manifest({}), { layersError: true });
-	const screen = render(Harness, { client: new QueryClient() });
+	const screen = await render(Harness, { client: new QueryClient() });
 	await expect.element(screen.getByText(/could not load results/i)).toBeInTheDocument();
 });
 
@@ -434,7 +434,7 @@ test('stale results remain inspectable and are marked out of date', async () => 
 		resultsStatus: 'stale',
 		values: { c0: 1000, c1: 3000 }
 	});
-	const screen = render(Harness, { client: new QueryClient() });
+	const screen = await render(Harness, { client: new QueryClient() });
 	await expect.element(screen.getByTestId('results-map')).toBeInTheDocument();
 	await expect.element(screen.getByTestId('results-map')).toHaveAttribute('data-value-count', '2');
 	await expect.element(screen.getByText('Results are out of date')).toBeInTheDocument();
@@ -447,7 +447,7 @@ test('invalidated results → workflow bar identifies the phase that must run ag
 		resultsStatus: 'stale',
 		resultsReasonCodes: ['region_changed', 'population_source_changed']
 	});
-	const screen = render(Harness, { client: new QueryClient() });
+	const screen = await render(Harness, { client: new QueryClient() });
 	const workflow = screen.getByTestId('workflow-status-bar');
 	await expect.element(workflow.getByText('Compute indicators')).toBeInTheDocument();
 	await expect.element(workflow.getByText('Out of date').first()).toBeInTheDocument();
@@ -462,7 +462,7 @@ test('incomplete setup → the run is blocked and the page says which section is
 	// the backend to reject, with nothing on screen naming the gap.
 	projectStore.config = { ...projectStore.config, region: { kind: 'place' } };
 	wireGet(manifest({ has_data: false }), { indicators: [], resultsStatus: 'missing' });
-	const screen = render(Harness, { client: new QueryClient() });
+	const screen = await render(Harness, { client: new QueryClient() });
 	await expect.element(screen.getByText('Setup incomplete')).toBeInTheDocument();
 	await expect
 		.element(screen.getByRole('link', { name: /go to region/i }))
@@ -476,7 +476,7 @@ test('incomplete setup → the run is blocked and the page says which section is
 
 test('complete setup → no blocking banner', async () => {
 	wireGet(manifest({ has_data: false }), { indicators: [], resultsStatus: 'missing' });
-	const screen = render(Harness, { client: new QueryClient() });
+	const screen = await render(Harness, { client: new QueryClient() });
 	expect(screen.getByText('Setup incomplete').query()).toBeNull();
 });
 
@@ -485,7 +485,7 @@ test('nothing ever computed → an unpainted map, still no redirect', async () =
 		indicators: [],
 		resultsStatus: 'missing'
 	});
-	const screen = render(Harness, { client: new QueryClient() });
+	const screen = await render(Harness, { client: new QueryClient() });
 	// No overlay text: the map keeps showing the study area and the workflow bar
 	// states what has run. The page must still not bounce the user elsewhere.
 	await expect.element(screen.getByTestId('results-map')).toHaveAttribute('data-value-count', '0');
@@ -500,7 +500,7 @@ test('a replacement compute keeps the published generation usable', async () => 
 		manifest({ has_data: true, data_state: 'current', compute_running: true, layers: [gridLayer] }),
 		{ indicators: [densityItem], resultsStatus: 'running' }
 	);
-	const screen = render(Harness, { client: new QueryClient() });
+	const screen = await render(Harness, { client: new QueryClient() });
 	await expect.element(screen.getByTestId('results-map')).toBeInTheDocument();
 	expect(screen.getByText(/computing indicators/i).query()).toBeNull();
 	await expect.element(screen.getByRole('button', { name: 'Select indicator' })).toBeEnabled();
@@ -536,7 +536,7 @@ test('a report generation in progress → the settled results view is untouched'
 			]
 		}
 	});
-	const screen = render(Harness, { client: new QueryClient() });
+	const screen = await render(Harness, { client: new QueryClient() });
 	await expect.element(screen.getByText('Population density').first()).toBeInTheDocument();
 	expect(screen.getByText(/computing indicators/i).query()).toBeNull();
 });
@@ -549,7 +549,7 @@ test('a data preparation in progress → the map is mounted before anything is b
 		indicators: [],
 		resultsStatus: 'running'
 	});
-	const screen = render(Harness, { client: new QueryClient() });
+	const screen = await render(Harness, { client: new QueryClient() });
 	await expect.element(screen.getByTestId('results-map')).toBeInTheDocument();
 	expect(screen.getByText(/building input layers/i).query()).toBeNull();
 	// The deadlock this pins: MapCamera reveals on a successful fit OR on `!loading`
@@ -579,7 +579,7 @@ test('a failed run → diagnostics ride a banner, not the surface', async () => 
 			resultsStatus: 'failed'
 		}
 	);
-	const screen = render(Harness, { client: new QueryClient() });
+	const screen = await render(Harness, { client: new QueryClient() });
 	await expect.element(screen.getByTestId('results-map')).toBeInTheDocument();
 	await expect.element(screen.getByText('Analysis stopped')).toBeInTheDocument();
 	await expect
@@ -596,7 +596,7 @@ test('the map element survives a run reaching a terminal state', async () => {
 		{ indicators: [densityItem], resultsStatus: 'running' }
 	);
 	const client = new QueryClient();
-	const screen = render(Harness, { client });
+	const screen = await render(Harness, { client });
 	await expect.element(screen.getByTestId('results-map')).toBeInTheDocument();
 	const during = await screen.getByTestId('results-map').element();
 
@@ -615,7 +615,7 @@ test('the first computed indicator is auto-selected in the compact selector', as
 		indicators: [densityItem],
 		values: { c0: 1000, c1: 3000 }
 	});
-	const screen = render(Harness, { client: new QueryClient() });
+	const screen = await render(Harness, { client: new QueryClient() });
 	// No count default: the sole computed indicator is auto-selected on load.
 	await expect
 		.element(screen.getByRole('button', { name: 'Select indicator' }))
@@ -639,7 +639,7 @@ test('nothing is painted until the values arrive, then they are applied to the m
 		indicators: [densityItem],
 		valuesPromiseByRsid: { 'rs-1': delayedValues }
 	});
-	const screen = render(Harness, { client: new QueryClient() });
+	const screen = await render(Harness, { client: new QueryClient() });
 	// The metric is auto-selected from the catalog while its values are still in
 	// flight: the picker names it, the map has nothing to paint yet.
 	await expect
@@ -673,7 +673,7 @@ test('switching metrics keeps the previous map frame (dimmed), then swaps atomic
 		valuesByRsid: { 'rs-2': { c0: 5, c1: 9 } }, // intersection density (auto-selected)
 		valuesPromiseByRsid: { 'rs-1': delayedPop } // population density (switch target)
 	});
-	const screen = render(Harness, { client: new QueryClient() });
+	const screen = await render(Harness, { client: new QueryClient() });
 
 	// The auto-selected metric loads and paints (map not dimmed).
 	const map = screen.getByTestId('results-map');
@@ -743,7 +743,7 @@ test('a metric published at two grains is one entry, and the map paints the grid
 		],
 		valuesByRsid: { 'rs-grid': { c0: 10, c1: 20 }, 'rs-region': { r0: 62 } }
 	});
-	const screen = render(Harness, { client: new QueryClient() });
+	const screen = await render(Harness, { client: new QueryClient() });
 	const map = screen.getByTestId('results-map');
 
 	// One picker entry, carrying the editorial label rather than either slug's name.
@@ -800,7 +800,7 @@ test('region grains stay out of the map selector, and the city summary READS the
 		],
 		valuesByRsid: { 'rs-grid': { c0: 10, c1: 20 }, 'rs-region': { r0: 82 } }
 	});
-	const screen = render(Harness, { client: new QueryClient() });
+	const screen = await render(Harness, { client: new QueryClient() });
 	const map = screen.getByTestId('results-map');
 
 	// Defaults to the choropleth grain (a map with data).
@@ -819,10 +819,10 @@ test('region grains stay out of the map selector, and the city summary READS the
 	await expect.element(screen.getByTestId('city-value')).toHaveTextContent('82');
 	await expect
 		.element(screen.getByTestId('city-summary-panel'))
-		.toHaveTextContent(/weighted by where people live/i);
+		.toMatchTextContent(/weighted by where people live/i);
 	await expect
 		.element(screen.getByTestId('city-summary-panel'))
-		.not.toHaveTextContent(/unweighted mean/i);
+		.not.toMatchTextContent(/unweighted mean/i);
 });
 
 test('a map-only result does not expose a city-summary tool', async () => {
@@ -832,7 +832,7 @@ test('a map-only result does not expose a city-summary tool', async () => {
 		indicators: [densityItem],
 		valuesByRsid: { 'rs-1': { c0: 1000, c1: 3000 } }
 	});
-	const screen = render(Harness, { client: new QueryClient() });
+	const screen = await render(Harness, { client: new QueryClient() });
 	await expect.element(screen.getByTestId('results-map')).toHaveAttribute('data-value-count', '2');
 	expect(screen.getByRole('tab', { name: 'City summary' }).query()).toBeNull();
 	expect(screen.getByTestId('city-value').query()).toBeNull();
@@ -885,7 +885,7 @@ test('a recompute repoints the selected metric at the new result_set (no reload 
 		families: [cityFamily()],
 		valuesByRsid: allValues
 	});
-	const screen = render(Harness, { client });
+	const screen = await render(Harness, { client });
 	await expect.element(screen.getByTestId('results-map')).toHaveAttribute('data-value-count', '2');
 	// City summary is the default tool and is already open (beforeEach); clicking
 	// the active tool would collapse the rail.
@@ -918,7 +918,7 @@ test('a sample-point-only metric is not offered at all', async () => {
 		indicators: [samplePointItem],
 		valuesByRsid: { 'rs-sp': { c0: 100, c1: 250, c2: 600 } }
 	});
-	const screen = render(Harness, { client: new QueryClient() });
+	const screen = await render(Harness, { client: new QueryClient() });
 	await expect.element(screen.getByTestId('results-map')).toHaveAttribute('data-value-count', '0');
 	expect(goto).not.toHaveBeenCalled();
 });
@@ -928,7 +928,7 @@ test('region-only results expose the city tool and the selector', async () => {
 		indicators: [cityItem],
 		valuesByRsid: { 'rs-city': { r0: 74 } }
 	});
-	const screen = render(Harness, { client: new QueryClient() });
+	const screen = await render(Harness, { client: new QueryClient() });
 	await expect.element(screen.getByTestId('results-map')).toHaveAttribute('data-value-count', '0');
 	await expect.element(screen.getByRole('tab', { name: 'City summary' })).toBeInTheDocument();
 	await expect.element(screen.getByTestId('indicator-selector')).toBeInTheDocument();
@@ -952,7 +952,7 @@ test('the rail uses a compact selector rather than an always-on catalog', async 
 		indicators: [densityItem, intersections],
 		valuesByRsid: { 'rs-1': { c0: 1000, c1: 3000 } }
 	});
-	const screen = render(Harness, { client: new QueryClient() });
+	const screen = await render(Harness, { client: new QueryClient() });
 	await expect.element(screen.getByTestId('indicator-selector')).toBeInTheDocument();
 	expect(screen.getByTestId('indicators-catalog').query()).toBeNull();
 	// The list is revealed only on demand — the unselected metric is not on screen.
@@ -969,7 +969,7 @@ test('the indicator surface can be hidden without clearing the selection', async
 		indicators: [densityItem],
 		valuesByRsid: { 'rs-1': { c0: 1000, c1: 3000 } }
 	});
-	const screen = render(Harness, { client: new QueryClient() });
+	const screen = await render(Harness, { client: new QueryClient() });
 
 	const map = screen.getByTestId('results-map');
 	await expect.element(map).toHaveAttribute('data-visible', 'true');
@@ -989,7 +989,7 @@ test('default metric follows the first visible picker option, not raw API order'
 		indicators: [samplePointItem, densityItem],
 		valuesByRsid: { 'rs-1': { c0: 1000, c1: 3000 } }
 	});
-	const screen = render(Harness, { client: new QueryClient() });
+	const screen = await render(Harness, { client: new QueryClient() });
 
 	await expect
 		.element(screen.getByRole('button', { name: 'Select indicator' }))
@@ -1001,7 +1001,7 @@ test('the compact selector filters on demand and switches the metric', async () 
 		indicators: [densityItem, samplePointItem],
 		valuesByRsid: { 'rs-1': { c0: 1000, c1: 3000 } }
 	});
-	const screen = render(Harness, { client: new QueryClient() });
+	const screen = await render(Harness, { client: new QueryClient() });
 	await screen.getByRole('button', { name: 'Select indicator' }).click();
 	await screen.getByTestId('indicator-search').fill('density');
 	await expect.poll(() => screen.getByText(/distance to fresh food/i).elements()).toHaveLength(0);
@@ -1021,7 +1021,7 @@ test('the indicator popup names a list that exists, and its empty line sits outs
 		indicators: [densityItem, samplePointItem],
 		valuesByRsid: { 'rs-1': { c0: 1000, c1: 3000 } }
 	});
-	const screen = render(Harness, { client: new QueryClient() });
+	const screen = await render(Harness, { client: new QueryClient() });
 	await screen.getByRole('button', { name: 'Select indicator' }).click();
 
 	const search = await screen.getByTestId('indicator-search').element();
@@ -1059,7 +1059,7 @@ test('the workflow bar keeps data preparation visible after indicators are recom
 		}
 	});
 
-	const screen = render(Harness, { client: new QueryClient() });
+	const screen = await render(Harness, { client: new QueryClient() });
 	const timeline = screen.getByTestId('workflow-status-bar');
 	await expect.element(timeline.getByText('Prepare data')).toBeInTheDocument();
 	await expect.element(timeline.getByText('Compute indicators')).toBeInTheDocument();
@@ -1071,7 +1071,7 @@ test('running data preparation alone does not auto-run descendants', async () =>
 		indicators: [densityItem],
 		valuesByRsid: { 'rs-1': { c0: 1000, c1: 3000 } }
 	});
-	const screen = render(Harness, { client: new QueryClient() });
+	const screen = await render(Harness, { client: new QueryClient() });
 
 	await screen.getByRole('button', { name: 'Choose workflow run' }).click();
 	await screen.getByRole('menuitem', { name: /run data preparation/i }).click();
@@ -1101,7 +1101,7 @@ test('checking source updates is explicit and revalidates without forcing downlo
 		indicators: [densityItem],
 		valuesByRsid: { 'rs-1': { c0: 1000, c1: 3000 } }
 	});
-	const screen = render(Harness, { client: new QueryClient() });
+	const screen = await render(Harness, { client: new QueryClient() });
 
 	await screen.getByRole('button', { name: 'Choose workflow run' }).click();
 	await screen.getByRole('menuitem', { name: /check for source updates/i }).click();
@@ -1138,7 +1138,7 @@ test('after a failure the retry forces from the failed phase, not a required pla
 		// Preparation succeeded; only indicator computation broke.
 		mapLayersStatus: 'current'
 	});
-	const screen = render(Harness, { client: new QueryClient() });
+	const screen = await render(Harness, { client: new QueryClient() });
 
 	await screen.getByRole('button', { name: /run again/i }).click();
 
@@ -1170,7 +1170,7 @@ test('a retry whose prepared data is not current restarts one phase back', async
 		valuesByRsid: { 'rs-1': { c0: 1000, c1: 3000 } },
 		resultsStatus: 'failed'
 	});
-	const screen = render(Harness, { client: new QueryClient() });
+	const screen = await render(Harness, { client: new QueryClient() });
 
 	await screen.getByRole('button', { name: /run again/i }).click();
 
@@ -1214,7 +1214,7 @@ test('one Run analysis click sends exactly ONE request — the server owns the c
 		response: { status: 202 }
 	});
 
-	const screen = render(Harness, { client: new QueryClient() });
+	const screen = await render(Harness, { client: new QueryClient() });
 	const run = screen.getByRole('button', { name: /run analysis|update analysis/i }).first();
 	await run.click();
 
@@ -1236,7 +1236,7 @@ test('arriving with the run intent starts the workflow — no second click', asy
 	setUrl('/projects/p1/analysis?autorun=1');
 	wireGet(manifest({}), { resultsStatus: 'missing' });
 
-	render(Harness, { client: new QueryClient() });
+	await render(Harness, { client: new QueryClient() });
 
 	await expect.poll(() => runCalls().length).toBe(1);
 	// The intent is spent on arrival: the address it leaves behind carries no
@@ -1256,7 +1256,7 @@ test('the run intent is spent once, however many times the effect re-runs', asyn
 	setUrl('/projects/p1/analysis?autorun=1');
 	wireGet(manifest({}), { resultsStatus: 'missing' });
 
-	render(Harness, { client: new QueryClient() });
+	await render(Harness, { client: new QueryClient() });
 
 	await expect.poll(() => runCalls().length).toBe(1);
 	await new Promise((resolve) => setTimeout(resolve, 400));
@@ -1276,7 +1276,7 @@ test('the intent waits for the analysis state, then sends the plan that state im
 		mapLayersStatus: 'current'
 	});
 
-	render(Harness, { client: new QueryClient() });
+	await render(Harness, { client: new QueryClient() });
 
 	await expect.poll(() => runCalls().length).toBe(1);
 	expect(runCalls()[0][1].body.start_phase).toBe('indicator_computation');
@@ -1299,7 +1299,7 @@ test('a run already in flight is followed, not restarted', async () => {
 		}
 	});
 
-	const screen = render(Harness, { client: new QueryClient() });
+	const screen = await render(Harness, { client: new QueryClient() });
 
 	await expect.element(screen.getByRole('button', { name: /cancel/i })).toBeInTheDocument();
 	expect(runCalls().length).toBe(0);
@@ -1311,7 +1311,7 @@ test('setup incomplete refuses the intent rather than queueing it', async () => 
 	projectStore.config = { ...projectStore.config, country: null };
 	wireGet(manifest({}), { resultsStatus: 'missing' });
 
-	const screen = render(Harness, { client: new QueryClient() });
+	const screen = await render(Harness, { client: new QueryClient() });
 
 	await expect.element(screen.getByText(/setup incomplete/i)).toBeInTheDocument();
 	expect(runCalls().length).toBe(0);
@@ -1329,7 +1329,7 @@ test('an unreadable project state does not swallow the command silently', async 
 	// Retries off: the exit is bounded BY the retries being exhausted, so the real
 	// app waits them out and this test would only be waiting on backoff.
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-	render(Harness, { client });
+	await render(Harness, { client });
 
 	await expect.poll(() => goto.mock.calls.length).toBeGreaterThan(0);
 	expect(runCalls().length).toBe(0);
@@ -1364,7 +1364,7 @@ test('a run the host cannot start yet says so, instead of spinning silently', as
 		}
 	});
 
-	const screen = render(Harness, { client: new QueryClient() });
+	const screen = await render(Harness, { client: new QueryClient() });
 
 	await expect.element(screen.getByText('Waiting for capacity')).toBeInTheDocument();
 	// The number is the point: "waiting" alone is not actionable, and the person

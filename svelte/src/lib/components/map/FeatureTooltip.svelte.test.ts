@@ -12,7 +12,7 @@ test('renders the title + formatted, non-empty rows (empty fields dropped)', asy
 			{ key: 'missing', label: 'Missing' }
 		]
 	};
-	const screen = render(FeatureTooltip, {
+	const screen = await render(FeatureTooltip, {
 		descriptor,
 		properties: { name: 'Central Park', function: 'Park', area_ha: 1.23 }
 	});
@@ -27,7 +27,7 @@ test('renders the title + formatted, non-empty rows (empty fields dropped)', asy
 
 test('resolves dotted keys + uses the fallback title when none given', async () => {
 	const descriptor: TooltipDescriptor = { fields: [{ key: 'addr.full', label: 'Address' }] };
-	const screen = render(FeatureTooltip, {
+	const screen = await render(FeatureTooltip, {
 		descriptor,
 		properties: { addr: { full: '12 Main St' } },
 		fallbackTitle: 'Point of interest'
@@ -37,7 +37,7 @@ test('resolves dotted keys + uses the fallback title when none given', async () 
 });
 
 test('the minimal descriptor — { fields: [{ key, label }] } — renders (the easy-add path)', async () => {
-	const screen = render(FeatureTooltip, {
+	const screen = await render(FeatureTooltip, {
 		descriptor: { fields: [{ key: 'pop', label: 'Population' }] },
 		properties: { pop: '1,234' },
 		fallbackTitle: 'Grid cell'

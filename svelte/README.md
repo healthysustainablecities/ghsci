@@ -35,10 +35,11 @@ npm run build
 npm run test:e2e
 ```
 
-`test:e2e` is the deterministic artifact-state suite and starts Vite itself; it
-needs no API or external tile server. `npm run test:e2e:live` exercises a running
-deployment and requires an analysed project. In either tier, a skipped product
-journey fails qualification.
+`test:e2e` is the deterministic artifact-state suite. It builds the app and
+serves `build/` the way nginx does (`scripts/serve-build.mjs`), so it exercises
+the artifact that ships, and it needs no API or external tile server.
+`npm run test:e2e:live` exercises a running deployment and requires an analysed
+project. In either tier, a skipped product journey fails qualification.
 
 ## Bundle profiling
 

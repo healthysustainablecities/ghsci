@@ -11,7 +11,7 @@ beforeEach(() => {
 });
 
 test('marks the active method + class count and selecting others writes them to the store', async () => {
-	const screen = render(ClassificationSelect);
+	const screen = await render(ClassificationSelect);
 
 	// Defaults: quantile, 7 classes.
 	await expect

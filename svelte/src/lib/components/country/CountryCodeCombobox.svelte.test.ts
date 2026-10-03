@@ -13,7 +13,7 @@ const countries = [
 
 test('selects a country by name or ISO code', async () => {
 	const onchange = vi.fn();
-	const screen = render(CountryCodeCombobox, {
+	const screen = await render(CountryCodeCombobox, {
 		value: '',
 		countries,
 		required: true,
@@ -30,7 +30,7 @@ test('selects a country by name or ISO code', async () => {
 });
 
 test('shows the selected country when a value is provided', async () => {
-	const screen = render(CountryCodeCombobox, {
+	const screen = await render(CountryCodeCombobox, {
 		value: 'MA',
 		countries
 	});
@@ -40,7 +40,7 @@ test('shows the selected country when a value is provided', async () => {
 });
 
 test('ranks exact ISO code matches ahead of generic fuzzy matches', async () => {
-	const screen = render(CountryCodeCombobox, {
+	const screen = await render(CountryCodeCombobox, {
 		value: '',
 		countries
 	});
@@ -57,7 +57,7 @@ test('the search input points at a listbox that exists', async () => {
 	// bits-ui derives `aria-controls` from the Viewport; with none mounted it emits
 	// no such attribute at all, so the combobox names no popup. Asserting the id
 	// RESOLVES covers both halves — missing attribute and dangling id.
-	const screen = render(CountryCodeCombobox, { value: '', countries });
+	const screen = await render(CountryCodeCombobox, { value: '', countries });
 
 	await screen.getByLabelText('Country code').click();
 	const input = await screen.getByPlaceholder('Search country or code...').element();
@@ -70,7 +70,7 @@ test('the search input points at a listbox that exists', async () => {
 test('the no-match line sits outside the list of options', async () => {
 	// A bare paragraph inside `role="listbox"` is announced as an option, so the
 	// count a screen reader reads is one higher than the countries on offer.
-	const screen = render(CountryCodeCombobox, { value: '', countries });
+	const screen = await render(CountryCodeCombobox, { value: '', countries });
 
 	await screen.getByLabelText('Country code').click();
 	const input = screen.getByPlaceholder('Search country or code...');
@@ -96,7 +96,7 @@ test('the active option is announced while arrowing through the list', async () 
 	// viewportNode, so without a Viewport it is not merely wrong — it never
 	// resolves at all, and a screen reader reads nothing as the user arrows. This
 	// is the half of the fix that the aria-controls test does not cover.
-	const screen = render(CountryCodeCombobox, { value: '', countries });
+	const screen = await render(CountryCodeCombobox, { value: '', countries });
 
 	await screen.getByLabelText('Country code').click();
 	const input = screen.getByPlaceholder('Search country or code...');

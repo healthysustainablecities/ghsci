@@ -33,12 +33,12 @@ beforeEach(() => {
 	projectStore.config.aggregation = undefined;
 });
 
-function mount() {
-	return render(Harness, { editor: PopulationSourceEditor, client: new QueryClient() });
+async function mount() {
+	return await render(Harness, { editor: PopulationSourceEditor, client: new QueryClient() });
 }
 
 test('defaults to GHSL download mode', async () => {
-	const screen = mount();
+	const screen = await mount();
 	await expect.element(screen.getByLabelText('Source')).toHaveValue('ghsl');
 	await expect.element(screen.getByText(/GHSL GHS-POP 3 arc-second/i)).toBeInTheDocument();
 });
@@ -56,7 +56,7 @@ test('a configured uploaded raster re-shows its filename after reload', async ()
 			size_bytes: 4096
 		}
 	};
-	const screen = mount();
+	const screen = await mount();
 
 	await expect.element(screen.getByText('las-palmas-ghspop.tif')).toBeInTheDocument();
 	await expect.element(screen.getByRole('button', { name: /replace/i })).toBeInTheDocument();
@@ -69,7 +69,7 @@ test('a source-mode switch leaves the typed population value section untouched',
 		round_value: false,
 		threshold: { enabled: true, value: 5, on_missing: 'keep' }
 	};
-	const screen = mount();
+	const screen = await mount();
 
 	// Switch the source from GHSL download → upload.
 	await screen.getByLabelText('Source').selectOptions('upload');
@@ -90,12 +90,12 @@ test('the rounding switch appears only under the raster_pixels lattice', async (
 	// The lattice lives on the Aggregation page; this editor only reads its
 	// method to gate the value knobs that depend on it.
 	projectStore.config.aggregation = { method: 'raster_pixels' };
-	const screen = mount();
+	const screen = await mount();
 	await expect.element(screen.getByText('Round to whole people')).toBeInTheDocument();
 });
 
 test('the default lattice keeps the Advanced disclosure with the display threshold', async () => {
-	const screen = mount();
+	const screen = await mount();
 	await expect.element(screen.getByText('Advanced settings')).toBeInTheDocument();
 	await expect.element(screen.getByText('Hide sparsely-populated cells')).toBeInTheDocument();
 });
@@ -108,7 +108,7 @@ test('the canonical lattice has no advanced settings, so no disclosure', async (
 		method: 'canonical',
 		active_grid_name: 'g1_mollweide_100m'
 	};
-	const screen = mount();
+	const screen = await mount();
 	// The editor did mount (so the absence checks cannot pass vacuously)…
 	await expect.element(screen.getByLabelText('Source')).toHaveValue('ghsl');
 	// …and nothing advanced is offered.
