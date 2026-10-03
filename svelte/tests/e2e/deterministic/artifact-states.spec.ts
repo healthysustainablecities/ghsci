@@ -110,13 +110,15 @@ test('with Population on, a zoom fetches each archive range once', async ({ page
 	await page.getByRole('checkbox', { name: 'Show Population' }).check();
 	await expect.poll(() => mapIdles(page)).toBeGreaterThan(idles);
 
-	// A zoom step: both sources ask for the new tiles in the same frame.
+	// A zoom step: both sources ask for the new tiles in the same frame. Wait for
+	// those requests, then for the idle after them: a map loading tiles fires no
+	// idle, so it is the zoom's, not one left over from the layer turning on.
 	ranges.length = 0;
-	idles = await mapIdles(page);
 	await page.locator('canvas.maplibregl-canvas').click();
 	await page.keyboard.press('Equal');
+	await expect.poll(() => ranges.length).toBeGreaterThan(0);
+	idles = await mapIdles(page);
 	await expect.poll(() => mapIdles(page)).toBeGreaterThan(idles);
-	expect(ranges.length).toBeGreaterThan(0);
 	expect(ranges.filter((range, index) => ranges.indexOf(range) !== index)).toEqual([]);
 });
 
