@@ -42,7 +42,10 @@ beforeEach(() => {
 // NOT on the row — they live in the ⋯ popover, so a graduated layer and a flat one
 // have the same shape and the count column never moves.
 test('renders the grid_cell layer as Population without a row subtitle', async () => {
-	const screen = render(LayerPanel, { layers: [layer({ name: 'Grid cells' })] });
+	// A `$state` array, as the analysis layers controller passes: the rows bind
+	// `visible` straight into it.
+	const layers = $state([layer({ name: 'Grid cells' })]);
+	const screen = await render(LayerPanel, { layers });
 
 	await expect
 		.element(screen.getByRole('checkbox', { name: 'Show Population' }))
@@ -55,7 +58,8 @@ test('renders the grid_cell layer as Population without a row subtitle', async (
 });
 
 test('a graduated layer offers the palette, not a single colour', async () => {
-	const screen = render(LayerPanel, { layers: [layer({ name: 'Grid cells' })] });
+	const layers = $state([layer({ name: 'Grid cells' })]);
+	const screen = await render(LayerPanel, { layers });
 
 	await screen.getByRole('button', { name: 'Style Population' }).click();
 	await expect
@@ -66,18 +70,17 @@ test('a graduated layer offers the palette, not a single colour', async () => {
 });
 
 test('a flat layer exposes colour and size behind the styling menu', async () => {
-	const screen = render(LayerPanel, {
-		layers: [
-			layer({
-				type_slug: 'open_space',
-				name: 'Open spaces',
-				count: 796,
-				color: '#22c55e',
-				choropleth_attribute: null,
-				choropleth_stats: null
-			})
-		]
-	});
+	const layers = $state([
+		layer({
+			type_slug: 'open_space',
+			name: 'Open spaces',
+			count: 796,
+			color: '#22c55e',
+			choropleth_attribute: null,
+			choropleth_stats: null
+		})
+	]);
+	const screen = await render(LayerPanel, { layers });
 
 	await expect.element(screen.getByText('Open spaces')).toBeInTheDocument();
 	expect(screen.getByLabelText('Color for Open spaces').query()).toBeNull();

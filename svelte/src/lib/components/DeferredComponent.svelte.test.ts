@@ -5,7 +5,7 @@ import Stub from '#lib/test/DeferredComponentStub.svelte';
 
 test('activates a feature after mount and forwards its props', async () => {
 	const load = vi.fn().mockResolvedValue({ default: Stub });
-	const screen = render(DeferredComponent, {
+	const screen = await render(DeferredComponent, {
 		props: {
 			load,
 			props: { label: 'Feature ready' },
@@ -23,7 +23,7 @@ test('contains a failed import and retries it in place', async () => {
 		.fn()
 		.mockRejectedValueOnce(new Error('chunk unavailable'))
 		.mockResolvedValueOnce({ default: Stub });
-	const screen = render(DeferredComponent, {
+	const screen = await render(DeferredComponent, {
 		props: {
 			load,
 			props: { label: 'Recovered feature' },

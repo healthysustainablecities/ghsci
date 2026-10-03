@@ -39,7 +39,7 @@ beforeEach(() => {
  * dropdown nobody may open), so until they land the only option is the empty
  * "Transfer to…" row and assigning `value` is silently a no-op — which shows up
  * as a Transfer button that never enables. */
-async function pickDestination(screen: ReturnType<typeof render>, userId: string) {
+async function pickDestination(screen: Awaited<ReturnType<typeof render>>, userId: string) {
 	const select = (await screen.getByLabelText('Transfer to').element()) as HTMLSelectElement;
 	select.focus();
 	await expect.poll(() => select.options.length).toBeGreaterThan(1);
@@ -53,7 +53,7 @@ test('a transfer is confirmed before it happens, naming project and destination'
 	// delete action further down the same page makes you type an email address.
 	// The recent-MFA wrapper is not a substitute — it only prompts once the window
 	// has lapsed, so inside it the transfer simply fired.
-	const screen = render(UserProjects, { props: { userId: 'u-ada' } });
+	const screen = await render(UserProjects, { props: { userId: 'u-ada' } });
 	// `exact`, because `getByText` is substring + case-insensitive and "Turin"
 	// also occurs inside the codename `it_turin_2026_prj` on the line below it.
 	await expect.element(screen.getByText('Turin', { exact: true })).toBeInTheDocument();
@@ -71,7 +71,7 @@ test('a transfer is confirmed before it happens, naming project and destination'
 test('confirming sends the transfer, with an idempotency key stable per pair', async () => {
 	// Stable key: a retry after a timeout resumes the same durable operation
 	// rather than starting a second copy of the same upload files.
-	const screen = render(UserProjects, { props: { userId: 'u-ada' } });
+	const screen = await render(UserProjects, { props: { userId: 'u-ada' } });
 	await expect.element(screen.getByText('Turin', { exact: true })).toBeInTheDocument();
 
 	await pickDestination(screen, 'u-bob');

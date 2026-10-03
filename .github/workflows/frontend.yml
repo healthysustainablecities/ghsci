@@ -21,12 +21,15 @@ jobs:
   frontend:
     name: check + test + build
     runs-on: ${{ fromJSON(vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
-    timeout-minutes: 10
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: svelte
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The bundle gate builds the merge base too.
+          fetch-depth: 0
 
       - name: Set up Node
         uses: actions/setup-node@v4
@@ -66,8 +69,13 @@ jobs:
           mkdir -p /tmp/ghsci-browser-suites.lockdir
           flock /tmp/ghsci-browser-suites.lockdir npx vitest run
 
-      - name: Deterministic product journeys (Playwright)
-        run: npm run test:e2e
+      # Builds the app and serves `build/` the way nginx does, so the journeys
+      # run on the artifact that ships, and the checks below inspect that build.
+      # The same lock as vitest above; mkdir first, or flock would create a FILE.
+      - name: Deterministic product journeys (Playwright, production build)
+        run: |
+          mkdir -p /tmp/ghsci-browser-suites.lockdir
+          flock /tmp/ghsci-browser-suites.lockdir npm run test:e2e
 
       - name: Upload browser qualification evidence
         if: always()
@@ -77,9 +85,6 @@ jobs:
           path: svelte/test-results
           if-no-files-found: error
           retention-days: 14
-
-      - name: Production build (adapter-static)
-        run: npm run build
 
       # adapter-static produces a fallback shell only when `fallback` is set. Get
       # that wrong and the build still succeeds — every deep link then 404s in
@@ -119,3 +124,34 @@ jobs:
       # JavaScript (e.g. an .mjs it has no mapping for) fails only in production.
       - name: The map worker ships as a .js file
         run: ls build/_app/immutable/workers/maplibre-gl-worker-*.js
+
+      - name: Bundle gate tests
+        run: node --test 'scripts/*.test.mjs'
+
+      - name: Bundle profile (this change)
+        run: node scripts/profile-bundle.mjs --output bundle-head.json
+
+      # The relative gate needs both builds from the same runner and toolchain.
+      # HEAD^1 is the base branch tip for a pull request's merge commit and the
+      # previous commit for a push to main, so the difference is the change.
+      - name: Bundle profile (merge base)
+        run: |
+          base="$RUNNER_TEMP/bundle-base"
+          git worktree add --detach "$base" HEAD^1
+          (cd "$base/svelte" && npm ci --no-audit --no-fund && npm run build)
+          node scripts/profile-bundle.mjs --root "$base/svelte" --output bundle-base.json
+
+      - name: Bundle budgets (scripts/bundle-budgets.json)
+        run: node scripts/bundle-budget.mjs --base bundle-base.json --head bundle-head.json
+
+      - name: Upload bundle reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bundle-reports
+          path: svelte/bundle-*.json
+          if-no-files-found: ignore
+
+      - name: Remove the merge-base worktree
+        if: always()
+        run: git worktree remove --force "$RUNNER_TEMP/bundle-base" || true

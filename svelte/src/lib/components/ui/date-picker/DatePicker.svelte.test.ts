@@ -26,7 +26,7 @@ const FORMAT = new Intl.DateTimeFormat(undefined, {
 });
 
 test('the calendar button opens a calendar', async () => {
-	render(DatePicker, { value: '20260817' });
+	await render(DatePicker, { value: '20260817' });
 	await userEvent.click(page.getByLabelText('Choose date').element());
 	// The grid is what `each_key_duplicate` used to take down with it.
 	await expect.element(page.getByRole('grid')).toBeInTheDocument();
@@ -34,7 +34,7 @@ test('the calendar button opens a calendar', async () => {
 
 test('re-typing the date the field rendered keeps that date', async () => {
 	const seen: string[] = [];
-	render(DatePicker, { value: '20260817', onValueChange: (v: string) => seen.push(v) });
+	await render(DatePicker, { value: '20260817', onValueChange: (v: string) => seen.push(v) });
 	const input = page.getByRole('textbox');
 	// 5 March 2026 — day and month differ, so a dd/mm vs mm/dd swap cannot pass.
 	const typed = FORMAT.format(new Date(2026, 2, 5));
@@ -48,7 +48,7 @@ test('re-typing the date the field rendered keeps that date', async () => {
 
 test('the stored yyyymmdd form stays pasteable in any locale', async () => {
 	const seen: string[] = [];
-	render(DatePicker, { value: '', onValueChange: (v: string) => seen.push(v) });
+	await render(DatePicker, { value: '', onValueChange: (v: string) => seen.push(v) });
 	await userEvent.fill(page.getByRole('textbox').element(), '20260305');
 	expect(seen.at(-1)).toBe('20260305');
 });

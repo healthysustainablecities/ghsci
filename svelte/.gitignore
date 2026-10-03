@@ -30,3 +30,9 @@ vite.config.ts.timestamp-*
 # Playwright
 test-results/
 playwright-report/
+
+# Vitest (failure screenshots, reports)
+/.vitest/
+
+# Bundle gate reports (CI uploads them as artifacts)
+/bundle-*.json

@@ -69,8 +69,8 @@ function fakeMap() {
 	};
 }
 
-function mount(props: Record<string, unknown> = {}) {
-	return render(RegionDrawControl, {
+async function mount(props: Record<string, unknown> = {}) {
+	return await render(RegionDrawControl, {
 		props: { map: fakeMap(), ondrawn: props.ondrawn ?? vi.fn(), ...props } as never
 	});
 }
@@ -88,7 +88,7 @@ test('a finished box becomes an ordered bbox region, not GeoJSON', async () => {
 	// config a human can read. The drawn ring starts at its top-right corner, so
 	// this also pins that the bbox is derived, not copied in ring order.
 	const ondrawn = vi.fn();
-	const screen = mount({ ondrawn, bufferM: 800 });
+	const screen = await mount({ ondrawn, bufferM: 800 });
 
 	await screen.getByRole('button', { name: /draw a box/i }).click();
 	await expect.poll(() => state.finish).not.toBeNull();
@@ -109,7 +109,7 @@ test('a finished box becomes an ordered bbox region, not GeoJSON', async () => {
 
 test('a finished outline stays GeoJSON', async () => {
 	const ondrawn = vi.fn();
-	const screen = mount({ ondrawn });
+	const screen = await mount({ ondrawn });
 
 	await screen.getByRole('button', { name: /draw an outline/i }).click();
 	await expect.poll(() => state.finish).not.toBeNull();
@@ -125,7 +125,7 @@ test('a finished outline stays GeoJSON', async () => {
 });
 
 test('leaving draw mode tears the engine down', async () => {
-	const screen = mount();
+	const screen = await mount();
 
 	await screen.getByRole('button', { name: /draw a box/i }).click();
 	await expect.poll(() => state.finish).not.toBeNull();
@@ -135,7 +135,7 @@ test('leaving draw mode tears the engine down', async () => {
 });
 
 test('switching tools re-selects the mode rather than stacking engines', async () => {
-	const screen = mount();
+	const screen = await mount();
 
 	await screen.getByRole('button', { name: /draw a box/i }).click();
 	await expect.poll(() => state.started).toBe(1);
@@ -150,7 +150,7 @@ test('a basemap swap re-attaches the engine instead of leaving it dead', async (
 	// The adapter registers no `style.load` listener of its own, so a theme flip
 	// mid-draw wipes its layers and the tool goes on looking active.
 	const map = fakeMap();
-	const screen = mount({ map });
+	const screen = await mount({ map });
 
 	await screen.getByRole('button', { name: /draw a box/i }).click();
 	await expect.poll(() => state.started).toBe(1);
@@ -163,7 +163,7 @@ test('a basemap swap re-attaches the engine instead of leaving it dead', async (
 });
 
 test('the tools are inert until a map exists', async () => {
-	const screen = mount({ map: undefined });
+	const screen = await mount({ map: undefined });
 
 	const button = screen.getByRole('button', { name: /draw a box/i });
 	expect((button.element() as HTMLButtonElement).disabled).toBe(true);

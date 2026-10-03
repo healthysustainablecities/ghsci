@@ -39,7 +39,7 @@ beforeEach(() => {
 test('shows progress and says plainly that it cannot be cancelled', async () => {
 	// A half-deleted account cannot be un-deleted, so the UI must not imply
 	// otherwise — and must not offer a control that would be a lie.
-	const screen = render(UserDeletionProgress, { operationId: 'op-1' });
+	const screen = await render(UserDeletionProgress, { operationId: 'op-1' });
 
 	await expect.element(screen.getByText('Deleting projects')).toBeInTheDocument();
 	await expect.element(screen.getByText('1 of 3 projects')).toBeInTheDocument();
@@ -56,7 +56,7 @@ test('a blocked operation reads as WAITING, not as a failure', async () => {
 		detail: 'ProjectInUseError: held by PID 4711'
 	};
 
-	const screen = render(UserDeletionProgress, { operationId: 'op-1' });
+	const screen = await render(UserDeletionProgress, { operationId: 'op-1' });
 
 	await expect.element(screen.getByText(/Waiting for a workflow/)).toBeInTheDocument();
 	await expect.element(screen.getByText(/nothing is stuck/)).toBeInTheDocument();
@@ -71,7 +71,7 @@ test('only a terminal failure offers Retry, and it calls resume', async () => {
 		detail: 'PermissionError: Permission denied'
 	};
 
-	const screen = render(UserDeletionProgress, { operationId: 'op-1' });
+	const screen = await render(UserDeletionProgress, { operationId: 'op-1' });
 
 	await expect.element(screen.getByText(/Permission denied/)).toBeInTheDocument();
 	await screen.getByRole('button', { name: 'Retry' }).click();
@@ -84,7 +84,7 @@ test('only a terminal failure offers Retry, and it calls resume', async () => {
 test('a completed deletion still renders — the record outlives the account', async () => {
 	mocks.deletion = { ...mocks.deletion, status: 'done', projects_deleted: 3 };
 
-	const screen = render(UserDeletionProgress, { operationId: 'op-1' });
+	const screen = await render(UserDeletionProgress, { operationId: 'op-1' });
 
 	await expect.element(screen.getByText('Deleted')).toBeInTheDocument();
 	await expect.element(screen.getByText('3 of 3 projects')).toBeInTheDocument();

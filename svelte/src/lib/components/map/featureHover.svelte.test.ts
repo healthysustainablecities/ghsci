@@ -67,7 +67,7 @@ describe('createFeatureHover', () => {
 		vi.stubGlobal('cancelAnimationFrame', () => {});
 
 		const { map, canvas, fire } = fakeMap([{ source: 'poi', id: 'a', properties: { name: 'X' } }]);
-		const screen = render(FeatureHoverHarness, {
+		const screen = await render(FeatureHoverHarness, {
 			map,
 			layerIds: ['poi:circle'],
 			sourceToSlug
@@ -96,7 +96,7 @@ describe('createFeatureHover', () => {
 		const { map, canvas, zoom, fire } = fakeMap([
 			{ source: 'mvt-grid_cell', id: 'cell-1', properties: {} }
 		]);
-		const screen = render(FeatureHoverHarness, {
+		const screen = await render(FeatureHoverHarness, {
 			map,
 			layerIds: ['grid_cell:fill'],
 			sourceToSlug,

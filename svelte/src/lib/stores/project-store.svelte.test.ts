@@ -8,6 +8,7 @@ vi.mock('#lib/api/client.js', () => ({
 }));
 
 import { flushSync } from 'svelte';
+import { expectConsoleOutput } from '#lib/test/consoleGuard.js';
 import {
 	projectCodenameFrom,
 	projectStore,
@@ -50,6 +51,7 @@ describe('ProjectStore autosave resilience', () => {
 	});
 
 	it('retries a transient save failure (network / 5xx) until it succeeds', async () => {
+		expectConsoleOutput(/Failed to autosave draft to API: .*boom/);
 		put
 			.mockResolvedValueOnce({ error: undefined, response: { status: 200 } })
 			.mockResolvedValueOnce({ error: { detail: 'boom' }, response: { status: 503 } })
@@ -70,6 +72,7 @@ describe('ProjectStore autosave resilience', () => {
 	});
 
 	it('does NOT retry a 4xx — the draft is rejected; the next edit re-attempts', async () => {
+		expectConsoleOutput(/Failed to autosave draft to API: .*bad/);
 		put
 			.mockResolvedValueOnce({ error: undefined, response: { status: 200 } })
 			.mockResolvedValueOnce({ error: { detail: 'bad' }, response: { status: 422 } });

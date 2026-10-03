@@ -12,7 +12,7 @@ import ProjectStateBlock from './ProjectStateBlock.svelte';
 const action = { label: 'Explore results', href: '/projects/p1/analysis' };
 
 test('region preview reuses the shared map preview in compact sizing', async () => {
-	const screen = render(ProjectRegionPreview, {
+	const screen = await render(ProjectRegionPreview, {
 		regionGeometry: { type: 'Point', coordinates: [0, 0] },
 		bufferGeometry: null,
 		bbox: [0, 0, 1, 1],
@@ -34,7 +34,7 @@ test('region preview reuses the shared map preview in compact sizing', async () 
 });
 
 test('the hero states identity, condition and exactly one next action', async () => {
-	const screen = render(ProjectOverviewHero, {
+	const screen = await render(ProjectOverviewHero, {
 		name: 'Las Palmas',
 		meta: ['Las Palmas de Gran Canaria', 'ES', '2026', '102 km²'],
 		condition: 'ok',
@@ -59,7 +59,7 @@ test('the hero states identity, condition and exactly one next action', async ()
 });
 
 test('with no study area the hero holds its height instead of showing a world view', async () => {
-	const screen = render(ProjectOverviewHero, {
+	const screen = await render(ProjectOverviewHero, {
 		name: 'Untitled',
 		meta: [],
 		condition: 'none',
@@ -81,7 +81,7 @@ test('with no study area the hero holds its height instead of showing a world vi
 // page did while the API was unreachable, cheerfully saying "Not run" about a
 // project with 55 computed indicators.
 test('the hero shows no condition until it has one', async () => {
-	const screen = render(ProjectOverviewHero, {
+	const screen = await render(ProjectOverviewHero, {
 		name: 'Las Palmas',
 		meta: ['ES', '2026'],
 		condition: 'none',
@@ -97,7 +97,7 @@ test('the hero shows no condition until it has one', async () => {
 });
 
 test('the state block summarises both outputs at a glance', async () => {
-	const screen = render(ProjectStateBlock, {
+	const screen = await render(ProjectStateBlock, {
 		title: 'Results are up to date',
 		stages: [
 			{
@@ -128,7 +128,7 @@ test('the state block summarises both outputs at a glance', async () => {
 });
 
 test('the state block explains why results went out of date', async () => {
-	const screen = render(ProjectStateBlock, {
+	const screen = await render(ProjectStateBlock, {
 		title: 'Results are out of date',
 		detail: 'Analysis shows which phases need to run again.',
 		reasons: ['The study area changed', 'The population source changed']
@@ -142,7 +142,7 @@ test('the state block explains why results went out of date', async () => {
 });
 
 test('the state block lists setup steps and marks the next one', async () => {
-	const screen = render(ProjectStateBlock, {
+	const screen = await render(ProjectStateBlock, {
 		title: 'Set up the project',
 		note: '1 of 4 required sections complete',
 		steps: [
@@ -179,7 +179,7 @@ test('the state block lists setup steps and marks the next one', async () => {
 // The Overview states; Analysis acts. No run control, and no progress bar with a
 // second denominator to disagree with the workflow bar's.
 test('the state block neither runs work nor re-reports progress', async () => {
-	const screen = render(ProjectStateBlock, {
+	const screen = await render(ProjectStateBlock, {
 		title: 'Computing indicators',
 		detail: 'The workflow continues in the background.',
 		note: '12 of 34 tasks · 35%'

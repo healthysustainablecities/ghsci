@@ -4,29 +4,29 @@ import { expect, test } from 'vitest';
 import InlineMessage from './InlineMessage.svelte';
 
 test('warning messages use alert semantics', async () => {
-	const screen = render(InlineMessage, {
+	const screen = await render(InlineMessage, {
 		variant: 'warning',
 		title: 'Study area required',
 		description: 'Define and update the study area.'
 	});
-	await expect.element(screen.getByRole('alert')).toHaveTextContent('Study area required');
+	await expect.element(screen.getByRole('alert')).toMatchTextContent('Study area required');
 	await expect
 		.element(screen.getByRole('alert'))
-		.toHaveTextContent('Define and update the study area.');
+		.toMatchTextContent('Define and update the study area.');
 });
 
 test('info messages use polite status semantics', async () => {
-	const screen = render(InlineMessage, {
+	const screen = await render(InlineMessage, {
 		variant: 'info',
 		title: 'Ready',
 		description: 'Settings are complete.'
 	});
-	await expect.element(screen.getByRole('status')).toHaveTextContent('Ready');
+	await expect.element(screen.getByRole('status')).toMatchTextContent('Ready');
 });
 
 test('the close button is opt-in and calls onDismiss', async () => {
 	let dismissed = 0;
-	const screen = render(InlineMessage, {
+	const screen = await render(InlineMessage, {
 		variant: 'error',
 		title: 'The analysis failed',
 		onDismiss: () => (dismissed += 1)
@@ -36,12 +36,12 @@ test('the close button is opt-in and calls onDismiss', async () => {
 });
 
 test('no close button without onDismiss', async () => {
-	const screen = render(InlineMessage, { title: 'Study area required' });
+	const screen = await render(InlineMessage, { title: 'Study area required' });
 	await expect.element(screen.getByRole('button', { name: 'Dismiss' })).not.toBeInTheDocument();
 });
 
 test('renders optional actions', async () => {
-	const screen = render(InlineMessage, {
+	const screen = await render(InlineMessage, {
 		title: 'Review source',
 		actionHref: '/settings/osm',
 		actionLabel: 'Open OSM'

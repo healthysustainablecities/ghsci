@@ -30,12 +30,12 @@ beforeEach(() => {
 	projectStore.config.sources.osm = null;
 });
 
-function mount() {
-	return render(Harness, { editor: OsmSourceEditor, client: new QueryClient() });
+async function mount() {
+	return await render(Harness, { editor: OsmSourceEditor, client: new QueryClient() });
 }
 
 test('OSM is mandatory — the section seeds a download/Geofabrik source on open', async () => {
-	mount();
+	await mount();
 	// The seeding effect runs on mount; poll until it lands.
 	await expect.poll(() => osm()).not.toBeNull();
 	expect(osm()).toMatchObject({
@@ -56,7 +56,7 @@ test('OSM is mandatory — the section seeds a download/Geofabrik source on open
 });
 
 test('changing the provider updates osm_extract_source only', async () => {
-	const screen = mount();
+	const screen = await mount();
 	await expect.poll(() => osm()).not.toBeNull();
 
 	await screen.getByRole('combobox', { name: /extract provider/i }).selectOptions('BBBike');
@@ -65,7 +65,7 @@ test('changing the provider updates osm_extract_source only', async () => {
 });
 
 test('selecting Upload sticks: provider hidden, dropzone shown, params cleared (regression)', async () => {
-	const screen = mount();
+	const screen = await mount();
 	await expect.poll(() => osm()).not.toBeNull();
 
 	await screen.getByRole('combobox', { name: /source/i }).selectOptions('upload');
@@ -95,7 +95,7 @@ test('a configured uploaded file re-shows its filename after reload', async () =
 			short_name: 'canary-islands.osm.pbf'
 		}
 	};
-	const screen = mount();
+	const screen = await mount();
 
 	await expect.element(screen.getByText('canary-islands.osm.pbf')).toBeInTheDocument();
 	// And it offers a Replace action (FileUploadField's uploaded state).
@@ -103,7 +103,7 @@ test('a configured uploaded file re-shows its filename after reload', async () =
 });
 
 test('a fresh upload persists the filename into metadata.short_name', async () => {
-	const screen = mount();
+	const screen = await mount();
 	await expect.poll(() => osm()).not.toBeNull();
 	await screen.getByRole('combobox', { name: /source/i }).selectOptions('upload');
 

@@ -34,14 +34,21 @@ npm run profile:bundle
 node scripts/profile-bundle.mjs --json
 ```
 
-The profiler reads SvelteKit's generated node map and Vite client manifest,
-verifies that every declared node still maps to the expected route, recursively
-deduplicates its static imports and compresses the emitted bytes. It includes the
-application entry and ancestor layouts. It excludes other route entries that the
-router can load later. For each direct feature-level dynamic import it also
-reports the incremental raw, gzip and Brotli bytes needed to activate that
-feature, excluding files already present in the route's initial graph. This makes
-an activation boundary auditable: a higher deferred-entry count alone is not a
+The profiler reads SvelteKit's own build output.
+`.svelte-kit/output/server/manifest-full.js` lists every route with the nodes
+(layouts and page) it renders. Each node module exports `imports` and
+`stylesheets`, which are the files SvelteKit preloads for it. A route's initial
+graph is therefore exactly what SvelteKit loads for it: the application entry,
+the ancestor layouts and the page. Other routes the router can load later are
+excluded. Every route is measured, and no node numbers are kept in the script.
+These files are SvelteKit internals, so a changed shape throws instead of
+reporting zero. `--root <dir>` profiles another checkout's build, which is how
+the gate measures the merge base.
+
+For each feature-level dynamic import reachable from that graph, the profiler
+also reports the incremental raw, gzip and Brotli bytes needed to activate it.
+Files already in the route's initial graph are excluded. This makes an
+activation boundary auditable: a higher deferred-entry count alone is not a
 performance result.
 
 Feature boundaries use the shared `DeferredComponent` host. It activates only
@@ -58,16 +65,35 @@ candidate under the same Node major in one CI job; a stored report from another
 machine is evidence, not a relative gate.
 The companion
 [`baselines/frontend-phase0-94c9bb8684c0.md`](baselines/frontend-phase0-94c9bb8684c0.md)
-records the pre-fixture checks, warnings and structural observations. Browser
-evidence is now attached to every deterministic Playwright result as
-`browser-performance.json`; its paired automated WCAG evidence is
-`accessibility.json`.
+records the pre-fixture checks, warnings and structural observations.
+
+Every deterministic Playwright result carries two pieces of evidence. The
+journeys run on the production build, served the way nginx serves it.
+
+- `browser-performance.json` records:
+  - CLS, LCP and INP from `web-vitals`, with their attribution (the element
+    behind the largest shift, the LCP element, the slowest interaction);
+  - the Long Animation Frames, with the script behind each;
+  - navigation timing, request count, DOM size and heap;
+  - the commit and the fixture.
+- `accessibility.json` is the paired automated WCAG evidence.
 
 ## Initial budgets
 
 The first optimization programme uses both relative and absolute gates. Relative
 gates compare merge base and candidate on the same runner. Absolute budgets
 prevent a succession of individually small regressions.
+
+The canonical budgets are
+[`svelte/scripts/bundle-budgets.json`](../../svelte/scripts/bundle-budgets.json);
+the table below records where they came from. `frontend.yml` profiles both the
+change and its merge base (`HEAD^1`) on the same runner, and
+`scripts/bundle-budget.mjs` fails the job in two cases:
+
+- **Relative:** a route's initial graph grows by more than `maxGrowthPercent`
+  (5%) Brotli. An `approvals` entry (`route`, `maxGrowthPercent`, `reason`,
+  `pr`) records reviewed growth for one route.
+- **Absolute:** an `enforced` route exceeds its `brotliBytes`.
 
 | Surface | Phase-0 Brotli | First absolute budget |
 |---|---:|---:|
@@ -79,7 +105,8 @@ prevent a succession of individually small regressions.
 | Advanced configuration | 285.1 KiB | 170 KiB before editor activation |
 
 Absolute budgets remain targets until a surface first meets them; once met, its
-budget becomes a red gate. The regression gate applies throughout: no route may
+budget becomes a red gate (`enforced: true`). Today only Analysis, whose initial
+graph no longer includes the map, has met its budget. The regression gate applies throughout: no route may
 grow by more than 5% Brotli without an explicit architecture approval and
 updated evidence.
 
@@ -110,7 +137,7 @@ At the 75th percentile on the supported production device/network profile:
 
 - LCP ≤ 2.5 s;
 - INP ≤ 200 ms;
-- CLS ≤ 0.1;
+- CLS ≤ 0.1, which every deterministic journey is also held to;
 - no metric-switch main-thread task > 50 ms;
 - an obsolete values request begins cancellation within 100 ms of a new choice;
 - ten alternating metric switches do not produce monotonically retained heap;
@@ -137,7 +164,18 @@ An output that differs outside its contract does not receive a performance score
 
 - Required browser fixtures missing: **fail**, never skip.
 - Unexpected skipped product test: **fail**.
-- Serious or critical automated accessibility violation: **fail**.
+- A product test that passes only on retry: **fail**. The one retry exists to
+  record a trace.
+- Any automated WCAG 2.2 A/AA violation: **fail**. Impact ranks remediation
+  priority; it does not make a conformance failure optional.
+- A page error, or a console error not on the journey's reasoned allow-list:
+  **fail**.
+- An API call the deterministic fixture does not answer: **fail**. The page would
+  render it as an empty state, and the journey would pass without exercising it.
+- A journey's CLS above 0.1: **fail**.
+- A unit test that logs a console error or warning it did not declare with
+  `expectConsoleOutput`, or declares one that never appears: **fail**.
+- Any svelte-check or ESLint warning: **fail**.
 - Bundle regression above the active budget: **fail**.
 - Browser performance result without enough trials: inconclusive and **fail the
   qualification**, not necessarily the ordinary unit-test job.

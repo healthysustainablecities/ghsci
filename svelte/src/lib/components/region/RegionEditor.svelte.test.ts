@@ -14,10 +14,10 @@ function candidates(...items: Record<string, unknown>[]) {
 	return { data: { candidates: items, filtered_out: 0 }, error: undefined };
 }
 
-function mount(props: Record<string, unknown>) {
+async function mount(props: Record<string, unknown>) {
 	// The explicit `props:` form, because the harness has a prop OF THAT NAME —
 	// testing-library treats a bare `props` key as the whole prop bag.
-	return render(Harness, {
+	return await render(Harness, {
 		props: {
 			client: new QueryClient({ defaultOptions: { queries: { retry: false } } }),
 			editor: RegionEditor as never,
@@ -44,7 +44,7 @@ test('picking a candidate emits a pinned place region, carrying the buffer over'
 	const onregion = vi.fn();
 	// A project that deliberately collects no buffer: the pick must not quietly
 	// reset it to the 1600 m default.
-	const screen = mount({ region: { kind: 'bounds', buffer_m: 0 }, onregion });
+	const screen = await mount({ region: { kind: 'bounds', buffer_m: 0 }, onregion });
 
 	await screen.getByPlaceholder(/search for a city/i).fill('las palmas');
 	await screen.getByText('Las Palmas de Gran Canaria').click();
@@ -72,7 +72,7 @@ test('a candidate whose name does not contain the typed string still shows', asy
 			place_type: 'administrative'
 		})
 	);
-	const screen = mount({ region: null, onregion: vi.fn() });
+	const screen = await mount({ region: null, onregion: vi.fn() });
 
 	await screen.getByPlaceholder(/search for a city/i).fill('turin');
 
@@ -81,7 +81,7 @@ test('a candidate whose name does not contain the typed string still shows', asy
 
 test('searching does not start until the query is long enough', async () => {
 	post.mockResolvedValue(candidates());
-	const screen = mount({ region: null, onregion: vi.fn() });
+	const screen = await mount({ region: null, onregion: vi.fn() });
 
 	await screen.getByPlaceholder(/search for a city/i).fill('la');
 
@@ -91,7 +91,7 @@ test('searching does not start until the query is long enough', async () => {
 
 test('coordinates are validated before anything is emitted', async () => {
 	const onregion = vi.fn();
-	const screen = mount({ region: null, onregion });
+	const screen = await mount({ region: null, onregion });
 
 	await screen.getByRole('button', { name: /coordinates/i }).click();
 	// West/east reversed: the backend enforces the same rule, but a round trip to
@@ -117,7 +117,7 @@ test('coordinates are validated before anything is emitted', async () => {
 
 test('pasted geometry is sniffed as GeoJSON or WKT', async () => {
 	const onregion = vi.fn();
-	const screen = mount({ region: null, onregion });
+	const screen = await mount({ region: null, onregion });
 
 	await screen.getByRole('button', { name: /paste wkt or geojson/i }).click();
 	await screen
@@ -144,7 +144,7 @@ test('pasted geometry is sniffed as GeoJSON or WKT', async () => {
 
 test('geometry that starts like GeoJSON but does not parse is refused locally', async () => {
 	const onregion = vi.fn();
-	const screen = mount({ region: null, onregion });
+	const screen = await mount({ region: null, onregion });
 
 	await screen.getByRole('button', { name: /paste wkt or geojson/i }).click();
 	await screen.getByRole('textbox', { name: 'WKT or GeoJSON' }).fill('{ not json');
