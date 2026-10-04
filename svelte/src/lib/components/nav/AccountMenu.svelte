@@ -65,7 +65,7 @@
 				<div class="text-foreground truncate font-medium">{authStore.user.email}</div>
 				<div class="capitalize">{authStore.user.role}</div>
 			</div>
-			<DropdownMenu.Separator class="bg-border my-1 h-px" />
+			<DropdownMenu.Separator />
 			{#if authStore.isAdmin}
 				<DropdownMenu.Item
 					onSelect={() => goto('/admin')}
@@ -75,12 +75,14 @@
 					<span>Administration</span>
 				</DropdownMenu.Item>
 			{/if}
-			<DropdownMenu.Separator class="bg-border my-1 h-px" />
-			<div class="text-muted-foreground px-2 py-1.5 text-xs">Theme</div>
+			<DropdownMenu.Separator />
 			<DropdownMenu.RadioGroup
 				value={themeStore.mode}
 				onValueChange={(v) => themeStore.setMode(v as ThemeMode)}
 			>
+				<DropdownMenu.GroupHeading class="text-muted-foreground px-2 py-1.5 text-xs"
+					>Theme</DropdownMenu.GroupHeading
+				>
 				{#each THEMES as theme (theme.value)}
 					{@const Icon = theme.icon}
 					<DropdownMenu.RadioItem
@@ -97,7 +99,7 @@
 					</DropdownMenu.RadioItem>
 				{/each}
 			</DropdownMenu.RadioGroup>
-			<DropdownMenu.Separator class="bg-border my-1 h-px" />
+			<DropdownMenu.Separator />
 			<DropdownMenu.Item
 				onSelect={signOut}
 				disabled={signingOut}

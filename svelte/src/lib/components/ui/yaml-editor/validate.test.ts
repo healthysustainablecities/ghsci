@@ -48,6 +48,36 @@ describe('evaluateYaml', () => {
 // the normalisation, because the consumer fails SILENTLY without it: a surviving `#`
 // makes `parts[0] === '#'`, every section lookup misses, and the config page's
 // "N sections to complete" links all point at General instead of the real section.
+describe('parsing as PyYAML does', () => {
+	it('merges `<<` keys', () => {
+		const r = evaluateYaml('base: &b {buffer_m: 1600}\nregion:\n  <<: *b\n  kind: place\n');
+		expect(r.value).toEqual({
+			base: { buffer_m: 1600 },
+			region: { buffer_m: 1600, kind: 'place' }
+		});
+	});
+
+	it('reads an empty or comment-only document as nothing yet', () => {
+		for (const text of ['', '   \n', '# a comment only\n']) {
+			expect(evaluateYaml(text)).toEqual({
+				value: undefined,
+				valid: true,
+				errors: [],
+				parseError: false
+			});
+		}
+	});
+
+	it('refuses a second document', () => {
+		const r = evaluateYaml('a: 1\n---\nb: 2\n');
+		expect(r.parseError).toBe(true);
+	});
+
+	it('keeps a date-like scalar as the string it is', () => {
+		expect(evaluateYaml('when: 2025-01-01\n').value).toEqual({ when: '2025-01-01' });
+	});
+});
+
 describe('issue paths feed settingsGuideForConfigPath', () => {
 	const nested = {
 		type: 'object',

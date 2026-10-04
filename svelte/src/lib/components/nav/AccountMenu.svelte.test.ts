@@ -66,3 +66,12 @@ test('keeps the authenticated identity recoverable when logout fails', async () 
 	expect(mocks.goto).not.toHaveBeenCalled();
 	expect(mocks.toastError).toHaveBeenCalledWith('Session service is unavailable.');
 });
+
+test('the theme choices are a group named by their heading', async () => {
+	const screen = await render(AccountMenu);
+	await screen.getByRole('button', { name: 'Account' }).click();
+
+	const themes = screen.getByRole('group', { name: 'Theme' });
+	await expect.element(themes).toBeInTheDocument();
+	await expect.element(themes.getByRole('menuitemradio', { name: 'Dark' })).toBeInTheDocument();
+});
