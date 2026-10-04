@@ -73,6 +73,8 @@ jobs:
         env:
           GHSCI_E2E_MODE: qualification
           GHSCI_E2E_PORT: "4174"
+          # No GPU here: the runner's bounds, not a user device's (switching.spec.ts).
+          GHSCI_QUALIFICATION_PROFILE: runner
         run: |
           mkdir -p /tmp/ghsci-browser-suites.lockdir
           status=0
