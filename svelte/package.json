@@ -18,6 +18,7 @@
 		"test": "npm run test:unit -- --run",
 		"test:e2e": "playwright test",
 		"test:e2e:live": "GHSCI_E2E_MODE=live playwright test",
+		"test:e2e:qualification": "GHSCI_E2E_MODE=qualification playwright test",
 		"test:e2e:install": "playwright install chromium"
 	},
 	"devDependencies": {

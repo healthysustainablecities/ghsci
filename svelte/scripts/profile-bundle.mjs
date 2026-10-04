@@ -100,7 +100,12 @@ for (const route of manifest.routes) {
 
 function git(args) {
 	try {
-		return execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
+		// Quiet: the deploy box profiles a copy of svelte/ that is no checkout.
+		return execFileSync('git', args, {
+			cwd: root,
+			encoding: 'utf8',
+			stdio: ['ignore', 'pipe', 'ignore']
+		}).trim();
 	} catch {
 		return null;
 	}

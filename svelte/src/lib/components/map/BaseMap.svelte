@@ -111,6 +111,18 @@
 		return () => loaded.off('style.load', clear);
 	});
 
+	// The map's settle point, for the timing qualification (tests/e2e/qualification):
+	// MapLibre fires `idle` once every tile is loaded and the frame drawn, and a
+	// count on the container lets a test wait for the next one after an action.
+	$effect(() => {
+		if (!map) return;
+		const loaded = map;
+		let count = 0;
+		const onIdle = () => (loaded.getContainer().dataset.idleCount = String(++count));
+		loaded.on('idle', onIdle);
+		return () => loaded.off('idle', onIdle);
+	});
+
 	function layerName(sourceId: string): string {
 		const slug = sourceId.replace(/^mvt-/, '');
 		return CATALOG_BY_SLUG[slug]?.name ?? slug;

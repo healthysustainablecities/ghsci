@@ -10,10 +10,13 @@ vi.mock('#lib/api/client.js', () => ({
 // The values columns transport is a raw-fetch module (binary framing), not the
 // openapi client — mock it at the module seam and keep driving it from the same
 // Record fixtures via `wireGet`.
-const { fetchColumns } = vi.hoisted(() => ({ fetchColumns: vi.fn() }));
+const { fetchColumns, fetchSummary } = vi.hoisted(() => ({
+	fetchColumns: vi.fn(),
+	fetchSummary: vi.fn()
+}));
 vi.mock('#lib/api/valuesTransport.js', () => ({
 	fetchValueColumns: fetchColumns,
-	fetchValueSummary: fetchColumns
+	fetchValueSummary: fetchSummary
 }));
 const { goto, replaceState } = vi.hoisted(() => ({ goto: vi.fn(), replaceState: vi.fn() }));
 vi.mock('$app/navigation', () => ({ goto, replaceState }));
@@ -318,6 +321,21 @@ function wireGet(
 		const pending = opts.valuesPromiseByRsid?.[rsid];
 		if (pending) return pending.then((record) => toColumns(rsid, record));
 		return Promise.resolve(toColumns(rsid, opts.valuesByRsid?.[rsid] ?? opts.values ?? {}));
+	});
+	// The bounded distribution, here simply the sorted values.
+	fetchSummary.mockImplementation((_projectId: string, rsid: string) => {
+		const values = Float64Array.from(
+			Object.values(opts.valuesByRsid?.[rsid] ?? opts.values ?? {})
+		).sort();
+		return Promise.resolve({
+			representation: 'summary',
+			resultSetId: rsid,
+			indicatorSlug: 'x',
+			grain: 'grid_cell',
+			count: values.length,
+			finiteCount: values.length,
+			values
+		});
 	});
 }
 
@@ -649,6 +667,32 @@ test('nothing is painted until the values arrive, then they are applied to the m
 
 	resolveValues({ c0: 1000, c1: 3000 });
 	await expect.element(screen.getByTestId('results-map')).toHaveAttribute('data-value-count', '2');
+});
+
+test('a grid too big to join fetches an unbaked metric as a summary and paints nothing', async () => {
+	// Over the GeoJSON transport's 15k cells the server serves the grid as tiles,
+	// and a metric those tiles lack is not joined by feature-state (ADR 0012).
+	const tiledGrid = {
+		...gridLayer,
+		transport: 'mvt',
+		geojson_url: null,
+		tile_url_template: '/t/{z}/{x}/{y}.mvt',
+		baked_indicators: []
+	};
+	wireGet(manifest({ has_data: true, data_state: 'current', layers: [tiledGrid] }), {
+		indicators: [densityItem],
+		values: { c0: 1000, c1: 3000 }
+	});
+	const screen = await render(Harness, { client: new QueryClient() });
+
+	await expect
+		.element(screen.getByTestId('results-map'))
+		.toHaveAttribute('data-paint-unavailable', 'true');
+	await expect
+		.element(screen.getByTestId('results-legend'))
+		.toMatchTextContent(/not in the map tiles yet/);
+	expect(fetchSummary).toHaveBeenCalled();
+	expect(fetchColumns).not.toHaveBeenCalled();
 });
 
 test('switching metrics keeps the previous map frame (dimmed), then swaps atomically', async () => {

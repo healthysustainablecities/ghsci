@@ -1,0 +1,92 @@
+name: Frontend qualification
+
+# The timing qualification (docs/architecture/26_FRONTEND_PERFORMANCE.md, browser
+# budgets): metric switches on generated grids, judged over five trials each. The
+# durations it judges mean something only as a distribution on a known machine,
+# so it runs nightly on the self-hosted runner rather than on every PR.
+on:
+  schedule:
+    - cron: "17 2 * * *"
+  workflow_dispatch:
+
+# Read-only: nothing here writes to the repository.
+permissions:
+  contents: read
+
+concurrency:
+  group: frontend-qualification
+  cancel-in-progress: true
+
+env:
+  PYTHON_VERSION: "3.12"
+
+jobs:
+  qualify:
+    name: timing qualification
+    runs-on: ${{ fromJSON(vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: svelte
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+          cache: npm
+          cache-dependency-path: svelte/package-lock.json
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      # The grid generator builds its archives through the server's own tile code.
+      - name: Install the grid generator
+        working-directory: .
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e .
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install Playwright Chromium
+        run: npx playwright install chromium
+
+      # tippecanoe and tile-join are host tools (docs/DEPLOY.md). A missing one
+      # fails the generator, and so the run: the budgets are never skipped.
+      - name: Generate the qualification grids
+        working-directory: .
+        run: |
+          python scripts/make_grid_pmtiles_fixture.py --side 224 --cell-m 100 --out "$RUNNER_TEMP/grid-baked"
+          python scripts/make_grid_pmtiles_fixture.py --side 122 --cell-m 100 --out "$RUNNER_TEMP/grid-joinable"
+
+      # One Playwright run per grid, since the fixture reads its grid at load.
+      # Under the host-wide browser-suite lock (see deploy/release.sh), on a port
+      # of its own.
+      - name: Qualify (5 trials per grid)
+        env:
+          GHSCI_E2E_MODE: qualification
+          GHSCI_E2E_PORT: "4174"
+        run: |
+          mkdir -p /tmp/ghsci-browser-suites.lockdir
+          status=0
+          for grid in baked joinable; do
+            GHSCI_QUALIFICATION="$grid" GHSCI_GRID_FIXTURE_DIR="$RUNNER_TEMP/grid-$grid" \
+              flock /tmp/ghsci-browser-suites.lockdir \
+              npx playwright test --output "test-results/qualification-$grid" || status=1
+          done
+          exit "$status"
+
+      - name: Upload the qualification reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: qualification-reports
+          path: svelte/test-results/qualification-*/*/qualification-*.json
+          retention-days: 30

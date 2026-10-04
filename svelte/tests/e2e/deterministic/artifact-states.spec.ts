@@ -1,8 +1,10 @@
 import {
 	ARTIFACT_SCENARIOS,
 	FIXTURE_PROJECT_ID,
-	installArtifactFixture
+	installArtifactFixture,
+	UNBAKED_METRIC
 } from './artifact-fixtures';
+import type { Page } from '@playwright/test';
 import { expect, expectNoViolations, test } from './fixtures';
 
 for (const [name, scenario] of Object.entries(ARTIFACT_SCENARIOS)) {
@@ -54,31 +56,191 @@ test('the results map renders on a MapLibre canvas', async ({ page }) => {
 	await expect(page.getByText('The map failed to render')).toHaveCount(0);
 });
 
-test('a baked grid paints from a real PMTiles archive', async ({ page }) => {
-	const requests: string[] = [];
-	const ranges = new Set<string>();
-	await installArtifactFixture(page, ARTIFACT_SCENARIOS.current_tiles, requests);
+// Both transports: a grid drawn from GeoJSON as an input layer still has tiles,
+// and the results surface reads them, overview blocks included.
+for (const scenario of ['current', 'current_tiles'] as const) {
+	test(`a baked grid paints from a real PMTiles archive (${scenario})`, async ({ page }) => {
+		const requests: string[] = [];
+		const ranges = new Set<string>();
+		await installArtifactFixture(page, ARTIFACT_SCENARIOS[scenario], requests);
+		page.on('request', (request) => {
+			if (request.url().includes('/tile-archives/')) ranges.add(request.headers()['range'] ?? '');
+		});
+		await page.goto(`/projects/${FIXTURE_PROJECT_ID}/analysis`);
+		await expect(page.getByTestId('results-legend')).toBeVisible();
+
+		// The header and directory, then tile data: distinct byte ranges of ONE archive.
+		await expect.poll(() => ranges.size).toBeGreaterThanOrEqual(2);
+		expect(requests.some((request) => request.includes('format=arrays'))).toBe(false);
+		expect(requests.some((request) => request.includes('/feature-ids'))).toBe(false);
+		expect(requests.some((request) => request.includes('/tiles/grid_cell/'))).toBe(false);
+
+		// At the native zoom the cells are the real ones, and each reports the value
+		// the archive bakes into it.
+		await zoomToNativeCells(page);
+		const points = await probes(page);
+		expect(distinct(await hoverAt(page, 'Access to fresh food', points))).toEqual([10, 20, 30, 40]);
+
+		// Below it the grid is overview blocks: the legend says so, and no block
+		// presents one member cell's value as its own.
+		await page.keyboard.press('Minus');
+		await page.keyboard.press('Minus');
+		await expect(page.getByText('overview: blocks show averaged values')).toBeVisible();
+		expect(distinct(await hoverAt(page, 'Access to fresh food', points))).toEqual([]);
+	});
+}
+
+/** How many times the map has gone idle: every tile loaded, the frame drawn. */
+const mapIdles = (page: Page) =>
+	page.locator('.maplibregl-map').getAttribute('data-idle-count').then(Number);
+
+test('with Population on, a zoom fetches each archive range once', async ({ page }) => {
+	const ranges: string[] = [];
+	await installArtifactFixture(page, ARTIFACT_SCENARIOS.current_tiles);
 	page.on('request', (request) => {
-		if (request.url().includes('/tile-archives/')) ranges.add(request.headers()['range'] ?? '');
+		if (request.url().includes('/tile-archives/')) ranges.push(request.headers()['range'] ?? '');
 	});
 	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/analysis`);
 	await expect(page.getByTestId('results-legend')).toBeVisible();
 
-	// The header and directory, then tile data: distinct byte ranges of ONE archive.
-	await expect.poll(() => ranges.size).toBeGreaterThanOrEqual(2);
-	expect(requests.some((request) => request.includes('format=arrays'))).toBe(false);
-	expect(requests.some((request) => request.includes('/feature-ids'))).toBe(false);
-	expect(requests.some((request) => request.includes('/tiles/grid_cell/'))).toBe(false);
+	// The input grid reads the same archive through a source of its own.
+	let idles = await mapIdles(page);
+	const tool = page.getByRole('button', { name: 'Input layers' });
+	if ((await tool.getAttribute('aria-expanded')) !== 'true') await tool.click();
+	await page.getByRole('checkbox', { name: 'Show Population' }).check();
+	await expect.poll(() => mapIdles(page)).toBeGreaterThan(idles);
 
-	// Below the native zoom the grid is overview blocks, and the legend says so;
-	// at it, the cells are the real ones and the note goes.
-	const overviewNote = page.getByText('overview: blocks show averaged values');
+	// A zoom step: both sources ask for the new tiles in the same frame. Wait for
+	// those requests, then for the idle after them: a map loading tiles fires no
+	// idle, so it is the zoom's, not one left over from the layer turning on.
+	ranges.length = 0;
 	await page.locator('canvas.maplibregl-canvas').click();
 	await page.keyboard.press('Equal');
-	await expect(overviewNote).toHaveCount(0);
-	await page.keyboard.press('Minus');
-	await page.keyboard.press('Minus');
-	await expect(overviewNote).toBeVisible();
+	await expect.poll(() => ranges.length).toBeGreaterThan(0);
+	idles = await mapIdles(page);
+	await expect.poll(() => mapIdles(page)).toBeGreaterThan(idles);
+	expect(ranges.filter((range, index) => ranges.indexOf(range) !== index)).toEqual([]);
+});
+
+async function pickMetric(page: Page, name: string): Promise<void> {
+	await page.getByRole('button', { name: 'Select indicator' }).click();
+	await page.getByRole('option', { name: new RegExp(name) }).click();
+}
+
+type Point = { x: number; y: number };
+
+/** Pointer positions in square rings around the map canvas's centre, `step` px
+ *  apart, nearest first. The grid sits around the study area's centre, which is
+ *  where the map frames it, so no camera math is needed. */
+async function probes(page: Page, rings = 6, step = 25): Promise<Point[]> {
+	const box = await page.locator('canvas.maplibregl-canvas').boundingBox();
+	if (!box) throw new Error('no map canvas');
+	const points: Point[] = [];
+	for (let ring = 0; ring <= rings; ring += 1) {
+		for (let dx = -ring; dx <= ring; dx += 1) {
+			for (let dy = -ring; dy <= ring; dy += 1) {
+				if (Math.max(Math.abs(dx), Math.abs(dy)) !== ring) continue;
+				points.push({
+					x: box.x + box.width / 2 + dx * step,
+					y: box.y + box.height / 2 + dy * step
+				});
+			}
+		}
+	}
+	return points;
+}
+
+/** The value the `metric` tooltip reports at each point, null where none shows.
+ *  Two frames per point: MapLibre handles the move, then the popup renders. */
+async function hoverAt(page: Page, metric: string, points: Point[]): Promise<(number | null)[]> {
+	const tooltip = page.getByTestId('feature-tooltip').filter({ hasText: metric });
+	const values: (number | null)[] = [];
+	for (const { x, y } of points) {
+		await page.mouse.move(x, y);
+		await page.evaluate(
+			() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
+		);
+		const text = (await tooltip.count()) ? await tooltip.locator('dd').first().textContent() : '';
+		const value = Number.parseFloat(text ?? '');
+		values.push(Number.isFinite(value) ? value : null);
+	}
+	return values;
+}
+
+const distinct = (values: (number | null)[]) =>
+	[...new Set(values.filter((value) => value !== null))].sort((a, b) => a - b);
+
+/** One zoom step in from the framed study area reaches native cells: the legend's
+ *  overview note goes. */
+async function zoomToNativeCells(page: Page): Promise<void> {
+	await page.locator('canvas.maplibregl-canvas').click();
+	await page.keyboard.press('Equal');
+	await expect(page.getByTestId('results-legend')).not.toContainText('overview');
+}
+
+test('a metric missing from a tiled grid is shown by its summary alone', async ({ page }) => {
+	const requests: string[] = [];
+	await installArtifactFixture(page, ARTIFACT_SCENARIOS.current_tiles, requests);
+	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/analysis`);
+	await expect(page.getByTestId('results-legend')).toBeVisible();
+
+	await pickMetric(page, UNBAKED_METRIC.name);
+	await expect(page.getByTestId('results-legend')).toContainText('not in the map tiles yet');
+	const unbaked = requests.filter((request) => request.includes(UNBAKED_METRIC.resultSetId));
+	expect(unbaked.length).toBeGreaterThan(0);
+	expect(unbaked.every((request) => request.includes('format=summary'))).toBe(true);
+	expect(requests.some((request) => request.includes('/feature-ids'))).toBe(false);
+});
+
+test('a grid small enough to join paints a metric its tiles lack', async ({ page }) => {
+	const requests: string[] = [];
+	await installArtifactFixture(page, ARTIFACT_SCENARIOS.current, requests);
+	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/analysis`);
+	await expect(page.getByTestId('results-legend')).toBeVisible();
+
+	await pickMetric(page, UNBAKED_METRIC.name);
+	await expect
+		.poll(() => requests.some((request) => request.includes('/feature-ids?grain=grid_cell')))
+		.toBe(true);
+	expect(
+		requests.some((request) =>
+			request.includes(`${UNBAKED_METRIC.resultSetId}/values?format=arrays`)
+		)
+	).toBe(true);
+	await expect(page.getByTestId('results-legend')).not.toContainText('not in the map tiles');
+
+	// At native zoom every cell reports a joined value, and it is that CELL's:
+	// the fixture gives cell i 25(i+1) joined and 10(i+1) baked, so the same
+	// pointer position must read exactly 2.5 times the baked value.
+	await zoomToNativeCells(page);
+	const points = await probes(page);
+	const joined = await hoverAt(page, UNBAKED_METRIC.name, points);
+	expect(distinct(joined)).toEqual([25, 50, 75, 100]);
+	await pickMetric(page, 'Access to fresh food');
+	const baked = await hoverAt(page, 'Access to fresh food', points);
+	const pairs = joined.flatMap((value, index) => {
+		const other = baked[index];
+		return value !== null && other !== null ? [[value, other] as const] : [];
+	});
+	expect(pairs.length).toBeGreaterThan(0);
+	for (const [joinedValue, bakedValue] of pairs) expect(joinedValue).toBe(2.5 * bakedValue);
+});
+
+test('hover survives a basemap switch', async ({ page }) => {
+	await installArtifactFixture(page, ARTIFACT_SCENARIOS.current_tiles);
+	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/analysis`);
+	await expect(page.getByTestId('results-legend')).toBeVisible();
+	await zoomToNativeCells(page);
+
+	const trigger = page.getByRole('button', { name: 'Change basemap style' });
+	await trigger.click();
+	await page.getByRole('menuitemradio', { name: 'Bright' }).click();
+	await trigger.click();
+	await expect(page.getByRole('menuitemradio', { name: 'Bright' })).toBeChecked();
+	await page.keyboard.press('Escape');
+
+	const points = await probes(page);
+	expect(distinct(await hoverAt(page, 'Access to fresh food', points))).toEqual([10, 20, 30, 40]);
 });
 
 test('switching metric cancels the request for the metric left behind', async ({ page }) => {
