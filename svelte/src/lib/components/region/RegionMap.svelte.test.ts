@@ -28,6 +28,7 @@ import RegionMap from './RegionMap.svelte';
 import { themeStore } from '#lib/stores/theme.svelte.js';
 
 let target: HTMLDivElement | undefined;
+const DRAW_POLL = { timeout: 10_000, interval: 250 };
 
 afterEach(() => {
 	target?.remove();
@@ -52,13 +53,15 @@ test('a box drawn on the real map comes back as an ordered bbox region', async (
 		await vi.waitUntil(() => document.querySelector<HTMLCanvasElement>('canvas.maplibregl-canvas'))
 	);
 	// terra-draw attaches asynchronously on first activation: retry the opening
-	// corner until the engine is listening, then close the box.
+	// corner until the engine is listening, then close the box. The CI runner
+	// renders without a GPU, where the first frame and the attach take seconds:
+	// the default one-second poll fit too few attempts there.
 	await expect
 		.poll(async () => {
 			await canvas.click({ position: { x: 100, y: 100 } });
 			await canvas.click({ position: { x: 300, y: 240 } });
 			return ondrawn.mock.calls.length;
-		})
+		}, DRAW_POLL)
 		.toBeGreaterThan(0);
 
 	const [region] = ondrawn.mock.calls[0];
@@ -76,6 +79,6 @@ test('a box drawn on the real map comes back as an ordered bbox region', async (
 			await canvas.click({ position: { x: 120, y: 120 } });
 			await canvas.click({ position: { x: 280, y: 220 } });
 			return ondrawn.mock.calls.length;
-		})
+		}, DRAW_POLL)
 		.toBeGreaterThan(1);
 });
