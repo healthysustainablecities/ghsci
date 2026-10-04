@@ -59,6 +59,7 @@
 	"try_again": "Try again",
 	"trying_again": "Trying again…",
 	"legend_overview_unbaked": "zoom in to see this indicator — overview blocks cannot show it",
+	"legend_not_in_tiles": "not in the map tiles yet — the legend and summary are exact",
 	"settings_breadcrumb_label": "Breadcrumb",
 	"settings_breadcrumb_overview": "Project overview",
 	"settings_breadcrumb_settings": "Settings",

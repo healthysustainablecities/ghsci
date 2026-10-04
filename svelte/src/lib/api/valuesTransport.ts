@@ -120,8 +120,9 @@ async function fetchOctets(
 
 // Decoded id lists are memoized per (project, grain, digest): the HTTP cache
 // dedupes the bytes across sessions, this dedupes the uuid-string decode
-// (~25 ms for 200k ids) across metric switches. Bounded by generations seen
-// in one page lifetime (a handful).
+// across metric switches. Only a joinable grid fetches ids, and that is one
+// small enough for the GeoJSON transport, so the cache holds at most
+// MAX_ID_LISTS × 15k ids.
 const MAX_ID_LISTS = 8;
 const idListCache = new Map<string, string[]>();
 

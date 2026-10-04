@@ -9,6 +9,7 @@ import {
 	layerFilter,
 	layerPaint,
 	paintLayerIds,
+	hoverNativeMinZoom,
 	resolveDisplayCutoff,
 	resolveLayerStyle,
 	sourceZoomRange,
@@ -364,5 +365,17 @@ describe('tileSourceUrls', () => {
 		]) {
 			expect(tileSourceUrls(l as LayerManifestEntry, 'http://h', null).length).toBe(1);
 		}
+	});
+});
+
+describe('hoverNativeMinZoom', () => {
+	it.each([
+		['mvt', 12, 12],
+		['mvt', null, null],
+		// A small grid drawn from GeoJSON is native at every zoom, though its tiles
+		// (read by the results surface) switch at 12.
+		['geojson', 12, null]
+	] as const)('%s with native_min_zoom %s hovers from %s', (transport, nativeMinZoom, expected) => {
+		expect(hoverNativeMinZoom({ transport, native_min_zoom: nativeMinZoom })).toBe(expected);
 	});
 });

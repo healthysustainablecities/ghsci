@@ -74,8 +74,8 @@
 
 {#if features.data}
 	<!-- promoteId='_id' keeps the boundary's hover/tooltip working (same key scheme
-	     as GeoJsonLayer). The SOLID boundary keeps the `region:line` id so Explore's
-	     interactiveLayerIds/paintLayerIds('region','line') hit-test is unchanged. -->
+	     as GeoJsonLayer). The SOLID boundary keeps the `region:line` id, which is
+	     what paintLayerIds('region', 'line') gives the hover controller. -->
 	<GeoJSONSource id="region" data={features.data} promoteId="_id">
 		<LineLayer
 			id="region:line"

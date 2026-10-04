@@ -1,6 +1,10 @@
 import { defineConfig, devices } from '@playwright/test';
 
 const live = process.env.GHSCI_E2E_MODE === 'live';
+// The timing qualification (tests/e2e/qualification): the deterministic fixtures on
+// a generated grid, judged over trials. Never retried here: the release gate
+// re-runs the whole qualification once instead.
+const qualification = process.env.GHSCI_E2E_MODE === 'qualification';
 // The deterministic tier runs on the production build, on its own port, so a dev
 // server left running on 5180 is never mistaken for the build under test.
 const e2ePort = Number(process.env.GHSCI_E2E_PORT ?? (live ? '5180' : '4173'));
@@ -40,8 +44,8 @@ export default defineConfig({
 	forbidOnly: !!process.env.CI,
 	// One retry, so a failure leaves a trace. A test that then passes still fails
 	// the run: a flaky journey is a finding.
-	retries: process.env.CI ? 1 : 0,
-	failOnFlakyTests: !!process.env.CI,
+	retries: process.env.CI && !qualification ? 1 : 0,
+	failOnFlakyTests: !!process.env.CI && !qualification,
 	reporter: [
 		...(process.env.CI ? ([['github']] as const) : []),
 		['list'],
@@ -58,7 +62,13 @@ export default defineConfig({
 				{ name: 'setup', testMatch: /auth\.setup\.ts/ },
 				{
 					name: 'live-chromium',
-					testIgnore: [/auth\.setup\.ts/, /deterministic\//],
+					// Anchored at tests/e2e: the patterns match ABSOLUTE paths, so a bare
+					// directory name would also match a checkout named after it.
+					testIgnore: [
+						/auth\.setup\.ts/,
+						/tests\/e2e\/deterministic\//,
+						/tests\/e2e\/qualification\//
+					],
 					use: {
 						...devices['Desktop Chrome'],
 						storageState: 'test-results/.auth/state.json'
@@ -66,13 +76,21 @@ export default defineConfig({
 					dependencies: ['setup']
 				}
 			]
-		: [
-				{
-					name: 'deterministic-chromium',
-					testMatch: /deterministic\/.*\.spec\.ts/,
-					use: { ...devices['Desktop Chrome'] }
-				}
-			],
+		: qualification
+			? [
+					{
+						name: 'qualification-chromium',
+						testDir: 'tests/e2e/qualification',
+						use: { ...devices['Desktop Chrome'] }
+					}
+				]
+			: [
+					{
+						name: 'deterministic-chromium',
+						testDir: 'tests/e2e/deterministic',
+						use: { ...devices['Desktop Chrome'] }
+					}
+				],
 	// A remote target (GHSCI_E2E_BASE_URL) must NEVER fall back to launching a
 	// local server: if the deployment is down, that is the finding — not a reason
 	// to silently test something else. Live mode against localhost needs the dev

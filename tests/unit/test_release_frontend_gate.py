@@ -44,3 +44,15 @@ def test_the_browser_suite_shares_ci_s_lock() -> None:
     workflow = _RELEASE_SH.parents[1] / ".github" / "workflows" / "frontend.yml"
     assert lock in _RELEASE_SH.read_text()
     assert lock in workflow.read_text()
+
+
+def test_the_shipped_build_is_held_to_the_enforced_bundle_budgets() -> None:
+    # CI compares head against the merge base; the box has no base build, so it
+    # judges the absolute budgets, on the build it is about to ship.
+    script = _RELEASE_SH.read_text()
+    build = script.index("npm run build")
+    profile = script.index("node scripts/profile-bundle.mjs", build)
+    budget = script.index("node scripts/bundle-budget.mjs --head", profile)
+    digest = script.index("digesting the frontend")
+    assert build < profile < budget < digest
+    assert "--base" not in script[budget:digest]

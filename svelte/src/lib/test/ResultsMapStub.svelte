@@ -10,7 +10,8 @@
 		grain = '',
 		columns = null,
 		regionLoading = false,
-		visible = true
+		visible = true,
+		paintUnavailable = false
 	}: {
 		pending?: boolean;
 		metricLabel?: string;
@@ -18,6 +19,7 @@
 		columns?: ValueColumns | ValueSummary | null;
 		regionLoading?: boolean;
 		visible?: boolean;
+		paintUnavailable?: boolean;
 	} = $props();
 </script>
 
@@ -29,4 +31,5 @@
 	data-value-count={columns?.finiteCount ?? 0}
 	data-region-loading={regionLoading ? 'true' : 'false'}
 	data-visible={visible ? 'true' : 'false'}
+	data-paint-unavailable={paintUnavailable ? 'true' : 'false'}
 ></div>

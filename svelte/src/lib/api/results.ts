@@ -23,9 +23,9 @@ export type ResultValues = ValueColumns | ValueSummary;
 export function resultValuesQuery(
 	projectId: () => string,
 	resultSetId: () => string | null,
-	/** Whether the caller needs the feature-id sidecar. False for a metric baked
-	 *  into the tiles (the map paints from the tile, nothing is joined by id) and
-	 *  for the single-row city figure. */
+	/** Whether the caller needs the feature-id sidecar: only to join values onto
+	 *  the tiles by id. False for a metric baked into the tiles, for a grid too
+	 *  big to join, and for the single-row city figure. */
 	withIds: () => boolean,
 	mode: () => 'columns' | 'summary' = () => 'columns',
 	minimum: () => number | null = () => null

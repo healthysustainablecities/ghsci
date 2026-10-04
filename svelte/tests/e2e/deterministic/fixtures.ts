@@ -40,13 +40,13 @@ const CLS_BUDGET = 0.1;
 
 // The IIFE build declares a `webVitals` var. Playwright runs an init script in
 // a scope of its own, so the global has to be assigned explicitly.
-const WEB_VITALS =
+export const WEB_VITALS =
 	readFileSync(
 		fileURLToPath(import.meta.resolve('web-vitals/attribution')).replace(/\.js$/, '.iife.js'),
 		'utf8'
 	) + '\nwindow.webVitals = webVitals;';
 
-const COMMIT =
+export const COMMIT =
 	process.env.GITHUB_SHA ?? execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
 
 /** A web-vitals report: the latest value for one metric on one page load. */

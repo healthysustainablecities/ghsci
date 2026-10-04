@@ -414,7 +414,9 @@ takes, because CI shares this box and two browser-mode suites at once collide.
 The lock is a directory because two users take it: `fs.protected_regular`
 refuses the `O_CREAT` open `flock` makes on another user's regular file in
 `/tmp`, while on a directory that open fails with `EISDIR` and `flock` retries
-it read-only.
+it read-only. The build itself is then held to the enforced absolute bundle
+budgets in `svelte/scripts/bundle-budgets.json`; the box has no merge-base build,
+so the relative growth check stays CI's.
 
 **That file is the repo's, and it is not a formality.** `switch.sh` installs the
 release's systemd units *and* `/etc/nginx/ghsci-app.conf` through it, so every
