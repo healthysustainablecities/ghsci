@@ -35,7 +35,14 @@
 		{/if}
 	{:then module}
 		{@const Implementation = module.default}
-		<Implementation {...props} />
+		<!-- A feature that throws while rendering fails in place, like one whose
+			 chunk failed to load: the rest of the page keeps working. -->
+		<svelte:boundary onerror={(error) => console.error(`${failureTitle}:`, error)}>
+			<Implementation {...props} />
+			{#snippet failed(error, reset)}
+				<RenderFailure title={failureTitle} {error} {reset} />
+			{/snippet}
+		</svelte:boundary>
 	{:catch error}
 		<RenderFailure title={failureTitle} {error} reset={activate} />
 	{/await}

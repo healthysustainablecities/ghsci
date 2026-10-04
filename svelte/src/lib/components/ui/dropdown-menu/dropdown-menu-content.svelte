@@ -7,11 +7,13 @@
 	import type { Snippet } from 'svelte';
 
 	let {
+		side = 'bottom',
 		align = 'end',
 		sideOffset = 4,
 		class: className,
 		children
 	}: {
+		side?: 'top' | 'right' | 'bottom' | 'left';
 		align?: 'start' | 'center' | 'end';
 		sideOffset?: number;
 		class?: string;
@@ -21,6 +23,7 @@
 
 <DropdownMenuPrimitive.Portal>
 	<DropdownMenuPrimitive.Content
+		{side}
 		{align}
 		{sideOffset}
 		data-slot="dropdown-menu-content"

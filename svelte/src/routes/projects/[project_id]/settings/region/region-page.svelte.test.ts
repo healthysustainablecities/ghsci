@@ -12,9 +12,7 @@ vi.mock('#lib/api/client.js', () => ({
 		GET: vi.fn().mockResolvedValue({ data: undefined, error: undefined, response: { status: 200 } })
 	}
 }));
-// Stub the map so the page renders without MapLibre/WebGL. The page mounts
-// RegionMap now, which owns the draw toolbar; stubbing MapPreview underneath it
-// would still pull in terra-draw's adapter.
+// Stub the map so the page renders without MapLibre/WebGL or terra-draw.
 vi.mock('#lib/components/region/RegionMap.svelte', async () => ({
 	default: (await import('#lib/test/MapPreviewStub.svelte')).default
 }));

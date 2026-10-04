@@ -1,4 +1,4 @@
-// Per-project Explore-map layer visibility, persisted to localStorage so a
+// Per-project input-layer visibility on the analysis map, persisted to localStorage so a
 // user's show/hide selection survives navigation + reload. This is display
 // state, NOT project config — it never touches the project draft/snapshot.
 //

@@ -26,9 +26,17 @@
 	import { analysisPanels } from '#lib/stores/analysisPanels.svelte.js';
 	import type { AnalysisWorkspace } from '#lib/analysis/workspace.js';
 	import IndicatorsSelector from '#lib/components/analysis/IndicatorsSelector.svelte';
+	import * as Toolbar from '#lib/components/ui/toolbar/index.js';
 	import { TOUR_ANCHORS } from '#lib/onboarding/tourAnchors.js';
 
 	let { workspace }: { workspace: AnalysisWorkspace } = $props();
+
+	// A toolbar of disclosure buttons, not tabs: each tool shows or hides the one
+	// panel beside the strip, and choosing the open tool again closes it, which a
+	// tab never does. The toolbar gives the strip one tab stop and arrow keys.
+	const uid = $props.id();
+	const panelId = `${uid}-panel`;
+	const toolId = (id: string) => `${uid}-tool-${id}`;
 
 	const open = $derived(analysisPanels.railOpen);
 	const panels = $derived(analysisPanelRegistry.filter((panel) => panel.isAvailable(workspace)));
@@ -80,8 +88,8 @@
 	>
 		<!-- The permanent tool strip. Present in every state, which is what makes the
 		 collapsed and expanded rails the same layout rather than two. -->
-		<div
-			role="tablist"
+		<Toolbar.Root
+			orientation="vertical"
 			aria-label="Analysis tools"
 			class="flex shrink-0 flex-row justify-center gap-1 border-b p-1.5 sm:w-12 sm:flex-col sm:justify-start sm:border-b-0 sm:border-r"
 		>
@@ -98,12 +106,12 @@
 				 panel beside them is the label, and `title` covers the other two icons
 				 without a box of our own. -->
 				<div class="group relative">
-					<button
-						type="button"
-						role="tab"
-						aria-selected={selected}
+					<Toolbar.Button
+						id={toolId(panel.id)}
+						aria-expanded={selected}
+						aria-controls={open ? panelId : undefined}
 						aria-label={panel.label}
-						aria-describedby={open ? undefined : `analysis-tool-${panel.id}`}
+						aria-describedby={open ? undefined : `${uid}-hint-${panel.id}`}
 						title={open ? panel.label : undefined}
 						onclick={() => selectTool(panel.id)}
 						data-testid={`rail-icon-${panel.id}`}
@@ -118,10 +126,10 @@
 						)}
 					>
 						<Icon class="size-4" />
-					</button>
+					</Toolbar.Button>
 					{#if !open}
 						<span
-							id={`analysis-tool-${panel.id}`}
+							id={`${uid}-hint-${panel.id}`}
 							role="tooltip"
 							class="bg-popover text-popover-foreground pointer-events-none absolute top-full left-1/2 z-50 mt-1.5 -translate-x-1/2 rounded-md border px-2 py-1 text-xs whitespace-nowrap opacity-0 shadow-md transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 sm:top-1/2 sm:left-full sm:mt-0 sm:ml-1.5 sm:-translate-x-0 sm:-translate-y-1/2"
 						>
@@ -130,7 +138,7 @@
 					{/if}
 				</div>
 			{/each}
-		</div>
+		</Toolbar.Root>
 
 		{#if open && activePanel}
 			{@const ActivePanel = activePanel.component}
@@ -141,9 +149,10 @@
 					</div>
 				{/if}
 				<div
+					id={panelId}
 					class="min-w-0 flex-1 overflow-y-auto p-3"
-					role="tabpanel"
-					aria-label={activePanel.label}
+					role="region"
+					aria-labelledby={toolId(activePanel.id)}
 					data-tour={TOUR_ANCHORS.panel}
 				>
 					<ActivePanel {workspace} />

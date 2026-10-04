@@ -25,6 +25,7 @@
 		// using this as the question label (e.g. "Origins with no population data").
 		missingLabel?: string;
 	} = $props();
+	const uid = $props.id();
 
 	function onValue(e: Event & { currentTarget: HTMLInputElement }) {
 		// Keep the last valid value on blank/non-numeric: the input only shows while
@@ -50,8 +51,8 @@
 
 <div class="space-y-2">
 	<div class="flex items-center justify-between gap-3">
-		<span class="text-sm font-medium">{label}</span>
-		<Switch checked={threshold.enabled} onCheckedChange={onToggle} />
+		<span id="{uid}-label" class="text-sm font-medium">{label}</span>
+		<Switch aria-labelledby="{uid}-label" checked={threshold.enabled} onCheckedChange={onToggle} />
 	</div>
 	{#if description}
 		<p class="text-muted-foreground text-xs">{description}</p>

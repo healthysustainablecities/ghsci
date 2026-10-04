@@ -8,6 +8,9 @@
 	import { projectStore, disabledThreshold } from '#lib/stores/project.svelte.js';
 	import { sourceMode } from '#lib/components/config/sourceMode.svelte.js';
 
+	// Ids that tie each switch to the visible text naming it.
+	const uid = $props.id();
+
 	// Population editor. Three SOURCE modes (mirrors the OSM editor's
 	// download/upload selector):
 	//  - upload   → an uploaded GeoTIFF (preset ghs_pop_2023a carries provenance)
@@ -152,12 +155,13 @@
 				{#if aggMethod === 'raster_pixels'}
 					<div class="flex items-center justify-between gap-3">
 						<div>
-							<span class="text-sm font-medium">Round to whole people</span>
+							<span id="{uid}-round" class="text-sm font-medium">Round to whole people</span>
 							<p class="text-muted-foreground text-xs">
 								Store rounded whole-person counts instead of raw fractional values.
 							</p>
 						</div>
 						<Switch
+							aria-labelledby="{uid}-round"
 							checked={pop.round_value ?? false}
 							onCheckedChange={(v) => (pop.round_value = v)}
 						/>

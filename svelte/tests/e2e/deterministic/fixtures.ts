@@ -10,6 +10,29 @@ import { fixtureIdOf, unhandledEndpointsOf } from './artifact-fixtures';
 // end-of-test audit and the mid-journey one cannot drift apart.
 const WCAG_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
 
+/** An axe audit of the page as it rests. axe reads colours as rendered, so text
+ *  mid-fade reports the contrast of one frame: a toast fading in measured 2.79:1 on
+ *  a slow runner, and passed on the retry. Every running, finite animation and
+ *  transition finishes first (looping spinners never do), within 5 s. */
+async function audit(page: Page) {
+	await page.evaluate(() =>
+		Promise.race([
+			Promise.all(
+				document
+					.getAnimations()
+					.filter(
+						(animation) =>
+							animation.playState === 'running' &&
+							animation.effect?.getComputedTiming().iterations !== Infinity
+					)
+					.map((animation) => animation.finished.catch(() => {}))
+			),
+			new Promise((settled) => setTimeout(settled, 5_000))
+		])
+	);
+	return new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
+}
+
 // The browser budget (docs/architecture/26_FRONTEND_PERFORMANCE.md). LCP and INP
 // are durations, so they are judged over trials by the qualification job. A
 // layout shift is a defect on any machine, so every journey is held to it.
@@ -140,7 +163,7 @@ export const test = base.extend<{ releaseEvidence: void }>({
 			await use();
 
 			if (!page.url().startsWith('http')) return;
-			const accessibility = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
+			const accessibility = await audit(page);
 			const cspViolations = await page.evaluate(
 				() => (window as unknown as { __ghsciCspViolations?: string[] }).__ghsciCspViolations ?? []
 			);
@@ -222,6 +245,6 @@ export { expect };
  *  picked from, or a disclosure panel that was closed again, is never looked at.
  *  Same rule set, so a violation found here fails for the same reason. */
 export async function expectNoViolations(page: Page, state: string): Promise<void> {
-	const result = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
+	const result = await audit(page);
 	expect(result.violations, `WCAG 2.2 A/AA violations (${state})`).toEqual([]);
 }

@@ -1,10 +1,9 @@
 <script lang="ts">
 	// The pipeline's produced layers, rendered INSIDE an existing BaseMap.
 	//
-	// Extracted from LayerMap so the Analysis workspace can draw input layers and
-	// indicator results in ONE map — following the same rule ArcGIS Map Viewer
-	// applies, where analysis output lands in the same Layers pane as its inputs.
-	// LayerMap is now just this plus a BaseMap of its own.
+	// The Analysis workspace draws input layers and indicator results in ONE map,
+	// the rule ArcGIS Map Viewer applies, where analysis output lands in the same
+	// Layers pane as its inputs.
 	//
 	// Vector layers are declared declaratively via svelte-maplibre-gl. Hovering a
 	// feature highlights it (feature-state) and — for layers with metadata (a static

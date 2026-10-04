@@ -1,8 +1,8 @@
 // The choropleth SCALE: classify a value array into interior breaks, then map them
 // to ramp colours → the ONE `ChoroplethScale` that drives the map `step` expression,
-// the legend swatches, and the histogram bars. Pure + framework-agnostic. This is the
+// and the legend swatches. Pure + framework-agnostic. This is the
 // single canonical builder (it replaced the former server-meta vs client-values
-// split), so every choropleth — Explore map, Results, legend — shares one code path
+// split), so every choropleth — the results map and its legend — shares one code path
 // and the map + legend can never drift.
 import { classify, type Classification } from './classification';
 

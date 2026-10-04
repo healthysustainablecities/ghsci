@@ -3,13 +3,13 @@
 	// pipeline read or fetched at ingest time (population rasters, OSM
 	// extracts, region files, GTFS feeds), with provenance (provider, license,
 	// citations, coverage, CRS, footprint, sha256, ingest run). Metadata only;
-	// exploring INGESTED data is the Explore map's job.
+	// exploring INGESTED data is the analysis map's job.
 	//
 	// Grouped by SOURCE rather than by file, because "what data is this project
 	// built on, and is it still good" is the question — the files under a source
 	// are an implementation detail of one answer. One card open at a time: that
-	// invariant is also what keeps a single MapPreview mounted (it owns fixed
-	// map source ids, so two at once collide).
+	// invariant is also what keeps a single map mounted, since every map holds a
+	// WebGL context and a browser allows a page only a handful.
 	import { Check, Copy, ExternalLink } from '@lucide/svelte';
 	import { problemMessage } from '#lib/api/submit.js';
 	import { projectStore } from '#lib/stores/project.svelte.js';
@@ -343,12 +343,11 @@
 
 						{#if isValidBbox(spatial?.bbox)}
 							<!-- Only ever one of these mounted: the accordion guarantees one open
-									 card, and MapPreview owns fixed map source ids. -->
+									 card, so one map and one WebGL context. -->
 							<MapPreview
 								regionGeometry={bboxRing(spatial.bbox)}
 								bbox={spatial.bbox}
 								interactive={false}
-								attribution="compact"
 								fit={{ padding: 24, maxZoom: 11 }}
 								class="min-h-0 h-48 overflow-hidden rounded-lg border"
 							/>

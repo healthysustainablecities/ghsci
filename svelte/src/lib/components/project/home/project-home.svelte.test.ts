@@ -21,10 +21,6 @@ test('region preview reuses the shared map preview in compact sizing', async () 
 	});
 
 	await expect.element(screen.getByTestId('map-stub')).toHaveClass(/h-52/);
-	// OpenFreeMap ships OSM attribution inside the style; 'hidden' removed it.
-	await expect
-		.element(screen.getByTestId('map-stub'))
-		.toHaveAttribute('data-attribution', 'compact');
 	await expect.element(screen.getByTestId('map-stub')).toHaveAttribute('data-interactive', 'false');
 	// Project-scoped, and required: the old default was the bare '/settings/region',
 	// a top-level route this app has never had.

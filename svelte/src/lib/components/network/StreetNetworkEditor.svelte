@@ -9,10 +9,14 @@
 	import { Label } from '#lib/components/ui/label/index.js';
 	import { SelectField } from '#lib/components/ui/select/index.js';
 	import { Switch } from '#lib/components/ui/switch/index.js';
+	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
 	import ThresholdControl from '#lib/components/settings/ThresholdControl.svelte';
 	import AdvancedSection from '#lib/components/settings/AdvancedSection.svelte';
 	import { numberOrNull } from '#lib/utils.js';
 	import type { StreetNetwork } from '#lib/stores/project.svelte.js';
+
+	// Ids that tie each switch to the visible text naming it.
+	const uid = $props.id();
 
 	// Seed the section for legacy drafts created before it existed, so the editor
 	// always has a concrete object to bind to (single source of truth for the
@@ -123,13 +127,14 @@
 
 					<div class="flex items-center justify-between gap-3">
 						<div>
-							<span class="text-sm font-medium">Clip origins to grid cells</span>
+							<span id="{uid}-clip" class="text-sm font-medium">Clip origins to grid cells</span>
 							<p class="text-xs text-muted-foreground">
 								Drop origins that fall outside every population grid cell — pair with a buffered
 								region to keep origins inside the analysis area.
 							</p>
 						</div>
 						<Switch
+							aria-labelledby="{uid}-clip"
 							checked={sp.clip_to_grid_cells ?? false}
 							onCheckedChange={(v) => (sp.clip_to_grid_cells = v)}
 						/>
@@ -154,7 +159,7 @@
 		<h3 class="text-md font-bold tracking-tight border-b pb-2">Topology</h3>
 
 		<label class="flex items-center gap-3 text-sm">
-			<input type="checkbox" class="h-4 w-4 rounded border-input" bind:checked={sn.simplify} />
+			<Checkbox bind:checked={sn.simplify} />
 			<span>
 				<span class="font-semibold">Simplify graph</span>
 				<span class="block text-xs text-muted-foreground">
@@ -165,7 +170,7 @@
 		</label>
 
 		<label class="flex items-center gap-3 text-sm">
-			<input type="checkbox" class="h-4 w-4 rounded border-input" bind:checked={sn.retain_all} />
+			<Checkbox bind:checked={sn.retain_all} />
 			<span>
 				<span class="font-semibold">Retain all components</span>
 				<span class="block text-xs text-muted-foreground">
@@ -207,7 +212,8 @@
 
 				<div class="flex items-center justify-between gap-3">
 					<div>
-						<span class="text-sm font-medium">Consolidate intersections</span>
+						<span id="{uid}-consolidate" class="text-sm font-medium">Consolidate intersections</span
+						>
 						<p class="text-xs text-muted-foreground">
 							Merge intersection nodes within the tolerance into one intersection before counting
 							(published GHSCI methodology). Off: every node where three or more streets meet
@@ -215,6 +221,7 @@
 						</p>
 					</div>
 					<Switch
+						aria-labelledby="{uid}-consolidate"
 						checked={sn.intersection_count_tolerance_m !== null}
 						onCheckedChange={(v) =>
 							(sn.intersection_count_tolerance_m = v ? DEFAULT_INTERSECTION_TOLERANCE_M : null)}

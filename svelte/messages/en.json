@@ -152,6 +152,5 @@
 	"region_draw_cancel": "Stop drawing",
 	"region_draw_hint_rectangle": "Click one corner on the map, then the opposite one.",
 	"region_draw_hint_polygon": "Click to place corners; click the first one again to close.",
-	"region_draw_done": "Drawn area applied.",
-	"region_map_fit": "Fit the map to the study area"
+	"region_draw_done": "Drawn area applied."
 }

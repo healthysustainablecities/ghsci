@@ -1,4 +1,5 @@
 import type { Page, Route } from '@playwright/test';
+import { readFileSync } from 'node:fs';
 import type { components } from '#lib/api/schema.js';
 
 export const FIXTURE_PROJECT_ID = '00000000-0000-4000-8000-000000000001';
@@ -34,6 +35,8 @@ export type ArtifactScenario = {
 	hasLayers: boolean;
 	hasRenderableResults: boolean;
 	hasComputedResults?: boolean;
+	/** How the manifest serves the grid: GeoJSON, or tiles from the PMTiles fixture. */
+	grid?: 'geojson' | 'mvt';
 	expectedHeading: RegExp;
 };
 
@@ -81,6 +84,15 @@ export const ARTIFACT_SCENARIOS = {
 		results: 'current',
 		hasLayers: true,
 		hasRenderableResults: true
+	}),
+	current_tiles: artifactScenario(/results are up to date/i, {
+		overall: 'current',
+		mapLayers: 'current',
+		indicators: 'current',
+		results: 'current',
+		hasLayers: true,
+		hasRenderableResults: true,
+		grid: 'mvt'
 	}),
 	settings_stale: artifactScenario(/results are out of date/i, {
 		overall: 'stale',
@@ -160,6 +172,80 @@ function framed(header: Record<string, unknown>, values: number[]): Buffer {
 	const length = Buffer.alloc(4);
 	length.writeUInt32LE(head.length);
 	return Buffer.concat([length, head, Buffer.from(new Float64Array(values).buffer)]);
+}
+
+/** The grid archive, built by scripts/make_grid_pmtiles_fixture.py the way the
+ *  server builds a baked grid, and its sidecar: the only source of the cells'
+ *  ids, centres and values. */
+export const GRID_FIXTURE = JSON.parse(
+	readFileSync(new URL('./fixtures/grid_cell.json', import.meta.url), 'utf8')
+) as {
+	bbox: [number, number, number, number];
+	native_min_zoom: number;
+	baked: string[];
+	cells: {
+		id: string;
+		row: number;
+		col: number;
+		center: [number, number];
+		values: Record<string, number>;
+	}[];
+};
+const GRID_ARCHIVE = readFileSync(new URL('./fixtures/grid_cell.pmtiles', import.meta.url));
+
+/** The grid's manifest entry, as `layers_service.py` builds it for each transport. */
+function gridLayer(transport: 'geojson' | 'mvt', baked: boolean) {
+	const base = `/api/v1/projects/${FIXTURE_PROJECT_ID}`;
+	return {
+		type_slug: 'grid_cell',
+		name: 'Population',
+		role: 'input',
+		transport,
+		count: GRID_FIXTURE.cells.length,
+		render_as: 'fill',
+		color: '#6366f1',
+		z_index: 1,
+		minzoom: 0,
+		maxzoom: transport === 'mvt' ? 14 : null,
+		native_min_zoom: transport === 'mvt' ? GRID_FIXTURE.native_min_zoom : null,
+		cluster: false,
+		default_visible: true,
+		scenario_aware: false,
+		choropleth_attribute: 'population_total',
+		baked_indicators: baked ? Object.values(BAKED_RESULT_SETS) : [],
+		geojson_url: transport === 'geojson' ? `${base}/layers/grid_cell/geojson` : null,
+		tile_url_template: transport === 'mvt' ? `${base}/tiles/grid_cell/{z}/{x}/{y}.mvt` : null,
+		pmtiles_url:
+			transport === 'mvt' ? `${base}/tile-archives/grid_cell.pmtiles?v=fixture-generation-1` : null
+	} satisfies components['schemas']['LayerManifestEntry'];
+}
+
+/** A `Range: bytes=a-b` read of the archive, answered the way a static server
+ *  answers it: 206 with the slice and its Content-Range. */
+function rangeRead(route: Route): Promise<void> {
+	const match = /bytes=(\d+)-(\d*)/.exec(route.request().headers()['range'] ?? '');
+	if (!match) {
+		return route.fulfill({
+			status: 200,
+			contentType: 'application/octet-stream',
+			body: GRID_ARCHIVE
+		});
+	}
+	const start = Number(match[1]);
+	const end = Math.min(
+		match[2] ? Number(match[2]) : GRID_ARCHIVE.length - 1,
+		GRID_ARCHIVE.length - 1
+	);
+	return route.fulfill({
+		status: 206,
+		contentType: 'application/octet-stream',
+		headers: {
+			'accept-ranges': 'bytes',
+			'content-range': `bytes ${start}-${end}/${GRID_ARCHIVE.length}`,
+			etag: '"fixture-generation-1"'
+		},
+		body: GRID_ARCHIVE.subarray(start, end + 1)
+	});
 }
 
 const installed = new WeakMap<Page, { fixture: string; unhandled: string[] }>();
@@ -275,27 +361,7 @@ export async function installArtifactFixture(
 				network_mode: 'walking'
 			});
 			const layerItems = scenario.hasLayers
-				? [
-						{
-							type_slug: 'grid_cell',
-							name: 'Population',
-							transport: 'geojson',
-							count: 4,
-							render_as: 'fill',
-							color: '#6366f1',
-							z_index: 1,
-							minzoom: 0,
-							cluster: false,
-							default_visible: true,
-							scenario_aware: false,
-							choropleth_attribute: 'population_total',
-							baked_indicators: scenario.hasRenderableResults
-								? Object.values(BAKED_RESULT_SETS)
-								: [],
-							geojson_url: `/api/v1/projects/${FIXTURE_PROJECT_ID}/layers/grid_cell/geojson`,
-							tile_url_template: null
-						}
-					]
+				? [gridLayer(scenario.grid ?? 'geojson', scenario.hasRenderableResults)]
 				: [];
 			return json(route, {
 				schema_version: 1,
@@ -361,27 +427,7 @@ export async function installArtifactFixture(
 				data_state: scenario.mapLayers,
 				last_run: null,
 				layers: scenario.hasLayers
-					? [
-							{
-								type_slug: 'grid_cell',
-								name: 'Population',
-								transport: 'geojson',
-								count: 4,
-								render_as: 'fill',
-								color: '#6366f1',
-								z_index: 1,
-								minzoom: 0,
-								cluster: false,
-								default_visible: true,
-								scenario_aware: false,
-								choropleth_attribute: 'population_total',
-								baked_indicators: scenario.hasRenderableResults
-									? Object.values(BAKED_RESULT_SETS)
-									: [],
-								geojson_url: `/api/v1/projects/${FIXTURE_PROJECT_ID}/layers/grid_cell/geojson`,
-								tile_url_template: null
-							}
-						]
+					? [gridLayer(scenario.grid ?? 'geojson', scenario.hasRenderableResults)]
 					: []
 			});
 		}
@@ -482,6 +528,9 @@ export async function installArtifactFixture(
 						]
 					: []
 			});
+		}
+		if (path === `/api/v1/projects/${FIXTURE_PROJECT_ID}/tile-archives/grid_cell.pmtiles`) {
+			return rangeRead(route);
 		}
 		if (path === '/api/v1/catalog/enums') return json(route, { countries: [] });
 		// The registry's lattices, as `GET /catalog/grids` lists them.

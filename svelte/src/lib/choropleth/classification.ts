@@ -1,7 +1,7 @@
 // Pure, framework-agnostic choropleth CLASSIFICATION: a value array → interior
 // class breaks under a chosen method + class count. No Svelte / MapLibre / colour —
-// this is the data→breaks step, reusable by ANY choropleth (Explore map, Results
-// map, legend, histogram). Colour mapping lives in `scale.ts` + `palettes.ts`; the
+// this is the data→breaks step, reusable by ANY choropleth (the results map and
+// its legend). Colour mapping lives in `scale.ts` + `palettes.ts`; the
 // MapLibre paint expressions live in `components/layers/paint.ts`. Methods sit in a
 // small registry so adding/removing one is local.
 import { quantileSorted } from 'd3-array';
