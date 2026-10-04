@@ -427,7 +427,7 @@ export class ProjectStore {
 		const pending = this.pending;
 		if (!pending) return;
 
-		let transient = false;
+		let transient: boolean;
 		try {
 			const { error, response } = await api.PUT('/api/v1/projects/{project_id}/draft', {
 				params: { path: { project_id: pending.id } },
