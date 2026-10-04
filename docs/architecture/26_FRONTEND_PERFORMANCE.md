@@ -186,8 +186,20 @@ It fails:
 Each case uploads a JSON report with the commit, grid, Chromium version, profile and
 every trial.
 
-It is not a release gate yet. Its budgets were set on a laptop GPU, and the runner
-renders with SwiftShader. Nightly results from the runner come first.
+The runner renders without a GPU on a shared server CPU, so it cannot judge budgets
+meant for a user's device. Its first run (2026-10-04) measured INP p75 280 ms on the
+baked grid and 288 ms on the joinable one. The joinable grid also had one blocking
+frame (~93 ms) per switch. Abort latency (15 ms) and heap were within budget.
+
+The nightly therefore runs with `GHSCI_QUALIFICATION_PROFILE=runner`:
+- INP p75 ≤ 400 ms;
+- at most one long animation frame per switch at p75.
+
+These bounds sit above that run with margin, and still catch a regression of that size.
+The device budgets above, INP ≤ 200 ms and no long frame, are the default. They apply to
+a run on a machine with a GPU.
+
+It is not a release gate: the runner's timings vary with the production load it shares.
 
 ## Correctness gate
 
