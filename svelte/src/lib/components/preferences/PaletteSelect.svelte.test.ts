@@ -1,4 +1,6 @@
+import { userEvent } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
+import { PALETTES } from '#lib/components/layers/palettes.js';
 import { beforeEach, expect, test } from 'vitest';
 import PaletteSelect from './PaletteSelect.svelte';
 import { prefsStore } from '#lib/stores/preferences.svelte.js';
@@ -37,4 +39,18 @@ test('renders palette previews as discrete class swatches', async () => {
 
 	expect(el.getAttribute('style')).toContain('repeat(7,');
 	expect(el.querySelectorAll('span')).toHaveLength(7);
+});
+
+test('arrow keys move the chosen palette with the focus', async () => {
+	const screen = await render(PaletteSelect);
+	const next = PALETTES[PALETTES.findIndex((p) => p.id === DEFAULT_PALETTE_ID) + 1];
+
+	await screen.getByTestId(`palette-${DEFAULT_PALETTE_ID}`).click();
+	await userEvent.keyboard('{ArrowDown}');
+
+	await expect
+		.element(screen.getByTestId(`palette-${next.id}`))
+		.toHaveAttribute('aria-checked', 'true');
+	await expect.element(screen.getByTestId(`palette-${next.id}`)).toHaveFocus();
+	expect(prefsStore.prefs.palette).toBe(next.id);
 });

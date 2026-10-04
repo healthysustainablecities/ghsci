@@ -21,10 +21,10 @@ for (const [name, scenario] of Object.entries(ARTIFACT_SCENARIOS)) {
 		await expect(page).toHaveTitle('GHSCI — Analysis');
 		const hasIndicators = scenario.hasRenderableResults || scenario.hasComputedResults === true;
 		await expect(page.getByTestId('indicator-selector')).toHaveCount(hasIndicators ? 1 : 0);
-		await expect(page.getByRole('tab', { name: 'City summary' })).toHaveCount(
+		await expect(page.getByRole('button', { name: 'City summary' })).toHaveCount(
 			scenario.hasComputedResults && !scenario.hasRenderableResults ? 1 : 0
 		);
-		await expect(page.getByRole('tab', { name: 'Input layers' })).toHaveCount(
+		await expect(page.getByRole('button', { name: 'Input layers' })).toHaveCount(
 			scenario.hasLayers ? 1 : 0
 		);
 	});
@@ -54,6 +54,33 @@ test('the results map renders on a MapLibre canvas', async ({ page }) => {
 	await expect(page.getByText('The map failed to render')).toHaveCount(0);
 });
 
+test('a baked grid paints from a real PMTiles archive', async ({ page }) => {
+	const requests: string[] = [];
+	const ranges = new Set<string>();
+	await installArtifactFixture(page, ARTIFACT_SCENARIOS.current_tiles, requests);
+	page.on('request', (request) => {
+		if (request.url().includes('/tile-archives/')) ranges.add(request.headers()['range'] ?? '');
+	});
+	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/analysis`);
+	await expect(page.getByTestId('results-legend')).toBeVisible();
+
+	// The header and directory, then tile data: distinct byte ranges of ONE archive.
+	await expect.poll(() => ranges.size).toBeGreaterThanOrEqual(2);
+	expect(requests.some((request) => request.includes('format=arrays'))).toBe(false);
+	expect(requests.some((request) => request.includes('/feature-ids'))).toBe(false);
+	expect(requests.some((request) => request.includes('/tiles/grid_cell/'))).toBe(false);
+
+	// Below the native zoom the grid is overview blocks, and the legend says so;
+	// at it, the cells are the real ones and the note goes.
+	const overviewNote = page.getByText('overview: blocks show averaged values');
+	await page.locator('canvas.maplibregl-canvas').click();
+	await page.keyboard.press('Equal');
+	await expect(overviewNote).toHaveCount(0);
+	await page.keyboard.press('Minus');
+	await page.keyboard.press('Minus');
+	await expect(overviewNote).toBeVisible();
+});
+
 test('switching metric cancels the request for the metric left behind', async ({ page }) => {
 	await installArtifactFixture(page, ARTIFACT_SCENARIOS.current);
 	// Hold the first metric's values so they are still in flight when the reader
@@ -81,6 +108,67 @@ test('switching metric cancels the request for the metric left behind', async ({
 	release();
 	// And the metric chosen instead still paints.
 	await expect(page.getByTestId('results-legend')).toBeVisible();
+});
+
+test('the analysis rail is a toolbar of disclosure buttons', async ({ page }) => {
+	await installArtifactFixture(page, ARTIFACT_SCENARIOS.current_without_map_results);
+	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/analysis`);
+
+	const tools = page.getByRole('toolbar', { name: 'Analysis tools' });
+	await expect(tools).toMatchAriaSnapshot(`
+		- toolbar "Analysis tools":
+		  - button "City summary" [expanded]
+		  - button "Input layers" [expanded=false]
+	`);
+	// The panel is named by the tool that opened it.
+	await expect(page.getByRole('region', { name: 'City summary' })).toBeVisible();
+
+	// One tab stop: the arrow keys move between the tools, and Enter opens one.
+	await page.getByRole('button', { name: 'City summary' }).focus();
+	await page.keyboard.press('ArrowDown');
+	await expect(page.getByRole('button', { name: 'Input layers' })).toBeFocused();
+	await page.keyboard.press('Enter');
+	await expect(tools).toMatchAriaSnapshot(`
+		- toolbar "Analysis tools":
+		  - button "City summary" [expanded=false]
+		  - button "Input layers" [expanded]
+	`);
+	await expect(page.getByRole('region', { name: 'Input layers' })).toBeVisible();
+});
+
+test('the basemap menu is a keyboard menu of radio items', async ({ page }) => {
+	await installArtifactFixture(page, ARTIFACT_SCENARIOS.current);
+	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/analysis`);
+	const trigger = page.getByRole('button', { name: 'Change basemap style' });
+
+	await trigger.focus();
+	await page.keyboard.press('Enter');
+	const menu = page.getByRole('menu');
+	await expect(menu).toMatchAriaSnapshot(`
+		- menu:
+		  - group "Basemap style":
+		    - menuitemradio "Dark" [checked=false]
+		    - menuitemradio "Positron" [checked]
+		    - menuitemradio "Bright" [checked=false]
+		    - menuitemradio "Liberty" [checked=false]
+		    - menuitemradio "Fiord" [checked=false]
+	`);
+	// The open menu is a state the end-of-test audit never sees.
+	await expectNoViolations(page, 'basemap menu open');
+
+	// Focus enters on the first style; two steps down is Bright.
+	await expect(page.getByRole('menuitemradio', { name: 'Dark' })).toBeFocused();
+	await page.keyboard.press('ArrowDown');
+	await page.keyboard.press('ArrowDown');
+	await page.keyboard.press('Enter');
+	await expect(menu).toHaveCount(0);
+	await expect(trigger).toBeFocused();
+
+	await page.keyboard.press('Enter');
+	await expect(page.getByRole('menuitemradio', { name: 'Bright' })).toBeChecked();
+	await page.keyboard.press('Escape');
+	await expect(menu).toHaveCount(0);
+	await expect(trigger).toBeFocused();
 });
 
 test('the application shell exposes locale, landmark, and keyboard bypass contracts', async ({

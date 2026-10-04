@@ -10,22 +10,28 @@ import { afterEach, expect, test, vi } from 'vitest';
 
 vi.mock('#lib/components/map/basemap.js', async (importOriginal) => {
 	const actual = await importOriginal<typeof import('#lib/components/map/basemap.js')>();
-	const emptyStyle = { version: 8, sources: {}, layers: [] };
+	// One empty style per theme, so a theme flip is a real style swap.
+	const emptyStyle = {
+		light: { version: 8, name: 'light', sources: {}, layers: [] },
+		dark: { version: 8, name: 'dark', sources: {}, layers: [] }
+	};
 	return {
 		...actual,
 		defaultBasemapStyleFor: (theme: 'light' | 'dark') => ({
 			...actual.defaultBasemapStyleFor(theme),
-			url: emptyStyle as unknown as string
+			url: emptyStyle[theme] as unknown as string
 		})
 	};
 });
 
 import RegionMap from './RegionMap.svelte';
+import { themeStore } from '#lib/stores/theme.svelte.js';
 
 let target: HTMLDivElement | undefined;
 
 afterEach(() => {
 	target?.remove();
+	themeStore.setMode('system');
 });
 
 test('a box drawn on the real map comes back as an ordered bbox region', async () => {
@@ -37,7 +43,7 @@ test('a box drawn on the real map comes back as an ordered bbox region', async (
 	const ondrawn = vi.fn();
 	await render(RegionMap, { target, props: { ondrawn } });
 
-	// Enabled once MapPreview hands over the live map.
+	// Enabled once the map exists.
 	const drawBox = page.getByRole('button', { name: 'Draw a box' });
 	await expect.element(drawBox).toBeEnabled();
 	await drawBox.click();
@@ -60,4 +66,16 @@ test('a box drawn on the real map comes back as an ordered bbox region', async (
 	const [west, south, east, north] = region.bbox;
 	expect(west).toBeLessThan(east);
 	expect(south).toBeLessThan(north);
+
+	// A theme flip swaps the basemap style, which takes every hand-added source and
+	// layer with it, terra-draw's included. A tool armed across the swap still draws.
+	await drawBox.click();
+	themeStore.setMode(themeStore.resolved === 'dark' ? 'light' : 'dark');
+	await expect
+		.poll(async () => {
+			await canvas.click({ position: { x: 120, y: 120 } });
+			await canvas.click({ position: { x: 280, y: 220 } });
+			return ondrawn.mock.calls.length;
+		})
+		.toBeGreaterThan(1);
 });

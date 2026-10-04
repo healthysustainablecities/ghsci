@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { FitBoundsOptions, Map as MlMap } from 'maplibre-gl';
+	import type { ControlPosition, FitBoundsOptions, Map as MlMap } from 'maplibre-gl';
 	import type { Snippet } from 'svelte';
 	import { AttributionControl, MapLibre } from 'svelte-maplibre-gl';
 	// MapLibre 6 runs its worker from a separate module; this points it at the
@@ -7,10 +7,12 @@
 	import 'svelte-maplibre-gl/vite';
 	import { AlertTriangle, Check, Crosshair, Map as MapIcon } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
+	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import { cn } from '#lib/utils.js';
 	import {
 		BASEMAP_CONFIG,
+		BASEMAP_ORIGIN,
 		defaultBasemapStyleFor,
 		OPENFREEMAP_STYLES,
 		type BasemapStyleOption
@@ -18,6 +20,8 @@
 	import { themeStore } from '#lib/stores/theme.svelte.js';
 	import { fitMapToBbox, isValidBbox, type MapBbox } from './mapCamera';
 	import { MapCamera } from './mapCamera.svelte';
+	import { classifyMapError } from './mapErrors';
+	import { CATALOG_BY_SLUG } from '#lib/components/layers/layerCatalog.js';
 
 	let {
 		map = $bindable(),
@@ -27,9 +31,14 @@
 		contentBounds = null,
 		fitOptions = {},
 		autoFit = false,
+		autoFitOptions,
+		refit = true,
 		fitKey = null,
 		reveal = false,
 		loading = false,
+		veilWhileLoading = false,
+		interactive = true,
+		attributionPosition = 'bottom-right',
 		showFitControl = false,
 		showStyleControl = false,
 		styleOptions = OPENFREEMAP_STYLES,
@@ -44,12 +53,25 @@
 		fitOptions?: FitBoundsOptions;
 		/** Auto-frame `contentBounds` once per `fitKey` (preserves user pan/zoom). */
 		autoFit?: boolean;
+		/** fitBounds options for that auto-framing; the camera's defaults otherwise. */
+		autoFitOptions?: FitBoundsOptions;
+		/** Auto-frame new bounds at all. Off for a boundary the user just drew: they
+		 *  are looking at the shape they made, and re-framing would pull the view
+		 *  out from under the cursor. The fit control still frames on request. */
+		refit?: boolean;
 		/** Stable identity of the framing target (e.g. project id). */
 		fitKey?: string | null;
 		/** Cover the map with an opaque curtain until the first frame settles. */
 		reveal?: boolean;
 		/** The framing target is still being fetched (gates the reveal fallback). */
 		loading?: boolean;
+		/** Once revealed, blur the map while `loading` again: a re-fetch keeps the
+		 *  map in view instead of hiding it behind the opaque curtain. */
+		veilWhileLoading?: boolean;
+		/** Allow pan and zoom. A preview that only depicts turns it off. */
+		interactive?: boolean;
+		/** Where the compact credit sits, clear of anything overlaid on the map. */
+		attributionPosition?: ControlPosition;
 		showFitControl?: boolean;
 		showStyleControl?: boolean;
 		styleOptions?: BasemapStyleOption[];
@@ -57,7 +79,8 @@
 		children?: Snippet;
 	} = $props();
 
-	let errorMessage = $state<string | null>(null);
+	// What the banner over the map says, and whether the next basemap load clears it.
+	let failure = $state<{ message: string; basemap: boolean } | null>(null);
 	// Style precedence: a pick from the style menu (session-local, never
 	// persisted) beats an explicit `style` prop, which beats the theme's default
 	// basemap. So the map opens on a canvas that matches the app theme and
@@ -66,27 +89,63 @@
 	const activeStyle = $derived(
 		userStyle ?? style ?? defaultBasemapStyleFor(themeStore.resolved).url
 	);
-	let styleMenuOpen = $state(false);
 	const hasContentBounds = $derived(isValidBbox(contentBounds));
+	const veiled = $derived(veilWhileLoading && loading);
 
 	// One-shot keyed framing + reveal-on-settle, shared with every map shell.
 	const camera = new MapCamera();
 	$effect(() => {
 		if (!autoFit) return;
-		camera.sync(map, contentBounds, fitKey, { loading });
+		camera.sync(map, refit ? contentBounds : null, fitKey, { loading, fit: autoFitOptions });
+	});
+	$effect(() => () => camera.dispose());
+
+	// A basemap that loads again (a style pick, a theme flip) takes its banner away.
+	$effect(() => {
+		if (!map) return;
+		const loaded = map;
+		const clear = () => {
+			if (failure?.basemap) failure = null;
+		};
+		loaded.on('style.load', clear);
+		return () => loaded.off('style.load', clear);
 	});
 
-	function onMapError(event: { error?: { message: string } }): void {
-		const message = event.error?.message ?? '';
-		const recoverableResourceError = /abort|cancel|fetch|glyph|sprite|source|tile|timed out/i.test(
-			message
-		);
-		if (recoverableResourceError) {
-			console.warn('Recoverable map resource error:', event.error ?? event);
-			return;
+	function layerName(sourceId: string): string {
+		const slug = sourceId.replace(/^mvt-/, '');
+		return CATALOG_BY_SLUG[slug]?.name ?? slug;
+	}
+
+	function onMapError(event: { error?: unknown; sourceId?: string }): void {
+		const action = classifyMapError(event, BASEMAP_ORIGIN);
+		if (action.kind === 'ignore') return;
+		if (action.kind === 'transient') {
+			console.warn('A map request failed; MapLibre asks again on the next render:', event.error);
+		} else if (action.kind === 'basemap') {
+			// A third party's outage, not a defect here: the app's data still draws.
+			console.warn('The basemap could not be loaded:', event.error);
+			failure = { message: 'The basemap could not be loaded.', basemap: true };
+		} else if (action.kind === 'layer') {
+			console.error(`Map source ${action.sourceId} failed:`, event.error);
+			failure = {
+				message: `The ${layerName(action.sourceId)} layer could not be loaded.`,
+				basemap: false
+			};
+		} else {
+			console.error('Map error:', event.error ?? event);
+			failure = { message: 'The map hit an error and may be incomplete.', basemap: false };
 		}
-		errorMessage = message || 'The basemap could not be loaded.';
-		console.error('Map error:', event.error ?? event);
+	}
+
+	// MapLibre's compact credit opens expanded and only minimizes on a resize, so a
+	// map that never resizes shows the full credit line over its content for good.
+	// Collapse it once: the credit stays one click away, which is what compact
+	// attribution is for.
+	function collapseAttribution(): void {
+		map
+			?.getContainer()
+			.querySelector('.maplibregl-ctrl-attrib.maplibregl-compact')
+			?.classList.remove('maplibregl-compact-show');
 	}
 
 	function fitContent(): void {
@@ -95,7 +154,6 @@
 
 	function chooseStyle(url: string): void {
 		userStyle = url;
-		styleMenuOpen = false;
 	}
 </script>
 
@@ -111,13 +169,15 @@
 		class="h-full w-full"
 		{center}
 		{zoom}
+		{interactive}
 		autoloadGlobalCss={false}
 		attributionControl={false}
 		onerror={onMapError}
+		onload={collapseAttribution}
 	>
 		<!-- The basemap style owns the map attribution. Project-source citations
 		     remain attached to their source records on the Data page. -->
-		<AttributionControl compact />
+		<AttributionControl compact position={attributionPosition} />
 		{@render children?.()}
 	</MapLibre>
 
@@ -128,19 +188,23 @@
 		     machine is shared (MapCamera); only this markup is shell-specific. -->
 		<div
 			class={cn(
-				'bg-card absolute inset-0 z-20 flex items-center justify-center transition-opacity duration-500',
-				camera.revealed ? 'pointer-events-none opacity-0' : 'opacity-100'
+				'absolute inset-0 z-20 flex items-center justify-center transition-all duration-500',
+				!camera.revealed && 'bg-card opacity-100',
+				camera.revealed && veiled && 'bg-background/50 pointer-events-none backdrop-blur-sm',
+				camera.revealed && !veiled && 'pointer-events-none opacity-0'
 			)}
 			role="status"
 			aria-live="polite"
-			aria-hidden={camera.revealed}
+			aria-hidden={camera.revealed && !veiled}
 			data-testid="map-curtain"
-			data-revealed={camera.revealed}
+			data-revealed={camera.revealed && !veiled}
 		>
-			<span class="text-muted-foreground flex items-center gap-2 text-sm font-medium">
-				<Spinner class="size-4" aria-hidden="true" />
-				Loading map…
-			</span>
+			{#if !camera.revealed || veiled}
+				<span class="text-muted-foreground flex items-center gap-2 text-sm font-medium">
+					<Spinner class="size-4" aria-hidden="true" />
+					Loading map…
+				</span>
+			{/if}
 		</div>
 	{/if}
 
@@ -167,56 +231,57 @@
 				{/if}
 
 				{#if showStyleControl}
-					<Button
-						variant="ghost"
-						size="icon-sm"
-						class="hover:bg-accent hover:text-accent-foreground"
-						onclick={() => (styleMenuOpen = !styleMenuOpen)}
-						aria-label="Change basemap style"
-						aria-expanded={styleMenuOpen}
-						title="Change basemap style"
-					>
-						<MapIcon />
-					</Button>
+					<!-- A menu of radio items (bits-ui): focus moves into it on open, the
+						 arrow keys walk the styles, Escape closes it, and focus returns to
+						 this button. It is portalled, so the map's overflow cannot clip it. -->
+					<DropdownMenu.Root>
+						<DropdownMenu.Trigger
+							class="hover:bg-accent hover:text-accent-foreground"
+							aria-label="Change basemap style"
+							title="Change basemap style"
+						>
+							<MapIcon />
+						</DropdownMenu.Trigger>
+						<DropdownMenu.Content
+							side="right"
+							align="center"
+							sideOffset={8}
+							class="bg-popover/95 w-36 rounded-lg p-1 shadow-xl shadow-black/30 backdrop-blur"
+						>
+							<DropdownMenu.RadioGroup
+								value={activeStyle}
+								onValueChange={chooseStyle}
+								aria-label="Basemap style"
+							>
+								{#each styleOptions as option (option.id)}
+									<DropdownMenu.RadioItem
+										value={option.url}
+										class="data-highlighted:bg-accent data-highlighted:text-accent-foreground flex h-8 w-full cursor-pointer items-center justify-between rounded-md px-2 text-sm"
+									>
+										{#snippet children({ checked })}
+											<span>{option.label}</span>
+											{#if checked}
+												<Check class="size-4" />
+											{/if}
+										{/snippet}
+									</DropdownMenu.RadioItem>
+								{/each}
+							</DropdownMenu.RadioGroup>
+						</DropdownMenu.Content>
+					</DropdownMenu.Root>
 				{/if}
 			</div>
-
-			{#if showStyleControl && styleMenuOpen}
-				<div
-					class="border-border bg-popover/95 text-popover-foreground w-36 overflow-hidden rounded-lg border p-1 shadow-xl shadow-black/30 backdrop-blur"
-					role="menu"
-					aria-label="Basemap style"
-				>
-					{#each styleOptions as option (option.id)}
-						<button
-							type="button"
-							class={cn(
-								'hover:bg-accent hover:text-accent-foreground flex h-8 w-full items-center justify-between rounded-md px-2 text-left text-sm transition-colors',
-								activeStyle === option.url && 'bg-accent'
-							)}
-							role="menuitemradio"
-							aria-checked={activeStyle === option.url}
-							onclick={() => chooseStyle(option.url)}
-						>
-							<span>{option.label}</span>
-							{#if activeStyle === option.url}
-								<Check class="size-4" />
-							{/if}
-						</button>
-					{/each}
-				</div>
-			{/if}
 		</div>
 	{/if}
 
-	{#if errorMessage}
+	{#if failure}
 		<div class="pointer-events-none absolute inset-x-3 top-3 z-10 flex justify-center">
 			<div
 				class="bg-card/95 text-card-foreground border-border flex max-w-md items-start gap-2 rounded-lg border px-3 py-2 text-sm shadow-lg backdrop-blur"
 				role="status"
 			>
 				<AlertTriangle class="text-muted-foreground mt-0.5 h-4 w-4 shrink-0" />
-				<span>Map tiles are temporarily unavailable.</span>
+				<span>{failure.message}</span>
 			</div>
 		</div>
 	{/if}

@@ -136,8 +136,8 @@ test('expanding a source reveals CRS, extent, citation — and exactly one map',
 	await expect
 		.element(screen.getByText(/Global High Resolution Population Denominators/))
 		.toBeInTheDocument();
-	// MapPreview owns fixed map source ids, so a second mounted instance would
-	// collide — the accordion is what prevents it.
+	// One map at a time, since each holds a WebGL context: the accordion is what
+	// keeps it to one.
 	await expect.element(screen.getByTestId('map-stub')).toBeInTheDocument();
 	expect(screen.getByTestId('map-stub').elements()).toHaveLength(1);
 

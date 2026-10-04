@@ -216,7 +216,7 @@ test('uploading a feed appends a COMPLETE entry — non-empty provenance, so the
 	expect(f.params.source_path).toBe('/uploads/x.zip');
 	expect(f.params.representative_date).toBe('20240515');
 	// The bug fix: every required metadata field is non-empty so SourceSelection
-	// validates and the Explore map is not blocked.
+	// validates.
 	expect(f.metadata.title).toBeTruthy();
 	expect(f.metadata.attribution).toBeTruthy();
 	expect(f.metadata.license).toBeTruthy();
