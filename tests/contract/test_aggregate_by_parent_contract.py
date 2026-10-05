@@ -38,7 +38,7 @@ from tests._support.backends import open_backend, open_project
 
 _NOW = datetime.now(UTC)
 # WKB(1 1) — a simple POINT(0 0); good enough for relationship contracts.
-_POINT_WKB = "01010000000000000000000000000000000000000000"
+_POINT_WKB = "010100000000000000000000000000000000000000"
 # WKB POLYGON((0 0, 1 0, 1 1, 0 1, 0 0)) — for parents
 _BOX_WKB = (
     "01030000000100000005000000"

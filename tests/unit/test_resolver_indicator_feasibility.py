@@ -27,6 +27,9 @@ from ghsci.orchestration.resolver import _resolve_schedulable_indicator_slugs
 from ghsci.storage.ids import ProjectId
 from tests._support.duckdb_backend import duckdb_backend
 
+# A 2 x 2 square grid cell.
+_CELL_WKB_HEX = "010300000001000000050000000000000000000000000000000000000000000000000000000000000000000040000000000000004000000000000000400000000000000040000000000000000000000000000000000000000000000000"
+
 pytestmark = pytest.mark.unit
 
 
@@ -155,11 +158,7 @@ def test_prior_observation_satisfies_input_when_loader_absent(
                 type_slug="grid_cell",
                 source_id=src.id,
                 ingestion_run_id=run_id,
-                geometry_wkb_hex="0103000000010000000500000000000000000000000000000000000000"
-                "00000000000000000000000000000040"
-                "0000000000004000000000000000400000000000000040"
-                "00000000000000000000000000000000"
-                "00000000000000000000000000000000",
+                geometry_wkb_hex=_CELL_WKB_HEX,
                 source_record_ref="cell-1",
                 valid_from=datetime.now(UTC),
             )
@@ -417,11 +416,7 @@ def test_indicator_run_args_schedules_from_prior_ingested_state(
                 type_slug="grid_cell",
                 source_id=src.id,
                 ingestion_run_id=run_id,
-                geometry_wkb_hex="0103000000010000000500000000000000000000000000000000000000"
-                "00000000000000000000000000000040"
-                "0000000000004000000000000000400000000000000040"
-                "00000000000000000000000000000000"
-                "00000000000000000000000000000000",
+                geometry_wkb_hex=_CELL_WKB_HEX,
                 source_record_ref="cell-1",
                 valid_from=datetime.now(UTC),
             )
