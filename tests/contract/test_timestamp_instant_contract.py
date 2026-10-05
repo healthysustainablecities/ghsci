@@ -29,7 +29,7 @@ pytestmark = pytest.mark.contract
 # A fixed instant, far from midnight in both hemispheres' offsets, so a shift of a
 # few hours cannot coincidentally land on the same wall-clock time.
 _INSTANT = datetime(2026, 8, 25, 7, 0, 0, tzinfo=UTC)
-_POINT = "01010000000000000000000000000000000000000000"
+_POINT = "010100000000000000000000000000000000000000"
 
 
 @pytest.mark.contract

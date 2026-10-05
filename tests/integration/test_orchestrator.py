@@ -54,6 +54,8 @@ def _project_config() -> ProjectConfig:
 # The 20×20 raster covering (0,0)→(1,1) ⇒ 400 grid cells, all in-region.
 _RASTER_KWARGS = {"shape": (20, 20), "origin": (0.0, 1.0), "pixel": 0.05}
 _BBOX = (0.0, 0.0, 1.0, 1.0)
+# A 2 x 2 square region.
+_SQUARE_WKB_HEX = "010300000001000000050000000000000000000000000000000000000000000000000000000000000000000040000000000000004000000000000000400000000000000040000000000000000000000000000000000000000000000000"
 
 
 @pytest.mark.integration
@@ -908,13 +910,7 @@ def test_parallel_dispatch_runs_independent_producers_concurrently_then_composit
                 type_slug="region",
                 source_id=src.id,
                 ingestion_run_id=IngestionRunId(_uuid4()),
-                geometry_wkb_hex=(
-                    "0103000000010000000500000000000000000000000000000000000000"
-                    "00000000000000000000000000000040"
-                    "0000000000004000000000000000400000000000000040"
-                    "00000000000000000000000000000000"
-                    "00000000000000000000000000000000"
-                ),
+                geometry_wkb_hex=_SQUARE_WKB_HEX,
                 source_record_ref="region-1",
                 valid_from=datetime.now(UTC),
             )

@@ -73,7 +73,7 @@ dependencies = [
     # <0.19: 0.19 moved quackosm.osm_extracts into the osmfinder package, and
     # loaders/builtins/osm.py imports its private _get_index_for_sources from
     # there. Port that before lifting the bound.
-    "quackosm>=0.17.0,<0.20",          # M8 PBF -> GeoParquet via DuckDB-spatial
+    "quackosm>=0.17.0,<0.19",          # M8 PBF -> GeoParquet via DuckDB-spatial
     # RUNTIME, not just test fixtures: OsmLoader clips large PBFs to the AOI
     # before QuackOSM parses them. QuackOSM reads the whole file via ST_READOSM
     # and filters in SQL, so a city inside a big national extract pays for the

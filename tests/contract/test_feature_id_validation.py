@@ -33,7 +33,7 @@ from ghsci.storage.interfaces.feature import FeatureWrite
 from tests._support.backends import open_backend, open_project
 
 _NOW = datetime.now(UTC)
-_POINT_WKB = "01010000000000000000000000000000000000000000"
+_POINT_WKB = "010100000000000000000000000000000000000000"
 
 # Enough rows to sit clearly above the production threshold, so the anti-join
 # branch is genuinely exercised rather than incidentally skipped.
