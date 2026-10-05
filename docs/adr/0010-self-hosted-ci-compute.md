@@ -155,3 +155,35 @@ exactly that regime.
 **Gate the deploy on a longer timeout / manual verification instead.** Rejected:
 it makes correctness a matter of operator discipline during the one activity —
 shipping — where discipline is least available.
+
+## Amendment — 2026-10-05: CI is the only code gate
+
+Decision 4 is **superseded**. Measured over 2–5 October, merge to production
+took 27–45 minutes, and most of it was the same checks run twice: CI ran Tier
+1–3, then `release.sh` ran lint, type-check, Tier 1–3 and the frontend's
+check/lint/vitest again — about 11.5 of the deploy's 14 minutes. Decision 4's
+premise was that CI might be unavailable while deploy was not; with both
+runners on the same box, that is no longer a state worth designing for, and a
+gate that runs twice is a cost paid on every merge.
+
+**Now:** `deploy.yml` hands `deploy.sh` the commit CI verified (the triggering
+push run's, or on a manual dispatch the newest successful push run on `main`),
+and `deploy.sh` ships `main`'s HEAD only if it is that commit. No verdict fails
+CLOSED — the property decision 4 was protecting, kept without the duplicate run:
+if CI cannot run, nothing ships. `release.sh` runs no tests; it verifies only the
+artifact (locked install, wheel self-sufficiency, smoke test), which CI never
+sees. The frontend and deploy-config checks moved into `ci.yml`, so the one
+verdict covers them; before this, deploy waited for neither.
+
+**What made that safe.** #480: the gate on the deploy box caught a bug CI had
+passed, because CI's persistent `~/.duckdb` already held what the code forgot to
+install. So CI's python job now installs the hash-locked pins into a fresh venv
+and runs with an empty `HOME` — colder than the gate it replaces.
+
+**Runners.** One CI runner ran every job in sequence. There are now three
+(`ghsci-ci-1..3`, same unprivileged user), each in a top-level `ci.slice` with
+`CPUWeight=20` against production's 100 and `OOMScoreAdjust=500`, with temp files
+on the big volume (`deploy/install-ci-runner.sh`). Timing judgements left the PR
+path for that reason — a ratio measured beside two other runners measures them —
+and the PR timing gate had in any case never run on the self-hosted runner.
+Indicator timing is nightly's; PRs keep the machine-independent correctness half.

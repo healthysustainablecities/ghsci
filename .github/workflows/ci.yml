@@ -1,10 +1,15 @@
 name: CI
 
-# Cadence per docs/architecture/15_TESTING.md "What this commits the project to":
-# - Every push: Tier 1+2+3 (< 10 min target, including geo-stack installation)
-# - Every PR:   + lint + type-check (≤ 5 min)
-# - Pre-merge:  + Tier 4 (≤ 15 min)
-# - Nightly:    + Tier 5 (≤ 30 min) — see nightly.yml
+# The ONE code gate (ADR 0010, amended 2026-10-05). deploy.yml ships main only
+# once this workflow has passed on that exact commit, and release.sh runs no
+# tests of its own — so nothing reaches production that this file did not check.
+#
+# - Every push and PR, in parallel:
+#     python         make lint type-check test-fast (Tier 1+2+3, DuckDB AND Postgres)
+#     frontend       svelte check, lint, vitest, deterministic journeys, build checks
+#     deploy-config  shell scripts, nginx config, systemd units, sudoers
+# - PRs also:        indicator certification (correctness, both editions)
+# - Nightly:         Tier 4 + 5 and indicator timing — see nightly.yml
 #
 # Python-only stack — no JVM step (per 05_DATA_PIPELINE.md "Multi-step
 # external loader: GtfsLoader" and 16_SECURITY_AND_DEPLOYMENT.md).
@@ -28,203 +33,29 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
+# Read-only: nothing here writes to the repository.
+permissions:
+  contents: read
+
 env:
   PYTHON_VERSION: "3.12"
-  # CI installs into the runner's python (no `.venv`), so point the Makefile's
-  # overridable `PY` at it — `make test-*` / `make lint` / `make type-check`
-  # then run the identical commands as local, without the `.venv/bin/` prefix.
+  # The install step puts its venv first on PATH, so the Makefile's overridable
+  # tool paths resolve into it — `make lint` / `type-check` / `test-*` then run
+  # the identical commands as local, without the `.venv/bin/` prefix.
   PY: python
-  # Same story for the import-linter console script `make lint` runs: the
-  # Makefile default points into .venv, CI's install puts it on PATH.
   LINT_IMPORTS: lint-imports
 
 jobs:
-  decorator-unit:
-    name: Tier 1+2 (decorator + unit)
-    runs-on: ${{ fromJSON(vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Set up Python
-        uses: actions/setup-python@v7
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-
-      - name: Cache pip
-        uses: actions/cache@v6
-        with:
-          path: ~/.cache/pip
-          key: ${{ runner.os }}-pip-${{ hashFiles('pyproject.toml') }}
-          restore-keys: ${{ runner.os }}-pip-
-
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          # [server] as well: tests/unit/test_server_edition_overlay.py
-          # imports the overlay, which imports psycopg. Without it the tier
-          # dies on an import error instead of testing what that file is for.
-          pip install -e .[test,server]
-
-      - name: Create test-results directory
-        run: mkdir -p reports/test-results
-
-      - name: Tier 1 (decorator)
-        run: |
-          make test-decorator \
-            PYTEST_ARGS="--junitxml=reports/test-results/decorator.xml --durations=30"
-
-      - name: Tier 2 (unit)
-        run: |
-          make test-unit \
-            PYTEST_ARGS="--junitxml=reports/test-results/unit.xml --durations=30"
-
-      - name: Upload Tier 1+2 timings
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: test-results-tier-1-2
-          path: reports/test-results/*.xml
-          if-no-files-found: error
-          retention-days: 14
-
-  contract:
-    name: Tier 3 (DuckDB repository contracts)
-    runs-on: ${{ fromJSON(vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Set up Python
-        uses: actions/setup-python@v7
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-
-      - name: Cache pip
-        uses: actions/cache@v6
-        with:
-          path: ~/.cache/pip
-          key: ${{ runner.os }}-pip-${{ hashFiles('pyproject.toml') }}
-          restore-keys: ${{ runner.os }}-pip-
-
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -e .[test]
-
-      - name: Create test-results directory
-        run: mkdir -p reports/test-results
-
-      - name: Tier 3 (contract)
-        run: |
-          make test-contract \
-            PYTEST_ARGS="--junitxml=reports/test-results/contract.xml --durations=30"
-
-      - name: Upload Tier 3 timings
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: test-results-tier-3
-          path: reports/test-results/contract.xml
-          if-no-files-found: error
-          retention-days: 14
-
-  lockfiles:
-    name: Lockfiles resolve (deploy parity)
-    runs-on: ${{ fromJSON(vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Set up Python
-        uses: actions/setup-python@v7
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-
-      - name: Cache pip
-        uses: actions/cache@v6
-        with:
-          path: ~/.cache/pip
-          key: ${{ runner.os }}-pip-lock-${{ hashFiles('*.lock.txt') }}
-          restore-keys: ${{ runner.os }}-pip-lock-
-
-      # The rest of CI installs with `pip install -e .[test]`, which resolves
-      # fresh from pyproject.toml and never reads these files — so a lockfile
-      # that cannot resolve passes every other job and fails in deploy's venv
-      # step instead. That is exactly how pydantic-core 2.47.0 shipped against
-      # pydantic 2.13.4 (which pins ==2.46.4) and broke the 2026-08-08 deploy.
-      #
-      # Same venv, same order, same --require-hashes as deploy/release.sh 2/9,
-      # so a conflict BETWEEN the two files fails here too. Installing for real
-      # rather than --dry-run: a dry run of each file separately cannot see the
-      # other, which is the half of deploy parity that matters.
-      - name: Install both lockfiles exactly as deploy does
-        run: |
-          python -m venv /tmp/lockcheck
-          /tmp/lockcheck/bin/python -m pip install --upgrade pip
-          /tmp/lockcheck/bin/pip install --require-hashes -r build-requirements.lock.txt
-          /tmp/lockcheck/bin/pip install --require-hashes -r requirements.lock.txt
-
-      # The release gate's install (deploy/release.sh 3/12): the build lock, the
-      # test lock, then the project with no dependencies of its own. A test lock
-      # that cannot resolve on the deploy runner's platform fails here, before
-      # it can block a deploy.
-      - name: Install the release gate's locked dependencies exactly as deploy does
-        run: |
-          python -m venv /tmp/gatecheck
-          /tmp/gatecheck/bin/python -m pip install --upgrade pip
-          /tmp/gatecheck/bin/pip install --require-hashes -r build-requirements.lock.txt
-          /tmp/gatecheck/bin/pip install --require-hashes -r requirements-test.lock.txt
-          /tmp/gatecheck/bin/pip install --no-deps --no-build-isolation .
-          /tmp/gatecheck/bin/pip check
-
-      # Drift half of the gate (mirrors `make lock-check`): uv.lock must match
-      # pyproject, and both .lock.txt files must be uv.lock's exact exports —
-      # a stale export deploys, or gates, different pins than development resolved.
-      - name: uv.lock ↔ requirements lockfiles drift
-        run: |
-          python -m pip install uv
-          uv lock --check
-          uv export --locked --quiet --format requirements.txt --no-emit-project --no-dev --extra server -o /tmp/req.export
-          diff <(grep -v '^#' /tmp/req.export) <(grep -v '^#' requirements.lock.txt)
-          uv export --locked --quiet --format requirements.txt --no-emit-project --no-dev --extra server --extra test -o /tmp/req-test.export
-          diff <(grep -v '^#' /tmp/req-test.export) <(grep -v '^#' requirements-test.lock.txt)
-
-  lint-and-type-check:
-    name: Lint + type-check (every PR)
-    runs-on: ${{ fromJSON(vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
-    timeout-minutes: 5
-    if: github.event_name == 'pull_request'
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Set up Python
-        uses: actions/setup-python@v7
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -e .[test]
-
-      - name: Ruff (lint + format check)
-        run: make lint
-
-      # Type-check is a MANDATORY gate (mypy --strict via [tool.mypy] strict=true);
-      # mypy is pinned in the ``[test]`` extra so the gate doesn't flake on an
-      # unrelated mypy release. ``make type-check`` runs ``$(PY) -m mypy src/ghsci``
-      # with ``PY=python`` (set in env above) — identical to local.
-      - name: Mypy (strict)
-        run: make type-check
-
-  pre-merge:
-    name: + Tier 4 (pre-merge / labeled PRs)
+  python:
+    name: Python — lint, type-check, Tier 1-3 (DuckDB + Postgres)
     runs-on: ${{ fromJSON(vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
     timeout-minutes: 15
-    if: |
-      github.event_name == 'pull_request' &&
-      contains(github.event.pull_request.labels.*.name, 'pre-merge')
+    env:
+      # Tier 3's Postgres leg, and the unit tests that need a server backend,
+      # SKIP without it (tests/conftest.py). A repository variable, not a
+      # secret: a loopback address with no password in it — the runner user's
+      # ~/.pgpass holds the credential (docs/DEPLOY.md).
+      GHSCI_TEST_POSTGRES_DSN: ${{ vars.GHSCI_CI_POSTGRES_DSN }}
     steps:
       - uses: actions/checkout@v7
 
@@ -233,202 +64,365 @@ jobs:
         with:
           python-version: ${{ env.PYTHON_VERSION }}
 
+      # What ships, installed the way release.sh installs it: the hash-locked
+      # pins, into a FRESH venv — setup-python's interpreter persists between
+      # jobs on a self-hosted runner and accumulates whatever any branch put in
+      # it. Then an EMPTY HOME for every later step, so nothing an earlier run
+      # cached (DuckDB extensions above all) can make a test pass: #480 passed CI
+      # on a warm ~/.duckdb and failed on the deploy box. pip itself runs before
+      # the switch, against the warm download cache.
+      - &install-locked
+        name: Install the locked dependencies (fresh venv, empty HOME)
+        run: |
+          python -m venv "$RUNNER_TEMP/venv"
+          V="$RUNNER_TEMP/venv/bin"
+          "$V/python" -m pip install --quiet --upgrade pip
+          "$V/pip" install --quiet --require-hashes -r build-requirements.lock.txt
+          "$V/pip" install --quiet --require-hashes -r requirements-test.lock.txt
+          "$V/pip" install --quiet --no-deps --no-build-isolation .
+          "$V/pip" check
+          echo "$V" >> "$GITHUB_PATH"
+          mkdir -p "$RUNNER_TEMP/home"
+          echo "PGPASSFILE=$HOME/.pgpass" >> "$GITHUB_ENV"
+          echo "HOME=$RUNNER_TEMP/home" >> "$GITHUB_ENV"
+
+      # `make lint` ends in lock-check (uv.lock against pyproject, both
+      # .lock.txt files against uv.lock); the install above proves they resolve.
+      # Type-check is mypy --strict over src/ghsci AND src/ghsci_server.
+      - name: Lint, type-check, Tier 1-3
+        run: make lint type-check test-fast PYTEST_ARGS="--durations=30"
+
+  frontend:
+    name: Frontend — check, lint, vitest, journeys, build
+    runs-on: ${{ fromJSON(vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: svelte
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The bundle gate builds HEAD^1 on pull requests.
+          fetch-depth: 2
+          # No step pushes, and an artifact must never carry the token.
+          persist-credentials: false
+
+      # No `cache: npm`: on a self-hosted runner ~/.npm persists anyway, and
+      # several runners restoring a tarball into that one directory at once race.
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+
       - name: Install dependencies
+        run: npm ci
+
+      # Runtime dependencies only: nothing in devDependencies ships to the browser.
+      # This is the step that would have flagged GHSA-jrc7-96c5-q579 (maplibre-gl).
+      - name: Audit production dependencies
+        run: npm audit --omit=dev --audit-level=high
+
+      # Every installed package's registry signature and provenance attestation
+      # checks out: a tampered tarball fails here, not in production.
+      - name: Verify package signatures
+        run: npm audit signatures
+
+      # vitest runs in BROWSER mode (@vitest/browser-playwright) — the Chromium
+      # browser must be present or `vitest run` fails to launch. Browser binaries
+      # only: the self-hosted runner user has no sudo (docs/DEPLOY.md), so
+      # Chromium's SYSTEM libraries are a one-time host step — `npx playwright
+      # install-deps chromium` as root — and `--with-deps` here would just fail
+      # on the sudo prompt.
+      - name: Install Playwright Chromium
+        run: npx playwright install chromium
+
+      - name: Type-check (svelte-check)
+        run: npm run check
+
+      - name: Lint (prettier + eslint)
+        run: npm run lint
+
+      # Two browser-mode suites at once collide, and several runners share this
+      # box: one host-wide lock. A DIRECTORY, so that every user can take it
+      # (fs.protected_regular refuses opening another user's file in /tmp);
+      # mkdir first, or flock would create a FILE.
+      - name: Unit tests (vitest, browser mode)
         run: |
-          python -m pip install --upgrade pip
-          pip install -e .[test]
+          mkdir -p /tmp/ghsci-browser-suites.lockdir
+          flock /tmp/ghsci-browser-suites.lockdir npx vitest run
 
-      - name: Create test-results directory
-        run: mkdir -p reports/test-results
-
-      - name: Tier 4 (loader integration)
+      # Builds the app and serves `build/` the way nginx does, so the journeys
+      # run on the artifact that ships, and the checks below inspect that build.
+      - name: Deterministic product journeys (Playwright, production build)
         run: |
-          make test-integration \
-            PYTEST_ARGS="--junitxml=reports/test-results/integration.xml --durations=30"
+          mkdir -p /tmp/ghsci-browser-suites.lockdir
+          flock /tmp/ghsci-browser-suites.lockdir npm run test:e2e
 
-      - name: Upload Tier 4 timings
+      - name: Upload browser qualification evidence
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: test-results-tier-4
-          path: reports/test-results/integration.xml
+          name: deterministic-browser-evidence
+          path: svelte/test-results
           if-no-files-found: error
           retention-days: 14
 
-  # One job, two backends (ADR 0007 invariant 5: the server edition carries
-  # its OWN certification). Same HEAD-vs-merge-base, same-runner design in
-  # both cells; the postgres cell differs only in the PostGIS service, the
-  # [server] extra, CERT_BACKEND, a schema-drop before the base seeds, and
-  # report names. The service container is skipped on the duckdb cell via the
-  # empty-image expression.
-  indicator-perf:
-    name: Indicator performance (${{ matrix.backend }} certification)
+      # adapter-static produces a fallback shell only when `fallback` is set. Get
+      # that wrong and the build still succeeds — every deep link then 404s in
+      # production instead. Cheaper to catch here.
+      - name: The build must produce an SPA fallback shell
+        run: test -f build/index.html
+
+      # app.html loads /theme.js before first paint to resolve light/dark. If it
+      # stops being copied out of static/, nothing fails: the SPA fallback answers
+      # /theme.js with the HTML shell, `nosniff` refuses to execute it, and dark
+      # users get a white flash on every load.
+      - name: The build must ship the pre-paint theme script
+        run: test -f build/theme.js
+
+      # adapter-node defaulted precompress on; adapter-static defaults it OFF, so
+      # dropping the flag silently costs ~2 MB on every cold load and nothing
+      # fails. nginx serves these via gzip_static.
+      - name: The build must be precompressed
+        run: |
+          count=$(find build/_app/immutable -name '*.gz' | wc -l)
+          test "$count" -gt 0 || {
+            echo "no .gz files — is precompress:true set in vite.config.ts's sveltekit() options?" >&2
+            exit 1
+          }
+          echo "$count precompressed assets"
+
+      # The shell's CSP is a <meta> tag, and MapLibre 6 runs its worker from a
+      # same-origin script: blob: in worker-src would mean the bundled worker
+      # URL was lost and MapLibre fell back to a Blob.
+      - name: The shell CSP allows the self-hosted map worker and no blob worker
+        run: |
+          csp=$(grep -o 'worker-src[^;"]*' build/index.html)
+          echo "$csp"
+          test "$csp" = "worker-src 'self'"
+
+      # nginx serves /_app/immutable with `nosniff`: a worker it cannot type as
+      # JavaScript (e.g. an .mjs it has no mapping for) fails only in production.
+      - name: The map worker ships as a .js file
+        run: ls build/_app/immutable/workers/maplibre-gl-worker-*.js
+
+      - name: Bundle gate tests
+        run: node --test 'scripts/*.test.mjs'
+
+      - name: Bundle profile (this change)
+        run: node scripts/profile-bundle.mjs --output bundle-head.json
+
+      # The relative gate — no route's initial graph grows more than 5% Brotli
+      # without an approval (26_FRONTEND_PERFORMANCE.md) — needs the base built
+      # on the same runner and toolchain. Pull requests only: that is where
+      # growth is introduced and reviewed, and keeping the base build off the
+      # push to main keeps it off the merge-to-deploy path. HEAD^1 is the base
+      # branch tip for a pull request's merge commit. `prune` first: a run killed
+      # before the removal leaves a registration that would refuse the next add.
+      - name: Bundle profile (merge base)
+        if: github.event_name == 'pull_request'
+        run: |
+          base="$RUNNER_TEMP/bundle-base"
+          git worktree prune
+          git worktree add --detach "$base" HEAD^1
+          (cd "$base/svelte" && npm ci --no-audit --no-fund && npm run build)
+          node scripts/profile-bundle.mjs --root "$base/svelte" --output bundle-base.json
+          git worktree remove --force "$base"
+
+      # Absolute budgets always; the relative check when there is a base.
+      - name: Bundle budgets (scripts/bundle-budgets.json)
+        run: |
+          args=(--head bundle-head.json)
+          if [ -f bundle-base.json ]; then args+=(--base bundle-base.json); fi
+          node scripts/bundle-budget.mjs "${args[@]}"
+
+  # The deployment surface — where a mistake is an outage rather than a failed
+  # test. UNPRIVILEGED like every job here: the runner user has no sudo by design
+  # (CI executes whatever is on a branch), so nothing below may `sudo` or
+  # `apt-get`. Tools come from pip or from what the box already has, and files
+  # are staged under the job's own temp dir rather than /etc.
+  deploy-config:
+    name: Deploy config — shell, nginx, systemd units, sudoers
     runs-on: ${{ fromJSON(vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
-    timeout-minutes: ${{ matrix.timeout }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Parse every script
+        run: |
+          for f in deploy/*.sh deploy/systemd/*.sh; do
+            bash -n "$f" || exit 1
+            echo "ok  $f"
+          done
+
+      # shellcheck-py wraps the upstream static binary in a wheel, so it installs
+      # into the job's own interpreter with no package manager and no root.
+      # Pinned: a linter that upgrades itself goes red for reasons unrelated to
+      # the diff under review.
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: shellcheck
+        run: |
+          python -m pip install --quiet shellcheck-py==0.11.0.1
+          shellcheck --version
+          # SC2086 (unquoted expansions) is deliberate in a few spots where word
+          # splitting is the point; everything else should be clean.
+          shellcheck --severity=warning --exclude=SC2086 deploy/*.sh deploy/systemd/*.sh
+
+      # The self-hosted runner lives on the deployment box, so the nginx under
+      # test is the very binary that will serve this file — a better oracle than
+      # a fresh apt package. /usr/sbin is not on an unprivileged user's PATH,
+      # hence the explicit fallback. Not exported as `NGINX`: nginx reads that
+      # name itself (inherited listening sockets on binary upgrade) and logs an
+      # [emerg] about it — harmless, but an emergency in a validation log is a
+      # false alarm waiting for a reader.
+      - name: Find nginx
+        run: |
+          if command -v nginx >/dev/null 2>&1; then
+            nginx=$(command -v nginx)
+          elif [ -x /usr/sbin/nginx ]; then
+            nginx=/usr/sbin/nginx
+          else
+            echo "::error::nginx is not installed on this runner, and this job has no sudo to install it"
+            exit 1
+          fi
+          "$nginx" -v
+          echo "NGINX_BIN=$nginx" >> "$GITHUB_ENV"
+
+      # gzip_static is NOT universally compiled in (unlike plain gzip), and
+      # ghsci-app.conf depends on it. switch.sh asserts this on the real box;
+      # assert it here too so a config that could never load is caught in review.
+      - name: nginx must have http_gzip_static_module
+        run: |
+          "$NGINX_BIN" -V 2>&1 | grep -q -- '--with-http_gzip_static_module'
+
+      # The repo owns ONE nginx file — the app config, included from inside a
+      # vhost that certbot manages on the real host. There is therefore no vhost
+      # to copy here, so synthesise the minimal one that ghsci-app.conf expects
+      # to be included from. This is deliberately the smallest wrapper that can
+      # exist: anything more would be testing a fiction rather than the file.
+      #
+      # Staged under a private prefix and tested with -p/-c. `nginx -t` opens
+      # every log it is told about and creates every temp path the compiled-in
+      # modules default to (/var/lib/nginx/*), which an unprivileged user
+      # cannot, so each of those is pointed into the prefix. The compiled-in
+      # default error log is opened before the config is even read, so one
+      # "[alert] could not open error log file" line is expected and harmless;
+      # the exit status is the verdict.
+      - name: Validate the app config inside a synthetic vhost
+        run: |
+          W="$RUNNER_TEMP/nginx"
+          mkdir -p "$W/tmp" "$W/logs"
+          cp deploy/nginx/ghsci-app.conf "$W/"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
+            -subj "/CN=ghsci.hpc4ai.unito.it" \
+            -keyout "$W/ci-selfsigned.key" -out "$W/ci-selfsigned.pem" 2>/dev/null
+          cat > "$W/nginx.conf" <<CONF
+          pid $W/logs/nginx.pid;
+          error_log $W/logs/error.log;
+          events {}
+          http {
+              access_log $W/logs/access.log;
+              client_body_temp_path $W/tmp/client_body;
+              proxy_temp_path       $W/tmp/proxy;
+              fastcgi_temp_path     $W/tmp/fastcgi;
+              uwsgi_temp_path       $W/tmp/uwsgi;
+              scgi_temp_path        $W/tmp/scgi;
+              server {
+                  listen 127.0.0.1:8443 ssl;
+                  server_name ghsci.hpc4ai.unito.it;
+                  ssl_certificate     $W/ci-selfsigned.pem;
+                  ssl_certificate_key $W/ci-selfsigned.key;
+                  include $W/ghsci-app.conf;
+              }
+          }
+          CONF
+          "$NGINX_BIN" -t -p "$W" -c "$W/nginx.conf"
+
+      # systemd-analyze ships with systemd itself, which every runner this can
+      # land on already boots with — nothing to install. Runs against files, not
+      # the running system. Exit status is unreliable for units whose ExecStart
+      # does not exist on the runner, so failures are surfaced by grepping the
+      # diagnostics for syntax-level problems.
+      - name: systemd units are well-formed
+        run: |
+          U="$RUNNER_TEMP/units"
+          mkdir -p "$U" && cp deploy/systemd/*.service deploy/systemd/*.timer "$U/"
+          out=$(systemd-analyze verify "$U"/* 2>&1 || true)
+          echo "$out"
+          if echo "$out" | grep -Ei 'unknown lvalue|invalid|failed to parse'; then
+            echo "::error::a unit file has a syntax error" && exit 1
+          fi
+
+      # `visudo -c` on a NAMED file needs no root: it parses the file and,
+      # without -O/-P, does not enforce /etc/sudoers ownership and mode on a
+      # checkout. /usr/sbin is not on an unprivileged user's PATH.
+      - name: visudo syntax check
+        run: |
+          visudo=$(command -v visudo || echo /usr/sbin/visudo)
+          "$visudo" -cf deploy/sudoers/ghsci-deploy
+
+      # Syntax was never the failure. The file parsed fine and simply did not
+      # cover the nginx install switch.sh runs, so sudo refused that one command,
+      # the deploy carried on, and the box served a five-week-old ghsci-app.conf.
+      # Assert every destination switch.sh installs into has a rule.
+      - name: every install destination in switch.sh has a rule
+        run: |
+          for dest in /etc/systemd/system/ /etc/nginx/; do
+            grep -qF -- "$dest" deploy/sudoers/ghsci-deploy \
+              || { echo "::error::switch.sh installs into $dest with no sudoers rule"; exit 1; }
+          done
+
+  # Correctness only, and only on PRs: the production IndicatorWorker path end
+  # to end at city scale (melbourne, 1.38M fixture rows), its canonical results
+  # asserted against an independently recomputed SQL aggregate — in every trial,
+  # so one trial is enough. A wrong answer fails here however busy the runner
+  # is. Timing is nightly's job (nightly.yml, main against the previous night):
+  # a ratio taken on a box shared with production and two other runners is
+  # noise, and the PR timing gate this replaces never ran once on the
+  # self-hosted runner. One job, two editions (ADR 0007 invariant 5: the server
+  # edition carries its OWN certification).
+  indicator-cert:
+    name: Indicator certification (${{ matrix.backend }})
+    if: github.event_name == 'pull_request'
+    runs-on: ${{ fromJSON(vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - backend: duckdb
-            timeout: 20
-            extras: test
-            prefix: ""
-            artifact: indicator-certification-melbourne
-          - backend: postgres
-            timeout: 25
-            extras: test,server
-            prefix: pg-
-            artifact: indicator-certification-melbourne-postgres
-            pg-image: postgis/postgis:17-3.5
-    # The postgres leg needs A Postgres, not a container. When the runner
-    # already has one — a self-hosted runner provisioned per docs/DEPLOY.md
-    # does — GHSCI_CI_POSTGRES_DSN is set and no service is started; an empty
-    # `image` means no container, which is the same mechanism the duckdb leg
-    # already relies on. Unset, this falls back to the service container, so
-    # ubuntu-latest keeps working unchanged.
-    #
-    # The DSN is expected to be LOOPBACK (127.0.0.1). That keeps the secret a
-    # contract every runner satisfies locally rather than the address of one
-    # specific machine — add a second runner and it uses its own Postgres, with
-    # nothing in the workflow to change.
-    #
-    # A REPOSITORY VARIABLE, not a secret: the context availability table gives
-    # `jobs.<job_id>.services` github/needs/strategy/matrix/vars/inputs and NOT
-    # secrets, so a `secrets.*` reference here is a workflow validation error —
-    # the run fails in 0s with no jobs and "workflow file issue", which names
-    # neither the key nor the context. It therefore carries NO password: the
-    # runner authenticates from a 0600 ~/.pgpass owned by the runner user, so
-    # the credential stays on the machine that uses it and the variable is only
-    # ever a loopback address.
-    #
-    # NOTE the empty-string trap in `a && b || c`: '' is falsy, so a branch that
-    # yields '' falls through to `c`. Hence the condition is written so the
-    # NON-empty value is the `&&` branch.
-    services:
-      postgis:
-        image: ${{ vars.GHSCI_CI_POSTGRES_DSN == '' && (matrix.pg-image || '') || '' }}
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: ghsci_cert
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 12
+        backend: [duckdb, postgres]
     env:
-      # The configured Postgres if there is one, else the service container's.
-      GHSCI_TEST_POSTGRES_DSN: ${{ matrix.backend == 'postgres' && (vars.GHSCI_CI_POSTGRES_DSN || 'postgresql://postgres:postgres@127.0.0.1:5432/ghsci_cert') || '' }}
+      # Explicitly EMPTY on the duckdb cell, which tests/conftest.py treats as
+      # "skip the Postgres legs" rather than probing for a local cluster.
+      GHSCI_TEST_POSTGRES_DSN: ${{ matrix.backend == 'postgres' && vars.GHSCI_CI_POSTGRES_DSN || '' }}
+      GHSCI_BENCH_BACKEND: ${{ matrix.backend }}
     steps:
-      # Full history: the timing gate compares this commit against its merge
-      # base, and a shallow clone has no merge base to find.
       - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
 
       - name: Set up Python
         uses: actions/setup-python@v7
         with:
           python-version: ${{ env.PYTHON_VERSION }}
 
-      - name: Cache pip
-        uses: actions/cache@v6
-        with:
-          path: ~/.cache/pip
-          key: ${{ runner.os }}-pip-${{ hashFiles('pyproject.toml') }}
-          restore-keys: ${{ runner.os }}-pip-
+      - *install-locked
 
-      - name: Install dependencies
+      # The postgres fixture is a schema with a FIXED name in the shared CI
+      # database, so two PRs certifying at once would seed over each other: one
+      # host-wide lock, taken by both steps that touch it.
+      - name: Certify (both relational classes)
         run: |
-          python -m pip install --upgrade pip
-          pip install -e .[${{ matrix.extras }}]
-
-      # Machine-independent, and therefore the part that always gates: this runs
-      # the production IndicatorWorker path end to end and asserts the canonical
-      # results against an independently recomputed SQL aggregate. A wrong
-      # answer fails here regardless of how fast the runner is.
-      # City scale, not the small smoke fixture, and that is a measured choice:
-      # over 5 independent certifications of one commit, small-scale RSS varied
-      # 12.4% against a 15% gate — flaky by construction — while melbourne varied
-      # 4.7% (wall 2.6% and 5.8%). Melbourne is also only ~8 s including the
-      # 1.38M-row fixture build, so the usual reason to prefer a smaller gate
-      # does not apply.
-      - name: Certify HEAD (both relational classes)
-        run: |
+          exec 9>/tmp/ghsci-indicator-cert.lock && flock 9
           make test-perf-certify CERT_BACKEND=${{ matrix.backend }} \
-            CERT_SCALE=melbourne CERT_TRIALS=3 CERT_SLUG=local_walkability \
-            CERT_OUTPUT=reports/certification/head-${{ matrix.prefix }}mean.json
+            CERT_SCALE=melbourne CERT_TRIALS=1 CERT_SLUG=local_walkability \
+            CERT_OUTPUT=reports/certification/${{ matrix.backend }}-mean.json
           make test-perf-certify CERT_BACKEND=${{ matrix.backend }} \
-            CERT_SCALE=melbourne CERT_TRIALS=3 CERT_SLUG=pop_walkability \
-            CERT_OUTPUT=reports/certification/head-${{ matrix.prefix }}weighted.json
-
-      # Timing is a RATIO against the base, so both measurements must come from
-      # the same runner — a stored baseline from another machine would fail every
-      # comparison regardless of what changed (see docs/architecture/BENCHMARKS.md).
-      # The base is measured from a worktree with PYTHONPATH pointing at its own
-      # src/, so it runs its own code rather than the editable install of HEAD.
-      # It builds its OWN fixture rather than sharing HEAD's (postgres: seeds its
-      # own schema, dropped first so the deterministic name is free): an older
-      # harness handed HEAD's fixture would hit the duplicate guard and
-      # "certify" a stored result without running a kernel.
-      - name: Measure the merge base on this same runner
-        id: base
-        continue-on-error: true
-        run: |
-          set -euo pipefail
-          BASE=$(git merge-base HEAD "origin/${{ github.base_ref || 'main' }}")
-          echo "base commit: $BASE"
-          git worktree add /tmp/base-tree "$BASE"
-          cd /tmp/base-tree
-          if [ "${{ matrix.backend }}" = "postgres" ]; then
-            PYTHONPATH=/tmp/base-tree/src python - <<'PYEOF'
-          import os, psycopg
-          with psycopg.connect(os.environ["GHSCI_TEST_POSTGRES_DSN"], autocommit=True) as conn:
-              for suffix in ("", "_catalog", "_curated", "_serving"):
-                  conn.execute(f'DROP SCHEMA IF EXISTS "ghsci_cert_melbourne{suffix}" CASCADE')
-          PYEOF
-            FIXTURE=/tmp/base-cert/melbourne_pg
-          else
-            FIXTURE=/tmp/base-cert/melbourne.duckdb
-          fi
-          PYTHONPATH=/tmp/base-tree/src python -m tests.perf.certify_indicator_execution \
-            prepare --backend ${{ matrix.backend }} --scale melbourne --fixture "$FIXTURE"
-          PYTHONPATH=/tmp/base-tree/src python -m tests.perf.certify_indicator_execution \
-            run --fixture "$FIXTURE" \
-            --output "$GITHUB_WORKSPACE/reports/certification/base-${{ matrix.prefix }}mean.json" --trials 3
-
-      # A regression gate, not an improvement gate: parity passes, a slowdown
-      # does not. Skipped (loudly) when the base could not be measured or the
-      # fixture identity differs — a PR that edits the harness or the seeder has
-      # no comparable baseline, and pretending otherwise would be worse than
-      # saying so.
-      - name: Gate against the merge base
-        run: |
-          set -euo pipefail
-          if [ ! -f reports/certification/base-${{ matrix.prefix }}mean.json ]; then
-            echo "::warning::${{ matrix.backend }} perf timing gate SKIPPED — the merge base"
-            echo "::warning::could not be measured (harness changed, or base predates it)."
-            echo "::warning::HEAD certification still ran and passed."
-            exit 0
-          fi
-          BASE_ID=$(python -c "import json,sys; print(json.load(open(sys.argv[1]))['fixture_identity'])" reports/certification/base-${{ matrix.prefix }}mean.json)
-          HEAD_ID=$(python -c "import json,sys; print(json.load(open(sys.argv[1]))['fixture_identity'])" reports/certification/head-${{ matrix.prefix }}mean.json)
-          if [ "$BASE_ID" != "$HEAD_ID" ]; then
-            echo "::warning::${{ matrix.backend }} perf timing gate SKIPPED — fixture identity"
-            echo "::warning::differs, so the two measurements are not comparable. This PR"
-            echo "::warning::changed the seeder or the harness."
-            exit 0
-          fi
-          make test-perf-certify-compare CERT_MODE=regression \
-            BASELINE=reports/certification/base-${{ matrix.prefix }}mean.json \
-            CANDIDATE=reports/certification/head-${{ matrix.prefix }}mean.json
+            CERT_SCALE=melbourne CERT_TRIALS=1 CERT_SLUG=pop_walkability \
+            CERT_OUTPUT=reports/certification/${{ matrix.backend }}-weighted.json
 
       - name: Whole indicator pipeline correctness and reuse smoke
-        env:
-          GHSCI_BENCH_BACKEND: ${{ matrix.backend }}
         run: |
+          exec 9>/tmp/ghsci-indicator-cert.lock && flock 9
           python -m pytest -q tests/perf/test_indicator_pipeline.py \
             --benchmark-json=reports/certification/pipeline-${{ matrix.backend }}.json
 
@@ -436,7 +430,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: ${{ matrix.artifact }}
+          name: indicator-certification-${{ matrix.backend }}
           path: reports/certification/*.json
           if-no-files-found: warn
           retention-days: 14

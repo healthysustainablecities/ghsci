@@ -49,13 +49,15 @@ def test_a_server_backend_clamps_execution_to_the_pool(tmp_path: Path) -> None:
         pytest.skip("GHSCI_TEST_POSTGRES_DSN is not set")
     import ghsci_server
     from ghsci.api import build_app
+    from tests._support.backends import _unique_schema
 
     ghsci_server.register_edition()
     deployment = _deployment(
         tmp_path,
         backend="postgres",
         dsn=dsn,
-        schema_name="ghsci_gate_clamp",
+        # Per test, not a fixed name: CI runners share one database.
+        schema_name=_unique_schema(tmp_path),
         pool={"max_size": 3},
     )
     app = build_app(deployment)

@@ -5,6 +5,11 @@
 # writes to `data/` — so a failed candidate leaves production exactly as it was,
 # and `switch.sh` is the only script that can change what is serving.
 #
+# Runs no tests. CI is the only code gate (ADR 0010, amended 2026-10-05), and
+# deploy.sh ships only the commit CI verified; what is checked here is the
+# ARTIFACT — that it installs from the locks, imports without its source tree,
+# and serves — which CI never sees.
+#
 #     deploy/release.sh <git-ref> [release-id]
 #
 # Layout produced:
@@ -44,10 +49,9 @@ R="$APP_DIR/releases/$ID"
 mkdir -p "$R"
 
 # One cleanup path for everything the build can leave behind. The smoke test
-# (step 11) starts a server and renames the source tree away, so a bare
+# (step 10) starts a server and renames the source tree away, so a bare
 # `rm -rf "$R"` trap would strand a uvicorn process and a hidden source/ on any
 # failure between those points.
-GATE_DIR=""
 SMOKE_DIR=""
 SMOKE_PID=""
 cleanup() {
@@ -59,7 +63,6 @@ cleanup() {
     kill "$SMOKE_PID" 2>/dev/null || true
     wait "$SMOKE_PID" 2>/dev/null || true
   fi
-  if [ -n "$GATE_DIR" ]; then rm -rf "$GATE_DIR"; fi
   if [ -n "$SMOKE_DIR" ]; then rm -rf "$SMOKE_DIR"; fi
   if [ -d "$R/.source-hidden" ]; then mv "$R/.source-hidden" "$R/source"; fi
   # A half-built candidate must not be mistaken for a usable one. `switch.sh`
@@ -76,7 +79,7 @@ trap cleanup EXIT INT TERM
 say() { echo "==> $*"; }
 die() { echo "FAIL: $*" >&2; exit 1; }
 
-say "1/12 materialising source at $COMMIT"
+say "1/11 materialising source at $COMMIT"
 git -C "$SRC_REPO" worktree add --detach "$R/source" "$COMMIT" >/dev/null
 git -C "$SRC_REPO" worktree prune >/dev/null 2>&1 || true
 # The worktree leaves a .git FILE pointing back into the shared repo. Remove it:
@@ -84,7 +87,7 @@ git -C "$SRC_REPO" worktree prune >/dev/null 2>&1 || true
 # moved on — release.env is the single authority (step 6).
 rm -rf "$R/source/.git"
 
-say "2/12 creating venv and installing hash-locked dependencies"
+say "2/11 creating venv and installing hash-locked dependencies"
 # NOT bare `python3`: on Ubuntu that is whatever the distro ships (3.10 on the
 # hpc4ai box) while pyproject requires >=3.12. pip's failure mode for that is a
 # resolution error naming some transitive dependency — "no matching distribution
@@ -103,106 +106,14 @@ V="$R/venv/bin"
 "$V/pip" install --quiet --require-hashes -r "$R/source/build-requirements.lock.txt"
 "$V/pip" install --quiet --require-hashes -r "$R/source/requirements.lock.txt"
 
-say "3/12 gating the candidate on the project's own checks"
-# The deploy's only code-correctness gate, and it lives HERE rather than in
-# ci.yml on purpose. deploy.yml gates the automatic path on `workflow_run: CI
-# success`, which is unreachable whenever GitHub-hosted runners are not running
-# our jobs (billing, an outage, a quota) — and `workflow_dispatch`, the path an
-# operator actually reaches for when that happens, bypasses that gate by
-# construction. So a gate that exists only in CI is off in precisely the
-# situation it exists for. On the runner it costs nothing and neither path can
-# skip it.
-#
-# Built and run OUTSIDE $R, against a COPY of the tree: the shipped release must
-# stay the hash-locked runtime install of step 2, so no test dependency, egg-info
-# or cache from this step can reach the artifact.
-command -v make >/dev/null 2>&1 || die "make is not installed on the build host"
-GATE_DIR="$(mktemp -d)"
-cp -a "$R/source" "$GATE_DIR/source"
-"$PYTHON" -m venv "$GATE_DIR/venv"
-G="$GATE_DIR/venv/bin"
-"$G/python" -m pip install --quiet --upgrade pip
-# The LOCKED versions, the ones step 2 ships. This used to be
-# `pip install .[test,server]`, which resolves pyproject's ranges fresh from
-# PyPI, so the gate tested whatever was newest that day, not what the release
-# runs. On 2026-10-01 a quackosm release that removed a module the OSM loader
-# imports blocked the deploy of code that had not changed. Production was never
-# at risk, since it runs the lock.
-#
-# requirements-test.lock.txt is uv.lock's export with `--extra server --extra
-# test`: every runtime pin of requirements.lock.txt at the same version, plus
-# the test tools. `make lint` ends in lock-check, which keeps it in step with
-# uv.lock and checks it with the lock's own `uv`, not the host's. `server` is
-# needed because the type gate covers src/ghsci_server, whose imports do not
-# resolve without psycopg. The project itself goes in with no dependencies of its
-# own, built against the build lock, like the wheel in steps 4-5.
-"$G/pip" install --quiet --require-hashes -r "$GATE_DIR/source/build-requirements.lock.txt"
-"$G/pip" install --quiet --require-hashes -r "$GATE_DIR/source/requirements-test.lock.txt"
-"$G/pip" install --quiet --no-deps --no-build-isolation "$GATE_DIR/source"
-"$G/pip" check || die "the gate's locked install is inconsistent (pip check)"
-# Tiers 1-3 (decorator + unit + contract), not test-pre-merge: tier 4 also
-# reaches the network for loader fixtures, which a deploy must not depend on.
-#
-# Tier 3 carries a Postgres leg — the adapter the server edition actually runs
-# — and tests/conftest.py SKIPS it rather than failing when
-# GHSCI_TEST_POSTGRES_DSN is unset. That is the honest default for a box with
-# no cluster, and it was silently the case on THIS box, which has one: every
-# Postgres contract test skipped, so a Postgres-only change shipped with the
-# gate verifying nothing about it. deploy.yml now passes the runner's own
-# cluster through (the same GHSCI_CI_POSTGRES_DSN repository variable ci.yml
-# uses), and the probe below makes an unreachable one an explicit failure
-# rather than a suite that skips its way to green.
-# The gate must not read the LIVE deployment's state, and on this box it did:
-# `default_env_paths()` is [GHSCI_APP_DIR/.env, ./.env] with GHSCI_APP_DIR
-# defaulting to /opt/ghsci, and the FIRST existing file wins — so production's
-# own .env shadowed the fixture .env a test had just written, and
-# `auth.sentinel_path` (absolute, /opt/ghsci/.auth-enforced) made every test
-# that builds an app see a deployment that had completed the multi-user
-# cutover. Three tests failed for reasons that were true of the HOST, not of
-# the candidate. Same trap the smoke test in step 11 documents; same fix.
-# Probed HERE rather than inside the gate subshell below: a `die` in a subshell
-# exits only the subshell, so the failure would surface as the generic "the
-# candidate fails the project's own gate" and blame the code for a credential.
-# The DSN itself is never echoed — it may carry a password.
-GATE_DSN="${GHSCI_TEST_POSTGRES_DSN:-}"
-if [ -n "$GATE_DSN" ]; then
-  say "    probing the Postgres named by GHSCI_TEST_POSTGRES_DSN"
-  GHSCI_TEST_POSTGRES_DSN="$GATE_DSN" "$G/python" -c 'import os, psycopg
-psycopg.connect(os.environ["GHSCI_TEST_POSTGRES_DSN"], connect_timeout=5).close()' \
-    || die "GHSCI_TEST_POSTGRES_DSN is set but the gate cannot connect. The
-   deploy runner runs as its OWN user, so the CI runner's ~/.pgpass does not
-   apply to it — see docs/DEPLOY.md, 'the release gate needs its own
-   credential'. Unset the variable to gate without the Postgres leg; leaving it
-   set and broken would let the whole leg skip its way to green."
-fi
-
-( cd "$GATE_DIR/source"
-  for var in $(env | sed -n 's/^\(GHSCI_[A-Za-z0-9_]*\)=.*/\1/p'); do unset "$var"; done
-  mkdir -p "$GATE_DIR/app"
-  export GHSCI_APP_DIR="$GATE_DIR/app"
-  export GHSCI_AUTH__SENTINEL_PATH="$GATE_DIR/app/.auth-enforced"
-  # Re-exported after the sweep above, which unsets every GHSCI_* variable this
-  # one included. `GATE_DSN` is a plain shell variable, so `env` never lists it
-  # and the sweep cannot reach it.
-  if [ -n "$GATE_DSN" ]; then
-    export GHSCI_TEST_POSTGRES_DSN="$GATE_DSN"
-  fi
-  make lint type-check test-fast \
-    PY="$G/python" LINT_IMPORTS="$G/lint-imports" UV="$G/uv" ) \
-  || die "the candidate fails the project's own gate (make lint / type-check /
-   test-fast). Nothing was built past this point and nothing was switched —
-   production is serving exactly what it was serving before."
-rm -rf "$GATE_DIR"
-GATE_DIR=""
-
-say "4/12 building the wheel (isolation OFF, so nothing resolves at build time)"
+say "3/11 building the wheel (isolation OFF, so nothing resolves at build time)"
 # --no-build-isolation is the point: with isolation on, pip fetches the build
 # backend itself from the network, outside every hash installed above.
 "$V/pip" wheel --quiet --no-deps --no-build-isolation -w "$R" "$R/source"
 WHEEL="$(ls "$R"/ghsci-*.whl)"
 [ -f "$WHEEL" ] || die "no wheel produced"
 
-say "5/12 installing the wheel with no index"
+say "4/11 installing the wheel with no index"
 # --no-index guarantees install-time fetches nothing; --no-deps because the
 # dependency set was already installed under --require-hashes.
 "$V/pip" install --quiet --no-deps --no-index "$WHEEL"
@@ -212,7 +123,7 @@ DUCKDB_VERSION="$("$V/python" -c 'import duckdb; print(duckdb.__version__)')"
 PINNED="$(grep -oE 'duckdb==[0-9.]+' "$R/source/pyproject.toml" | head -1 | cut -d= -f3)"
 [ "$DUCKDB_VERSION" = "$PINNED" ] || die "duckdb $DUCKDB_VERSION != pin $PINNED"
 
-say "6/12 installing release-local DuckDB spatial"
+say "5/11 installing release-local DuckDB spatial"
 mkdir -p "$R/duckdb-extensions"
 "$V/python" - "$R/duckdb-extensions" <<'PY'
 import sys, duckdb
@@ -221,7 +132,7 @@ PY
 SPATIAL="$(find "$R/duckdb-extensions" -name 'spatial.duckdb_extension' | head -1)"
 [ -f "$SPATIAL" ] || die "spatial extension not installed"
 
-say "7/12 resolving the authoritative code version"
+say "6/11 resolving the authoritative code version"
 PKG_VERSION="$("$V/python" -c 'from importlib import metadata; print(metadata.version("ghsci"))')"
 CODE_VERSION="${COMMIT:0:7}/$PKG_VERSION"
 printf 'GHSCI_CODE_VERSION=%s\n' "$CODE_VERSION" > "$R/release.env"
@@ -234,13 +145,13 @@ RESOLVED="$(GHSCI_CODE_VERSION="$CODE_VERSION" "$V/python" -c \
 [ "$RESOLVED" = "$CODE_VERSION" ] || die "code_version resolved to '$RESOLVED'"
 case "$RESOLVED" in unknown*|*/unknown) die "code_version is unknown" ;; esac
 
-say "8/12 probing DuckDB geometry storage from the INSTALLED wheel"
-# From the wheel, not the source tree: the gate must test the artifact that
+say "7/11 probing DuckDB geometry storage from the INSTALLED wheel"
+# From the wheel, not the source tree: the probe must test the artifact that
 # ships. A probe run from `source/` would pass even if packaging dropped it.
 ( cd "$R" && "$V/python" -m ghsci.tools.duckdb_geometry_probe --in-process \
     --extension-dir "$R/duckdb-extensions" ) || die "geometry probe failed"
 
-say "9/12 building the frontend"
+say "8/11 building the frontend"
 # Built with the host's Node; no version is pinned. The versions go into the
 # manifest, so a byte difference between two releases can be traced to them.
 NODE_VERSION="$(node --version)"
@@ -255,46 +166,9 @@ cp -a "$R/source/svelte" "$R/web"
 # regenerated on a different platform than it is installed on: npm prunes
 # optional dependencies that do not apply to the generating host, and Linux-only
 # entries vanish when `npm install` runs on macOS. Regenerate the lock on Linux.
-( cd "$R/web" && npm ci --no-audit --no-fund )
-# The frontend's own gate, before a byte of it is built. deploy.yml waits on the
-# Python CI only, so a frontend that failed frontend.yml (or never ran it) would
-# otherwise build and switch in. Same isolation as step 3: no GHSCI_* from the
-# host reaches the candidate's tests, and it runs in a copy of the WHOLE tree,
-# not in $R/web. $R/web is svelte/ on its own, and a frontend test may read
-# outside it: the defaults contract test checks the backend's schema fixture in
-# tests/fixtures/. Every gate is chained with && because `set -e` does not apply
-# inside a subshell whose status `||` tests: a failing check would run on into
-# the next. vitest drives a real Chromium (browser mode) and CI shares this box,
-# so browser suites take one host-wide lock. It is a DIRECTORY: CI's user and
-# this one both open it, and Linux (fs.protected_regular) refuses the O_CREAT
-# open flock makes on another user's regular file in /tmp. On a directory that
-# open fails with EISDIR and flock retries it read-only, which works for anyone.
-GATE_DIR="$(mktemp -d)"
-cp -a "$R/source" "$GATE_DIR/source"
-( cd "$GATE_DIR/source/svelte" \
-  && npm ci --no-audit --no-fund \
-  && for var in $(env | sed -n 's/^\(GHSCI_[A-Za-z0-9_]*\)=.*/\1/p'); do unset "$var"; done \
-  && npx playwright install --only-shell chromium \
-  && npm run check \
-  && npm run lint \
-  && mkdir -p /tmp/ghsci-browser-suites.lockdir \
-  && flock /tmp/ghsci-browser-suites.lockdir npx vitest run ) \
-  || die "the frontend fails its own gate (check / lint / vitest). Nothing was
-   built past this point and nothing was switched — production is serving
-   exactly what it was serving before."
-rm -rf "$GATE_DIR"
-GATE_DIR=""
-# The build that ships, held to the enforced absolute bundle budgets
-# (svelte/scripts/bundle-budgets.json). CI also compares against the merge base;
-# there is no base build here, so only the absolute budgets are judged.
-( cd "$R/web" \
-  && npm run build --silent \
-  && node scripts/profile-bundle.mjs --output "$R/.bundle-profile.json" \
-  && node scripts/bundle-budget.mjs --head "$R/.bundle-profile.json" ) \
-  || die "the frontend failed to build, or its build is over an enforced bundle
-   budget (svelte/scripts/bundle-budgets.json; the table above says which).
-   Nothing was switched — production is serving exactly what it was serving
-   before."
+( cd "$R/web" && npm ci --no-audit --no-fund && npm run build --silent ) \
+  || die "the frontend failed to build. Nothing was switched — production is
+   serving exactly what it was serving before."
 # NOTE: no prod-only `npm ci --omit=dev` reinstall. adapter-static output is a
 # directory of files with no runtime dependencies — nothing in the release
 # executes JavaScript, so the release carries no node_modules at all.
@@ -302,7 +176,7 @@ rm -rf "$R/web/node_modules"
 [ -f "$R/web/build/index.html" ] || die \
   "no index.html in the build — adapter-static needs fallback:'index.html'"
 
-say "10/12 digesting the frontend"
+say "9/11 digesting the frontend"
 # Written before the smoke test because the smoke test checks the served shell
 # against it, and before the manifest because the manifest embeds it. One
 # implementation, shared with switch.sh, so build and verify cannot drift.
@@ -313,7 +187,7 @@ FRONTEND_FILES="$("$V/python" -c \
 INDEX_SHA="$("$V/python" -c \
   "import json;print(json.load(open('$R/.frontend-manifest.json'))['index_html'])")"
 
-say "11/12 smoke-testing the candidate with the source tree renamed away"
+say "10/11 smoke-testing the candidate with the source tree renamed away"
 # The ONLY proof the wheel and the built frontend are self-sufficient. If either
 # still reaches into source/, this is where it shows — not in production.
 mv "$R/source" "$R/.source-hidden"
@@ -441,7 +315,7 @@ SMOKE_PID=""
 rm -rf "$SMOKE_DIR"; SMOKE_DIR=""
 mv "$R/.source-hidden" "$R/source"
 
-say "12/12 writing the manifest"
+say "11/11 writing the manifest"
 sha() { shasum -a 256 "$1" | cut -d' ' -f1; }
 WHEEL_SHA="$(sha "$WHEEL")"
 SPATIAL_SHA="$(sha "$SPATIAL")"

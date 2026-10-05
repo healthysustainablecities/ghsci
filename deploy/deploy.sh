@@ -2,9 +2,10 @@
 # GHSCI deploy — build an immutable release from origin/main, then switch to it.
 #
 # Run by the self-hosted runner after CI passes on main, and safe to re-run by
-# hand. Thin on purpose: `release.sh` builds and verifies a candidate without
-# touching production, `switch.sh` drains and flips. What each guarantees is
-# documented there rather than restated here.
+# hand — naming the commit CI verified: GHSCI_VERIFIED_SHA=<full sha>. Thin on
+# purpose: `release.sh` builds and verifies a candidate without touching
+# production, `switch.sh` drains and flips. What each guarantees is documented
+# there rather than restated here.
 #
 # What this replaced, and why. The previous deploy ran `git reset --hard
 # origin/main` inside the live tree and reinstalled in place. The running API and
@@ -55,6 +56,22 @@ if ! git -C "$SRC_REPO" config --get remote.origin.fetch >/dev/null 2>&1; then
 fi
 git -C "$SRC_REPO" fetch --prune origin
 COMMIT="$(git -C "$SRC_REPO" rev-parse "$REF")"
+
+# Ship only what CI passed. CI is the only code gate (ADR 0010, amended
+# 2026-10-05) — release.sh runs no tests — so deploy.yml hands over the commit CI
+# verified and this refuses anything else. No verdict at all fails closed. A main
+# that has moved past the verdict is not an error: the newer commit's own CI run
+# deploys it, and stopping here is what keeps a re-run of an old green CI from
+# rolling production back.
+VERIFIED="${GHSCI_VERIFIED_SHA:-}"
+[ -n "$VERIFIED" ] || {
+  echo "no CI-verified commit given (GHSCI_VERIFIED_SHA); refusing to ship $COMMIT" >&2
+  exit 1
+}
+if [ "$COMMIT" != "$VERIFIED" ]; then
+  echo "==> $REF is at $COMMIT, but CI verified $VERIFIED — nothing to ship"
+  exit 0
+fi
 
 # Already live? Re-running a deploy must not churn production for nothing — the
 # runner retries, and workflow_dispatch exists.

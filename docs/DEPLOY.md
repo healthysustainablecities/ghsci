@@ -236,8 +236,8 @@ Committed artifacts under [`deploy/`](../deploy/) turn the above into a specific
 - `deploy/.env.production.example` — host `.env` template.
 - `deploy/release.sh`, `deploy/switch.sh`, `deploy/deploy.sh` + `.github/workflows/deploy.yml` —
   **auto-deploy** via immutable releases: a GitHub Actions **self-hosted runner** on the box runs
-- `.github/workflows/web-e2e.yml` — **post-deploy e2e**: after a successful Deploy (or on manual dispatch) the same runner drives the Playwright suite against `https://ghsci.hpc4ai.unito.it`. Needs three repository secrets for a dedicated e2e account (`GHSCI_E2E_EMAIL`, `GHSCI_E2E_PASSWORD`, `GHSCI_E2E_TOTP_SECRET`); without them, and without an analysed project, specs skip with the reason. The create-flow spec writes a transient project and deletes it after.
-  `deploy.sh` on every push to `main`, which builds a release and switches to it (below).
+  `deploy.sh` once CI has passed on `main`, and it ships only the commit CI verified — it builds a
+  release and switches to it (below).
 
 **Body-size — two layers, or uploads silently `413`:**
 `GHSCI_SERVER__BODY_SIZE_LIMIT_MB=1024` (API, default 10) and
@@ -260,7 +260,7 @@ user). Install the scoped sudoers entry:
 sudo visudo -cf deploy/sudoers/ghsci-deploy && sudo install -m 0440 -o root -g root deploy/sudoers/ghsci-deploy /etc/sudoers.d/ghsci-deploy
 ```
 
-### The CI runner — a second runner, deliberately unprivileged
+### The CI runners — three of them, deliberately unprivileged
 
 GitHub-hosted minutes are not funded (see
 [ADR 0010](adr/0010-self-hosted-ci-compute.md)), so CI runs on our own hardware
@@ -271,8 +271,8 @@ code as the deploy user. Two labels, two users, no overlap:
 
 | Label | User | sudo | Runs |
 |---|---|---|---|
-| `ghsci` | `ghsci` | scoped `systemctl` | `deploy.yml`, `web-e2e.yml`, `logs.yml`, `maintenance.yml` |
-| `ghsci-ci` | `ghsci-ci` | **none** | `ci.yml`, `nightly.yml`, `frontend.yml`, `network-smoke.yml`, `deploy-config.yml` |
+| `ghsci` | `ghsci` | scoped `systemctl` | `deploy.yml`, `logs.yml`, `maintenance.yml` |
+| `ghsci-ci` | `ghsci-ci` | **none** | `ci.yml`, `nightly.yml`, `frontend-qualification.yml`, `network-smoke.yml` |
 
 "No sudo" is a rule those workflows must honour, not just a provisioning fact:
 nothing in them may `sudo` or `apt-get`. Tools come from the job's own package
@@ -282,32 +282,45 @@ never `--with-deps`) or from what the box already has (`nginx`,
 one-time host step done by hand — Chromium's system libraries, for instance:
 `npx playwright install-deps chromium` as root, once. A workflow that reaches
 for `sudo` fails on the password prompt and reads as a red check on every
-branch, which is exactly what happened to `frontend.yml` and
-`deploy-config.yml` until they were rewritten this way.
+branch, which is exactly what happened to the frontend and deploy-config checks
+until they were rewritten this way.
 
-Before registering it, satisfy the two constraints ADR 0010 names — the
-`indicator-perf` postgres leg needs a container runtime for its `services:`
-block, and a CI runner on a box at 92% disk will take production down with it,
-not just itself:
-
-```bash
-docker info >/dev/null 2>&1 && echo "container runtime OK" || echo "MISSING: services: jobs will fail"
-df -h /home /opt      # want real headroom, not a few GB
-```
-
-Then run the provisioning script, which is idempotent and does the whole
-sequence — unprivileged user, checksum-verified runner tarball, registration,
-systemd service — and refuses outright if asked to install CI as the `ghsci`
-deploy user or onto an account that has sudo:
+**Three runners, not one.** CI's jobs run in parallel; a single runner ran them
+one after another, behind whatever else was queued, and that was most of a
+30-minute CI. Each runner gets its own name and directory, all as the one
+unprivileged user, and `install-ci-runner.sh` puts each in `ci.slice`:
+`CPUWeight=20` against production's 100, first in line for the OOM killer, and
+temp files on its own volume. A CI runner that fills a disk takes production
+down with it, so the directories go on the big volume, not the root disk:
 
 ```bash
-sudo deploy/install-ci-runner.sh "$(gh api -X POST repos/healthysustainablecities/ghsci/actions/runners/registration-token --jq .token)"
+df -h / /mnt/work      # want real headroom, not a few GB
+sudo install -d -m 0750 -o ghsci-ci -g ghsci-ci /mnt/work/ghsci-ci   # once the user exists
+for n in 1 2 3; do     # one fresh token per runner; each expires in an hour
+  sudo GHSCI_CI_RUNNER_NAME=ghsci-ci-$n GHSCI_CI_RUNNER_DIR=/mnt/work/ghsci-ci/runner-$n \
+    deploy/install-ci-runner.sh "$(gh api -X POST repos/healthysustainablecities/ghsci/actions/runners/registration-token --jq .token)"
+done
 ```
 
-The `indicator-perf` postgres leg certifies the Postgres storage adapter — the
-one the server edition actually runs — so it needs a live Postgres. Give CI its
-own role and database on the existing cluster (**not** Docker; see ADR 0010 on
-why a container runtime does not belong on this host):
+The script refuses to install CI as the `ghsci` deploy user or onto an account
+that has sudo. (`gh` is only for minting the token: mint it on a workstation and
+paste it if the box has no `gh`.)
+
+Moving from the original single runner (`ghsci-ci` in `/opt/actions-runner-ci`):
+retire it first, but keep its directory — it is `ghsci-ci`'s HOME, with the
+`~/.pgpass` below.
+
+```bash
+cd /opt/actions-runner-ci && sudo ./svc.sh stop && sudo ./svc.sh uninstall
+sudo -u ghsci-ci ./config.sh remove --token "$(gh api -X POST repos/healthysustainablecities/ghsci/actions/runners/remove-token --jq .token)"
+sudo rm -rf /opt/actions-runner-ci/_work
+```
+
+CI's Postgres legs — Tier 3's contract tests in the python job, and the
+PR-only indicator certification — exercise the adapter the server edition
+actually runs, so they need a live Postgres. Give CI its own role and database
+on the existing cluster (**not** Docker; see ADR 0010 on why a container runtime
+does not belong on this host):
 
 ```sql
 CREATE ROLE ghsci_ci LOGIN PASSWORD '<choose one>';
@@ -336,87 +349,47 @@ enters GitHub at all:
 sudo -u ghsci-ci sh -c 'umask 077; echo "127.0.0.1:5433:ghsci_cert:ghsci_ci:<password>" > ~/.pgpass'
 ```
 
-Then record the passwordless, loopback DSN as a repository **variable** — not a
-secret: `jobs.<job_id>.services` has no access to the `secrets` context, so a
-`secrets.*` reference there fails the whole workflow at validation:
+Then record the passwordless, loopback DSN as a repository **variable** — it
+carries no secret, only an address:
 
 ```bash
 gh variable set GHSCI_CI_POSTGRES_DSN --repo healthysustainablecities/ghsci \
   --body 'postgresql://ghsci_ci@127.0.0.1:5433/ghsci_cert'
 ```
 
-Unset, CI falls back to a `services:` container and needs Docker — which is why
-this is the supported path on a host that also serves production. A Melbourne
-certification writes real data, so check `df -h` first.
+Unset, the Postgres legs skip. Contract tests bootstrap uniquely-named schemas
+per test and drop their own, so parallel runners do not collide; the
+certification's fixture schema has a fixed name, so its steps take a host-wide
+lock. Three python jobs at once can open 3 × 16 xdist workers' worth of
+connections — check `SHOW max_connections` has room. A Melbourne certification
+writes real data, so check `df -h` first.
 
-#### The release gate needs its own credential
-
-`deploy.yml` passes that same variable into `release.sh`, whose step 3/12 gate
-runs `make lint type-check test-fast`. Tier 3 carries the Postgres leg, and
-`tests/conftest.py` **skips** it when `GHSCI_TEST_POSTGRES_DSN` is unset — so on
-this box, which has a cluster, the deploy gate was quietly never testing the
-adapter the server edition runs. A Postgres-only change could ship green.
-
-Two runners, two users, and `~/.pgpass` is per user: the entry created above
-belongs to `ghsci-ci` and does nothing for the deploy runner, which runs as
-`ghsci`. Give it the same line:
-
-```bash
-sudo -u ghsci sh -c 'umask 077; echo "127.0.0.1:5433:ghsci_cert:ghsci_ci:<password>" > ~/.pgpass'
-```
-
-Without it the next deploy **fails at step 3** with the probe's message rather
-than skipping the leg — deliberately. A variable that is set but unreachable is
-the failure mode this section exists to remove; unset it if you want the gate to
-run without Postgres.
-
-Both runners then share `ghsci_cert`. Contract tests bootstrap uniquely-named
-schemas per test and drop their own, so a deploy overlapping a CI run does not
-collide; nothing in tiers 1-3 drops the database itself.
-
-Note what the gate still does not cover: tier 4 stays out (it reaches the
-network for loader fixtures), so the Postgres *integration* tests —
-`tests/integration/test_postgres_*.py` — remain a local and CI concern. What the
-gate gains is every Postgres **contract** test, each of which bootstraps a real
-schema through the adapter.
-
-Confirm it came up, then throw the switch:
-
-```bash
-gh api repos/healthysustainablecities/ghsci/actions/runners --jq '.runners[]|{name,status,busy,labels:[.labels[].name]}'
-gh variable set CI_RUNNER_LABELS --repo healthysustainablecities/ghsci --body '["self-hosted","ghsci-ci"]'
-```
-
-Every job reads `runs-on: ${{ fromJSON(vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}`,
-so that one variable moves all 14 hosted jobs — and
-
-```bash
-gh variable delete CI_RUNNER_LABELS --repo healthysustainablecities/ghsci
-```
-
-moves them straight back to `ubuntu-latest` without a revert commit. Confirm the
-runner is idle and correctly labelled before merging anything:
+Confirm the runners came up; `CI_RUNNER_LABELS` (`["self-hosted","ghsci-ci"]`)
+already routes every CI job to the pool:
 
 ```bash
 gh api repos/healthysustainablecities/ghsci/actions/runners --jq '.runners[]|{name,status,busy,labels:[.labels[].name]}'
 ```
 
-**The deploy gate does not depend on any of this.** `deploy/release.sh` runs
-`make lint type-check test-fast` against the candidate before it builds a wheel,
-and the frontend's own `check`, `lint` and `vitest` before it builds the
-frontend (step 9), so a red commit cannot reach `switch.sh` whether CI ran, was
-skipped, or was refused outright. The frontend leg needs Chromium for the deploy
-user: step 9 installs the headless shell with `npx playwright install
---only-shell chromium`, which needs no root, but the system libraries come from
-the one-time `npx playwright install-deps chromium` described below. vitest runs
-under `flock /tmp/ghsci-browser-suites.lockdir`, the same lock `frontend.yml`
-takes, because CI shares this box and two browser-mode suites at once collide.
-The lock is a directory because two users take it: `fs.protected_regular`
-refuses the `O_CREAT` open `flock` makes on another user's regular file in
-`/tmp`, while on a directory that open fails with `EISDIR` and `flock` retries
-it read-only. The build itself is then held to the enforced absolute bundle
-budgets in `svelte/scripts/bundle-budgets.json`; the box has no merge-base build,
-so the relative growth check stays CI's.
+**CI is the only code gate** ([ADR 0010](adr/0010-self-hosted-ci-compute.md),
+amended 2026-10-05). `deploy.yml` hands `deploy.sh` the commit CI verified — the
+commit of the push run that triggered it, or on a manual dispatch the newest
+successful push run on `main` — and `deploy.sh` ships `main`'s HEAD only if it IS
+that commit. No verdict fails closed; a `main` that has moved on ships nothing,
+because its own CI run deploys it (and a re-run of an old green CI can therefore
+never roll production back). `release.sh` checks only the artifact: the locked
+install, a wheel that imports without its source tree, a smoke-tested server.
+CI's python job installs the same locks into a fresh venv and runs with an empty
+`HOME`, so it is at least as cold as the box the release is built on — a warm
+`~/.duckdb` once let CI pass a bug the deploy box caught (#480). By hand, name
+the commit you verified:
+
+```bash
+sudo -u ghsci GHSCI_VERIFIED_SHA=<full sha of main> /opt/ghsci/deploy/deploy.sh
+```
+
+The deploy runner needs no Postgres credential, since nothing it runs is a test:
+if an earlier setup gave `ghsci` a `~/.pgpass` line for `ghsci_cert`, remove it.
 
 **That file is the repo's, and it is not a formality.** `switch.sh` installs the
 release's systemd units *and* `/etc/nginx/ghsci-app.conf` through it, so every

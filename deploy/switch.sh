@@ -17,13 +17,6 @@ APP_DIR="${GHSCI_APP_DIR:-/opt/ghsci}"
 MARKER="${GHSCI_ADMISSION_MARKER:-$APP_DIR/.apply-blocked}"
 API="${GHSCI_API_URL:-http://127.0.0.1:8000}"
 DRAIN_TIMEOUT_S="${GHSCI_DRAIN_TIMEOUT_S:-900}"
-#: One-time escape for the deploy that makes the admission probe public, and
-#: nothing else. That deploy drains the OLD API, which still answers 401, so the
-#: refusal check below would abort the only release able to fix it — the same
-#: "cannot bootstrap itself" shape as the immutable-release migration in
-#: docs/DEPLOY.md. Set it for that single run; a deploy that needs it twice is
-#: telling you the route did not actually become public.
-ALLOW_REFUSED_PROBE="${GHSCI_DRAIN_ALLOW_REFUSED:-0}"
 
 ASSET_STORE="${GHSCI_ASSET_STORE:-$APP_DIR/assets}"
 
@@ -233,18 +226,10 @@ while :; do
       "$API/api/v1/system/admission" 2>/dev/null || echo 000)"
     case "$probe_status" in
       401|403)
-        if [ "$ALLOW_REFUSED_PROBE" = "1" ]; then
-          say "admission probe REFUSED (HTTP $probe_status) — proceeding because
-   GHSCI_DRAIN_ALLOW_REFUSED=1. The lease count and the marker assertion are
-   NOT in force for this switch."
-        else
-          die "the admission probe was REFUSED (HTTP $probe_status), not unanswered.
+        die "the admission probe was REFUSED (HTTP $probe_status), not unanswered.
    The drain cannot see in-flight leases or the admission marker, so it must not
    proceed. GET /api/v1/system/admission has to stay reachable without a
-   credential (RoutePolicy.PUBLIC) — see routes/system.py. If this is the one
-   deploy that MAKES it public, the old API is what refused: re-run once with
-   GHSCI_DRAIN_ALLOW_REFUSED=1."
-        fi
+   credential (RoutePolicy.PUBLIC) — see routes/system.py."
         ;;
     esac
     unreachable_polls=$(( unreachable_polls + 1 ))
