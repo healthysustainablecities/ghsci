@@ -212,6 +212,9 @@ class DuckDbOsmPbfNetworkReader(OsmPbfNetworkReader):
                         memory_limit_mib=self._memory_limit_mib,
                         spill_dir=spill_dir,
                     )
+                    # INSTALL is a no-op once cached. Without it, the first build
+                    # after a DuckDB upgrade finds no extension for the new version.
+                    connection.execute("INSTALL spatial")
                     connection.execute("LOAD spatial")
                 except (duckdb.IOException, duckdb.CatalogException) as exc:
                     raise OsmPbfNetworkReadError(
