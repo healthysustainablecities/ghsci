@@ -32,7 +32,7 @@ jobs:
     runs-on: ${{ fromJSON(vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Parse every script
         run: |
           for f in deploy/*.sh deploy/systemd/*.sh; do
@@ -43,7 +43,7 @@ jobs:
       # into the job's own interpreter with no package manager and no root.
       # Pinned: a linter that upgrades itself goes red for reasons unrelated to
       # the diff under review.
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - name: shellcheck
@@ -59,7 +59,7 @@ jobs:
     runs-on: ${{ fromJSON(vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # The self-hosted runner lives on the deployment box, so the nginx under
       # test is the very binary that will serve this file — a better oracle than
@@ -136,7 +136,7 @@ jobs:
     runs-on: ${{ fromJSON(vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # systemd-analyze ships with systemd itself, which every runner this can
       # land on already boots with — nothing to install.
       - name: systemd-analyze verify
@@ -156,7 +156,7 @@ jobs:
     runs-on: ${{ fromJSON(vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # `visudo -c` on a NAMED file needs no root: it parses the file and,
       # without -O/-P, does not enforce /etc/sudoers ownership and mode on a
       # checkout. /usr/sbin is not on an unprivileged user's PATH.
