@@ -166,9 +166,13 @@ premise was that CI might be unavailable while deploy was not; with both
 runners on the same box, that is no longer a state worth designing for, and a
 gate that runs twice is a cost paid on every merge.
 
-**Now:** `deploy.yml` hands `deploy.sh` the commit CI verified (the triggering
-push run's, or on a manual dispatch the newest successful push run on `main`),
-and `deploy.sh` ships `main`'s HEAD only if it is that commit. No verdict fails
+**Now:** the route is one workflow. `ci.yml`'s `deploy` job runs on `main`
+after every check in the same run has passed and hands `deploy.sh` that run's
+commit; `deploy.sh` ships `main`'s HEAD only if it is that commit. (`deploy.yml`
+and its `workflow_run` chaining are gone: `workflow_run` exists to grant a second
+workflow secrets the first must not have, which a private repository with no
+forks and a deploy that uses no secrets does not need. Runs on `main` are never
+cancelled, so a deploy is never killed mid-switch.) No verdict fails
 CLOSED — the property decision 4 was protecting, kept without the duplicate run:
 if CI cannot run, nothing ships. `release.sh` runs no tests; it verifies only the
 artifact (locked install, wheel self-sufficiency, smoke test), which CI never

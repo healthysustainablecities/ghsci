@@ -1,14 +1,16 @@
 name: CI
 
-# The ONE code gate (ADR 0010, amended 2026-10-05). deploy.yml ships main only
-# once this workflow has passed on that exact commit, and release.sh runs no
-# tests of its own — so nothing reaches production that this file did not check.
+# The whole route from commit to production, and its ONE code gate (ADR 0010,
+# amended 2026-10-05): the deploy job ships main only after every check below
+# passed on that exact commit, and release.sh runs no tests of its own — so
+# nothing reaches production that this file did not check.
 #
 # - Every push and PR, in parallel:
 #     python         make lint type-check test-fast (Tier 1+2+3, DuckDB AND Postgres)
 #     frontend       svelte check, lint, vitest, deterministic journeys, build checks
 #     deploy-config  shell scripts, nginx config, systemd units, sudoers
 # - PRs also:        indicator certification (correctness, both editions)
+# - main, then:      deploy (on the deploy runner, once all three pass)
 # - Nightly:         Tier 4 + 5 and indicator timing — see nightly.yml
 #
 # Python-only stack — no JVM step (per 05_DATA_PIPELINE.md "Multi-step
@@ -28,9 +30,26 @@ on:
     # cancels the superseded run, so the waste is bounded; being able to merge
     # untested code is not.
     types: [opened, synchronize, reopened, edited]
+  # Re-run the route for main's HEAD by hand — tests, then deploy — e.g. to wait
+  # a long city run out: `gh workflow run ci.yml -f drain_timeout_s=7200`.
+  workflow_dispatch:
+    inputs:
+      drain_timeout_s:
+        description: >-
+          How long the deploy waits for in-flight work to finish before giving
+          up, in seconds (default 900). A GHSCI run outlives the request that
+          started it, so a deploy that overlaps one waits for the WORKER, not
+          the request — and a real city run takes far longer than fifteen
+          minutes. Raise this to wait a long run out instead of failing.
+        type: string
+        default: "900"
 
+# A pull request's newer push cancels its superseded run. Every other run gets a
+# group of its own, so NOTHING on main is ever cancelled: a cancelled run would
+# kill its deploy mid-switch, after switch.sh has stopped the API and before it
+# starts the new one. Deploys serialise on the deploy job's own group instead.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
 # Read-only: nothing here writes to the repository.
@@ -434,3 +453,31 @@ jobs:
           path: reports/certification/*.json
           if-no-files-found: warn
           retention-days: 14
+
+  # Ships main to the hpc4ai server from the self-hosted runner ON that box, as
+  # the deploy user. No actions/checkout: deploy.sh fetches into its own bare
+  # repo, builds an immutable release with the candidate's release.sh, and
+  # switches to it (docs/DEPLOY.md). It ships main's HEAD only if that IS the
+  # commit this run tested; when main has moved on it ships nothing, and the
+  # newer commit's own run deploys — so a re-run of an old run never rolls
+  # production back.
+  deploy:
+    name: Deploy to hpc4ai
+    needs: [python, frontend, deploy-config]
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    # Matches the labels set at `./config.sh --labels ghsci,hpc4ai`.
+    runs-on: [self-hosted, ghsci]
+    # One deploy at a time, and an in-flight one always finishes: a newer one
+    # waits (replacing any older one still waiting). Shared with
+    # maintenance.yml, whose reset also stops the API and mutates /opt/ghsci.
+    concurrency:
+      group: deploy-hpc4ai
+      cancel-in-progress: false
+    steps:
+      - name: Deploy the commit this run verified
+        env:
+          GHSCI_VERIFIED_SHA: ${{ github.sha }}
+          # Empty on a push, which carries no inputs — so the automatic path
+          # keeps switch.sh's own 900 s default.
+          GHSCI_DRAIN_TIMEOUT_S: ${{ inputs.drain_timeout_s || '900' }}
+        run: /opt/ghsci/deploy/deploy.sh

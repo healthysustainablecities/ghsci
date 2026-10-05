@@ -1,10 +1,11 @@
 """Static contract: CI is the only code gate, so deploy ships only what CI passed.
 
 release.sh runs no tests (ADR 0010, amended 2026-10-05). That is safe only while
-two things stay true, and each is one edit away from silently not being: CI runs
-everything the old release gate ran, on every push, installed the way the release
-is and as cold as a fresh box; and deploy.sh refuses any commit other than the
-one CI verified.
+three things stay true, and each is one edit away from silently not being: CI
+runs everything the old release gate ran, on every push, installed the way the
+release is and as cold as a fresh box; the deploy job waits for all of it and is
+never cancelled halfway; and deploy.sh refuses any commit other than the one its
+run tested.
 """
 
 from __future__ import annotations
@@ -29,8 +30,7 @@ def _job(workflow: str, name: str) -> str:
 
 @pytest.mark.parametrize("name", ["python", "frontend", "deploy-config"])
 def test_every_gate_job_runs_on_every_push(name: str) -> None:
-    """A job-level `if:` would let a push to main go green without it, and
-    deploy.yml waits for nothing but this workflow's verdict."""
+    """A job-level `if:` would let a push to main deploy without it."""
     assert "\n    if:" not in _job("ci.yml", name)
 
 
@@ -49,11 +49,24 @@ def test_the_python_job_installs_the_locks_into_a_cold_environment() -> None:
     assert 'echo "HOME=$RUNNER_TEMP/home" >> "$GITHUB_ENV"' in job
 
 
-def test_deploy_yml_hands_over_the_commit_ci_verified() -> None:
-    body = (_WORKFLOWS / "deploy.yml").read_text()
-    assert "github.event.workflow_run.event == 'push'" in body
-    assert "github.event.workflow_run.head_sha" in body
-    assert "GHSCI_VERIFIED_SHA: ${{ steps.verified.outputs.sha }}" in body
+def test_the_deploy_job_waits_for_every_gate_job_and_ships_its_own_commit() -> None:
+    job = _job("ci.yml", "deploy")
+    assert "needs: [python, frontend, deploy-config]" in job
+    assert (
+        "if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'"
+        in job
+    )
+    assert "GHSCI_VERIFIED_SHA: ${{ github.sha }}" in job
+
+
+def test_nothing_ever_cancels_a_deploy_halfway() -> None:
+    """switch.sh stops the API before it starts the new one: a deploy cancelled
+    in between leaves production down. Only a PR's superseded runs may be
+    cancelled; deploys queue on their own never-cancel group."""
+    body = (_WORKFLOWS / "ci.yml").read_text()
+    assert "group: ci-${{ github.event.pull_request.number || github.run_id }}" in body
+    job = _job("ci.yml", "deploy")
+    assert "group: deploy-hpc4ai\n      cancel-in-progress: false" in job
 
 
 def test_deploy_sh_refuses_anything_ci_did_not_verify_before_building() -> None:

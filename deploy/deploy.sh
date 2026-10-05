@@ -58,11 +58,11 @@ git -C "$SRC_REPO" fetch --prune origin
 COMMIT="$(git -C "$SRC_REPO" rev-parse "$REF")"
 
 # Ship only what CI passed. CI is the only code gate (ADR 0010, amended
-# 2026-10-05) — release.sh runs no tests — so deploy.yml hands over the commit CI
-# verified and this refuses anything else. No verdict at all fails closed. A main
-# that has moved past the verdict is not an error: the newer commit's own CI run
-# deploys it, and stopping here is what keeps a re-run of an old green CI from
-# rolling production back.
+# 2026-10-05) — release.sh runs no tests — so the deploy job in ci.yml hands over
+# the commit its own run tested, and this refuses anything else. No verdict at all
+# fails closed. A main that has moved past the verdict is not an error: the newer
+# commit's own run deploys it, and stopping here is what keeps a re-run of an old
+# run from rolling production back.
 VERIFIED="${GHSCI_VERIFIED_SHA:-}"
 [ -n "$VERIFIED" ] || {
   echo "no CI-verified commit given (GHSCI_VERIFIED_SHA); refusing to ship $COMMIT" >&2

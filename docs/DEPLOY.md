@@ -234,10 +234,10 @@ Committed artifacts under [`deploy/`](../deploy/) turn the above into a specific
   rest to uvicorn, SSE-safe, `client_max_body_size 1024m`), included from the
   certbot-managed vhost and installed by `switch.sh`.
 - `deploy/.env.production.example` — host `.env` template.
-- `deploy/release.sh`, `deploy/switch.sh`, `deploy/deploy.sh` + `.github/workflows/deploy.yml` —
-  **auto-deploy** via immutable releases: a GitHub Actions **self-hosted runner** on the box runs
-  `deploy.sh` once CI has passed on `main`, and it ships only the commit CI verified — it builds a
-  release and switches to it (below).
+- `deploy/release.sh`, `deploy/switch.sh`, `deploy/deploy.sh` + the `deploy` job of
+  `.github/workflows/ci.yml` — **auto-deploy** via immutable releases: a GitHub Actions
+  **self-hosted runner** on the box runs `deploy.sh` once every CI check has passed on `main`,
+  and it ships only the commit that run tested — it builds a release and switches to it (below).
 
 **Body-size — two layers, or uploads silently `413`:**
 `GHSCI_SERVER__BODY_SIZE_LIMIT_MB=1024` (API, default 10) and
@@ -271,7 +271,7 @@ code as the deploy user. Two labels, two users, no overlap:
 
 | Label | User | sudo | Runs |
 |---|---|---|---|
-| `ghsci` | `ghsci` | scoped `systemctl` | `deploy.yml`, `logs.yml`, `maintenance.yml` |
+| `ghsci` | `ghsci` | scoped `systemctl` | the `deploy` job of `ci.yml`, `logs.yml`, `maintenance.yml` |
 | `ghsci-ci` | `ghsci-ci` | **none** | `ci.yml`, `nightly.yml`, `frontend-qualification.yml`, `network-smoke.yml` |
 
 "No sudo" is a rule those workflows must honour, not just a provisioning fact:
@@ -372,12 +372,15 @@ gh api repos/healthysustainablecities/ghsci/actions/runners --jq '.runners[]|{na
 ```
 
 **CI is the only code gate** ([ADR 0010](adr/0010-self-hosted-ci-compute.md),
-amended 2026-10-05). `deploy.yml` hands `deploy.sh` the commit CI verified — the
-commit of the push run that triggered it, or on a manual dispatch the newest
-successful push run on `main` — and `deploy.sh` ships `main`'s HEAD only if it IS
-that commit. No verdict fails closed; a `main` that has moved on ships nothing,
-because its own CI run deploys it (and a re-run of an old green CI can therefore
-never roll production back). `release.sh` checks only the artifact: the locked
+amended 2026-10-05). The route is one workflow: `ci.yml`'s `deploy` job runs on
+`main` only after every check in the same run has passed, and hands `deploy.sh`
+that run's commit; `deploy.sh` ships `main`'s HEAD only if it IS that commit. No
+verdict fails closed; a `main` that has moved on ships nothing, because its own
+run deploys it (and a re-run of an old run can therefore never roll production
+back). Runs on `main` are never cancelled — a cancelled deploy would leave the
+API stopped mid-switch — and deploys queue on the `deploy-hpc4ai` group, shared
+with `maintenance.yml`. To redeploy by hand, re-run the failed job, or run the
+route again: `gh workflow run ci.yml -f drain_timeout_s=7200`. `release.sh` checks only the artifact: the locked
 install, a wheel that imports without its source tree, a smoke-tested server.
 CI's python job installs the same locks into a fresh venv and runs with an empty
 `HOME`, so it is at least as cold as the box the release is built on — a warm
