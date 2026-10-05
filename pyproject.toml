@@ -61,7 +61,11 @@ dependencies = [
 
     # --- Geospatial libraries (M3+) — see 05_DATA_PIPELINE.md "Tooling" ------
     "shapely>=2.1.2",                  # geometry algebra (M3+)
-    "pyproj>=3.7.2",                   # CRS transforms (M3+)
+    # <3.8: pyproj 3.8 bundles PROJ 9.8, which moves the last bit of some
+    # WGS84 -> UTM coordinates (up to 2 nm on London). Indicators then drift by
+    # up to 3.9e-12 relative, so results stop being bit-identical (#478 A/B).
+    # Lift the bound in its own PR, with a parity sign-off.
+    "pyproj>=3.7.2,<3.8",              # CRS transforms (M3+)
     "geopandas>=1.1.0",                # M3 vector I/O via pyogrio
     "pyogrio>=0.12.0",                 # M3 vector I/O (geopandas backend)
     "pyarrow>=25.0.0",                 # M3 GeoParquet. Floor is 25 so local == CI:
