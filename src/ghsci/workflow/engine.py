@@ -325,6 +325,7 @@ class WorkflowExecutionEngine:
             # Any publish error was logged and the phase marked; the user's
             # cancellation is the workflow's outcome either way — nothing was
             # made current that a rerun would not redo.
+            self._invalidate_partial_applies(workflow, phases)
             self._restore_temporary_invalidations(workflow)
             self._finish(workflow, status="cancelled")
             return
@@ -336,6 +337,7 @@ class WorkflowExecutionEngine:
             # thing the caller asked for. The phase keeps its succeeded status
             # and its tasks; only the workflow is failed, and the next run
             # re-runs the phase because nothing was ever made current.
+            self._invalidate_partial_applies(workflow, phases)
             self._restore_temporary_invalidations(workflow)
             self._finish(workflow, status="failed", error=unpublished)
             return
@@ -347,6 +349,7 @@ class WorkflowExecutionEngine:
             # A failed same-input refresh may safely restore its retained
             # descendants. Input/source changes are permanent invalidations
             # and the repository deliberately leaves those stale.
+            self._invalidate_partial_applies(workflow, phases)
             self._restore_temporary_invalidations(workflow)
             self._finish(
                 workflow,
@@ -365,6 +368,56 @@ class WorkflowExecutionEngine:
             return
 
         self._start(workflow, nxt)
+
+    def _invalidate_partial_applies(
+        self, workflow: WorkflowRunRow, phases: list[PhaseRunRow]
+    ) -> None:
+        """Stop vouching for an output the canonical store no longer matches.
+
+        Data preparation commits loader by loader, so a run on CHANGED inputs that
+        fails, is cancelled, or finishes without publishing has already rewritten
+        part of the store: the output published for the previous inputs no longer
+        describes it. Left current, reverting the draft made the old fingerprint
+        match again and the phase was skipped, so indicators ran on a store that was
+        part new, part old and were published as if it were the old one.
+
+        A run on the SAME inputs rewrites the same data, so the published output
+        still holds and nothing is invalidated. Phases that publish a new versioned
+        output instead of rewriting shared state (indicators) are untouched: their
+        failure cannot disturb what is current.
+        """
+        if self._outputs is None:
+            return
+        for phase in phases:
+            unfinished = phase.status in ("failed", "cancelled") or (
+                phase.status == "succeeded" and phase.publication_status != "published"
+            )
+            if not unfinished:
+                continue
+            definition = self._registry.get(
+                phase.phase_key, version=phase.phase_version
+            )
+            if not definition.rewrites_canonical_state:
+                continue
+            current = self._outputs.get_current(
+                workflow.project_id, workflow.scenario_key, phase.phase_key
+            )
+            if (
+                current is None
+                or current.stale_since is not None
+                or phase.desired_input_fingerprint == current.input_fingerprint
+            ):
+                continue
+            if self._outputs.invalidate_current(
+                workflow.project_id,
+                workflow.scenario_key,
+                phase.phase_key,
+                now=self._now(),
+                reason="partial_apply",
+            ):
+                self._event(
+                    workflow.id, "partial_apply_invalidated", phase_run_id=phase.id
+                )
 
     def _restore_temporary_invalidations(self, workflow: WorkflowRunRow) -> None:
         # Optional only to keep the pure engine usable by narrow unit tests and

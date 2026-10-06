@@ -244,12 +244,19 @@ class AnalysisStateService:
             # explicitly invalidated by an upstream publication. blocked: a
             # prerequisite is not current. Keep these reasons distinct so every
             # consumer can explain the same validity decision without heuristics.
-            reasons: list[AnalysisReasonCode] = (
-                ["upstream_output_changed"]
-                if verdict == "blocked"
+            reasons: list[AnalysisReasonCode]
+            if (
+                verdict == "blocked"
                 or state.invalidation_reason == "upstream_generation_changed"
-                else ["settings_changed"]
-            )
+            ):
+                reasons = ["upstream_output_changed"]
+            elif state.invalidation_reason == "partial_apply":
+                # The settings match the published output again (the draft was
+                # reverted), but a run that changed them stopped part-way and
+                # rewrote part of the store: "settings changed" would be untrue.
+                reasons = ["previous_run_failed"]
+            else:
+                reasons = ["settings_changed"]
             return _component(
                 "stale",
                 run_id=run_id,

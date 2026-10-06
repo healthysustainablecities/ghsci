@@ -305,6 +305,24 @@ def test_a_blocked_phase_surfaces_the_upstream_gap(plane: Any) -> None:
     assert "upstream_output_changed" in state.indicators.reason_codes
 
 
+def test_a_partial_apply_is_not_reported_as_a_settings_change(plane: Any) -> None:
+    """The draft was reverted, so the settings match the published output; what
+    is stale is the store, which a run on other settings left half rewritten."""
+    service = _service(plane, stored_results={"walkability"})
+    desired = _desired(service)
+    workflow = _workflow(plane)
+    _publish(plane, workflow.id, DATA, desired.map_layers, position=100)
+    _publish(plane, workflow.id, INDICATORS, desired.indicators, position=200)
+    assert plane.phase_output.invalidate_current(
+        str(PROJECT_ID), "", DATA, now=NOW, reason="partial_apply"
+    )
+
+    state = service.get_state(PROJECT_ID)
+
+    assert state.map_layers.status == "stale"
+    assert state.map_layers.reason_codes == ["previous_run_failed"]
+
+
 def test_a_failed_publication_is_visible_without_a_failed_phase(plane: Any) -> None:
     """A workflow can fail with every phase succeeded (its publication was
     abandoned). That failure must reach the read model — it used to vanish."""
