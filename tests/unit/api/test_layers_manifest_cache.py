@@ -21,7 +21,10 @@ from uuid import uuid4
 import pytest
 
 from ghsci.api.map_generation import MapGeneration
-from ghsci.api.routes.layers import _cached_tile_coverage_ok, _published_tile_slugs
+from ghsci.api.routes.layers import (
+    _cached_tile_coverage_ok,
+    _published_tile_archives,
+)
 from ghsci.storage.ids import ProjectId
 
 pytestmark = [pytest.mark.unit]
@@ -53,7 +56,9 @@ def patched_paths(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return tmp_path
 
 
-def _cached(*slugs_with_tiles: str) -> dict[str, Any]:
+def _cached(*slugs_with_tiles: str, **revisions: str) -> dict[str, Any]:
+    """A cached manifest advertising an archive for each of ``slugs_with_tiles``,
+    a baked one (``grid_cell="<revision>"``) at its revision."""
     layers = [
         {"type_slug": "region", "pmtiles_url": None},
         {"type_slug": "grid_cell", "pmtiles_url": None},
@@ -61,9 +66,19 @@ def _cached(*slugs_with_tiles: str) -> dict[str, Any]:
         {"type_slug": "sample_point", "pmtiles_url": None},
     ]
     for layer in layers:
-        if layer["type_slug"] in slugs_with_tiles:
-            layer["pmtiles_url"] = f"/api/v1/.../{layer['type_slug']}.pmtiles"
+        slug = layer["type_slug"]
+        if slug in revisions:
+            layer["pmtiles_url"] = f"/api/v1/.../{slug}.pmtiles?v=x&r={revisions[slug]}"
+        elif slug in slugs_with_tiles:
+            layer["pmtiles_url"] = f"/api/v1/.../{slug}.pmtiles?v=x"
     return {"layers": layers}
+
+
+def _publish_baked(directory: Path, revision: str, *, current: bool = True) -> None:
+    """A baked grid archive; ``current`` points the layer at it."""
+    (directory / f"grid_cell.{revision}.pmtiles").write_bytes(b"PMTiles\x03")
+    if current:
+        (directory / "grid_cell.revision").write_text(revision)
 
 
 def test_manifest_frozen_before_an_archive_landed_is_rejected(
@@ -108,10 +123,50 @@ def test_staged_temps_and_a_missing_directory_are_not_published_archives(
     (directory / ".network-1234.pmtiles").write_bytes(b"partial")
     (directory / ".sample_point-9999.native.pmtiles").write_bytes(b"partial")
 
-    assert _published_tile_slugs(None, pid, generation) == {"grid_cell"}
+    assert _published_tile_archives(None, pid, generation) == {"grid_cell": None}
 
     missing = MapGeneration(
         config_hash="c" * 64, apply_run_id=uuid4(), schema_version="d" * 12
     )
-    assert _published_tile_slugs(None, pid, missing) == set()
+    assert _published_tile_archives(None, pid, missing) == {}
     assert _cached_tile_coverage_ok(None, pid, missing, _cached())
+
+
+def test_manifest_naming_a_superseded_revision_is_rejected(
+    patched_paths: Path, generation: MapGeneration
+) -> None:
+    """The indicator-only recompute: same generation, republished baked archive.
+    Only the revision tells the cache its manifest is stale."""
+    pid = ProjectId(uuid4())
+    directory = _tiles_dir(patched_paths, pid, generation)
+    _publish_baked(directory, "a" * 12)
+    assert _cached_tile_coverage_ok(None, pid, generation, _cached(grid_cell="a" * 12))
+
+    _publish_baked(directory, "b" * 12)  # both stay on disk; b is current
+
+    assert not _cached_tile_coverage_ok(
+        None, pid, generation, _cached(grid_cell="a" * 12)
+    )
+    assert _cached_tile_coverage_ok(None, pid, generation, _cached(grid_cell="b" * 12))
+    # A manifest cached before any revision existed names the plain archive.
+    assert not _cached_tile_coverage_ok(None, pid, generation, _cached("grid_cell"))
+
+
+def test_a_revision_counts_only_while_its_archive_exists(
+    patched_paths: Path, generation: MapGeneration
+) -> None:
+    """A pointer is a claim; the file is the proof. An unreadable pointer, or one
+    naming a pruned or never-published file, publishes nothing."""
+    pid = ProjectId(uuid4())
+    directory = _tiles_dir(patched_paths, pid, generation)
+    (directory / "grid_cell.revision").write_text("c" * 12)  # no such archive
+    assert _published_tile_archives(None, pid, generation) == {}
+
+    _publish_baked(directory, "d" * 12, current=False)
+    assert _published_tile_archives(None, pid, generation) == {}  # still unpointed
+
+    (directory / "grid_cell.revision").write_text("../escape")
+    assert _published_tile_archives(None, pid, generation) == {}
+
+    (directory / "grid_cell.revision").write_text("d" * 12)
+    assert _published_tile_archives(None, pid, generation) == {"grid_cell": "d" * 12}

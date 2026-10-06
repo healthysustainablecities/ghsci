@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import functools
 import logging
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
+from urllib.parse import parse_qs, urlsplit
 
 from pydantic import BaseModel, ConfigDict
 
@@ -224,6 +226,36 @@ def _baked_indicators(archive: dict[str, Any] | None) -> list[str]:
     return [s for s in raw if isinstance(s, str)]
 
 
+def _pmtiles_url(
+    project_id: ProjectId, slug: str, version: str | None, revision: str | None
+) -> str:
+    """The immutable archive URL. ``v`` names the generation; ``r`` names the
+    revision of a BAKED archive, so a rebuild under the same generation is a new
+    URL rather than new bytes under an old one."""
+    url = f"/api/v1/projects/{project_id}/tile-archives/{slug}.pmtiles?v={version}"
+    return url if revision is None else f"{url}&r={revision}"
+
+
+def _archive_revision(pmtiles_url: str) -> str | None:
+    """The revision a manifest ``pmtiles_url`` names (``None``: a plain archive)."""
+    return parse_qs(urlsplit(pmtiles_url).query).get("r", [None])[0]
+
+
+def tile_coverage_matches(
+    cached: Mapping[str, Any], published: Mapping[str, str | None]
+) -> bool:
+    """Whether a cached manifest advertises exactly the archives that are
+    published — the same layers, each at the revision on disk. The manifest cache
+    is keyed by generation, and a generation's archives change under it: layers
+    land one at a time, and a baked one is republished whenever its results are."""
+    advertised = {
+        layer.get("type_slug"): _archive_revision(layer["pmtiles_url"])
+        for layer in cached.get("layers", [])
+        if layer.get("pmtiles_url")
+    }
+    return advertised == dict(published)
+
+
 @functools.lru_cache(maxsize=1)
 def manifest_schema_version() -> str:
     """Fingerprint the response structure and layer-presentation registry.
@@ -298,11 +330,16 @@ def build_layers_manifest(
     generation: MapGeneration | None = None,
     data_state: AnalysisStatus = "current",
     last_run: LastRun | None = None,
+    tile_revisions: Mapping[str, str | None] | None = None,
 ) -> LayersManifestResponse:
     """Join current feature counts with the layer registry into a manifest.
 
     Only registered layers that the project actually has (count > 0) are
     listed, so the Explore view never advertises an empty/unsupported layer.
+
+    ``tile_revisions`` is which archive each layer currently serves, as published
+    on disk (``ghsci.spatial.pmtiles.published_archives``): a baked layer has one
+    registered archive per revision, and this picks the live one.
     """
     counts = {
         row.type_slug: row.count
@@ -314,7 +351,7 @@ def build_layers_manifest(
     # slug → the archive's own registered metadata (zoom range, builder), so the
     # manifest advertises what was BUILT rather than a constant that happens to
     # match today's build settings.
-    pmtiles_layers: dict[str, dict[str, Any]] = {}
+    pmtiles_layers: dict[tuple[str, str | None], dict[str, Any]] = {}
     if scenario_id is None and generation is not None:
         for asset in project_backend.file_asset.list_assets(zone="serving"):
             metadata = asset.metadata_json
@@ -323,7 +360,8 @@ def build_layers_manifest(
                 and metadata.get("data_generation") == generation.data_generation
                 and isinstance(metadata.get("type_slug"), str)
             ):
-                pmtiles_layers[str(metadata["type_slug"])] = metadata
+                slug_revision = (str(metadata["type_slug"]), metadata.get("revision"))
+                pmtiles_layers[slug_revision] = metadata
 
     layers: list[LayerManifestEntry] = []
     for slug, style in LAYER_REGISTRY.items():
@@ -351,7 +389,8 @@ def build_layers_manifest(
         # For the same reason a pyramid layer always has tiles: with no archive
         # (pmtiles disabled, or its build failed) the dynamic route serves them,
         # and without it a small grid had no results map at all.
-        archive = pmtiles_layers.get(slug)
+        revision = (tile_revisions or {}).get(slug)
+        archive = pmtiles_layers.get((slug, revision))
         pyramid = slug in PYRAMID_LAYERS
         tiles_available = transport == "mvt" or archive is not None or pyramid
         base = f"/api/v1/projects/{project_id}/layers/{slug}"
@@ -394,8 +433,7 @@ def build_layers_manifest(
                     else None
                 ),
                 pmtiles_url=(
-                    f"/api/v1/projects/{project_id}/tile-archives/{slug}.pmtiles"
-                    f"?v={version}"
+                    _pmtiles_url(project_id, slug, version, revision)
                     if archive is not None
                     else None
                 ),
@@ -444,4 +482,5 @@ __all__ = [
     "build_layers_manifest",
     "feature_collection",
     "resolve_transport",
+    "tile_coverage_matches",
 ]

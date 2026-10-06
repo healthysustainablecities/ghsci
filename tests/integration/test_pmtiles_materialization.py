@@ -10,7 +10,12 @@ from uuid import uuid4
 
 import pytest
 
-from ghsci.spatial.pmtiles import TileBuildSpec, materialize_pmtiles
+from ghsci.spatial.pmtiles import (
+    TileBuildSpec,
+    archive_name,
+    materialize_pmtiles,
+    published_archives,
+)
 from ghsci.storage.ids import DataSourceId, IngestionRunId, ProjectId
 from ghsci.storage.interfaces.feature import FeatureWrite
 from tests._support.duckdb_backend import duckdb_backend
@@ -114,17 +119,18 @@ def test_a_pyramid_archive_joins_every_overview_zoom_and_native(
 
 
 @pytest.mark.integration
-def test_a_baked_layer_rebuilds_while_a_geometry_layer_is_reused(
+def test_a_baked_layer_is_published_apart_while_a_geometry_layer_is_reused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Reusing an existing archive is only sound while it is pure GEOMETRY.
 
     Geometry does not change within a generation, so skipping the rebuild keeps
     an indicator-only rerun cheap. A BAKED archive is derived data: the same
-    generation can be re-run against different indicator results, and the file's
+    generation can be re-run against different indicator results, and a file's
     existence says nothing about which values it holds. Reusing it published last
     run's numbers under breaks the client computed from this run's — wrong colours,
-    no error, no blank.
+    no error, no blank. So a baked archive is a file of its own, named for what it
+    was built from, and the geometry archive beside it is left alone.
     """
     if shutil.which("tippecanoe") is None:
         pytest.skip("tippecanoe is not installed")
@@ -165,7 +171,8 @@ def test_a_baked_layer_rebuilds_while_a_geometry_layer_is_reused(
             ]
         )
 
-        def build(*, bake: bool) -> float:
+        def build(*, bake: bool) -> Path:
+            """The archive the layer is now served from."""
             materialize_pmtiles(
                 project_backend=project,
                 artifact_root=tmp_path / "artifacts",
@@ -176,20 +183,25 @@ def test_a_baked_layer_rebuilds_while_a_geometry_layer_is_reused(
                     ),
                 ),
             )
-            archive = (
-                tmp_path / "artifacts" / "tiles" / "generation-1" / "grid_cell.pmtiles"
+            generation = tmp_path / "artifacts" / "tiles" / "generation-1"
+            return generation / archive_name(
+                "grid_cell", published_archives(generation)["grid_cell"]
             )
-            return archive.stat().st_mtime_ns
 
         # Geometry only: the second call must reuse, not rebuild.
         first = build(bake=False)
+        built = first.stat().st_mtime_ns
         assert build(bake=False) == first
+        assert first.stat().st_mtime_ns == built
 
         # Baked: the discovered slug set is irrelevant to the decision — what
-        # matters is that this archive now carries values, so it is rebuilt.
+        # matters is that this archive now carries values, so it is a new file
+        # and the geometry archive is untouched.
         monkeypatch.setattr(
             type(project.feature),
             "baked_indicator_slugs",
             lambda _self, _slug: ("population_per_sqkm",),
         )
-        assert build(bake=True) != first
+        baked = build(bake=True)
+        assert baked != first
+        assert first.stat().st_mtime_ns == built

@@ -1889,6 +1889,10 @@ export interface paths {
          *     route: the archive is a frozen artifact that already IS the bytes of the
          *     generation its path names, so a retained old archive can honour its own
          *     immutable URL. Retention is the file's existence — no archive, no answer.
+         *
+         *     ``r`` names the revision of a BAKED archive. Results recomputed under the
+         *     same generation publish a new revision, never new bytes under an old URL; the
+         *     previous revision stays for a client still holding the old manifest.
          */
         get: operations["get_layer_pmtiles_api_v1_projects__project_id__tile_archives__type_slug__pmtiles_get"];
         put?: never;
@@ -7195,6 +7199,7 @@ export interface operations {
         parameters: {
             query: {
                 v: string;
+                r?: string | null;
             };
             header?: never;
             path: {
