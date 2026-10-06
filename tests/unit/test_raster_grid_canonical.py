@@ -1185,12 +1185,30 @@ def test_builtin_certification_rejects_unexpected_resolution(tmp_path: Path) -> 
     wrong = tmp_path / "wrong-resolution-rewritten.tif"
     with rasterio.open(wrong, "w", **profile) as dst:
         dst.write(data, 1)
-    with pytest.raises(ValueError, match="certified for resolution"):
+    with pytest.raises(ValueError, match="certified for resolution.*Custom fishnet"):
         _run(
             tmp_path,
             _off_phase_aoi(transform),
             source_path=wrong,
         )
+
+
+@pytest.mark.unit
+def test_builtin_certification_rejects_unexpected_crs_and_says_what_to_do(
+    tmp_path: Path,
+) -> None:
+    path, transform, _ = _off_phase_raster(
+        tmp_path, name="wrong-crs.tif", phase_offset_m=0.0
+    )
+    with rasterio.open(path) as src:
+        profile = src.profile.copy()
+        data = src.read(1)
+    profile["crs"] = "EPSG:4326"
+    wrong = tmp_path / "wrong-crs-rewritten.tif"
+    with rasterio.open(wrong, "w", **profile) as dst:
+        dst.write(data, 1)
+    with pytest.raises(ValueError, match="certified for CRS.*Custom fishnet"):
+        _run(tmp_path, _off_phase_aoi(transform), source_path=wrong)
 
 
 @pytest.mark.unit

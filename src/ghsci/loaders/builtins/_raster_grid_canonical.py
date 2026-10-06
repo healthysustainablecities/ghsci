@@ -94,6 +94,14 @@ that would cost measurable time."""
 _ALLOCATION_ALGORITHM_VERSION = "canonical-count-v1"
 
 
+# The Standard grid accepts the certified dataset's own CRS and resolution (an upload
+# must be GHS-POP R2023A on the lattice); another raster is allocated by the fishnet.
+_NOT_THIS_RASTER = (
+    "Use a raster in that CRS and resolution, or choose the Custom fishnet grid "
+    "(grid_method='metric_regular'), which accepts any raster CRS."
+)
+
+
 def _validate_certified_source(
     certification: Any, profile: RasterSourceProfile
 ) -> None:
@@ -107,7 +115,7 @@ def _validate_certified_source(
             raise ValueError(
                 f"RasterGridLoader: dataset {certification.dataset_id!r} is certified "
                 f"for CRS {certification.expected_crs!r}, but the raster uses "
-                f"{profile.crs!r}."
+                f"{profile.crs!r}. {_NOT_THIS_RASTER}"
             )
     if certification.expected_resolution is not None:
         actual_resolution = (
@@ -125,7 +133,7 @@ def _validate_certified_source(
             raise ValueError(
                 f"RasterGridLoader: dataset {certification.dataset_id!r} is certified "
                 f"for resolution {certification.expected_resolution!r}, but the raster "
-                f"uses {actual_resolution!r}."
+                f"uses {actual_resolution!r}. {_NOT_THIS_RASTER}"
             )
 
 
