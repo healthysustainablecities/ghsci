@@ -341,6 +341,10 @@ test('the application shell exposes locale, landmark, and keyboard bypass contra
 
 	await expect(page.locator('html')).toHaveAttribute('lang', 'en');
 	await expect(page.locator('html')).toHaveAttribute('dir', 'ltr');
+	// The shell, not the boot gate: until /auth/me resolves, the root layout
+	// renders a spinner in a <main> of its own with nothing to Tab to, so a Tab
+	// pressed then lands nowhere. Under CI load that window was wide enough to flake.
+	await expect(page.locator('#main-content')).toBeAttached();
 	await expect(page.getByRole('main')).toHaveCount(1);
 	await page.keyboard.press('Tab');
 	const skip = page.getByRole('link', { name: 'Skip to main content' });
