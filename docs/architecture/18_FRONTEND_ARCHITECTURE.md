@@ -340,7 +340,7 @@ locale rather than the browser's unrelated operating-system default.
 | Component unit | One component, mocked dependencies | Vitest, browser mode (`@vitest/browser-playwright`) | Every commit |
 | Component integration | Component tree over mocked fetch/query layers (no MSW) | Vitest, browser mode | Every commit |
 | Deterministic journey | Production Svelte routes over frozen, OpenAPI-shaped artifact states | Playwright (`npm run test:e2e`) + axe + browser performance capture | Every frontend CI run |
-| Live end-to-end | Full app against a running backend + an analysed project | Playwright (`npm run test:e2e:live`, `make test-web-e2e`) | Post-deploy on the self-hosted runner (`web-e2e.yml`) + manual dispatch; locally against dev, or remotely via `GHSCI_E2E_BASE_URL` |
+| Live end-to-end | Full app against a running backend + an analysed project | Playwright (`npm run test:e2e:live`, `make test-web-e2e`) | On demand: locally against dev, or remotely via `GHSCI_E2E_BASE_URL` (needs a dedicated e2e account on an auth-enforced host) |
 
 End-to-end tests cover the user-visible counterparts of the backend's apply smoke test (Tier 5 of `15_TESTING.md`):
 - Apply a project config; watch polled progress reach `succeeded`; navigate to results.

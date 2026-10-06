@@ -86,8 +86,10 @@ prevent a succession of individually small regressions.
 
 The canonical budgets are
 [`svelte/scripts/bundle-budgets.json`](../../svelte/scripts/bundle-budgets.json);
-the table below records where they came from. `frontend.yml` profiles both the
-change and its merge base (`HEAD^1`) on the same runner, and
+the table below records where they came from. On a pull request, CI's frontend
+job profiles both the change and its merge base (`HEAD^1`) on the same runner;
+a push to `main` — the PR it merged — is judged on the absolute budgets alone,
+which keeps the base build off the merge-to-deploy path.
 `scripts/bundle-budget.mjs` fails the job in two cases:
 
 - **Relative:** a route's initial graph grows by more than `maxGrowthPercent`

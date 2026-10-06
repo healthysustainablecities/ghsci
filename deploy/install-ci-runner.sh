@@ -1,15 +1,18 @@
 #!/usr/bin/env bash
-# Register the CI runner: a SECOND, unprivileged Actions runner beside the
-# deploy one. See docs/adr/0010-self-hosted-ci-compute.md.
+# Register a CI runner: an unprivileged Actions runner beside the deploy one.
+# See docs/adr/0010-self-hosted-ci-compute.md. CI's jobs run in parallel, so
+# register several — each with its own name and directory, all as the same user:
 #
-#     sudo deploy/install-ci-runner.sh <registration-token>
+#     sudo GHSCI_CI_RUNNER_NAME=ghsci-ci-2 GHSCI_CI_RUNNER_DIR=/mnt/work/ghsci-ci/runner-2 \
+#       deploy/install-ci-runner.sh <registration-token>
 #
 # Mint the token (expires in an hour) with:
 #     gh api -X POST repos/healthysustainablecities/ghsci/actions/runners/registration-token --jq .token
 #
-# Idempotent: safe to re-run. It re-registers with --replace rather than
-# stacking duplicate runners, and skips the download when the tarball is
-# already present and verified.
+# One directory per runner, and a FRESH one: config.sh refuses a directory that
+# is already configured (`./svc.sh uninstall && ./config.sh remove` it first).
+# The name must be unique too — --replace hands an existing runner's name to the
+# new one, silently deregistering the old.
 #
 # What it deliberately does NOT do: install a sudoers entry. The deploy runner
 # has one (deploy/sudoers/ghsci-deploy) because switch.sh must stop services
@@ -23,6 +26,7 @@ RUNNER_VERSION="${GHSCI_RUNNER_VERSION:-2.337.0}"
 RUNNER_SHA256="70920811a4f8ad4328818682bca5c6469c1c942fab52448868071d0063816613"
 RUNNER_USER="${GHSCI_CI_RUNNER_USER:-ghsci-ci}"
 RUNNER_DIR="${GHSCI_CI_RUNNER_DIR:-/opt/actions-runner-ci}"
+RUNNER_NAME="${GHSCI_CI_RUNNER_NAME:-ghsci-ci}"
 REPO_URL="https://github.com/healthysustainablecities/ghsci"
 LABELS="self-hosted,ghsci-ci"
 DEPLOY_USER="ghsci"
@@ -56,7 +60,9 @@ fi
 [ -f "/etc/sudoers.d/$RUNNER_USER" ] && die "/etc/sudoers.d/$RUNNER_USER exists — CI must not have sudo"
 
 say "2/5 fetching the runner $RUNNER_VERSION"
-mkdir -p "$RUNNER_DIR"
+# Private: this directory will hold the runner's credentials and every checkout,
+# and the big volume it belongs on is shared with other tenants.
+install -d -m 0750 -o "$RUNNER_USER" -g "$RUNNER_USER" "$RUNNER_DIR"
 TARBALL="$RUNNER_DIR/actions-runner-linux-x64-${RUNNER_VERSION}.tar.gz"
 if [ ! -f "$TARBALL" ]; then
   curl -fsSL -o "$TARBALL" \
@@ -70,6 +76,7 @@ echo "${RUNNER_SHA256}  ${TARBALL}" | sha256sum -c - >/dev/null \
 say "3/5 extracting to $RUNNER_DIR"
 tar xzf "$TARBALL" -C "$RUNNER_DIR"
 chown -R "$RUNNER_USER":"$RUNNER_USER" "$RUNNER_DIR"
+chmod 0750 "$RUNNER_DIR"   # the tarball's ./ entry can widen it again
 # The runner is .NET, so it needs ICU or it dies at startup. Its own
 # installdependencies.sh probes a hardcoded list of package NAMES
 # (libicu71..libicu80 plus the 24.04 `t64` spellings) and on Ubuntu 22.04, which
@@ -94,15 +101,30 @@ else
    environment. See $RUNNER_DIR/installdeps.log for what was attempted."
 fi
 
-say "4/5 registering as '$RUNNER_USER' with labels $LABELS"
+say "4/5 registering '$RUNNER_NAME' as '$RUNNER_USER' with labels $LABELS"
 # config.sh refuses to run as root, and must not: the runner executes jobs as
 # whoever configured it.
 sudo -u "$RUNNER_USER" -H bash -c "cd '$RUNNER_DIR' && ./config.sh \
   --url '$REPO_URL' --token '$TOKEN' --labels '$LABELS' \
-  --name ghsci-ci --work _work --unattended --replace"
+  --name '$RUNNER_NAME' --work _work --unattended --replace"
 
-say "5/5 installing and starting the service"
-( cd "$RUNNER_DIR" && ./svc.sh install "$RUNNER_USER" && ./svc.sh start )
+say "5/5 installing the service in ci.slice, then starting it"
+( cd "$RUNNER_DIR" && ./svc.sh install "$RUNNER_USER" )
+# CI shares this box with production, so production must win every contest. A
+# top-level slice weighted 20 against system.slice's default 100: Nice alone
+# would not do it, because the CPU controller divides time between cgroups
+# before any nice value is consulted. No dash in the name — systemd reads
+# `ghsci-ci.slice` as a child of `ghsci.slice`. The OOM killer takes CI first,
+# and CI's temp files (pytest, DuckDB spill) land on this runner's volume, not
+# on the root disk production lives on.
+SVC="$(cat "$RUNNER_DIR/.service")"   # written by svc.sh install
+printf '[Slice]\nCPUWeight=20\n' > /etc/systemd/system/ci.slice
+install -d -m 0700 -o "$RUNNER_USER" -g "$RUNNER_USER" "$RUNNER_DIR/_tmp"
+install -d "/etc/systemd/system/$SVC.d"
+printf '[Service]\nSlice=ci.slice\nOOMScoreAdjust=500\nEnvironment=TMPDIR=%s/_tmp\n' \
+  "$RUNNER_DIR" > "/etc/systemd/system/$SVC.d/ci.conf"
+systemctl daemon-reload
+( cd "$RUNNER_DIR" && ./svc.sh start )
 
 cat <<DONE
 
@@ -111,12 +133,9 @@ cat <<DONE
       gh api repos/healthysustainablecities/ghsci/actions/runners \\
         --jq '.runners[]|{name,status,busy,labels:[.labels[].name]}'
 
-    Then point CI at it — this is the switch, and it is the ONLY step that
-    changes what runs where:
+    If this is the first CI runner, point CI at the label — the ONLY step that
+    changes what runs where (every further runner just joins the pool):
 
       gh variable set CI_RUNNER_LABELS \\
         --repo healthysustainablecities/ghsci --body '["self-hosted","ghsci-ci"]'
-
-    To roll back, delete the variable; all 14 jobs return to ubuntu-latest with
-    no revert commit.
 DONE
