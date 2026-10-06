@@ -1,9 +1,9 @@
-"""Tier 5 — §4.6a OAuth against a stub provider mounted in-process.
+"""Tier 5 — §4.6a OAuth against a stub provider answered in-process.
 
-The provider is a second FastAPI app whose token/JWKS/user endpoints the
-service is pointed at, so the whole flow — PKCE, nonce, browser binding,
-single-use consumption, provider mix-up, GitHub's verified-email rule — is
-exercised without network access or real credentials.
+The provider's token/JWKS/user endpoints are an ``httpx.MockTransport`` on the
+service's own client, so the whole flow — PKCE, nonce, browser binding,
+single-use consumption, provider mix-up, GitHub's verified-email rule — makes
+real requests without network access or real credentials.
 
 The Google ID token is signed with a real RSA key generated here and served
 through a real JWKS document, so signature verification is genuinely under
@@ -21,7 +21,6 @@ from urllib.parse import parse_qs, urlparse
 
 import httpx
 import pytest
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from joserfc import jwt
 from joserfc.jwk import RSAKey
@@ -58,50 +57,47 @@ class StubState:
         self.token_calls = 0
 
 
-def _stub_provider(state: StubState, nonce_holder: dict[str, str]) -> FastAPI:
-    app = FastAPI()
+def _stub_provider(
+    state: StubState, nonce_holder: dict[str, str]
+) -> httpx.MockTransport:
+    def handle(request: httpx.Request) -> httpx.Response:
+        route = (request.method, request.url.path)
+        if route == ("POST", "/token"):
+            state.token_calls += 1
+            claims = {
+                "iss": _ISSUER,
+                "aud": _CLIENT_ID,
+                "sub": state.subject,
+                "exp": int((datetime.now(UTC) + timedelta(minutes=5)).timestamp()),
+                "iat": int(datetime.now(UTC).timestamp()),
+                "email": state.email,
+                "email_verified": state.email_verified,
+                "nonce": state.nonce_override or nonce_holder.get("nonce", ""),
+            }
+            id_token = jwt.encode({"alg": "RS256", "kid": "test-key"}, claims, _KEY)
+            return httpx.Response(
+                200, json={"access_token": "stub-access-token", "id_token": id_token}
+            )
+        if route == ("GET", "/jwks"):
+            return httpx.Response(200, json={"keys": [_KEY.as_dict(private=False)]})
+        if route == ("POST", "/gh/token"):
+            state.token_calls += 1
+            return httpx.Response(200, json={"access_token": "stub-gh-token"})
+        if route == ("GET", "/gh/user"):
+            return httpx.Response(
+                200, json={"id": 4242, "login": "octo", "name": "Octo", "email": None}
+            )
+        if route == ("GET", "/gh/emails"):
+            return httpx.Response(200, json=state.github_emails)
+        return httpx.Response(404)
 
-    @app.post("/token")
-    def token() -> dict[str, Any]:
-        state.token_calls += 1
-        claims = {
-            "iss": _ISSUER,
-            "aud": _CLIENT_ID,
-            "sub": state.subject,
-            "exp": int((datetime.now(UTC) + timedelta(minutes=5)).timestamp()),
-            "iat": int(datetime.now(UTC).timestamp()),
-            "email": state.email,
-            "email_verified": state.email_verified,
-            "nonce": state.nonce_override or nonce_holder.get("nonce", ""),
-        }
-        id_token = jwt.encode({"alg": "RS256", "kid": "test-key"}, claims, _KEY)
-        return {"access_token": "stub-access-token", "id_token": id_token}
-
-    @app.get("/jwks")
-    def jwks() -> dict[str, Any]:
-        return {"keys": [_KEY.as_dict(private=False)]}
-
-    @app.post("/gh/token")
-    def gh_token() -> dict[str, Any]:
-        state.token_calls += 1
-        return {"access_token": "stub-gh-token"}
-
-    @app.get("/gh/user")
-    def gh_user() -> dict[str, Any]:
-        return {"id": 4242, "login": "octo", "name": "Octo", "email": None}
-
-    @app.get("/gh/emails")
-    def gh_emails() -> list[dict[str, Any]]:
-        return state.github_emails
-
-    return app
+    return httpx.MockTransport(handle)
 
 
 @pytest.fixture
 def harness(tmp_path: Path) -> Iterator[tuple[TestClient, StubState, AuthStore]]:
     state = StubState()
     nonce_holder: dict[str, str] = {}
-    stub_client = TestClient(_stub_provider(state, nonce_holder))
 
     settings = documentation_auth_settings(tmp_path / ".sentinel").model_copy(
         update={
@@ -132,11 +128,8 @@ def harness(tmp_path: Path) -> Iterator[tuple[TestClient, StubState, AuthStore]]
             emails_url="http://stub/gh/emails",
         ),
     }
-    # Route the service's outbound HTTP into the stub app's ASGI transport, so
-    # the flow makes real requests with no network involved.
     service_client = httpx.Client(
-        transport=stub_client._transport,  # noqa: SLF001 - reuse the ASGI transport
-        base_url="http://stub",
+        transport=_stub_provider(state, nonce_holder), base_url="http://stub"
     )
     store = AuthStore(tmp_path / "auth.sqlite")
     oauth = OAuthService(settings, http_client=service_client, metadata=metadata)
