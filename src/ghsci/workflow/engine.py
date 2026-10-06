@@ -375,14 +375,20 @@ class WorkflowExecutionEngine:
         """Stop vouching for an output the canonical store no longer matches.
 
         Data preparation commits loader by loader, so a run on CHANGED inputs that
-        fails, is cancelled, or finishes without publishing has already rewritten
-        part of the store: the output published for the previous inputs no longer
-        describes it. Left current, reverting the draft made the old fingerprint
-        match again and the phase was skipped, so indicators ran on a store that was
-        part new, part old and were published as if it were the old one.
+        fails, is cancelled, or finishes without publishing may already have
+        rewritten part of the store (it is invalidated even when it stopped before
+        its first write: one cheap re-run, since the loaders rehydrate): the output
+        published for the previous inputs no longer describes it. Left current,
+        reverting the draft made the old fingerprint match again and the phase was
+        skipped, so indicators ran on a store that was part new, part old and were
+        published as if it were the old one.
 
         A run on the SAME inputs rewrites the same data, so the published output
-        still holds and nothing is invalidated. Phases that publish a new versioned
+        still holds and nothing is invalidated. That is not true of a source REFRESH
+        (``check_for_updates`` / ``force_redownload``): it re-reads the upstreams,
+        which may have moved, under an unchanged fingerprint. That gap is known and
+        not closed here (the engine could tell such runs apart by
+        ``workflow.source_update_mode``). Phases that publish a new versioned
         output instead of rewriting shared state (indicators) are untouched: their
         failure cannot disturb what is current.
         """
