@@ -21,6 +21,7 @@ from typing import Any
 from uuid import uuid4
 
 from ghsci.domain import CacheAccessOutcome
+from ghsci.indicators._abort import raise_if_aborted
 from ghsci.storage.interfaces.cache_catalog import (
     CacheArtifactMember,
     CacheArtifactRecord,
@@ -223,6 +224,10 @@ class ArtifactCache:
                 raise TimeoutError(
                     f"timed out waiting for cache artifact {artifact_key}"
                 )
+            # Waiting on another builder (a prefetch thread, another project's
+            # run) is the longest silent wait in a run — up to the deadline
+            # above. A cancelled run leaves it now; the builder carries on.
+            raise_if_aborted()
             time.sleep(0.15 + random.random() * 0.35)  # noqa: S311 - jitter only
 
         # A builder could have published between our last read and lease claim.

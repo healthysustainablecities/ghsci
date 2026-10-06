@@ -233,3 +233,165 @@ def test_the_canonical_grid_scan_honours_a_bound_abort(tmp_path: Path) -> None:
     with bind_abort_check(lambda: True):
         with pytest.raises(IndicatorAbortedError):
             _run(tmp_path, _aoi_4326())
+
+
+# ---- waits that are not kernels: downloads, cache leases, prefetch --------
+# Measured: a Cancel waited 12 minutes for a 93 MB country file still trickling
+# in, on a prefetch thread the probe never reached. Each wait below now leaves
+# at its next chunk or poll.
+
+
+class _Bus:
+    def is_cancelled(self, run_id: Any = None) -> bool:
+        return True
+
+
+def test_a_download_stops_between_chunks_when_cancelled(tmp_path: Path) -> None:
+    import httpx
+
+    from ghsci.loaders._download import download_to_file
+
+    sent: list[int] = []
+
+    def body() -> Any:
+        for i in range(5):
+            sent.append(i)
+            yield b"x" * (1024 * 1024)
+
+    transport = httpx.MockTransport(lambda request: httpx.Response(200, content=body()))
+    dest = tmp_path / "country.tif"
+    with bind_abort_check(lambda: len(sent) > 1), pytest.raises(IndicatorAbortedError):
+        download_to_file(
+            "https://example.org/x.tif", dest, timeout_s=5.0, transport=transport
+        )
+
+    assert len(sent) < 5
+    assert not dest.exists()
+    assert not list(tmp_path.glob("*.part*"))
+
+
+def test_the_osm_download_stops_between_chunks_when_cancelled(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import hashlib
+
+    from ghsci.loaders.builtins.osm import _land_osm_extract
+    from ghsci.loaders.types import ResolvedSource
+
+    sent: list[int] = []
+
+    class Stream:
+        status_code = 200
+        headers: dict[str, str] = {}
+
+        def __enter__(self) -> Stream:
+            return self
+
+        def __exit__(self, *args: Any) -> None:
+            return None
+
+        def raise_for_status(self) -> None:
+            return None
+
+        def iter_bytes(self, _size: int) -> Any:
+            for i in range(5):
+                sent.append(i)
+                yield b"x"
+
+    monkeypatch.setattr("httpx.stream", lambda method, url, **kwargs: Stream())
+    resolved = ResolvedSource(
+        source_key="osm:test",
+        provider="osm_extract",
+        source_uri="https://download.example.org/nord-ovest-latest.osm.pbf",
+        identity_sha256="ident",
+        validator_kind="md5",
+        validator_value=hashlib.md5(b"xxxxx").hexdigest(),  # noqa: S324
+        resolved_at=datetime.now(UTC),
+        metadata={"extract_id": "geofabrik:nord-ovest"},
+    )
+    with bind_abort_check(lambda: len(sent) > 1), pytest.raises(IndicatorAbortedError):
+        _land_osm_extract(
+            resolved,
+            fetch_timeout_seconds=5.0,
+            base_dir=tmp_path / "osm",
+            cache_enabled=True,
+            cache_catalog_path=None,
+            force=False,
+        )
+
+    assert len(sent) < 5
+    assert not list((tmp_path / "osm").rglob("*.osm.pbf"))
+
+
+def test_a_cancelled_run_stops_waiting_for_another_builder(tmp_path: Path) -> None:
+    """The lease wait lasts as long as someone else's build — up to two hours.
+    The cancelled waiter leaves; the builder carries on and publishes."""
+    import threading
+    import time
+
+    from ghsci.cache import ArtifactCache
+
+    cache = ArtifactCache(tmp_path / "global.sqlite")
+    entered = threading.Event()
+    release = threading.Event()
+
+    def build(staging: Path) -> None:
+        entered.set()
+        release.wait(5)
+        (staging / "data.bin").write_bytes(b"one")
+
+    def get() -> Any:
+        return cache.get_or_build(
+            tmp_path / "objects" / "artifact",
+            ["data.bin"],
+            build,
+            artifact_key="d" * 64,
+            artifact_kind="test",
+            producer="test",
+            producer_version="1",
+        )
+
+    builder = threading.Thread(target=get)
+    builder.start()
+    assert entered.wait(5)
+    started = time.monotonic()
+    with bind_abort_check(lambda: True), pytest.raises(IndicatorAbortedError):
+        get()
+    waited = time.monotonic() - started
+    release.set()
+    builder.join(10)
+
+    assert waited < 2
+    assert get().outcome == "hit"
+
+
+def test_prefetch_threads_see_the_run_cancel() -> None:
+    """The probe is a contextvar, so a pool thread starts without it; dispatch
+    then shut the pool down with ``wait=True`` and waited out every download."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    orch = Orchestrator(
+        global_backend=object(),  # type: ignore[arg-type]
+        project_backend=object(),  # type: ignore[arg-type]
+        project_id=uuid4(),  # type: ignore[arg-type]
+        config_snapshot_id=uuid4(),  # type: ignore[arg-type]
+        scratch_dir=Path("/nonexistent-scratch"),
+        code_version="test",
+        loader_classes=[],
+        indicator_slugs=[],
+        sources={},
+        event_bus=_Bus(),  # type: ignore[arg-type]
+    )
+    seen: list[str] = []
+
+    def hook(params: Any, upstreams: Any, **kwargs: Any) -> None:
+        try:
+            raise_if_aborted()
+        except IndicatorAbortedError:
+            seen.append("aborted")
+            raise
+
+    with ThreadPoolExecutor(1) as pool:
+        pool.submit(orch._prefetch_one, RUN, "osm", hook, {}, {}).result()  # noqa: SLF001
+
+    assert seen == ["aborted"]
