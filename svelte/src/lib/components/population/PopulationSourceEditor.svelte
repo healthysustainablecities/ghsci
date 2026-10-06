@@ -97,7 +97,7 @@
 
 	const VARIANTS = [
 		{ value: 'constrained', label: 'Constrained (recommended)' },
-		{ value: 'unconstrained', label: 'Unconstrained' }
+		{ value: 'unconstrained', label: 'Unconstrained (2000–2020 release)' }
 	] as const satisfies readonly { value: Variant; label: string }[];
 </script>
 
@@ -108,9 +108,12 @@
 		<SelectField label="WorldPop variant" value={variant} options={VARIANTS} onvalue={setVariant}>
 			{#snippet description()}
 				The per-country WorldPop 100 m raster is downloaded once and clipped to your region at
-				apply. <strong>Constrained</strong> places population only on detected built-up areas
-				(better for urban density); <strong>unconstrained</strong> spreads it across all land. The country
-				is derived from the resolved study area when available.
+				apply; where the region reaches another country, that country's raster is added, so a border
+				is not a wall of zeros. <strong>Constrained</strong> (R2025A, 2015–2030) places population
+				only on detected built-up areas (better for urban density);
+				<strong>unconstrained</strong> is WorldPop's separate 2000–2020 UN-adjusted release, which spreads
+				it across all land and stops at 2020 (a later year uses 2020). The project country (General page)
+				selects the main country; when it is not set, the resolved study area provides it.
 			{/snippet}
 		</SelectField>
 	{:else if mode.current === 'ghsl'}
@@ -129,9 +132,10 @@
 				onuploaded={onUploaded}
 			/>
 			<p class="text-muted-foreground text-xs">
-				Upload a GeoTIFF population grid (e.g. a GHS-POP crop covering your region). Each pixel
-				becomes a grid cell carrying its population count, which feeds the density and
-				population-access indicators.
+				Upload a GeoTIFF of population counts (e.g. a GHS-POP crop covering your region). The counts
+				are allocated to the analysis grid chosen under Aggregation, exactly when the raster sits on
+				that grid, and feed the density and population-access indicators. The Standard grid accepts
+				GHS-POP R2023A in World Mollweide at 100 m; for any other raster, choose the Custom fishnet.
 			</p>
 		</div>
 	{/if}

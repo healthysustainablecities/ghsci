@@ -39,7 +39,7 @@ Population config remains in `config.yaml` as project intent.
 Supported source intent:
 
 - Uploaded / server-side GeoTIFF source (provider `GHS-POP` via the `ghs_pop_2023a` preset, or a custom `user` raster), storage type `raster`.
-- **Auto-fetch service sources (implemented):** `worldpop_r2025a` (provider `WorldPop`) and `ghsl_ghs_pop_r2023a` (provider `GHS-POP`, 100 m) — the raster is downloaded for the AOI at apply via `RasterGridLoader`'s `fetch` spec (Mode B). Neither is resampled: WorldPop arrives in WGS84 (EPSG:4326), GHSL on its native 100 m World Mollweide grid (ESRI:54009), which the Standard grid shares. See `specs/loaders/raster_grid.md` §4 and `LOADER_CONFIGURATION.md` "Population source modes".
+- **Auto-fetch service sources (implemented):** `worldpop_r2025a` (provider `WorldPop`) and `ghsl_ghs_pop_r2023a` (provider `GHS-POP`, 100 m) — the raster is downloaded for the AOI at apply via `RasterGridLoader`'s `fetch` spec (Mode B). Neither is resampled: WorldPop arrives in WGS84 (EPSG:4326), GHSL on its native 100 m World Mollweide grid (ESRI:54009), which the Standard grid shares. See `POPULATION_SOURCES.md` for the one method every source goes through and what each product is, `specs/loaders/raster_grid.md` §4 and `LOADER_CONFIGURATION.md` "Population source modes".
 
 The loaded canonical source state must be persisted in `catalog.data_source`.
 
