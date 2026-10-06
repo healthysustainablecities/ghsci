@@ -675,14 +675,6 @@ class IdentityRepository(Protocol):
         """The coarse ≥15 min idle refresh (§4.2)."""
         ...
 
-    def set_session_state(
-        self,
-        id_hash: str,
-        *,
-        state: SessionState,
-        mfa_verified_at: datetime | None,
-    ) -> None: ...
-
     def record_mfa_verified(self, id_hash: str, at: datetime) -> None:
         """Refresh ``mfa_verified_at`` on an already-active session — the
         recent-MFA re-verification path (§4.9)."""
@@ -722,11 +714,6 @@ class IdentityRepository(Protocol):
         self, user_id: AuthUserId
     ) -> list[OAuthAccount]: ...
 
-    def count_auth_methods(self, user_id: AuthUserId) -> int:
-        """Password (if set) + linked providers — the "removing the last
-        authentication method is refused" denominator (§4.7)."""
-        ...
-
     # -- OAuth transactions (§4.6a) --------------------------------------
 
     def create_oauth_transaction(self, txn: OAuthTransaction) -> None: ...
@@ -762,8 +749,6 @@ class IdentityRepository(Protocol):
         """Record ``step`` as used iff it is newer than the last accepted one
         — the transactional same-code replay guard. True when claimed."""
         ...
-
-    def delete_totp_credential(self, user_id: AuthUserId) -> None: ...
 
     def replace_recovery_codes(
         self,

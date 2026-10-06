@@ -112,14 +112,6 @@ async def require_shared_maintenance_lease(request: Request) -> AsyncIterator[No
         yield
 
 
-def get_deployment(request: Request) -> Any:
-    """The ``DeploymentConfig`` off ``app.state`` (``None`` in minimal apps)."""
-    return getattr(request.app.state, "deployment", None)
-
-
-DeploymentDep = Annotated[Any, Depends(get_deployment)]
-
-
 def get_worker_supervisor(request: Request) -> WorkerSupervisor:
     """The ``WorkerSupervisor`` (apply-worker lifecycle owner) off ``app.state``."""
     supervisor: WorkerSupervisor = request.app.state.worker_supervisor
@@ -127,14 +119,6 @@ def get_worker_supervisor(request: Request) -> WorkerSupervisor:
 
 
 WorkerSupervisorDep = Annotated[WorkerSupervisor, Depends(get_worker_supervisor)]
-
-
-def get_lineage_emitter(request: Request) -> Any:
-    """The OpenLineage emitter off ``app.state``."""
-    return request.app.state.lineage_emitter
-
-
-LineageEmitterDep = Annotated[Any, Depends(get_lineage_emitter)]
 
 
 def _enforce_project_ownership(record: Any, request: Request) -> None:

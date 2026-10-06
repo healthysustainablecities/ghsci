@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from ghsci.api.routes.workflow import _remote_osm_source_changed
+from ghsci.api.workflow_service import _remote_osm_source_changed
 from ghsci.loaders.builtins.osm import OsmLoader
 from ghsci.loaders.types import ResolvedSource
 
