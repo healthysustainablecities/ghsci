@@ -16,6 +16,13 @@ The identity has three parts, and all three matter:
 - ``schema_version`` — the manifest STRUCTURE fingerprint, so a manifest-shape
   change invalidates cached rows even when the data is untouched.
 
+One thing a generation does NOT contain: recomputed indicator results. They
+keep the generation (same configuration, same data preparation) yet re-bake the
+grid's tile archive, so that archive carries its own identity — the revision in
+its file name and ``?r=`` — read from disk, never from here. A cache keyed by
+this identity alone cannot see a republish; ``tile_coverage_matches`` is the
+check that can.
+
 Previously this identity was assembled in one module, string-surgered apart in a
 second, and re-parsed by regex in a third — and the dynamic tile route accepted
 any ``v`` whatsoever, stamping a year of immutability on it.

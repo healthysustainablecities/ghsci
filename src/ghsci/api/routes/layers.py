@@ -33,6 +33,7 @@ from ghsci.api.layers_service import (
     LayersManifestResponse,
     build_layers_manifest,
     feature_collection,
+    tile_coverage_matches,
 )
 from ghsci.api.map_generation import (
     MapGeneration,
@@ -45,6 +46,7 @@ from ghsci.api.project_db import (
     project_db_locked,
 )
 from ghsci.launch.run_launcher import resolve_paths
+from ghsci.spatial.pmtiles import REVISION_RE, archive_name, published_archives
 from ghsci.storage.errors import NotFoundError
 from ghsci.storage.ids import ProjectId, ScenarioId
 from ghsci.storage.interfaces.backend import GlobalBackend
@@ -76,27 +78,20 @@ def _cache_shape_ok(cached: dict[str, Any]) -> bool:
         return False
 
 
-def _published_tile_slugs(
+def _published_tile_archives(
     request: Request, project_id: ProjectId, generation: MapGeneration
-) -> set[str]:
-    """Layers whose PMTiles archive exists on disk for this generation.
+) -> dict[str, str | None]:
+    """Each layer's published PMTiles archive for this generation, as
+    ``{type_slug: revision}`` (``None``: a plain geometry archive).
 
     Staged temps are hidden files (``.slug-<uuid>.pmtiles``) and are excluded —
     only a published archive counts.
     """
-    directory = (
+    return published_archives(
         resolve_paths(request, project_id).artifact_root
         / "tiles"
         / generation.data_generation
     )
-    try:
-        return {
-            path.stem
-            for path in directory.glob("*.pmtiles")
-            if not path.name.startswith(".")
-        }
-    except OSError:
-        return set()
 
 
 def _cached_tile_coverage_ok(
@@ -118,14 +113,13 @@ def _cached_tile_coverage_ok(
     The disk is the authority the cache lacks, and reading it is a directory
     listing, so compare against it and rebuild when they differ. This also
     catches the reverse — an archive deleted under a manifest that still
-    advertises it, which would otherwise 404 every tile.
+    advertises it, which would otherwise 404 every tile — and a BAKED archive
+    republished under the same generation: an indicator-only recompute keeps the
+    build version, so only its new revision tells the cache it is stale.
     """
-    advertised = {
-        layer.get("type_slug")
-        for layer in cached.get("layers", [])
-        if layer.get("pmtiles_url")
-    }
-    return advertised == _published_tile_slugs(request, project_id, generation)
+    return tile_coverage_matches(
+        cached, _published_tile_archives(request, project_id, generation)
+    )
 
 
 def _analysis_data_state(
@@ -330,6 +324,11 @@ async def get_layers_manifest(
             generation=generation,
             data_state=data_state,
             last_run=last_run,
+            tile_revisions=(
+                _published_tile_archives(request, pid, generation)
+                if generation is not None
+                else None
+            ),
         )
         if scenario_id is None and version is not None:
             # Cache the run-state-NEUTRAL manifest (compute_running stays its default
@@ -452,6 +451,7 @@ async def get_layer_pmtiles(
     type_slug: str,
     version: Annotated[str, Query(alias="v", max_length=128)],
     request: Request,
+    revision: Annotated[str | None, Query(alias="r", max_length=64)] = None,
 ) -> Response:
     """Serve one immutable PMTiles archive with HTTP range support.
 
@@ -459,6 +459,10 @@ async def get_layer_pmtiles(
     route: the archive is a frozen artifact that already IS the bytes of the
     generation its path names, so a retained old archive can honour its own
     immutable URL. Retention is the file's existence — no archive, no answer.
+
+    ``r`` names the revision of a BAKED archive. Results recomputed under the
+    same generation publish a new revision, never new bytes under an old URL; the
+    previous revision stays for a client still holding the old manifest.
     """
     if type_slug not in LAYER_REGISTRY:
         raise NotFoundError(
@@ -471,11 +475,17 @@ async def get_layer_pmtiles(
             "unknown tile generation",
             context={"project_id": str(project_id)},
         )
+    # The revision becomes part of a file name: only a well-formed one may reach it.
+    if revision is not None and not REVISION_RE.fullmatch(revision):
+        raise NotFoundError(
+            "unknown tile revision",
+            context={"project_id": str(project_id)},
+        )
     archive = (
         resolve_paths(request, ProjectId(project_id)).artifact_root
         / "tiles"
         / requested.data_generation
-        / f"{type_slug}.pmtiles"
+        / archive_name(type_slug, revision)
     )
     if not archive.is_file():
         raise NotFoundError(

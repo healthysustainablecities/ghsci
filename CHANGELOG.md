@@ -10,6 +10,19 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
+- Recomputing a project's indicators no longer leaves the results map showing
+  the old values. The map paints each metric from values baked into the grid's
+  tile archive, and a recompute rebuilt that archive in place under the same URL,
+  which the server tells the browser to keep for a year. Two more copies of the
+  same stale fact followed it: the cached layer list (keyed by a build version a
+  recompute does not change) and the file registry (first write wins on the
+  path), so a newly computed metric was never advertised as baked and painted as
+  no data until the next full data preparation. A rebuilt archive is now a new
+  file at a new URL (`?r=<revision>`), the previous one is kept for pages still
+  holding the old layer list, and the cached list and the analysis page's layer
+  state follow the archive on disk. Existing projects keep serving what they have
+  until their next run bakes the grid.
+
 - A loader that re-runs on unchanged data no longer rewrites it. Every apply
   used to retire and re-insert all of its observations and relationships, even
   identical ones: new ids, new lineage rows, and a bumped generation that made

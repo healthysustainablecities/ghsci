@@ -7,7 +7,6 @@ instead of rescanning/reprojecting canonical tables for every viewport tile.
 
 from __future__ import annotations
 
-import json
 import logging
 import os
 import re
@@ -20,6 +19,7 @@ from pathlib import Path
 from typing import Any, Literal
 from uuid import uuid4
 
+from ghsci._hashing import canonical_digest
 from ghsci.spatial._publish import durable_replace as _durable_replace
 from ghsci.spatial._publish import sha256_of as _sha256
 from ghsci.storage.interfaces.backend import ProjectBackend
@@ -346,13 +346,97 @@ def _bake_inputs(
     }
 
 
-def _baked_archive_is_current(sidecar: Path, inputs: dict[str, Any]) -> bool:
-    """True only when the sidecar exists and equals ``inputs`` exactly.
-    Missing, unreadable, or different → rebuild (conservative by design)."""
+REVISION_RE = re.compile(r"[0-9a-f]{12}")
+"""A baked archive's revision: 12 hex digits, a digest of what it was built from."""
+
+
+def archive_name(type_slug: str, revision: str | None) -> str:
+    """The published file name of one layer's archive.
+
+    A geometry archive is ``<slug>.pmtiles`` and never changes within a
+    generation. A BAKED archive is derived data, so it is
+    ``<slug>.<revision>.pmtiles`` and, once published, is never rewritten: new
+    results are a new file. That is what keeps true the one-year ``immutable``
+    URL that names it (``?r=<revision>``) — the URL's bytes cannot change while
+    the file exists.
+    """
+    if revision is None:
+        return f"{type_slug}.pmtiles"
+    return f"{type_slug}.{revision}.pmtiles"
+
+
+def _revision_pointer(generation_dir: Path, type_slug: str) -> Path:
+    return generation_dir / f"{type_slug}.revision"
+
+
+def _read_revision(pointer: Path) -> str | None:
     try:
-        return bool(json.loads(sidecar.read_text()) == inputs)
-    except (OSError, ValueError):
-        return False
+        text = pointer.read_text().strip()
+    except OSError:
+        return None
+    return text if REVISION_RE.fullmatch(text) else None
+
+
+def published_archives(generation_dir: Path) -> dict[str, str | None]:
+    """``{type_slug: revision}`` for every archive PUBLISHED in a generation
+    directory; ``revision`` is ``None`` for a plain geometry archive.
+
+    A baked layer's pointer (``<slug>.revision``) says which of its revisions is
+    current, and counts only while that file exists. Staged temps are hidden
+    files and never count.
+    """
+    try:
+        names = [
+            path.name
+            for path in generation_dir.iterdir()
+            if not path.name.startswith(".")
+        ]
+    except OSError:
+        return {}
+    published: dict[str, str | None] = {
+        name.removesuffix(".pmtiles"): None
+        for name in names
+        if name.endswith(".pmtiles") and name.count(".") == 1
+    }
+    for name in names:
+        if not name.endswith(".revision"):
+            continue
+        slug = name.removesuffix(".revision")
+        revision = _read_revision(generation_dir / name)
+        if (
+            revision is not None
+            and (generation_dir / archive_name(slug, revision)).is_file()
+        ):
+            published[slug] = revision
+    return published
+
+
+def _publish_revision(
+    generation_dir: Path, type_slug: str, revision: str | None
+) -> None:
+    """Make ``revision`` the layer's current archive (``None``: the plain one),
+    then delete every other revision but the one it replaces.
+
+    Written after the archive exists, so a crash leaves readers on the previous
+    revision, never on a file that is not there. The replaced revision stays: a
+    client holding the manifest from before this publish keeps requesting its
+    URL until it refetches — the same floor ``_prune_old_generations`` keeps for
+    whole generations. Everything older, and any orphan a crash left, goes.
+    """
+    pointer = _revision_pointer(generation_dir, type_slug)
+    previous = _read_revision(pointer)
+    if revision is None:
+        pointer.unlink(missing_ok=True)
+    else:
+        staged = generation_dir / f".{type_slug}-{uuid4().hex}.revision"
+        staged.write_text(revision)
+        _durable_replace(staged, pointer)
+    keep = {revision, previous}
+    name = re.compile(rf"{re.escape(type_slug)}\.({REVISION_RE.pattern})\.pmtiles")
+    for path in generation_dir.glob(f"{type_slug}.*.pmtiles"):
+        match = name.fullmatch(path.name)
+        if match is not None and match[1] not in keep:
+            path.unlink(missing_ok=True)
 
 
 def _prune_old_generations(
@@ -430,7 +514,7 @@ def prune_tile_generations(
 
 def _sweep_stale_temps(generation_dir: Path) -> None:
     """Remove staged temps a crashed or timed-out earlier build left behind."""
-    for pattern in (".*.fgb", ".*.pmtiles", ".*.pmtiles-journal"):
+    for pattern in (".*.fgb", ".*.pmtiles", ".*.pmtiles-journal", ".*.revision"):
         for stale in generation_dir.glob(pattern):
             stale.unlink(missing_ok=True)
 
@@ -444,8 +528,10 @@ def _build_archive(
     tile_join: str | None,
     timeout_s: int,
     baked: tuple[str, ...] = (),
+    revision: str | None = None,
 ) -> tuple[float, float]:
-    """Build ``generation_dir/<slug>.pmtiles``; returns (export_s, build_s).
+    """Build ``generation_dir/archive_name(slug, revision)``; returns
+    (export_s, build_s).
 
     ``baked`` names indicator slugs to carry as tile attributes. Every export
     in this function must receive the SAME set: the pyramid stitches per-zoom
@@ -463,7 +549,7 @@ def _build_archive(
     scope = (
         reporting_scope_feature_ids(project_backend, spec.type_slug) if baked else None
     )
-    destination = generation_dir / f"{spec.type_slug}.pmtiles"
+    destination = generation_dir / archive_name(spec.type_slug, revision)
     temporaries: list[Path] = []
 
     def staged(suffix: str) -> Path:
@@ -665,52 +751,50 @@ def materialize_pmtiles(
     def build_one(spec: TileBuildSpec) -> FileAssetRow | None:
         if not project_backend.feature.exists_current_feature_type(spec.type_slug):
             return None
-        destination = generation_dir / f"{spec.type_slug}.pmtiles"
-        sidecar = generation_dir / f"{spec.type_slug}.pmtiles.inputs.json"
         try:
             # Inside the per-layer handler on purpose: `bakeable_slugs` raises
             # rather than guessing, and one layer's discovery failure must cost
             # that layer, not every archive in the build.
             baked = bakeable_slugs(project_backend, spec)
+            forced = os.environ.get("GHSCI_TILES_FORCE_REBUILD") == "1"
             # Reusing an existing archive is only sound while its contents are
             # provably unchanged. Geometry does not change within a generation,
             # so an unbaked archive's existence is proof enough. A BAKED archive
             # is derived data — the same generation can be re-run with different
-            # indicator results — so it is keyed by a sidecar recording exactly
-            # what /values serves (current result_set ids per baked slug, plus
-            # the plan constants): key equality keeps the tiles-never-disagree-
+            # indicator results — so its name carries a digest of exactly what
+            # /values serves (current result_set ids per baked slug, plus the
+            # plan constants). The name is the key: the file exists only if it
+            # was built from these inputs, which keeps the tiles-never-disagree-
             # with-/values guarantee WITHOUT the unconditional tippecanoe pass
-            # (~50 s on London) every indicator-only rerun used to pay. Any
-            # doubt — missing/unreadable/different sidecar, key computation
-            # failure, GHSCI_TILES_FORCE_REBUILD=1 — rebuilds.
-            rebuild = not destination.is_file()
-            if not baked and sidecar.is_file():
-                # The archive on disk was built WITH indicator attributes and
-                # this run has none to declare, so reusing it would ship tiles
-                # carrying attributes the manifest denies. Rebuild it plain.
-                rebuild = True
+            # (~50 s on London) every indicator-only rerun used to pay — and a
+            # published archive is never rewritten, so the immutable URL that
+            # names it stays true. Any doubt about a baked archive — a key that
+            # cannot be computed, GHSCI_TILES_FORCE_REBUILD=1 — builds it under a
+            # name that is new, never over an existing one.
             bake_inputs: dict[str, Any] | None = None
+            revision: str | None = None
             if baked:
                 # Key computed strictly BEFORE the export. If results are
-                # superseded DURING the build, the sidecar then holds the
-                # pre-build ids, which no longer match the serving state —
-                # so the next materialize rebuilds. Recording a post-build
-                # key would have the opposite (unsafe) failure: a sidecar
-                # newer than the exported values, silently skipping forever.
+                # superseded DURING the build, the archive is named for the
+                # pre-build ids, which no longer match the serving state — so
+                # the next materialize builds again. Naming it for a post-build
+                # key would have the opposite (unsafe) failure: an archive newer
+                # than its name, silently reused forever.
                 try:
                     bake_inputs = _bake_inputs(project_backend, spec, baked)
-                    if not rebuild:
-                        rebuild = not _baked_archive_is_current(sidecar, bake_inputs)
                 except Exception:  # noqa: BLE001 - key failure must not skip
                     _log.warning(
                         "bake-key computation failed for %s; rebuilding",
                         spec.type_slug,
                         exc_info=True,
                     )
-                    bake_inputs = None
-                    rebuild = True
-            if os.environ.get("GHSCI_TILES_FORCE_REBUILD") == "1":
-                rebuild = True
+                revision = (
+                    canonical_digest(bake_inputs)[:12]
+                    if bake_inputs is not None and not forced
+                    else uuid4().hex[:12]
+                )
+            destination = generation_dir / archive_name(spec.type_slug, revision)
+            rebuild = forced or not destination.is_file()
             if not rebuild and baked:
                 _log.info(
                     "baked PMTiles layer %s is current (inputs unchanged); "
@@ -731,14 +815,8 @@ def materialize_pmtiles(
                     tile_join=tile_join,
                     timeout_s=timeout_s,
                     baked=baked,
+                    revision=revision,
                 )
-                if baked and bake_inputs is not None:
-                    # Written AFTER the archive exists (a crash in between
-                    # leaves no sidecar → "rebuild", never "current"), but
-                    # holding the PRE-build key — see above. When the key
-                    # computation itself failed, no sidecar is written and
-                    # the next materialize rebuilds again.
-                    sidecar.write_text(json.dumps(bake_inputs, sort_keys=True))
                 _log.info(
                     "PMTiles layer built",
                     extra=layer_log_extra(
@@ -748,10 +826,12 @@ def materialize_pmtiles(
                         archive_bytes=destination.stat().st_size,
                     ),
                 )
-            return project_backend.file_asset.register_file_asset(
+            asset = project_backend.file_asset.register_file_asset(
                 source_id=None,
                 ingestion_run_id=None,
                 zone="serving",
+                # One row per revision: the registry is first-write-wins on the
+                # URI, so a rewritten path would keep describing its first build.
                 storage_uri=destination.resolve().as_uri(),
                 format="pmtiles",
                 crs="EPSG:3857",
@@ -773,8 +853,18 @@ def materialize_pmtiles(
                     # attributes these tiles do not contain — and the layer
                     # would paint blank instead of falling back.
                     "baked_indicators": list(baked),
+                    **(
+                        {"revision": revision, "bake_inputs": bake_inputs}
+                        if revision is not None
+                        else {}
+                    ),
                 },
             )
+            if spec.bake_indicators:
+                # Last: readers move to this archive only once it is built AND
+                # registered. With nothing to bake the plain archive is current.
+                _publish_revision(generation_dir, spec.type_slug, revision)
+            return asset
         except Exception:
             _log.exception(
                 "PMTiles materialization failed for project %s layer %s; "
@@ -798,10 +888,13 @@ __all__ = [
     "MAX_CONCURRENT_LAYER_BUILDS",
     "PYRAMID_DIVISOR",
     "PYRAMID_NATIVE_Z",
+    "REVISION_RE",
     "FeaturePolicy",
     "TileBuildSpec",
     "TippecanoeUnavailableError",
+    "archive_name",
     "layer_log_extra",
     "materialize_pmtiles",
+    "published_archives",
     "pyramid_block_m",
 ]
