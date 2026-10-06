@@ -406,7 +406,9 @@ def validate_static_apply_config(
         if not isinstance(dataset_id, str):
             raise UnresolvableConfigError(
                 "canonical population allocation requires sources.population.params."
-                "dataset_id (built-in presets provide it automatically)"
+                "dataset_id (built-in presets provide it automatically; for any "
+                "other raster declare 'custom:<sha256>', or set "
+                "aggregation.method='metric_regular' for a custom fishnet)"
             )
         try:
             certification = get_population_dataset(dataset_id)

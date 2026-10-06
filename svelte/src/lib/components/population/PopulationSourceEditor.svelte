@@ -44,9 +44,9 @@
 	});
 	const pop = $derived(projectStore.config.population);
 	// The lattice choice gates which value knobs apply; unset = the backend
-	// default (metric_regular). The AggregationEditor owns the forcing rules
+	// default (canonical). The AggregationEditor owns the forcing rules
 	// (rounding off outside raster_pixels, threshold disabled under canonical).
-	const aggMethod = $derived(projectStore.config.aggregation?.method ?? 'metric_regular');
+	const aggMethod = $derived(projectStore.config.aggregation?.method ?? 'canonical');
 
 	// The user's chosen source, reconciled from the draft only on a definite signal (a configured
 	// fetch.provider ⇒ that dataset; a stored file ⇒ upload); a pending state never overrides the

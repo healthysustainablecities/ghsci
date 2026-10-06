@@ -110,7 +110,7 @@ pixels, a project-local metric fishnet, and the governed canonical lattice.
 | `min_intersection_pct` | float \| None | `None` | typically `None` or `0.5` (not applicable in centroid mode) |
 | `threshold` | `Threshold` | `{enabled:false}` | `{enabled:false}`; set `{enabled:true, value:1.0}` to drop sub-threshold cells (applied in the ingestion Filter phase, not the pixel read) |
 | `round_value` | bool | `False` | raster pixels only; allocated grids reject rounding |
-| `grid_method` | Literal | `"metric_regular"` | `"canonical"` for the governed lattice; `"raster_pixels"` for source-native compatibility |
+| `grid_method` | Literal | threaded from `aggregation.method` (default `"canonical"`) | `"metric_regular"` for a custom fishnet; `"raster_pixels"` for source-native compatibility |
 | `active_grid_name` | str \| None | `None` | required for canonical, e.g. `"g1_mollweide_100m"` |
 | `dataset_id` | str \| None | `None` | certified preset identity; custom sources use `custom:<lowercase SHA-256>` |
 | `value_semantics` | Literal \| None | `None` | canonical Phase 2 requires explicit `"count"` |

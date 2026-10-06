@@ -256,13 +256,13 @@
 	// the aggregation editor passes a DEBOUNCED grain that is legitimately null
 	// mid-edit, and defaulting that to 100 would make it quote the wrong ceiling
 	// for a project configured at 1000 m. Here a missing value means the draft
-	// never said, and the run will use `RegularGridAggregation()` — metric_regular
-	// at 100 m, the finest default and the one most likely to hit the ceiling. A
-	// draft that has never been through the Aggregation tab is the normal case,
-	// since `defaultProjectDraft()` does not seed the section.
+	// never said, and the run will use the backend default — the Standard grid
+	// (canonical) at 100 m, the finest grain and the one most likely to hit the
+	// ceiling. `defaultProjectDraft()` does not seed the section, so a draft
+	// created outside `create()` reaches this page without one.
 	const aggregation = $derived(projectStore.config.aggregation ?? null);
 	const effectiveAggregation = $derived({
-		method: aggregation?.method ?? 'metric_regular',
+		method: aggregation?.method ?? 'canonical',
 		grid_size_m: aggregation?.grid_size_m ?? 100,
 		active_grid_name: aggregation?.active_grid_name ?? 'g1_mollweide_100m'
 	});

@@ -94,10 +94,19 @@ test('the rounding switch appears only under the raster_pixels lattice', async (
 	await expect.element(screen.getByText('Round to whole people')).toBeInTheDocument();
 });
 
-test('the default lattice keeps the Advanced disclosure with the display threshold', async () => {
+test('the fishnet keeps the Advanced disclosure with the display threshold', async () => {
+	projectStore.config.aggregation = { method: 'metric_regular', grid_size_m: 100 };
 	const screen = await mount();
 	await expect.element(screen.getByText('Advanced settings')).toBeInTheDocument();
 	await expect.element(screen.getByText('Hide sparsely-populated cells')).toBeInTheDocument();
+});
+
+test('an unset lattice is the default Standard grid, so no disclosure', async () => {
+	// A draft that never chose a grid runs on the backend default (canonical),
+	// so the value knobs must be gated as canonical, not as the fishnet.
+	const screen = await mount();
+	await expect.element(screen.getByLabelText('Source')).toHaveValue('ghsl');
+	await expect.element(screen.getByText('Advanced settings')).not.toBeInTheDocument();
 });
 
 test('the canonical lattice has no advanced settings, so no disclosure', async () => {

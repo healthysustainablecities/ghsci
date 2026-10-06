@@ -199,7 +199,7 @@ ProjectConfig
   sources                   ProjectSources    # population (req) + osm (req) + gtfs + custom_data
 
   # ---- Processing config (typed top-level sections; IMPLEMENTED) ----
-  aggregation               AggregationConfig   = RegularGridAggregation()  # the analysis lattice (discriminated union: canonical g1 ladder 100/200/500/1000 m (recommended, ADR 0009) | metric_regular custom fishnet | raster_pixels legacy-parity; a zones variant is the planned custom-aggregation surface)
+  aggregation               AggregationConfig   = CanonicalGridAggregation(method="canonical")  # the analysis lattice (discriminated union: canonical g1 ladder 100/200/500/1000 m (the default, ADR 0009) | metric_regular custom fishnet | raster_pixels legacy-parity; a zones variant is the planned custom-aggregation surface)
   population                PopulationConfig    = PopulationConfig()     # population value knobs (round_value + map display threshold)
   street_network            StreetNetworkConfig = StreetNetworkConfig()  # travel-mode profile, origin model, topology, reader
   sample_points             SamplePointsConfig  = SamplePointsConfig()   # origin sampling (interval_m, clip_to_grid_cells)
