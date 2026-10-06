@@ -54,6 +54,7 @@ from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 import psutil
 
 from ghsci.indicators import indicator_registry
+from ghsci.indicators._input_fingerprint import indicator_code_version
 from ghsci.indicators.execution_class import execution_class_for_spec
 from ghsci.indicators.worker import IndicatorWorker
 from ghsci.performance import TaskPerformanceRecorder, bind_task_performance
@@ -723,6 +724,11 @@ def _worker(
 ) -> int:
     manifest = json.loads(manifest_path.read_text())
     project_id = ProjectId(UUID(manifest["project_id"]))
+    # The code identity is computed once per process and cached, and a worker
+    # process runs every indicator of a run under it. A trial is one indicator
+    # in a fresh process, so compute it here, outside the timed window like the
+    # imports; inside, a per-process cost was certified as a per-indicator one.
+    indicator_code_version(indicator_registry.get_spec(indicator_slug))
     if manifest.get("backend", "duckdb") == "postgres":
         return _worker_postgres(db_path, manifest, output, indicator_slug)
     con, pb = _open_project(db_path, project_id)
