@@ -58,7 +58,7 @@ test('a check that never answered is not silence', async () => {
 	// nobody knows. Rendering both as an empty panel is the bug.
 	const screen = await mount(base, { gridCheckFailed: true });
 
-	await expect.element(screen.getByText(/grid size not checked/i)).toBeInTheDocument();
+	await expect.element(screen.getByText(/cell count not checked/i)).toBeInTheDocument();
 });
 
 test('shows one number when there is no buffer to distinguish', async () => {

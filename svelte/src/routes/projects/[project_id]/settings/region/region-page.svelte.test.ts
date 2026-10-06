@@ -505,5 +505,5 @@ test('a failed ceiling check says so rather than reading as an all-clear', async
 	projectStore.config.region = { kind: 'bounds', bbox: [0, 0, 1, 1] };
 	const screen = await mount();
 
-	await expect.element(screen.getByText(/grid size not checked/i)).toBeInTheDocument();
+	await expect.element(screen.getByText(/cell count not checked/i)).toBeInTheDocument();
 });

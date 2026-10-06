@@ -237,11 +237,9 @@ def _grid_estimate(geom: Any, grid_size_m: float | None) -> tuple[int, str | Non
     if estimated <= MAX_MATERIALIZED_GRID_CELLS:
         return estimated, None
     return estimated, (
-        f"a {gsize:g} m aggregation grid on this region would retain an "
-        f"estimated {estimated:,} cells, over the "
-        f"{MAX_MATERIALIZED_GRID_CELLS:,} city-scale ceiling — data "
-        "preparation will refuse it. Use a coarser aggregation grid size or "
-        "a smaller region."
+        f"At {gsize:g} m, this region would have about {estimated:,} cells. "
+        f"The limit is {MAX_MATERIALIZED_GRID_CELLS:,}, so the run would be "
+        "refused. Choose larger cells or a smaller region."
     )
 
 

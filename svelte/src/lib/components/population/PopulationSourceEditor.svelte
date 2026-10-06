@@ -135,7 +135,7 @@
 				Upload a GeoTIFF of population counts (e.g. a GHS-POP crop covering your region). The counts
 				are allocated to the analysis grid chosen under Aggregation, exactly when the raster sits on
 				that grid, and feed the density and population-access indicators. The Standard grid accepts
-				GHS-POP R2023A in World Mollweide at 100 m; for any other raster, choose the Custom fishnet.
+				GHS-POP R2023A in World Mollweide at 100 m; for any other raster, choose the Custom grid.
 			</p>
 		</div>
 	{/if}
