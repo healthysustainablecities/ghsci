@@ -116,39 +116,6 @@ class CreateWorkflowRequest(BaseModel):
         return self
 
 
-def _remote_osm_source_changed(
-    *, project_id: str, plane: Any, deployment: Any
-) -> bool | None:
-    """Revalidate the project's pinned OSM identity without mutating its data.
-
-    ``None`` means no durable remote pin exists, so normal data preparation is
-    required. The pin is advanced only by a successful loader run.
-    """
-
-    pin = plane.cache_catalog.get_project_source(project_id, "osm")
-    if pin is None or pin.provider != "osm_extract":
-        return None
-    source = plane.cache_catalog.get_source(pin.provider, pin.source_key)
-    if source is None:
-        return None
-    aoi_bbox = source.metadata.get("aoi_bbox")
-    if not isinstance(aoi_bbox, list) or len(aoi_bbox) != 4:
-        return None
-
-    from ghsci.loaders.builtins.osm import OsmLoader
-
-    resolved = OsmLoader.resolve_source_with_context(
-        {
-            "aoi_bbox": aoi_bbox,
-            "osm_extract_source": source.metadata.get("extract_source", "any"),
-        },
-        cache_catalog_path=plane.path,
-        cache_enabled=bool(deployment is not None and deployment.cache.enabled),
-        source_update_mode="check_for_updates",
-    )
-    return bool(resolved.identity_sha256 != pin.identity_sha256)
-
-
 class TaskSummary(BaseModel):
     """One durable task row for the on-demand workflow detail view."""
 

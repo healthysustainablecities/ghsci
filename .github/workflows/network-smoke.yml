@@ -26,10 +26,8 @@ jobs:
         with:
           python-version: ${{ env.PYTHON_VERSION }}
 
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -e .[test]
+      - name: Install the locked dependencies (fresh venv, empty HOME)
+        uses: ./.github/actions/install-locked
 
       - name: Run live-provider smoke tests
         run: make test-network PYTEST_ARGS="--durations=20"

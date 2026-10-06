@@ -7,8 +7,9 @@ that ends a run goes through one place:
   cancel), with lineage + staged-path cleanup;
 - :func:`ghsci.orchestration.worker_runner.apply_event` — **normal** subprocess
   completion, replayed from the worker's fd-3 ``RunComplete`` event;
-- :meth:`WorkerHandle._finalize_failed` — the worker crashed without reporting a
-  terminal state (also fails its in-flight tasks first);
+- :meth:`WorkerHandle._finalize_unreported` — the worker exited without reporting
+  a terminal state: a crash or breached ceiling (failed), or a cancel that had
+  to be killed (cancelled); settles its in-flight tasks first;
 - :func:`ghsci.launch.run_launcher.fail_owned_run` — a pre-dispatch setup/spawn step
   raised (no bus yet; runs a cleanup callback after).
 

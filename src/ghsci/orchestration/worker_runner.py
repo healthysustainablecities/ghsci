@@ -25,7 +25,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from ghsci.diagnostics_log import BoundedRotatingWriter
 from ghsci.orchestration.events import publish_run_status, publish_task_transition
@@ -57,11 +57,12 @@ _log = logging.getLogger("ghsci.orchestration.worker_runner")
 
 _NON_TERMINAL_TASK = ("pending", "ready", "running")
 
-# How long a timed-out worker gets to honour SIGTERM before SIGKILL. Generous
-# enough for a cooperative shutdown to finish the task it is on and write its
-# outcomes; anything longer just extends how long the project stays locked by a
-# process that has already blown its ceiling.
-_TIMEOUT_KILL_GRACE_S = 30.0
+# How long a stopped worker (cancelled, or past a ceiling) gets to honour SIGTERM
+# before SIGKILL — Kubernetes' default termination grace. Generous enough for a
+# cooperative shutdown to finish the block it is on and write its outcomes;
+# anything longer just extends how long the project stays locked by a process
+# that has been asked to go.
+_STOP_GRACE_S = 30.0
 
 _HEARTBEAT_STALE_S = 120.0
 """How long a worker may go without a heartbeat before it is presumed wedged.
@@ -207,7 +208,11 @@ class WorkerHandle:
         # no read deadline hangs its run forever and only an API restart
         # recovers it — the run stays 'running' and nothing surfaces why.
         self._timeout_s = timeout_s
-        self._timer: threading.Timer | None = None
+        self._started_monotonic = time.monotonic()
+        # Set by the first ``stop``: when the monitor SIGKILLs, and whether the
+        # stop was a user cancel (no ``_termination_reason``).
+        self._kill_at: float | None = None
+        self._stop_requested = False
         self._resource_budget = resource_budget or WorkerResourceBudget()
         self._scratch_root = scratch_root
         self._scratch_baseline = (
@@ -252,18 +257,10 @@ class WorkerHandle:
 
     def start(self) -> None:
         self._thread.start()
-        if self._timeout_s:
-            # Cooperative first: SIGTERM the process group so the worker's
-            # handler flips the cancel flag and its tasks record truthful
-            # outcomes. ``_on_timeout`` escalates to SIGKILL itself if that is
-            # ignored — it cannot be left to the EOF-driven ``_finish``, which a
-            # worker wedged in a syscall never reaches.
-            self._timer = threading.Timer(self._timeout_s, self._on_timeout)
-            self._timer.daemon = True
-            self._timer.start()
-        # Unconditional now: the monitor enforces heartbeat liveness as well as
-        # the resource ceilings, and a deployment that budgets neither RAM nor
-        # scratch still needs a wedged worker noticed.
+        # Unconditional: the monitor is the one enforcer — wall-clock ceiling,
+        # heartbeat liveness, resource budgets, and the kill once a stop's grace
+        # runs out — and a deployment that budgets nothing still needs a wedged
+        # worker noticed.
         self._resource_monitor = threading.Thread(
             target=self._monitor_resources,
             name=f"apply-resource-{self.run_id}",
@@ -276,90 +273,82 @@ class WorkerHandle:
             )
             self._pump.start()
 
-    def _on_timeout(self) -> None:
-        """Fired by the timer thread when the run outlived its ceiling."""
-        if self._proc.poll() is not None:
-            return  # finished between the timer firing and this running
-        _log.error(
-            "data-preparation run %s exceeded its %ss ceiling; terminating",
-            self.run_id,
-            self._timeout_s,
-        )
-        self._terminate_for(
-            f"worker wall-clock budget exceeded: limit={self._timeout_s}s"
-        )
-        # SIGTERM only flips a cancel flag the orchestrator polls BETWEEN tasks —
-        # the worker's handler deliberately does not exit — so a process wedged
-        # inside one never sees it, never closes its IPC pipe, and never reaches
-        # ``_finish``. Without escalating here the ceiling is advisory, and the
-        # project's ownership lease stays held until the API restarts. Blocking
-        # is free: this is the timer's own daemon thread. ``completed`` is set by
-        # ``_finish``, so a worker that does shut down cooperatively still wins.
-        if not self.completed.wait(_TIMEOUT_KILL_GRACE_S):
-            _log.error(
-                "data-preparation run %s ignored SIGTERM after %ss; killing its "
-                "process group",
-                self.run_id,
-                _TIMEOUT_KILL_GRACE_S,
-            )
-            self.kill()
+    def stop(self, reason: str | None = None) -> None:
+        """Stop this worker: SIGTERM now, and the monitor SIGKILLs its process
+        group if it is still alive ``_STOP_GRACE_S`` later.
+
+        The one way a running worker is ended: a user cancel (``reason=None``)
+        or a breached ceiling, whose ``reason`` becomes the run's failure.
+        SIGTERM alone is not enough — the worker's handler only flips the cancel
+        flag its code polls, so a worker inside a download, a lock wait or
+        native code never sees it. Never blocks, so the API's cancel returns at
+        once; idempotent: the first call fixes the deadline and the reason.
+        """
+        with self._resource_lock:
+            if self._kill_at is None:
+                self._kill_at = time.monotonic() + _STOP_GRACE_S
+                self._termination_reason = reason
+                self._stop_requested = True
+        self.terminate()
 
     def _monitor_resources(self) -> None:
-        """Sample resource ownership until exit and enforce hard ceilings."""
-        budget = self._resource_budget
-        while not self._resource_stop.wait(budget.poll_interval_s):
-            if self._proc.poll() is not None or self.terminal_status is not None:
+        """Watch the worker until it exits: stop it when it breaches a ceiling,
+        and kill it once a stop's grace has run out. The only place a running
+        worker is killed."""
+        while not self._resource_stop.wait(self._resource_budget.poll_interval_s):
+            # Until the process exits, not until it reports: a worker that sent
+            # its result and then hung still holds the project.
+            if self._proc.poll() is not None:
                 return
-            silent_for = self._heartbeat_silence_s()
-            if silent_for is not None and silent_for > _HEARTBEAT_STALE_S:
-                stale_reason = (
-                    "worker stopped reporting liveness: no heartbeat for "
-                    f"{silent_for:.0f}s (limit={_HEARTBEAT_STALE_S}s)"
-                )
-                _log.error("data-preparation run %s %s", self.run_id, stale_reason)
-                self._terminate_for(stale_reason)
-                if not self.completed.wait(_TIMEOUT_KILL_GRACE_S):
+            if self._kill_at is not None:
+                if time.monotonic() >= self._kill_at:
+                    _log.error(
+                        "data-preparation run %s ignored SIGTERM for %ss; killing "
+                        "its process group",
+                        self.run_id,
+                        _STOP_GRACE_S,
+                    )
                     self.kill()
-                return
-            raw = sample_worker(
-                self.pid, self._scratch_root or Path("/__ghsci_no_scratch__")
-            )
-            sample = WorkerResourceSample(
-                rss_bytes=raw.rss_bytes,
-                scratch_bytes=max(0, raw.scratch_bytes - self._scratch_baseline),
-            )
-            with self._resource_lock:
-                self._resource_sample = sample
-            reason: str | None = None
-            if budget.memory_bytes and sample.rss_bytes > budget.memory_bytes:
-                reason = (
-                    "worker memory budget exceeded: "
-                    f"rss={sample.rss_bytes} limit={budget.memory_bytes} bytes"
-                )
-            elif budget.scratch_bytes and sample.scratch_bytes > budget.scratch_bytes:
-                reason = (
-                    "worker scratch budget exceeded: "
-                    f"allocated={sample.scratch_bytes} limit={budget.scratch_bytes} bytes"
-                )
+                    return
+                continue
+            reason = self._breached_limit()
             if reason is not None:
                 _log.error("data-preparation run %s %s", self.run_id, reason)
-                self._terminate_for(reason)
-                if not self.completed.wait(_TIMEOUT_KILL_GRACE_S):
-                    self.kill()
-                return
+                self.stop(reason)
 
-    def _terminate_for(self, reason: str) -> None:
-        # A pair of narrow legacy tests construct ``WorkerHandle`` through
-        # ``__new__`` to isolate timeout escalation. Keep that harness valid;
-        # production handles always have the lock from ``__init__``.
-        lock = getattr(self, "_resource_lock", None)
-        if lock is None:
-            self._termination_reason = reason
-        else:
-            with lock:
-                if self._termination_reason is None:
-                    self._termination_reason = reason
-        self.terminate()
+    def _breached_limit(self) -> str | None:
+        """The first ceiling the worker is past, or ``None``. Records the
+        resource sample ``resource_snapshot`` reports."""
+        elapsed = time.monotonic() - self._started_monotonic
+        if self._timeout_s and elapsed > self._timeout_s:
+            return f"worker wall-clock budget exceeded: limit={self._timeout_s}s"
+        silent_for = self._heartbeat_silence_s()
+        if silent_for is not None and silent_for > _HEARTBEAT_STALE_S:
+            return (
+                "worker stopped reporting liveness: no heartbeat for "
+                f"{silent_for:.0f}s (limit={_HEARTBEAT_STALE_S}s)"
+            )
+        budget = self._resource_budget
+        raw = sample_worker(
+            self.pid, self._scratch_root or Path("/__ghsci_no_scratch__")
+        )
+        sample = WorkerResourceSample(
+            rss_bytes=raw.rss_bytes,
+            scratch_bytes=max(0, raw.scratch_bytes - self._scratch_baseline),
+        )
+        with self._resource_lock:
+            self._resource_sample = sample
+        if budget.memory_bytes and sample.rss_bytes > budget.memory_bytes:
+            return (
+                "worker memory budget exceeded: "
+                f"rss={sample.rss_bytes} limit={budget.memory_bytes} bytes"
+            )
+        if budget.scratch_bytes and sample.scratch_bytes > budget.scratch_bytes:
+            return (
+                "worker scratch budget exceeded: "
+                f"allocated={sample.scratch_bytes} limit={budget.scratch_bytes} bytes"
+            )
+        return None
 
     def _heartbeat_silence_s(self) -> float | None:
         """Seconds since this worker last showed a sign of life, or ``None``.
@@ -367,8 +356,8 @@ class WorkerHandle:
         Falls back to the spawn time until the first beat lands, because the
         failure this exists to catch wedges the worker before it ever beats.
         """
-        # getattr, for the same reason ``_terminate_for`` uses it: a pair of
-        # legacy tests build handles through ``__new__`` and never run __init__.
+        # getattr: a legacy test builds handles through ``__new__`` and never
+        # runs __init__.
         since: datetime | None = getattr(self, "last_heartbeat_at", None) or getattr(
             self, "_started_at", None
         )
@@ -395,11 +384,6 @@ class WorkerHandle:
             "heartbeat_age_s": heartbeat_age,
             "termination_reason": reason,
         }
-
-    def _disarm_timeout(self) -> None:
-        if self._timer is not None:
-            self._timer.cancel()
-            self._timer = None
 
     def _pump_output(self) -> None:
         """Drain the worker's stdout/stderr into the bounded log.
@@ -476,15 +460,15 @@ class WorkerHandle:
                         # state to replay onto the control plane.
                         self.last_heartbeat_at = event.ts
                         continue
-                    # A budget breach is parent-authoritative. SIGTERM asks the
+                    # A breached ceiling is parent-authoritative. SIGTERM asks the
                     # worker to unwind cleanly, and that unwind may emit an
                     # ordinary cancelled/failed RunComplete. Do not let it erase
-                    # the measured resource reason; EOF takes the crash-finalizer
-                    # path and records the run failed with that exact evidence.
+                    # the measured reason; EOF takes ``_finalize_unreported`` and
+                    # records the run failed with that exact evidence.
                     if isinstance(event, RunComplete):
                         with self._resource_lock:
-                            terminated_for_budget = self._termination_reason is not None
-                        if terminated_for_budget:
+                            breached = self._termination_reason is not None
+                        if breached:
                             continue
                     status = apply_event(event, backend=self._backend, bus=self._bus)
                     if status is not None:
@@ -508,13 +492,12 @@ class WorkerHandle:
     def _finish(self) -> None:
         # First, so a run that finishes just before its ceiling cannot be
         # signalled after the fact.
-        self._disarm_timeout()
         self._resource_stop.set()
         try:
             rc: int | None = self._proc.wait(timeout=30)
         except Exception:  # noqa: BLE001
             # EOF on the IPC pipe but the process is still there: the same wedge
-            # ``_on_timeout`` handles, one step later. Reaping is what releases
+            # ``stop``'s grace handles, one step later. Reaping is what releases
             # the project's ownership lease, so leaving it alive holds the
             # project until the API restarts.
             _log.error(
@@ -542,7 +525,7 @@ class WorkerHandle:
         # so the fd doesn't leak across the API process's many applies.
         self._close_liveness()
         if self.terminal_status is None:
-            self._finalize_failed(rc)
+            self._finalize_unreported(rc)
         self.completed.set()
         if self._on_done is not None:
             try:
@@ -553,34 +536,40 @@ class WorkerHandle:
                     self.run_id,
                 )
 
-    def _finalize_failed(self, rc: int | None) -> None:
-        """The worker died without reporting a terminal run state — mark the run
-        and any non-terminal tasks failed so polling/SSE see a terminal state."""
-        err = self._termination_reason or (
-            f"data-preparation worker exited (code={rc}) without a terminal run state"
-        )
+    def _finalize_unreported(self, rc: int | None) -> None:
+        """The worker exited without reporting a terminal run state. Settle the
+        run and its unfinished tasks so polling/SSE see one: ``cancelled`` for a
+        user cancel that had to be killed (what the cooperative path records),
+        else ``failed`` with the breached ceiling or the exit code."""
+        cancelled = self._stop_requested and self._termination_reason is None
+        status: Literal["cancelled", "failed"] = "cancelled" if cancelled else "failed"
+        err = None
+        if not cancelled:
+            err = self._termination_reason or (
+                f"data-preparation worker exited (code={rc}) without a terminal "
+                "run state"
+            )
         now = datetime.now(UTC)
-        # Fail the worker's in-flight tasks (worker-specific); the shared run-end
+        # Settle the worker's in-flight tasks (worker-specific); the shared run-end
         # trio (complete_run → publish → clear cancellation) is delegated below.
         try:
             for task in self._backend.task.list_for_run(self.run_id):
                 if task.status in _NON_TERMINAL_TASK:
                     self._backend.task.complete_task(
-                        task.id, status="failed", completed_at=now, error=err
+                        task.id, status=status, completed_at=now, error=err
                     )
         except Exception:
             _log.exception(
-                "failed to fail in-flight tasks for crashed worker run %s",
-                self.run_id,
+                "failed to settle in-flight tasks for worker run %s", self.run_id
             )
         finalize_run(
             run_repo=self._backend.run,
             bus=self._bus,
             run_id=self.run_id,
-            status="failed",
+            status=status,
             error=err,
         )
-        self.terminal_status = "failed"
+        self.terminal_status = status
 
 
 # 10 MiB x 5 files = 50 MiB retained per run. "Retained", NOT "max produced":
@@ -819,6 +808,8 @@ class WorkerSupervisor:
         # Run ids whose worker is being launched but does not exist yet. See
         # ``reserve``.
         self._reserved: set[RunId] = set()
+        # Run ids cancelled before their worker registered. See ``cancel``.
+        self._cancelled: set[RunId] = set()
         self._accepting = True
         self._lock = threading.Lock()
         self._condition = threading.Condition(self._lock)
@@ -939,8 +930,11 @@ class WorkerSupervisor:
             # readers see ``pipeline_running`` after the subprocess is gone).
             if handle.terminal_status is None:
                 self._workers[job.run_id] = handle
+            cancelled = job.run_id in self._cancelled
             self._spawning -= 1
             self._condition.notify_all()
+        if cancelled:
+            handle.stop()
         return handle
 
     def _forget(self, handle: WorkerHandle) -> None:
@@ -950,6 +944,7 @@ class WorkerSupervisor:
         with self._lock:
             if self._workers.get(handle.run_id) is handle:
                 del self._workers[handle.run_id]
+                self._cancelled.discard(handle.run_id)
 
     def get(self, run_id: RunId) -> WorkerHandle | None:
         with self._lock:
@@ -986,14 +981,18 @@ class WorkerSupervisor:
             return run_id in self._workers or run_id in self._reserved
 
     def cancel(self, run_id: RunId) -> bool:
-        """Cooperatively cancel a tracked worker (SIGTERM its process group, which
-        flips the cancel flag its orchestrator polls). Returns ``True`` if a live
-        worker was signalled, ``False`` if none is tracked (already finished, or an
+        """Stop a run's worker: SIGTERM now, SIGKILL after the grace (see
+        :meth:`WorkerHandle.stop`). A cancel that lands while the worker is still
+        being launched is kept and applied the moment it registers — dropping it
+        let the run execute in full. Returns ``True`` if a live worker was
+        signalled, ``False`` if none is tracked (finished, launching, or an
         in-process run)."""
-        handle = self.get(run_id)
+        with self._lock:
+            self._cancelled.add(run_id)
+            handle = self._workers.get(run_id)
         if handle is None:
             return False
-        handle.terminate()
+        handle.stop()
         return True
 
     def shutdown(self, *, grace_seconds: float = 0.5) -> None:

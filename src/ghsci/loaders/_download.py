@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from ghsci.indicators._abort import raise_if_aborted
 from ghsci.performance import current_task_performance
 
 _DOWNLOAD_CHUNK = 1024 * 1024
@@ -109,6 +110,10 @@ def download_to_file(
                 )
             with part.open("wb") as fh:
                 for chunk in response.iter_bytes(_DOWNLOAD_CHUNK):
+                    # A cancelled run must not wait out the transfer: a slow
+                    # upstream once held a Cancel for 12 minutes on a ~93 MB
+                    # country file. The .part temp is discarded on the way out.
+                    raise_if_aborted()
                     fh.write(chunk)
 
     # try/finally so a mid-transfer failure still attributes its seconds

@@ -356,43 +356,11 @@ class DuckdbFeatureRelationshipRepository:
             )
 
         # ---- 3. Bulk INSERT into feature_relationship --------------
-        # Vectorized Arrow ingestion — same pattern as observation /
-        # feature, ~3-5x faster than parameterized INSERT VALUES at
-        # Las Palmas scale. No closure to maintain: transitive reads
-        # recompute over these base edges via a recursive CTE.
-        new_ids = [str(new_row_id()) for _ in writes]
-        if writes:
-            n = len(writes)
-            bulk_insert_arrow(
-                self._con,
-                relation="_rel_bulk_insert",
-                columns={
-                    "id": new_ids,
-                    "parent_feature_id": [str(w.parent_feature_id) for w in writes],
-                    "child_feature_id": [str(w.child_feature_id) for w in writes],
-                    "relationship_kind": [w.relationship_kind for w in writes],
-                    "relationship_metric": [w.relationship_metric for w in writes],
-                    "distance_m": [w.distance_m for w in writes],
-                    "derived_from_ingestion_run_id": [
-                        str(w.derived_from_ingestion_run_id) for w in writes
-                    ],
-                    "scenario_id": [None] * n,
-                    "is_removal": [False] * n,
-                    "metadata_json": [
-                        json.dumps(w.metadata_json or {}) for w in writes
-                    ],
-                    "valid_from": [w.valid_from for w in writes],
-                    "valid_to": [None] * n,
-                    "is_current": [True] * n,
-                    "created_at": [now] * n,
-                },
-                insert_sql=(
-                    f"INSERT INTO curated.feature_relationship ({_REL_COLUMNS}) "
-                    f"SELECT {_REL_COLUMNS} FROM _rel_bulk_insert"
-                ),
-            )
-
-        return new_ids
+        # No closure to maintain: transitive reads recompute over these base
+        # edges via a recursive CTE.
+        return self._insert_new_relationships(
+            writes, now=now, relation="_rel_bulk_insert"
+        )
 
     def _slow_handle_one_kind(
         self,
@@ -476,13 +444,23 @@ class DuckdbFeatureRelationshipRepository:
                     extra_params=[kind, *metric_params, parent],
                 )
 
-        # Bulk INSERT — vectorized Arrow ingestion.
+        return self._insert_new_relationships(
+            writes, now=now, relation="_rel_slow_bulk_insert"
+        )
+
+    def _insert_new_relationships(
+        self, writes: list[RelationshipWrite], *, now: datetime, relation: str
+    ) -> list[str]:
+        """Bulk INSERT ``writes`` as current baseline edges; new ids in order.
+
+        Vectorized Arrow ingestion — same pattern as observation / feature,
+        ~3-5x faster than parameterized INSERT VALUES at Las Palmas scale."""
         new_ids = [str(new_row_id()) for _ in writes]
         if writes:
             n = len(writes)
             bulk_insert_arrow(
                 self._con,
-                relation="_rel_slow_bulk_insert",
+                relation=relation,
                 columns={
                     "id": new_ids,
                     "parent_feature_id": [str(w.parent_feature_id) for w in writes],
@@ -505,7 +483,7 @@ class DuckdbFeatureRelationshipRepository:
                 },
                 insert_sql=(
                     f"INSERT INTO curated.feature_relationship ({_REL_COLUMNS}) "
-                    f"SELECT {_REL_COLUMNS} FROM _rel_slow_bulk_insert"
+                    f"SELECT {_REL_COLUMNS} FROM {relation}"
                 ),
             )
         return new_ids
@@ -534,26 +512,6 @@ class DuckdbFeatureRelationshipRepository:
             "WHERE is_current = TRUE AND scenario_id IS NULL "
             "AND relationship_kind = ? AND child_feature_id = ?",
             [now, write.relationship_kind, str(write.child_feature_id)],
-        )
-
-    def _retire_existing_proximity(
-        self, write: RelationshipWrite, *, now: datetime
-    ) -> None:
-        """Proximity: identity is (parent, child, metric)."""
-        self._con.execute(
-            "UPDATE curated.feature_relationship "
-            "SET valid_to = ?, is_current = FALSE "
-            "WHERE is_current = TRUE AND scenario_id IS NULL "
-            "AND relationship_kind = ? "
-            "AND parent_feature_id = ? AND child_feature_id = ? "
-            "AND relationship_metric = ?",
-            [
-                now,
-                write.relationship_kind,
-                str(write.parent_feature_id),
-                str(write.child_feature_id),
-                write.relationship_metric,
-            ],
         )
 
     # ---- Insert -----------------------------------------------------

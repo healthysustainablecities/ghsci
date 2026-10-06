@@ -46,6 +46,7 @@ from pydantic import BaseModel, ConfigDict
 
 from ghsci._hashing import tagged_digest
 from ghsci.domain import SourceUpdateMode
+from ghsci.indicators._abort import raise_if_aborted
 from ghsci.loaders._fingerprint import stream_file_into
 from ghsci.loaders.builtins import _osm_clip
 from ghsci.loaders.builtins._osm_clip import clip_pbf_to_bbox
@@ -224,6 +225,9 @@ def _land_osm_extract(
                 mode = "ab" if resumed else "wb"
                 with dest.open(mode) as output:
                     for chunk in response.iter_bytes(1024 * 1024):
+                        # Same as download_to_file: Cancel lands within a
+                        # chunk, not after the whole extract.
+                        raise_if_aborted()
                         output.write(chunk)
 
         log = logging.getLogger("ghsci.loaders.osm")

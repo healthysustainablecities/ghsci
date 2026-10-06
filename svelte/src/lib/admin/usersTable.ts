@@ -14,7 +14,6 @@ import type { components } from '#lib/api/schema.js';
 import { compareText } from '#lib/utils.js';
 
 export type UserRow = components['schemas']['ghsci__api__routes__admin__users__UserOut'];
-export type UserUsage = UserRow['usage'];
 export type UserSummary = components['schemas']['UserSummary'];
 
 /** The single value the Status pill, the status filter and the Status sort all

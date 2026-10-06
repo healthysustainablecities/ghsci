@@ -1,3 +1,3 @@
-import LoadingState, { type LoadingStateProps } from './LoadingState.svelte';
+import LoadingState from './LoadingState.svelte';
 
-export { LoadingState, type LoadingStateProps };
+export { LoadingState };

@@ -83,27 +83,9 @@ jobs:
         with:
           python-version: ${{ env.PYTHON_VERSION }}
 
-      # What ships, installed the way release.sh installs it: the hash-locked
-      # pins, into a FRESH venv — setup-python's interpreter persists between
-      # jobs on a self-hosted runner and accumulates whatever any branch put in
-      # it. Then an EMPTY HOME for every later step, so nothing an earlier run
-      # cached (DuckDB extensions above all) can make a test pass: #480 passed CI
-      # on a warm ~/.duckdb and failed on the deploy box. pip itself runs before
-      # the switch, against the warm download cache.
-      - &install-locked
-        name: Install the locked dependencies (fresh venv, empty HOME)
-        run: |
-          python -m venv "$RUNNER_TEMP/venv"
-          V="$RUNNER_TEMP/venv/bin"
-          "$V/python" -m pip install --quiet --upgrade pip
-          "$V/pip" install --quiet --require-hashes -r build-requirements.lock.txt
-          "$V/pip" install --quiet --require-hashes -r requirements-test.lock.txt
-          "$V/pip" install --quiet --no-deps --no-build-isolation .
-          "$V/pip" check
-          echo "$V" >> "$GITHUB_PATH"
-          mkdir -p "$RUNNER_TEMP/home"
-          echo "PGPASSFILE=$HOME/.pgpass" >> "$GITHUB_ENV"
-          echo "HOME=$RUNNER_TEMP/home" >> "$GITHUB_ENV"
+      # What ships, cold: see .github/actions/install-locked (#480).
+      - name: Install the locked dependencies (fresh venv, empty HOME)
+        uses: ./.github/actions/install-locked
 
       # `make lint` ends in lock-check (uv.lock against pyproject, both
       # .lock.txt files against uv.lock); the install above proves they resolve.
@@ -424,7 +406,8 @@ jobs:
         with:
           python-version: ${{ env.PYTHON_VERSION }}
 
-      - *install-locked
+      - name: Install the locked dependencies (fresh venv, empty HOME)
+        uses: ./.github/actions/install-locked
 
       # The postgres fixture is a schema with a FIXED name in the shared CI
       # database, so two PRs certifying at once would seed over each other: one
