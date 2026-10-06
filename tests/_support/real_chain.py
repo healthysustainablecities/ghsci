@@ -37,6 +37,7 @@ def write_population_raster(
     shape: tuple[int, int] = (2, 2),
     origin: tuple[float, float] = (0.0, 0.2),
     pixel: float = 0.1,
+    crs: str = "EPSG:4326",
 ) -> Path:
     """A tiny GeoTIFF population raster (default 2×2 → 4 grid cells covering
     bbox (0,0)→(0.2,0.2)). ``base`` shifts the pixel values so callers can write
@@ -53,7 +54,7 @@ def write_population_raster(
         "width": width,
         "count": 1,
         "dtype": "float32",
-        "crs": "EPSG:4326",
+        "crs": crs,
         "transform": transform,
     }
     pixels = (np.arange(height * width, dtype="float32") + base).reshape(height, width)

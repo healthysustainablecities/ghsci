@@ -15,7 +15,7 @@
 	// download/upload selector):
 	//  - upload   → an uploaded GeoTIFF (preset ghs_pop_2023a carries provenance)
 	//  - worldpop → auto-fetch the WorldPop per-country 100 m raster for the AOI
-	//  - ghsl     → auto-fetch GHSL GHS-POP 3 arc-second (~90 m) tiles for the AOI
+	//  - ghsl     → auto-fetch GHSL GHS-POP 100 m World Mollweide tiles for the AOI
 	// The dataset SOURCE lives in sources.population (loader/preset/params); the
 	// VALUE knobs (round_value + map display threshold) are the typed
 	// project_config.population section, so a source-mode switch never touches
@@ -92,7 +92,7 @@
 	const MODES = [
 		{ value: 'upload', label: 'Upload a GeoTIFF' },
 		{ value: 'worldpop', label: 'WorldPop — download for the region (100 m)' },
-		{ value: 'ghsl', label: 'GHSL GHS-POP — download for the region (~90 m)' }
+		{ value: 'ghsl', label: 'GHSL GHS-POP — download for the region (100 m)' }
 	] as const satisfies readonly { value: Mode; label: string }[];
 
 	const VARIANTS = [
@@ -115,9 +115,9 @@
 		</SelectField>
 	{:else if mode.current === 'ghsl'}
 		<p class="text-muted-foreground text-xs">
-			The GHSL GHS-POP 3 arc-second (~90 m) tile(s) covering your region are downloaded and clipped
-			at apply. The year is snapped to the nearest GHSL epoch (5-yearly, 1975–2030). Global coverage
-			— no country needed.
+			The GHSL GHS-POP 100 m tile(s) covering your region are downloaded on the product's native
+			World Mollweide grid, which the Standard grid shares, and clipped at apply. The year is
+			snapped to the nearest GHSL epoch (5-yearly, 1975–2030). Global coverage — no country needed.
 		</p>
 	{:else if mode.current === 'upload'}
 		<div class="space-y-1.5">

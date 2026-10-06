@@ -3,8 +3,9 @@
 Used by ``RasterGridLoader.resolve_runtime_params`` (Mode B) when the population
 source is configured with a ``fetch`` spec instead of an uploaded ``source_path``
 — mirroring OsmLoader's Mode A / Mode B. Each provider downloads the data and
-ALWAYS returns a local **EPSG:4326 GeoTIFF clipped to the AOI**, so the loader's
-existing pixel-vectorize path is unchanged.
+returns a local GeoTIFF clipped to the AOI in the product's own CRS, never
+resampled — EPSG:4326 for WorldPop, ESRI:54009 for GHSL — so the loader reads it
+exactly as it reads an upload.
 
 Providers (verified June 2026):
 
@@ -14,14 +15,15 @@ Providers (verified June 2026):
   once (cached, shared across projects), then window the AOI locally. Variants:
   ``constrained`` → R2025A (latest, 2015-2030); ``unconstrained`` → the 2000-2020
   UN-adjusted product (R2025A has no unconstrained 100 m).
-- **GHSL** — downloads the intersecting 10° R2023A tiles, skips documented ocean
+- **GHSL** — downloads the intersecting R2023A 100 m World Mollweide tiles (the
+  product's native grid, which the Standard grid shares), skips documented ocean
   404s, mosaics them, and clips the result to the AOI.
 
 Caching goes through the SAME leased Tier-1 artifact catalog as the OSM
 extract (``get_or_build_cached_at``): the big WorldPop country download is one
 artifact (keyed by provider+variant+iso3+year, reused across bbox changes) and
 the AOI clip the loader reads is a second (keyed additionally by the bbox
-hash); GHSL downloads its 10° tiles into the clip build's private staging and
+hash); GHSL downloads its tiles into the clip build's private staging and
 discards them after the mosaic, so no bytes live outside the catalog's budget,
 GC and integrity verification. ``single_flight`` still wraps each artifact for
 in-process dedupe when no catalog is bound (tests, cache-disabled runs, whose
@@ -92,20 +94,25 @@ _WORLDPOP_YEARS: dict[WorldPopVariant, tuple[int, int]] = {
     "unconstrained": (2000, 2020),
 }
 
-# GHSL GHS-POP R2023A, 3 arc-second WGS84 tiles (~90 m). Each tile is a
-# 10°x10° ZIP-wrapped GeoTIFF on a fixed global grid. Anchors verified against
-# the live FTP (R7_C17 bounds = [-20.01, 19.1, -10.01, 29.1]): the grid's NW
-# corner is (lon -180.01, lat 89.1). The directory uses ``V1-0`` (hyphen) and the
+# GHSL GHS-POP R2023A at 100 m in World Mollweide: the product's native grid
+# (JRC warps its 3 arc-second WGS84 tiles from it) and the grid the canonical g1
+# lattice was built on (ADR 0002), so a clip of these tiles is an exact sub-grid
+# of the Standard grid. Each tile is a 1,000 km square (10,000 x 10,000 px),
+# ZIP-wrapped, on a fixed global grid. Anchors verified against the live FTP
+# (R6_C17 bounds = [-2,041,000, 3,000,000, -1,041,000, 4,000,000]): the grid's NW
+# corner is (-18,041,000, 9,000,000). The directory uses ``V1-0`` (hyphen) and the
 # filename ``V1_0`` (underscore). The grid is sparse — ocean tiles 404, which the
 # fetch skips.
 _GHSL_TILE_BASE = (
     "https://jeodpp.jrc.ec.europa.eu/ftp/jrc-opendata/GHSL/GHS_POP_GLOBE_R2023A/"
-    "GHS_POP_E{epoch}_GLOBE_R2023A_4326_3ss/V1-0/tiles/"
-    "GHS_POP_E{epoch}_GLOBE_R2023A_4326_3ss_V1_0_R{row}_C{col}.zip"
+    "GHS_POP_E{epoch}_GLOBE_R2023A_54009_100/V1-0/tiles/"
+    "GHS_POP_E{epoch}_GLOBE_R2023A_54009_100_V1_0_R{row}_C{col}.zip"
 )
-_GHSL_TILE_DEG = 10.0
-_GHSL_GRID_LON0 = -180.01  # west edge of column 1
-_GHSL_GRID_LAT0 = 89.1  # north edge of row 1
+_GHSL_CRS = "ESRI:54009"
+_GHSL_PIXEL_M = 100.0
+_GHSL_TILE_M = 1_000_000.0
+_GHSL_GRID_X0 = -18_041_000.0  # west edge of column 1
+_GHSL_GRID_Y0 = 9_000_000.0  # north edge of row 1
 
 # GHSL GHS-POP R2023A published epochs (5-year; 2025/2030 are projection
 # products). Used by the GHSL fetch.
@@ -304,23 +311,49 @@ def _fetch_worldpop(
     return clip.root_path / clip_name
 
 
+def ghsl_bounds(
+    bbox: tuple[float, float, float, float],
+) -> tuple[float, float, float, float]:
+    """``bbox`` (lon/lat) in ESRI:54009, snapped outward to whole 100 m pixels.
+
+    Mollweide bends meridians and parallels, so the corners alone are not the
+    extent: pyproj densifies the edges first. The grid's origin is a multiple of
+    100 m, so snapping to multiples of 100 m lands on its pixel edges."""
+    import math
+
+    from pyproj import Transformer
+
+    to_grid = Transformer.from_crs("EPSG:4326", _GHSL_CRS, always_xy=True)
+    min_x, min_y, max_x, max_y = to_grid.transform_bounds(*bbox, densify_pts=21)
+    px = _GHSL_PIXEL_M
+    return (
+        math.floor(min_x / px) * px,
+        math.floor(min_y / px) * px,
+        math.ceil(max_x / px) * px,
+        math.ceil(max_y / px) * px,
+    )
+
+
 def ghsl_tiles_for_bbox(
     bbox: tuple[float, float, float, float],
 ) -> list[tuple[int, int]]:
-    """The ``(row, col)`` GHSL 3ss tile indices whose 10°x10° cells cover
-    ``bbox`` (lon/lat). Rows increase southward."""
+    """The ``(row, col)`` GHSL tile indices covering ``bbox`` (lon/lat). Rows
+    increase southward."""
     import math
 
-    min_lon, min_lat, max_lon, max_lat = bbox
+    min_x, min_y, max_x, max_y = ghsl_bounds(bbox)
 
-    def _col(lon: float) -> int:
-        return int(math.floor((lon - _GHSL_GRID_LON0) / _GHSL_TILE_DEG)) + 1
+    def _col(x: float) -> int:
+        return int(math.floor((x - _GHSL_GRID_X0) / _GHSL_TILE_M)) + 1
 
-    def _row(lat: float) -> int:
-        return int(math.floor((_GHSL_GRID_LAT0 - lat) / _GHSL_TILE_DEG)) + 1
+    def _row(y: float) -> int:
+        return int(math.floor((_GHSL_GRID_Y0 - y) / _GHSL_TILE_M)) + 1
 
-    cols = range(_col(min_lon), _col(max_lon) + 1)
-    rows = range(_row(max_lat), _row(min_lat) + 1)  # north (small) -> south (large)
+    # Index the outermost PIXEL CENTRES, not the edges: a snapped edge can sit
+    # exactly on a tile boundary, and the tile beyond it holds none of the AOI.
+    half = _GHSL_PIXEL_M / 2
+    cols = range(_col(min_x + half), _col(max_x - half) + 1)
+    rows = range(_row(max_y - half), _row(min_y + half) + 1)  # north -> south
     return [(r, c) for r in rows for c in cols]
 
 
@@ -365,18 +398,19 @@ def _download_extract_ghsl_tile(
     return tif
 
 
-def _mosaic_clip_to_4326(
-    tif_paths: list[Path], bbox: tuple[float, float, float, float], out_path: Path
+def _mosaic_clip(
+    tif_paths: list[Path], bounds: tuple[float, float, float, float], out_path: Path
 ) -> None:
-    """Mosaic ``tif_paths`` (already EPSG:4326) and clip to ``bbox``, writing a
-    GeoTIFF to ``out_path``. Handles the single-tile case too."""
+    """Mosaic ``tif_paths`` (tiles of one pixel grid) and clip to ``bounds`` (their
+    CRS, snapped to that grid), writing a GeoTIFF to ``out_path``. Every output
+    pixel is a source pixel, copied — no resampling. Handles one tile too."""
     import rasterio
     from rasterio.merge import merge
 
     srcs = [rasterio.open(p) for p in tif_paths]
     try:
         # ``bounds`` clips the mosaic to the AOI as it merges.
-        mosaic, transform = merge(srcs, bounds=bbox)
+        mosaic, transform = merge(srcs, bounds=bounds)
         profile = srcs[0].profile.copy()
         profile.update(
             height=mosaic.shape[1],
@@ -405,9 +439,9 @@ def _fetch_ghsl(
     cache_catalog_path: Path | None,
     cache_enabled: bool,
 ) -> Path:
-    """GHSL GHS-POP 3ss WGS84: select the covering 10° tile(s), download + unzip
-    them (skipping ocean tiles that 404), mosaic + clip to the AOI -> local
-    EPSG:4326 GeoTIFF. One catalog artifact — the clip; the tiles are
+    """GHSL GHS-POP 100 m World Mollweide: select the covering tile(s), download
+    + unzip them (skipping ocean tiles that 404), mosaic + clip to the AOI ->
+    local ESRI:54009 GeoTIFF. One catalog artifact — the clip; the tiles are
     intermediates in its private staging and are discarded after the mosaic."""
     if spec.year is None:  # pragma: no cover - resolver always injects year
         raise ValueError("PopulationFetchSpec.year must be set before fetching")
@@ -416,8 +450,9 @@ def _fetch_ghsl(
 
     from ghsci.loaders import _artifact_cache as ac
 
-    clip_name = f"ghsl_E{epoch}_{bbox_key(bbox)}.tif"
-    clip_key = ac.fingerprint("population_ghsl_clip", epoch, bbox_key(bbox))
+    clip_name = f"ghsl_E{epoch}_54009_100_{bbox_key(bbox)}.tif"
+    clip_key = ac.fingerprint("population_ghsl_54009_100_clip", epoch, bbox_key(bbox))
+    bounds = ghsl_bounds(bbox)
 
     def _build(staging: Path) -> None:
         tile_dir = staging / "_tiles"
@@ -432,7 +467,7 @@ def _fetch_ghsl(
                 f"GHSL GHS-POP epoch {epoch} has no land tiles covering the "
                 f"project AOI {bbox} (the AOI may be entirely over ocean)."
             )
-        _mosaic_clip_to_4326(tifs, bbox, staging / clip_name)
+        _mosaic_clip(tifs, bounds, staging / clip_name)
         # Intermediates must not ride into the published generation: catalog
         # accounting covers declared members only, so a stray tile would be
         # exactly the unaccounted disk this change removes.
@@ -469,9 +504,10 @@ def fetch_population_raster(
     cache_catalog_path: Path | None = None,
     cache_enabled: bool = True,
 ) -> Path:
-    """Resolve the population ``fetch`` spec to a local EPSG:4326 GeoTIFF clipped
-    to ``bbox_4326``. Routes by provider; raises ``ValueError`` for a WorldPop
-    fetch without a country code. With a catalog bound the bytes land as leased,
+    """Resolve the population ``fetch`` spec to a local GeoTIFF clipped to
+    ``bbox_4326``, in the product's own CRS (see the module docstring). Routes by
+    provider; raises ``ValueError`` for a WorldPop fetch without a country code.
+    With a catalog bound the bytes land as leased,
     budgeted Tier-1 artifacts (see module docstring); without one the plain
     filesystem primitive keeps tests and cache-disabled runs working."""
     if spec.provider == "worldpop":
@@ -502,6 +538,7 @@ __all__ = [
     "alpha2_to_alpha3",
     "bbox_key",
     "fetch_population_raster",
+    "ghsl_bounds",
     "ghsl_tile_url",
     "ghsl_tiles_for_bbox",
     "nearest_ghsl_epoch",

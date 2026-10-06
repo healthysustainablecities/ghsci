@@ -39,7 +39,7 @@ Population config remains in `config.yaml` as project intent.
 Supported source intent:
 
 - Uploaded / server-side GeoTIFF source (provider `GHS-POP` via the `ghs_pop_2023a` preset, or a custom `user` raster), storage type `raster`.
-- **Auto-fetch service sources (implemented):** `worldpop_r2025a` (provider `WorldPop`) and `ghsl_ghs_pop_r2023a` (provider `GHS-POP`, 3 arc-second) — the raster is downloaded for the AOI at apply via `RasterGridLoader`'s `fetch` spec (Mode B). Both are WGS84 (EPSG:4326), so no Mollweide reprojection is involved. See `specs/loaders/raster_grid.md` §4 and `LOADER_CONFIGURATION.md` "Population source modes".
+- **Auto-fetch service sources (implemented):** `worldpop_r2025a` (provider `WorldPop`) and `ghsl_ghs_pop_r2023a` (provider `GHS-POP`, 100 m) — the raster is downloaded for the AOI at apply via `RasterGridLoader`'s `fetch` spec (Mode B). Neither is resampled: WorldPop arrives in WGS84 (EPSG:4326), GHSL on its native 100 m World Mollweide grid (ESRI:54009), which the Standard grid shares. See `specs/loaders/raster_grid.md` §4 and `LOADER_CONFIGURATION.md` "Population source modes".
 
 The loaded canonical source state must be persisted in `catalog.data_source`.
 
@@ -143,7 +143,7 @@ The architecture is documentation-first; every commitment is a *claim* until exe
 
 - **Two-tier database boundary** — runs/tasks land in the global orchestration DB; canonical state in the project spatial DB; FK references work across the boundary.
 - **Current-row uniqueness** on `feature` and `observation` enforced via repository invariant under concurrent writes. Tests: stress test with two concurrent ingestion attempts of the same source.
-- **Reprojection policy** — the legacy `ghs_pop_2023a` **upload** preset arrives in Mollweide (ESRI:54009); Standardized COG records source CRS in `metadata_json.crs`; observations land in EPSG:4326 via the zonal-stats step. (The two **auto-fetch** providers — `worldpop_r2025a` and `ghsl_ghs_pop_r2023a` — are already WGS84, so no Mollweide reprojection applies to that path; see Inputs above.) Tests: confirm no kernel reprojects.
+- **Reprojection policy** — the legacy `ghs_pop_2023a` **upload** preset arrives in Mollweide (ESRI:54009); Standardized COG records source CRS in `metadata_json.crs`; observations land in EPSG:4326 via the zonal-stats step. (The `ghsl_ghs_pop_r2023a` **auto-fetch** arrives on that same Mollweide grid and `worldpop_r2025a` in WGS84; neither fetch reprojects. See Inputs above.) Tests: confirm no kernel reprojects.
 - **JSON-column policy** — confirm planner / sync / worker code branches on no JSON columns; only on typed columns.
 
 ### Indicator runtime claims tested

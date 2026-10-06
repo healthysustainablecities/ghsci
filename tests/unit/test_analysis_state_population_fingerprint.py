@@ -148,48 +148,53 @@ def test_canonical_lattice_name_is_hashed() -> None:
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("dataset_id", ["ghsl_ghs_pop_r2023a", "worldpop_r2025a"])
-def test_fetched_presets_pin_the_crs_the_fetcher_guarantees(dataset_id: str) -> None:
-    """Both fetch-backed presets must pin EPSG:4326.
+@pytest.mark.parametrize(
+    "dataset_id,crs",
+    [("ghsl_ghs_pop_r2023a", "ESRI:54009"), ("worldpop_r2025a", "EPSG:4326")],
+)
+def test_fetched_presets_pin_the_crs_the_fetcher_guarantees(
+    dataset_id: str, crs: str
+) -> None:
+    """Each fetch-backed preset must pin the CRS its fetch returns.
 
-    ``_population_fetch`` documents that it ALWAYS returns a local EPSG:4326
-    GeoTIFF clipped to the AOI — GHSL tiles are ``_4326_3ss`` and are mosaicked
-    without a warp, WorldPop is window-clipped without one. So 4326 holds by
-    contract, and pinning it costs nothing while rejecting a raster smuggled in
-    under one of these ids in some other projection.
+    ``_population_fetch`` clips each product in its own CRS and never warps it —
+    GHSL's ``_54009_100`` tiles are mosaicked, WorldPop's 4326 country file is
+    window-clipped. So the CRS holds by contract, and pinning it costs nothing
+    while rejecting a raster smuggled in under one of these ids in some other
+    projection.
     """
     import pyproj
 
     certification = get_population_dataset(dataset_id)
     assert certification.expected_crs is not None
     assert pyproj.CRS.from_user_input(certification.expected_crs).equals(
-        pyproj.CRS.from_user_input("EPSG:4326")
+        pyproj.CRS.from_user_input(crs)
     )
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("dataset_id", ["ghsl_ghs_pop_r2023a", "worldpop_r2025a"])
-def test_crs_only_binding_still_flags_the_citation(dataset_id: str) -> None:
+def test_crs_only_binding_still_flags_the_citation() -> None:
     """CRS alone does not verify a citation, so the warning has to survive it.
 
-    Both presets arrive as 4326 by contract, so a CRS check separates them from a
-    Mollweide file and from nothing else — not from each other, and not from any
-    other 4326 population product at a different grain. Until
-    ``expected_resolution`` is pinned the manifest must keep saying so.
+    WorldPop arrives as 4326 by contract, so a CRS check separates it from a
+    Mollweide file and from nothing else — not from any other 4326 population
+    product at a different grain. Until ``expected_resolution`` is pinned the
+    manifest must keep saying so.
     """
-    certification = get_population_dataset(dataset_id)
+    certification = get_population_dataset("worldpop_r2025a")
     assert certification.expected_resolution is None
 
     warnings = _unverified_citation_warnings(certification)
     assert len(warnings) == 1
-    assert dataset_id in warnings[0]
+    assert "worldpop_r2025a" in warnings[0]
     assert "CRS alone" in warnings[0]
 
 
 @pytest.mark.unit
-def test_resolution_bound_builtin_citation_is_not_flagged() -> None:
-    """``ghs_pop_2023a`` pins CRS *and* grain, so its citation is bound."""
-    certification = get_population_dataset("ghs_pop_2023a")
+@pytest.mark.parametrize("dataset_id", ["ghs_pop_2023a", "ghsl_ghs_pop_r2023a"])
+def test_resolution_bound_builtin_citation_is_not_flagged(dataset_id: str) -> None:
+    """Both GHS-POP 100 m entries pin CRS *and* grain, so their citation is bound."""
+    certification = get_population_dataset(dataset_id)
     assert certification.expected_crs is not None
     assert certification.expected_resolution is not None
     assert _unverified_citation_warnings(certification) == []

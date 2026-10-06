@@ -140,12 +140,11 @@ def _unverified_citation_warnings(certification: Any) -> list[str]:
     certification declares.
 
     The gate is ``expected_resolution`` because CRS alone barely narrows
-    anything: the two fetch-backed presets both arrive as EPSG:4326 by contract,
-    so a CRS check separates them from a Mollweide file and from nothing else —
-    not from each other, and not from any other 4326 population product at a
-    different grain. Grain is what identifies the product. The manifest sits
-    beside a true ``source_content_sha256``, so a citation bound this loosely
-    must not read as verified.
+    anything: the WorldPop fetch arrives as EPSG:4326 by contract, so a CRS check
+    separates it from a Mollweide file and from nothing else — not from any other
+    4326 population product at a different grain. Grain is what identifies the
+    product. The manifest sits beside a true ``source_content_sha256``, so a
+    citation bound this loosely must not read as verified.
 
     ``operator_declared`` needs no warning: its ``dataset_id`` carries a content
     digest that is checked against the source bytes, and its citation fields say

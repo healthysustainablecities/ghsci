@@ -130,7 +130,7 @@ requires at least one.
 |---|---|---|
 | **Upload** | `preset: ghs_pop_2023a`, `params.source_path: <GeoTIFF>` | Reads the uploaded/server-side raster (current behaviour). |
 | **WorldPop** | `preset: worldpop_r2025a`, `params.fetch: {provider: worldpop, variant: constrained\|unconstrained}` | Downloads the per-country 100 m GeoTIFF and windows the AOI. Constrained = R2025A (2015–2030); unconstrained = 2000–2020. Needs `project.country`. |
-| **GHSL** | `preset: ghsl_ghs_pop_r2023a`, `params.fetch: {provider: ghsl}` | Downloads the covering GHSL 3 arc-second (~90 m) 10°×10° tile(s), mosaics + clips. Year snaps to the nearest GHSL epoch. Global, no country. |
+| **GHSL** | `preset: ghsl_ghs_pop_r2023a`, `params.fetch: {provider: ghsl}` | Downloads the covering GHSL 100 m World Mollweide tile(s) (1,000 km squares, the Standard grid's own lattice), mosaics + clips them without resampling. Year snaps to the nearest GHSL epoch. Global, no country. |
 
 Mechanics (Mode B): `RasterGridLoader.resolve_runtime_params` derives the AOI bbox
 from the resolved (unbuffered) region, downloads via
@@ -140,7 +140,8 @@ content-addressed cache (`DeploymentConfig.cache.dir / population`, threaded as
 the pipeline is identical to the upload path. The resolver injects `year` (from
 `target_year`), `fetch_cache_dir`, and `fetch_country_alpha2`. WorldPop's server
 ignores HTTP Range requests, so the whole country file (~90 MB) is downloaded once
-and windowed locally; GHSL tiles are ~6 MB each. Both are cached and shared across
+and windowed locally; GHSL tiles are zips of a few MB to tens of MB (measured: Las
+Palmas 3 MB, London 42 MB, Delhi 72 MB). Both are cached and shared across
 re-applies and sibling projects. See `specs/loaders/raster_grid.md` §4.
 
 ### Output

@@ -193,8 +193,11 @@ def test_fetch_population_raster_worldpop_requires_country(tmp_path: Path) -> No
 @pytest.mark.parametrize(
     "bbox,expected",
     [
-        ((-15.47, 28.06, -15.37, 28.18), [(7, 17)]),  # Las Palmas — one tile
-        ((-10.5, 28.06, -9.5, 28.18), [(7, 17), (7, 18)]),  # straddles lon -10.01
+        ((-15.47, 28.06, -15.37, 28.18), [(6, 17)]),  # Las Palmas — one tile
+        # Straddles the C17|C18 edge (x = -1,041,000 m; lon -11.23 at lat 28.1).
+        ((-11.3, 28.06, -11.15, 28.18), [(6, 17), (6, 18)]),
+        # Straddles the R6|R7 edge too (y = 3,000,000 m): rows run north to south.
+        ((-11.1, 24.5, -10.9, 24.6), [(6, 17), (6, 18), (7, 17), (7, 18)]),
     ],
 )
 def test_ghsl_tiles_for_bbox(
@@ -204,15 +207,60 @@ def test_ghsl_tiles_for_bbox(
 
 
 @pytest.mark.unit
+def test_ghsl_tiles_for_bbox_skips_a_tile_the_snapped_edge_only_touches(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Exactly R6_C17: its east and south edges are tile boundaries, and the
+    # tiles beyond them hold none of these pixels.
+    r6_c17 = (-2_041_000.0, 3_000_000.0, -1_041_000.0, 4_000_000.0)
+    monkeypatch.setattr(pf, "ghsl_bounds", lambda bbox: r6_c17)
+    assert ghsl_tiles_for_bbox(_AOI) == [(6, 17)]
+
+
+@pytest.mark.unit
+def test_ghsl_bounds_snap_outward_and_follow_curved_meridians() -> None:
+    from pyproj import Transformer
+
+    to_grid = Transformer.from_crs("EPSG:4326", "ESRI:54009", always_xy=True)
+    bounds = pf.ghsl_bounds((10.0, -3.0, 11.0, 3.0))
+    assert all(v % 100 == 0 for v in bounds)
+    # Meridians bulge outward at the equator: the east edge's widest point is at
+    # lat 0, ~930 m beyond its corners, so corners alone would cut that strip.
+    assert to_grid.transform(11.0, 3.0)[0] < bounds[2] - 900
+    assert bounds[2] >= to_grid.transform(11.0, 0.0)[0]
+
+
+@pytest.mark.unit
 def test_ghsl_tile_url() -> None:
-    assert ghsl_tile_url(2025, 7, 17) == (
+    assert ghsl_tile_url(2025, 6, 17) == (
         "https://jeodpp.jrc.ec.europa.eu/ftp/jrc-opendata/GHSL/GHS_POP_GLOBE_R2023A/"
-        "GHS_POP_E2025_GLOBE_R2023A_4326_3ss/V1-0/tiles/"
-        "GHS_POP_E2025_GLOBE_R2023A_4326_3ss_V1_0_R7_C17.zip"
+        "GHS_POP_E2025_GLOBE_R2023A_54009_100/V1-0/tiles/"
+        "GHS_POP_E2025_GLOBE_R2023A_54009_100_V1_0_R6_C17.zip"
     )
 
 
-def _fake_ghsl_tile(only: tuple[int, int] | None = (7, 17)):  # noqa: ANN202
+def _write_ghsl_tile(
+    path: Path, row: int, col: int, bbox: tuple[float, float, float, float] = _AOI
+) -> Path:
+    """A synthetic tile on the real GHSL grid (ESRI:54009, 100 m): the part of
+    tile ``(row, col)`` covering ``bbox`` plus a 1 km margin — a whole tile is
+    10,000 px square. Every pixel value is distinct."""
+    tile_w = pf._GHSL_GRID_X0 + (col - 1) * pf._GHSL_TILE_M
+    tile_n = pf._GHSL_GRID_Y0 - (row - 1) * pf._GHSL_TILE_M
+    min_x, min_y, max_x, max_y = pf.ghsl_bounds(bbox)
+    west, north = max(tile_w, min_x - 1000), min(tile_n, max_y + 1000)
+    east = min(tile_w + pf._GHSL_TILE_M, max_x + 1000)
+    south = max(tile_n - pf._GHSL_TILE_M, min_y - 1000)
+    shape = (round((north - south) / 100), round((east - west) / 100))
+    return write_population_raster(
+        path, shape=shape, origin=(west, north), pixel=100.0, crs="ESRI:54009"
+    )
+
+
+def _fake_ghsl_tile(
+    only: tuple[int, int] | None = (6, 17),
+    bbox: tuple[float, float, float, float] = _AOI,
+):  # noqa: ANN202
     """A ``_download_extract_ghsl_tile`` stub: writes a synthetic tile for
     ``only`` (the land tile) and returns ``None`` for any other (ocean)."""
 
@@ -225,10 +273,10 @@ def _fake_ghsl_tile(only: tuple[int, int] | None = (7, 17)):  # noqa: ANN202
     ) -> Path | None:
         if only is None or (row, col) != only:
             return None
-        tif = tile_dir / f"ghsl_E{epoch}_R{row}_C{col}.tif"
-        tif.parent.mkdir(parents=True, exist_ok=True)
-        write_population_raster(tif, **_COUNTRY_KW)
-        return tif
+        tile_dir.mkdir(parents=True, exist_ok=True)
+        return _write_ghsl_tile(
+            tile_dir / f"ghsl_E{epoch}_R{row}_C{col}.tif", row, col, bbox
+        )
 
     return _impl
 
@@ -243,27 +291,42 @@ def _write_fake_ghsl_zip(zip_path: Path, tif_bytes: bytes = b"tif-bytes") -> Non
 
 
 @pytest.mark.unit
-def test_fetch_ghsl_mosaics_and_clips(
+def test_fetch_ghsl_clips_the_native_grid_without_resampling(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """The clip is a window of the tile: same CRS and 100 m pixels, edges on the
+    Standard grid, every value copied."""
+    import numpy as np
     import rasterio
+
+    from ghsci.loaders.builtins._grid_registry import G1_MOLLWEIDE_100M
 
     monkeypatch.setattr(pf, "_download_extract_ghsl_tile", _fake_ghsl_tile())
     spec = PopulationFetchSpec(provider="ghsl", year=2024)  # -> epoch 2025
     out = fetch_population_raster(spec, _AOI, None, tmp_path)  # GHSL ignores country
     assert out.exists() and "E2025" in out.name
-    with rasterio.open(out) as r:
-        assert str(r.crs) == "EPSG:4326" and r.width > 0
+    tile = _write_ghsl_tile(tmp_path / "tile.tif", 6, 17)
+    with rasterio.open(out) as clip, rasterio.open(tile) as src:
+        assert clip.crs == src.crs and clip.res == (100.0, 100.0)
+        assert tuple(clip.bounds) == pf.ghsl_bounds(_AOI)
+        assert G1_MOLLWEIDE_100M.congruence(clip.crs, clip.transform).ok
+        row0 = round((src.bounds.top - clip.bounds.top) / 100)
+        col0 = round((clip.bounds.left - src.bounds.left) / 100)
+        window = src.read(1)[row0 : row0 + clip.height, col0 : col0 + clip.width]
+        assert np.array_equal(clip.read(1), window)
 
 
 @pytest.mark.unit
 def test_fetch_ghsl_skips_ocean_tiles(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # Only (7,17) is land; a straddling AOI also probes (7,18) which 404s.
-    monkeypatch.setattr(pf, "_download_extract_ghsl_tile", _fake_ghsl_tile((7, 17)))
+    # Only (6,17) is land; a straddling AOI also probes (6,18), which 404s.
+    straddle = (-11.3, 28.06, -11.15, 28.18)
+    monkeypatch.setattr(
+        pf, "_download_extract_ghsl_tile", _fake_ghsl_tile((6, 17), straddle)
+    )
     spec = PopulationFetchSpec(provider="ghsl", year=2024)
-    out = fetch_population_raster(spec, (-10.5, 28.06, -9.5, 28.18), None, tmp_path)
+    out = fetch_population_raster(spec, straddle, None, tmp_path)
     assert out.exists()
 
 
@@ -278,10 +341,10 @@ def test_ghsl_tile_already_extracted_in_tile_dir_skips_download(
     monkeypatch.setattr(
         pf, "download_to_file", lambda url, *a, **k: calls.append(url) or True
     )
-    tif = tmp_path / "ghsl_E2025_R7_C17.tif"
+    tif = tmp_path / "ghsl_E2025_R6_C17.tif"
     tif.write_bytes(b"cached")
 
-    out = pf._download_extract_ghsl_tile(2025, 7, 17, tmp_path, 60.0)
+    out = pf._download_extract_ghsl_tile(2025, 6, 17, tmp_path, 60.0)
     assert out == tif and tif.read_bytes() == b"cached"
     assert calls == []
 
@@ -293,15 +356,14 @@ def test_fetch_ghsl_force_refetch_rebuilds_the_clip_artifact(
     """``force_refetch`` forces a clip REBUILD (tiles re-download into fresh
     staging); without it a second call is a pure cache hit."""
     builds: list[int] = []
+    land = _fake_ghsl_tile()
 
     def counting_tile(
         epoch: int, row: int, col: int, tile_dir: Path, timeout_s: float
     ) -> Path | None:
-        if (row, col) != (7, 17):
-            return None
-        builds.append(1)
-        tif = tile_dir / f"ghsl_E{epoch}_R{row}_C{col}.tif"
-        write_population_raster(tif, **_COUNTRY_KW)
+        tif = land(epoch, row, col, tile_dir, timeout_s)
+        if tif is not None:
+            builds.append(1)
         return tif
 
     monkeypatch.setattr(pf, "_download_extract_ghsl_tile", counting_tile)
@@ -322,16 +384,16 @@ def test_ghsl_tile_extract_failure_leaves_no_part_file(
     """If the tif extraction fails mid-way (e.g. the atomic rename), the
     ``.part`` temp must be cleaned up — same try/finally discipline as every
     other writer in the module."""
-    _write_fake_ghsl_zip(tmp_path / "ghsl_E2025_R7_C17.zip")
+    _write_fake_ghsl_zip(tmp_path / "ghsl_E2025_R6_C17.zip")
 
     def boom(self: Path, target: Path) -> Path:
         raise OSError("simulated rename failure")
 
     monkeypatch.setattr(Path, "replace", boom)
     with pytest.raises(OSError, match="simulated rename failure"):
-        pf._download_extract_ghsl_tile(2025, 7, 17, tmp_path, 60.0)
+        pf._download_extract_ghsl_tile(2025, 6, 17, tmp_path, 60.0)
     assert not list(tmp_path.glob("*.part*"))
-    assert not (tmp_path / "ghsl_E2025_R7_C17.tif").exists()
+    assert not (tmp_path / "ghsl_E2025_R6_C17.tif").exists()
 
 
 @pytest.mark.unit
