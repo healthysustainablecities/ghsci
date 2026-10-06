@@ -20,6 +20,8 @@ from uuid import uuid4
 
 import pytest
 
+from ghsci.domain import SourceUpdateMode
+from ghsci.launch.fingerprints import AnalysisFingerprints
 from ghsci.storage.errors import DbLockedError
 from ghsci.storage.interfaces.workflow import (
     PhaseOutputRow,
@@ -33,7 +35,9 @@ from ghsci.workflow.engine import (
     LaunchRequest,
     WorkflowExecutionEngine,
 )
+from ghsci.workflow.freshness import phase_states
 from ghsci.workflow.registry import build_default_registry
+from ghsci.workflow.scope import derive_freshness, select_phases
 
 pytestmark = pytest.mark.contract
 
@@ -103,7 +107,11 @@ def project(plane: SqliteControlPlane) -> str:
 
 
 def _workflow(
-    plane: SqliteControlPlane, project_id: str, *, stop_after_phase: bool = False
+    plane: SqliteControlPlane,
+    project_id: str,
+    *,
+    stop_after_phase: bool = False,
+    source_update_mode: SourceUpdateMode = "use_available",
 ) -> WorkflowRunRow:
     return plane.workflow.create_workflow(
         WorkflowRunRow(
@@ -115,6 +123,7 @@ def _workflow(
             start_phase=None,
             target_phase=INDICATORS,
             recompute_policy="if_changed",
+            source_update_mode=source_update_mode,
             stop_after_phase=stop_after_phase,
             status="pending",
             config_snapshot_id=None,
@@ -805,17 +814,23 @@ def test_a_non_lock_publication_failure_is_not_retried(
 # --- A phase that writes in place and then fails ------------------------
 
 
-def _publish_data(plane: SqliteControlPlane, project_id: str, fingerprint: str) -> None:
-    """A published, current data-preparation output at ``fingerprint``."""
+def _publish_output(
+    plane: SqliteControlPlane,
+    project_id: str,
+    fingerprint: str,
+    *,
+    phase_key: str = DATA,
+) -> None:
+    """A published, current output of ``phase_key`` at ``fingerprint``."""
     workflow = _workflow(plane, project_id)
-    (phase,) = _plan(plane, workflow.id, (DATA,))
+    (phase,) = _plan(plane, workflow.id, (phase_key,))
     plane.phase_output.publish(
         PhaseOutputRow(
             id=str(uuid4()),
             project_id=project_id,
             scenario_id=None,
             scenario_key="",
-            phase_key=DATA,
+            phase_key=phase_key,
             phase_version=1,
             generation=1,
             phase_run_id=phase.id,
@@ -835,12 +850,31 @@ def _data_prep_run(
     *,
     desired: str,
     outcome: str,
+    source_update_mode: SourceUpdateMode = "use_available",
+    started: bool = True,
+    descendants_stale: str | None = None,
 ) -> None:
-    """Run data preparation at ``desired`` to ``outcome`` (failed / cancelled)."""
-    workflow = _workflow(plane, project_id)
+    """Run data preparation at ``desired`` to ``outcome`` (failed / cancelled).
+
+    ``started=False`` is a run whose executor never claimed the phase.
+    ``descendants_stale`` is the reason the command service stamps on the
+    indicators when it admits the run."""
+    workflow = _workflow(plane, project_id, source_update_mode=source_update_mode)
     (phase, _) = _plan(plane, workflow.id, (DATA, INDICATORS), desired=desired)
+    if descendants_stale is not None:
+        plane.phase_output.invalidate_current(
+            project_id,
+            "",
+            INDICATORS,
+            now=NOW,
+            reason=descendants_stale,
+            workflow_run_id=(
+                workflow.id if descendants_stale == "upstream_refresh_pending" else None
+            ),
+        )
     engine.advance(workflow.id)
-    plane.workflow.claim_phase_start(phase.id, now=NOW, fingerprint=desired)
+    if started:
+        plane.workflow.claim_phase_start(phase.id, now=NOW, fingerprint=desired)
     if outcome == "cancelled":
         plane.workflow.set_workflow_status(workflow.id, status="cancelling")
     plane.workflow.complete_phase(phase.id, status=outcome, now=NOW, error="boom")
@@ -860,7 +894,7 @@ def test_a_changed_input_apply_that_stops_midway_stops_vouching_for_the_old_outp
     the draft made the old fingerprint match again and data preparation was
     skipped — indicators then computed on a store that is part new, part old,
     and were published as if it were the old one."""
-    _publish_data(plane, project, "fp-A")
+    _publish_output(plane, project, "fp-A")
 
     _data_prep_run(plane, engine, project, desired="fp-B", outcome=outcome)
 
@@ -870,17 +904,133 @@ def test_a_changed_input_apply_that_stops_midway_stops_vouching_for_the_old_outp
     assert state.invalidation_reason == "partial_apply"
 
 
-def test_a_same_input_refresh_that_fails_keeps_the_output_current(
+def test_a_same_input_rerun_that_fails_keeps_the_output_current(
     plane: SqliteControlPlane, engine: WorkflowExecutionEngine, project: str
 ) -> None:
-    """The inputs did not change, so what a half-finished refresh rewrote is the
-    same data again; the published output still describes the store."""
-    _publish_data(plane, project, "fp-A")
+    """The inputs did not change and the sources are the pinned ones, so what a
+    half-finished rerun rewrote is the same data again; the published output
+    still describes the store."""
+    _publish_output(plane, project, "fp-A")
 
     _data_prep_run(plane, engine, project, desired="fp-A", outcome="failed")
 
     state = plane.phase_output.get_current(project, "", DATA)
     assert state is not None and state.stale_since is None
+
+
+@pytest.mark.parametrize("mode", ["check_for_updates", "force_redownload"])
+@pytest.mark.parametrize("outcome", ["failed", "cancelled"])
+def test_a_source_refresh_that_stops_midway_stops_vouching_for_the_output(
+    plane: SqliteControlPlane,
+    engine: WorkflowExecutionEngine,
+    project: str,
+    mode: SourceUpdateMode,
+    outcome: str,
+) -> None:
+    """The fingerprint is the settings, and a refresh re-reads upstreams that may
+    have moved under unchanged settings: a loader that committed before the stop
+    put new data into a store the published output was built from. Same inputs
+    no longer mean same data."""
+    _publish_output(plane, project, "fp-A")
+
+    _data_prep_run(
+        plane, engine, project, desired="fp-A", outcome=outcome, source_update_mode=mode
+    )
+
+    state = plane.phase_output.get_current(project, "", DATA)
+    assert state is not None
+    assert state.stale_since is not None
+    assert state.invalidation_reason == "partial_apply"
+
+
+def test_a_source_refresh_whose_publication_is_abandoned_stops_vouching_too(
+    plane: SqliteControlPlane,
+    publishing_engine: WorkflowExecutionEngine,
+    project: str,
+) -> None:
+    """Every loader committed and the phase succeeded, but nothing published:
+    the store is fully refreshed and the pointer still describes the old one."""
+    _publish_output(plane, project, "fp-A")
+    workflow = _workflow(plane, project, source_update_mode="check_for_updates")
+    (phase, _) = _plan(plane, workflow.id, (DATA, INDICATORS), desired="fp-A")
+    publishing_engine.advance(workflow.id)
+    plane.workflow.claim_phase_start(phase.id, now=NOW, fingerprint="fp-A")
+    plane.workflow.complete_phase(phase.id, status="succeeded", now=NOW)
+    plane.workflow.set_publication_status(phase.id, status="failed")
+
+    publishing_engine.advance(workflow.id)
+
+    state = plane.phase_output.get_current(project, "", DATA)
+    assert state is not None
+    assert state.invalidation_reason == "partial_apply"
+
+
+def test_a_source_refresh_that_never_started_keeps_the_output_current(
+    plane: SqliteControlPlane, engine: WorkflowExecutionEngine, project: str
+) -> None:
+    """No loader ran, so none rewrote anything: a refresh that could not get an
+    executor costs the user nothing they had."""
+    _publish_output(plane, project, "fp-A")
+
+    _data_prep_run(
+        plane,
+        engine,
+        project,
+        desired="fp-A",
+        outcome="failed",
+        source_update_mode="check_for_updates",
+        started=False,
+    )
+
+    state = plane.phase_output.get_current(project, "", DATA)
+    assert state is not None and state.stale_since is None
+
+
+@pytest.mark.parametrize(
+    "reason", ["upstream_refresh_pending", "upstream_source_changed"]
+)
+@pytest.mark.parametrize("outcome", ["failed", "cancelled"])
+def test_after_a_stopped_refresh_the_next_default_run_starts_at_data_preparation(
+    plane: SqliteControlPlane,
+    engine: WorkflowExecutionEngine,
+    project: str,
+    reason: str,
+    outcome: str,
+) -> None:
+    """Planning trusts the pointer. With data preparation left current, a default
+    run found only the indicators stale (or nothing at all, once the failed run
+    restored them) and the indicators were recomputed over a store the refresh
+    had half rewritten, then published as current."""
+    _publish_output(plane, project, "fp-A")
+    _publish_output(plane, project, "fp-I", phase_key=INDICATORS)
+
+    _data_prep_run(
+        plane,
+        engine,
+        project,
+        desired="fp-A",
+        outcome=outcome,
+        source_update_mode="check_for_updates",
+        descendants_stale=reason,
+    )
+
+    registry = build_default_registry(
+        data_preparation=_impl(), indicator_computation=_impl()
+    )
+    freshness = derive_freshness(
+        registry,
+        phase_states(
+            registry=registry,
+            outputs=plane.phase_output,
+            project_id=project,
+            scenario_key="",
+            desired=AnalysisFingerprints(map_layers="fp-A", indicators="fp-I"),
+        ),
+    )
+    plan = select_phases(
+        registry, scope="required", target_phase=INDICATORS, freshness=freshness
+    )
+    assert plan[:1] == (DATA,)
 
 
 def test_a_failed_first_run_has_nothing_to_invalidate(
@@ -896,7 +1046,7 @@ def test_a_failed_indicator_run_leaves_data_preparation_current(
 ) -> None:
     """Indicators write versioned result sets, not the canonical store in place:
     only a phase that rewrites shared state can leave it undescribed."""
-    _publish_data(plane, project, "fp-A")
+    _publish_output(plane, project, "fp-A")
     workflow = _workflow(plane, project)
     data, indicators = _plan(plane, workflow.id, (DATA, INDICATORS), desired="fp-B")
     plane.workflow.complete_phase(data.id, status="skipped", now=NOW)
