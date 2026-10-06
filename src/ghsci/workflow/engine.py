@@ -346,9 +346,11 @@ class WorkflowExecutionEngine:
         if last_terminal is not None and last_terminal.status not in (
             _UNLOCKS_DOWNSTREAM | _PASSED_OVER
         ):
-            # A failed same-input refresh may safely restore its retained
-            # descendants. Input/source changes are permanent invalidations
-            # and the repository deliberately leaves those stale.
+            # A failed same-input run restores the descendants it held back; when
+            # it also invalidated data preparation (a refresh that had started),
+            # freshness blocks them behind it anyway. Input/source changes are
+            # permanent invalidations and the repository deliberately leaves
+            # those stale.
             self._invalidate_partial_applies(workflow, phases)
             self._restore_temporary_invalidations(workflow)
             self._finish(
@@ -383,14 +385,15 @@ class WorkflowExecutionEngine:
         skipped, so indicators ran on a store that was part new, part old and were
         published as if it were the old one.
 
-        A run on the SAME inputs rewrites the same data, so the published output
-        still holds and nothing is invalidated. That is not true of a source REFRESH
-        (``check_for_updates`` / ``force_redownload``): it re-reads the upstreams,
-        which may have moved, under an unchanged fingerprint. That gap is known and
-        not closed here (the engine could tell such runs apart by
-        ``workflow.source_update_mode``). Phases that publish a new versioned
-        output instead of rewriting shared state (indicators) are untouched: their
-        failure cannot disturb what is current.
+        A run on the SAME inputs rewrites the same data from the same pinned
+        sources, so the published output still holds and nothing is invalidated.
+        A source REFRESH (``check_for_updates`` / ``force_redownload``) re-reads
+        upstreams that may have moved under an unchanged fingerprint, so once its
+        phase has started it gets no such shortcut: "possibly refreshed" is not
+        "current". One that never started read nothing and keeps the output.
+        Phases that publish a new versioned output instead of rewriting shared
+        state (indicators) are untouched: their failure cannot disturb what is
+        current.
         """
         if self._outputs is None:
             return
@@ -408,10 +411,21 @@ class WorkflowExecutionEngine:
             current = self._outputs.get_current(
                 workflow.project_id, workflow.scenario_key, phase.phase_key
             )
+            # ponytail: "started" stands in for "rewrote". The control plane keeps no
+            # per-loader write marker, so a refresh whose loaders only rehydrated is
+            # invalidated too (one cheap re-run); stamping the phase at a loader's
+            # first write would let that case keep serving.
+            reads_pinned_sources = (
+                workflow.source_update_mode == "use_available"
+                or phase.started_at is None
+            )
             if (
                 current is None
                 or current.stale_since is not None
-                or phase.desired_input_fingerprint == current.input_fingerprint
+                or (
+                    reads_pinned_sources
+                    and phase.desired_input_fingerprint == current.input_fingerprint
+                )
             ):
                 continue
             if self._outputs.invalidate_current(
