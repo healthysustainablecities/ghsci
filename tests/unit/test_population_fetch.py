@@ -318,17 +318,76 @@ def test_fetch_ghsl_clips_the_native_grid_without_resampling(
 
 
 @pytest.mark.unit
-def test_fetch_ghsl_skips_ocean_tiles(
+def test_ghsl_tiles_for_bbox_leaves_out_ocean_slots() -> None:
+    """Only 375 of the 648 slots hold data. The ocean ones do not exist, so they are
+    not requested at all (they used to be probed and their 404 read as "ocean")."""
+    assert not pf.ghsl_tile_exists(6, 16)  # open Atlantic, west of the Canaries
+    # The same bbox reaches the ocean slot and the island's: only the island's is asked for.
+    assert ghsl_tiles_for_bbox((-17.9, 28.0, -15.4, 28.2)) == [(6, 17)]
+    assert ghsl_tiles_for_bbox((-30.0, 28.0, -29.9, 28.1)) == []
+    # Outside the 18 x 36 grid nothing exists.
+    assert not any(
+        pf.ghsl_tile_exists(r, c) for r, c in ((0, 5), (19, 5), (5, 0), (5, 37))
+    )
+
+
+@pytest.mark.unit
+def test_fetch_ghsl_asks_only_for_tiles_that_exist(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # Only (6,17) is land; a straddling AOI also probes (6,18), which 404s.
-    straddle = (-11.3, 28.06, -11.15, 28.18)
-    monkeypatch.setattr(
-        pf, "_download_extract_ghsl_tile", _fake_ghsl_tile((6, 17), straddle)
-    )
+    asked: list[tuple[int, int]] = []
+    land = _fake_ghsl_tile((6, 17), (-17.9, 28.0, -15.4, 28.2))
+
+    def recording(
+        epoch: int, row: int, col: int, tile_dir: Path, timeout_s: float
+    ) -> Path:
+        asked.append((row, col))
+        tif = land(epoch, row, col, tile_dir, timeout_s)
+        assert tif is not None
+        return tif
+
+    monkeypatch.setattr(pf, "_download_extract_ghsl_tile", recording)
     spec = PopulationFetchSpec(provider="ghsl", year=2024)
-    out = fetch_population_raster(spec, straddle, None, tmp_path)
-    assert out.exists()
+    out = fetch_population_raster(spec, (-17.9, 28.0, -15.4, 28.2), None, tmp_path)
+
+    assert asked == [(6, 17)] and out.exists()
+
+
+@pytest.mark.unit
+def test_a_tile_that_should_exist_but_is_missing_is_an_error_not_ocean(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A 404 on a slot of the grid that holds data used to read as "ocean": the
+    quadrant became NoData, then zero people, and the clip was cached."""
+
+    def missing(
+        epoch: int, row: int, col: int, tile_dir: Path, timeout_s: float
+    ) -> Path:
+        raise RuntimeError(f"GHSL tile R{row}_C{col} failed: HTTP 404")
+
+    monkeypatch.setattr(pf, "_download_extract_ghsl_tile", missing)
+    spec = PopulationFetchSpec(provider="ghsl", year=2024)
+
+    with pytest.raises(RuntimeError, match="R6_C17 failed: HTTP 404"):
+        fetch_population_raster(spec, _AOI, None, tmp_path)
+    assert not list(tmp_path.rglob("ghsl_E*.tif")), "nothing may be published"
+
+
+@pytest.mark.unit
+def test_a_region_needing_too_many_tiles_fails_before_any_download(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Europe-wide is 12 tiles of 1,000 km: the mosaic alone would be gigabytes,
+    for a region the lattice (500,000 cells) cannot analyse anyway."""
+
+    def never(*_a: object, **_kw: object) -> Path:
+        raise AssertionError("must not download")
+
+    monkeypatch.setattr(pf, "_download_extract_ghsl_tile", never)
+    spec = PopulationFetchSpec(provider="ghsl", year=2024)
+
+    with pytest.raises(ValueError, match=r"needs 12 GHSL tiles"):
+        fetch_population_raster(spec, (-10.0, 36.0, 30.0, 60.0), None, tmp_path)
 
 
 @pytest.mark.unit
@@ -405,13 +464,12 @@ def testdownload_to_file_happy_path_writes_file(tmp_path: Path) -> None:
         return httpx.Response(200, content=b"payload")
 
     dest = tmp_path / "file.tif"
-    ok = pf.download_to_file(
+    pf.download_to_file(
         "https://example.org/x.tif",
         dest,
         timeout_s=600.0,
         transport=httpx.MockTransport(handler),
     )
-    assert ok is True
     assert dest.read_bytes() == b"payload"
     # File is atomically renamed from .part; the .part temp must not linger.
     assert not list(dest.parent.glob("*.part*"))
@@ -431,7 +489,7 @@ def test_fetch_worldpop_concurrent_callers_download_once(
         nonlocal download_calls
         download_calls += 1
         dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_bytes(b"tif")
+        write_population_raster(dest, shape=(2, 2))  # a download must be a raster
         return True
 
     def fake_clip(src: Path, bbox: object, clip: Path) -> None:
@@ -481,36 +539,33 @@ def testdownload_to_file_attributes_fetch_phase_and_bytes(tmp_path: Path) -> Non
     recorder = TaskPerformanceRecorder()
     dest = tmp_path / "file.tif"
     with bind_task_performance(recorder):
-        ok = pf.download_to_file(
+        pf.download_to_file(
             "https://example.org/x.tif",
             dest,
             timeout_s=600.0,
             transport=httpx.MockTransport(handler),
         )
-    assert ok is True
     metrics = recorder.snapshot()
     assert metrics.phases["fetch_raw"] >= 0
     assert metrics.counters["bytes_downloaded"] == len(b"payload")
 
 
 @pytest.mark.unit
-def testdownload_to_file_404_allow_missing_returns_false(tmp_path: Path) -> None:
-    """The sparse GHSL tile grid 404s on ocean tiles; allow_missing swallows it."""
+def testdownload_to_file_404_raises_and_leaves_nothing(tmp_path: Path) -> None:
+    """A missing file is an error naming the URL. (It used to be swallowed for the
+    sparse GHSL grid; tiles are now requested only where they exist.)"""
     import httpx
 
-    def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(404)
-
-    dest = tmp_path / "ocean.tif"
-    result = pf.download_to_file(
-        "https://example.org/ocean_tile.zip",
-        dest,
-        timeout_s=600.0,
-        allow_missing=True,
-        transport=httpx.MockTransport(handler),
-    )
-    assert result is False
+    dest = tmp_path / "gone.tif"
+    with pytest.raises(RuntimeError, match=r"HTTP 404 for https://example.org/gone"):
+        pf.download_to_file(
+            "https://example.org/gone",
+            dest,
+            timeout_s=600.0,
+            transport=httpx.MockTransport(lambda request: httpx.Response(404)),
+        )
     assert not dest.exists()
+    assert not list(tmp_path.glob("*.part*"))
 
 
 @pytest.mark.unit
@@ -527,13 +582,12 @@ def testdownload_to_file_follows_redirects(tmp_path: Path) -> None:
         return httpx.Response(200, content=b"redirected-payload")
 
     dest = tmp_path / "file.tif"
-    ok = pf.download_to_file(
+    pf.download_to_file(
         "https://example.org/start",
         dest,
         timeout_s=600.0,
         transport=httpx.MockTransport(handler),
     )
-    assert ok is True
     assert dest.read_bytes() == b"redirected-payload"
 
 
@@ -562,7 +616,7 @@ def testdownload_to_file_default_transport_retries_connect(
     monkeypatch.setattr(httpx.Client, "__init__", spy_init)
 
     dest = tmp_path / "file.tif"
-    assert pf.download_to_file("https://example.org/x.tif", dest, timeout_s=600.0)
+    pf.download_to_file("https://example.org/x.tif", dest, timeout_s=600.0)
     assert dest.read_bytes() == b"x"
     assert captured["retries"] == 3
     assert captured["follow_redirects"] is True
@@ -573,13 +627,10 @@ def testdownload_to_file_default_transport_retries_connect(
 
 
 @pytest.mark.unit
-def test_fetch_ghsl_all_ocean_raises(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(pf, "_download_extract_ghsl_tile", _fake_ghsl_tile(only=None))
+def test_fetch_ghsl_all_ocean_raises(tmp_path: Path) -> None:
     spec = PopulationFetchSpec(provider="ghsl", year=2024)
     with pytest.raises(ValueError, match="no land tiles"):
-        fetch_population_raster(spec, _AOI, None, tmp_path)
+        fetch_population_raster(spec, (-30.0, 28.0, -29.9, 28.1), None, tmp_path)
 
 
 # ---- RasterGridLoader.resolve_runtime_params (Mode B hook) ----------------
@@ -884,3 +935,40 @@ def test_fetch_margin_follows_the_grain_not_the_buffer(
     RasterGridLoader.resolve_runtime_params(params, {"region": region})
 
     assert seen["bbox"] == pf.pad_bbox(_AOI, margin_m)
+
+
+@pytest.mark.unit
+def test_a_download_that_is_not_a_raster_is_never_catalogued(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """HTTP 200 with a maintenance page: it must fail loudly, and the next call
+    must download again instead of hitting a cached bad "raster"."""
+    calls: list[str] = []
+
+    def error_page(url: str, dest: Path, *, timeout_s: float) -> None:
+        calls.append(url)
+        dest.write_text("<html>Service temporarily unavailable</html>")
+
+    monkeypatch.setattr(pf, "_download_member", error_page)
+    spec = PopulationFetchSpec(provider="worldpop", year=2024)
+
+    for _ in range(2):
+        with pytest.raises(ValueError, match="did not download as a GeoTIFF"):
+            _wp(spec, "ESP", _AOI, tmp_path)
+    assert len(calls) == 2, "a bad file must not become a cache hit"
+
+
+@pytest.mark.unit
+def test_a_download_in_another_crs_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def projected(url: str, dest: Path, *, timeout_s: float) -> None:
+        write_population_raster(
+            dest, shape=(4, 4), origin=(0.0, 400.0), pixel=100.0, crs="ESRI:54009"
+        )
+
+    monkeypatch.setattr(pf, "_download_member", projected)
+    spec = PopulationFetchSpec(provider="worldpop", year=2024)
+
+    with pytest.raises(ValueError, match="not a non-empty WGS84"):
+        _wp(spec, "ESP", _AOI, tmp_path)

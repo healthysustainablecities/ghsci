@@ -101,8 +101,8 @@ _WORLDPOP_YEARS: dict[WorldPopVariant, tuple[int, int]] = {
 # ZIP-wrapped, on a fixed global grid. Anchors verified against the live FTP
 # (R6_C17 bounds = [-2,041,000, 3,000,000, -1,041,000, 4,000,000]): the grid's NW
 # corner is (-18,041,000, 9,000,000). The directory uses ``V1-0`` (hyphen) and the
-# filename ``V1_0`` (underscore). The grid is sparse — ocean tiles 404, which the
-# fetch skips.
+# filename ``V1_0`` (underscore). The grid is sparse: ocean slots do not exist
+# (see ``_GHSL_LAND_TILES``) and are never requested.
 _GHSL_TILE_BASE = (
     "https://jeodpp.jrc.ec.europa.eu/ftp/jrc-opendata/GHSL/GHS_POP_GLOBE_R2023A/"
     "GHS_POP_E{epoch}_GLOBE_R2023A_54009_100/V1-0/tiles/"
@@ -113,6 +113,46 @@ _GHSL_PIXEL_M = 100.0
 _GHSL_TILE_M = 1_000_000.0
 _GHSL_GRID_X0 = -18_041_000.0  # west edge of column 1
 _GHSL_GRID_Y0 = 9_000_000.0  # north edge of row 1
+
+# The tiles that EXIST: 375 of the 18 x 36 = 648 slots, one bit per column (bit 0 =
+# C1) per row (R1 first). The rest are ocean and 404. Probed on the live server on
+# 2026-10-06 for epochs 1975, 2025 and 2030 (identical; the product is a fixed R2023A
+# V1-0 grid). With the index a 404 on a tile that should exist is an error rather than
+# a silent "ocean", which would turn a missing quadrant into zero people, cached.
+# To regenerate: HEAD ``ghsl_tile_url(epoch, row, col)`` for every slot.
+_GHSL_LAND_TILES: tuple[int, ...] = (
+    0x001FFF000,  # R1
+    0x03FFFFF80,  # R2
+    0x0FFFEFFF0,  # R3
+    0x07FFE3F80,  # R4
+    0x07FFF9F80,  # R5
+    0x0FFFF1786,  # R6
+    0x5FFFF9FCE,  # R7
+    0xFFEFF9F80,  # R8
+    0xFFEFFBF07,  # R9
+    0xFFAFD7F15,  # R10
+    0xFF8FA7C1F,  # R11
+    0xFF1F8FC3F,  # R12
+    0x3F0783DF2,  # R13
+    0x3F11B3C00,  # R14
+    0x1C0E03808,  # R15
+    0x06085F000,  # R16
+    0x00FFEE100,  # R17
+    0x003FFF800,  # R18
+)
+
+# An automatic download fetches at most this many tiles (each a 1,000 km square, tens
+# of MB zipped); more is a region far beyond what the analysis can use (the lattice
+# itself stops at 500,000 cells) and would allocate the whole mosaic in memory.
+_MAX_GHSL_TILES = 9
+
+
+def ghsl_tile_exists(row: int, col: int) -> bool:
+    """Whether the R{row}_C{col} slot of the GHS-POP grid holds data (land)."""
+    return 1 <= row <= len(_GHSL_LAND_TILES) and bool(
+        _GHSL_LAND_TILES[row - 1] >> (col - 1) & 1 if 1 <= col <= 36 else 0
+    )
+
 
 # What each provider's fetch returns, as a revision. Bump it when the SAME request
 # starts returning DIFFERENT DATA (another product, grid, clip rule or coverage), so
@@ -269,9 +309,37 @@ def _window_clip_to_4326(
 
 
 def _download_member(url: str, dest: Path, *, timeout_s: float) -> None:
-    """`download_to_file` with its bool swallowed — a catalog `build` returns
-    None, and a missing artifact here is an error, never a sparse-grid skip."""
+    """`download_to_file` as a catalog `build` body: a missing artifact is an error."""
     download_to_file(url, dest, timeout_s=timeout_s, label="population fetch")
+
+
+def _download_worldpop_member(url: str, dest: Path, *, timeout_s: float) -> None:
+    """Download a WorldPop national file and prove it is the raster before it can be
+    catalogued. A 200 is not proof: a maintenance or redirect page would be stored
+    as the ``.tif``, every later clip would fail on it, and it would stay a cache hit
+    until someone forced a refresh."""
+    import rasterio
+    from rasterio.errors import RasterioError
+
+    _download_member(url, dest, timeout_s=timeout_s)
+    try:
+        with rasterio.open(dest) as src:
+            usable = (
+                src.count >= 1
+                and src.width > 0
+                and src.height > 0
+                and src.crs is not None
+                and src.crs.to_epsg() == 4326
+            )
+    except RasterioError as exc:
+        raise ValueError(
+            f"{url} did not download as a GeoTIFF ({exc}); the server may be returning "
+            "an error page. Try again later."
+        ) from exc
+    if not usable:
+        raise ValueError(
+            f"{url} downloaded, but is not a non-empty WGS84 (EPSG:4326) GeoTIFF."
+        )
 
 
 def _fetch_worldpop(
@@ -304,7 +372,7 @@ def _fetch_worldpop(
             cache_catalog_path=cache_catalog_path,
             landing_dir=cache_dir / "src" / src_key,
             members=[src_name],
-            build=lambda staging: _download_member(
+            build=lambda staging: _download_worldpop_member(
                 url, staging / src_name, timeout_s=spec.timeout_s
             ),
             artifact_key=src_key,
@@ -378,8 +446,8 @@ def ghsl_bounds(
 def ghsl_tiles_for_bbox(
     bbox: tuple[float, float, float, float],
 ) -> list[tuple[int, int]]:
-    """The ``(row, col)`` GHSL tile indices covering ``bbox`` (lon/lat). Rows
-    increase southward."""
+    """The ``(row, col)`` GHSL tiles holding data under ``bbox`` (lon/lat). Rows
+    increase southward. Ocean slots are left out: they do not exist."""
     import math
 
     min_x, min_y, max_x, max_y = ghsl_bounds(bbox)
@@ -395,7 +463,7 @@ def ghsl_tiles_for_bbox(
     half = _GHSL_PIXEL_M / 2
     cols = range(_col(min_x + half), _col(max_x - half) + 1)
     rows = range(_row(max_y - half), _row(min_y + half) + 1)  # north -> south
-    return [(r, c) for r in rows for c in cols]
+    return [(r, c) for r in rows for c in cols if ghsl_tile_exists(r, c)]
 
 
 def ghsl_tile_url(epoch: int, row: int, col: int) -> str:
@@ -408,12 +476,13 @@ def _download_extract_ghsl_tile(
     col: int,
     tile_dir: Path,
     timeout_s: float,
-) -> Path | None:
+) -> Path:
     """Download + unzip one GHSL tile into ``tile_dir`` (the clip build's
-    private staging); return the local .tif path, or ``None`` if the tile
-    doesn't exist (ocean — sparse grid). Tiles are intermediates of the clip
-    artifact and are discarded with the staging dir — keeping them around as
-    bare files was exactly the unbudgeted-bytes hole this module had."""
+    private staging) and return the local .tif path. The caller asks only for
+    tiles that exist (``ghsl_tile_exists``), so a 404 is an error. Tiles are
+    intermediates of the clip artifact and are discarded with the staging dir —
+    keeping them around as bare files was exactly the unbudgeted-bytes hole this
+    module had."""
     import zipfile
 
     src_dir = tile_dir
@@ -422,14 +491,12 @@ def _download_extract_ghsl_tile(
         return tif
     zip_path = src_dir / f"ghsl_E{epoch}_R{row}_C{col}.zip"
     if not zip_path.exists():
-        ok = download_to_file(
+        download_to_file(
             ghsl_tile_url(epoch, row, col),
             zip_path,
             timeout_s=timeout_s,
-            allow_missing=True,
+            label=f"GHSL tile R{row}_C{col}",
         )
-        if not ok:
-            return None
     with zipfile.ZipFile(zip_path) as zf:
         members = [n for n in zf.namelist() if n.lower().endswith(".tif")]
         if not members:
@@ -481,15 +548,30 @@ def _fetch_ghsl(
     cache_enabled: bool,
 ) -> Path:
     """GHSL GHS-POP 100 m World Mollweide: select the covering tile(s), download
-    + unzip them (skipping ocean tiles that 404), mosaic + clip to the AOI ->
-    local ESRI:54009 GeoTIFF. One catalog artifact — the clip; the tiles are
-    intermediates in its private staging and are discarded after the mosaic."""
+    + unzip them, mosaic + clip to the AOI -> local ESRI:54009 GeoTIFF. One
+    catalog artifact — the clip; the tiles are intermediates in its private
+    staging and are discarded after the mosaic."""
     if spec.year is None:  # pragma: no cover - resolver always injects year
         raise ValueError("PopulationFetchSpec.year must be set before fetching")
     epoch = nearest_ghsl_epoch(spec.year)
     import shutil
 
     from ghsci.loaders import _artifact_cache as ac
+
+    # Decided before anything is downloaded: both failures below are about the AOI
+    # alone and must not cost a download (or a mosaic allocation) to find out.
+    tiles = ghsl_tiles_for_bbox(bbox)
+    if not tiles:
+        raise ValueError(
+            f"GHSL GHS-POP has no land tiles covering the project AOI {bbox} (the AOI "
+            "is entirely over ocean)."
+        )
+    if len(tiles) > _MAX_GHSL_TILES:
+        raise ValueError(
+            f"The project AOI {bbox} needs {len(tiles)} GHSL tiles (1,000 km squares), "
+            f"more than the {_MAX_GHSL_TILES} an automatic download fetches. Use a "
+            "smaller region, or upload a population raster."
+        )
 
     clip_name = f"ghsl_E{epoch}_54009_100_{bbox_key(bbox)}.tif"
     clip_key = ac.fingerprint("population_ghsl_54009_100_clip", epoch, bbox_key(bbox))
@@ -498,16 +580,10 @@ def _fetch_ghsl(
     def _build(staging: Path) -> None:
         tile_dir = staging / "_tiles"
         tile_dir.mkdir()
-        tifs: list[Path] = []
-        for row, col in ghsl_tiles_for_bbox(bbox):
-            tif = _download_extract_ghsl_tile(epoch, row, col, tile_dir, spec.timeout_s)
-            if tif is not None:
-                tifs.append(tif)
-        if not tifs:
-            raise ValueError(
-                f"GHSL GHS-POP epoch {epoch} has no land tiles covering the "
-                f"project AOI {bbox} (the AOI may be entirely over ocean)."
-            )
+        tifs = [
+            _download_extract_ghsl_tile(epoch, row, col, tile_dir, spec.timeout_s)
+            for row, col in tiles
+        ]
         _mosaic_clip(tifs, bounds, staging / clip_name)
         # Intermediates must not ride into the published generation: catalog
         # accounting covers declared members only, so a stray tile would be
@@ -529,6 +605,7 @@ def _fetch_ghsl(
                 "provider": "ghsl",
                 "epoch": epoch,
                 "bbox_key": bbox_key(bbox),
+                "tiles": [f"R{row}_C{col}" for row, col in tiles],
                 "tile_base": _GHSL_TILE_BASE,
             },
             force=spec.force_refetch,
