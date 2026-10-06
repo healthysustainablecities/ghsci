@@ -89,9 +89,9 @@ before merge.
 
 - `tests/integration/loaders/test_<provider>_<role>_e2e.py`.
 - Fixtures under `tests/integration/loaders/fixtures/` — content-addressed; small subsets of real data (≤ 10 MB each).
-- Marked `@pytest.mark.integration`; not run on every commit, run on pre-merge.
+- Marked `@pytest.mark.integration`; not run on every commit — runs nightly (`nightly.yml`).
 
-**Cost:** higher. Run in pre-merge CI; not on every commit.
+**Cost:** higher. Run nightly, and locally (`make test-integration`) before merging a loader change; not on every commit.
 
 ### Tier 5: Apply smoke tests
 
@@ -178,7 +178,7 @@ The architecture tier model defines six discrete bug classes; the **mandatory fl
 
 **Recommended (run, but do not block individual PR merge):**
 
-- **Tier 4 (loader integration)** — strongly recommended for any loader fetching external data. Runs pre-merge against content-pinned fixtures. Block release, not individual PRs.
+- **Tier 4 (loader integration)** — strongly recommended for any loader fetching external data. Runs nightly against content-pinned fixtures, and locally before merging a loader change. Block release, not individual PRs.
 - **Tier 5 (apply smoke / E2E)** — strongly recommended on release-candidate branches. Catches DAG and orchestration regressions. Nightly cadence acceptable; not every PR.
 - **Tier 6 (data quality / `ExpectationSet`)** — runs at every project apply at runtime via the validation gate (already enforced by [`05_DATA_PIPELINE.md`](05_DATA_PIPELINE.md)). Continuous-monitoring overlay is v2.
 
@@ -186,6 +186,8 @@ The architecture tier model defines six discrete bug classes; the **mandatory fl
 
 - **Tier 3 must pass on both DuckDB and PostgreSQL before any second-backend release.**
 - **Tier 5 (the marquee population apply test) must pass on every release-candidate** — the contract that the architecture's claims actually hold end-to-end.
+
+**Where each runs.** Every push and PR: `ci.yml` — `make lint type-check test-fast` (Tiers 1–3, DuckDB and PostgreSQL) plus the frontend and deploy-config checks. It is the only gate before production: deploy ships nothing CI did not pass, and runs no tests of its own (ADR 0010). PRs add the city-scale indicator certification. Nightly: Tiers 4 and 5, and indicator timing.
 
 The intent is honest: the project's engineering capacity is finite; mandating six tiers on every PR creates maintenance debt and slows real shipping. Mandating tiers 1–3 with strong-recommendation discipline on 4–5 captures ~95% of the regression-prevention value at sustainable cost.
 

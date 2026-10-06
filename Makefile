@@ -21,8 +21,8 @@ PY ?= .venv/bin/python
 # runner-installed `lint-imports` the same way it overrides PY (no .venv there).
 LINT_IMPORTS ?= .venv/bin/lint-imports
 # uv drives the lockfiles: uv.lock is the source, and requirements.lock.txt (the
-# release) and requirements-test.lock.txt (the release gate) are its rendered
-# exports. Deploy installs both with --require-hashes.
+# release) and requirements-test.lock.txt (CI) are its rendered exports. Both
+# are installed with --require-hashes.
 UV ?= uv
 # The API port, pinned the way Vite's 5180 is (svelte/vite.config.ts strictPort).
 API_PORT ?= 8000
@@ -189,9 +189,9 @@ lint:
 # cutover. The extra stays out of `pip install -e .` (pyproject is unchanged) —
 # this is the deploy artifact, and it has to be able to build either edition.
 #
-# requirements-test.lock.txt is the same export plus `--extra test`. The release
-# gate (release.sh 3/12) installs it, so the gate tests the versions the release
-# runs instead of whatever PyPI resolves that day.
+# requirements-test.lock.txt is the same export plus `--extra test`. CI installs
+# it, so CI tests the versions the release runs instead of whatever PyPI
+# resolves that day.
 .PHONY: lock-check
 lock-check: SHELL := /bin/bash
 lock-check:
