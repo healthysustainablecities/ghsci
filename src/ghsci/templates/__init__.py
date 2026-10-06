@@ -181,7 +181,9 @@ LAS_PALMAS = ProjectTemplate(
     # v4: `sample_points.origin_pop_threshold` became OFF by default, so this
     # example now states it explicitly to keep reproducing the published
     # population-gated origin set. Same bump rule.
-    version="4",
+    # v5: `region.buffer_m` dropped from 5000 m to the 1600 m default. Same
+    # bump rule.
+    version="5",
     name="Las Palmas de Gran Canaria",
     description=(
         "A complete worked example — published boundary, population raster, "

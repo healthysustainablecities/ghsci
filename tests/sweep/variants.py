@@ -12,7 +12,7 @@ from the TypeScript, so nothing can drift from it.
 Two things this base deliberately does NOT do:
 
 - **It is not built on ``las_palmas_template()``.** That example pins a
-  Las Palmas boundary, 5 km buffer, metric CRS, population and transit inputs.
+  Las Palmas boundary, 1600 m buffer, metric CRS, population and transit inputs.
   Mutating axes off it would analyse every corpus city in a Canary Islands CRS.
 - **It uses the canonical PBF-to-OSMnx network path.** Each corpus region
   resolves a containing PBF from its configured OSM source.

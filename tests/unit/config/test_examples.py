@@ -67,11 +67,11 @@ def test_las_palmas_example_is_apply_ready() -> None:
         == "package://ghsci.loaders.data/las_palmas_urban_study_region.geojson"
     )
     assert Path(str(resolve_source_locator(cfg.region.path))).is_file()
-    # 5000 m — the buffered analysis extent of the legacy run this example
-    # reproduces. Edge-effect only: origins are clipped back to the unbuffered
-    # region, and the in-region network is buffer-invariant (verified by
-    # re-deriving at 1600 m and 5000 m: identical nodes, edges, and length).
-    assert cfg.region.buffer_m == 5000.0
+    # 1600 m — the GHSCI default. Edge-effect only: origins are clipped back to
+    # the unbuffered region, and the in-region network is buffer-invariant
+    # (verified by re-deriving at 1600 m and 5000 m: identical nodes, edges,
+    # and length).
+    assert cfg.region.buffer_m == 1600.0
     # Legacy analysis CRS — buffers/areas match the published geometry.
     # (Las-Palmas-specific pin; NEW projects should leave metric_crs unset.)
     assert cfg.metric_crs is not None
