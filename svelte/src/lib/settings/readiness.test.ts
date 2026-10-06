@@ -167,6 +167,36 @@ describe('project readiness', () => {
 		expect(readiness.warnings.map((section) => section.slug)).not.toContain('gtfs');
 	});
 
+	it('an uploaded-raster population source with no file attached is not ready', () => {
+		// The upload preset carries provenance only; without a file there is nothing to
+		// read at apply, and the sidebar must not say "ready" while Run 422s.
+		const config = baseConfig();
+		config.region = { kind: 'bounds', bbox: [7.6, 45.0, 7.7, 45.1] };
+		config.sources.population = {
+			loader: 'raster_grid_loader',
+			preset: 'ghs_pop_2023a',
+			params: {}
+		};
+		const readiness = getProjectReadiness(config);
+		expect(readiness.missingRequired.map((section) => section.slug)).toEqual(['population']);
+		expect(readiness.missingRequired[0].message).toBe(
+			'Choose a population source, or upload a raster.'
+		);
+
+		config.sources.population = {
+			loader: 'raster_grid_loader',
+			preset: 'ghs_pop_2023a',
+			params: { source_path: 'uploads/turin.tif' }
+		};
+		expect(getProjectReadiness(config).missingRequired).toEqual([]);
+	});
+
+	it('a download population preset needs nothing more', () => {
+		const config = baseConfig();
+		config.region = { kind: 'bounds', bbox: [7.6, 45.0, 7.7, 45.1] };
+		expect(getProjectReadiness(config).missingRequired).toEqual([]);
+	});
+
 	it('orders missingRequired by the setup sequence', () => {
 		// Load-bearing ordering, not incidental: `missingRequired[0]` IS "what next"
 		// for the Overview CTA, the settings footer and the Analysis block banner.

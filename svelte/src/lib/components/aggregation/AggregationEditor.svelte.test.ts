@@ -158,3 +158,25 @@ test('a parity draft already on raster_pixels keeps its option under v1', async 
 	const screen = await mount();
 	await expect.element(screen.getByLabelText('Grid method')).toHaveValue('raster_pixels');
 });
+
+test('switching the grid method removes the other variants keys instead of nulling them', async () => {
+	// The draft is saved verbatim and the backend union is strict: a leftover
+	// `active_grid_name: null` on a fishnet is "Extra inputs are not permitted".
+	projectStore.config.aggregation = { method: 'canonical', active_grid_name: 'g1_mollweide_100m' };
+	const screen = await mount();
+	await screen.getByLabelText('Grid method').selectOptions('metric_regular');
+	await vi.waitFor(() => {
+		expect(projectStore.config.aggregation?.method).toBe('metric_regular');
+		expect(projectStore.config.aggregation?.grid_size_m).toBe(100);
+	});
+	expect(Object.keys(projectStore.config.aggregation ?? {})).not.toContain('active_grid_name');
+
+	await screen.getByLabelText('Grid method').selectOptions('canonical');
+	await vi.waitFor(() => {
+		expect(projectStore.config.aggregation?.active_grid_name).toBe('g1_mollweide_100m');
+	});
+	const keys = Object.keys(projectStore.config.aggregation ?? {});
+	expect(keys).not.toContain('grid_size_m');
+	expect(keys).not.toContain('grid_crs');
+	expect(Object.values(projectStore.config.aggregation ?? {})).not.toContain(null);
+});

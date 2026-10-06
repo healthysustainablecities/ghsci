@@ -6,7 +6,7 @@
 
 <ConfigSection
 	title="Population"
-	description="The population grid (a GeoTIFF raster) drives the density and population-access indicators. Upload a raster covering your region — a GHS-POP crop is the typical source."
+	description="The population source drives the density and population-access indicators. By default it is downloaded for your region (GHS-POP at its native 100 m); WorldPop, or a GeoTIFF of your own, are the alternatives."
 	hint={m.hint_population()}
 >
 	<PopulationSourceEditor />
