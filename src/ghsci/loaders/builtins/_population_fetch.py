@@ -37,6 +37,7 @@ into the catalog.
 
 from __future__ import annotations
 
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any, Literal
 
@@ -287,46 +288,134 @@ def worldpop_url(variant: WorldPopVariant, iso3: str, year: int) -> str:
 # ---------------------------------------------------------------------------
 
 
-def _window_clip_to_4326(
-    src_path: Path, bbox: tuple[float, float, float, float], out_path: Path
-) -> None:
-    """Window ``bbox`` (lon/lat) out of the local WGS84 raster ``src_path`` and
-    write the clip to ``out_path`` as a GeoTIFF. Pads the window ~2 px and clamps
-    it to the raster extent; raises ``ValueError`` if the AOI doesn't overlap."""
-    import rasterio
+def _padded_window(src: Any, bbox: tuple[float, float, float, float]) -> Any | None:
+    """The window of ``src`` holding ``bbox`` (lon/lat), padded ~2 px so edge pixels
+    are not lost and clamped to the raster; ``None`` when they do not overlap."""
     from rasterio.windows import Window, from_bounds
 
+    window = from_bounds(*bbox, transform=src.transform)
+    col_off = int(window.col_off) - 2
+    row_off = int(window.row_off) - 2
+    width = int(window.width) + 4
+    height = int(window.height) + 4
+    col_off_c = max(0, col_off)
+    row_off_c = max(0, row_off)
+    col_end = min(src.width, col_off + width)
+    row_end = min(src.height, row_off + height)
+    if col_end <= col_off_c or row_end <= row_off_c:
+        return None
+    return Window(col_off_c, row_off_c, col_end - col_off_c, row_end - row_off_c)
+
+
+def _valid(data: Any, nodata: float | None) -> Any:
+    import numpy as np
+
+    return np.isfinite(data) & (True if nodata is None else data != nodata)
+
+
+# How far (in pixels) a country's raster may sit off the first one's grid before they
+# stop being one lattice. The national files carry rounding of 3 arc-seconds at the
+# 1e-3 pixel level; a half pixel is a different grid, and mosaicking it would resample.
+_LATTICE_TOLERANCE_PX = 0.01
+
+
+def _mosaic_windows(
+    parts: list[tuple[Any, Any]], nodata: float | None
+) -> tuple[Any, Any]:
+    """Copy ``(data, transform)`` windows onto the FIRST one's pixel grid, wherever it
+    has no data yet. Nothing is resampled: every output pixel is a source pixel, so the
+    windows must sit on one lattice, and a source that does not is an error.
+
+    The national rasters are cut from one global grid and are NoData outside their own
+    border, so wherever two windows overlap at most one holds a value."""
+    import math
+
+    import numpy as np
+    from rasterio.transform import Affine
+
+    first_transform = parts[0][1]
+    px, py = first_transform.a, first_transform.e
+    placed: list[tuple[Any, int, int]] = []
+    for data, transform in parts:
+        if not (
+            math.isclose(transform.a, px, rel_tol=1e-6)
+            and math.isclose(transform.e, py, rel_tol=1e-6)
+        ):
+            raise ValueError(
+                "the national population rasters have different pixel sizes "
+                f"({transform.a} vs {px}); they cannot be mosaicked without resampling"
+            )
+        col = (transform.c - first_transform.c) / px
+        row = (transform.f - first_transform.f) / py
+        if (
+            abs(col - round(col)) > _LATTICE_TOLERANCE_PX
+            or abs(row - round(row)) > _LATTICE_TOLERANCE_PX
+        ):
+            raise ValueError(
+                "the national population rasters are not on one pixel grid (offset "
+                f"{col:.3f} x {row:.3f} px); they cannot be mosaicked without resampling"
+            )
+        placed.append((data, round(row), round(col)))
+
+    min_row = min(r for _, r, _ in placed)
+    min_col = min(c for _, _, c in placed)
+    max_row = max(r + d.shape[1] for d, r, _ in placed)
+    max_col = max(c + d.shape[2] for d, _, c in placed)
+    bands = placed[0][0].shape[0]
+    fill = np.nan if nodata is None else nodata
+    canvas = np.full(
+        (bands, max_row - min_row, max_col - min_col), fill, dtype=placed[0][0].dtype
+    )
+    for data, row, col in placed:
+        view = canvas[
+            :,
+            row - min_row : row - min_row + data.shape[1],
+            col - min_col : col - min_col + data.shape[2],
+        ]
+        take = _valid(data, nodata) & ~_valid(view, nodata)
+        view[take] = data[take]
+    return canvas, first_transform @ Affine.translation(min_col, min_row)
+
+
+def _window_clip_to_4326(
+    src_paths: Sequence[Path], bbox: tuple[float, float, float, float], out_path: Path
+) -> None:
+    """Window ``bbox`` (lon/lat) out of the local WGS84 raster(s) ``src_paths`` and
+    write the clip to ``out_path`` as a GeoTIFF. One raster: its window, as is. Several
+    (a region that reaches a border needs each country's): the windows are mosaicked
+    onto one grid without resampling (:func:`_mosaic_windows`). A raster that does not
+    reach the AOI is left out; raises ``ValueError`` if none does."""
+    import rasterio
+
     def _write(part: Path) -> None:
-        with rasterio.open(src_path) as src:
-            window = from_bounds(*bbox, transform=src.transform)
-            # Pad ~2 px so edge pixels aren't lost, then clamp to the raster.
-            col_off = int(window.col_off) - 2
-            row_off = int(window.row_off) - 2
-            width = int(window.width) + 4
-            height = int(window.height) + 4
-            col_off_c = max(0, col_off)
-            row_off_c = max(0, row_off)
-            col_end = min(src.width, col_off + width)
-            row_end = min(src.height, row_off + height)
-            if col_end <= col_off_c or row_end <= row_off_c:
-                raise ValueError(
-                    f"population raster {src_path.name} does not overlap the "
-                    f"project AOI {bbox}"
-                )
-            clamped = Window(
-                col_off_c, row_off_c, col_end - col_off_c, row_end - row_off_c
+        parts: list[tuple[Any, Any]] = []
+        profile: dict[str, Any] = {}
+        nodata: float | None = None
+        for src_path in src_paths:
+            with rasterio.open(src_path) as src:
+                window = _padded_window(src, bbox)
+                if window is None:
+                    continue
+                if not parts:
+                    profile, nodata = src.profile.copy(), src.nodata
+                parts.append((src.read(window=window), src.window_transform(window)))
+        if not parts:
+            names = ", ".join(path.name for path in src_paths)
+            raise ValueError(
+                f"population raster(s) {names} do not overlap the project AOI {bbox}"
             )
-            data = src.read(window=clamped)
-            profile = src.profile.copy()
-            profile.update(
-                height=int(clamped.height),
-                width=int(clamped.width),
-                transform=src.window_transform(clamped),
-                driver="GTiff",
-                compress="deflate",
-            )
-            with rasterio.open(part, "w", **profile) as dst:
-                dst.write(data)
+        data, transform = (
+            parts[0] if len(parts) == 1 else _mosaic_windows(parts, nodata)
+        )
+        profile.update(
+            height=int(data.shape[1]),
+            width=int(data.shape[2]),
+            transform=transform,
+            driver="GTiff",
+            compress="deflate",
+        )
+        with rasterio.open(part, "w", **profile) as dst:
+            dst.write(data)
 
     atomic_write(out_path, _write)
 
@@ -365,9 +454,35 @@ def _download_worldpop_member(url: str, dest: Path, *, timeout_s: float) -> None
         )
 
 
+def _source_builder(url: str, name: str, timeout_s: float) -> Callable[[Path], None]:
+    """The catalog ``build`` body for one national file (bound per country: a closure
+    over a loop variable would build every file from the last URL)."""
+
+    def build(staging: Path) -> None:
+        _download_worldpop_member(url, staging / name, timeout_s=timeout_s)
+
+    return build
+
+
+def worldpop_countries(
+    country_alpha2: str | None, also_alpha3: Sequence[str] = ()
+) -> list[str]:
+    """The ISO alpha-3 codes of the national rasters a WorldPop fetch needs: the
+    project's own country first, then the others its region reaches. Raises
+    ``ValueError`` when there is neither."""
+    codes = [alpha2_to_alpha3(country_alpha2)] if country_alpha2 else []
+    codes.extend(code for code in also_alpha3 if code not in codes)
+    if not codes:
+        raise ValueError(
+            "WorldPop population fetch requires the project country "
+            "(ISO 3166-1 alpha-2) to select the per-country raster"
+        )
+    return codes
+
+
 def _fetch_worldpop(
     spec: PopulationFetchSpec,
-    iso3: str,
+    iso3s: Sequence[str],
     bbox: tuple[float, float, float, float],
     cache_dir: Path,
     *,
@@ -375,44 +490,47 @@ def _fetch_worldpop(
     cache_enabled: bool,
 ) -> Path:
     year = int(resolve_fetch_product(spec)["year"])
-    url = worldpop_url(spec.variant, iso3, year)
 
     from ghsci.loaders import _artifact_cache as ac
 
-    # Two artifacts, deliberately: the ~90 MB country file is reused across
-    # bbox changes (region iteration is the common case), while the small AOI
-    # clip is keyed additionally by the bbox hash. single_flight gives the
-    # prefetch thread and the loader in-process dedupe when no catalog is
-    # bound; the catalog's lease covers every other case.
-    src_name = f"worldpop_{spec.variant}_{iso3}_{year}.tif"
-    src_key = ac.fingerprint("population_worldpop_src", spec.variant, iso3, year)
-    with single_flight(src_key):
-        src = ac.get_or_build_cached_at(
-            cache_enabled=cache_enabled,
-            cache_catalog_path=cache_catalog_path,
-            landing_dir=cache_dir / "src" / src_key,
-            members=[src_name],
-            build=lambda staging: _download_worldpop_member(
-                url, staging / src_name, timeout_s=spec.timeout_s
-            ),
-            artifact_key=src_key,
-            artifact_kind="population_source",
-            producer="ghsci.loaders.population_fetch",
-            producer_version="1",
-            input_manifest={
-                "provider": "worldpop",
-                "variant": spec.variant,
-                "iso3": iso3,
-                "year": year,
-                "url": url,
-            },
-            force=spec.force_refetch,
-        )
-    src_path = src.root_path / src_name
+    # Two kinds of artifact, deliberately: each ~90 MB country file is reused across
+    # bbox changes (region iteration is the common case), while the small AOI clip
+    # is keyed additionally by the bbox hash and the countries it mosaics.
+    # single_flight gives the prefetch thread and the loader in-process dedupe when
+    # no catalog is bound; the catalog's lease covers every other case.
+    src_paths: list[Path] = []
+    src_keys: list[str] = []
+    for iso3 in iso3s:
+        url = worldpop_url(spec.variant, iso3, year)
+        src_name = f"worldpop_{spec.variant}_{iso3}_{year}.tif"
+        src_key = ac.fingerprint("population_worldpop_src", spec.variant, iso3, year)
+        with single_flight(src_key):
+            src = ac.get_or_build_cached_at(
+                cache_enabled=cache_enabled,
+                cache_catalog_path=cache_catalog_path,
+                landing_dir=cache_dir / "src" / src_key,
+                members=[src_name],
+                build=_source_builder(url, src_name, spec.timeout_s),
+                artifact_key=src_key,
+                artifact_kind="population_source",
+                producer="ghsci.loaders.population_fetch",
+                producer_version="1",
+                input_manifest={
+                    "provider": "worldpop",
+                    "variant": spec.variant,
+                    "iso3": iso3,
+                    "year": year,
+                    "url": url,
+                },
+                force=spec.force_refetch,
+            )
+        src_paths.append(src.root_path / src_name)
+        src_keys.append(src_key)
 
-    clip_name = f"worldpop_{spec.variant}_{iso3}_{year}_{bbox_key(bbox)}.tif"
+    countries = "-".join(iso3s)
+    clip_name = f"worldpop_{spec.variant}_{countries}_{year}_{bbox_key(bbox)}.tif"
     clip_key = ac.fingerprint(
-        "population_worldpop_clip", spec.variant, iso3, year, bbox_key(bbox)
+        "population_worldpop_clip", spec.variant, countries, year, bbox_key(bbox)
     )
     with single_flight(clip_key):
         clip = ac.get_or_build_cached_at(
@@ -421,7 +539,7 @@ def _fetch_worldpop(
             landing_dir=cache_dir / "clip" / clip_key,
             members=[clip_name],
             build=lambda staging: _window_clip_to_4326(
-                src_path, bbox, staging / clip_name
+                src_paths, bbox, staging / clip_name
             ),
             artifact_key=clip_key,
             artifact_kind="population_clip",
@@ -430,10 +548,10 @@ def _fetch_worldpop(
             input_manifest={
                 "provider": "worldpop",
                 "variant": spec.variant,
-                "iso3": iso3,
+                "countries": list(iso3s),
                 "year": year,
                 "bbox_key": bbox_key(bbox),
-                "source_artifact": src_key,
+                "source_artifacts": src_keys,
             },
             force=spec.force_refetch,
         )
@@ -637,24 +755,22 @@ def fetch_population_raster(
     country_alpha2: str | None,
     cache_dir: Path,
     *,
+    also_countries: Sequence[str] = (),
     cache_catalog_path: Path | None = None,
     cache_enabled: bool = True,
 ) -> Path:
     """Resolve the population ``fetch`` spec to a local GeoTIFF clipped to
     ``bbox_4326``, in the product's own CRS (see the module docstring). Routes by
     provider; raises ``ValueError`` for a WorldPop fetch without a country code.
+    WorldPop is one raster per country: ``also_countries`` (ISO alpha-3) are the other
+    countries the region reaches, whose rasters are mosaicked in without resampling.
     With a catalog bound the bytes land as leased,
     budgeted Tier-1 artifacts (see module docstring); without one the plain
     filesystem primitive keeps tests and cache-disabled runs working."""
     if spec.provider == "worldpop":
-        if not country_alpha2:
-            raise ValueError(
-                "WorldPop population fetch requires the project country "
-                "(ISO 3166-1 alpha-2) to select the per-country raster"
-            )
         return _fetch_worldpop(
             spec,
-            alpha2_to_alpha3(country_alpha2),
+            worldpop_countries(country_alpha2, also_countries),
             bbox_4326,
             cache_dir,
             cache_catalog_path=cache_catalog_path,
@@ -680,5 +796,6 @@ __all__ = [
     "ghsl_tile_url",
     "ghsl_tiles_for_bbox",
     "nearest_ghsl_epoch",
+    "worldpop_countries",
     "worldpop_url",
 ]

@@ -102,7 +102,7 @@ def test_fetch_spec_defaults_and_strict() -> None:
 def _wp(spec, iso3, bbox, cache):  # noqa: ANN001, ANN202 - thin call shim
     """`_fetch_worldpop` with the catalog unbound (the filesystem fallback)."""
     return _fetch_worldpop(
-        spec, iso3, bbox, cache, cache_catalog_path=None, cache_enabled=True
+        spec, [iso3], bbox, cache, cache_catalog_path=None, cache_enabled=True
     )
 
 
@@ -176,7 +176,7 @@ def test_fetch_worldpop_no_overlap_raises(
 
     monkeypatch.setattr(pf, "download_to_file", fake_download)
     spec = PopulationFetchSpec(provider="worldpop", year=2024, variant="constrained")
-    with pytest.raises(ValueError, match="does not overlap"):
+    with pytest.raises(ValueError, match="do not overlap the project AOI"):
         _wp(spec, "ESP", (10.0, 40.0, 11.0, 41.0), tmp_path / "c")
 
 
@@ -506,7 +506,7 @@ def test_fetch_worldpop_concurrent_callers_download_once(
         results.append(
             pf._fetch_worldpop(
                 spec,
-                "ITA",
+                ["ITA"],
                 (7.0, 45.0, 8.0, 45.5),
                 tmp_path,
                 cache_catalog_path=None,
@@ -826,7 +826,7 @@ def test_worldpop_bytes_land_in_the_bound_catalog(
 
     out = _fetch_worldpop(
         spec,
-        "ESP",
+        ["ESP"],
         _AOI,
         tmp_path / "pop",
         cache_catalog_path=catalog,
@@ -1132,3 +1132,276 @@ def test_an_explicit_upload_overrides_a_presets_fetch_spec(tmp_path: Path) -> No
 
     assert "fetch" not in resolved and "fetch_resolved" not in resolved
     assert resolved["source_path"] == str(tmp_path / "mine.tif")
+
+
+# ---- a region that reaches a border: one raster per country, mosaicked --------
+
+_NODATA = -99999.0
+
+
+def _national(
+    path: Path, *, lon_range: tuple[float, float], value: float, origin_lon: float = 0.0
+) -> None:
+    """A national raster on the shared 0.01 deg lattice: ``value`` inside the
+    country (``lon_range``), NoData outside its border, over lon 0-1, lat 0-1."""
+    import numpy as np
+    import rasterio
+    from rasterio.transform import from_origin
+
+    lons = origin_lon + 0.01 * (np.arange(100) + 0.5)
+    data = (
+        np.where((lons >= lon_range[0]) & (lons < lon_range[1]), value, _NODATA)
+        .astype("float32")[None, :]
+        .repeat(100, axis=0)
+    )
+    with rasterio.open(
+        path,
+        "w",
+        driver="GTiff",
+        height=100,
+        width=100,
+        count=1,
+        dtype="float32",
+        crs="EPSG:4326",
+        transform=from_origin(origin_lon, 1.0, 0.01, 0.01),
+        nodata=_NODATA,
+    ) as dst:
+        dst.write(data, 1)
+
+
+def _fake_national_downloads(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Serve a tiny national raster per country: AAA holds lon < 0.5, BBB lon >= 0.5."""
+    requested: list[str] = []
+    countries = {"ESP": (0.0, 0.5, 10.0), "FRA": (0.5, 1.0, 20.0)}
+
+    def fake(url: str, dest: Path, **_kw: object) -> None:
+        iso3 = next(code for code in countries if f"/{code}/" in url)
+        requested.append(iso3)
+        low, high, value = countries[iso3]
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        _national(dest, lon_range=(low, high), value=value)
+
+    monkeypatch.setattr(pf, "download_to_file", fake)
+    return requested
+
+
+@pytest.mark.unit
+def test_a_region_over_a_border_gets_both_countries_pixels(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One country's raster is NoData across the border, which became zero people
+    (Irun/Hendaye: 0 on the French side under WorldPop, 9,885 under GHSL). With the
+    neighbour's raster mosaicked in, every pixel is a source pixel from the country
+    that owns it."""
+    import numpy as np
+    import rasterio
+
+    requested = _fake_national_downloads(monkeypatch)
+    spec = PopulationFetchSpec(provider="worldpop", year=2024)
+    bbox = (0.40, 0.40, 0.60, 0.60)  # straddles the border at lon 0.5
+
+    alone = fetch_population_raster(spec, bbox, "ES", tmp_path / "alone")
+    both = fetch_population_raster(
+        spec, bbox, "ES", tmp_path / "both", also_countries=["FRA"]
+    )
+
+    with rasterio.open(alone) as one, rasterio.open(both) as two:
+        spanish = one.read(1)
+        mosaic = two.read(1)
+        assert (spanish == _NODATA).any(), "the foreign side is NoData on its own"
+        # The mosaic fills the foreign side from the neighbour, and leaves the home
+        # side exactly as it was: nothing was resampled.
+        home = spanish != _NODATA
+        assert set(np.unique(mosaic[home])) == {10.0}
+        assert 20.0 in set(np.unique(mosaic))
+        assert (mosaic != _NODATA).all(), "every pixel in the clip has an owner"
+        assert two.crs == one.crs and two.res == one.res
+    assert requested == ["ESP", "ESP", "FRA"]  # alone: ESP; both: ESP (new cache) + FRA
+
+
+@pytest.mark.unit
+def test_the_countries_a_clip_mosaics_are_part_of_its_cache_identity(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _fake_national_downloads(monkeypatch)
+    spec = PopulationFetchSpec(provider="worldpop", year=2024)
+    bbox = (0.40, 0.40, 0.60, 0.60)
+
+    one = fetch_population_raster(spec, bbox, "ES", tmp_path)
+    two = fetch_population_raster(spec, bbox, "ES", tmp_path, also_countries=["FRA"])
+    again = fetch_population_raster(spec, bbox, "ES", tmp_path, also_countries=["FRA"])
+
+    assert one != two and two == again
+    assert "ESP-FRA" in two.name
+
+
+@pytest.mark.unit
+def test_a_country_that_does_not_reach_the_aoi_is_left_out(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A neighbour detected from a generalised outline may have no pixels in the clip;
+    it must not fail the fetch or add anything."""
+    import rasterio
+
+    _fake_national_downloads(monkeypatch)
+    spec = PopulationFetchSpec(provider="worldpop", year=2024)
+    # West of the border by a wide margin: FRA's raster is NoData here (but overlaps).
+    far = fetch_population_raster(
+        spec, (0.10, 0.10, 0.20, 0.20), "ES", tmp_path, also_countries=["FRA"]
+    )
+    with rasterio.open(far) as src:
+        assert set(src.read(1).flatten()) == {10.0}
+
+
+@pytest.mark.unit
+def test_a_raster_off_the_shared_grid_is_refused_not_resampled(
+    tmp_path: Path,
+) -> None:
+    import rasterio
+
+    home = tmp_path / "home.tif"
+    off = tmp_path / "off.tif"
+    _national(home, lon_range=(0.0, 0.5), value=10.0)
+    _national(
+        off, lon_range=(0.5, 1.0), value=20.0, origin_lon=0.005
+    )  # half a pixel off
+    with rasterio.open(home) as src:
+        assert src.res == (0.01, 0.01)
+
+    with pytest.raises(ValueError, match="not on one pixel grid"):
+        pf._window_clip_to_4326([home, off], (0.4, 0.4, 0.6, 0.6), tmp_path / "out.tif")
+
+
+@pytest.mark.unit
+def test_worldpop_countries_puts_the_project_country_first_and_requires_one() -> None:
+    assert pf.worldpop_countries("ES", ["FRA", "ESP", "AND"]) == ["ESP", "FRA", "AND"]
+    assert pf.worldpop_countries(None, ["FRA"]) == ["FRA"]
+    with pytest.raises(ValueError, match="requires the project country"):
+        pf.worldpop_countries(None, [])
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("region", "expected"),
+    [
+        ((-1.82, 43.32, -1.74, 43.38), ["ESP", "FRA"]),  # Irun / Hendaye
+        ((6.05, 46.15, 6.25, 46.27), ["CHE", "FRA"]),  # Geneva
+        ((-9.25, 38.69, -9.09, 38.80), ["PRT"]),  # Lisbon: no border within reach
+        ((-30.0, 28.0, -29.9, 28.1), []),  # open Atlantic
+    ],
+)
+def test_the_bundled_outlines_name_the_countries_a_region_reaches(
+    region: tuple[float, float, float, float], expected: list[str]
+) -> None:
+    from shapely.geometry import box
+
+    from ghsci.loaders.builtins._population_countries import countries_reaching
+
+    reached = countries_reaching(box(*region), reach_m=1000.0)
+
+    assert sorted(reached) == sorted(expected)
+
+
+@pytest.mark.unit
+def test_every_bundled_country_is_one_worldpop_publishes() -> None:
+    """The file is built from WorldPop's directory listing, so a code in it can always
+    be requested; Kosovo and Cyprus are the two Natural Earth spells differently."""
+    from ghsci.loaders.builtins._population_countries import _outlines
+
+    codes, _outlines_, _tree = _outlines()
+    assert len(codes) == len(set(codes)) > 200
+    assert {"ESP", "FRA", "XKX", "CYP", "VAT", "LIE"} <= set(codes)
+    assert {"KOS", "CYN", "-99"}.isdisjoint(codes)
+
+
+@pytest.mark.unit
+def test_the_loader_asks_for_the_neighbours_of_a_worldpop_region(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The region polygon (not just its bbox) decides which countries are fetched, and
+    the countries used are part of the product the run records."""
+    import shapely.geometry
+    import shapely.wkb
+
+    from ghsci.loaders.builtins.raster_grid import RasterGridLoader
+    from ghsci.loaders.builtins.region import REGION_SOURCE_RECORD_REF
+
+    border = (-1.82, 43.32, -1.74, 43.38)  # Irun / Hendaye
+    clip = tmp_path / "clip.tif"
+    clip.write_bytes(b"fake-geotiff")
+    seen: dict[str, Any] = {}
+
+    def fake_fetch(
+        spec: Any, bbox: Any, alpha2: Any, cache_dir: Any, **kw: Any
+    ) -> Path:
+        seen.update(alpha2=alpha2, also=kw.get("also_countries"))
+        return clip
+
+    monkeypatch.setattr(pf, "fetch_population_raster", fake_fetch)
+    region = SimpleNamespace(
+        batch=SimpleNamespace(
+            features=[
+                SimpleNamespace(
+                    source_record_ref=REGION_SOURCE_RECORD_REF,
+                    geometry_wkb_hex=shapely.wkb.dumps(
+                        shapely.geometry.box(*border)
+                    ).hex(),
+                    attributes_json={"country_code": "ES"},
+                )
+            ]
+        )
+    )
+    params = {
+        "feature_type_id": "x",
+        "fetch": {"provider": "worldpop", "year": 2024},
+        "fetch_cache_dir": str(tmp_path),
+        "dataset_id": "worldpop_r2025a",
+    }
+
+    resolved = RasterGridLoader.resolve_runtime_params(params, {"region": region})
+
+    assert seen["alpha2"] == "ES"
+    assert sorted(seen["also"]) == ["ESP", "FRA"]  # the fetch puts the project's first
+    assert resolved["fetch_resolved"]["countries"] == ["ESP", "FRA"]
+
+
+@pytest.mark.unit
+def test_ghsl_needs_no_country(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """GHSL is seamless across borders; nothing about countries is looked up for it."""
+    import shapely.geometry
+    import shapely.wkb
+
+    from ghsci.loaders.builtins import _population_countries
+    from ghsci.loaders.builtins.raster_grid import RasterGridLoader
+    from ghsci.loaders.builtins.region import REGION_SOURCE_RECORD_REF
+
+    clip = tmp_path / "clip.tif"
+    clip.write_bytes(b"fake-geotiff")
+    monkeypatch.setattr(pf, "fetch_population_raster", lambda *a, **k: clip)
+
+    def never(*_a: object, **_kw: object) -> list[str]:
+        raise AssertionError("GHSL must not look up countries")
+
+    monkeypatch.setattr(_population_countries, "countries_reaching", never)
+    region = SimpleNamespace(
+        batch=SimpleNamespace(
+            features=[
+                SimpleNamespace(
+                    source_record_ref=REGION_SOURCE_RECORD_REF,
+                    geometry_wkb_hex=shapely.wkb.dumps(
+                        shapely.geometry.box(*_AOI)
+                    ).hex(),
+                    attributes_json={},
+                )
+            ]
+        )
+    )
+    params = {
+        "feature_type_id": "x",
+        "fetch": {"provider": "ghsl", "year": 2024},
+        "fetch_cache_dir": str(tmp_path),
+    }
+
+    resolved = RasterGridLoader.resolve_runtime_params(params, {"region": region})
+
+    assert "countries" not in resolved["fetch_resolved"]

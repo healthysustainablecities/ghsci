@@ -129,7 +129,7 @@ requires at least one.
 | Mode | `sources.population` | What happens at apply |
 |---|---|---|
 | **Upload** | `preset: ghs_pop_2023a`, `params.source_path: <GeoTIFF>` | Reads the uploaded/server-side raster (current behaviour). |
-| **WorldPop** | `preset: worldpop_r2025a`, `params.fetch: {provider: worldpop, variant: constrained\|unconstrained}` | Downloads the per-country 100 m GeoTIFF and windows the AOI. Constrained = R2025A (2015–2030); unconstrained = 2000–2020. Needs `project.country`. |
+| **WorldPop** | `preset: worldpop_r2025a`, `params.fetch: {provider: worldpop, variant: constrained\|unconstrained}` | Downloads the per-country 100 m GeoTIFF and windows the AOI. Constrained = R2025A (2015–2030); unconstrained = the 2000–2020 UN-adjusted release (certified as `worldpop_unadj_2000_2020`, not as R2025A). Needs `project.country`. WorldPop is one raster per country with NoData outside the border, so a region that reaches a border also gets the neighbouring countries' rasters, found from the bundled Natural Earth 10m outlines (public domain; `scripts/build_country_boundaries.py` rebuilds `loaders/data/country_boundaries_ne_10m.parquet`) and mosaicked onto one grid without resampling. |
 | **GHSL** | `preset: ghsl_ghs_pop_r2023a`, `params.fetch: {provider: ghsl}` | Downloads the covering GHSL 100 m World Mollweide tile(s) (1,000 km squares, the Standard grid's own lattice), mosaics + clips them without resampling. Year snaps to the nearest GHSL epoch. Global, no country. |
 
 Mechanics (Mode B): `RasterGridLoader.resolve_runtime_params` derives the AOI bbox

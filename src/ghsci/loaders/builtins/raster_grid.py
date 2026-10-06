@@ -608,17 +608,19 @@ class RasterGridLoader:
 
         from pathlib import Path
 
+        from ghsci.loaders.builtins._population_countries import countries_reaching
         from ghsci.loaders.builtins._population_fetch import (
             _FETCH_DATASET_IDS,
             PopulationFetchSpec,
             fetch_population_raster,
             resolve_fetch_product,
+            worldpop_countries,
         )
 
         _FETCH_DATASET_ID_SET = frozenset(_FETCH_DATASET_IDS.values())
         from ghsci.loaders.builtins._upstreams import (
-            region_aoi_bbox,
             region_aoi_country_alpha2,
+            region_aoi_polygon,
         )
 
         cache_dir = params.get("fetch_cache_dir")
@@ -642,17 +644,18 @@ class RasterGridLoader:
         # region reach up to one cell beyond it: with no buffer, or one smaller than the
         # grain, the cells on the edge hung off the clip and failed ("extends beyond the
         # source raster's extent"). The margin follows the grid, not the buffer.
-        bbox = region_aoi_bbox(
+        aoi = region_aoi_polygon(
             region,
             prefer_buffered=params.get("region_record_ref")
             == "project_region_buffered",
             margin_m=RasterGridLoader._fetch_margin_m(params),
         )
-        if bbox is None:
+        if aoi is None:
             raise ValueError(
                 "RasterGridLoader population fetch could not derive an AOI bbox "
                 "from the resolved region."
             )
+        bbox = tuple(float(c) for c in aoi.bounds)
         spec = PopulationFetchSpec.model_validate(fetch)
         if force_refresh:
             # A 'refresh sources' apply bypasses the population cache too.
@@ -660,16 +663,24 @@ class RasterGridLoader:
         country_alpha2 = params.get("fetch_country_alpha2")
         if country_alpha2 is None and spec.provider == "worldpop":
             country_alpha2 = region_aoi_country_alpha2(region, prefer_buffered=False)
+        # WorldPop is one raster per country, NoData outside the border: a region that
+        # reaches a border needs the neighbour's raster too, or the far side is zeros.
+        also_countries: list[str] = []
+        if spec.provider == "worldpop":
+            also_countries = countries_reaching(aoi)
         catalog_path = params.get("fetch_cache_catalog_path")
         local_path = fetch_population_raster(
             spec,
-            bbox,
+            bbox,  # type: ignore[arg-type]
             country_alpha2,
             Path(cache_dir),
+            also_countries=also_countries,
             cache_catalog_path=Path(catalog_path) if catalog_path else None,
             cache_enabled=bool(params.get("fetch_cache_enabled", True)),
         )
         product = resolve_fetch_product(spec)
+        if spec.provider == "worldpop":
+            product["countries"] = worldpop_countries(country_alpha2, also_countries)
         return {
             **params,
             "source_path": str(local_path),
