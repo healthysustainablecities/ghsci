@@ -418,7 +418,7 @@ def test_a_failed_publication_is_visible_without_a_failed_phase(plane: Any) -> N
     assert "previous_run_failed" in state.reasons
 
 
-def test_failed_same_input_refresh_keeps_restored_generation_servable(
+def test_failed_same_input_rerun_keeps_restored_generation_servable(
     plane: Any,
 ) -> None:
     service = _service(plane, stored_results={"walkability"})
