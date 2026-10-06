@@ -305,6 +305,97 @@ def test_a_blocked_phase_surfaces_the_upstream_gap(plane: Any) -> None:
     assert "upstream_output_changed" in state.indicators.reason_codes
 
 
+def test_a_partial_apply_is_not_reported_as_a_settings_change(plane: Any) -> None:
+    """The draft was reverted, so the settings match the published output; what
+    is stale is the store, which a run on other settings left half rewritten."""
+    service = _service(plane, stored_results={"walkability"})
+    desired = _desired(service)
+    workflow = _workflow(plane)
+    _publish(plane, workflow.id, DATA, desired.map_layers, position=100)
+    _publish(plane, workflow.id, INDICATORS, desired.indicators, position=200)
+    assert plane.phase_output.invalidate_current(
+        str(PROJECT_ID), "", DATA, now=NOW, reason="partial_apply"
+    )
+
+    state = service.get_state(PROJECT_ID)
+
+    assert state.map_layers.status == "stale"
+    assert state.map_layers.reason_codes == ["previous_run_failed"]
+
+
+def test_a_partial_apply_and_a_draft_that_moved_on_says_both(plane: Any) -> None:
+    """Reverting the draft leaves only the failed run to blame; changing it again
+    after the failure is a settings change as well."""
+    service = _service(plane, stored_results={"walkability"})
+    desired = _desired(service)
+    workflow = _workflow(plane)
+    _publish(
+        plane,
+        workflow.id,
+        DATA,
+        "digest-of-the-settings-it-was-built-from",
+        position=100,
+    )
+    _publish(plane, workflow.id, INDICATORS, desired.indicators, position=200)
+    assert plane.phase_output.invalidate_current(
+        str(PROJECT_ID), "", DATA, now=NOW, reason="partial_apply"
+    )
+
+    state = service.get_state(PROJECT_ID)
+
+    assert state.map_layers.reason_codes == ["previous_run_failed", "settings_changed"]
+
+
+def _fetch_config() -> Any:
+    from ghsci.settings.sources import SourceSelection
+
+    return make_project_config(
+        population=SourceSelection(
+            loader="raster_grid_loader", preset="ghsl_ghs_pop_r2023a", params={}
+        )
+    )
+
+
+def test_a_fetch_revision_alone_is_not_reported_as_a_settings_change(
+    plane: Any,
+) -> None:
+    """After a deploy that changes what the population fetch returns, every project on
+    it is out of date although nobody touched a setting: "A project setting changed"
+    would be untrue. The output was published with the digest it had before the
+    revision joined it, so the state compares against the digest without it."""
+    config = _fetch_config()
+    service = _service(
+        plane, stored_results={"walkability"}, draft=config.model_dump(mode="json")
+    )
+    before_revision = service.compute_fingerprints(config, fetch_revision=False)
+    assert service.compute_fingerprints(config).map_layers != before_revision.map_layers
+    workflow = _workflow(plane)
+    _publish(plane, workflow.id, DATA, before_revision.map_layers, position=100)
+    _publish(plane, workflow.id, INDICATORS, before_revision.indicators, position=200)
+
+    state = service.get_state(PROJECT_ID)
+
+    assert state.map_layers.status == "stale"
+    assert state.map_layers.reason_codes == ["population_source_changed"]
+
+
+def test_a_changed_setting_on_top_of_a_fetch_revision_is_still_a_settings_change(
+    plane: Any,
+) -> None:
+    config = _fetch_config()
+    service = _service(
+        plane, stored_results={"walkability"}, draft=config.model_dump(mode="json")
+    )
+    desired = service.compute_fingerprints(config)
+    workflow = _workflow(plane)
+    _publish(plane, workflow.id, DATA, "built-from-other-settings", position=100)
+    _publish(plane, workflow.id, INDICATORS, desired.indicators, position=200)
+
+    state = service.get_state(PROJECT_ID)
+
+    assert state.map_layers.reason_codes == ["settings_changed"]
+
+
 def test_a_failed_publication_is_visible_without_a_failed_phase(plane: Any) -> None:
     """A workflow can fail with every phase succeeded (its publication was
     abandoned). That failure must reach the read model — it used to vanish."""

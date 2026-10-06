@@ -24,7 +24,7 @@ materializing (or scanning) the vector grid. The API is deliberately tiny:
   analysis_region_overlap_fraction)`` is by construction, not approximation.
 
 Scope (guarded, not assumed): north-up EPSG:4326 rasters with identity
-scale/offset — the shipped population presets (GHS-POP 3-arcsec). NoData is
+scale/offset — 3-arcsec population lattices such as WorldPop's. NoData is
 treated per ``nodata_as`` (the population presets' documented meaning is
 "no people here", so totals use 0.0; ``values_at`` defaults to NaN so a
 caller can distinguish "no data" from "zero people").

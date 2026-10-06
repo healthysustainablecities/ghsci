@@ -2342,6 +2342,7 @@ export interface components {
             source?: components["schemas"]["AssetSource"] | null;
             spatial?: components["schemas"]["AssetSpatial"] | null;
             ingest?: components["schemas"]["AssetIngest"] | null;
+            vintage?: components["schemas"]["AssetVintage"] | null;
         };
         /** AssetListResponse */
         AssetListResponse: {
@@ -2425,6 +2426,33 @@ export interface components {
             gsd?: number | null;
             /** Resolution */
             resolution?: string | null;
+        };
+        /**
+         * AssetVintage
+         * @description Which vintage of a fetched product the run actually read.
+         *
+         *     The project asks for a year; the product has the vintages it has (GHSL's 5-year
+         *     epochs, WorldPop's per-variant year range), so the two can differ, and the
+         *     source's ``coverage_temporal_*`` only says what the product spans. The year asked
+         *     for is not recorded here (a run is reused when the same product recurs, so it would
+         *     go stale): the page compares ``year`` with the project's own target year.
+         *
+         *     ``projection`` is ``None`` when the publisher does not say.
+         */
+        AssetVintage: {
+            /** Year */
+            year: number;
+            /** Projection */
+            projection?: boolean | null;
+            /** Release */
+            release?: string | null;
+            /** Variant */
+            variant?: string | null;
+            /**
+             * Warnings
+             * @default []
+             */
+            warnings: string[];
         };
         /** Body_upload_api_v1_uploads_post */
         Body_upload_api_v1_uploads_post: {

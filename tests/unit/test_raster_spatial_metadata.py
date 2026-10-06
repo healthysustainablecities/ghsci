@@ -104,11 +104,17 @@ def test_external_file_reports_keeps_the_fetch_intent(tmp_path: Path) -> None:
     path = tmp_path / "wgs84.tif"
     _write_raster(path, origin=(10.0, 45.0), pixel_size=0.001, crs="EPSG:4326")
 
+    resolved = {"provider": "worldpop", "year": 2025, "release": "R2025A"}
     (report,) = RasterGridLoader.external_file_reports(
-        {"source_path": str(path), "fetch": {"provider": "worldpop", "year": 2024}}
+        {
+            "source_path": str(path),
+            "fetch": {"provider": "worldpop", "year": 2024},
+            "fetch_resolved": resolved,
+        }
     )
 
-    assert report.metadata_json["fetch"] == {"provider": "worldpop", "year": 2024}
+    # The product the file IS, not the year a project happened to ask for.
+    assert report.metadata_json["fetch"] == resolved
     assert report.metadata_json["crs"] == "EPSG:4326"
 
 

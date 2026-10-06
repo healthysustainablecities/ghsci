@@ -5102,6 +5102,16 @@
                 "type": "null"
               }
             ]
+          },
+          "vintage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AssetVintage"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -5386,6 +5396,62 @@
         "type": "object",
         "title": "AssetSpatial",
         "description": "Footprint of the file, STAC-shaped per ``05_DATA_PIPELINE.md``.\n\n``bbox`` is EPSG:4326 (the STAC contract, and the only thing a web map can\ndraw). ``crs`` is the file's own CRS \u2014 STAC's ``proj:epsg`` analogue, kept\nas a string because not every CRS has an EPSG code."
+      },
+      "AssetVintage": {
+        "properties": {
+          "year": {
+            "type": "integer",
+            "title": "Year"
+          },
+          "projection": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Projection"
+          },
+          "release": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Release"
+          },
+          "variant": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Variant"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Warnings",
+            "default": []
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "year"
+        ],
+        "title": "AssetVintage",
+        "description": "Which vintage of a fetched product the run actually read.\n\nThe project asks for a year; the product has the vintages it has (GHSL's 5-year\nepochs, WorldPop's per-variant year range), so the two can differ, and the\nsource's ``coverage_temporal_*`` only says what the product spans. The year asked\nfor is not recorded here (a run is reused when the same product recurs, so it would\ngo stale): the page compares ``year`` with the project's own target year.\n\n``projection`` is ``None`` when the publisher does not say."
       },
       "Body_upload_api_v1_uploads_post": {
         "properties": {

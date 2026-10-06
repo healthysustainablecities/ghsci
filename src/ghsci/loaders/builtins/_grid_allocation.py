@@ -17,7 +17,8 @@ interchangeable:
 - **Buffer-only cells** — no analysis-region overlap, so they contribute nothing
   analytically and their missing data is never an error. They are still emitted — as is
   every other candidate cell, including one with no valid pixels under it at all. Which
-  cells exist is a property of the lattice and the region, never of the dataset.
+  cells exist is a property of the lattice and the region, never of the dataset. One
+  that hangs off the raster is unknown too, never the partial sum of its covered part.
 
 A partial edge block is an **extent** failure, not NoData. Conflating the two is how a
 coastline turns into a data hole.
@@ -202,6 +203,10 @@ def allocate_block(
     outside = expected_total - covered
 
     participates = analysis_overlap > 0.0
+    # A buffer-only cell that hangs off the raster is part unmodelled: whatever the
+    # covered part holds is NOT the cell's value, so the cell is unknown (the covered
+    # sum is still reported as ``valid_value``, which is what conservation checks).
+    truncated = outside > 0 and not participates
 
     # --- extent shortfall (NOT NoData) --------------------------------
     if outside > 0:
@@ -266,7 +271,7 @@ def allocate_block(
 
     if nodata_count == 0:
         return CellAllocation(
-            value=combined,
+            value=None if truncated else combined,
             valid_pixels=valid_count,
             nodata_pixels=0,
             outside_pixels=outside,
@@ -300,7 +305,7 @@ def allocate_block(
         missing_detail=f"has {nodata_count} NoData pixels",
     )
     return CellAllocation(
-        value=combined if keep else None,
+        value=combined if keep and not truncated else None,
         valid_pixels=valid_count,
         nodata_pixels=nodata_count,
         outside_pixels=outside,
@@ -530,6 +535,9 @@ def _resolve_off_frame_cell(
         )
     in_raster_area = float(cell_raster.intersection(raster_extent).area)
     outside_area = max(cell_area - in_raster_area, 0.0)
+    # Same rule as the aligned path: a buffer-only cell hanging off the raster is part
+    # unmodelled, so it is unknown rather than a partial value flagged ok.
+    truncated = not participates and in_raster_area < cell_area * (1.0 - _EXTENT_RTOL)
     # NoData is what the raster covers but declines to answer for; anything past the
     # footprint was never modelled and is a different failure entirely.
     nodata_area = max(in_raster_area - valid_area, 0.0)
@@ -597,7 +605,7 @@ def _resolve_off_frame_cell(
 
     # 3. Fully covered by valid data — the ordinary case.
     if nodata_area <= in_raster_area * _EXTENT_RTOL:
-        return allocated(value, valid_value=value)
+        return allocated(None if truncated else value, valid_value=value)
 
     # 4. Part valid, part NoData.
     missing_detail = f"is {nodata_area / in_raster_area:.1%} NoData by area"
@@ -617,7 +625,11 @@ def _resolve_off_frame_cell(
     keep, diagnostic = _buffer_only_partial_nodata(
         params, record_ref=record_ref, missing_detail=missing_detail
     )
-    return allocated(value if keep else None, valid_value=value, diagnostic=diagnostic)
+    return allocated(
+        value if keep and not truncated else None,
+        valid_value=value,
+        diagnostic=diagnostic,
+    )
 
 
 def _cell_size_of(cell: Any) -> float:
@@ -683,7 +695,11 @@ def _decoded_source(
         col_off, row_off, col_end - col_off, row_end - row_off
     )
     values = read_decoded_band(
-        src, profile=profile, window=window, nodata_override=params.nodata
+        src,
+        profile=profile,
+        window=window,
+        nodata_override=params.nodata,
+        counts=params.value_semantics == "count",
     )
     left, bottom, right, top = rasterio.windows.bounds(window, src.transform)
     # `NumPyRasterSource` takes OUTER pixel edges, and row 0 is the north row — the same

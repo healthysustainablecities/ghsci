@@ -28,6 +28,7 @@ Boundary treatment matches the other modes exactly: the cell's value is that of 
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 from dataclasses import asdict
 from typing import TYPE_CHECKING, Any
 
@@ -94,26 +95,32 @@ that would cost measurable time."""
 _ALLOCATION_ALGORITHM_VERSION = "canonical-count-v1"
 
 
-def _validate_certified_source(
-    certification: Any, profile: RasterSourceProfile
-) -> None:
-    """Enforce the source-shape promises carried by a built-in certification."""
+# The Standard grid accepts the certified dataset's own CRS and resolution (an upload
+# must be GHS-POP R2023A on the lattice); another raster is allocated by the fishnet.
+_NOT_THIS_RASTER = (
+    "Use a raster in that CRS and resolution, or choose the Custom fishnet grid "
+    "(grid_method='metric_regular'), which accepts any raster CRS."
+)
+
+
+def certification_mismatch(
+    certification: Any, crs: str, transform: Sequence[float]
+) -> str | None:
+    """Why a raster with this CRS and affine is not the dataset ``certification``
+    describes, as a sentence; ``None`` when it is (or the certification promises nothing
+    about the shape of the raster)."""
     import pyproj
 
     if certification.expected_crs is not None:
         expected = pyproj.CRS.from_user_input(certification.expected_crs)
-        actual = pyproj.CRS.from_user_input(profile.crs)
+        actual = pyproj.CRS.from_user_input(crs)
         if not actual.equals(expected):
-            raise ValueError(
-                f"RasterGridLoader: dataset {certification.dataset_id!r} is certified "
-                f"for CRS {certification.expected_crs!r}, but the raster uses "
-                f"{profile.crs!r}."
+            return (
+                f"dataset {certification.dataset_id!r} is certified for CRS "
+                f"{certification.expected_crs!r}, but the raster uses {crs!r}."
             )
     if certification.expected_resolution is not None:
-        actual_resolution = (
-            abs(float(profile.transform[0])),
-            abs(float(profile.transform[4])),
-        )
+        actual_resolution = (abs(float(transform[0])), abs(float(transform[4])))
         if any(
             not math.isclose(actual, expected, rel_tol=1e-9, abs_tol=1e-9)
             for actual, expected in zip(
@@ -122,11 +129,21 @@ def _validate_certified_source(
                 strict=True,
             )
         ):
-            raise ValueError(
-                f"RasterGridLoader: dataset {certification.dataset_id!r} is certified "
-                f"for resolution {certification.expected_resolution!r}, but the raster "
-                f"uses {actual_resolution!r}."
+            return (
+                f"dataset {certification.dataset_id!r} is certified for resolution "
+                f"{certification.expected_resolution!r}, but the raster uses "
+                f"{actual_resolution!r}."
             )
+    return None
+
+
+def _validate_certified_source(
+    certification: Any, profile: RasterSourceProfile
+) -> None:
+    """Enforce the source-shape promises carried by a built-in certification."""
+    mismatch = certification_mismatch(certification, profile.crs, profile.transform)
+    if mismatch is not None:
+        raise ValueError(f"RasterGridLoader: {mismatch} {_NOT_THIS_RASTER}")
 
 
 def _unverified_citation_warnings(certification: Any) -> list[str]:
@@ -140,12 +157,11 @@ def _unverified_citation_warnings(certification: Any) -> list[str]:
     certification declares.
 
     The gate is ``expected_resolution`` because CRS alone barely narrows
-    anything: the two fetch-backed presets both arrive as EPSG:4326 by contract,
-    so a CRS check separates them from a Mollweide file and from nothing else —
-    not from each other, and not from any other 4326 population product at a
-    different grain. Grain is what identifies the product. The manifest sits
-    beside a true ``source_content_sha256``, so a citation bound this loosely
-    must not read as verified.
+    anything: the WorldPop fetch arrives as EPSG:4326 by contract, so a CRS check
+    separates it from a Mollweide file and from nothing else — not from any other
+    4326 population product at a different grain. Grain is what identifies the
+    product. The manifest sits beside a true ``source_content_sha256``, so a
+    citation bound this loosely must not read as verified.
 
     ``operator_declared`` needs no warning: its ``dataset_id`` carries a content
     digest that is checked against the source bytes, and its citation fields say
@@ -418,7 +434,12 @@ def emit_canonical_grid_columnar(
         )
         if not audit.passed:
             raise AllocationConservationError(audit)
-        vintage = params.fetch.year if params.fetch is not None else None
+        # The vintage of the data, not the year the project asked for: a GHSL request
+        # for 2026 returns epoch 2025, and an unconstrained WorldPop one is clamped to
+        # 2020. A raster that was not fetched has no vintage to claim.
+        vintage = (
+            params.fetch_resolved["year"] if params.fetch_resolved is not None else None
+        )
         allocation_spec_id = tagged_digest(
             "ghsci.allocation-spec.v1",
             {

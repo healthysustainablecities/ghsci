@@ -31,7 +31,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from ghsci._params import validate_params
 from ghsci.domain import SourceUpdateMode
@@ -68,6 +68,52 @@ from ghsci.storage.ids import (
 )
 
 _log = logging.getLogger(__name__)
+
+# Observation and relationship digests ride in the manifest's digest map (no schema
+# change, so both storage engines get them): ``observation:<feature type>:<attribute
+# key>`` and ``relationship:<child feature type>:<kind>``. A key may itself contain
+# ":", so parse with ``split(":", 2)``.
+_OBSERVATION_DIGEST_PREFIX = "observation:"
+_RELATIONSHIP_DIGEST_PREFIX = "relationship:"
+
+
+def _observation_pairs(batch: Any, columnar: bool) -> set[tuple[str, str]] | None:
+    """``(feature type, attribute key)`` of every observation ``batch`` wrote, or
+    ``None`` when a type cannot be resolved from the batch itself."""
+    if columnar:
+        return (
+            {(batch.features.type_slug, batch.observations.attribute_key)}
+            if batch.n_observations
+            else set()
+        )
+    type_of = {f.id: f.type_slug for f in batch.features}
+    pairs: set[tuple[str, str]] = set()
+    for observation in batch.observations:
+        type_slug = type_of.get(observation.feature_id)
+        if type_slug is None:
+            return None
+        pairs.add((type_slug, observation.attribute_key))
+    return pairs
+
+
+def _relationship_pairs(batch: Any, columnar: bool) -> set[tuple[str, str]] | None:
+    """``(child feature type, relationship kind)`` of every relationship ``batch``
+    wrote (the scope a relationship generation is kept for), or ``None`` when a child's
+    type cannot be resolved from the batch itself."""
+    if columnar:
+        return (
+            {(batch.features.type_slug, batch.relationships.relationship_kind)}
+            if batch.n_relationships
+            else set()
+        )
+    type_of = {f.id: f.type_slug for f in batch.features}
+    pairs: set[tuple[str, str]] = set()
+    for relationship in batch.relationships:
+        type_slug = type_of.get(relationship.child_feature_id)
+        if type_slug is None:
+            return None
+        pairs.add((type_slug, relationship.relationship_kind))
+    return pairs
 
 
 def _describe_filters(filters: list[Any]) -> str:
@@ -402,11 +448,18 @@ class LoaderRunner:
                     ingestion_run_id=ingestion_run.id,
                     raw_asset=raw_asset,
                 )
-                self._ingestion.complete(
-                    ingestion_run.id,
-                    status="succeeded",
-                    details_json=run_details,
-                )
+            # A REUSED run reaches here only when the store had diverged from it (the
+            # manifest check failed: A -> B -> A) and the batch was derived and written
+            # again, so this run is once more the one that produced what is in the store.
+            # Its ``completed_at`` and details say so; left as they were, B stays the
+            # newest settled run and everything that asks "which run is current" (the
+            # Data page) keeps describing B. A no-op reuse never gets here and rewrites
+            # nothing.
+            self._ingestion.complete(
+                ingestion_run.id,
+                status="succeeded",
+                details_json=run_details,
+            )
             # Durable output manifest — the reuse no-op path's rehydration
             # source. Written after EVERY successful persist (idempotent
             # replace), including reused-identity full-path runs: a project
@@ -521,9 +574,10 @@ class LoaderRunner:
     ) -> None:
         """Persist what this succeeded run produced (see migration 0011).
 
-        The per-type feature digests are computed AFTER persist, so they
-        describe exactly the canonical state a later identical apply must
-        find to trust the manifest."""
+        The per-type feature digests and the per-(type, attribute) observation
+        digests are computed AFTER persist, so they describe exactly the
+        canonical state a later identical apply must find to trust the
+        manifest."""
         try:
             from ghsci.loaders.columnar import ColumnarCuratedBatch as _Col
             from ghsci.storage.duckdb.loader_manifest import LoaderOutputManifest
@@ -540,17 +594,40 @@ class LoaderRunner:
                 n_features = len(batch.features)
                 n_observations = len(batch.observations)
                 n_relationships = len(batch.relationships)
+            digests = {
+                t: self._backend.feature.digest_current_features(feature_type_slug=t)
+                for t in produced_types
+            }
+            # A canonical grid carries its population ONLY as observations on
+            # features whose ids and lineage do not change when the source does, so
+            # the feature digest alone cannot tell "same lattice, other source"
+            # apart. Without these a return to an earlier source (A -> B -> A)
+            # rehydrated B's observations under A's identity.
+            for type_slug, attribute_key in sorted(
+                _observation_pairs(batch, isinstance(batch, _Col)) or ()
+            ):
+                digests[f"{_OBSERVATION_DIGEST_PREFIX}{type_slug}:{attribute_key}"] = (
+                    self._backend.observation.digest_current_observations(
+                        attribute_key=attribute_key, feature_type_slug=type_slug
+                    )
+                )
+            # The same for the edges: the grid's containment edges point at the REGION,
+            # and a region that was edited and reverted is re-derived under a fresh id,
+            # which retires them without touching a cell or an observation.
+            for type_slug, kind in sorted(
+                _relationship_pairs(batch, isinstance(batch, _Col)) or ()
+            ):
+                digests[f"{_RELATIONSHIP_DIGEST_PREFIX}{type_slug}:{kind}"] = (
+                    self._backend.feature_relationship.digest_current_relationship_lineage(
+                        relationship_kind=cast(Any, kind), child_type_slug=type_slug
+                    )
+                )
             self._backend.loader_manifest.commit_manifest(
                 LoaderOutputManifest(
                     ingestion_run_id=str(ingestion_run_id),
                     integration_role=spec.integration_role,
                     produced_feature_types=produced_types,
-                    feature_digests={
-                        t: self._backend.feature.digest_current_features(
-                            feature_type_slug=t
-                        )
-                        for t in produced_types
-                    },
+                    feature_digests=digests,
                     feature_count=n_features,
                     observation_count=n_observations,
                     relationship_count=n_relationships,
@@ -743,18 +820,43 @@ class LoaderRunner:
                 return None
             # Content-level validation: canonical state must match what the
             # original run persisted, per produced type.
-            for type_slug, stored_digest in manifest.feature_digests.items():
-                current = self._backend.feature.digest_current_features(
-                    feature_type_slug=type_slug
-                )
+            for key, stored_digest in manifest.feature_digests.items():
+                if key.startswith(_OBSERVATION_DIGEST_PREFIX):
+                    _, type_slug, attribute_key = key.split(":", 2)
+                    current = self._backend.observation.digest_current_observations(
+                        attribute_key=attribute_key, feature_type_slug=type_slug
+                    )
+                elif key.startswith(_RELATIONSHIP_DIGEST_PREFIX):
+                    _, type_slug, kind = key.split(":", 2)
+                    current = self._backend.feature_relationship.digest_current_relationship_lineage(
+                        relationship_kind=cast(Any, kind), child_type_slug=type_slug
+                    )
+                else:
+                    type_slug = key
+                    current = self._backend.feature.digest_current_features(
+                        feature_type_slug=type_slug
+                    )
                 if current != stored_digest:
                     _log.info(
-                        "loader manifest for %r stale (type %r digest drift); "
-                        "recomputing",
+                        "loader manifest for %r stale (%r digest drift); recomputing",
                         spec.integration_role,
-                        type_slug,
+                        key,
                     )
                     return None
+            if manifest.observation_count and not any(
+                key.startswith(_OBSERVATION_DIGEST_PREFIX)
+                for key in manifest.feature_digests
+            ):
+                # Written before observations were digested (or their feature
+                # types could not be resolved): nothing proves the stored values
+                # are still the current ones. Recompute once; that rewrites the
+                # manifest with digests.
+                _log.info(
+                    "loader manifest for %r has observations but no observation "
+                    "digest; recomputing",
+                    spec.integration_role,
+                )
+                return None
             std_asset = raw_asset = None
             if manifest.standardized_asset_json is not None:
                 std_asset = StandardizedAsset.model_validate(

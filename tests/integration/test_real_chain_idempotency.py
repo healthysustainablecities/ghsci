@@ -121,8 +121,12 @@ def test_changed_loader_params_create_distinct_ingestion_runs(
     global_backend, project_backend, project_id = backends
     seeded = seed_real_chain_backend(project_backend)
 
-    raster_a = write_population_raster(tmp_path / "pop_a.tif", base=100.0)
-    raster_b = write_population_raster(tmp_path / "pop_b.tif", base=9999.0)
+    # Both rasters cover 0.4 deg: the 3rd apply widens the region to that, and a region
+    # past the raster is refused (the grid would be a short count). Same bytes, so the
+    # only thing that changes there is the upstream region.
+    big = {"shape": (4, 4), "origin": (0.0, 0.4), "pixel": 0.1}
+    raster_a = write_population_raster(tmp_path / "pop_a.tif", base=100.0, **big)
+    raster_b = write_population_raster(tmp_path / "pop_b.tif", base=9999.0, **big)
     bbox = (0.0, 0.0, 0.2, 0.2)
 
     a = _run_variation(

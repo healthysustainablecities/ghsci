@@ -222,8 +222,32 @@ class PostgresFeatureRelationshipRepository:
         return {int(idx) - 1: str(rid) for idx, rid in rows}
 
     def retire_current_for_retired_features(self) -> int:
-        with self._connections.connection() as conn:
-            return self._retire_orphan_endpoints(conn, datetime.now(UTC), kind=None)
+        """Retire baseline edges with a retired endpoint. The generations of what was
+        retired move with it: an unbumped retirement leaves every digest of those edges
+        as it was."""
+        with self._connections.unit_of_work(), self._connections.connection() as conn:
+            moved = [
+                relationship_term(child_type_slug, kind)
+                for child_type_slug, kind in conn.execute(
+                    "SELECT DISTINCT cf.type_slug, r.relationship_kind "
+                    "FROM feature_relationship r "
+                    "JOIN feature cf ON cf.project_id = r.project_id "
+                    "  AND cf.id = r.child_feature_id "
+                    "WHERE r.project_id = %s AND r.is_current "
+                    "AND r.scenario_id IS NULL AND ("
+                    "  NOT EXISTS (SELECT 1 FROM feature f "
+                    "              WHERE f.project_id = r.project_id "
+                    "                AND f.id = r.parent_feature_id AND f.is_current) "
+                    "  OR NOT EXISTS (SELECT 1 FROM feature f "
+                    "                 WHERE f.project_id = r.project_id "
+                    "                   AND f.id = r.child_feature_id "
+                    "                   AND f.is_current))",
+                    (self._project_id,),
+                ).fetchall()
+            ]
+            retired = self._retire_orphan_endpoints(conn, datetime.now(UTC), kind=None)
+            bump_generations(conn, self._project_id, moved)
+        return retired
 
     # -- single-level reads ------------------------------------------
 

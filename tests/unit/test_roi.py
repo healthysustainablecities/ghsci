@@ -774,3 +774,52 @@ def test_transform_densified_matches_shapely_ops_transform() -> None:
     ]
     batched = transform_densified(cells, transform=to_utm, max_segment_m=12.5)
     assert [shapely.to_wkb(g) for g in batched] == [shapely.to_wkb(g) for g in scalar]
+
+
+# ---- geodesic area does not depend on ring winding -------------------------
+
+_SHELL = [
+    (-15.5, 28.0),
+    (-15.3, 28.0),
+    (-15.3, 28.2),
+    (-15.5, 28.2),
+]  # counter-clockwise
+_HOLE_CLOCKWISE = [(-15.45, 28.05), (-15.45, 28.15), (-15.35, 28.15), (-15.35, 28.05)]
+
+
+def test_geodesic_area_removes_a_hole_whatever_its_winding() -> None:
+    """OGC validity does not fix winding. pyproj signs each ring by it and adds
+    them, so a hole wound like its shell used to ADD its area (544 km² against the
+    correct 327), and a region given as WKT or one GeoJSON polygon reaches here
+    as written."""
+    from shapely.geometry import Polygon
+
+    from ghsci.roi._geometry import geodesic_area_km2
+
+    conventional = Polygon(_SHELL, [_HOLE_CLOCKWISE])
+    same_winding = Polygon(_SHELL, [_HOLE_CLOCKWISE[::-1]])
+    assert conventional.is_valid and same_winding.is_valid
+
+    expected = geodesic_area_km2(Polygon(_SHELL)) - geodesic_area_km2(
+        Polygon(_HOLE_CLOCKWISE)
+    )
+    assert geodesic_area_km2(conventional) == pytest.approx(expected)
+    assert geodesic_area_km2(same_winding) == pytest.approx(expected)
+
+
+def test_geodesic_area_adds_multipart_regions_whatever_each_part_s_winding() -> None:
+    """Parts of opposite winding used to cancel (a valid region measured 0 km², so
+    `pop_per_sqkm` silently emitted no row)."""
+    from shapely.geometry import MultiPolygon, Polygon
+
+    from ghsci.roi._geometry import geodesic_area_km2
+
+    west = Polygon(_SHELL)
+    east = Polygon([(-15.9, 28.0), (-15.7, 28.0), (-15.7, 28.2), (-15.9, 28.2)])
+    east_reversed = Polygon(list(east.exterior.coords)[::-1])
+
+    together = geodesic_area_km2(west) + geodesic_area_km2(east)
+    assert geodesic_area_km2(MultiPolygon([west, east])) == pytest.approx(together)
+    assert geodesic_area_km2(MultiPolygon([west, east_reversed])) == pytest.approx(
+        together
+    )

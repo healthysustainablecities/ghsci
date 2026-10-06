@@ -139,13 +139,16 @@ for _preset in (
     DatasetPreset(
         id="ghsl_ghs_pop_r2023a",
         loader="raster_grid_loader",
-        # Auto-fetch GHSL GHS-POP 3 arc-second (~90 m) WGS84 tiles for the AOI
-        # (Mode B). The resolver injects ``year`` (snapped to the nearest GHSL
-        # epoch); the loader downloads the covering 10° tile(s), mosaics + clips.
+        # Auto-fetch the GHSL GHS-POP 100 m World Mollweide tiles for the AOI
+        # (Mode B): the product's native grid, which the Standard grid shares, so
+        # canonical allocation is an exact block sum. The resolver injects the
+        # project's ``year`` as requested; the fetch resolves it to the nearest
+        # GHSL epoch (``resolve_fetch_product``), downloads the covering tile(s),
+        # mosaics + clips, and provenance records the epoch actually used.
         #
-        # nodata_policy="zero": same product as ``ghs_pop_2023a``, in its 3-arcsec
-        # WGS84 tiling — NoData is unmodelled (ocean) area, not unknown population.
-        # Cited: JRC GHSL Data Package 2023, GHS-POP R2023A.
+        # nodata_policy="zero": same product as ``ghs_pop_2023a`` — NoData is
+        # unmodelled (ocean) area, not unknown population. Cited: JRC GHSL Data
+        # Package 2023, GHS-POP R2023A.
         default_params={
             "dataset_id": "ghsl_ghs_pop_r2023a",
             "value_semantics": "count",
@@ -153,7 +156,7 @@ for _preset in (
             "nodata_policy": "zero",
         },
         metadata=DatasetMetadata(
-            title="GHSL GHS-POP R2023A (3 arc-second, ~90 m)",
+            title="GHSL GHS-POP R2023A (100 m)",
             short_name="GHS-POP",
             citations=[
                 "Schiavina M., Freire S., MacManus K. (2023). "
@@ -166,7 +169,7 @@ for _preset in (
                 {"from": date(1975, 1, 1), "to": date(2030, 12, 31)}
             ),
             coverage_spatial="Global",
-            upstream_version="GHS-POP-R2023A-3ss",
+            upstream_version="GHS-POP-R2023A-54009-100",
             update_frequency="irregular",
         ),
     ),

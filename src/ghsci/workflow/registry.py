@@ -89,6 +89,12 @@ class PhaseDefinition:
     output_validator: PhaseOutputValidator | None = None
     available: bool = True
     unavailable_reason: str | None = None
+    # True when a run rewrites the project's shared canonical store IN PLACE,
+    # rather than publishing a new versioned output. Such a run that stops part-way
+    # leaves state the previously published output no longer describes. Not part of
+    # the pinned definition entry: it is a property of the implementation, read from
+    # the registry at execution time like the callables.
+    rewrites_canonical_state: bool = False
 
     @property
     def implementation_key(self) -> tuple[str, int]:
@@ -323,6 +329,8 @@ def build_default_registry(
                 display_name="Data preparation",
                 display_order=100,
                 depends_on=(),
+                # Loaders commit one by one into the canonical store.
+                rewrites_canonical_state=True,
                 available=data_preparation is not None,
                 unavailable_reason=(
                     None

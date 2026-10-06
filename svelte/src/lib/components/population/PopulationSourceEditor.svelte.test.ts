@@ -40,7 +40,7 @@ async function mount() {
 test('defaults to GHSL download mode', async () => {
 	const screen = await mount();
 	await expect.element(screen.getByLabelText('Source')).toHaveValue('ghsl');
-	await expect.element(screen.getByText(/GHSL GHS-POP 3 arc-second/i)).toBeInTheDocument();
+	await expect.element(screen.getByText(/GHSL GHS-POP 100 m tile/i)).toBeInTheDocument();
 });
 
 test('a configured uploaded raster re-shows its filename after reload', async () => {

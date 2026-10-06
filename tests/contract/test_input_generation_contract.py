@@ -227,6 +227,92 @@ def test_observation_and_relationship_generations_are_scoped(
         )
 
 
+@pytest.mark.contract
+def test_retiring_what_depends_on_a_retired_feature_moves_its_generation(
+    backend_kind: str, tmp_path: Path
+) -> None:
+    """Rows that stop being current are a change like any other. A region that is
+    replaced retires the grid's containment edges, which belong to the GRID loader's
+    relationship scope, and nothing moved that scope's generation: every digest of
+    those edges stayed as it was, so a loader whose manifest recorded them was
+    rehydrated over edges that no longer existed (the reporting scope read empty)."""
+    from ghsci.storage.input_generation import observation_term, relationship_term
+
+    with open_backend(backend_kind, tmp_path) as backend:
+        pb = open_project(backend).backend
+        grid, point, point_write, source, run = _seed(pb)
+        ops = _GenerationOps(pb, backend_kind)
+        pb.observation.bulk_upsert_current_observations(
+            [
+                ObservationWrite(
+                    feature_id=point.id,
+                    source_id=source.id,
+                    ingestion_run_id=run.id,
+                    attribute_key="a",
+                    value_type="numeric",
+                    value_numeric=1.0,
+                    quality_flag="ok",
+                    valid_from=_NOW,
+                )
+            ]
+        )
+        pb.feature_relationship.bulk_upsert_current_relationships(
+            [
+                RelationshipWrite(
+                    parent_feature_id=grid.id,
+                    child_feature_id=point.id,
+                    relationship_kind="spatial_containment",
+                    derived_from_ingestion_run_id=run.id,
+                    valid_from=_NOW,
+                )
+            ]
+        )
+        rel_term = relationship_term("sample_point", "spatial_containment")
+        obs_term = observation_term("sample_point", "a")
+        rel_before, obs_before = ops.read(rel_term), ops.read(obs_term)
+        rel_digest = pb.feature_relationship.digest_current_relationship_lineage(
+            relationship_kind="spatial_containment", child_type_slug="sample_point"
+        )
+
+        # The PARENT is replaced (a changed re-apply retires it and mints a fresh id).
+        pb.feature.bulk_insert_features(
+            [
+                FeatureWrite(
+                    feature_type_id=grid.feature_type_id,
+                    type_slug="grid_cell",
+                    source_id=source.id,
+                    ingestion_run_id=run.id,
+                    geometry_wkb_hex=_POINT,
+                    source_record_ref="grid",
+                    attributes_json={"changed": True},
+                    valid_from=_NOW,
+                )
+            ]
+        )
+        assert pb.feature_relationship.retire_current_for_retired_features() == 1
+        assert ops.read(rel_term) != rel_before
+        assert (
+            pb.feature_relationship.digest_current_relationship_lineage(
+                relationship_kind="spatial_containment",
+                child_type_slug="sample_point",
+            )
+            != rel_digest
+        )
+
+        # The feature an observation is ON is replaced.
+        pb.feature.bulk_insert_features(
+            [point_write.model_copy(update={"attributes_json": {"changed": True}})]
+        )
+        assert pb.observation.retire_current_for_retired_features() == 1
+        assert ops.read(obs_term) != obs_before
+
+        # Nothing left to retire: a sweep that retires nothing moves nothing.
+        settled = ops.read(obs_term), ops.read(rel_term)
+        assert pb.observation.retire_current_for_retired_features() == 0
+        assert pb.feature_relationship.retire_current_for_retired_features() == 0
+        assert (ops.read(obs_term), ops.read(rel_term)) == settled
+
+
 class _GenerationOps:
     """The raw plumbing these two tests need, per engine: read/bump a
     generation term, and run engine-dialect SQL. The invariants under test are

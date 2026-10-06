@@ -273,10 +273,26 @@ class DuckdbFeatureRelationshipRepository:
 
     def retire_current_for_retired_features(self) -> int:
         """Retire current baseline relationships with retired endpoints;
-        returns the count (0 == zero-orphan invariant holds)."""
-        return _retire_relationships_with_retired_endpoints(
-            self._con, now=datetime.now(UTC)
-        )
+        returns the count (0 == zero-orphan invariant holds). The generations of what
+        was retired move with it: an unbumped retirement leaves every digest of those
+        edges as it was."""
+        with atomic(self._con):
+            moved = [
+                relationship_term(child_type_slug, kind)
+                for child_type_slug, kind in self._con.execute(
+                    "SELECT DISTINCT cf.type_slug, r.relationship_kind FROM ("
+                    "  SELECT child_feature_id, relationship_kind "
+                    "  FROM curated.feature_relationship "
+                    "  WHERE is_current = TRUE AND scenario_id IS NULL "
+                    f"  AND {_ORPHAN_ENDPOINT_PREDICATE}) r "
+                    "JOIN curated.feature cf ON cf.id = r.child_feature_id"
+                ).fetchall()
+            ]
+            retired = _retire_relationships_with_retired_endpoints(
+                self._con, now=datetime.now(UTC)
+            )
+            bump_generations(self._con, moved)
+        return retired
 
     # ---- Bulk transitive (containment) path ------------------------
     #

@@ -32,6 +32,7 @@ from ghsci.loaders.builtins._population_dataset_registry import (
 )
 from ghsci.loaders.builtins._population_fetch import PopulationFetchSpec
 from ghsci.loaders.builtins._raster_grid_canonical import (
+    certification_mismatch,
     emit_canonical_grid,
     emit_canonical_grid_columnar,
 )
@@ -103,6 +104,13 @@ class RasterGridLoaderParams(BaseModel):
     fetch_country_alpha2: str | None = None
     """Resolver-injected: project ISO 3166-1 alpha-2 country code, used to
     select WorldPop's per-country raster."""
+
+    fetch_resolved: dict[str, Any] | None = None
+    """Injected by ``resolve_runtime_params`` after a fetch: the product the request
+    resolved to (provider, variant, the vintage actually fetched, release, certified
+    dataset, projection flag — see ``resolve_fetch_product``). Provenance records
+    this rather than the request, and the loader identity follows it, so requests
+    that resolve to the same product are the same input."""
 
     feature_type_id: str
     """Pre-registered ``feature_type.id`` for ``grid_cell``."""
@@ -490,6 +498,40 @@ def _raster_spatial_metadata(source_path: str) -> dict[str, Any]:
         return {}
 
 
+def _lattice_cover_bbox(
+    bbox: tuple[float, float, float, float], grid: Any
+) -> tuple[float, float, float, float]:
+    """A lon/lat box holding every cell of ``grid`` that touches ``bbox``, and one more
+    cell on each side.
+
+    The lattice is square in ITS OWN CRS, so the cells that touch a box are those inside
+    its bounds in that CRS, rounded out to whole cells. Falls back to the box widened by
+    two cells' worth of degrees where the lattice has no valid image of that area (the
+    edge of the Mollweide world)."""
+    import math
+
+    from pyproj import Transformer
+
+    to_grid = Transformer.from_crs("EPSG:4326", grid.crs, always_xy=True)
+    to_lonlat = Transformer.from_crs(grid.crs, "EPSG:4326", always_xy=True)
+    cell = float(grid.cell_size_m)
+    min_x, min_y, max_x, max_y = to_grid.transform_bounds(*bbox, densify_pts=21)
+    ox, oy = float(grid.origin_x_m), float(grid.origin_y_m)
+    x0 = ox + (math.floor((min_x - ox) / cell) - 1) * cell
+    y0 = oy + (math.floor((min_y - oy) / cell) - 1) * cell
+    x1 = ox + (math.ceil((max_x - ox) / cell) + 1) * cell
+    y1 = oy + (math.ceil((max_y - oy) / cell) + 1) * cell
+    west, south, east, north = to_lonlat.transform_bounds(
+        x0, y0, x1, y1, densify_pts=21
+    )
+    if all(math.isfinite(v) for v in (west, south, east, north)) and (
+        west < east and south < north
+    ):
+        return west, south, east, north
+    pad = 2.0 * cell / 111_000.0  # degrees of latitude; generous in longitude too
+    return bbox[0] - pad, bbox[1] - pad, bbox[2] + pad, bbox[3] + pad
+
+
 class RasterGridExpectations(ExpectationSet):
     """At least one cell + one observation, else the run is empty
     (region doesn't intersect raster, or filter is too strict).
@@ -553,6 +595,44 @@ class RasterGridLoader:
         cls.resolve_runtime_params(params, upstreams, force_refresh=force_refresh)
 
     @staticmethod
+    def _fetch_area(
+        params: dict[str, Any], aoi: Any
+    ) -> tuple[tuple[float, float, float, float], float]:
+        """``(bbox, reach_m)``: the lon/lat box the fetched raster must cover, and how far
+        past the region (in metres, for the neighbouring-country lookup) the cells reach.
+
+        A cell is allocated from its whole footprint and the cells that touch the region
+        reach past it, so the fetch has to cover them, not just the region.
+
+        * Standard grid: the cells that touch a region are exactly those inside its
+          bounds IN THE LATTICE CRS, rounded out to whole cells (plus one to spare), so
+          that is what is fetched. A margin in ground metres cannot do this: Mollweide
+          is equal-area, not conformal, so a "1 km" cell is about 17 % taller than that
+          at 60 degrees north and a metre margin stopped short of the cells that touch.
+        * Fishnet: it is rotated against lon/lat, so its cells reach by the diagonal: 1.5
+          sides past the region, in ground metres.
+        * ``raster_pixels``: one cell per pixel, nothing to reach for.
+        """
+        west, south, east, north = (float(c) for c in aoi.bounds)
+        bbox = (west, south, east, north)
+        method = params.get("grid_method", "raster_pixels")
+        if method == "canonical" and params.get("active_grid_name"):
+            grid = get_grid(str(params["active_grid_name"]))
+            return (
+                _lattice_cover_bbox(bbox, grid),
+                1.5 * float(grid.cell_size_m),
+            )
+        return bbox, 0.0
+
+    @staticmethod
+    def _fetch_margin_m(params: dict[str, Any]) -> float:
+        """How far past the region (in ground metres) the AOI is buffered before the
+        fetch area is derived: only a fishnet reaches that way (see ``_fetch_area``)."""
+        if params.get("grid_method") == "metric_regular" and params.get("grid_size_m"):
+            return 1.5 * float(params["grid_size_m"])
+        return 0.0
+
+    @staticmethod
     def resolve_runtime_params(
         params: dict[str, Any],
         upstreams: dict[str, Any],
@@ -574,7 +654,9 @@ class RasterGridLoader:
         (the population cache otherwise reuses it across applies).
         """
         if params.get("source_path"):
-            return params
+            # An explicit file wins over a preset's fetch spec; leaving the spec in
+            # params would let the manifest claim the file had been downloaded.
+            return {k: v for k, v in params.items() if k != "fetch"}
         fetch = params.get("fetch")
         if not fetch:
             # Neither source nor fetch: the param validator already rejected
@@ -584,13 +666,19 @@ class RasterGridLoader:
 
         from pathlib import Path
 
+        from ghsci.loaders.builtins._population_countries import countries_reaching
         from ghsci.loaders.builtins._population_fetch import (
+            _FETCH_DATASET_IDS,
             PopulationFetchSpec,
             fetch_population_raster,
+            resolve_fetch_product,
+            worldpop_countries,
         )
+
+        _FETCH_DATASET_ID_SET = frozenset(_FETCH_DATASET_IDS.values())
         from ghsci.loaders.builtins._upstreams import (
-            region_aoi_bbox,
             region_aoi_country_alpha2,
+            region_aoi_polygon,
         )
 
         cache_dir = params.get("fetch_cache_dir")
@@ -610,16 +698,22 @@ class RasterGridLoader:
         # at ``project_region_buffered`` so Explore can show raw buffered
         # population/grid coverage; result reporting is scoped separately via
         # ``relationship_region_record_ref``.
-        bbox = region_aoi_bbox(
+        # A cell is allocated from ITS WHOLE footprint, and the cells that touch the
+        # region reach past it: with no buffer, or one smaller than the grain, the cells
+        # on the edge hung off the clip and failed ("extends beyond the source raster's
+        # extent"). The fetch area follows the grid, not the buffer (``_fetch_area``).
+        aoi = region_aoi_polygon(
             region,
             prefer_buffered=params.get("region_record_ref")
             == "project_region_buffered",
+            margin_m=RasterGridLoader._fetch_margin_m(params),
         )
-        if bbox is None:
+        if aoi is None:
             raise ValueError(
                 "RasterGridLoader population fetch could not derive an AOI bbox "
                 "from the resolved region."
             )
+        bbox, reach_m = RasterGridLoader._fetch_area(params, aoi)
         spec = PopulationFetchSpec.model_validate(fetch)
         if force_refresh:
             # A 'refresh sources' apply bypasses the population cache too.
@@ -627,19 +721,36 @@ class RasterGridLoader:
         country_alpha2 = params.get("fetch_country_alpha2")
         if country_alpha2 is None and spec.provider == "worldpop":
             country_alpha2 = region_aoi_country_alpha2(region, prefer_buffered=False)
+        # WorldPop is one raster per country, NoData outside the border: a region that
+        # reaches a border needs the neighbour's raster too, or the far side is zeros.
+        also_countries: list[str] = []
+        if spec.provider == "worldpop":
+            also_countries = countries_reaching(aoi, reach_m=reach_m)
         catalog_path = params.get("fetch_cache_catalog_path")
         local_path = fetch_population_raster(
             spec,
             bbox,
             country_alpha2,
             Path(cache_dir),
+            also_countries=also_countries,
             cache_catalog_path=Path(catalog_path) if catalog_path else None,
             cache_enabled=bool(params.get("fetch_cache_enabled", True)),
         )
+        product = resolve_fetch_product(spec)
+        if spec.provider == "worldpop":
+            product["countries"] = worldpop_countries(country_alpha2, also_countries)
         return {
             **params,
             "source_path": str(local_path),
             "validate_as_cog": False,
+            "fetch_resolved": product,
+            # The product the fetch chose is what the run is certified and cited as
+            # (WorldPop's "unconstrained" is a different release than the preset's).
+            **(
+                {"dataset_id": product["dataset_id"]}
+                if params.get("dataset_id") in _FETCH_DATASET_ID_SET
+                else {}
+            ),
         }
 
     @staticmethod
@@ -715,8 +826,14 @@ class RasterGridLoader:
         metadata: dict[str, Any] = _raster_spatial_metadata(str(source_path))
         fetch = params.get("fetch")
         if fetch is not None:
-            spec = PopulationFetchSpec.model_validate(fetch)
-            metadata["fetch"] = {"provider": spec.provider, "year": spec.year}
+            # The product this file IS (a file is shared by every request that resolves
+            # to it), not the year a project happened to ask for.
+            resolved = params.get("fetch_resolved")
+            metadata["fetch"] = (
+                dict(resolved)
+                if resolved is not None
+                else {"provider": PopulationFetchSpec.model_validate(fetch).provider}
+            )
         return [
             ExternalFileReport(
                 path=Path(source_path), format="geotiff", metadata_json=metadata
@@ -768,12 +885,82 @@ class RasterGridLoader:
                 analysis_region_polygon_4326=analysis_region_polygon_4326,
                 analysis_region_id=analysis_region_id,
             )
+        details_json["population_source"] = self._population_source(
+            params, ctx.source_content_sha256
+        )
         return CuratedWriteBatch(
             features=cells,
             observations=observations,
             relationships=relationships,
             details_json=details_json,
         )
+
+    @staticmethod
+    def _certified(
+        params: RasterGridLoaderParams, source_content_sha256: str | None
+    ) -> bool:
+        """Whether the raster is PROVEN to be ``dataset_id``: the fetch built it from
+        that product, or it was checked against the dataset's certification (CRS and
+        pixel size) or, for an operator-declared dataset, its SHA-256.
+
+        The Standard grid refuses a raster that fails the check; the other methods read
+        any raster, and citing a dataset the file was never checked against (a census
+        raster under the upload preset, cited as GHS-POP) would be a false citation."""
+        if params.dataset_id is None:
+            return False
+        if params.fetch_resolved is not None:
+            return True
+        if params.dataset_id.startswith("custom:"):
+            return (
+                source_content_sha256 is not None
+                and params.dataset_id.removeprefix("custom:") == source_content_sha256
+            )
+        if params.source_path is None:
+            return False
+        import rasterio
+        from rasterio.errors import RasterioError
+
+        try:
+            certification = get_population_dataset(params.dataset_id)
+            if (
+                certification.expected_crs is None
+                and certification.expected_resolution is None
+            ):
+                return False  # promises nothing about the file: nothing to prove
+            with rasterio.open(params.source_path) as src:
+                mismatch = certification_mismatch(
+                    certification, str(src.crs), src.transform
+                )
+        except (KeyError, ValueError, OSError, RasterioError):
+            return False
+        return mismatch is None
+
+    @staticmethod
+    def _population_source(
+        params: RasterGridLoaderParams, source_content_sha256: str | None
+    ) -> dict[str, Any]:
+        """What this run read, as resolved, for every grid method (the canonical
+        allocation manifest carries the same facts next to its audit): the dataset, whether
+        the raster is proven to be it, and for a fetch the product it resolved to.
+
+        The REQUEST (the year the project asked for) is deliberately not recorded here: a
+        run is reused whenever the bytes it read recur, so anything about the request
+        written on it would be stale after the next target-year change that resolves to
+        the same product. The Data page sets the vintage used against the project's own
+        target year when it shows it."""
+        block: dict[str, Any] = {
+            "dataset_id": params.dataset_id,
+            "certified": RasterGridLoader._certified(params, source_content_sha256),
+        }
+        resolved = params.fetch_resolved
+        if resolved is not None:
+            block["fetch"] = dict(resolved)
+            block["warnings"] = (
+                [f"{resolved['year']} is a projection, not an observation"]
+                if resolved["projection"]
+                else []
+            )
+        return block
 
     def derive_columnar(
         self, ctx: LoaderContext, upstreams: dict[str, Any]
@@ -806,9 +993,8 @@ class RasterGridLoader:
             self._assert_one_active_grid_attributes(
                 params, batch.features.attributes_json
             )
-            return batch
-        if params.grid_method == "metric_regular":
-            return emit_metric_regular_grid_columnar(
+        elif params.grid_method == "metric_regular":
+            batch = emit_metric_regular_grid_columnar(
                 ctx,
                 params,
                 region_polygon_4326,
@@ -817,15 +1003,20 @@ class RasterGridLoader:
                 analysis_region_polygon_4326=analysis_region_polygon_4326,
                 analysis_region_id=analysis_region_id,
             )
-        return iterate_pixels_vectorized_columnar(
-            ctx,
-            params,
-            region_polygon_4326,
-            feature_type_id,
-            region_id,
-            analysis_region_polygon_4326=analysis_region_polygon_4326,
-            analysis_region_id=analysis_region_id,
+        else:
+            batch = iterate_pixels_vectorized_columnar(
+                ctx,
+                params,
+                region_polygon_4326,
+                feature_type_id,
+                region_id,
+                analysis_region_polygon_4326=analysis_region_polygon_4326,
+                analysis_region_id=analysis_region_id,
+            )
+        batch.details_json["population_source"] = self._population_source(
+            params, ctx.source_content_sha256
         )
+        return batch
 
     def _validated_region_inputs(
         self,
@@ -944,8 +1135,10 @@ class RasterGridLoader:
             raise ValueError(
                 f"RasterGridLoader: source_path {source_path!r} is not a "
                 f"valid Cloud-Optimized GeoTIFF. Validator errors: "
-                f"{errors!r}. Set validate_as_cog=False to bypass this "
-                "check (only safe for casual / dev workflows)."
+                f"{errors!r}. Convert it first (gdal_translate -of COG in.tif "
+                "out.tif, GDAL 3.1 or later) and use the converted file; "
+                "validate_as_cog=False bypasses the check, but only for dev "
+                "workflows: a large raster that is not tiled is slow to read."
             )
 
 
