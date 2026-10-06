@@ -266,7 +266,10 @@ export function createAnalysisWorkflowController(options: {
 			toast.error('Could not start the analysis — the project state is unavailable.');
 			return;
 		}
-		if (!stateKnown || projectWorkflow.data === undefined) return;
+		// The workspace too: `canLaunch` reads its actions, and arriving from the
+		// Overview the other two are already cached while it is still loading.
+		if (!stateKnown || projectWorkflow.data === undefined || options.workspace() === undefined)
+			return;
 		consumeAutorun();
 		if (readiness.complete && canLaunch && !running) untrack(() => void update());
 	});

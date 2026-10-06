@@ -1327,6 +1327,26 @@ test('the intent waits for the analysis state, then sends the plan that state im
 	expect(runCalls()[0][1].body.recompute_policy).toBe('always');
 });
 
+test('the intent waits for the workspace, whose actions decide whether a run can start', async () => {
+	// The order the Overview's CTA produces. The Overview already holds the analysis
+	// state and the workflow state in the shared cache, so both gates pass on the
+	// first frame here while the workspace, which that page never fetches, is still
+	// loading. Deciding then read "no run action offered" and spent the intent without
+	// starting anything, so the user had to click Run a second time.
+	setUrl('/projects/p1/analysis?autorun=1');
+	wireGet(manifest({}), { resultsStatus: 'stale' });
+	const wired = get.getMockImplementation()!;
+	get.mockImplementation((path: string, init?: unknown) =>
+		path.endsWith('/workspace')
+			? new Promise((resolve) => setTimeout(() => resolve(wired(path, init)), 100))
+			: wired(path, init)
+	);
+
+	await render(Harness, { client: new QueryClient() });
+
+	await expect.poll(() => runCalls().length).toBe(1);
+});
+
 test('a run already in flight is followed, not restarted', async () => {
 	// Arriving on a stale CTA, or on a run someone else started. POSTing here would
 	// answer a perfectly healthy workflow with a red 409 naming a raw uuid.
