@@ -612,7 +612,6 @@ class RasterGridLoader:
             _FETCH_DATASET_IDS,
             PopulationFetchSpec,
             fetch_population_raster,
-            pad_bbox,
             resolve_fetch_product,
         )
 
@@ -639,21 +638,21 @@ class RasterGridLoader:
         # at ``project_region_buffered`` so Explore can show raw buffered
         # population/grid coverage; result reporting is scoped separately via
         # ``relationship_region_record_ref``.
+        # A cell is allocated from ITS WHOLE footprint, and the cells that touch the
+        # region reach up to one cell beyond it: with no buffer, or one smaller than the
+        # grain, the cells on the edge hung off the clip and failed ("extends beyond the
+        # source raster's extent"). The margin follows the grid, not the buffer.
         bbox = region_aoi_bbox(
             region,
             prefer_buffered=params.get("region_record_ref")
             == "project_region_buffered",
+            margin_m=RasterGridLoader._fetch_margin_m(params),
         )
         if bbox is None:
             raise ValueError(
                 "RasterGridLoader population fetch could not derive an AOI bbox "
                 "from the resolved region."
             )
-        # A cell is allocated from ITS WHOLE footprint, and the cells that touch the
-        # region reach up to one cell beyond it: with no buffer, or one smaller than the
-        # grain, the cells on the edge hung off the clip and failed ("extends beyond the
-        # source raster's extent"). The margin follows the grid, not the buffer.
-        bbox = pad_bbox(bbox, RasterGridLoader._fetch_margin_m(params))
         spec = PopulationFetchSpec.model_validate(fetch)
         if force_refresh:
             # A 'refresh sources' apply bypasses the population cache too.

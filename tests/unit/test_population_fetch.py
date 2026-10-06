@@ -849,34 +849,6 @@ def test_worldpop_bytes_land_in_the_bound_catalog(
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("lat", [0.0, 28.1, 51.5, 66.0])
-def test_pad_bbox_reaches_at_least_the_margin_on_every_side(lat: float) -> None:
-    from pyproj import Geod
-
-    geod = Geod(ellps="WGS84")
-    bbox = (10.0, lat - 0.05, 10.1, lat + 0.05)
-    padded = pf.pad_bbox(bbox, 1000.0)
-
-    # The shortest the margin can be: along the parallel at the bbox's far edge.
-    far_lat = max(abs(bbox[1]), abs(bbox[3])) * (1 if bbox[3] >= 0 else -1)
-    _, _, west = geod.inv(padded[0], far_lat, bbox[0], far_lat)
-    _, _, east = geod.inv(bbox[2], far_lat, padded[2], far_lat)
-    _, _, south = geod.inv(bbox[0], padded[1], bbox[0], bbox[1])
-    _, _, north = geod.inv(bbox[0], bbox[3], bbox[0], padded[3])
-    assert min(west, east, south, north) >= 1000.0
-    # ...and only slightly more than it (a one-cell margin, not a different region).
-    assert max(west, east, south, north) < 1000.0 * 1.4
-
-
-@pytest.mark.unit
-def test_pad_bbox_is_a_no_op_without_a_margin_and_stays_on_the_globe() -> None:
-    bbox = (10.0, 20.0, 11.0, 21.0)
-    assert pf.pad_bbox(bbox, 0.0) == bbox
-    polar = pf.pad_bbox((-179.99, 89.0, 179.99, 90.0), 5000.0)
-    assert polar[0] >= -180.0 and polar[2] <= 180.0 and polar[3] <= 90.0
-
-
-@pytest.mark.unit
 @pytest.mark.parametrize(
     ("grain", "margin_m"),
     [
@@ -934,7 +906,22 @@ def test_fetch_margin_follows_the_grain_not_the_buffer(
     }
     RasterGridLoader.resolve_runtime_params(params, {"region": region})
 
-    assert seen["bbox"] == pf.pad_bbox(_AOI, margin_m)
+    # True metres past the region on every side (the helper buffers in a local
+    # metric CRS), and nothing at all when the grain adds no reach.
+    from pyproj import Geod
+
+    west, south, east, north = seen["bbox"]
+    geod = Geod(ellps="WGS84")
+    mid_lat = (_AOI[1] + _AOI[3]) / 2
+    reach = {
+        "west": geod.inv(west, mid_lat, _AOI[0], mid_lat)[2],
+        "east": geod.inv(_AOI[2], mid_lat, east, mid_lat)[2],
+        "south": geod.inv(_AOI[0], south, _AOI[0], _AOI[1])[2],
+        "north": geod.inv(_AOI[0], _AOI[3], _AOI[0], north)[2],
+    }
+    for side, metres in reach.items():
+        # UTM's scale factor (0.9996-1.0004) is why this is not exact.
+        assert metres == pytest.approx(margin_m, rel=0.003, abs=1.0), side
 
 
 @pytest.mark.unit
