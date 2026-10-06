@@ -23,11 +23,15 @@ class _FakeHandle:
         self.run_id = run_id
         self.terminated = 0
         self.killed = 0
+        self.stopped = 0
         self.terminal_status: str | None = None
         self.completed = threading.Event()
 
     def terminate(self) -> None:
         self.terminated += 1
+
+    def stop(self) -> None:
+        self.stopped += 1
 
     def kill(self) -> None:
         self.killed += 1
@@ -178,13 +182,28 @@ def test_a_reservation_is_released_when_the_spawn_raises() -> None:
 
 
 @pytest.mark.unit
-def test_cancel_terminates_tracked_and_reports_unknown() -> None:
+def test_cancel_stops_tracked_and_reports_unknown() -> None:
     sup, _ = _make()
     rid = RunId(uuid4())
     handle = sup.spawn(_FakeJob(rid), backend=None, bus=None)
     assert sup.cancel(rid) is True
-    assert handle.terminated == 1
+    assert handle.stopped == 1
     assert sup.cancel(RunId(uuid4())) is False  # unknown run id → no-op
+
+
+@pytest.mark.unit
+def test_a_cancel_before_the_worker_registers_stops_it_when_it_does() -> None:
+    """Cancel can land while the phase is still launching — reserved, not yet
+    registered. Dropped, the run then executed in full."""
+    sup, _ = _make()
+    rid = RunId(uuid4())
+    assert sup.cancel(rid) is False
+
+    late = sup.spawn(_FakeJob(rid), backend=None, bus=None)
+    other = sup.spawn(_FakeJob(RunId(uuid4())), backend=None, bus=None)
+
+    assert late.stopped == 1
+    assert other.stopped == 0
 
 
 @pytest.mark.unit
