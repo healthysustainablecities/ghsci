@@ -115,13 +115,15 @@ def build_real_orchestrator(
     attribute_key: str = "population_total",
     with_indicator: bool = True,
     code_version: str = "test",
+    raster_grid_params: dict[str, Any] | None = None,
     **extra: Any,
 ) -> Orchestrator:
     """An ``Orchestrator`` wired to the real ``[RegionLoader, RasterGridLoader]``
     chain (+ ``population_per_sqkm`` unless ``with_indicator=False``). Pass
     different ``raster_path``/``bbox``/``attribute_key`` across runs to exercise
     idempotency. ``**extra`` forwards extra Orchestrator kwargs (e.g.
-    ``event_bus``, ``lineage_emitter``, ``created_by``)."""
+    ``event_bus``, ``lineage_emitter``, ``created_by``). ``raster_grid_params``
+    is merged over the loader's params (e.g. to select the canonical grid)."""
     return Orchestrator(
         global_backend=global_backend,
         project_backend=project_backend,
@@ -150,6 +152,7 @@ def build_real_orchestrator(
                 "attribute_key": attribute_key,
                 "unit": "people",
                 "validate_as_cog": False,
+                **(raster_grid_params or {}),
             },
         },
         **extra,
