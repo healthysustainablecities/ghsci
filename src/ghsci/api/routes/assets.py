@@ -135,13 +135,16 @@ class AssetVintage(BaseModel):
 
     The project asks for a year; the product has the vintages it has (GHSL's 5-year
     epochs, WorldPop's per-variant year range), so the two can differ, and the
-    source's ``coverage_temporal_*`` only says what the product spans."""
+    source's ``coverage_temporal_*`` only says what the product spans. The year asked
+    for is not recorded here (a run is reused when the same product recurs, so it would
+    go stale): the page compares ``year`` with the project's own target year.
+
+    ``projection`` is ``None`` when the publisher does not say."""
 
     model_config = ConfigDict(extra="forbid")
 
     year: int
-    requested_year: int | None = None
-    projection: bool = False
+    projection: bool | None = None
     release: str | None = None
     variant: str | None = None
     warnings: list[str] = []
@@ -287,11 +290,16 @@ def _ingest_block(run: IngestionRunRow) -> AssetIngest:
     return AssetIngest.model_validate(run, from_attributes=True)
 
 
+def _aware(moment: datetime) -> datetime:
+    """DuckDB hands back naive timestamps, Postgres aware ones; both mean UTC."""
+    return moment if moment.tzinfo is not None else moment.replace(tzinfo=UTC)
+
+
 def _recency(run: IngestionRunRow | None) -> datetime:
     """When this run last settled; a run nobody can find sorts first."""
     if run is None:
         return datetime.min.replace(tzinfo=UTC)
-    return run.completed_at or run.started_at
+    return _aware(run.completed_at or run.started_at)
 
 
 def _current_rows(
@@ -334,9 +342,12 @@ def _current_rows(
 def _certification(details: dict[str, Any]) -> dict[str, Any]:
     """The citation block of the dataset the run was certified as.
 
-    The canonical allocation manifest carries it (next to its audit); every other
-    grid method records which dataset it read in ``population_source``, so the page
-    cites a fishnet run as exactly what it read too, not as the preset's default."""
+    The canonical allocation manifest carries it (next to its audit, and the grid
+    refused a raster that did not match). Every other grid method reads any raster, so
+    it records which dataset it was told it read in ``population_source`` and whether
+    that was PROVEN (the fetch built the raster from it, or it was checked against the
+    dataset's CRS and pixel size): a census raster uploaded under the GHS-POP preset is
+    not cited as GHS-POP."""
     manifest = details.get("allocation_manifest")
     certification = (
         manifest.get("certification") if isinstance(manifest, dict) else None
@@ -344,7 +355,9 @@ def _certification(details: dict[str, Any]) -> dict[str, Any]:
     if isinstance(certification, dict):
         return certification
     source = details.get("population_source")
-    dataset_id = source.get("dataset_id") if isinstance(source, dict) else None
+    if not isinstance(source, dict) or source.get("certified") is not True:
+        return {}
+    dataset_id = source.get("dataset_id")
     if isinstance(dataset_id, str):
         try:
             return asdict(get_population_dataset(dataset_id))
@@ -359,10 +372,10 @@ def _vintage(details: dict[str, Any]) -> AssetVintage | None:
     if not isinstance(fetch, dict) or not isinstance(fetch.get("year"), int):
         return None
     warnings = source.get("warnings") if isinstance(source, dict) else None
+    projection = fetch.get("projection")
     return AssetVintage(
         year=fetch["year"],
-        requested_year=fetch.get("requested_year"),
-        projection=bool(fetch.get("projection")),
+        projection=projection if isinstance(projection, bool) else None,
         release=fetch.get("release"),
         variant=fetch.get("variant"),
         warnings=[w for w in warnings if isinstance(w, str)]

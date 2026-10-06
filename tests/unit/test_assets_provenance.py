@@ -2,11 +2,13 @@
 
 Three facts, each of which was wrong after a source switch or a fetch:
 
-* the assets of the run that most recently SUCCEEDED for a source, not simply the
-  newest asset rows: a run is one logical input and is reused when it recurs, so
-  after A -> B -> A the data are A's although B's assets are the newest;
-* the dataset the run actually read, for every grid method (the citation of a
-  fishnet run used to be the preset's default);
+* the assets of the run that most recently SETTLED for a source, not simply the newest
+  asset rows: a run is one logical input and is reused when it recurs, and the runner
+  re-completes it whenever it writes the store from it again, so after A -> B -> A the
+  data are A's although B's assets are the newest rows. (The real flow is exercised in
+  ``tests/integration/test_loader_reuse_source_switch.py``; here the selection alone.)
+* the dataset the run read, for every grid method, and only when the file was PROVEN to
+  be it (a census raster read by a fishnet is not cited as GHS-POP);
 * the vintage that was fetched, which is not the year the project asked for.
 """
 
@@ -40,10 +42,25 @@ def test_after_a_return_to_an_earlier_input_its_assets_are_the_current_ones() ->
     source, run_a, run_b = uuid4(), uuid4(), uuid4()
     # B ran later, so its assets are the newest rows (the list is newest-first)...
     rows = [_asset(source, run_b, "b.tif"), _asset(source, run_a, "a.tif")]
-    # ...then A recurred and was re-confirmed: it completed most recently.
+    # ...then A recurred and the runner re-completed it: it settled most recently.
     runs = {run_a: _run(minutes=20), run_b: _run(minutes=10)}
 
     assert [r.storage_uri for r in _current_rows(rows, runs)] == ["a.tif"]
+
+
+def test_a_run_nobody_can_find_does_not_break_the_page_on_duckdb() -> None:
+    """DuckDB hands back NAIVE timestamps (Postgres aware ones) and has no foreign key
+    on ``file_asset.ingestion_run_id``: a row naming a run that is gone sorted with an
+    aware ``datetime.min`` and compared against a naive ``completed_at``: a 500."""
+    source, real, gone = uuid4(), uuid4(), uuid4()
+    naive = SimpleNamespace(
+        status="succeeded",
+        started_at=datetime(2026, 10, 6, 12, 0),
+        completed_at=datetime(2026, 10, 6, 12, 1),
+    )
+    rows = [_asset(source, gone, "orphan.tif"), _asset(source, real, "real.tif")]
+
+    assert [r.storage_uri for r in _current_rows(rows, {real: naive})] == ["real.tif"]
 
 
 def test_the_newest_run_wins_in_the_ordinary_case_and_history_is_dropped() -> None:
@@ -81,7 +98,12 @@ def test_sources_are_judged_independently_and_unattributed_rows_are_deduped() ->
 
 def test_the_citation_is_the_dataset_the_run_read_whatever_the_grid_method() -> None:
     unadj = _certification(
-        {"population_source": {"dataset_id": "worldpop_unadj_2000_2020"}}
+        {
+            "population_source": {
+                "dataset_id": "worldpop_unadj_2000_2020",
+                "certified": True,
+            }
+        }
     )
     assert unadj["release"] == "2000-2020"
     assert "UN-adjusted" in unadj["title"]
@@ -92,9 +114,25 @@ def test_the_citation_is_the_dataset_the_run_read_whatever_the_grid_method() -> 
     assert _certification(canonical) == {"title": "From the manifest"}
 
 
+def test_a_dataset_the_file_was_not_proven_to_be_is_not_cited() -> None:
+    """The UI uploads under the GHS-POP preset whatever the file is, and only the
+    Standard grid checks it: a census raster read by a fishnet was cited as GHS-POP."""
+    unproven = {
+        "population_source": {"dataset_id": "ghs_pop_2023a", "certified": False}
+    }
+    assert _certification(unproven) == {}
+    assert _certification({"population_source": {"dataset_id": "ghs_pop_2023a"}}) == {}
+    proven = {"population_source": {"dataset_id": "ghs_pop_2023a", "certified": True}}
+    assert "GHS-POP" in _certification(proven)["title"]
+
+
 @pytest.mark.parametrize(
     "details",
-    [{}, {"population_source": {}}, {"population_source": {"dataset_id": "no-such"}}],
+    [
+        {},
+        {"population_source": {}},
+        {"population_source": {"dataset_id": "no-such", "certified": True}},
+    ],
 )
 def test_a_run_that_names_no_known_dataset_has_no_certification(
     details: dict[str, Any],
@@ -102,32 +140,40 @@ def test_a_run_that_names_no_known_dataset_has_no_certification(
     assert _certification(details) == {}
 
 
-def test_the_vintage_is_what_was_fetched_with_what_differs_from_the_request() -> None:
+def test_the_vintage_is_what_was_fetched_and_says_if_it_is_a_projection() -> None:
     vintage = _vintage(
         {
             "population_source": {
                 "dataset_id": "ghsl_ghs_pop_r2023a",
+                "certified": True,
                 "fetch": {
                     "provider": "ghsl",
                     "variant": None,
                     "year": 2025,
-                    "requested_year": 2026,
                     "release": "R2023A",
                     "projection": True,
                 },
-                "warnings": ["the project's target year is 2026; ..."],
+                "warnings": ["2025 is a projection, not an observation"],
             }
         }
     )
 
     assert vintage is not None
-    assert (vintage.year, vintage.requested_year, vintage.projection) == (
-        2025,
-        2026,
-        True,
+    assert (vintage.year, vintage.projection, vintage.release) == (2025, True, "R2023A")
+    assert vintage.warnings == ["2025 is a projection, not an observation"]
+    assert "requested_year" not in vintage.model_dump()
+
+
+def test_a_publisher_that_does_not_say_leaves_the_projection_flag_unknown() -> None:
+    vintage = _vintage(
+        {
+            "population_source": {
+                "fetch": {"provider": "worldpop", "year": 2025, "projection": None}
+            }
+        }
     )
-    assert vintage.release == "R2023A"
-    assert vintage.warnings == ["the project's target year is 2026; ..."]
+
+    assert vintage is not None and vintage.projection is None
 
 
 def test_an_uploaded_raster_has_no_vintage() -> None:

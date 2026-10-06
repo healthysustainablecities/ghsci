@@ -28,6 +28,7 @@ Boundary treatment matches the other modes exactly: the cell's value is that of 
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 from dataclasses import asdict
 from typing import TYPE_CHECKING, Any
 
@@ -102,26 +103,24 @@ _NOT_THIS_RASTER = (
 )
 
 
-def _validate_certified_source(
-    certification: Any, profile: RasterSourceProfile
-) -> None:
-    """Enforce the source-shape promises carried by a built-in certification."""
+def certification_mismatch(
+    certification: Any, crs: str, transform: Sequence[float]
+) -> str | None:
+    """Why a raster with this CRS and affine is not the dataset ``certification``
+    describes, as a sentence; ``None`` when it is (or the certification promises nothing
+    about the shape of the raster)."""
     import pyproj
 
     if certification.expected_crs is not None:
         expected = pyproj.CRS.from_user_input(certification.expected_crs)
-        actual = pyproj.CRS.from_user_input(profile.crs)
+        actual = pyproj.CRS.from_user_input(crs)
         if not actual.equals(expected):
-            raise ValueError(
-                f"RasterGridLoader: dataset {certification.dataset_id!r} is certified "
-                f"for CRS {certification.expected_crs!r}, but the raster uses "
-                f"{profile.crs!r}. {_NOT_THIS_RASTER}"
+            return (
+                f"dataset {certification.dataset_id!r} is certified for CRS "
+                f"{certification.expected_crs!r}, but the raster uses {crs!r}."
             )
     if certification.expected_resolution is not None:
-        actual_resolution = (
-            abs(float(profile.transform[0])),
-            abs(float(profile.transform[4])),
-        )
+        actual_resolution = (abs(float(transform[0])), abs(float(transform[4])))
         if any(
             not math.isclose(actual, expected, rel_tol=1e-9, abs_tol=1e-9)
             for actual, expected in zip(
@@ -130,11 +129,21 @@ def _validate_certified_source(
                 strict=True,
             )
         ):
-            raise ValueError(
-                f"RasterGridLoader: dataset {certification.dataset_id!r} is certified "
-                f"for resolution {certification.expected_resolution!r}, but the raster "
-                f"uses {actual_resolution!r}. {_NOT_THIS_RASTER}"
+            return (
+                f"dataset {certification.dataset_id!r} is certified for resolution "
+                f"{certification.expected_resolution!r}, but the raster uses "
+                f"{actual_resolution!r}."
             )
+    return None
+
+
+def _validate_certified_source(
+    certification: Any, profile: RasterSourceProfile
+) -> None:
+    """Enforce the source-shape promises carried by a built-in certification."""
+    mismatch = certification_mismatch(certification, profile.crs, profile.transform)
+    if mismatch is not None:
+        raise ValueError(f"RasterGridLoader: {mismatch} {_NOT_THIS_RASTER}")
 
 
 def _unverified_citation_warnings(certification: Any) -> list[str]:

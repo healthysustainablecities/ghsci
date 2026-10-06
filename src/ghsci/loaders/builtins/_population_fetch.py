@@ -270,7 +270,9 @@ def resolve_fetch_product(spec: PopulationFetchSpec) -> dict[str, Any]:
         "year": _clamp_year(spec.year, lo, hi),
         "release": _WORLDPOP_RELEASE[spec.variant],
         "dataset_id": _FETCH_DATASET_IDS[("worldpop", spec.variant)],
-        "projection": False,
+        # Not stated by the publisher in any machine-readable form (unlike GHSL's
+        # 2025 and 2030): unknown, not "no".
+        "projection": None,
     }
 
 

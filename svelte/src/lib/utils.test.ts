@@ -14,12 +14,14 @@ describe('locale-aware formatters', () => {
 });
 
 describe('formatVintage', () => {
-	test('says which vintage was used and, when it differs, what was asked for', () => {
+	test('says which vintage was used and, when it differs, the project target year', () => {
 		expect(formatVintage({ year: 2020 })).toBe('2020');
-		expect(formatVintage({ year: 2025, requested_year: 2025 })).toBe('2025');
-		expect(formatVintage({ year: 2025, requested_year: 2026, projection: true })).toBe(
-			'2025 (projection) · asked for 2026'
+		expect(formatVintage({ year: 2025 }, 2025)).toBe('2025');
+		expect(formatVintage({ year: 2025, projection: true }, 2026)).toBe(
+			'2025 (projection) · target year 2026'
 		);
-		expect(formatVintage({ year: 2020, requested_year: null })).toBe('2020');
+		expect(formatVintage({ year: 2020 }, null)).toBe('2020');
+		// A publisher that does not say leaves the flag unknown: nothing is claimed.
+		expect(formatVintage({ year: 2025, projection: null }, 2025)).toBe('2025');
 	});
 });

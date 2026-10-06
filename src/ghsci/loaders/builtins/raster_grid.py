@@ -32,6 +32,7 @@ from ghsci.loaders.builtins._population_dataset_registry import (
 )
 from ghsci.loaders.builtins._population_fetch import PopulationFetchSpec
 from ghsci.loaders.builtins._raster_grid_canonical import (
+    certification_mismatch,
     emit_canonical_grid,
     emit_canonical_grid_columnar,
 )
@@ -825,8 +826,14 @@ class RasterGridLoader:
         metadata: dict[str, Any] = _raster_spatial_metadata(str(source_path))
         fetch = params.get("fetch")
         if fetch is not None:
-            spec = PopulationFetchSpec.model_validate(fetch)
-            metadata["fetch"] = {"provider": spec.provider, "year": spec.year}
+            # The product this file IS (a file is shared by every request that resolves
+            # to it), not the year a project happened to ask for.
+            resolved = params.get("fetch_resolved")
+            metadata["fetch"] = (
+                dict(resolved)
+                if resolved is not None
+                else {"provider": PopulationFetchSpec.model_validate(fetch).provider}
+            )
         return [
             ExternalFileReport(
                 path=Path(source_path), format="geotiff", metadata_json=metadata
@@ -878,7 +885,9 @@ class RasterGridLoader:
                 analysis_region_polygon_4326=analysis_region_polygon_4326,
                 analysis_region_id=analysis_region_id,
             )
-        details_json["population_source"] = self._population_source(params)
+        details_json["population_source"] = self._population_source(
+            params, ctx.source_content_sha256
+        )
         return CuratedWriteBatch(
             features=cells,
             observations=observations,
@@ -887,27 +896,65 @@ class RasterGridLoader:
         )
 
     @staticmethod
-    def _population_source(params: RasterGridLoaderParams) -> dict[str, Any]:
+    def _certified(
+        params: RasterGridLoaderParams, source_content_sha256: str | None
+    ) -> bool:
+        """Whether the raster is PROVEN to be ``dataset_id``: the fetch built it from
+        that product, or it was checked against the dataset's certification (CRS and
+        pixel size) or, for an operator-declared dataset, its SHA-256.
+
+        The Standard grid refuses a raster that fails the check; the other methods read
+        any raster, and citing a dataset the file was never checked against (a census
+        raster under the upload preset, cited as GHS-POP) would be a false citation."""
+        if params.dataset_id is None:
+            return False
+        if params.fetch_resolved is not None:
+            return True
+        if params.dataset_id.startswith("custom:"):
+            return (
+                source_content_sha256 is not None
+                and params.dataset_id.removeprefix("custom:") == source_content_sha256
+            )
+        if params.source_path is None:
+            return False
+        import rasterio
+        from rasterio.errors import RasterioError
+
+        try:
+            certification = get_population_dataset(params.dataset_id)
+            with rasterio.open(params.source_path) as src:
+                mismatch = certification_mismatch(
+                    certification, str(src.crs), src.transform
+                )
+        except (KeyError, ValueError, OSError, RasterioError):
+            return False
+        return mismatch is None
+
+    @staticmethod
+    def _population_source(
+        params: RasterGridLoaderParams, source_content_sha256: str | None
+    ) -> dict[str, Any]:
         """What this run read, as resolved, for every grid method (the canonical
-        allocation manifest carries the same facts next to its audit): the certified
-        dataset, and for a fetch the product it resolved to, the year that was
-        requested, and what differs from it."""
-        block: dict[str, Any] = {"dataset_id": params.dataset_id}
+        allocation manifest carries the same facts next to its audit): the dataset, whether
+        the raster is proven to be it, and for a fetch the product it resolved to.
+
+        The REQUEST (the year the project asked for) is deliberately not recorded here: a
+        run is reused whenever the bytes it read recur, so anything about the request
+        written on it would be stale after the next target-year change that resolves to
+        the same product. The Data page sets the vintage used against the project's own
+        target year when it shows it."""
+        block: dict[str, Any] = {
+            "dataset_id": params.dataset_id,
+            "certified": RasterGridLoader._certified(params, source_content_sha256),
+        }
         resolved = params.fetch_resolved
         if resolved is not None:
-            requested = params.fetch.year if params.fetch is not None else None
-            block["fetch"] = {**resolved, "requested_year": requested}
-            warnings: list[str] = []
-            if requested is not None and requested != resolved["year"]:
-                warnings.append(
-                    f"the project's target year is {requested}; the nearest vintage of "
-                    f"this product is {resolved['year']}"
-                )
-            if resolved["projection"]:
-                warnings.append(
-                    f"{resolved['year']} is a projection, not an observation"
-                )
-            block["warnings"] = warnings
+            block["fetch"] = dict(resolved)
+            block["warnings"] = (
+                [f"{resolved['year']} is a projection, not an observation"]
+                if resolved["projection"]
+                else []
+            )
         return block
 
     def derive_columnar(
@@ -961,7 +1008,9 @@ class RasterGridLoader:
                 analysis_region_polygon_4326=analysis_region_polygon_4326,
                 analysis_region_id=analysis_region_id,
             )
-        batch.details_json["population_source"] = self._population_source(params)
+        batch.details_json["population_source"] = self._population_source(
+            params, ctx.source_content_sha256
+        )
         return batch
 
     def _validated_region_inputs(

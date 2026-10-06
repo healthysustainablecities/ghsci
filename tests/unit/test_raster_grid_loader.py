@@ -1345,17 +1345,28 @@ def test_external_file_reports_mode_a_reports_the_source_raster() -> None:
 
 def test_external_file_reports_mode_b_carries_fetch_provenance() -> None:
     """Mode B: the runner calls this with the post-resolve params (injected
-    source_path = the downloaded clip); the fetch intent rides in metadata."""
+    source_path = the downloaded clip); the product the file IS rides in metadata, not
+    the year a project asked for (the file is shared by every request that resolves to
+    it, and the asset row is registered once)."""
     from ghsci.loaders.builtins.raster_grid import RasterGridLoader
 
+    resolved = {
+        "provider": "worldpop",
+        "variant": "constrained",
+        "year": 2025,
+        "release": "R2025A",
+        "projection": None,
+        "countries": ["ESP"],
+    }
     reports = RasterGridLoader.external_file_reports(
         {
-            "source_path": "/cache/population/worldpop_es_2024_clip.tif",
-            "fetch": {"provider": "worldpop", "year": 2024},
+            "source_path": "/cache/population/worldpop_es_2025_clip.tif",
+            "fetch": {"provider": "worldpop", "year": 2026},
+            "fetch_resolved": resolved,
         }
     )
     assert len(reports) == 1
-    assert reports[0].metadata_json == {"fetch": {"provider": "worldpop", "year": 2024}}
+    assert reports[0].metadata_json == {"fetch": resolved}
 
 
 def test_external_file_reports_empty_without_source_path() -> None:
@@ -1840,6 +1851,53 @@ def test_raster_pixels_refuses_a_raster_that_does_not_cover_the_analysis_region(
         RasterGridLoader().derive_columnar(
             ctx, {"region": _make_region_upstream(box(2.0, 2.0, 6.0, 6.0))}
         )
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "grain",
+    [
+        {"grid_method": "raster_pixels"},
+        {
+            "grid_method": "metric_regular",
+            "grid_size_m": 100.0,
+            "grid_crs": "EPSG:32631",
+        },
+    ],
+    ids=["raster_pixels", "fishnet"],
+)
+def test_an_upload_is_cited_as_a_dataset_only_when_the_file_is_that_dataset(
+    tmp_path: Path, grain: dict[str, Any]
+) -> None:
+    """The UI always uploads under the GHS-POP preset, and only the Standard grid checks
+    the file against it. A census raster read by a fishnet was then cited on the Data
+    page as GHS-POP, JRC, CC-BY: a false citation. The run now records whether the file
+    was PROVEN to be the dataset (CRS and pixel size), and only a proven one is cited."""
+    region = {"region": _make_region_upstream(box(0.0002, 0.0002, 0.003, 0.003))}
+
+    census = tmp_path / "census.tif"  # EPSG:4326, a 0.001 degree grid: not GHS-POP
+    _make_synthetic_raster(
+        census,
+        pixels=np.full((16, 16), 10.0, dtype="float32"),
+        origin=(-0.004, 0.008),
+        pixel_size=0.001,
+    )
+    ghsl_like = tmp_path / "ghsl.tif"  # ESRI:54009 at 100 m: exactly GHS-POP's shape
+    _make_synthetic_raster(
+        ghsl_like,
+        pixels=np.full((12, 12), 10.0, dtype="float32"),
+        origin=(-400.0, 700.0),
+        pixel_size=100.0,
+        crs="ESRI:54009",
+    )
+
+    def source_of(raster: Path) -> dict[str, Any]:
+        params = _count_params(raster, dataset_id="ghs_pop_2023a", **grain)
+        batch = RasterGridLoader().derive(_make_ctx(params, tmp_path), region)
+        return batch.details_json["population_source"]  # type: ignore[no-any-return]
+
+    assert source_of(census) == {"dataset_id": "ghs_pop_2023a", "certified": False}
+    assert source_of(ghsl_like) == {"dataset_id": "ghs_pop_2023a", "certified": True}
 
 
 @pytest.mark.unit

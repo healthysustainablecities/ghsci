@@ -426,11 +426,18 @@ class LoaderRunner:
                     ingestion_run_id=ingestion_run.id,
                     raw_asset=raw_asset,
                 )
-                self._ingestion.complete(
-                    ingestion_run.id,
-                    status="succeeded",
-                    details_json=run_details,
-                )
+            # A REUSED run reaches here only when the store had diverged from it (the
+            # manifest check failed: A -> B -> A) and the batch was derived and written
+            # again, so this run is once more the one that produced what is in the store.
+            # Its ``completed_at`` and details say so; left as they were, B stays the
+            # newest settled run and everything that asks "which run is current" (the
+            # Data page) keeps describing B. A no-op reuse never gets here and rewrites
+            # nothing.
+            self._ingestion.complete(
+                ingestion_run.id,
+                status="succeeded",
+                details_json=run_details,
+            )
             # Durable output manifest — the reuse no-op path's rehydration
             # source. Written after EVERY successful persist (idempotent
             # replace), including reused-identity full-path runs: a project

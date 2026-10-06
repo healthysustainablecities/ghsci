@@ -1613,7 +1613,9 @@ def test_the_manifest_records_the_vintage_that_was_fetched_not_the_year_asked_fo
     tmp_path: Path,
 ) -> None:
     """A GHSL request for 2026 returns epoch 2025, a projection. The manifest (and
-    the run-level source block every grid method gets) said 2026."""
+    the run-level source block every grid method gets) said 2026. The request itself is
+    not recorded on the run: it is reused when the same product recurs, so a recorded
+    request would go stale at the next target-year change."""
     resolved = {
         "provider": "ghsl",
         "variant": None,
@@ -1634,11 +1636,10 @@ def test_the_manifest_records_the_vintage_that_was_fetched_not_the_year_asked_fo
     ):
         assert batch.details_json["allocation_manifest"]["vintage"] == 2025
         source = batch.details_json["population_source"]
-        assert source["fetch"] == {**resolved, "requested_year": 2026}
-        assert source["warnings"] == [
-            "the project's target year is 2026; the nearest vintage of this product is 2025",
-            "2025 is a projection, not an observation",
-        ]
+        assert source["fetch"] == resolved
+        assert source["certified"] is True, "a fetch builds the raster from the product"
+        assert source["warnings"] == ["2025 is a projection, not an observation"]
+        assert "requested_year" not in source["fetch"]
 
 
 @pytest.mark.unit
@@ -1647,7 +1648,11 @@ def test_an_uploaded_raster_claims_no_vintage_and_no_fetch(tmp_path: Path) -> No
     batch = RasterGridLoader().derive(ctx, {"region": _region_upstream(_aoi_4326())})
 
     assert batch.details_json["allocation_manifest"]["vintage"] is None
-    assert batch.details_json["population_source"] == {"dataset_id": "ghs_pop_2023a"}
+    # The Standard grid refused anything that was not that dataset, so it is proven.
+    assert batch.details_json["population_source"] == {
+        "dataset_id": "ghs_pop_2023a",
+        "certified": True,
+    }
 
 
 @pytest.mark.unit

@@ -312,7 +312,7 @@
 										class="mt-0.5 truncate text-sm tabular-nums"
 										title={vintage.warnings.join('\n')}
 									>
-										{formatVintage(vintage)}
+										{formatVintage(vintage, projectStore.config.target_year)}
 									</dd>
 								</div>
 							{/if}

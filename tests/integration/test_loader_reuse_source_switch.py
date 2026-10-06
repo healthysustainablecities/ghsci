@@ -128,3 +128,38 @@ def test_returning_to_an_earlier_source_restores_its_population(
 
     # THE gate: back on source A, the grid holds A's population again — not B's.
     assert third == first
+
+
+@pytest.mark.integration
+def test_the_data_page_describes_the_source_the_store_holds_after_a_return_trip(
+    backends: tuple[Any, Any, ProjectId], tmp_path: Path
+) -> None:
+    """The Data page lists the assets of the run that most recently settled for each
+    source. A reused run is never re-completed by a no-op reuse, so after A -> B -> A
+    the newest settled run was B's: the page kept naming B's file, sha256, citation and
+    vintage for A's data. The runner now re-completes a reused run whenever it writes
+    the store from it again (here, because B had overwritten it)."""
+    from ghsci.api.routes.assets import _current_rows
+
+    _, project_backend, _ = backends
+    source_a = write_population_raster(tmp_path / "a.tif", base=1.0, **_RASTER)
+    source_b = write_population_raster(tmp_path / "b.tif", base=5000.0, **_RASTER)
+
+    def current_files() -> set[str]:
+        listed = project_backend.file_asset.list_assets(zone=None)
+        runs = {
+            run.id: run
+            for run in project_backend.ingestion_run.list_by_ids(
+                [row.ingestion_run_id for row in listed if row.ingestion_run_id]
+            )
+        }
+        return {Path(row.storage_uri).name for row in _current_rows(listed, runs)}
+
+    _apply(backends, source_a, tmp_path / "scratch-1")
+    assert "a.tif" in current_files()
+    _apply(backends, source_b, tmp_path / "scratch-2")
+    assert "b.tif" in current_files() and "a.tif" not in current_files()
+
+    _apply(backends, source_a, tmp_path / "scratch-3")
+
+    assert "a.tif" in current_files() and "b.tif" not in current_files()

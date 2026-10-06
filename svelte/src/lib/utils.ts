@@ -9,16 +9,17 @@ export function cn(...inputs: ClassValue[]) {
 const numberFormats = new Map<string, Intl.NumberFormat>();
 const collators = new Map<string, Intl.Collator>();
 
-/** The vintage of a fetched population product (e.g. `2025 (projection) · asked for
- *  2026`). The project asks for a year; the product has the vintages it has. */
-export function formatVintage(vintage: {
-	year: number;
-	requested_year?: number | null;
-	projection?: boolean;
-}): string {
+/** The vintage of a fetched population product (e.g. `2025 (projection) · target year
+ *  2026`). The project has a target year; the product has the vintages it has. The year
+ *  asked for is the project's own, not something recorded on the run (a run is reused
+ *  when the same product recurs, so a recorded request would go stale). */
+export function formatVintage(
+	vintage: { year: number; projection?: boolean | null },
+	targetYear?: number | null
+): string {
 	const used = vintage.projection ? `${vintage.year} (projection)` : String(vintage.year);
-	return vintage.requested_year != null && vintage.requested_year !== vintage.year
-		? `${used} · asked for ${vintage.requested_year}`
+	return targetYear != null && targetYear !== vintage.year
+		? `${used} · target year ${targetYear}`
 		: used;
 }
 

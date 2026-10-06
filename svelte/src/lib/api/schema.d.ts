@@ -2433,18 +2433,17 @@ export interface components {
          *
          *     The project asks for a year; the product has the vintages it has (GHSL's 5-year
          *     epochs, WorldPop's per-variant year range), so the two can differ, and the
-         *     source's ``coverage_temporal_*`` only says what the product spans.
+         *     source's ``coverage_temporal_*`` only says what the product spans. The year asked
+         *     for is not recorded here (a run is reused when the same product recurs, so it would
+         *     go stale): the page compares ``year`` with the project's own target year.
+         *
+         *     ``projection`` is ``None`` when the publisher does not say.
          */
         AssetVintage: {
             /** Year */
             year: number;
-            /** Requested Year */
-            requested_year?: number | null;
-            /**
-             * Projection
-             * @default false
-             */
-            projection: boolean;
+            /** Projection */
+            projection?: boolean | null;
             /** Release */
             release?: string | null;
             /** Variant */
