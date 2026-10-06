@@ -43,10 +43,22 @@ def test_the_python_job_runs_the_whole_former_release_gate() -> None:
 
 def test_the_python_job_installs_the_locks_into_a_cold_environment() -> None:
     """#480: a warm ~/.duckdb let CI pass a bug the deploy box then caught."""
-    job = _job("ci.yml", "python")
-    assert 'python -m venv "$RUNNER_TEMP/venv"' in job
-    assert "--require-hashes -r requirements-test.lock.txt" in job
-    assert 'echo "HOME=$RUNNER_TEMP/home" >> "$GITHUB_ENV"' in job
+    assert "uses: ./.github/actions/install-locked" in _job("ci.yml", "python")
+    action = (
+        _ROOT / ".github" / "actions" / "install-locked" / "action.yml"
+    ).read_text()
+    assert 'python -m venv "$RUNNER_TEMP/venv"' in action
+    assert "--require-hashes -r requirements-test.lock.txt" in action
+    assert 'echo "HOME=$RUNNER_TEMP/home" >> "$GITHUB_ENV"' in action
+
+
+@pytest.mark.parametrize("workflow", ["ci.yml", "nightly.yml", "network-smoke.yml"])
+def test_test_workflows_install_only_the_locks(workflow: str) -> None:
+    """An unpinned `pip install -e .` tests whatever PyPI resolved that day on
+    an interpreter that keeps every earlier job's leftovers — not what ships."""
+    body = (_WORKFLOWS / workflow).read_text()
+    assert "pip install -e" not in body
+    assert "uses: ./.github/actions/install-locked" in body
 
 
 def test_the_deploy_job_waits_for_every_gate_job_and_ships_its_own_commit() -> None:

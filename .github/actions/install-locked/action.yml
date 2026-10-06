@@ -1,0 +1,32 @@
+name: Install the locked dependencies
+description: >-
+  The one way every workflow installs GHSCI: the hash-locked pins, into a
+  fresh venv, then an empty HOME for the rest of the job.
+
+# What ships, installed the way release.sh installs it: the hash-locked pins,
+# into a FRESH venv — setup-python's interpreter persists between jobs on a
+# self-hosted runner and accumulates whatever any branch put in it (the nightly's
+# OAuth tests failed there for days inside httpx while passing locally). Then an EMPTY
+# HOME for every later step, so nothing an earlier run cached (DuckDB extensions
+# above all) can make a test pass: #480 passed CI on a warm ~/.duckdb and failed
+# on the deploy box. pip itself runs before the switch, against the warm
+# download cache. Needs actions/checkout and actions/setup-python first.
+runs:
+  using: composite
+  steps:
+    - name: Install the locked dependencies (fresh venv, empty HOME)
+      shell: bash
+      # Explicit: a caller's `defaults.run.working-directory` must not move it.
+      working-directory: ${{ github.workspace }}
+      run: |
+        python -m venv "$RUNNER_TEMP/venv"
+        V="$RUNNER_TEMP/venv/bin"
+        "$V/python" -m pip install --quiet --upgrade pip
+        "$V/pip" install --quiet --require-hashes -r build-requirements.lock.txt
+        "$V/pip" install --quiet --require-hashes -r requirements-test.lock.txt
+        "$V/pip" install --quiet --no-deps --no-build-isolation .
+        "$V/pip" check
+        echo "$V" >> "$GITHUB_PATH"
+        mkdir -p "$RUNNER_TEMP/home"
+        echo "PGPASSFILE=$HOME/.pgpass" >> "$GITHUB_ENV"
+        echo "HOME=$RUNNER_TEMP/home" >> "$GITHUB_ENV"
