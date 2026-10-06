@@ -12,6 +12,7 @@ from __future__ import annotations
 import os
 import signal
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
 
@@ -55,6 +56,66 @@ def test_terminate_then_kill_signal_the_process_group(
     handle.kill()
 
     assert calls == [(9999, signal.SIGTERM), (9999, signal.SIGKILL)]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("stop_reason", "status", "error"),
+    [
+        # A cancel that had to be killed reads as the cancel it was.
+        ("cancel", "cancelled", None),
+        # A breached ceiling keeps its measured reason.
+        (
+            "worker memory budget exceeded: rss=2 limit=1 bytes",
+            "failed",
+            "worker memory budget exceeded: rss=2 limit=1 bytes",
+        ),
+        # A crash nobody asked for keeps the exit code.
+        (None, "failed", "data-preparation worker exited (code=-9)"),
+    ],
+)
+def test_a_worker_that_exits_without_reporting_is_settled(
+    monkeypatch: pytest.MonkeyPatch,
+    stop_reason: str | None,
+    status: str,
+    error: str | None,
+) -> None:
+    tasks = [
+        SimpleNamespace(id="running", status="running"),
+        SimpleNamespace(id="done", status="succeeded"),
+    ]
+    settled: list[tuple[str, str, str | None]] = []
+    backend = SimpleNamespace(
+        run=None,
+        task=SimpleNamespace(
+            list_for_run=lambda run_id: tasks,
+            complete_task=lambda task_id, **kw: settled.append(
+                (task_id, kw["status"], kw["error"])
+            ),
+        ),
+    )
+    finalized: dict[str, Any] = {}
+    monkeypatch.setattr(
+        worker_runner, "finalize_run", lambda **kw: finalized.update(kw)
+    )
+    monkeypatch.setattr(WorkerHandle, "terminate", lambda self: None)
+    handle = WorkerHandle(
+        run_id=RunId(uuid4()), proc=_FakeProc(), read_fd=-1, backend=backend, bus=None
+    )
+    if stop_reason == "cancel":
+        handle.stop()
+    elif stop_reason is not None:
+        handle.stop(stop_reason)
+
+    handle._finalize_unreported(-9)  # noqa: SLF001
+
+    assert finalized["status"] == status
+    assert handle.terminal_status == status
+    assert settled == [("running", status, finalized["error"])]
+    if error is None:
+        assert finalized["error"] is None
+    else:
+        assert finalized["error"].startswith(error)
 
 
 @pytest.mark.unit

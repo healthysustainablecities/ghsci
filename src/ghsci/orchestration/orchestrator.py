@@ -533,7 +533,7 @@ class Orchestrator:
                 and self._source_update_mode == "use_available"
             ):
                 prefetch_pool = self._start_source_prefetch(
-                    plan.loader_classes[idx:], loader_results
+                    run_id, plan.loader_classes[idx:], loader_results
                 )
 
             spec: Any = cls.__loader_spec__  # type: ignore[attr-defined]
@@ -878,7 +878,7 @@ class Orchestrator:
             )
 
     def _start_source_prefetch(
-        self, remaining: list[type], loader_results: dict[str, Any]
+        self, run_id: RunId, remaining: list[type], loader_results: dict[str, Any]
     ) -> _cf.ThreadPoolExecutor | None:
         """Warm remaining loaders' source caches on background threads.
 
@@ -911,11 +911,12 @@ class Orchestrator:
             max_workers=min(3, len(jobs)), thread_name_prefix="prefetch"
         )
         for role, hook, params, upstreams in jobs:
-            pool.submit(self._prefetch_one, role, hook, params, upstreams)
+            pool.submit(self._prefetch_one, run_id, role, hook, params, upstreams)
         return pool
 
     def _prefetch_one(
         self,
+        run_id: RunId,
         role: str,
         hook: Any,
         params: dict[str, Any],
@@ -923,14 +924,20 @@ class Orchestrator:
     ) -> None:
         started = time.perf_counter()
         try:
-            hook(
-                params,
-                upstreams,
-                cache_dir=self._cache_dir,
-                cache_catalog_path=self._cache_catalog_path,
-                cache_enabled=self._cache_enabled,
-                force_refresh=False,
-            )
+            # The probe is a contextvar, so a pool thread starts without it.
+            # Unbound, a cancelled run waited for every in-flight download:
+            # dispatch shuts this pool down with ``wait=True``.
+            with bind_abort_check(lambda: self._is_cancelled(run_id)):
+                hook(
+                    params,
+                    upstreams,
+                    cache_dir=self._cache_dir,
+                    cache_catalog_path=self._cache_catalog_path,
+                    cache_enabled=self._cache_enabled,
+                    force_refresh=False,
+                )
+        except IndicatorAbortedError:
+            return
         except Exception:
             _log.info(
                 "source prefetch for %r failed; the loader will fetch and "

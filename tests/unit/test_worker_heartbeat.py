@@ -14,7 +14,6 @@ These pin the two halves: the worker emits, and the handle records.
 from __future__ import annotations
 
 import io
-import threading
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import uuid4
@@ -22,6 +21,7 @@ from uuid import uuid4
 import pytest
 
 from ghsci.orchestration import worker_runner
+from ghsci.orchestration.resource_budget import WorkerResourceBudget
 from ghsci.orchestration.worker_ipc import Heartbeat, LogEvent, emit, read_events
 from ghsci.storage.ids import RunId
 
@@ -113,55 +113,51 @@ def _handle() -> Any:
 
 
 class _FakeProc:
+    pid = 4711
     stdout = None
+    exited = False
 
     def poll(self) -> int | None:
-        return None
+        return 0 if self.exited else None
+
+
+def _stoppable(monkeypatch: pytest.MonkeyPatch, proc: Any) -> tuple[Any, list[str]]:
+    """A handle on ``proc``, polled every millisecond, whose signals are recorded."""
+    handle = worker_runner.WorkerHandle(
+        run_id=RunId(uuid4()),
+        proc=proc,
+        read_fd=-1,
+        backend=None,  # type: ignore[arg-type]
+        bus=None,
+        resource_budget=WorkerResourceBudget(poll_interval_s=0.001),
+    )
+    signals: list[str] = []
+    monkeypatch.setattr(
+        worker_runner.WorkerHandle, "terminate", lambda self: signals.append("TERM")
+    )
+    monkeypatch.setattr(
+        worker_runner.WorkerHandle, "kill", lambda self: signals.append("KILL")
+    )
+    return handle, signals
 
 
 def test_a_worker_that_ignores_sigterm_is_killed_after_the_grace(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The ceiling has to be enforceable, not advisory.
+    """A stop has to be enforceable, not advisory.
 
-    ``_on_timeout`` sent SIGTERM and stopped there, on the docstring's claim
-    that ``_finish`` escalates. It cannot: the worker's SIGTERM handler
-    deliberately does not exit — it flips a cancel flag the orchestrator polls
-    *between* tasks — so a process wedged inside one never sees the signal,
-    never closes its IPC pipe, and never reaches ``_finish`` at all. The run
-    then holds the project's ownership lease until the API restarts, which is
-    exactly the "a run is in progress" that no longer has a run behind it.
+    The worker's SIGTERM handler deliberately does not exit — it flips a cancel
+    flag its code polls — so a process inside a download, a lock wait or native
+    work never sees it, never closes its IPC pipe, and never reaches ``_finish``.
+    Unenforced, a Cancel waited out a 93 MB download (12 minutes, measured) and a
+    ceiling held the project's ownership lease until the API restarted.
     """
+    handle, signals = _stoppable(monkeypatch, _FakeProc())
+    # Zero, not the production 30 — the assertion is the escalation, not the wait.
+    monkeypatch.setattr(worker_runner, "_STOP_GRACE_S", 0.0)
 
-    class IgnoresSigterm:
-        """Alive forever, and deaf to terminate() — the wedge, minimally."""
-
-        pid = 4711
-        returncode = None
-
-        def poll(self) -> None:
-            return None
-
-    handle = worker_runner.WorkerHandle.__new__(worker_runner.WorkerHandle)
-    handle.run_id = RunId(uuid4())
-    handle._timeout_s = 0.01  # noqa: SLF001
-    handle._proc = IgnoresSigterm()  # type: ignore[assignment]  # noqa: SLF001
-    handle.completed = threading.Event()
-
-    signals: list[str] = []
-    monkeypatch.setattr(
-        worker_runner.WorkerHandle,
-        "terminate",
-        lambda self: signals.append("TERM"),
-    )
-    monkeypatch.setattr(
-        worker_runner.WorkerHandle, "kill", lambda self: signals.append("KILL")
-    )
-    # Seconds, not the production 30 — the assertion is the escalation, not the
-    # wait.
-    monkeypatch.setattr(worker_runner, "_TIMEOUT_KILL_GRACE_S", 0.05)
-
-    handle._on_timeout()  # noqa: SLF001
+    handle.stop()
+    handle._monitor_resources()  # noqa: SLF001
 
     assert signals == ["TERM", "KILL"]
 
@@ -169,36 +165,36 @@ def test_a_worker_that_ignores_sigterm_is_killed_after_the_grace(
 def test_a_worker_that_honours_sigterm_is_not_killed(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The other half: cooperative shutdown must still win.
-
-    ``completed`` is set by ``_finish``, so a worker that stops on SIGTERM
-    records truthful task outcomes and is never signalled again.
-    """
-
-    class Cooperative:
-        pid = 4712
-        returncode = None
-
-        def poll(self) -> None:
-            return None
-
-    handle = worker_runner.WorkerHandle.__new__(worker_runner.WorkerHandle)
-    handle.run_id = RunId(uuid4())
-    handle._timeout_s = 0.01  # noqa: SLF001
-    handle._proc = Cooperative()  # type: ignore[assignment]  # noqa: SLF001
-    handle.completed = threading.Event()
-
-    signals: list[str] = []
+    """The other half: a cooperative shutdown must still win."""
+    proc = _FakeProc()
+    handle, signals = _stoppable(monkeypatch, proc)
     monkeypatch.setattr(
         worker_runner.WorkerHandle,
         "terminate",
-        lambda self: (signals.append("TERM"), handle.completed.set()) and None,
+        lambda self: (signals.append("TERM"), setattr(proc, "exited", True)) and None,
     )
-    monkeypatch.setattr(
-        worker_runner.WorkerHandle, "kill", lambda self: signals.append("KILL")
-    )
-    monkeypatch.setattr(worker_runner, "_TIMEOUT_KILL_GRACE_S", 5.0)
+    monkeypatch.setattr(worker_runner, "_STOP_GRACE_S", 5.0)
 
-    handle._on_timeout()  # noqa: SLF001
+    handle.stop()
+    handle._monitor_resources()  # noqa: SLF001
 
     assert signals == ["TERM"]
+
+
+def test_the_wall_clock_ceiling_stops_the_worker_through_the_same_path(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The ceiling no longer has a timer of its own: the monitor stops the
+    worker, the grace runs, the kill follows, and the reason is recorded."""
+    handle, signals = _stoppable(monkeypatch, _FakeProc())
+    handle._timeout_s = 0.01  # noqa: SLF001
+    handle._started_monotonic -= 1.0  # noqa: SLF001
+    monkeypatch.setattr(worker_runner, "_STOP_GRACE_S", 0.0)
+
+    handle._monitor_resources()  # noqa: SLF001
+
+    assert signals == ["TERM", "KILL"]
+    assert (
+        handle.resource_snapshot()["termination_reason"]
+        == "worker wall-clock budget exceeded: limit=0.01s"
+    )

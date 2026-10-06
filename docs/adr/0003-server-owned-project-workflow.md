@@ -224,7 +224,7 @@ Today three of five do. `orchestrator.py:380`, `worker_runner.py:333` and
 `run_launcher.py:203` call `finalize_run`; **normal subprocess completion does
 not** — `worker_runner.py:113-123` calls `complete_run` /
 `complete_run_with_incident` directly, and `finalize_run` is reached only from
-`_finalize_failed`, the crash path.
+`_finalize_unreported`, the crash path.
 
 Attaching workflow advancement before converging these would produce a system that
 advances when a phase crashes and hangs when it succeeds. Convergence is a
