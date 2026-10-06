@@ -5,7 +5,7 @@
 	// cell the same as a dense one and disagreed with the population-weighted number
 	// the pipeline had already computed and stored. One quantity, one formula, one
 	// place: aggregation belongs to the compute layer, this tier only formats.
-	import { compact } from '#lib/utils.js';
+	import { formatHeadline } from '#lib/utils.js';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import type { AnalysisWorkspace } from '#lib/analysis/workspace.js';
 
@@ -33,7 +33,7 @@
 			</p>
 			<div class="mt-1 flex items-baseline gap-1.5">
 				<span class="text-3xl font-semibold tabular-nums" data-testid="city-value">
-					{compact(workspace.cityValue.value)}
+					{formatHeadline(workspace.cityValue.value, workspace.cityValue.unitLabel)}
 				</span>
 				<span class="text-muted-foreground text-xs">{workspace.cityValue.unitLabel}</span>
 			</div>

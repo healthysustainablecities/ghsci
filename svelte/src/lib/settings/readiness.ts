@@ -124,6 +124,17 @@ function sourceComplete(
 	return Object.keys(params).length > 0;
 }
 
+/** The population source is usable: the upload preset carries provenance only, so a file
+ *  has to be attached; the download presets fetch at apply and need nothing more. */
+function populationSourceComplete(
+	source: { loader?: string; preset?: string | null; params?: unknown } | null | undefined
+): boolean {
+	if (!sourceComplete(source)) return false;
+	if (source?.preset !== 'ghs_pop_2023a') return true;
+	const params = (source.params ?? {}) as Record<string, unknown>;
+	return hasText(params.source_path);
+}
+
 function gtfsStatus(config: ProjectDraftConfig): Pick<ReadinessSection, 'status' | 'message'> {
 	const feeds = config.sources.gtfs ?? [];
 	if (feeds.length === 0) {
@@ -210,7 +221,7 @@ function guidanceFor(
 export function getProjectReadiness(config: ProjectDraftConfig): ProjectReadiness {
 	const generalComplete =
 		hasText(config.name) && validCountry(config.country?.code) && validYear(config.target_year);
-	const populationComplete = sourceComplete(config.sources.population);
+	const populationComplete = populationSourceComplete(config.sources.population);
 	const osmComplete = sourceComplete(config.sources.osm);
 	const gtfs = gtfsStatus(config);
 
@@ -236,7 +247,9 @@ export function getProjectReadiness(config: ProjectDraftConfig): ProjectReadines
 			label: 'Population',
 			status: populationComplete ? 'complete' : 'missing',
 			required: true,
-			message: populationComplete ? 'Population source is ready.' : 'Choose a population source.'
+			message: populationComplete
+				? 'Population source is ready.'
+				: 'Choose a population source, or upload a raster.'
 		},
 		{
 			slug: 'osm',
