@@ -138,7 +138,7 @@ def test_memory_budget_terminates_then_kills_process_group(
         "sample_worker",
         lambda *_: WorkerResourceSample(rss_bytes=101, scratch_bytes=0),
     )
-    monkeypatch.setattr(worker_runner, "_TIMEOUT_KILL_GRACE_S", 0.0)
+    monkeypatch.setattr(worker_runner, "_STOP_GRACE_S", 0.0)
     monkeypatch.setattr(worker_runner.os, "getpgid", lambda pid: pid)
     signals: list[int] = []
     monkeypatch.setattr(

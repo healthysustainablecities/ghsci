@@ -515,7 +515,7 @@ When a task transitions to `failed`:
 
 When a task transitions to `cancelled` (via run-level cancellation):
 
-1. In-flight tasks receive a cooperative cancellation signal (workers check the cancellation token at boundaries: between major loader phases, between bulk-write batches in an indicator, before each `nearest_pois`-style operation).
+1. In-flight tasks receive a cooperative cancellation signal (workers check the cancellation token at boundaries: between major loader phases, between bulk-write batches in an indicator, before each `nearest_pois`-style operation). A worker still alive 30 s after the signal is killed with its process group (`WorkerHandle.stop`), and its run and unfinished tasks settle `cancelled`, as a cooperative cancel would.
 2. Pending tasks that have not yet started are marked `cancelled`.
 3. A task's canonical output record transitions to its own `cancelled` state.
 
