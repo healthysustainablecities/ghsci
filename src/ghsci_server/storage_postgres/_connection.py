@@ -35,6 +35,10 @@ from ghsci.storage._migrations import (
 
 _log = logging.getLogger(__name__)
 
+# The advisory-lock key `drop` serialises on. Any constant will do: it only has to
+# be the same in every process that drops schemas on one database.
+_DROP_LOCK = 0x6768736369
+
 _MIGRATIONS = (
     "0001_orchestration.sql",
     "0002_project.sql",
@@ -556,8 +560,15 @@ class PostgresConnections:
 
         On the privileged DSN, not the pool: DROP SCHEMA needs ownership,
         which the runtime role deliberately lacks under `app_dsn`.
+
+        One schema per transaction, and one drop at a time on the database. A
+        transaction holds a lock for every object it drops, so the four schemas of
+        each of sixteen xdist workers at once overran the lock table ("out of
+        shared memory"), and a teardown that failed left its schemas behind.
         """
-        with psycopg.connect(self._dsn) as conn:
+        with psycopg.connect(self._dsn, autocommit=True) as conn:
+            # Session-level, so closing the connection releases it.
+            conn.execute("SELECT pg_advisory_lock(%s)", (_DROP_LOCK,))
             for key in ("serving", "curated", "catalog", "global"):
                 conn.execute(
                     sql.SQL("DROP SCHEMA IF EXISTS {} CASCADE").format(
