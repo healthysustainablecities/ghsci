@@ -553,6 +553,21 @@ class RasterGridLoader:
         cls.resolve_runtime_params(params, upstreams, force_refresh=force_refresh)
 
     @staticmethod
+    def _fetch_margin_m(params: dict[str, Any]) -> float:
+        """How far past the region the fetched raster must reach, in metres: the
+        reach of the largest cell that can touch the region."""
+        method = params.get("grid_method", "raster_pixels")
+        if method == "canonical" and params.get("active_grid_name"):
+            from ghsci.loaders.builtins._grid_registry import get_grid
+
+            return float(get_grid(str(params["active_grid_name"])).cell_size_m)
+        if method == "metric_regular" and params.get("grid_size_m"):
+            # A fishnet in a local UTM is rotated against lon/lat: its cells reach by
+            # the diagonal, not the side.
+            return 1.5 * float(params["grid_size_m"])
+        return 0.0
+
+    @staticmethod
     def resolve_runtime_params(
         params: dict[str, Any],
         upstreams: dict[str, Any],
@@ -587,6 +602,7 @@ class RasterGridLoader:
         from ghsci.loaders.builtins._population_fetch import (
             PopulationFetchSpec,
             fetch_population_raster,
+            pad_bbox,
         )
         from ghsci.loaders.builtins._upstreams import (
             region_aoi_bbox,
@@ -620,6 +636,11 @@ class RasterGridLoader:
                 "RasterGridLoader population fetch could not derive an AOI bbox "
                 "from the resolved region."
             )
+        # A cell is allocated from ITS WHOLE footprint, and the cells that touch the
+        # region reach up to one cell beyond it: with no buffer, or one smaller than the
+        # grain, the cells on the edge hung off the clip and failed ("extends beyond the
+        # source raster's extent"). The margin follows the grid, not the buffer.
+        bbox = pad_bbox(bbox, RasterGridLoader._fetch_margin_m(params))
         spec = PopulationFetchSpec.model_validate(fetch)
         if force_refresh:
             # A 'refresh sources' apply bypasses the population cache too.

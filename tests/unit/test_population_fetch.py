@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -791,3 +792,95 @@ def test_worldpop_bytes_land_in_the_bound_catalog(
     recorded = {Path(r.landing_path).resolve() for r in records}
     for f in (tmp_path / "pop").rglob("*.tif"):
         assert any(f.resolve().is_relative_to(root) for root in recorded), f
+
+
+# ---- the fetch margin follows the grid ------------------------------------
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("lat", [0.0, 28.1, 51.5, 66.0])
+def test_pad_bbox_reaches_at_least_the_margin_on_every_side(lat: float) -> None:
+    from pyproj import Geod
+
+    geod = Geod(ellps="WGS84")
+    bbox = (10.0, lat - 0.05, 10.1, lat + 0.05)
+    padded = pf.pad_bbox(bbox, 1000.0)
+
+    # The shortest the margin can be: along the parallel at the bbox's far edge.
+    far_lat = max(abs(bbox[1]), abs(bbox[3])) * (1 if bbox[3] >= 0 else -1)
+    _, _, west = geod.inv(padded[0], far_lat, bbox[0], far_lat)
+    _, _, east = geod.inv(bbox[2], far_lat, padded[2], far_lat)
+    _, _, south = geod.inv(bbox[0], padded[1], bbox[0], bbox[1])
+    _, _, north = geod.inv(bbox[0], bbox[3], bbox[0], padded[3])
+    assert min(west, east, south, north) >= 1000.0
+    # ...and only slightly more than it (a one-cell margin, not a different region).
+    assert max(west, east, south, north) < 1000.0 * 1.4
+
+
+@pytest.mark.unit
+def test_pad_bbox_is_a_no_op_without_a_margin_and_stays_on_the_globe() -> None:
+    bbox = (10.0, 20.0, 11.0, 21.0)
+    assert pf.pad_bbox(bbox, 0.0) == bbox
+    polar = pf.pad_bbox((-179.99, 89.0, 179.99, 90.0), 5000.0)
+    assert polar[0] >= -180.0 and polar[2] <= 180.0 and polar[3] <= 90.0
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("grain", "margin_m"),
+    [
+        ({}, 0.0),  # raster_pixels: the window is clipped to the region itself
+        ({"grid_method": "canonical", "active_grid_name": "g1_mollweide_100m"}, 100.0),
+        (
+            {"grid_method": "canonical", "active_grid_name": "g1_mollweide_1000m"},
+            1000.0,
+        ),
+        ({"grid_method": "metric_regular", "grid_size_m": 2000.0}, 3000.0),
+    ],
+)
+def test_fetch_margin_follows_the_grain_not_the_buffer(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    grain: dict[str, object],
+    margin_m: float,
+) -> None:
+    """The cells that touch the region reach up to one cell beyond it. The margin
+    used to be the project buffer alone, so with a small buffer the edge cells of
+    a 200 m-1 km lattice (or a coarse fishnet) hung off the clip and failed."""
+    import shapely.geometry
+    import shapely.wkb
+
+    from ghsci.loaders.builtins.raster_grid import RasterGridLoader
+    from ghsci.loaders.builtins.region import REGION_SOURCE_RECORD_REF
+
+    clip = tmp_path / "clip.tif"
+    clip.write_bytes(b"fake-geotiff")
+    seen: dict[str, tuple[float, float, float, float]] = {}
+
+    def fake_fetch(spec: Any, bbox: Any, *_a: Any, **_kw: Any) -> Path:
+        seen["bbox"] = bbox
+        return clip
+
+    monkeypatch.setattr(pf, "fetch_population_raster", fake_fetch)
+    region = SimpleNamespace(
+        batch=SimpleNamespace(
+            features=[
+                SimpleNamespace(
+                    source_record_ref=REGION_SOURCE_RECORD_REF,
+                    geometry_wkb_hex=shapely.wkb.dumps(
+                        shapely.geometry.box(*_AOI)
+                    ).hex(),
+                    attributes_json={"country_code": "ES"},
+                )
+            ]
+        )
+    )
+    params = {
+        "feature_type_id": "x",
+        "fetch": {"provider": "ghsl", "year": 2024},
+        "fetch_cache_dir": str(tmp_path),
+        **grain,
+    }
+    RasterGridLoader.resolve_runtime_params(params, {"region": region})
+
+    assert seen["bbox"] == pf.pad_bbox(_AOI, margin_m)

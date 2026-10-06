@@ -179,6 +179,32 @@ def nearest_ghsl_epoch(year: int) -> int:
     return min(_GHSL_EPOCHS, key=lambda e: (abs(e - clamped), e))
 
 
+def pad_bbox(
+    bbox: tuple[float, float, float, float], margin_m: float
+) -> tuple[float, float, float, float]:
+    """``bbox`` (lon/lat) grown by at least ``margin_m`` metres on every side.
+
+    The degrees are sized at the bbox's most poleward edge for longitude and at the
+    equator for latitude, where a degree is shortest, so the margin is never short;
+    it over-pads slightly instead. Clamped to the globe."""
+    import math
+
+    if margin_m <= 0:
+        return bbox
+    min_lon, min_lat, max_lon, max_lat = bbox
+    # Slightly under the true shortest metres per degree (110,574 m of latitude and
+    # 111,319 m of longitude, both at the equator), so the margin errs long.
+    d_lat = margin_m / 110_570.0
+    poleward = min(89.0, max(abs(min_lat), abs(max_lat)) + d_lat)
+    d_lon = margin_m / (111_300.0 * math.cos(math.radians(poleward)))
+    return (
+        max(-180.0, min_lon - d_lon),
+        max(-90.0, min_lat - d_lat),
+        min(180.0, max_lon + d_lon),
+        min(90.0, max_lat + d_lat),
+    )
+
+
 def bbox_key(bbox: tuple[float, float, float, float]) -> str:
     """Stable short cache key for an AOI bbox (6-decimal rounding -> sha256)."""
     return tagged_digest("aoi_bbox", *(f"{c:.6f}" for c in bbox))[:12]
@@ -555,6 +581,7 @@ __all__ = [
     "fetch_population_raster",
     "fetch_revision",
     "ghsl_bounds",
+    "pad_bbox",
     "ghsl_tile_url",
     "ghsl_tiles_for_bbox",
     "nearest_ghsl_epoch",

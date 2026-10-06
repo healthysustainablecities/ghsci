@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import math
 from pathlib import Path
+from typing import Any
 from uuid import uuid4
 
 import numpy as np
@@ -99,10 +100,45 @@ def test_partial_edge_block_inside_analysis_region_raises_as_extent_failure() ->
 
 
 def test_partial_edge_block_outside_analysis_region_does_not_raise() -> None:
-    """A buffer cell hanging off the raster is not a provisioning failure."""
+    """A buffer cell hanging off the raster is not a provisioning failure. It is
+    unknown, though: half the cell was never modelled, so the covered half's sum is
+    not the cell's value (it used to be stored as one, flagged ok, and painted low).
+    The covered sum is still reported as ``valid_value`` so conservation holds."""
     got = _alloc([[1.0, 2.0]], shape=(2, 2), overlap=0.0)
-    assert got.value == 3.0
+    assert got.value is None
+    assert got.valid_value == 3.0
     assert got.outside_pixels == 2
+
+
+def test_partial_edge_block_with_nodata_outside_analysis_region_is_unknown() -> None:
+    got = _alloc([[1.0, -200.0]], shape=(2, 2), overlap=0.0, policy="zero")
+    assert got.value is None
+    assert got.valid_value == 1.0
+
+
+def test_off_frame_buffer_cell_hanging_off_the_raster_is_unknown_too() -> None:
+    """The coverage-fraction twin of the rule above."""
+    from shapely.geometry import box
+
+    from ghsci.loaders.builtins._grid_allocation import _resolve_off_frame_cell
+
+    def resolve(overlap: float) -> Any:
+        return _resolve_off_frame_cell(
+            value=3.0,
+            valid_area=2.0,
+            cell_raster=box(0, 0, 2, 2),
+            raster_extent=box(0, 0, 2, 1),  # the raster ends halfway through the cell
+            pixel_area=1.0,
+            analysis_overlap=overlap,
+            record_ref="g_test_0_0",
+            params=_params("zero"),
+        )
+
+    got = resolve(0.0)
+    assert got.value is None
+    assert got.valid_value == 3.0
+    with pytest.raises(ValueError, match="beyond the source raster's extent"):
+        resolve(0.5)
 
 
 def test_wholly_uncovered_buffer_cell_is_unknown_not_dropped() -> None:
