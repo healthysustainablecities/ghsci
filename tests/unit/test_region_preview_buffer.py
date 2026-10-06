@@ -11,6 +11,7 @@ import pytest
 import shapely.geometry
 
 from ghsci.api.region_service import RegionPreviewRequest, preview_region
+from ghsci.loaders.builtins._grid_allocation import MAX_MATERIALIZED_GRID_CELLS
 
 
 def _request(buffer_m: float) -> RegionPreviewRequest:
@@ -66,6 +67,9 @@ def test_preview_warns_when_the_grain_would_bust_the_ceiling() -> None:
     request = _request(0.0).model_copy(update={"grid_size_m": 5.0})
     summary = preview_region(request, geocoder=None, deployment=None)
     assert summary.estimated_grid_cells is not None
-    assert summary.estimated_grid_cells > 250_000
+    assert summary.estimated_grid_cells > MAX_MATERIALIZED_GRID_CELLS
     assert summary.grid_cell_warning is not None
-    assert "ceiling" in summary.grid_cell_warning
+    # Plain words, with the numbers (the wording itself is pinned in
+    # test_region_grid_warning.py).
+    assert summary.grid_cell_warning.startswith("At 5 m, this region would have about")
+    assert f"The limit is {MAX_MATERIALIZED_GRID_CELLS:,}" in summary.grid_cell_warning
