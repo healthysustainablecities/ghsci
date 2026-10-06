@@ -145,12 +145,11 @@ test('expanding a source reveals CRS, extent, citation — and exactly one map',
 	await expect.element(screen.getByText('EPSG:4326')).not.toBeInTheDocument();
 });
 
-test('shows the vintage that was fetched, and what was asked for when it differs', async () => {
+test('shows the vintage that was fetched, and the project target year when it differs', async () => {
 	const fetched = {
 		...sampleItem,
 		vintage: {
 			year: 2025,
-			requested_year: 2026,
 			projection: true,
 			release: 'R2023A',
 			variant: null,
@@ -158,10 +157,18 @@ test('shows the vintage that was fetched, and what was asked for when it differs
 		}
 	};
 	get.mockResolvedValue({ data: { items: [fetched] }, error: undefined });
+	// The year asked for is the project's own, not something recorded on the run.
+	projectStore.config.target_year = 2026;
 	const screen = await render(Harness, { client: new QueryClient() });
 	await screen.getByRole('button', { name: /WorldPop 100m population/ }).click();
 	await expect.element(screen.getByText('Vintage used')).toBeInTheDocument();
-	await expect.element(screen.getByText('2025 (projection) · asked for 2026')).toBeInTheDocument();
+	await expect
+		.element(screen.getByText('2025 (projection) · target year 2026'))
+		.toBeInTheDocument();
+
+	// A project whose target year IS the vintage used has nothing to explain.
+	projectStore.config.target_year = 2025;
+	await expect.element(screen.getByText('2025 (projection)', { exact: true })).toBeInTheDocument();
 });
 
 test('an uploaded raster has no vintage cell', async () => {

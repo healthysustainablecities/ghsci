@@ -1901,6 +1901,32 @@ def test_an_upload_is_cited_as_a_dataset_only_when_the_file_is_that_dataset(
 
 
 @pytest.mark.unit
+def test_a_certification_that_promises_nothing_proves_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``certification_mismatch`` finds no mismatch when nothing was promised, which is
+    not proof: a dataset that declares neither a CRS nor a pixel size is never cited as
+    verified."""
+    import dataclasses
+
+    import ghsci.loaders.builtins.raster_grid as raster_grid
+
+    census = tmp_path / "census.tif"
+    _make_synthetic_raster(census, pixels=np.full((4, 4), 10.0, dtype="float32"))
+    vague = dataclasses.replace(
+        raster_grid.get_population_dataset("ghs_pop_2023a"),
+        expected_crs=None,
+        expected_resolution=None,
+    )
+    monkeypatch.setattr(raster_grid, "get_population_dataset", lambda _id: vague)
+    params = RasterGridLoaderParams.model_validate(
+        _count_params(census, dataset_id="ghs_pop_2023a")
+    )
+
+    assert RasterGridLoader._certified(params, None) is False
+
+
+@pytest.mark.unit
 def test_raster_pixels_does_not_forgive_a_pixel_of_missing_region(
     tmp_path: Path,
 ) -> None:

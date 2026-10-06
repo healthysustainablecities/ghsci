@@ -922,6 +922,11 @@ class RasterGridLoader:
 
         try:
             certification = get_population_dataset(params.dataset_id)
+            if (
+                certification.expected_crs is None
+                and certification.expected_resolution is None
+            ):
+                return False  # promises nothing about the file: nothing to prove
             with rasterio.open(params.source_path) as src:
                 mismatch = certification_mismatch(
                     certification, str(src.crs), src.transform

@@ -1136,7 +1136,7 @@ def test_a_download_in_another_crs_is_refused(
             2026,
             "R2025A (2015-2030)",
             "worldpop_r2025a",
-            False,
+            None,
         ),
         # Unconstrained stops at 2020 and is a different release, cited as itself.
         (
@@ -1144,14 +1144,14 @@ def test_a_download_in_another_crs_is_refused(
             2020,
             "2000-2020 UN-adjusted",
             "worldpop_unadj_2000_2020",
-            False,
+            None,
         ),
         (
             {"provider": "worldpop", "year": 1990},
             2015,
             "R2025A (2015-2030)",
             "worldpop_r2025a",
-            False,
+            None,
         ),
     ],
 )
@@ -1160,8 +1160,10 @@ def test_a_fetch_request_resolves_to_the_vintage_it_will_return(
     year: int,
     release: str,
     dataset_id: str,
-    projection: bool,
+    projection: bool | None,
 ) -> None:
+    """``projection`` is GHSL's to say (2025 and 2030 are); WorldPop does not, so it is
+    unknown (None), not "no"."""
     product = pf.resolve_fetch_product(PopulationFetchSpec(**request_spec))
 
     assert (product["year"], product["release"]) == (year, release)
@@ -1235,12 +1237,15 @@ def test_a_fetch_records_the_product_it_resolved_to_and_is_certified_as_it(
     assert resolved["dataset_id"] == "worldpop_unadj_2000_2020"
     assert resolved["fetch_resolved"]["year"] == 2020
     source = RasterGridLoader._population_source(  # noqa: SLF001
-        RasterGridLoaderParams.model_validate(resolved)
+        RasterGridLoaderParams.model_validate(resolved), None
     )
-    assert source["fetch"]["requested_year"] == 2026
-    assert source["warnings"] == [
-        "the project's target year is 2026; the nearest vintage of this product is 2020"
-    ]
+    # What was read, not what was asked for (the request is the project's own and is
+    # not recorded: a reused run would keep a stale one).
+    assert source["fetch"]["year"] == 2020
+    assert "requested_year" not in source["fetch"]
+    assert source["dataset_id"] == "worldpop_unadj_2000_2020"
+    assert source["certified"] is True
+    assert source["warnings"] == []
 
 
 @pytest.mark.unit

@@ -26,7 +26,9 @@ def test_stage_spans_preserve_apply_behavior(monkeypatch, failure: bool) -> None
     monkeypatch.setattr(
         apply, "_apply_features", Mock(return_value=(["id"], features, False, []))
     )
-    monkeypatch.setattr(apply, "_retire_dependents_of_retired_features", Mock())
+    monkeypatch.setattr(
+        apply, "_retire_dependents_of_retired_features", Mock(return_value=[])
+    )
     monkeypatch.setattr(
         apply, "_apply_observations", Mock(return_value=(observations, False))
     )
