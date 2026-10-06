@@ -20,8 +20,11 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from ghsci._hashing import canonical_digest
+from ghsci.catalog.resolution import resolve_source_selection
+from ghsci.indicators.methodology import DEFAULT_METHODOLOGY
 from ghsci.launch.fingerprints import AnalysisFingerprints
 from ghsci.settings import ProjectConfig
+from ghsci.settings.accessibility import AccessScoresConfig, OpenSpaceConfig
 from ghsci.settings.draft import project_config_from_stored_json
 from ghsci.storage.errors import DbConnectionClosedError, DbLockedError
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId
@@ -113,6 +116,22 @@ _MISSING_REASON: dict[str, AnalysisReasonCode] = {
 }
 
 
+def _population_fetch_revision(config: ProjectConfig) -> int | None:
+    """The revision of the population fetch this project resolves to, when it is not
+    the original (see ``_population_fetch.fetch_revision``); ``None`` otherwise, so
+    uploads and untouched providers keep the digest they always had."""
+    from ghsci.loaders.builtins._population_fetch import fetch_revision
+
+    try:
+        fetch = resolve_source_selection(config.sources.population).params.get("fetch")
+    except Exception:  # noqa: BLE001 - an unresolvable source has no fetch to version
+        return None
+    revision = fetch_revision(
+        fetch.get("provider") if isinstance(fetch, dict) else None
+    )
+    return revision if revision > 1 else None
+
+
 class AnalysisStateService:
     """Computes analysis state from the draft plus workflow publications."""
 
@@ -158,10 +177,22 @@ class AnalysisStateService:
             "sample_points": _model_dict(config.sample_points),
             "poi": _model_dict(config.poi),
         }
-        indicator_payload = {
+        # Everything below changes what a run produces, and was missing: switching
+        # the science version or the open-space filter left both phases "current".
+        # Added only when not the default, so every existing project (all default)
+        # keeps the digest it has and is not flagged out of date by this change.
+        if config.methodology != DEFAULT_METHODOLOGY:
+            map_payload["methodology"] = config.methodology
+        if config.open_space != OpenSpaceConfig():
+            map_payload["open_space"] = _model_dict(config.open_space)
+        if (revision := _population_fetch_revision(config)) is not None:
+            map_payload["population_fetch_revision"] = revision
+        indicator_payload: dict[str, Any] = {
             "map_layers": map_payload,
             "indicators": _model_dict(config.indicators),
         }
+        if config.access_scores != AccessScoresConfig():
+            indicator_payload["access_scores"] = _model_dict(config.access_scores)
         return AnalysisFingerprints(
             map_layers=canonical_digest(map_payload),
             indicators=canonical_digest(indicator_payload),

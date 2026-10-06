@@ -114,6 +114,21 @@ _GHSL_TILE_M = 1_000_000.0
 _GHSL_GRID_X0 = -18_041_000.0  # west edge of column 1
 _GHSL_GRID_Y0 = 9_000_000.0  # north edge of row 1
 
+# What each provider's fetch returns, as a revision. Bump it when the SAME request
+# starts returning DIFFERENT DATA (another product, grid, clip rule or coverage), so
+# a project built on the old data shows as out of date instead of "current".
+# Revision 1 is every provider's original behaviour and is never part of a project's
+# freshness fingerprint, so only providers that moved are flagged.
+#   ghsl 2: the native 100 m World Mollweide tiles replaced the 3 arc-second WGS84 ones.
+_FETCH_REVISION: dict[str, int] = {"ghsl": 2, "worldpop": 1}
+
+
+def fetch_revision(provider: str | None) -> int:
+    """The revision of ``provider``'s fetch; 1 for a provider that never moved or an
+    unknown one."""
+    return _FETCH_REVISION.get(provider or "", 1)
+
+
 # GHSL GHS-POP R2023A published epochs (5-year; 2025/2030 are projection
 # products). Used by the GHSL fetch.
 _GHSL_EPOCHS: tuple[int, ...] = (
@@ -538,6 +553,7 @@ __all__ = [
     "alpha2_to_alpha3",
     "bbox_key",
     "fetch_population_raster",
+    "fetch_revision",
     "ghsl_bounds",
     "ghsl_tile_url",
     "ghsl_tiles_for_bbox",
