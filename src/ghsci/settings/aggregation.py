@@ -34,7 +34,7 @@ _CONFIG = ConfigDict(extra="forbid", use_attribute_docstrings=True)
 
 
 class RegularGridAggregation(BaseModel):
-    """A uniform metric fishnet, built per project (the default)."""
+    """A uniform metric fishnet, built per project."""
 
     model_config = _CONFIG
 
@@ -56,7 +56,7 @@ class RegularGridAggregation(BaseModel):
 
 
 class CanonicalGridAggregation(BaseModel):
-    """The registered, content-addressed lattice of record (ADR 0002)."""
+    """The registered, content-addressed lattice of record (ADR 0002); the default."""
 
     model_config = _CONFIG
 

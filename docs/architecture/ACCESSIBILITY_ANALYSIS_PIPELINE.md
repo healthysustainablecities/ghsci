@@ -218,10 +218,15 @@ publishing for those modes at all.
 
 ## Configuration
 
-New projects default to a 100 m `metric_regular` grid. Population counts are
-allocated fractionally and mass-conservingly. `canonical` remains available
-when a governed global lattice is required; `raster_pixels` is an explicit
-compatibility choice whose spatial support is tied to the selected raster.
+New projects default to the Standard grid: `canonical`, the global
+`g1_mollweide_100m` lattice. A population source congruent with it (GHS-POP
+at 100 m) is summed exactly per cell; any other source is allocated by
+coverage fraction, mass-conservingly. `metric_regular` (custom fishnet) builds
+a project-local grid of any cell size in a metric CRS; `raster_pixels` is an
+explicit compatibility choice whose spatial support is tied to the selected
+raster. Drafts saved before this default changed that never chose a grid keep
+the fishnet they always ran on (storage migration `global/0002`, Postgres
+`0017`).
 
 `street_network.profile` selects the routable mode. `sample_points` configures
 only the specialised pedestrian/walkability support; it has no effect on the

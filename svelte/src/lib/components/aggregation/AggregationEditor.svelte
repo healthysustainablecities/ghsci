@@ -22,9 +22,11 @@
 	// backend union makes unrepresentable).
 	$effect(() => {
 		const cfg = projectStore.config;
-		if (!cfg.aggregation) cfg.aggregation = { method: 'metric_regular', grid_size_m: 100 };
+		if (!cfg.aggregation) {
+			cfg.aggregation = { method: 'canonical', active_grid_name: 'g1_mollweide_100m' };
+		}
 		const agg = cfg.aggregation;
-		if (!agg.method) agg.method = 'metric_regular';
+		if (!agg.method) agg.method = 'canonical';
 		if (agg.method === 'metric_regular' && agg.grid_size_m == null) {
 			agg.grid_size_m = 100;
 		}

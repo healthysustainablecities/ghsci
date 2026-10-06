@@ -52,12 +52,23 @@ async function mount() {
 	return await render(Harness, { editor: AggregationEditor, client: new QueryClient() });
 }
 
-test('seeds the backend default: a 100 m regular metric grid', async () => {
-	await mount();
+test('seeds the backend default: the Standard grid at 100 m', async () => {
+	const screen = await mount();
+	await expect.element(screen.getByLabelText('Grid method')).toHaveValue('canonical');
 	await vi.waitFor(() => {
-		expect(projectStore.config.aggregation?.method).toBe('metric_regular');
-		expect(projectStore.config.aggregation?.grid_size_m).toBe(100);
+		expect(projectStore.config.aggregation?.method).toBe('canonical');
+		expect(projectStore.config.aggregation?.active_grid_name).toBe('g1_mollweide_100m');
+		expect(projectStore.config.aggregation?.grid_size_m ?? null).toBeNull();
 	});
+});
+
+test('a draft pinned to the fishnet keeps it', async () => {
+	// What storage migration global/0002 writes into drafts that never chose a
+	// grid: the page must show that choice, not the new default.
+	projectStore.config.aggregation = { method: 'metric_regular' };
+	const screen = await mount();
+	await expect.element(screen.getByLabelText('Grid method')).toHaveValue('metric_regular');
+	await vi.waitFor(() => expect(projectStore.config.aggregation?.grid_size_m).toBe(100));
 });
 
 test('canonical receives the registered default lattice and clears the grain', async () => {

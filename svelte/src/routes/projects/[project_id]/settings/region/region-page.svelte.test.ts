@@ -4,12 +4,22 @@ import { QueryClient } from '@tanstack/svelte-query';
 
 // Controllable POST, routed by path (the page talks to three endpoints now).
 const { post } = vi.hoisted(() => ({ post: vi.fn() }));
+// The grid catalog the page resolves the Standard grid's grain from.
+const GRIDS = vi.hoisted(() => ({
+	items: [{ name: 'g1_mollweide_100m', cell_size_m: 100, crs: 'ESRI:54009' }]
+}));
 vi.mock('#lib/api/client.js', () => ({
 	api: {
 		POST: post,
 		// autosave PUT + hydrate GET must never hit the real network.
 		PUT: vi.fn().mockResolvedValue({ error: undefined }),
-		GET: vi.fn().mockResolvedValue({ data: undefined, error: undefined, response: { status: 200 } })
+		GET: vi.fn().mockImplementation((path: string) =>
+			Promise.resolve({
+				data: path === '/api/v1/catalog/grids' ? GRIDS : undefined,
+				error: undefined,
+				response: { status: 200 }
+			})
+		)
 	}
 }));
 // Stub the map so the page renders without MapLibre/WebGL or terra-draw.
@@ -434,10 +444,10 @@ test('the grid ceiling is checked at the project grain, not the API default', as
 });
 
 test('an unconfigured grain is checked at the backend default, not skipped', async () => {
-	// `defaultProjectDraft()` seeds no aggregation section, so this is the normal
-	// state of a project that has never opened that tab. The run would use
-	// `RegularGridAggregation()` — metric_regular at 100 m — and a region too big
-	// for it must be said here rather than discovered when preparation refuses.
+	// `defaultProjectDraft()` seeds no aggregation section, so a draft created
+	// outside `create()` reaches this page without one. The run would use the
+	// backend default — the Standard grid at 100 m — and a region too big for it
+	// must be said here rather than discovered when preparation refuses.
 	post.mockImplementation((path: string, init?: { body?: Record<string, unknown> }) => {
 		if (path !== '/api/v1/regions/preview') {
 			return Promise.resolve({ data: { candidates: [], filtered_out: 0 }, error: undefined });

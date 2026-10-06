@@ -128,10 +128,9 @@ def las_palmas_template(*, codename: str = LAS_PALMAS_CODENAME) -> ProjectConfig
             buffer_m=5000.0,
         ),
         metric_crs=CRSReference(id="EPSG:5635"),
-        # Explicit pin, byte-identical to today's default (so the identifying
-        # config hash does not move): the example's bundled R2022A tile carries
-        # no certified ``dataset_id``, so it must stay on the metric fishnet
-        # even if the product's new-project default becomes canonical.
+        # Explicit pin (so the identifying config hash does not move): the
+        # example's bundled R2022A tile carries no certified ``dataset_id``, so
+        # it stays on the metric fishnet although the default is canonical.
         aggregation=RegularGridAggregation(),
         street_network=StreetNetworkConfig(),
         sample_points=SamplePointsConfig(
@@ -161,7 +160,7 @@ def las_palmas_template(*, codename: str = LAS_PALMAS_CODENAME) -> ProjectConfig
                     # ``"error"`` precisely so nobody inherits the assumption by
                     # accident. Cited: JRC GHSL Data Package 2023.
                     "nodata_policy": "zero",
-                    # Same rule, same reason: the default aggregation is
+                    # Same rule, same reason: the aggregation pinned above is
                     # ``metric_regular``, whose fractional area-weighted sum is
                     # only defined for extensive counts, so the params validator
                     # requires this explicitly. GHS-POP is a count surface (the
