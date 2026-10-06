@@ -5,7 +5,7 @@
 .PHONY: help
 .PHONY: test-decorator test-unit test-contract test-integration test-network test-e2e
 .PHONY: test-fast test-pre-merge test-all test-perf test-perf-compare test-perf-certify test-perf-certify-compare test-perf-certify-apply
-.PHONY: lint type-check install-dev py shell build-previews reset-data rebaseline
+.PHONY: lint type-check install-dev py shell build-previews reset-data rebaseline clean-test-schemas
 .PHONY: build dev run stop mail-dev migration-checksums dump-openapi generate-api test-web-e2e check-api-port
 .PHONY: network-deployment-preflight network-recovery-drill network-deployment-gate
 
@@ -48,6 +48,7 @@ help:
 	@echo "  lint             ruff + check formatting"
 	@echo "  type-check       mypy"
 	@echo "  build-previews   regenerate the checked-in template previews"
+	@echo "  clean-test-schemas  drop the schemas killed test runs left in the Postgres test database"
 	@echo "  network-deployment-gate  host capacity preflight + parent-death drill"
 	@echo "  install-dev      pip install -e .[test]"
 	@echo ""
@@ -252,6 +253,14 @@ beta-report:
 # A table with data in it means a real numbered migration, or `reset-data`.
 rebaseline:
 	@$(PY) -m ghsci.storage.sqlite.rebaseline $(REBASELINE_ARGS)
+
+# Drop the Postgres schemas a KILLED test run left behind: its teardown never ran,
+# and four schemas per test stay until something removes them. Every run already
+# does this once at the start; this is for doing it by hand. Touches only the
+# names the fixtures generate, and nothing while another connection is open on the
+# test database.
+clean-test-schemas:
+	@$(PY) -m tests._support.schema_sweep
 
 # Offline PHYSICAL reset — delete ALL persisted storage (global DB file, project
 # DBs, artifacts, downloads, scratch, staging, uploads, lineage) while the API +
