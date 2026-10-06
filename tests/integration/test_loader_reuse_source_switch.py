@@ -60,7 +60,14 @@ def backends(
         )
 
 
-def _apply(backends: tuple[Any, Any, ProjectId], raster: Path, scratch: Path) -> None:
+def _apply(
+    backends: tuple[Any, Any, ProjectId],
+    raster: Path,
+    scratch: Path,
+    *,
+    bbox: tuple[float, float, float, float] = _BBOX,
+    expect: str = "succeeded",
+) -> None:
     global_backend, project_backend, project_id = backends
     config = make_project_config(
         name="source switch",
@@ -82,11 +89,11 @@ def _apply(backends: tuple[Any, Any, ProjectId], raster: Path, scratch: Path) ->
         seeded=seed_real_chain_backend(project_backend),
         raster_path=raster,
         scratch_dir=scratch,
-        bbox=_BBOX,
+        bbox=bbox,
         with_indicator=False,
         raster_grid_params=_CANONICAL,
     ).run()
-    assert final.status == "succeeded"
+    assert final.status == expect
 
 
 def _population(project_backend: Any) -> dict[str, float | None]:
@@ -163,3 +170,37 @@ def test_the_data_page_describes_the_source_the_store_holds_after_a_return_trip(
     _apply(backends, source_a, tmp_path / "scratch-3")
 
     assert "a.tif" in current_files() and "b.tif" not in current_files()
+
+
+@pytest.mark.integration
+def test_a_reverted_region_after_a_failed_run_gets_its_cells_contained_again(
+    backends: tuple[Any, Any, ProjectId], tmp_path: Path
+) -> None:
+    """The grid's ``spatial_containment`` edges point at the analysis region. Editing
+    the region retires it (and the edges); a run that then FAILS inside the grid loader
+    leaves the edges unwritten; reverting the edit re-derives the region under a fresh
+    id. The grid loader's identity, cells and observations were all unchanged, so its
+    manifest "validated" and it was rehydrated: no edge to the new region was ever
+    written, the reporting scope read EMPTY, and every grid-grain result, map tile and
+    rollup that filters on it saw no cells, with the project reading "current".
+    """
+    from ghsci.indicators.reporting_scope import reporting_scope_feature_ids
+
+    _, project_backend, _ = backends
+    source = write_population_raster(tmp_path / "a.tif", base=1.0, **_RASTER)
+
+    _apply(backends, source, tmp_path / "scratch-1")
+    contained = reporting_scope_feature_ids(project_backend, "grid_cell")
+    assert contained, "the fixture must give the region some cells"
+
+    # A region that outruns the raster: the grid loader fails after the region committed.
+    _apply(
+        backends,
+        source,
+        tmp_path / "scratch-2",
+        bbox=(0.0, 0.0, 0.05, 0.05),
+        expect="failed",
+    )
+    _apply(backends, source, tmp_path / "scratch-3")
+
+    assert reporting_scope_feature_ids(project_backend, "grid_cell") == contained

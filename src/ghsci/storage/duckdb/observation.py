@@ -238,15 +238,27 @@ class DuckdbObservationRepository:
 
     def retire_current_for_retired_features(self) -> int:
         """Retire current observations whose feature row is no longer current;
-        returns the count (0 == zero-orphan invariant holds)."""
-        row = self._con.execute(
-            "UPDATE curated.observation "
-            "SET valid_to = ?, is_current = FALSE "
-            "WHERE is_current = TRUE "
-            "AND feature_id NOT IN "
-            "(SELECT id FROM curated.feature WHERE is_current = TRUE)",
-            [datetime.now(UTC)],
-        ).fetchone()
+        returns the count (0 == zero-orphan invariant holds). The generations of what
+        was retired move with it."""
+        with atomic(self._con):
+            moved = [
+                observation_term(type_slug, attribute_key)
+                for type_slug, attribute_key in self._con.execute(
+                    "SELECT DISTINCT f.type_slug, o.attribute_key "
+                    "FROM curated.observation o "
+                    "JOIN curated.feature f ON f.id = o.feature_id "
+                    "WHERE o.is_current = TRUE AND f.is_current = FALSE"
+                ).fetchall()
+            ]
+            row = self._con.execute(
+                "UPDATE curated.observation "
+                "SET valid_to = ?, is_current = FALSE "
+                "WHERE is_current = TRUE "
+                "AND feature_id NOT IN "
+                "(SELECT id FROM curated.feature WHERE is_current = TRUE)",
+                [datetime.now(UTC)],
+            ).fetchone()
+            bump_generations(self._con, moved)
         return int(row[0]) if row else 0
 
     def exists_current_observation(

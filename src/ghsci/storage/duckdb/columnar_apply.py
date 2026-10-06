@@ -33,6 +33,7 @@ from typing import Any
 from ghsci.loaders.columnar import ColumnarCuratedBatch, LiteRow
 from ghsci.storage.duckdb._shared import bulk_insert_arrow, retire_current_by_ids
 from ghsci.storage.duckdb.input_generation import (
+    GenerationTerm,
     bump_generations,
     feature_term,
     observation_term,
@@ -100,13 +101,44 @@ def _validate_feature_ids_current_bulk(con: Any, ids: list[str], entity: str) ->
 
 def _retire_dependents_of_retired_features(
     con: Any, retired_ids: list[str], now: datetime
-) -> None:
+) -> list[GenerationTerm]:
     """Retire current observations and relationships referencing features this
-    batch just retired. Scoped: cost follows the batch, not project history."""
+    batch just retired. Scoped: cost follows the batch, not project history.
+
+    Returns the generation terms those retirements move. The caller bumps them: rows
+    that stop being current are a change like any other, and the batch's own terms do
+    not name them (the region loader retires a region, and with it the grid's
+    ``spatial_containment`` edges, which are the grid loader's relationship scope). An
+    unbumped retirement left every digest of those edges unchanged, so a loader whose
+    manifest recorded them was rehydrated over edges that no longer existed."""
     if not retired_ids:
-        return
+        return []
     _register_ids(con, "_retired_feat_ids", retired_ids)
     try:
+        # Read BEFORE the updates: afterwards the rows no longer match.
+        moved: list[GenerationTerm] = [
+            observation_term(type_slug, attribute_key)
+            for type_slug, attribute_key in con.execute(
+                "SELECT DISTINCT f.type_slug, o.attribute_key "
+                "FROM curated.observation o "
+                "JOIN curated.feature f ON f.id = o.feature_id "
+                "WHERE o.is_current = TRUE AND o.feature_id IN "
+                "(SELECT CAST(id AS UUID) FROM _retired_feat_ids)"
+            ).fetchall()
+        ]
+        moved += [
+            relationship_term(child_type_slug, kind)
+            for child_type_slug, kind in con.execute(
+                "SELECT DISTINCT cf.type_slug, r.relationship_kind "
+                "FROM curated.feature_relationship r "
+                "JOIN curated.feature cf ON cf.id = r.child_feature_id "
+                "WHERE r.is_current = TRUE AND r.scenario_id IS NULL AND ("
+                " r.parent_feature_id IN "
+                "  (SELECT CAST(id AS UUID) FROM _retired_feat_ids)"
+                " OR r.child_feature_id IN "
+                "  (SELECT CAST(id AS UUID) FROM _retired_feat_ids))"
+            ).fetchall()
+        ]
         con.execute(
             "UPDATE curated.observation SET valid_to = ?, is_current = FALSE "
             "WHERE is_current = TRUE AND feature_id IN "
@@ -124,6 +156,7 @@ def _retire_dependents_of_retired_features(
         )
     finally:
         con.unregister("_retired_feat_ids")
+    return moved
 
 
 def apply_columnar_batch(con: Any, batch: ColumnarCuratedBatch) -> dict[str, list[Any]]:
@@ -139,7 +172,7 @@ def apply_columnar_batch(con: Any, batch: ColumnarCuratedBatch) -> dict[str, lis
         # size; within one transaction the only rows they could ever catch are
         # this batch's own retirements (earlier applies swept their own, and
         # the startup reconcile audits the residue).
-        _retire_dependents_of_retired_features(con, retired_ids, now)
+        dependent_terms = _retire_dependents_of_retired_features(con, retired_ids, now)
         applied_obs, observations_changed = _apply_observations(
             con, batch, applied_ids, now
         )
@@ -148,7 +181,7 @@ def apply_columnar_batch(con: Any, batch: ColumnarCuratedBatch) -> dict[str, lis
         )
         # A generation moves only when its rows did: an unchanged re-apply must
         # leave the indicators' reuse keys alone.
-        generation_terms = []
+        generation_terms: list[GenerationTerm] = list(dependent_terms)
         if features_changed:
             generation_terms.append(feature_term(batch.features.type_slug))
         if observations_changed:

@@ -31,7 +31,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from ghsci._params import validate_params
 from ghsci.domain import SourceUpdateMode
@@ -69,10 +69,12 @@ from ghsci.storage.ids import (
 
 _log = logging.getLogger(__name__)
 
-# Observation digests ride in the manifest's digest map (no schema change, so both
-# storage engines get them): ``observation:<feature type>:<attribute key>``. A key
-# may itself contain ":", so parse with ``split(":", 2)``.
+# Observation and relationship digests ride in the manifest's digest map (no schema
+# change, so both storage engines get them): ``observation:<feature type>:<attribute
+# key>`` and ``relationship:<child feature type>:<kind>``. A key may itself contain
+# ":", so parse with ``split(":", 2)``.
 _OBSERVATION_DIGEST_PREFIX = "observation:"
+_RELATIONSHIP_DIGEST_PREFIX = "relationship:"
 
 
 def _observation_pairs(batch: Any, columnar: bool) -> set[tuple[str, str]] | None:
@@ -91,6 +93,26 @@ def _observation_pairs(batch: Any, columnar: bool) -> set[tuple[str, str]] | Non
         if type_slug is None:
             return None
         pairs.add((type_slug, observation.attribute_key))
+    return pairs
+
+
+def _relationship_pairs(batch: Any, columnar: bool) -> set[tuple[str, str]] | None:
+    """``(child feature type, relationship kind)`` of every relationship ``batch``
+    wrote (the scope a relationship generation is kept for), or ``None`` when a child's
+    type cannot be resolved from the batch itself."""
+    if columnar:
+        return (
+            {(batch.features.type_slug, batch.relationships.relationship_kind)}
+            if batch.n_relationships
+            else set()
+        )
+    type_of = {f.id: f.type_slug for f in batch.features}
+    pairs: set[tuple[str, str]] = set()
+    for relationship in batch.relationships:
+        type_slug = type_of.get(relationship.child_feature_id)
+        if type_slug is None:
+            return None
+        pairs.add((type_slug, relationship.relationship_kind))
     return pairs
 
 
@@ -589,6 +611,17 @@ class LoaderRunner:
                         attribute_key=attribute_key, feature_type_slug=type_slug
                     )
                 )
+            # The same for the edges: the grid's containment edges point at the REGION,
+            # and a region that was edited and reverted is re-derived under a fresh id,
+            # which retires them without touching a cell or an observation.
+            for type_slug, kind in sorted(
+                _relationship_pairs(batch, isinstance(batch, _Col)) or ()
+            ):
+                digests[f"{_RELATIONSHIP_DIGEST_PREFIX}{type_slug}:{kind}"] = (
+                    self._backend.feature_relationship.digest_current_relationship_lineage(
+                        relationship_kind=cast(Any, kind), child_type_slug=type_slug
+                    )
+                )
             self._backend.loader_manifest.commit_manifest(
                 LoaderOutputManifest(
                     ingestion_run_id=str(ingestion_run_id),
@@ -792,6 +825,11 @@ class LoaderRunner:
                     _, type_slug, attribute_key = key.split(":", 2)
                     current = self._backend.observation.digest_current_observations(
                         attribute_key=attribute_key, feature_type_slug=type_slug
+                    )
+                elif key.startswith(_RELATIONSHIP_DIGEST_PREFIX):
+                    _, type_slug, kind = key.split(":", 2)
+                    current = self._backend.feature_relationship.digest_current_relationship_lineage(
+                        relationship_kind=cast(Any, kind), child_type_slug=type_slug
                     )
                 else:
                     type_slug = key

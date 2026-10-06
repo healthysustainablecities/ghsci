@@ -205,7 +205,19 @@ class PostgresObservationRepository:
         when the inner set contains a NULL, and an anti-join is the shape the
         planner can drive from the index either way.
         """
-        with self._connections.connection() as conn:
+        with self._connections.unit_of_work(), self._connections.connection() as conn:
+            # The generations of what is retired move with it (read before the update:
+            # afterwards the rows no longer match).
+            moved = [
+                observation_term(type_slug, attribute_key)
+                for type_slug, attribute_key in conn.execute(
+                    "SELECT DISTINCT f.type_slug, o.attribute_key FROM observation o "
+                    "JOIN feature f ON f.project_id = o.project_id "
+                    "  AND f.id = o.feature_id "
+                    "WHERE o.project_id = %s AND o.is_current AND NOT f.is_current",
+                    (self._project_id,),
+                ).fetchall()
+            ]
             cur = conn.execute(
                 "UPDATE observation o SET valid_to = %s, is_current = false "
                 "WHERE o.project_id = %s AND o.is_current AND NOT EXISTS ("
@@ -214,6 +226,7 @@ class PostgresObservationRepository:
                 ")",
                 (datetime.now(UTC), self._project_id),
             )
+            bump_generations(conn, self._project_id, moved)
             return int(cur.rowcount or 0)
 
     # -- reads -------------------------------------------------------
