@@ -219,6 +219,28 @@ def test_a_fetch_that_started_returning_other_data_flags_its_projects(
 
 
 @pytest.mark.unit
+def test_an_upload_beside_a_fetch_preset_is_not_versioned_with_the_fetch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The loader drops a preset's ``fetch`` whenever ``source_path`` is set, so the
+    raster read never came from the fetch: a revision of the fetch must not flag it
+    (it did, and would on every future bump)."""
+    from ghsci.loaders.builtins import _population_fetch
+
+    beside = SourceSelection(
+        loader="raster_grid_loader",
+        preset="ghsl_ghs_pop_r2023a",
+        params={"source_path": "/uploads/turin.tif"},
+    )
+    before = _population_digests(beside)
+    monkeypatch.setattr(
+        _population_fetch, "_FETCH_REVISION", {"ghsl": 99, "worldpop": 99}
+    )
+
+    assert _population_digests(beside) == before
+
+
+@pytest.mark.unit
 def test_identical_aggregation_config_is_stable() -> None:
     """The digest is a change detector, not a nonce — equal configs, equal hash."""
     assert _digests(
