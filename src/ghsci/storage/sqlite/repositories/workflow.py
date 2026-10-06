@@ -69,7 +69,7 @@ _TASK_COLUMNS = (
 _TASK_SELECT = "t.*, p.performance_json AS performance_json"
 _ATTEMPT_COLUMNS = (
     "id, task_run_id, attempt_number, execution_token, process_boot_id, worker_pid, "
-    "status, heartbeat_at, started_at, completed_at, error, diagnostics_log_uri"
+    "status, started_at, completed_at, error, diagnostics_log_uri"
 )
 _OUTPUT_COLUMNS = (
     "id, project_id, scenario_id, scenario_key, phase_key, phase_version, "
@@ -676,7 +676,7 @@ class SqliteWorkflowRepository:
             number = int(row["n"]) if row is not None else 0
             self._con.execute(
                 f"INSERT INTO task_attempts ({_ATTEMPT_COLUMNS}) VALUES "
-                "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     to_uuid_text(attempt_id),
                     to_uuid_text(task_run_id),
@@ -685,7 +685,6 @@ class SqliteWorkflowRepository:
                     boot_id,
                     None,
                     "starting",
-                    None,
                     to_timestamp_text(now),
                     None,
                     None,
@@ -826,17 +825,6 @@ class SqliteWorkflowRepository:
                     None if requeue else to_timestamp_text(now),
                     to_uuid_text(task_run_id),
                 ),
-            )
-            == 1
-        )
-
-    def record_heartbeat(self, attempt_id: str, *, now: datetime) -> bool:
-        return (
-            execute(
-                self._con,
-                "UPDATE task_attempts SET heartbeat_at = ? WHERE id = ? "
-                "AND status IN ('starting', 'running')",
-                (to_timestamp_text(now), to_uuid_text(attempt_id)),
             )
             == 1
         )
@@ -1241,7 +1229,6 @@ def _to_attempt(row: Any) -> TaskAttemptRow:
         process_boot_id=row["process_boot_id"],
         worker_pid=row["worker_pid"],
         status=row["status"],
-        heartbeat_at=from_timestamp_text(row["heartbeat_at"]),
         started_at=from_timestamp_text(row["started_at"]),
         completed_at=from_timestamp_text(row["completed_at"]),
         error=row["error"],

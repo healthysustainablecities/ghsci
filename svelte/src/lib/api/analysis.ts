@@ -9,7 +9,6 @@ import type { components } from '#lib/api/schema.js';
 // Generated from the backend Pydantic models (openapi-typescript) instead of
 // hand-typed mirrors, so the frontend types can't drift from the API contract.
 export type AnalysisState = components['schemas']['AnalysisState'];
-export type AnalysisStatus = AnalysisState['overall_status'];
 
 export function analysisStateQuery(projectId: () => string) {
 	return createQuery(() => ({

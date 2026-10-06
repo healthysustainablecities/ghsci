@@ -42,7 +42,6 @@ from ghsci.storage.interfaces.identity import (
     OAuthAccount,
     OAuthProvider,
     OAuthTransaction,
-    SessionState,
     TotpCredential,
     UnknownInviteError,
     UnknownUserError,
@@ -1183,19 +1182,6 @@ class SqliteIdentityRepository:
             ),
         )
 
-    def set_session_state(
-        self,
-        id_hash: str,
-        *,
-        state: SessionState,
-        mfa_verified_at: datetime | None,
-    ) -> None:
-        execute(
-            self._con,
-            "UPDATE auth_session SET state = ?, mfa_verified_at = ? WHERE id = ?",
-            (state, to_timestamp_text(mfa_verified_at), id_hash),
-        )
-
     def record_mfa_verified(self, id_hash: str, at: datetime) -> None:
         execute(
             self._con,
@@ -1299,16 +1285,6 @@ class SqliteIdentityRepository:
         )
         return [_to_oauth_account(row) for row in rows]
 
-    def count_auth_methods(self, user_id: AuthUserId) -> int:
-        row = fetch_one(
-            self._con,
-            "SELECT (SELECT COUNT(*) FROM auth_oauth_account WHERE user_id = ?) "
-            "+ (SELECT CASE WHEN password_hash IS NULL THEN 0 ELSE 1 END "
-            "   FROM auth_user WHERE id = ?) AS n",
-            (to_uuid_text(user_id), to_uuid_text(user_id)),
-        )
-        return int(row["n"]) if row is not None and row["n"] is not None else 0
-
     # --- OAuth transactions (§4.6a) ----------------------------------
 
     def create_oauth_transaction(self, txn: OAuthTransaction) -> None:
@@ -1410,13 +1386,6 @@ class SqliteIdentityRepository:
                 (step, to_uuid_text(user_id), step),
             )
             return changed == 1
-
-    def delete_totp_credential(self, user_id: AuthUserId) -> None:
-        execute(
-            self._con,
-            "DELETE FROM auth_totp_credential WHERE user_id = ?",
-            (to_uuid_text(user_id),),
-        )
 
     def replace_recovery_codes(
         self,

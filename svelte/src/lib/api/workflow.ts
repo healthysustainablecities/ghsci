@@ -27,7 +27,6 @@ export type WorkflowStartRequest = {
 // svelte-check instead of silently disagreeing.
 export type WorkflowState = components['schemas']['WorkflowStateResponse'];
 export type WorkflowPhase = components['schemas']['PhaseSummary'];
-export type WorkflowTask = components['schemas']['TaskSummary'];
 
 /** Statuses after which nothing more will happen without another request. */
 const TERMINAL = new Set(['succeeded', 'failed', 'cancelled']);
