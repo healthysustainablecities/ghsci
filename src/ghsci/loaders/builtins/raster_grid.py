@@ -1024,8 +1024,10 @@ class RasterGridLoader:
             raise ValueError(
                 f"RasterGridLoader: source_path {source_path!r} is not a "
                 f"valid Cloud-Optimized GeoTIFF. Validator errors: "
-                f"{errors!r}. Set validate_as_cog=False to bypass this "
-                "check (only safe for casual / dev workflows)."
+                f"{errors!r}. Convert it first (gdal_translate -of COG in.tif "
+                "out.tif, GDAL 3.1 or later) and use the converted file; "
+                "validate_as_cog=False bypasses the check, but only for dev "
+                "workflows: a large raster that is not tiled is slow to read."
             )
 
 

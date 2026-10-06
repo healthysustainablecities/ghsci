@@ -213,9 +213,9 @@ def test_derive_pixel_geometry_is_in_4326(tmp_path: Path) -> None:
         pixel_size=1000.0,
         crs="EPSG:3857",
     )
-    # Region covers a tiny area near origin (in 4326). The pixel
-    # extends ~9° at the equator (1000 m × m → degrees roughly).
-    region_polygon = box(-1.0, -1.0, 1.0, 1.0)
+    # The 1 km pixel spans ~0.009° east/north of the origin; the region sits inside it
+    # (a region past the raster is refused: the grid would be a short count).
+    region_polygon = box(0.001, 0.001, 0.008, 0.008)
     p = RasterGridLoaderParams(source_path=str(src_tif), feature_type_id=str(uuid4()))
     ctx = _make_ctx(p.model_dump(), tmp_path)
     batch = RasterGridLoader().derive(
@@ -1731,3 +1731,129 @@ def test_stripe_height_aligns_to_block_height_and_covers_window(
         assert all(int(s.width) == 8 for _, s, _ in stripes)
         assert sum(int(s.height) for _, s, _ in stripes) == 8
         assert sum(d.shape[0] * d.shape[1] for d, _, _ in stripes) == 64
+
+
+# ---- a population count is never negative ------------------------------------
+
+
+def _count_params(src: Path, **extra: Any) -> dict[str, Any]:
+    return RasterGridLoaderParams(
+        source_path=str(src),
+        feature_type_id=str(uuid4()),
+        value_semantics="count",
+        **extra,
+    ).model_dump()
+
+
+@pytest.mark.unit
+def test_an_untagged_nodata_sentinel_in_a_count_raster_is_refused_not_summed(
+    tmp_path: Path,
+) -> None:
+    """One -9999 whose NoData tag was lost would subtract 9,999 people from its cell
+    (and from every aggregate above it) with no error: only a wholly negative cell
+    used to raise, much later."""
+    src = tmp_path / "ras.tif"
+    pixels = np.array([[3.0, 4.0], [-9999.0, 5.0]], dtype="float32")
+    _make_synthetic_raster(src, pixels=pixels, origin=(0.0, 2.0))  # no nodata tag
+    ctx = _make_ctx(_count_params(src), tmp_path)
+
+    with pytest.raises(
+        ValueError, match=r"1 pixel\(s\).*negative values \(lowest -9999\)"
+    ):
+        RasterGridLoader().derive(
+            ctx, {"region": _make_region_upstream(box(0.2, 0.2, 1.8, 1.8))}
+        )
+
+
+@pytest.mark.unit
+def test_a_tagged_sentinel_is_nodata_and_small_noise_is_left_alone(
+    tmp_path: Path,
+) -> None:
+    tagged = tmp_path / "tagged.tif"
+    _make_synthetic_raster(
+        tagged,
+        pixels=np.array([[3.0, 4.0], [-9999.0, 5.0]], dtype="float32"),
+        origin=(0.0, 2.0),
+        nodata=-9999.0,
+    )
+    noisy = tmp_path / "noisy.tif"
+    _make_synthetic_raster(
+        noisy,
+        pixels=np.array(
+            [[3.0, 4.0], [-0.1, 5.0]], dtype="float32"
+        ),  # resampling ringing
+        origin=(0.0, 2.0),
+    )
+    region = _make_region_upstream(box(0.2, 0.2, 1.8, 1.8))
+
+    for src in (tagged, noisy):
+        # "zero": a tagged sentinel is NoData inside the analysis region, which the
+        # default policy refuses; the point here is that it is skipped, not summed.
+        ctx = _make_ctx(_count_params(src, nodata_policy="zero"), tmp_path)
+        batch = RasterGridLoader().derive(ctx, {"region": region})
+        assert len(batch.features) == 4
+
+
+@pytest.mark.unit
+def test_a_raster_that_is_not_a_count_may_hold_negatives(tmp_path: Path) -> None:
+    """The guard is about counts of people; an elevation raster has below-sea-level
+    pixels."""
+    src = tmp_path / "dem.tif"
+    _make_synthetic_raster(
+        src,
+        pixels=np.array([[3.0, -5.0], [-9999.0, 5.0]], dtype="float32"),
+        origin=(0.0, 2.0),
+    )
+    params = RasterGridLoaderParams(
+        source_path=str(src), feature_type_id=str(uuid4()), attribute_key="elevation_m"
+    ).model_dump()
+
+    batch = RasterGridLoader().derive(
+        _make_ctx(params, tmp_path),
+        {"region": _make_region_upstream(box(0.2, 0.2, 1.8, 1.8))},
+    )
+
+    assert len(batch.features) == 4
+
+
+# ---- raster_pixels must not silently under-count -----------------------------
+
+
+@pytest.mark.unit
+def test_raster_pixels_refuses_a_raster_that_does_not_cover_the_analysis_region(
+    tmp_path: Path,
+) -> None:
+    """The pixels the raster does not have produce no cells, so the grid is a short
+    count with no error (a 4x4 raster of 10s over a region 75% off it gave 4 cells and
+    a total for the quarter that existed). The lattice methods raise per cell."""
+    src = tmp_path / "ras.tif"
+    _make_synthetic_raster(
+        src, pixels=np.full((4, 4), 10.0, dtype="float32"), origin=(0.0, 4.0)
+    )
+    ctx = _make_ctx(_count_params(src), tmp_path)
+
+    with pytest.raises(ValueError, match="extends beyond the source raster's extent"):
+        RasterGridLoader().derive(
+            ctx, {"region": _make_region_upstream(box(2.0, 2.0, 6.0, 6.0))}
+        )
+    with pytest.raises(ValueError, match="extends beyond the source raster's extent"):
+        RasterGridLoader().derive_columnar(
+            ctx, {"region": _make_region_upstream(box(2.0, 2.0, 6.0, 6.0))}
+        )
+
+
+@pytest.mark.unit
+def test_raster_pixels_accepts_a_region_inside_the_raster_edge_to_edge(
+    tmp_path: Path,
+) -> None:
+    src = tmp_path / "ras.tif"
+    _make_synthetic_raster(
+        src, pixels=np.full((4, 4), 10.0, dtype="float32"), origin=(0.0, 4.0)
+    )
+    ctx = _make_ctx(_count_params(src), tmp_path)
+
+    batch = RasterGridLoader().derive(
+        ctx, {"region": _make_region_upstream(box(0.0, 0.0, 4.0, 4.0))}
+    )
+
+    assert len(batch.features) == 16

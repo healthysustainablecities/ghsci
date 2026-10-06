@@ -161,7 +161,9 @@ def ghsl_tile_exists(row: int, col: int) -> bool:
 # Revision 1 is every provider's original behaviour and is never part of a project's
 # freshness fingerprint, so only providers that moved are flagged.
 #   ghsl 2: the native 100 m World Mollweide tiles replaced the 3 arc-second WGS84 ones.
-_FETCH_REVISION: dict[str, int] = {"ghsl": 2, "worldpop": 1}
+#   worldpop 2: the clip reaches one cell past the region and mosaics the neighbouring
+#     countries' rasters, so every WorldPop project's data can differ.
+_FETCH_REVISION: dict[str, int] = {"ghsl": 2, "worldpop": 2}
 
 
 def fetch_revision(provider: str | None) -> int:
@@ -200,6 +202,9 @@ def alpha2_to_alpha3(alpha2: str) -> str:
     ``ValueError`` on an unknown / malformed code."""
     import pycountry
 
+    # Kosovo has no ISO 3166-1 code; XK / XKX is the user-assigned one WorldPop uses.
+    if alpha2.upper() == "XK":
+        return "XKX"
     country = pycountry.countries.get(alpha_2=alpha2.upper())
     if country is None:
         raise ValueError(

@@ -188,8 +188,9 @@ def test_a_fetch_that_started_returning_other_data_flags_its_projects(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """GHSL's fetch moved from the 3 arc-second tiles to the native 100 m Mollweide
-    ones. The config did not change, so without a product revision in the digest
-    those projects kept reporting "up to date" on the old raster."""
+    ones, and WorldPop's now reaches past the region and mosaics neighbouring
+    countries. The config did not change, so without a product revision in the digest
+    those projects kept reporting "up to date" on the old data."""
     from ghsci.loaders.builtins import _population_fetch
 
     ghsl = SourceSelection(
@@ -213,7 +214,7 @@ def test_a_fetch_that_started_returning_other_data_flags_its_projects(
     }
 
     assert before["ghsl"] != original["ghsl"], "GHSL projects must show out of date"
-    assert before["worldpop"] == original["worldpop"]
+    assert before["worldpop"] != original["worldpop"], "WorldPop's clip changed too"
     assert before["up"] == original["up"], "an upload never touches the fetch"
 
 

@@ -1405,3 +1405,9 @@ def test_ghsl_needs_no_country(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
     resolved = RasterGridLoader.resolve_runtime_params(params, {"region": region})
 
     assert "countries" not in resolved["fetch_resolved"]
+
+
+@pytest.mark.unit
+def test_kosovo_has_a_worldpop_code_although_iso_does_not() -> None:
+    assert alpha2_to_alpha3("XK") == "XKX"
+    assert alpha2_to_alpha3("xk") == "XKX"

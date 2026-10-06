@@ -695,7 +695,11 @@ def _decoded_source(
         col_off, row_off, col_end - col_off, row_end - row_off
     )
     values = read_decoded_band(
-        src, profile=profile, window=window, nodata_override=params.nodata
+        src,
+        profile=profile,
+        window=window,
+        nodata_override=params.nodata,
+        counts=params.value_semantics == "count",
     )
     left, bottom, right, top = rasterio.windows.bounds(window, src.transform)
     # `NumPyRasterSource` takes OUTER pixel edges, and row 0 is the north row — the same
