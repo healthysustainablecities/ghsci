@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from datetime import datetime
+from pathlib import Path
 from typing import Any, Literal
 from uuid import UUID
 
@@ -26,9 +27,11 @@ from ghsci.api.layers_service import (
     LayerManifestEntry,
     LayersManifestResponse,
     build_layers_manifest,
+    tile_coverage_matches,
 )
 from ghsci.api.map_generation import resolve_current_map_generation
 from ghsci.settings import ProjectConfig
+from ghsci.spatial.pmtiles import published_archives
 from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces.backend import GlobalBackend, ProjectBackend
 from ghsci.workflow.registry import PhaseRegistry
@@ -196,8 +199,17 @@ def _layers(
     project_id: ProjectId,
     component: AnalysisComponentState,
     project_backend_factory: Callable[[], ProjectBackend] | None,
+    artifact_root: Path | None,
 ) -> WorkspaceLayerArtifacts:
     generation = resolve_current_map_generation(backend, control_plane, project_id)
+    # The archives the generation really serves. The cache is keyed by
+    # generation, and a baked archive is republished under the SAME generation
+    # whenever its results are recomputed: this is what tells the two apart.
+    published = (
+        published_archives(artifact_root / "tiles" / generation.data_generation)
+        if artifact_root is not None and generation is not None
+        else None
+    )
     manifest: LayersManifestResponse | None = None
     cached = (
         backend.project_layers_manifest.get(project_id)
@@ -207,7 +219,9 @@ def _layers(
     if cached is not None and generation is not None:
         try:
             candidate = LayersManifestResponse.model_validate(cached)
-            if candidate.version == generation.version:
+            if candidate.version == generation.version and (
+                published is None or tile_coverage_matches(cached, published)
+            ):
                 manifest = candidate
         except ValidationError:
             pass
@@ -222,6 +236,7 @@ def _layers(
             project_id=project_id,
             generation=generation,
             data_state=component.status,
+            tile_revisions=published,
         )
         backend.project_layers_manifest.put(
             project_id=project_id,
@@ -269,8 +284,12 @@ def build_workspace_manifest(
     registry: PhaseRegistry,
     project_id: ProjectId,
     project_backend_factory: Callable[[], ProjectBackend] | None,
+    artifact_root: Path | None = None,
 ) -> ProjectWorkspaceManifest:
-    """Compose one workspace response from existing authoritative projections."""
+    """Compose one workspace response from existing authoritative projections.
+
+    ``artifact_root`` is the project's serving-artifact directory, read only to
+    check which tile archives are published; ``None`` skips that check."""
     state = AnalysisStateService(
         backend,
         workflow_outputs=control_plane.phase_output,
@@ -337,6 +356,7 @@ def build_workspace_manifest(
             project_id=project_id,
             component=state.map_layers,
             project_backend_factory=project_backend_factory,
+            artifact_root=artifact_root,
         ),
         map_indicators=indicator_artifacts(map_items),
         city_indicators=indicator_artifacts(city_items),

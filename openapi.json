@@ -4016,7 +4016,7 @@
           "layers"
         ],
         "summary": "Get Layer Pmtiles",
-        "description": "Serve one immutable PMTiles archive with HTTP range support.\n\nA SUPERSEDED generation is served here deliberately, unlike on the dynamic\nroute: the archive is a frozen artifact that already IS the bytes of the\ngeneration its path names, so a retained old archive can honour its own\nimmutable URL. Retention is the file's existence \u2014 no archive, no answer.",
+        "description": "Serve one immutable PMTiles archive with HTTP range support.\n\nA SUPERSEDED generation is served here deliberately, unlike on the dynamic\nroute: the archive is a frozen artifact that already IS the bytes of the\ngeneration its path names, so a retained old archive can honour its own\nimmutable URL. Retention is the file's existence \u2014 no archive, no answer.\n\n``r`` names the revision of a BAKED archive. Results recomputed under the\nsame generation publish a new revision, never new bytes under an old URL; the\nprevious revision stays for a client still holding the old manifest.",
         "operationId": "get_layer_pmtiles_api_v1_projects__project_id__tile_archives__type_slug__pmtiles_get",
         "security": [
           {
@@ -4051,6 +4051,23 @@
               "type": "string",
               "maxLength": 128,
               "title": "V"
+            }
+          },
+          {
+            "name": "r",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 64
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "R"
             }
           }
         ],

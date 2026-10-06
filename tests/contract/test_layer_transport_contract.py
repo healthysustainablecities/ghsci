@@ -353,6 +353,58 @@ def test_manifest_prefers_matching_pmtiles_generation(project_backend: Any) -> N
 
 
 @pytest.mark.contract
+def test_manifest_advertises_the_archive_revision_published_on_disk(
+    project_backend: Any,
+) -> None:
+    """A baked layer has one registered archive per revision, each describing
+    what IT carries; the manifest advertises the one the disk says is current.
+    (The registry is first-write-wins on the URI, so a single row rewritten in
+    place kept describing its first build.)"""
+    backend = project_backend
+    _seed_sample_point(backend)
+    generation = MapGeneration(
+        config_hash="a" * 64, apply_run_id=uuid4(), schema_version="b" * 12
+    )
+    first, second = "1" * 12, "2" * 12
+    for revision, baked in ((first, ["walkability"]), (second, ["greenspace"])):
+        backend.file_asset.register_file_asset(
+            source_id=None,
+            ingestion_run_id=None,
+            zone="serving",
+            storage_uri=(Path("/tmp") / f"sample_point.{revision}.pmtiles").as_uri(),
+            format="pmtiles",
+            metadata_json={
+                "type_slug": "sample_point",
+                "data_generation": generation.data_generation,
+                "revision": revision,
+                "baked_indicators": baked,
+                "maxzoom": 14,
+            },
+        )
+
+    def advertised(tile_revisions: dict[str, str | None] | None) -> Any:
+        manifest = build_layers_manifest(
+            backend,
+            project_id=ProjectId(uuid4()),
+            generation=generation,
+            tile_revisions=tile_revisions,
+        )
+        [layer] = manifest.layers
+        return layer
+
+    for revision, baked in ((first, ["walkability"]), (second, ["greenspace"])):
+        layer = advertised({"sample_point": revision})
+        assert layer.pmtiles_url is not None
+        assert layer.pmtiles_url.endswith(f"?v={generation.version}&r={revision}")
+        assert layer.baked_indicators == baked
+
+    # Neither is a plain archive, and a manifest built without disk knowledge
+    # does not guess a revision.
+    assert advertised(None).pmtiles_url is None
+    assert advertised({"sample_point": None}).pmtiles_url is None
+
+
+@pytest.mark.contract
 def test_manifest_advertises_the_pyramid_switch_for_tiled_grid(
     project_backend: Any, monkeypatch: Any
 ) -> None:

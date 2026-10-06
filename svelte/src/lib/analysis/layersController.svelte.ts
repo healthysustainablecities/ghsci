@@ -18,6 +18,15 @@ export function seedAnalysisLayers(
 	}));
 }
 
+/** When the prepared layers are seeded afresh: a new generation, or the same
+ *  generation republishing a tile archive. A recompute keeps the generation yet
+ *  rebuilds the baked archive at a new URL, and a layer still seeded with the old
+ *  one would keep asking for an archive the server is about to drop. */
+export function layersSeedKey(projectId: string, prepared: PreparedLayers | undefined): string {
+	const archives = (prepared?.items ?? []).map((layer) => layer.pmtiles_url ?? '').join('|');
+	return `${projectId}:${prepared?.generation ?? ''}:${archives}`;
+}
+
 export interface AnalysisLayersController {
 	readonly layers: VisibleLayer[];
 	readonly activeLayers: VisibleLayer[];
@@ -60,7 +69,7 @@ export function createAnalysisLayersController(
 	$effect(() => {
 		const entries = prepared?.items ?? [];
 		const id = projectId();
-		const key = `${id}:${prepared?.generation ?? ''}`;
+		const key = layersSeedKey(id, prepared);
 		if (!entries.length || key === seededKey) return;
 		seededKey = key;
 		const saved = loadLayerVisibility(id);

@@ -16,7 +16,6 @@ resolve at every zoom.
 from __future__ import annotations
 
 import dataclasses
-import json
 from pathlib import Path
 
 import pytest
@@ -28,10 +27,13 @@ from ghsci.spatial.pmtiles import (
     PYRAMID_NATIVE_Z,
     TileBuildSpec,
     TippecanoeUnavailableError,
+    _publish_revision,
     _require_pmtiles_support,
     _sweep_stale_temps,
     _tippecanoe_command,
+    archive_name,
     layer_log_extra,
+    published_archives,
     pyramid_block_m,
 )
 
@@ -166,6 +168,7 @@ def test_stale_staged_temps_are_swept_but_published_archives_survive(
         tmp_path / ".sample_point-deadbeef.pmtiles",
         tmp_path / ".sample_point-deadbeef.pmtiles-journal",
         tmp_path / ".grid_cell-deadbeef.z7.fgb",
+        tmp_path / ".grid_cell-deadbeef.revision",
     ]
     for path in stale:
         path.write_bytes(b"x")
@@ -257,21 +260,106 @@ def test_an_unreadable_version_banner_does_not_block_a_working_box(tmp_path) -> 
 # ---- bake keying + generation retention ----
 
 
-def test_baked_archive_currency_is_conservative(tmp_path: Path) -> None:
-    """Sidecar equality is the ONLY pass; missing, corrupt, or different all
-    read as rebuild — any doubt costs a tippecanoe pass, never a stale tile."""
-    from ghsci.spatial.pmtiles import _baked_archive_is_current
+def _archive(directory: Path, slug: str, revision: str | None) -> Path:
+    path = directory / archive_name(slug, revision)
+    path.write_bytes(b"PMTiles\x03")
+    return path
 
-    inputs = {"plan_version": 1, "result_sets": {"walkability": ["rs-1"]}}
-    sidecar = tmp_path / "grid_cell.pmtiles.inputs.json"
 
-    assert _baked_archive_is_current(sidecar, inputs) is False  # missing
-    sidecar.write_text(json.dumps(inputs, sort_keys=True))
-    assert _baked_archive_is_current(sidecar, inputs) is True
-    changed = {**inputs, "result_sets": {"walkability": ["rs-2"]}}
-    assert _baked_archive_is_current(sidecar, changed) is False
-    sidecar.write_text("{not json")
-    assert _baked_archive_is_current(sidecar, inputs) is False  # corrupt
+def _files(directory: Path) -> list[str]:
+    return sorted(p.name for p in directory.iterdir())
+
+
+def test_only_a_baked_archive_carries_a_revision_in_its_name() -> None:
+    """The name is what an immutable URL promises the bytes of. Geometry never
+    changes within a generation, so it keeps one name; derived data gets a new
+    one every time it is derived."""
+    assert archive_name("network", None) == "network.pmtiles"
+    assert archive_name("grid_cell", "0123456789ab") == "grid_cell.0123456789ab.pmtiles"
+
+
+def test_publishing_a_revision_keeps_the_one_it_replaces_and_nothing_older(
+    tmp_path: Path,
+) -> None:
+    """One predecessor is the floor, as for whole generations: a client holding
+    the manifest from before a publish keeps requesting its URL until it
+    refetches. Anything older — and the staged pointer — is gone."""
+    a, b, c = "a" * 12, "b" * 12, "c" * 12
+    for revision in (a, b, c):
+        _archive(tmp_path, "grid_cell", revision)
+        _publish_revision(tmp_path, "grid_cell", revision)
+
+    assert published_archives(tmp_path) == {"grid_cell": c}
+    assert _files(tmp_path) == [
+        f"grid_cell.{b}.pmtiles",
+        f"grid_cell.{c}.pmtiles",
+        "grid_cell.revision",
+    ]
+
+
+def test_returning_to_an_earlier_revision_repoints_without_a_rebuild(
+    tmp_path: Path,
+) -> None:
+    """Results can come back (a parameter toggled and toggled again): the old
+    archive is still on disk, so it becomes current again."""
+    a, b = "a" * 12, "b" * 12
+    for revision in (a, b, a):
+        _archive(tmp_path, "grid_cell", revision)
+        _publish_revision(tmp_path, "grid_cell", revision)
+
+    assert published_archives(tmp_path) == {"grid_cell": a}
+    assert [n for n in _files(tmp_path) if n.endswith(".pmtiles")] == [
+        f"grid_cell.{a}.pmtiles",
+        f"grid_cell.{b}.pmtiles",
+    ]
+
+
+def test_with_nothing_to_bake_the_plain_archive_is_current_again(
+    tmp_path: Path,
+) -> None:
+    plain = _archive(tmp_path, "grid_cell", None)
+    revision = "a" * 12
+    _archive(tmp_path, "grid_cell", revision)
+    _publish_revision(tmp_path, "grid_cell", revision)
+    assert published_archives(tmp_path) == {"grid_cell": revision}
+
+    _publish_revision(tmp_path, "grid_cell", None)
+
+    assert published_archives(tmp_path) == {"grid_cell": None}
+    assert plain.exists()
+
+
+def test_a_crash_between_archive_and_pointer_leaves_readers_on_the_old_one(
+    tmp_path: Path,
+) -> None:
+    """The pointer is written last. An archive no pointer names yet is not
+    published; the next publish clears it out if it was an orphan."""
+    old, orphan = "a" * 12, "f" * 12
+    _archive(tmp_path, "grid_cell", old)
+    _publish_revision(tmp_path, "grid_cell", old)
+
+    _archive(tmp_path, "grid_cell", orphan)  # built, then the process died
+
+    assert published_archives(tmp_path) == {"grid_cell": old}
+
+    new = "b" * 12
+    _archive(tmp_path, "grid_cell", new)
+    _publish_revision(tmp_path, "grid_cell", new)
+    assert not (tmp_path / archive_name("grid_cell", orphan)).exists()
+
+
+def test_publishing_one_layer_never_touches_another_layers_revisions(
+    tmp_path: Path,
+) -> None:
+    keep = "a" * 12
+    _archive(tmp_path, "sample_point", keep)
+    _publish_revision(tmp_path, "sample_point", keep)
+
+    for revision in ("b" * 12, "c" * 12, "d" * 12):
+        _archive(tmp_path, "grid_cell", revision)
+        _publish_revision(tmp_path, "grid_cell", revision)
+
+    assert published_archives(tmp_path) == {"grid_cell": "d" * 12, "sample_point": keep}
 
 
 def test_prune_keeps_current_plus_previous_generation(tmp_path: Path) -> None:
