@@ -153,11 +153,13 @@ Synthetic benchmarks must represent scale classes (small, medium, city-scale) an
 A material optimization to a shared execution class is incomplete until it is
 compared with its pre-change commit using
 `tests/perf/certify_indicator_execution.py`. Certification uses an immutable
-fixture, fresh subprocess/database clone per trial, external process-tree RSS,
-phase telemetry, and a canonical result snapshot. Structural fields and flags
-match exactly; floating values use the indicator contract's `1e-12` relative
-and absolute tolerance because parallel aggregates are not bitwise-order
-stable. Both relative improvement and absolute deployment budgets must pass.
+fixture, fresh subprocess/database clone per trial (with what a worker process
+pays once, imports and the code identity, outside the timed window), external
+process-tree RSS, phase telemetry, and a canonical result snapshot. Structural
+fields and flags match exactly; floating values use the indicator contract's
+`1e-12` relative and absolute tolerance because parallel aggregates are not
+bitwise-order stable. Both relative improvement and absolute deployment budgets
+must pass.
 Correctness is a hard prerequisite: a candidate with different rows never
 receives a performance score.
 
