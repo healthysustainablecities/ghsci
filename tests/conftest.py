@@ -123,6 +123,30 @@ def _adopt_local_postgres_if_present() -> None:
 _adopt_local_postgres_if_present()
 
 
+@pytest.hookimpl(tryfirst=True)
+def pytest_sessionstart(session: pytest.Session) -> None:
+    """Once per run, before any xdist worker exists: drop the test schemas that
+    killed runs left behind (``tests/_support/schema_sweep.py``). A worker would
+    sweep while its siblings' schemas are live."""
+    import os
+    import sys
+
+    if hasattr(session.config, "workerinput"):
+        return
+    dsn = os.environ.get("GHSCI_TEST_POSTGRES_DSN")
+    if not dsn:
+        return
+    from tests._support.schema_sweep import sweep
+
+    try:
+        swept = sweep(dsn)
+    except Exception as exc:  # housekeeping must never fail the run it precedes
+        sys.stderr.write(f"orphaned test schemas not swept: {exc}\n")
+        return
+    if swept:
+        sys.stderr.write(f"swept {swept} orphaned test schemas\n")
+
+
 # --- isolation from a host that is itself a deployment -----------------------
 #
 # Two settings resolve to machine-global ABSOLUTE paths: `auth.sentinel_path`
