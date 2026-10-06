@@ -145,6 +145,32 @@ test('expanding a source reveals CRS, extent, citation — and exactly one map',
 	await expect.element(screen.getByText('EPSG:4326')).not.toBeInTheDocument();
 });
 
+test('shows the vintage that was fetched, and what was asked for when it differs', async () => {
+	const fetched = {
+		...sampleItem,
+		vintage: {
+			year: 2025,
+			requested_year: 2026,
+			projection: true,
+			release: 'R2023A',
+			variant: null,
+			warnings: ['2025 is a projection, not an observation']
+		}
+	};
+	get.mockResolvedValue({ data: { items: [fetched] }, error: undefined });
+	const screen = await render(Harness, { client: new QueryClient() });
+	await screen.getByRole('button', { name: /WorldPop 100m population/ }).click();
+	await expect.element(screen.getByText('Vintage used')).toBeInTheDocument();
+	await expect.element(screen.getByText('2025 (projection) · asked for 2026')).toBeInTheDocument();
+});
+
+test('an uploaded raster has no vintage cell', async () => {
+	get.mockResolvedValue({ data: { items: [sampleItem] }, error: undefined });
+	const screen = await render(Harness, { client: new QueryClient() });
+	await screen.getByRole('button', { name: /WorldPop 100m population/ }).click();
+	expect(screen.getByText('Vintage used').query()).toBeNull();
+});
+
 test('empty inventory points to the Analysis workflow and offers no search', async () => {
 	get.mockResolvedValue({ data: { items: [] }, error: undefined });
 	const screen = await render(Harness, { client: new QueryClient() });

@@ -15,7 +15,14 @@
 	import { projectStore } from '#lib/stores/project.svelte.js';
 	import { projectAssetsQuery, type AssetItem } from '#lib/api/assets.js';
 	import { projectPath } from '#lib/nav/paths.js';
-	import { cn, formatBytes, formatCalendarDate, formatDateTime, rankIn } from '#lib/utils.js';
+	import {
+		cn,
+		formatBytes,
+		formatCalendarDate,
+		formatDateTime,
+		formatVintage,
+		rankIn
+	} from '#lib/utils.js';
 	import { isValidBbox } from '#lib/components/map/mapCamera.js';
 	import { conditionDotClass, conditionTextClass } from '#lib/components/ui/status-pill/index.js';
 	import type { Condition } from '#lib/workflow/vocabulary.js';
@@ -295,6 +302,20 @@
 									{coverageSpan(group.source)}
 								</dd>
 							</div>
+							{#if group.files[0]?.vintage}
+								{@const vintage = group.files[0].vintage}
+								<div class="min-w-0">
+									<dt class="text-muted-foreground text-[11px] font-medium tracking-wide uppercase">
+										Vintage used
+									</dt>
+									<dd
+										class="mt-0.5 truncate text-sm tabular-nums"
+										title={vintage.warnings.join('\n')}
+									>
+										{formatVintage(vintage)}
+									</dd>
+								</div>
+							{/if}
 							<div class="min-w-0">
 								<dt class="text-muted-foreground text-[11px] font-medium tracking-wide uppercase">
 									Update cadence

@@ -1591,6 +1591,48 @@ def test_derive_emits_canonical_batch(tmp_path: Path) -> None:
 
 
 @pytest.mark.unit
+def test_the_manifest_records_the_vintage_that_was_fetched_not_the_year_asked_for(
+    tmp_path: Path,
+) -> None:
+    """A GHSL request for 2026 returns epoch 2025, a projection. The manifest (and
+    the run-level source block every grid method gets) said 2026."""
+    resolved = {
+        "provider": "ghsl",
+        "variant": None,
+        "year": 2025,
+        "release": "R2023A",
+        "dataset_id": "ghs_pop_2023a",
+        "projection": True,
+    }
+    params = _canonical_params(
+        fetch={"provider": "ghsl", "year": 2026}, fetch_resolved=resolved
+    )
+    ctx = _ctx(tmp_path, params)
+    upstreams = {"region": _region_upstream(_aoi_4326())}
+
+    for batch in (
+        RasterGridLoader().derive(ctx, upstreams),
+        RasterGridLoader().derive_columnar(ctx, upstreams),
+    ):
+        assert batch.details_json["allocation_manifest"]["vintage"] == 2025
+        source = batch.details_json["population_source"]
+        assert source["fetch"] == {**resolved, "requested_year": 2026}
+        assert source["warnings"] == [
+            "the project's target year is 2026; the nearest vintage of this product is 2025",
+            "2025 is a projection, not an observation",
+        ]
+
+
+@pytest.mark.unit
+def test_an_uploaded_raster_claims_no_vintage_and_no_fetch(tmp_path: Path) -> None:
+    ctx = _ctx(tmp_path, _canonical_params())
+    batch = RasterGridLoader().derive(ctx, {"region": _region_upstream(_aoi_4326())})
+
+    assert batch.details_json["allocation_manifest"]["vintage"] is None
+    assert batch.details_json["population_source"] == {"dataset_id": "ghs_pop_2023a"}
+
+
+@pytest.mark.unit
 def test_derive_rejects_a_batch_mixing_lattices(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

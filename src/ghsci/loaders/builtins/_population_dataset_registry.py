@@ -83,13 +83,31 @@ _REGISTRY: dict[str, PopulationDatasetCertification] = {
         # (`_population_fetch` window-clips the per-country raster without
         # reprojecting).
         #
-        # `expected_resolution` stays unset: the preset calls this product
-        # "100 m", but it arrives in EPSG:4326, where the pixel pitch is in
-        # degrees, and the check is `math.isclose(rel_tol=1e-9)` against the pitch
-        # stored in the file. Nothing in this repo states whether that is exactly
-        # 1/1200 or a rounded decimal, so any value here would be imported from
-        # outside and would reject every valid raster if wrong.
+        # The pitch stored in every R2025A national file is the rounded decimal
+        # 0.00083333333 (measured on ESP, MLT, LIE, MUS, SGP and ISL), not exactly
+        # 1/1200 (3 arc-seconds). The check is `math.isclose` with a 1e-9 degree
+        # absolute tolerance, which also admits the UN-adjusted files below.
         expected_crs="EPSG:4326",
+        expected_resolution=(0.00083333333, 0.00083333333),
+    ),
+    # The fetch's "unconstrained" variant: a different release of the product, not a
+    # variant of R2025A, so it is certified and cited as what it is.
+    "worldpop_unadj_2000_2020": PopulationDatasetCertification(
+        dataset_id="worldpop_unadj_2000_2020",
+        provider="WorldPop",
+        product="Global Project Population Counts, UN-adjusted (unconstrained)",
+        release="2000-2020",
+        value_semantics="count",
+        unit="people",
+        nodata_policy="zero",
+        title="WorldPop Global Population (2000-2020, UN-adjusted, 100 m)",
+        attribution="© WorldPop, University of Southampton",
+        license="CC-BY-4.0",
+        # Each file stores its own rounding of 3 arc-seconds (0.000833333329...
+        # 0.000833333331..., measured on MLT, MUS, SGP, LIE, SMR, AND, LUX, CHE,
+        # BEL), all within the 1e-9 degree tolerance of this value.
+        expected_crs="EPSG:4326",
+        expected_resolution=(0.00083333333, 0.00083333333),
     ),
 }
 

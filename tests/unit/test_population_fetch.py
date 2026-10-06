@@ -972,3 +972,176 @@ def test_a_download_in_another_crs_is_refused(
 
     with pytest.raises(ValueError, match="not a non-empty WGS84"):
         _wp(spec, "ESP", _AOI, tmp_path)
+
+
+# ---- what a request resolves to (provenance) ---------------------------------
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("request_spec", "year", "release", "dataset_id", "projection"),
+    [
+        # 2022 is nearer 2020 than 2025; 2026 is past the last epoch but one.
+        (
+            {"provider": "ghsl", "year": 2022},
+            2020,
+            "R2023A",
+            "ghsl_ghs_pop_r2023a",
+            False,
+        ),
+        (
+            {"provider": "ghsl", "year": 2024},
+            2025,
+            "R2023A",
+            "ghsl_ghs_pop_r2023a",
+            True,
+        ),
+        (
+            {"provider": "ghsl", "year": 2040},
+            2030,
+            "R2023A",
+            "ghsl_ghs_pop_r2023a",
+            True,
+        ),
+        (
+            {"provider": "worldpop", "year": 2026},
+            2026,
+            "R2025A (2015-2030)",
+            "worldpop_r2025a",
+            False,
+        ),
+        # Unconstrained stops at 2020 and is a different release, cited as itself.
+        (
+            {"provider": "worldpop", "year": 2026, "variant": "unconstrained"},
+            2020,
+            "2000-2020 UN-adjusted",
+            "worldpop_unadj_2000_2020",
+            False,
+        ),
+        (
+            {"provider": "worldpop", "year": 1990},
+            2015,
+            "R2025A (2015-2030)",
+            "worldpop_r2025a",
+            False,
+        ),
+    ],
+)
+def test_a_fetch_request_resolves_to_the_vintage_it_will_return(
+    request_spec: dict[str, Any],
+    year: int,
+    release: str,
+    dataset_id: str,
+    projection: bool,
+) -> None:
+    product = pf.resolve_fetch_product(PopulationFetchSpec(**request_spec))
+
+    assert (product["year"], product["release"]) == (year, release)
+    assert (product["dataset_id"], product["projection"]) == (dataset_id, projection)
+    # The fetch downloads exactly the year it reports.
+    if request_spec["provider"] == "worldpop":
+        url = pf.worldpop_url(
+            request_spec.get("variant", "constrained"), "ESP", int(product["year"])
+        )
+        assert str(year) in url
+
+
+@pytest.mark.unit
+def test_a_request_without_a_year_cannot_be_resolved() -> None:
+    with pytest.raises(ValueError, match="year must be set"):
+        pf.resolve_fetch_product(PopulationFetchSpec(provider="ghsl"))
+
+
+def _fetch_params(tmp_path: Path, **extra: Any) -> dict[str, Any]:
+    return {
+        "feature_type_id": "x",
+        "fetch": {"provider": "worldpop", "year": 2026, "variant": "unconstrained"},
+        "fetch_cache_dir": str(tmp_path),
+        "dataset_id": "worldpop_r2025a",  # what the preset carries
+        **extra,
+    }
+
+
+def _region_result() -> Any:
+    import shapely.geometry
+    import shapely.wkb
+
+    from ghsci.loaders.builtins.region import REGION_SOURCE_RECORD_REF
+
+    return SimpleNamespace(
+        batch=SimpleNamespace(
+            features=[
+                SimpleNamespace(
+                    source_record_ref=REGION_SOURCE_RECORD_REF,
+                    geometry_wkb_hex=shapely.wkb.dumps(
+                        shapely.geometry.box(*_AOI)
+                    ).hex(),
+                    attributes_json={"country_code": "ES"},
+                )
+            ]
+        )
+    )
+
+
+@pytest.mark.unit
+def test_a_fetch_records_the_product_it_resolved_to_and_is_certified_as_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """WorldPop's "unconstrained" is the 2000-2020 UN-adjusted release. The preset
+    says R2025A, so without this the run was certified and cited as the wrong
+    release and recorded the requested 2026 as its vintage."""
+    from ghsci.loaders.builtins.raster_grid import (
+        RasterGridLoader,
+        RasterGridLoaderParams,
+    )
+
+    clip = tmp_path / "clip.tif"
+    clip.write_bytes(b"fake-geotiff")
+    monkeypatch.setattr(pf, "fetch_population_raster", lambda *a, **k: clip)
+
+    resolved = RasterGridLoader.resolve_runtime_params(
+        _fetch_params(tmp_path), {"region": _region_result()}
+    )
+
+    assert resolved["source_path"] == str(clip)
+    assert resolved["dataset_id"] == "worldpop_unadj_2000_2020"
+    assert resolved["fetch_resolved"]["year"] == 2020
+    source = RasterGridLoader._population_source(  # noqa: SLF001
+        RasterGridLoaderParams.model_validate(resolved)
+    )
+    assert source["fetch"]["requested_year"] == 2026
+    assert source["warnings"] == [
+        "the project's target year is 2026; the nearest vintage of this product is 2020"
+    ]
+
+
+@pytest.mark.unit
+def test_a_custom_dataset_id_is_never_overridden_by_the_fetch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ghsci.loaders.builtins.raster_grid import RasterGridLoader
+
+    clip = tmp_path / "clip.tif"
+    clip.write_bytes(b"fake-geotiff")
+    monkeypatch.setattr(pf, "fetch_population_raster", lambda *a, **k: clip)
+    custom = "custom:" + "a" * 64
+
+    resolved = RasterGridLoader.resolve_runtime_params(
+        _fetch_params(tmp_path, dataset_id=custom), {"region": _region_result()}
+    )
+
+    assert resolved["dataset_id"] == custom
+
+
+@pytest.mark.unit
+def test_an_explicit_upload_overrides_a_presets_fetch_spec(tmp_path: Path) -> None:
+    """Leaving the preset's `fetch` in params made the manifest claim the uploaded
+    file had been downloaded (with a vintage it never had)."""
+    from ghsci.loaders.builtins.raster_grid import RasterGridLoader
+
+    params = _fetch_params(tmp_path, source_path=str(tmp_path / "mine.tif"))
+
+    resolved = RasterGridLoader.resolve_runtime_params(params, {})
+
+    assert "fetch" not in resolved and "fetch_resolved" not in resolved
+    assert resolved["source_path"] == str(tmp_path / "mine.tif")

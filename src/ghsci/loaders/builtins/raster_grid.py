@@ -104,6 +104,13 @@ class RasterGridLoaderParams(BaseModel):
     """Resolver-injected: project ISO 3166-1 alpha-2 country code, used to
     select WorldPop's per-country raster."""
 
+    fetch_resolved: dict[str, Any] | None = None
+    """Injected by ``resolve_runtime_params`` after a fetch: the product the request
+    resolved to (provider, variant, the vintage actually fetched, release, certified
+    dataset, projection flag — see ``resolve_fetch_product``). Provenance records
+    this rather than the request, and the loader identity follows it, so requests
+    that resolve to the same product are the same input."""
+
     feature_type_id: str
     """Pre-registered ``feature_type.id`` for ``grid_cell``."""
 
@@ -589,7 +596,9 @@ class RasterGridLoader:
         (the population cache otherwise reuses it across applies).
         """
         if params.get("source_path"):
-            return params
+            # An explicit file wins over a preset's fetch spec; leaving the spec in
+            # params would let the manifest claim the file had been downloaded.
+            return {k: v for k, v in params.items() if k != "fetch"}
         fetch = params.get("fetch")
         if not fetch:
             # Neither source nor fetch: the param validator already rejected
@@ -600,10 +609,14 @@ class RasterGridLoader:
         from pathlib import Path
 
         from ghsci.loaders.builtins._population_fetch import (
+            _FETCH_DATASET_IDS,
             PopulationFetchSpec,
             fetch_population_raster,
             pad_bbox,
+            resolve_fetch_product,
         )
+
+        _FETCH_DATASET_ID_SET = frozenset(_FETCH_DATASET_IDS.values())
         from ghsci.loaders.builtins._upstreams import (
             region_aoi_bbox,
             region_aoi_country_alpha2,
@@ -657,10 +670,19 @@ class RasterGridLoader:
             cache_catalog_path=Path(catalog_path) if catalog_path else None,
             cache_enabled=bool(params.get("fetch_cache_enabled", True)),
         )
+        product = resolve_fetch_product(spec)
         return {
             **params,
             "source_path": str(local_path),
             "validate_as_cog": False,
+            "fetch_resolved": product,
+            # The product the fetch chose is what the run is certified and cited as
+            # (WorldPop's "unconstrained" is a different release than the preset's).
+            **(
+                {"dataset_id": product["dataset_id"]}
+                if params.get("dataset_id") in _FETCH_DATASET_ID_SET
+                else {}
+            ),
         }
 
     @staticmethod
@@ -789,12 +811,37 @@ class RasterGridLoader:
                 analysis_region_polygon_4326=analysis_region_polygon_4326,
                 analysis_region_id=analysis_region_id,
             )
+        details_json["population_source"] = self._population_source(params)
         return CuratedWriteBatch(
             features=cells,
             observations=observations,
             relationships=relationships,
             details_json=details_json,
         )
+
+    @staticmethod
+    def _population_source(params: RasterGridLoaderParams) -> dict[str, Any]:
+        """What this run read, as resolved, for every grid method (the canonical
+        allocation manifest carries the same facts next to its audit): the certified
+        dataset, and for a fetch the product it resolved to, the year that was
+        requested, and what differs from it."""
+        block: dict[str, Any] = {"dataset_id": params.dataset_id}
+        resolved = params.fetch_resolved
+        if resolved is not None:
+            requested = params.fetch.year if params.fetch is not None else None
+            block["fetch"] = {**resolved, "requested_year": requested}
+            warnings: list[str] = []
+            if requested is not None and requested != resolved["year"]:
+                warnings.append(
+                    f"the project's target year is {requested}; the nearest vintage of "
+                    f"this product is {resolved['year']}"
+                )
+            if resolved["projection"]:
+                warnings.append(
+                    f"{resolved['year']} is a projection, not an observation"
+                )
+            block["warnings"] = warnings
+        return block
 
     def derive_columnar(
         self, ctx: LoaderContext, upstreams: dict[str, Any]
@@ -827,9 +874,8 @@ class RasterGridLoader:
             self._assert_one_active_grid_attributes(
                 params, batch.features.attributes_json
             )
-            return batch
-        if params.grid_method == "metric_regular":
-            return emit_metric_regular_grid_columnar(
+        elif params.grid_method == "metric_regular":
+            batch = emit_metric_regular_grid_columnar(
                 ctx,
                 params,
                 region_polygon_4326,
@@ -838,15 +884,18 @@ class RasterGridLoader:
                 analysis_region_polygon_4326=analysis_region_polygon_4326,
                 analysis_region_id=analysis_region_id,
             )
-        return iterate_pixels_vectorized_columnar(
-            ctx,
-            params,
-            region_polygon_4326,
-            feature_type_id,
-            region_id,
-            analysis_region_polygon_4326=analysis_region_polygon_4326,
-            analysis_region_id=analysis_region_id,
-        )
+        else:
+            batch = iterate_pixels_vectorized_columnar(
+                ctx,
+                params,
+                region_polygon_4326,
+                feature_type_id,
+                region_id,
+                analysis_region_polygon_4326=analysis_region_polygon_4326,
+                analysis_region_id=analysis_region_id,
+            )
+        batch.details_json["population_source"] = self._population_source(params)
+        return batch
 
     def _validated_region_inputs(
         self,

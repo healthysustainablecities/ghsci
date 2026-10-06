@@ -417,7 +417,12 @@ def emit_canonical_grid_columnar(
         )
         if not audit.passed:
             raise AllocationConservationError(audit)
-        vintage = params.fetch.year if params.fetch is not None else None
+        # The vintage of the data, not the year the project asked for: a GHSL request
+        # for 2026 returns epoch 2025, and an unconstrained WorldPop one is clamped to
+        # 2020. A raster that was not fetched has no vintage to claim.
+        vintage = (
+            params.fetch_resolved["year"] if params.fetch_resolved is not None else None
+        )
         allocation_spec_id = tagged_digest(
             "ghsci.allocation-spec.v1",
             {

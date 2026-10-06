@@ -38,7 +38,7 @@ into the catalog.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict
 
@@ -219,6 +219,55 @@ def nearest_ghsl_epoch(year: int) -> int:
     return min(_GHSL_EPOCHS, key=lambda e: (abs(e - clamped), e))
 
 
+# The certified dataset a fetch returns, per product. The fetch picks the product
+# (WorldPop's "unconstrained" is a different release, not a variant of R2025A), so the
+# dataset a run is certified and cited as follows the fetch, not the preset.
+_FETCH_DATASET_IDS = {
+    ("ghsl", None): "ghsl_ghs_pop_r2023a",
+    ("worldpop", "constrained"): "worldpop_r2025a",
+    ("worldpop", "unconstrained"): "worldpop_unadj_2000_2020",
+}
+_WORLDPOP_RELEASE = {
+    "constrained": "R2025A (2015-2030)",
+    "unconstrained": "2000-2020 UN-adjusted",
+}
+# GHS-POP R2023A: the epochs after the last observation (2020) are projections.
+_GHSL_FIRST_PROJECTION_EPOCH = 2025
+
+
+def resolve_fetch_product(spec: PopulationFetchSpec) -> dict[str, Any]:
+    """What a fetch request resolves to, without touching the network.
+
+    The request carries the project's target year; the data carries the year of the
+    product it actually is (a GHSL epoch, or a WorldPop year clamped into the range
+    the variant publishes). Provenance records the second, and the loader identity
+    follows it: requests that resolve to the same product are the same input.
+
+    Raises ``ValueError`` for a request without a year (the resolver always injects it).
+    """
+    if spec.year is None:
+        raise ValueError("PopulationFetchSpec.year must be set before fetching")
+    if spec.provider == "ghsl":
+        year = nearest_ghsl_epoch(spec.year)
+        return {
+            "provider": "ghsl",
+            "variant": None,
+            "year": year,
+            "release": "R2023A",
+            "dataset_id": _FETCH_DATASET_IDS[("ghsl", None)],
+            "projection": year >= _GHSL_FIRST_PROJECTION_EPOCH,
+        }
+    lo, hi = _WORLDPOP_YEARS[spec.variant]
+    return {
+        "provider": "worldpop",
+        "variant": spec.variant,
+        "year": _clamp_year(spec.year, lo, hi),
+        "release": _WORLDPOP_RELEASE[spec.variant],
+        "dataset_id": _FETCH_DATASET_IDS[("worldpop", spec.variant)],
+        "projection": False,
+    }
+
+
 def pad_bbox(
     bbox: tuple[float, float, float, float], margin_m: float
 ) -> tuple[float, float, float, float]:
@@ -351,10 +400,7 @@ def _fetch_worldpop(
     cache_catalog_path: Path | None,
     cache_enabled: bool,
 ) -> Path:
-    if spec.year is None:  # pragma: no cover - resolver always injects year
-        raise ValueError("PopulationFetchSpec.year must be set before fetching")
-    lo, hi = _WORLDPOP_YEARS[spec.variant]
-    year = _clamp_year(spec.year, lo, hi)
+    year = int(resolve_fetch_product(spec)["year"])
     url = worldpop_url(spec.variant, iso3, year)
 
     from ghsci.loaders import _artifact_cache as ac
@@ -551,9 +597,7 @@ def _fetch_ghsl(
     + unzip them, mosaic + clip to the AOI -> local ESRI:54009 GeoTIFF. One
     catalog artifact — the clip; the tiles are intermediates in its private
     staging and are discarded after the mosaic."""
-    if spec.year is None:  # pragma: no cover - resolver always injects year
-        raise ValueError("PopulationFetchSpec.year must be set before fetching")
-    epoch = nearest_ghsl_epoch(spec.year)
+    epoch = int(resolve_fetch_product(spec)["year"])
     import shutil
 
     from ghsci.loaders import _artifact_cache as ac
@@ -659,6 +703,7 @@ __all__ = [
     "fetch_revision",
     "ghsl_bounds",
     "pad_bbox",
+    "resolve_fetch_product",
     "ghsl_tile_url",
     "ghsl_tiles_for_bbox",
     "nearest_ghsl_epoch",

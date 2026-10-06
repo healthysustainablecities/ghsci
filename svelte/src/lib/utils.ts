@@ -9,6 +9,19 @@ export function cn(...inputs: ClassValue[]) {
 const numberFormats = new Map<string, Intl.NumberFormat>();
 const collators = new Map<string, Intl.Collator>();
 
+/** The vintage of a fetched population product (e.g. `2025 (projection) · asked for
+ *  2026`). The project asks for a year; the product has the vintages it has. */
+export function formatVintage(vintage: {
+	year: number;
+	requested_year?: number | null;
+	projection?: boolean;
+}): string {
+	const used = vintage.projection ? `${vintage.year} (projection)` : String(vintage.year);
+	return vintage.requested_year != null && vintage.requested_year !== vintage.year
+		? `${used} · asked for ${vintage.requested_year}`
+		: used;
+}
+
 /** Human-readable byte size (e.g. `2.3 MB`, `11.8 MB`, `—` for nullish). The single
  *  canonical formatter — used by the file-upload UI and the /data inventory alike. */
 export function formatBytes(size: number | null | undefined): string {

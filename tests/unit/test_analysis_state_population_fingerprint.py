@@ -240,7 +240,11 @@ def test_canonical_lattice_name_is_hashed() -> None:
 @pytest.mark.unit
 @pytest.mark.parametrize(
     "dataset_id,crs",
-    [("ghsl_ghs_pop_r2023a", "ESRI:54009"), ("worldpop_r2025a", "EPSG:4326")],
+    [
+        ("ghsl_ghs_pop_r2023a", "ESRI:54009"),
+        ("worldpop_r2025a", "EPSG:4326"),
+        ("worldpop_unadj_2000_2020", "EPSG:4326"),
+    ],
 )
 def test_fetched_presets_pin_the_crs_the_fetcher_guarantees(
     dataset_id: str, crs: str
@@ -266,13 +270,16 @@ def test_fetched_presets_pin_the_crs_the_fetcher_guarantees(
 def test_crs_only_binding_still_flags_the_citation() -> None:
     """CRS alone does not verify a citation, so the warning has to survive it.
 
-    WorldPop arrives as 4326 by contract, so a CRS check separates it from a
-    Mollweide file and from nothing else — not from any other 4326 population
-    product at a different grain. Until ``expected_resolution`` is pinned the
-    manifest must keep saying so.
+    A certification that pins only a CRS separates its product from a file in
+    another projection and from nothing else — not from another population product
+    at a different grain. Every built-in now pins its grain too (measured on live
+    files), so the case is built here rather than found in the registry.
     """
-    certification = get_population_dataset("worldpop_r2025a")
-    assert certification.expected_resolution is None
+    from dataclasses import replace
+
+    certification = replace(
+        get_population_dataset("worldpop_r2025a"), expected_resolution=None
+    )
 
     warnings = _unverified_citation_warnings(certification)
     assert len(warnings) == 1
@@ -281,9 +288,17 @@ def test_crs_only_binding_still_flags_the_citation() -> None:
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("dataset_id", ["ghs_pop_2023a", "ghsl_ghs_pop_r2023a"])
+@pytest.mark.parametrize(
+    "dataset_id",
+    [
+        "ghs_pop_2023a",
+        "ghsl_ghs_pop_r2023a",
+        "worldpop_r2025a",
+        "worldpop_unadj_2000_2020",
+    ],
+)
 def test_resolution_bound_builtin_citation_is_not_flagged(dataset_id: str) -> None:
-    """Both GHS-POP 100 m entries pin CRS *and* grain, so their citation is bound."""
+    """Every built-in pins CRS *and* grain, so its citation is bound."""
     certification = get_population_dataset(dataset_id)
     assert certification.expected_crs is not None
     assert certification.expected_resolution is not None

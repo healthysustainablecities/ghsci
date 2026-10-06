@@ -20,6 +20,7 @@ source block is subject to the allocation-manifest precedence rule below.
 from __future__ import annotations
 
 import logging
+from dataclasses import asdict
 from datetime import UTC, date, datetime
 from pathlib import PurePath
 from typing import Annotated, Any, Literal
@@ -30,6 +31,7 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
 from ghsci.api.dependencies import ReadableProjectBackendDep, get_db_gate
 from ghsci.api.etag import etagged_json
+from ghsci.loaders.builtins._population_dataset_registry import get_population_dataset
 from ghsci.storage.interfaces.file_asset import FileAssetRow, FileAssetZone
 from ghsci.storage.interfaces.ingestion_run import IngestionRunRow, IngestionStatus
 from ghsci.storage.interfaces.source_catalog import (
@@ -128,6 +130,23 @@ class AssetIngest(BaseModel):
     source_content_sha256: str | None = None
 
 
+class AssetVintage(BaseModel):
+    """Which vintage of a fetched product the run actually read.
+
+    The project asks for a year; the product has the vintages it has (GHSL's 5-year
+    epochs, WorldPop's per-variant year range), so the two can differ, and the
+    source's ``coverage_temporal_*`` only says what the product spans."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    year: int
+    requested_year: int | None = None
+    projection: bool = False
+    release: str | None = None
+    variant: str | None = None
+    warnings: list[str] = []
+
+
 class AssetItem(BaseModel):
     """One file asset + its source's citation block."""
 
@@ -155,6 +174,7 @@ class AssetItem(BaseModel):
     source: AssetSource | None = None
     spatial: AssetSpatial | None = None
     ingest: AssetIngest | None = None
+    vintage: AssetVintage | None = None
 
 
 class AssetListResponse(BaseModel):
@@ -267,32 +287,88 @@ def _ingest_block(run: IngestionRunRow) -> AssetIngest:
     return AssetIngest.model_validate(run, from_attributes=True)
 
 
-def _current_rows(rows: list[FileAssetRow]) -> list[FileAssetRow]:
+def _recency(run: IngestionRunRow | None) -> datetime:
+    """When this run last settled; a run nobody can find sorts first."""
+    if run is None:
+        return datetime.min.replace(tzinfo=UTC)
+    return run.completed_at or run.started_at
+
+
+def _current_rows(
+    rows: list[FileAssetRow], runs: dict[Any, IngestionRunRow]
+) -> list[FileAssetRow]:
     """Show the CURRENT sources, not the full ingest history.
 
-    ``list_assets`` is newest-first, and each apply / "Refresh sources" run
-    records a fresh asset row per source whenever its content-addressed path
-    changes (e.g. a new WorldPop raster or GTFS feed version). So keep only
-    the latest ingestion run per source (its assets back the live data); drop
-    superseded runs. Rows with no source/run identity fall back to de-duping
-    by storage_uri.
+    Each apply / "Refresh sources" run records a fresh asset row per source whenever
+    its content-addressed path changes (e.g. a new WorldPop raster or GTFS feed
+    version). Keep the assets of the run that most recently SUCCEEDED for each
+    source: a run is one logical input and is reused when it recurs, so after
+    A -> B -> A the data are A's even though B's assets are the newest rows. Rows
+    with no source/run identity fall back to de-duping by storage_uri.
     """
     latest_run_for_source: dict[Any, Any] = {}
+    for row in rows:
+        if row.source_id is None or row.ingestion_run_id is None:
+            continue
+        run = runs.get(row.ingestion_run_id)
+        if run is not None and run.status != "succeeded":
+            continue
+        best = latest_run_for_source.get(row.source_id)
+        if best is None or _recency(run) > _recency(runs.get(best)):
+            latest_run_for_source[row.source_id] = row.ingestion_run_id
+
     seen_uris: set[str] = set()
     current: list[FileAssetRow] = []
     for row in rows:
         if row.source_id is not None and row.ingestion_run_id is not None:
-            latest = latest_run_for_source.setdefault(
-                row.source_id, row.ingestion_run_id
-            )
-            if row.ingestion_run_id != latest:
-                continue  # an older ingestion of this source — superseded
+            if row.ingestion_run_id != latest_run_for_source.get(row.source_id):
+                continue  # another ingestion of this source — superseded
         else:
             if row.storage_uri in seen_uris:
                 continue
             seen_uris.add(row.storage_uri)
         current.append(row)
     return current
+
+
+def _certification(details: dict[str, Any]) -> dict[str, Any]:
+    """The citation block of the dataset the run was certified as.
+
+    The canonical allocation manifest carries it (next to its audit); every other
+    grid method records which dataset it read in ``population_source``, so the page
+    cites a fishnet run as exactly what it read too, not as the preset's default."""
+    manifest = details.get("allocation_manifest")
+    certification = (
+        manifest.get("certification") if isinstance(manifest, dict) else None
+    )
+    if isinstance(certification, dict):
+        return certification
+    source = details.get("population_source")
+    dataset_id = source.get("dataset_id") if isinstance(source, dict) else None
+    if isinstance(dataset_id, str):
+        try:
+            return asdict(get_population_dataset(dataset_id))
+        except (KeyError, ValueError):  # unknown id, or a malformed custom one
+            return {}
+    return {}
+
+
+def _vintage(details: dict[str, Any]) -> AssetVintage | None:
+    source = details.get("population_source")
+    fetch = source.get("fetch") if isinstance(source, dict) else None
+    if not isinstance(fetch, dict) or not isinstance(fetch.get("year"), int):
+        return None
+    warnings = source.get("warnings") if isinstance(source, dict) else None
+    return AssetVintage(
+        year=fetch["year"],
+        requested_year=fetch.get("requested_year"),
+        projection=bool(fetch.get("projection")),
+        release=fetch.get("release"),
+        variant=fetch.get("variant"),
+        warnings=[w for w in warnings if isinstance(w, str)]
+        if isinstance(warnings, list)
+        else [],
+    )
 
 
 @router.get(
@@ -312,17 +388,18 @@ async def list_assets(
 
     def _build() -> list[AssetItem]:
         now = datetime.now(UTC)
-        rows = _current_rows(project_backend.file_asset.list_assets(zone=zone))
+        listed = project_backend.file_asset.list_assets(zone=zone)
 
-        # Two batch reads for the whole page instead of two per row. The dedupe
-        # runs first so only surviving rows' ids are fetched.
+        # Two batch reads for the whole page instead of two per row. Which run is
+        # current is decided by the runs themselves, so they are read first.
         sources: dict[Any, DataSourceRow] = {
             src.id: src for src in project_backend.source_catalog.list()
         }
-        run_ids = [r.ingestion_run_id for r in rows if r.ingestion_run_id is not None]
+        run_ids = [r.ingestion_run_id for r in listed if r.ingestion_run_id is not None]
         runs: dict[Any, IngestionRunRow] = {
             run.id: run for run in project_backend.ingestion_run.list_by_ids(run_ids)
         }
+        rows = _current_rows(listed, runs)
 
         items: list[AssetItem] = []
         for row in rows:
@@ -330,14 +407,10 @@ async def list_assets(
             run = runs.get(row.ingestion_run_id) if row.ingestion_run_id else None
 
             # Population product provenance is versioned per ingestion run, so
-            # the run's allocation manifest outranks the (deliberately generic)
+            # the dataset the run read outranks the (deliberately generic)
             # slot-level citation on catalog.data_source.
-            manifest = run.details_json.get("allocation_manifest", {}) if run else {}
-            certification = (
-                manifest.get("certification") if isinstance(manifest, dict) else None
-            )
-            if not isinstance(certification, dict):
-                certification = {}
+            details = run.details_json if run else {}
+            certification = _certification(details)
 
             file_name = (
                 str(row.metadata_json.get("original_name"))
@@ -372,6 +445,7 @@ async def list_assets(
                     ),
                     spatial=_spatial(row),
                     ingest=_ingest_block(run) if run is not None else None,
+                    vintage=_vintage(details),
                 )
             )
         return items

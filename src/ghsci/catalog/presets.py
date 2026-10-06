@@ -141,9 +141,10 @@ for _preset in (
         loader="raster_grid_loader",
         # Auto-fetch the GHSL GHS-POP 100 m World Mollweide tiles for the AOI
         # (Mode B): the product's native grid, which the Standard grid shares, so
-        # canonical allocation is an exact block sum. The resolver injects
-        # ``year`` (snapped to the nearest GHSL epoch); the loader downloads the
-        # covering tile(s), mosaics + clips.
+        # canonical allocation is an exact block sum. The resolver injects the
+        # project's ``year`` as requested; the fetch resolves it to the nearest
+        # GHSL epoch (``resolve_fetch_product``), downloads the covering tile(s),
+        # mosaics + clips, and provenance records the epoch actually used.
         #
         # nodata_policy="zero": same product as ``ghs_pop_2023a`` — NoData is
         # unmodelled (ocean) area, not unknown population. Cited: JRC GHSL Data

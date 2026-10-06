@@ -63,6 +63,19 @@ def loader_code_version() -> str:
     return digest.hexdigest()
 
 
+# Loader params that say HOW the input was read, not WHAT it is.
+_EXECUTION_ONLY_PARAMS = frozenset(
+    {
+        "source_path",
+        "fetch",
+        "fetch_cache_dir",
+        "fetch_cache_catalog_path",
+        "fetch_cache_enabled",
+        "fetch_country_alpha2",
+    }
+)
+
+
 def ingestion_idempotency_key(
     *,
     project_id: ProjectId,
@@ -115,8 +128,18 @@ def ingestion_idempotency_key(
     the prior succeeded ingestion_run. Logical content identity
     is already covered by ``source_content_sha256``; the staged
     path is purely an execution/read detail. (Codex M6 review
-    #18.)"""
-    params_for_key = {k: v for k, v in params.items() if k != "source_path"}
+    #18.)
+
+    The population fetch's own request and plumbing are excluded for the same
+    reason (``_EXECUTION_ONLY_PARAMS``): the requested year, the cache paths and
+    the country only decide which bytes are downloaded, and the bytes are in
+    ``source_content_sha256`` while the product they resolved to is in
+    ``fetch_resolved``. Left in, a project whose target year moved from 2023 to
+    2024 (both GHSL epoch 2025) or whose cache root changed re-keyed identical
+    data and rewrote every observation."""
+    params_for_key = {
+        k: v for k, v in params.items() if k not in _EXECUTION_ONLY_PARAMS
+    }
     # A region file is staged the same way, under ``file.path``.
     if isinstance(params_for_key.get("file"), dict):
         params_for_key["file"] = {
