@@ -141,7 +141,7 @@ _log = logging.getLogger("ghsci.api.app")
 
 
 def _warn_about_foreign_project_leases(
-    app: FastAPI, deployment: DeploymentConfig, control_plane: Any
+    deployment: DeploymentConfig, control_plane: Any
 ) -> None:
     """Report, at boot, any project database owned by a process that is not us.
 
@@ -155,7 +155,6 @@ def _warn_about_foreign_project_leases(
     Deliberately does NOT kill the holder. PIDs are recycled, so signalling one we
     only inferred from a lock file risks killing something unrelated; and the
     process either finishes its run (fine) or exits on its liveness pipe (fine).
-    Recorded on ``app.state`` so a health probe can surface it.
     """
     # Locks are the whole safety story here, so a filesystem that cannot hold one
     # has to be said out loud. Loud rather than fatal: refusing to boot would strand
@@ -171,7 +170,6 @@ def _warn_about_foreign_project_leases(
             extra={"event": "unsafe_storage_filesystem", "component": "api"},
         )
 
-    foreign: dict[str, str] = {}
     try:
         projects = control_plane.project_config.list_projects()
     except Exception:  # noqa: BLE001 - never block startup on a diagnostic
@@ -183,7 +181,6 @@ def _warn_about_foreign_project_leases(
             continue
         if holder is None:
             continue
-        foreign[str(record.id)] = holder.describe()
         _log.warning(
             "project %s database is held by another process at startup: %s",
             record.id,
@@ -194,7 +191,6 @@ def _warn_about_foreign_project_leases(
                 "retryable": True,
             },
         )
-    app.state.foreign_project_leases = foreign
 
 
 _DEFAULT_CORS = CorsSettings()
@@ -979,7 +975,6 @@ def build_app(
     app.router.lifespan_context = _lifespan
     app.state.deployment = deployment
     app.state.map_tile_cache = get_cache("map_tiles", deployment)
-    app.state.storage_manager = manager
     # Production lineage emitter: strict — a transport the runtime can't honor
     # fails fast at startup (the apply worker, by contrast, builds it best-effort:
     # lineage must never stop an apply). Selection lives in
@@ -1274,7 +1269,7 @@ def build_app(
         accounts=app.state.account_deletion_service,
         auth_store=auth_store,
     )
-    _warn_about_foreign_project_leases(app, deployment, control_plane)
+    _warn_about_foreign_project_leases(deployment, control_plane)
     # Deployment preflight: never resume a pinned workflow with a different
     # implementation. Keeping the service unready is safer than silently
     # changing semantics halfway through a durable request.

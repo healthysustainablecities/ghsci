@@ -43,8 +43,6 @@ from ghsci.storage.interfaces.task import TaskKind, TaskStatus
 
 _log = logging.getLogger("ghsci.orchestration.events")
 
-EventName = Literal["run_status", "task_status", "expectation_summary"]
-
 
 class RunStatusEvent(BaseModel):
     model_config = ConfigDict(extra="forbid")

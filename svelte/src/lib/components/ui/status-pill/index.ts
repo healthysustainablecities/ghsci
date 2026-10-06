@@ -1,4 +1,4 @@
-import StatusPill, { type StatusVariant } from './StatusPill.svelte';
+import StatusPill from './StatusPill.svelte';
 import { conditionDotClass, conditionTextClass } from './conditionClasses';
 
-export { StatusPill, type StatusVariant, conditionDotClass, conditionTextClass };
+export { StatusPill, conditionDotClass, conditionTextClass };

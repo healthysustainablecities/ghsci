@@ -181,7 +181,6 @@ class TaskAttemptRow(BaseModel):
     process_boot_id: str
     worker_pid: int | None = None
     status: AttemptStatus
-    heartbeat_at: datetime | None = None
     started_at: datetime | None = None
     completed_at: datetime | None = None
     error: str | None = None
@@ -540,8 +539,6 @@ class WorkflowRepository(Protocol):
         tasks recovery exists for unrecoverable.
         """
         ...
-
-    def record_heartbeat(self, attempt_id: str, *, now: datetime) -> bool: ...
 
 
 class PhaseOutputRepository(Protocol):
