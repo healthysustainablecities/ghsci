@@ -54,13 +54,12 @@ def las_palmas_template(*, codename: str = LAS_PALMAS_CODENAME) -> ProjectConfig
 
     - **Region** = the exact legacy ``urban_study_region`` polygon (municipal
       boundary ∩ GHS urban centre, 62.99 km²), bundled as package data — not a
-      bbox. ``buffer_m=5000`` matches the buffered analysis extent of the
-      legacy run this example reproduces. It is an *edge-effect* buffer only:
-      origins are clipped back to the unbuffered region
-      (``SamplePointLoader.analysis_region_record_ref``), and the in-region
-      network is provably buffer-invariant (re-derived at 1600 m and 5000 m —
-      identical node set, edge set, and total length to 2 dp). A wider buffer
-      costs ingest time and buys edge fairness; it does not move the numbers.
+      bbox. ``buffer_m=1600`` is the GHSCI default (legacy ``study_buffer``).
+      It is an *edge-effect* buffer only: origins are clipped back to the
+      unbuffered region (``SamplePointLoader.analysis_region_record_ref``),
+      and the in-region network is provably buffer-invariant (re-derived at
+      1600 m and 5000 m — identical node set, edge set, and total length to
+      2 dp). A wider buffer costs ingest time and buys edge fairness.
     - **OSM** = an automatically resolved Geofabrik PBF covering the complete
       acquisition extent. Its checksum and replication timestamp are retained
       in lineage; refreshing data intentionally advances the map snapshot.
@@ -125,7 +124,7 @@ def las_palmas_template(*, codename: str = LAS_PALMAS_CODENAME) -> ProjectConfig
             # embeds the release directory and would churn the example's
             # fingerprint on every deploy (false "out of date").
             path=bundled_data_locator(LAS_PALMAS_REGION_GEOJSON),
-            buffer_m=5000.0,
+            buffer_m=1600.0,
         ),
         metric_crs=CRSReference(id="EPSG:5635"),
         # Explicit pin (so the identifying config hash does not move): the

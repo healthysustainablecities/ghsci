@@ -30,7 +30,7 @@
 	} = $props();
 
 	// `area_sqkm` is whatever the map has to frame — the buffered acquisition
-	// footprint when a buffer is set, which for Las Palmas is 377 km² against a
+	// footprint when a buffer is set, which for Las Palmas is 156 km² against a
 	// 63 km² city. Reporting that one number as "area" is the defect this panel
 	// exists to close, so the two are named apart and only shown apart when they
 	// actually differ.
