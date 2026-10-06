@@ -10,7 +10,7 @@
 
 <ConfigSection
 	title="Aggregation"
-	description="The analysis grid every map layer and grid-grain indicator is aggregated on. A project-level choice, independent of the population dataset — population and other gridded sources are allocated onto it."
+	description="Your results are calculated and mapped on a grid of small square cells. Choose the type of grid and the cell size. Population is added up into these cells, whichever population source you use."
 	hint={m.hint_aggregation()}
 >
 	<AggregationEditor />

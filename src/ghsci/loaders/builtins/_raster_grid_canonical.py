@@ -96,9 +96,10 @@ _ALLOCATION_ALGORITHM_VERSION = "canonical-count-v1"
 
 
 # The Standard grid accepts the certified dataset's own CRS and resolution (an upload
-# must be GHS-POP R2023A on the lattice); another raster is allocated by the fishnet.
+# must be GHS-POP R2023A on the lattice); another raster is allocated by the Custom grid
+# (the fishnet, `metric_regular`: the label the Aggregation settings page uses).
 _NOT_THIS_RASTER = (
-    "Use a raster in that CRS and resolution, or choose the Custom fishnet grid "
+    "Use a raster in that CRS and resolution, or choose the Custom grid "
     "(grid_method='metric_regular'), which accepts any raster CRS."
 )
 

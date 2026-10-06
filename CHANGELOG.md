@@ -10,6 +10,15 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
+- Settings › Aggregation says what each grid is in plain words. The grid types
+  (Standard grid, Custom grid, which used to be called "Custom fishnet", and Raster
+  pixels under the legacy methodology) are a list of choices that each describe
+  themselves and when to pick them, instead of one paragraph of jargon that read the
+  same whichever was selected; the settings below are only the selected grid's;
+  a cell size that cannot work is said so instead of being silently ignored; and the
+  "too fine for your region" warning (here and on Region) now states the cell count,
+  the limit and what to do about it.
+
 - Recomputing a project's indicators no longer leaves the results map showing
   the old values. The map paints each metric from values baked into the grid's
   tile archive, and a recompute rebuilt that archive in place under the same URL,

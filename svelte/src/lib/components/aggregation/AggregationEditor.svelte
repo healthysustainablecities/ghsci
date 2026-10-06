@@ -2,8 +2,11 @@
 	import { Label } from '#lib/components/ui/label/index.js';
 	import { SelectField } from '#lib/components/ui/select/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
+	import { Badge } from '#lib/components/ui/badge/index.js';
+	import type { BadgeVariant } from '#lib/components/ui/badge/badge.svelte';
+	import * as RadioGroup from '#lib/components/ui/radio-group/index.js';
 	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
-	import { numberOrNull } from '#lib/utils.js';
+	import { cn, formatNumber, numberOrNull } from '#lib/utils.js';
 	import { projectStore, disabledThreshold } from '#lib/stores/project.svelte.js';
 	import {
 		catalogGridsQuery,
@@ -16,6 +19,12 @@
 	// reports on (backend: project_config.aggregation, a discriminated union on
 	// `method`). Moved out of the Population editor: the lattice is a project
 	// choice independent of any source; population is allocated onto it.
+	//
+	// Wording is for someone who has never heard of a lattice, a CRS or a fishnet:
+	// each choice says what it is and when to pick it, in the choice itself (a
+	// radio group, because the options need explaining and a dropdown hides them),
+	// and the settings below are only the selected choice's own.
+	const uid = $props.id();
 
 	// Seed to backend defaults so the bound controls have real values, and keep
 	// the variant's fields consistent as the method changes (mirrors what the
@@ -86,91 +95,191 @@
 	);
 	const estimate = regionGridEstimateQuery(() => estimateInput);
 
-	// The legacy-parity mode exists for byte-parity with the published v0
-	// results: offer it only under methodology legacy_v0 — but never hide the
-	// option out from under a draft that already carries it (a select whose
-	// value is missing from its options renders blank).
+	// The legacy-parity mode exists to reproduce the published v0 results: offer it
+	// only under methodology legacy_v0 — but never hide the option out from under a
+	// draft that already carries it (the group would show nothing selected).
 	const showLegacy = $derived(
 		projectStore.config.methodology === 'legacy_v0' || agg?.method === 'raster_pixels'
 	);
-	const METHODS = $derived([
-		{ value: 'canonical', label: 'Standard grid (recommended)' },
-		{ value: 'metric_regular', label: 'Custom fishnet (advanced)' },
-		...(showLegacy ? [{ value: 'raster_pixels', label: 'Raster pixels (legacy parity)' }] : [])
+	type Method = {
+		value: 'canonical' | 'metric_regular' | 'raster_pixels';
+		label: string;
+		badge: string;
+		badgeVariant: BadgeVariant;
+		description: string;
+	};
+	const METHODS = $derived<Method[]>([
+		{
+			value: 'canonical',
+			label: 'Standard grid',
+			badge: 'Recommended',
+			badgeVariant: 'ok',
+			description:
+				'Square cells on one shared grid for the whole world, so every project uses the same cells. Best for comparing cities and years.'
+		},
+		{
+			value: 'metric_regular',
+			label: 'Custom grid',
+			badge: 'Advanced',
+			badgeVariant: 'outline',
+			description:
+				'Square cells of a size you choose. Use it if you need a different cell size, or if you upload your own population raster that is not GHS-POP. Its cells are specific to this project.'
+		},
+		...(showLegacy
+			? [
+					{
+						value: 'raster_pixels' as const,
+						label: 'Raster pixels',
+						badge: 'Legacy',
+						badgeVariant: 'attention' as const,
+						description:
+							'One cell per pixel of the population raster. Only for reproducing results from the first version of GHSCI (v0). The grid changes when the population source changes.'
+					}
+				]
+			: [])
 	]);
 
 	function resolutionLabel(cellSizeM: number): string {
 		const base = cellSizeM >= 1000 ? `${cellSizeM / 1000} km` : `${cellSizeM} m`;
 		return cellSizeM === 100 ? `${base} (recommended)` : base;
 	}
+
+	// The Custom grid's cell size is a live text field. A size the backend would
+	// reject (zero, negative, not a number) is never stored, so the draft stays
+	// runnable; the field says so instead of silently ignoring the keystroke, and
+	// goes back to the last good size when you leave it. An empty field is
+	// mid-edit, not an error.
+	let sizeError = $state(false);
+	function onSizeInput(text: string) {
+		const n = numberOrNull(text);
+		if (agg && agg.method === 'metric_regular' && n !== null && Number.isFinite(n) && n > 0) {
+			agg.grid_size_m = n;
+			sizeError = false;
+		} else {
+			sizeError = text.trim() !== '';
+		}
+	}
+	function onSizeBlur(input: HTMLInputElement) {
+		const n = numberOrNull(input.value);
+		if (n === null || !Number.isFinite(n) || n <= 0) {
+			input.value = String(agg?.grid_size_m ?? '');
+		}
+		sizeError = false;
+	}
 </script>
 
 <div class="space-y-6">
 	{#if agg}
-		<SelectField
-			label="Grid method"
-			labelClass="text-sm font-semibold tracking-wide"
-			bind:value={agg.method}
-			options={METHODS}
-		>
-			{#snippet description()}
-				<strong>Standard grid</strong>: the versioned global lattice, with stable cell identity
-				across datasets, vintages and cities — pick a resolution below.
-				<strong>Custom fishnet</strong>: a uniform square grid of any cell size in a metric CRS of
-				your choice (mass-conserving, project-local identity).
-				{#if showLegacy}
-					<strong>Raster pixels</strong>: one cell per population-raster pixel — byte-parity with
-					the published v0 results; the grid changes with the population product.
-				{/if}
-			{/snippet}
-		</SelectField>
+		<div class="space-y-3">
+			<div class="space-y-1">
+				<p id="{uid}-type" class="text-sm font-semibold tracking-wide">Grid type</p>
+				<p id="{uid}-type-hint" class="text-muted-foreground text-sm">
+					You can change this later. Your next run recalculates the results on the new grid.
+				</p>
+			</div>
+			<RadioGroup.Root
+				value={agg.method}
+				onValueChange={(v) => (agg.method = v as Method['value'])}
+				aria-labelledby="{uid}-type"
+				aria-describedby="{uid}-type-hint"
+				class="grid gap-2"
+			>
+				{#each METHODS as option (option.value)}
+					<RadioGroup.Item value={option.value}>
+						{#snippet child({ props, checked })}
+							<button
+								{...props}
+								aria-labelledby="{uid}-{option.value}-name"
+								aria-describedby="{uid}-{option.value}-desc"
+								class={cn(
+									'focus-visible:ring-ring flex w-full items-start gap-3 rounded-lg border p-3 text-left transition-colors focus-visible:ring-2 focus-visible:outline-none',
+									checked ? 'border-primary bg-primary/5' : 'hover:bg-muted/50'
+								)}
+							>
+								<span
+									aria-hidden="true"
+									class={cn(
+										'mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full border',
+										checked ? 'border-primary' : 'border-input'
+									)}
+								>
+									{#if checked}
+										<span class="bg-primary size-2 rounded-full"></span>
+									{/if}
+								</span>
+								<span class="min-w-0 space-y-1">
+									<span id="{uid}-{option.value}-name" class="flex flex-wrap items-center gap-2">
+										<span class="text-sm font-medium">{option.label}</span>
+										<Badge variant={option.badgeVariant}>{option.badge}</Badge>
+									</span>
+									<span id="{uid}-{option.value}-desc" class="text-muted-foreground block text-sm">
+										{option.description}
+									</span>
+								</span>
+							</button>
+						{/snippet}
+					</RadioGroup.Item>
+				{/each}
+			</RadioGroup.Root>
+		</div>
+
+		<!-- Only the selected grid's own settings: nothing here applies to the others. -->
 		{#if agg.method === 'canonical' && gridItems.length}
 			<SelectField
-				label="Resolution"
+				label="Cell size"
 				labelClass="text-sm font-semibold tracking-wide"
 				value={agg.active_grid_name ?? 'g1_mollweide_100m'}
 				onvalue={(name: string) => (agg.active_grid_name = name)}
 				options={gridItems.map((g) => ({ value: g.name, label: resolutionLabel(g.cell_size_m) }))}
 			>
 				{#snippet description()}
-					Cell size of the standard lattice. 100 m matches the published GHSCI method; 200–500 m is
-					already method-insensitive for population-weighted access indicators and computes far
-					fewer cells.
+					Smaller cells show more detail but take longer to compute. 100 m suits most cities.
+					200–500 m is much faster and usually gives very similar accessibility results.
 				{/snippet}
 			</SelectField>
-		{/if}
-		{#if agg.method === 'metric_regular'}
+		{:else if agg.method === 'metric_regular'}
 			<div class="space-y-2">
-				<Label for="agg-grid-size" class="text-sm font-semibold tracking-wide">Cell size (m)</Label>
+				<Label for="{uid}-size" class="text-sm font-semibold tracking-wide">
+					Cell size (metres)
+				</Label>
 				<Input
-					id="agg-grid-size"
+					id="{uid}-size"
 					type="number"
+					inputmode="decimal"
 					min="1"
 					step="any"
 					class="w-32"
 					value={agg.grid_size_m ?? ''}
-					oninput={(e) => {
-						// A size the backend rejects (zero, negative, empty) is not stored: the
-						// draft stays valid and the field shows the last good size.
-						const n = numberOrNull(e.currentTarget.value);
-						if (n !== null && Number.isFinite(n) && n > 0) agg.grid_size_m = n;
-					}}
+					aria-invalid={sizeError ? 'true' : undefined}
+					aria-describedby={sizeError ? '{uid}-size-error {uid}-size-help' : '{uid}-size-help'}
+					oninput={(e) => onSizeInput(e.currentTarget.value)}
+					onblur={(e) => onSizeBlur(e.currentTarget)}
 				/>
-				<p class="text-muted-foreground text-xs">
-					Side length of each square cell, in metres. 100 m is typical; 250–300 m is already
-					method-insensitive for population-weighted access indicators.
+				{#if sizeError}
+					<p id="{uid}-size-error" class="text-destructive text-xs">
+						Enter a cell size above 0 metres.
+					</p>
+				{/if}
+				<p id="{uid}-size-help" class="text-muted-foreground text-xs">
+					The width of each square cell. 100 m is a good start; 250–300 m is faster and usually
+					gives very similar accessibility results.
 				</p>
 			</div>
+		{:else if agg.method === 'raster_pixels'}
+			<p class="text-muted-foreground text-sm">
+				Nothing to set here: the cells follow the pixels of your population raster.
+			</p>
 		{/if}
+
 		{#if estimate.data?.grid_cell_warning}
 			<InlineMessage
 				variant="warning"
-				title="Grid too fine for this region"
+				title="This grid is too fine for your region"
 				description={estimate.data.grid_cell_warning}
 			/>
 		{:else if estimate.data?.estimated_grid_cells != null}
-			<p class="text-muted-foreground text-xs">
-				≈ {estimate.data.estimated_grid_cells.toLocaleString()} grid cells on the current region.
+			<p class="text-muted-foreground text-sm">
+				Your region has about {formatNumber(estimate.data.estimated_grid_cells)} cells at this cell size.
 			</p>
 		{/if}
 	{/if}
