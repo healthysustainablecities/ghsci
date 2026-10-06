@@ -119,6 +119,20 @@ export function formatCalendarDate(value: string | null | undefined): string {
 	});
 }
 
+/** A headline figure (a citywide indicator): `compact` rounds anything under 1000 to an
+ *  integer, which is right for an axis tick and wrong for a figure someone reads: a 0-1
+ *  index of 0.4353 read "0" and a share of 99.6 read "100". Keeps about three significant
+ *  digits below 1000, and shows a count of people in full (399,473, not 399k); a density
+ *  ("people per km²") is not a count and follows the general rule. */
+export function formatHeadline(n: number, unit?: string | null): string {
+	if (!Number.isFinite(n)) return '—';
+	if (unit && /^(people|persons|residents)$/i.test(unit.trim())) return formatNumber(Math.round(n));
+	const abs = Math.abs(n);
+	if (abs >= 1000) return compact(n);
+	const digits = abs >= 100 ? 0 : abs >= 10 ? 1 : 2;
+	return formatNumber(n, { minimumFractionDigits: 0, maximumFractionDigits: digits });
+}
+
 /** Compact number format for axis/legend/badge labels: `1.2M`, `3.4k`, else a
  *  thousands-grouped integer. The single copy — used by the graduated legend, the
  *  distribution chart, and the benchmark card. */

@@ -33,12 +33,16 @@
 		if (agg.method === 'canonical' && !agg.active_grid_name) {
 			agg.active_grid_name = 'g1_mollweide_100m';
 		}
+		// REMOVE the other variants' keys, never null them: the draft is saved verbatim
+		// and the backend union is strict (extra="forbid"), so `active_grid_name: null`
+		// on a fishnet is "Extra inputs are not permitted" and the project stops being
+		// runnable with nothing on screen saying why.
 		if (agg.method !== 'metric_regular') {
-			if (agg.grid_size_m != null) agg.grid_size_m = null;
-			if (agg.grid_crs != null) agg.grid_crs = null;
+			delete agg.grid_size_m;
+			delete agg.grid_crs;
 		}
-		if (agg.method !== 'canonical' && agg.active_grid_name != null) {
-			agg.active_grid_name = null;
+		if (agg.method !== 'canonical') {
+			delete agg.active_grid_name;
 		}
 		// Cross-section forcing (owned here because it reacts to THIS knob):
 		// rounding is a raster-pixels compatibility option, and canonical
@@ -146,8 +150,10 @@
 					class="w-32"
 					value={agg.grid_size_m ?? ''}
 					oninput={(e) => {
+						// A size the backend rejects (zero, negative, empty) is not stored: the
+						// draft stays valid and the field shows the last good size.
 						const n = numberOrNull(e.currentTarget.value);
-						if (n === null || Number.isFinite(n)) agg.grid_size_m = n;
+						if (n !== null && Number.isFinite(n) && n > 0) agg.grid_size_m = n;
 					}}
 				/>
 				<p class="text-muted-foreground text-xs">

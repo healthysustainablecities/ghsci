@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { compact, formatBytes, formatNumber, formatVintage } from './utils';
+import { compact, formatBytes, formatHeadline, formatNumber, formatVintage } from './utils';
 
 describe('locale-aware formatters', () => {
 	test('uses the application locale rather than the host default', () => {
@@ -23,5 +23,28 @@ describe('formatVintage', () => {
 		expect(formatVintage({ year: 2020 }, null)).toBe('2020');
 		// A publisher that does not say leaves the flag unknown: nothing is claimed.
 		expect(formatVintage({ year: 2025, projection: null }, 2025)).toBe('2025');
+	});
+});
+
+describe('formatHeadline', () => {
+	test('a count of people is shown in full, rounded to a whole person', () => {
+		expect(formatHeadline(399472.5779, 'people')).toBe('399,473');
+		expect(formatHeadline(1_200_000.4, 'residents')).toBe('1,200,000');
+		expect(formatHeadline(7.6, 'people')).toBe('8');
+		// A density is not a count: it follows the general rule.
+		expect(formatHeadline(1900, 'people per km²')).toBe('1.9k');
+	});
+
+	test('a small headline keeps its significant digits (compact would read 0 and 100)', () => {
+		expect(formatHeadline(0.4353)).toBe('0.44');
+		expect(formatHeadline(99.6)).toBe('99.6');
+		expect(formatHeadline(12.34)).toBe('12.3');
+		expect(formatHeadline(250.4)).toBe('250');
+	});
+
+	test('a large non-count headline is compact; a non-finite one is a dash', () => {
+		expect(formatHeadline(3400)).toBe('3.4k');
+		expect(formatHeadline(2_500_000, 'm²')).toBe('2.5M');
+		expect(formatHeadline(Number.NaN)).toBe('—');
 	});
 });
