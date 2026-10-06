@@ -1511,6 +1511,18 @@ def test_worldpop_countries_puts_the_project_country_first_and_requires_one() ->
         ((6.05, 46.15, 6.25, 46.27), ["CHE", "FRA"]),  # Geneva
         ((-9.25, 38.69, -9.09, 38.80), ["PRT"]),  # Lisbon: no border within reach
         ((-30.0, 28.0, -29.9, 28.1), []),  # open Atlantic
+        # WorldPop has a raster of its own for each overseas unit, and none of them is in
+        # France's or Norway's (France's alone is 186 MB of metropolitan France): the
+        # outlines are map units, so a region next to French Guiana reaches GUF, not FRA.
+        ((-54.08, 5.47, -54.00, 5.53), ["GUF", "SUR"]),  # Saint-Laurent / Albina
+        ((-51.87, 3.82, -51.80, 3.88), ["BRA", "GUF"]),  # Saint-Georges / Oiapoque
+        ((55.40, -20.92, 55.50, -20.85), ["REU"]),  # Saint-Denis, Reunion
+        ((15.55, 78.20, 15.75, 78.25), ["SJM"]),  # Longyearbyen
+        ((-68.30, 12.10, -68.20, 12.20), ["BES"]),  # Bonaire
+        # Somaliland is inside Somalia's raster; Natural Earth codes it SOL.
+        ((43.27, 9.58, 43.33, 9.63), ["ETH", "SOM"]),  # Tog Wajaale
+        ((43.22, 11.43, 43.28, 11.49), ["DJI", "SOM"]),  # Loyada
+        ((2.30, 48.84, 2.40, 48.88), ["FRA"]),  # metropolitan France is unchanged
     ],
 )
 def test_the_bundled_outlines_name_the_countries_a_region_reaches(

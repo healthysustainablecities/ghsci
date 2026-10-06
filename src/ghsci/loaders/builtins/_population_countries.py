@@ -5,9 +5,11 @@ region that reaches a border therefore needs the neighbour's raster as well: wit
 it the far side is NoData, which becomes zero people, silently (Irun / Hendaye: 0
 people on the French side under WorldPop against 9,885 under GHSL, which is seamless).
 
-This reads the bundled Natural Earth 10m country outlines (public domain;
-``scripts/build_country_boundaries.py`` rebuilds the file), keyed by the ISO 3166-1
-alpha-3 code WorldPop uses for its directories.
+This reads the bundled Natural Earth 10m outlines (public domain;
+``scripts/build_country_boundaries.py`` rebuilds the file), keyed by the code WorldPop
+uses for its directories. They are Natural Earth's MAP UNITS, so each overseas department
+or territory with a raster of its own (French Guiana, Reunion, Svalbard, Bonaire...) has
+its own outline and is not part of its sovereign's.
 """
 
 from __future__ import annotations
