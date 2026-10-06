@@ -16,8 +16,9 @@ Providers (verified June 2026):
   ``constrained`` → R2025A (latest, 2015-2030); ``unconstrained`` → the 2000-2020
   UN-adjusted product (R2025A has no unconstrained 100 m).
 - **GHSL** — downloads the intersecting R2023A 100 m World Mollweide tiles (the
-  product's native grid, which the Standard grid shares), skips documented ocean
-  404s, mosaics them, and clips the result to the AOI.
+  product's native grid, which the Standard grid shares), asking only for the tiles
+  of the bundled land index (ocean slots do not exist, and a 404 on a land tile is an
+  error), mosaics them, and clips the result to the AOI.
 
 Caching goes through the SAME leased Tier-1 artifact catalog as the OSM
 extract (``get_or_build_cached_at``): the big WorldPop country download is one
@@ -161,8 +162,8 @@ def ghsl_tile_exists(row: int, col: int) -> bool:
 # Revision 1 is every provider's original behaviour and is never part of a project's
 # freshness fingerprint, so only providers that moved are flagged.
 #   ghsl 2: the native 100 m World Mollweide tiles replaced the 3 arc-second WGS84 ones.
-#   worldpop 2: the clip reaches one cell past the region and mosaics the neighbouring
-#     countries' rasters, so every WorldPop project's data can differ.
+#   worldpop 2: the clip covers every cell that touches the region and mosaics the
+#     neighbouring countries' rasters, so every WorldPop project's data can differ.
 _FETCH_REVISION: dict[str, int] = {"ghsl": 2, "worldpop": 2}
 
 

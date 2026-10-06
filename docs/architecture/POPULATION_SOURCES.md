@@ -17,21 +17,34 @@ is how they are read and allocated. This is the contract, and what each product 
    estimator; the first is exact, the second assumes uniformity inside a source pixel.
    Either way the audit checks the cells sum to the raster's own total.
    `tests/unit/test_population_source_consistency.py` pins this: one smooth field,
-   rasterised natively as each product, gives the same cells, the same ids, totals within
-   0.04% of the true integral, and cells within 1% of each other.
-3. **One lattice, whatever the source.** Which cells exist is a property of the lattice
-   and the region, never of the dataset, so switching source changes values, not cells.
+   rasterised natively as each product, gives the same cells and ids, totals within 0.04%
+   of the true integral (asserted at 0.2%), and cells within 1% of each other (worst
+   measured 0.96%, median 0.2%; asserted at 2%).
+3. **One lattice, whatever the source.** For the lattice methods (the Standard grid and
+   the fishnet) which cells exist is a property of the lattice and the region, never of
+   the dataset, so switching source changes values, not cells. (`raster_pixels` is one
+   cell per pixel of the raster, by definition.)
 4. **NoData is decided once.** Inside the analysis region it follows `nodata_policy`
    (`zero` for every built-in product: NoData there is unpopulated or unmodelled ground);
-   a cell hanging off the raster, or a buffer-only cell with no valid data, is unknown.
-   A count raster with negative values is refused (an untagged sentinel would be summed).
-5. **The fetch reaches past the region by one cell** of the active grid (or 1.5 fishnet
-   sides), so every cell that touches the region is covered whatever the buffer.
-6. **Provenance records what was read, not what was asked for:** the product, release,
-   the vintage fetched (and the year requested, with a note when they differ and when it
-   is a projection), the countries mosaicked, and the dataset certification (CRS and
-   pixel size are checked against the file). Every grid method records it
-   (`ingestion_run.details_json["population_source"]`); the Data page shows it.
+   a buffer-only cell with no valid data, or one that hangs off the raster, is unknown. A
+   cell of the analysis region that hangs off the raster is an error, never a smaller
+   number. A count raster with negative values is refused (an untagged sentinel would be
+   summed).
+5. **The fetch covers every cell that touches the region**, whatever the buffer. For the
+   Standard grid the fetch area is derived from the lattice itself: the region's bounds
+   in the lattice CRS, rounded out to whole cells, plus one, reprojected back. A margin
+   in ground metres cannot do it: a cell is square in the lattice CRS, not on the ground
+   (about 17% taller than nominal at 60 degrees north). A fishnet reaches 1.5 sides past
+   the region (it is rotated against lon/lat); `raster_pixels` needs nothing.
+6. **Provenance records what was read, not what was asked for:** the product and release,
+   the vintage used and whether it is a projection (GHSL says which epochs are; WorldPop
+   does not, so it is unknown), the countries consulted, and whether the file is *proven*
+   to be the dataset it is cited as (a fetch builds it from the product; an upload is
+   checked against the dataset's CRS and pixel size, or its SHA-256). Every grid method
+   records it (`ingestion_run.details_json["population_source"]`). The year the project
+   asked for is the project's own target year and is not recorded on a run (a run is
+   reused whenever the same product recurs, so it would go stale): the Data page sets the
+   vintage used against it, and cites only a dataset the file is proven to be.
 
 ## The products (checked 2026-10-06)
 
@@ -41,7 +54,7 @@ is how they are read and allocated. This is the contract, and what each product 
 | Epochs | 1975-2030 every 5 years; 2025 and 2030 are projections | constrained 2015-2030; the unconstrained variant is a separate 2000-2020 UN-adjusted release | |
 | Finest published | 100 m (GHS-POP has no finer grid; GHS-WUP-POP R2025A is 1 km only) | 100 m (global); 1 km mosaics only | |
 | Certified as | `ghsl_ghs_pop_r2023a` | `worldpop_r2025a` / `worldpop_unadj_2000_2020` | `ghs_pop_2023a` (ESRI:54009, 100 m) or `custom:<sha256>` |
-| Borders | seamless | one raster per country: a region that reaches a border also gets the neighbours' rasters (bundled Natural Earth outlines) | |
+| Borders | seamless | one raster per country, and one for each overseas department or territory (French Guiana, Reunion, Svalbard, Bonaire...): a region that reaches a border also gets the neighbours' rasters (bundled Natural Earth map-unit outlines, so each such unit has its own) | |
 
 The Standard grid defaults to the 100 m level, the finest of the ladder; 200, 500 and
 1000 m are exact aggregations of it.
@@ -73,10 +86,15 @@ locally (the result is cached and shared across projects):
 - WorldPop's per-pixel allocation to a 100 m cell assumes uniformity inside the 3 arc-second
   pixel (about 0.75 ha); GHSL aligned has no such assumption.
 
+- Each neighbouring country's whole national file is downloaded (the server ignores
+  `Range`) before its window is cut, and the outlines that choose the neighbours are
+  generalised (about a kilometre) with 2 km of slack: a border town beside a large country
+  downloads that country's file even when its window turns out empty.
+
 ## Maintaining the bundled data
 
 - GHSL tile index: `_GHSL_LAND_TILES` in `loaders/builtins/_population_fetch.py` (HEAD each
   slot to regenerate).
-- Country outlines: `scripts/build_country_boundaries.py` rebuilds
+- Country outlines (Natural Earth map units keyed by WorldPop's own codes): `scripts/build_country_boundaries.py` rebuilds
   `loaders/data/country_boundaries_ne_10m.parquet` from Natural Earth 10m (public domain)
   and WorldPop's directory listing.

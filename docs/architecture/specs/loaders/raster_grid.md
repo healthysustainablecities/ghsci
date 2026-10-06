@@ -89,8 +89,10 @@ Metric and canonical allocation reject raster-pixel-only inclusion and rounding 
 **Mode A (upload) / Mode B (auto-fetch).** When `source_path` is set the loader
 reads that local file (Mode A). When only `fetch` is set, the
 `resolve_runtime_params` hook (run by the loader runner after the `region`
-upstream resolves and before `source_fingerprint`) derives the AOI bbox from the
-**unbuffered** analysis region, downloads the population raster for that AOI via
+upstream resolves and before `source_fingerprint`) derives the fetch area from the
+region the grid is built over (the buffered acquisition region when there is a
+buffer) and from the grid itself, so that every cell touching the region is covered
+(`POPULATION_SOURCES.md`, item 5), downloads the population raster for that area via
 `_population_fetch.fetch_population_raster` into the fetch cache, and injects the
 local clipped path into `source_path` (forcing `validate_as_cog=False`). The rest
 of the pipeline — fingerprint (hashes the now-local clip), COG check, `derive` —
@@ -250,10 +252,15 @@ in the upstream `region` loader's results.
 neither `source_path` nor `fetch`; `resolve_runtime_params` raises `ValueError`
 when `fetch` is set but `fetch_cache_dir` was not injected, or the region
 upstream / AOI bbox cannot be resolved; `fetch_population_raster` raises
-`ValueError` for a WorldPop fetch without a country code, a WorldPop AOI that
-doesn't overlap the country raster, or a GHSL AOI with no land tiles (all
-ocean), and `RuntimeError` on a non-404 HTTP error. The resolver additionally
-rejects a WorldPop fetch at apply-config time when `project.country` is unset.
+`ValueError` for a WorldPop fetch without a country code (the project country, or
+else the one the study area carries), a WorldPop AOI that no national raster reaches, a
+GHSL AOI with no land tiles (all ocean) or needing more than 9 tiles, a WorldPop download
+that is not a non-empty GeoTIFF in EPSG:4326, and a national raster or GHSL tile that is
+not on the shared pixel grid (it is never resampled onto it); a download that does not
+return HTTP 200 raises `RuntimeError`. The loader itself raises for a count raster
+holding values below zero (an untagged NoData sentinel would be summed) and for a
+`raster_pixels` region that extends past the raster. The resolver does not reject a
+WorldPop fetch when `project.country` is unset: the study area may carry the country.
 In fetch mode `source_fingerprint` hashes the downloaded local clip (which
 `resolve_runtime_params` has already injected into `source_path`).
 
