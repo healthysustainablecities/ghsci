@@ -21,6 +21,7 @@ import shapely.ops
 import shapely.prepared
 import shapely.wkt
 from shapely.geometry.base import BaseMultipartGeometry
+from shapely.geometry.polygon import orient
 
 # Default acquisition buffer (metres): the legacy GHSCI v0 ``study_buffer``.
 # Single source of truth for the ``region.buffer_m`` / RegionLoaderParams default
@@ -49,7 +50,26 @@ def geodesic_area_km2(geom: Any) -> float:
     recover, whether those vertices are a faithful sample of a curved edge. Callers
     projecting a cell out of a projected CRS must pass it through
     ``to_4326_densified`` first (see ``densify_segment_length_m``)."""
-    return abs(float(_geod().geometry_area_perimeter(geom)[0])) / 1_000_000.0
+    return (
+        abs(float(_geod().geometry_area_perimeter(_consistently_wound(geom))[0]))
+        / 1_000_000.0
+    )
+
+
+def _consistently_wound(geom: Any) -> Any:
+    """``geom`` with every exterior ring counter-clockwise and every hole clockwise.
+
+    pyproj signs each ring by its winding and ADDS them, so a hole wound like its
+    shell adds its area instead of removing it, and parts of opposite winding cancel
+    each other (a valid region measured 544 km² instead of 327, and a valid
+    multipart one measured 0). OGC validity does not fix winding, and WKT or
+    single-geometry GeoJSON regions reach here as given. A lone ring needs nothing:
+    ``abs()`` settles its winding."""
+    if isinstance(geom, shapely.geometry.Polygon):
+        return orient(geom) if geom.interiors else geom
+    if isinstance(geom, shapely.geometry.MultiPolygon):
+        return shapely.geometry.MultiPolygon([orient(part) for part in geom.geoms])
+    return geom
 
 
 def _polygon_parts(geom: Any) -> list[Any]:
@@ -74,9 +94,9 @@ def geodesic_polygonal_area_km2(geom: Any) -> float:
     ``intersection`` can also return a ``GeometryCollection`` mixing polygons with
     dangling edges, so the polygonal parts are extracted rather than assumed.
 
-    Summed with ``abs()`` **per part**: pyproj already subtracts a polygon's own
-    interior rings, but a signed sum across parts of mixed ring orientation would
-    cancel them against each other instead of adding."""
+    Summed with ``abs()`` **per part**, over consistently wound rings (see
+    ``_consistently_wound``): a signed sum across parts of mixed ring orientation
+    would cancel them against each other instead of adding."""
     return sum(geodesic_area_km2(part) for part in _polygon_parts(geom))
 
 
