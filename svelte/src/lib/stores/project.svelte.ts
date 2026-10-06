@@ -239,12 +239,15 @@ export class ProjectStore {
 	 *  project list must invalidate the `['projects']` query on success. */
 	async create(input: string | ProjectCreateInput): Promise<ProjectOpenResult> {
 		const id = crypto.randomUUID();
-		// New projects start on the canonical lattice (the system of record —
-		// ADR 0009). Written explicitly HERE and only here: this is the one
-		// brand-new-project path. Seeding it in defaultProjectDraft() instead
-		// would leak canonical into every hydration spread and silently change
-		// the lattice of old drafts that have always resolved to the metric
-		// default — which must never happen.
+		// New projects record their lattice explicitly: the Standard grid
+		// (canonical 100 m, the system of record — ADR 0009, and the backend
+		// default), so no later change of default can move them. HERE and only
+		// here, the one brand-new-project path: `defaultProjectDraft()` is spread
+		// under every hydration, where a seed would stand in for a stored draft
+		// that never chose a grid and get saved back as if it had. Such drafts
+		// resolve to the backend default; the ones saved while the default was
+		// the fishnet were pinned to it by storage migration global/0002
+		// (Postgres 0017).
 		const aggregation = {
 			method: 'canonical',
 			active_grid_name: 'g1_mollweide_100m'

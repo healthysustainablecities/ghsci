@@ -56,38 +56,45 @@ def _digests(**sections: Any) -> tuple[str, str]:
     return fingerprints.map_layers, fingerprints.indicators
 
 
+_FISHNET = {"aggregation": RegularGridAggregation()}
+
+
 @pytest.mark.unit
 @pytest.mark.parametrize(
-    ("label", "sections"),
+    ("label", "base", "sections"),
     [
         # The lattice switch that motivated this test: same raster, same AOI,
         # different cell geometry and different cell ids.
         (
             "aggregation.method=canonical",
+            _FISHNET,
             {"aggregation": CanonicalGridAggregation(method="canonical")},
         ),
         # metric_regular's grain and CRS both change the emitted cells.
         (
             "aggregation.grid_size_m=250",
+            _FISHNET,
             {"aggregation": RegularGridAggregation(grid_size_m=250.0)},
         ),
         (
             "aggregation.grid_crs=EPSG:32628",
+            _FISHNET,
             {"aggregation": RegularGridAggregation(grid_crs="EPSG:32628")},
         ),
         # Rounding changes the stamped value, so it changes the data.
         (
             "population.round_value=True",
+            {},
             {"population": PopulationConfig(round_value=True)},
         ),
     ],
 )
 def test_aggregation_or_value_change_invalidates_the_map(
-    label: str, sections: dict[str, Any]
+    label: str, base: dict[str, Any], sections: dict[str, Any]
 ) -> None:
     """Any lattice or value-knob change must move the map_layers digest."""
-    baseline_map, baseline_indicators = _digests()
-    changed_map, changed_indicators = _digests(**sections)
+    baseline_map, baseline_indicators = _digests(**base)
+    changed_map, changed_indicators = _digests(**base | sections)
 
     assert changed_map != baseline_map, (
         f"{label} changed but the map_layers fingerprint did not — the map "
