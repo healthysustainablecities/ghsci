@@ -1843,6 +1843,26 @@ def test_raster_pixels_refuses_a_raster_that_does_not_cover_the_analysis_region(
 
 
 @pytest.mark.unit
+def test_raster_pixels_does_not_forgive_a_pixel_of_missing_region(
+    tmp_path: Path,
+) -> None:
+    """A clip tool that rounds the extent can shave up to half a pixel off an edge. The
+    check used to allow a whole pixel of slack, so a 0.9 pixel strip of the region
+    simply produced no cells. Only reprojection rounding (about 1e-9 m) is forgiven."""
+    src = tmp_path / "ras.tif"
+    _make_synthetic_raster(
+        src, pixels=np.full((4, 4), 10.0, dtype="float32"), origin=(0.0, 4.0)
+    )
+    ctx = _make_ctx(_count_params(src), tmp_path)
+    shaved = {"region": _make_region_upstream(box(0.0, 0.0, 4.9, 4.0))}
+
+    with pytest.raises(ValueError, match="clip with a margin"):
+        RasterGridLoader().derive(ctx, shaved)
+    with pytest.raises(ValueError, match="clip with a margin"):
+        RasterGridLoader().derive_columnar(ctx, shaved)
+
+
+@pytest.mark.unit
 def test_raster_pixels_accepts_a_region_inside_the_raster_edge_to_edge(
     tmp_path: Path,
 ) -> None:

@@ -294,22 +294,21 @@ def worldpop_url(variant: WorldPopVariant, iso3: str, year: int) -> str:
 
 
 def _padded_window(src: Any, bbox: tuple[float, float, float, float]) -> Any | None:
-    """The window of ``src`` holding ``bbox`` (lon/lat), padded ~2 px so edge pixels
-    are not lost and clamped to the raster; ``None`` when they do not overlap."""
+    """The window of ``src`` holding ``bbox`` (lon/lat): every pixel it touches, rounded
+    outward, plus one more on each side, clamped to the raster; ``None`` when they do
+    not overlap."""
+    import math
+
     from rasterio.windows import Window, from_bounds
 
     window = from_bounds(*bbox, transform=src.transform)
-    col_off = int(window.col_off) - 2
-    row_off = int(window.row_off) - 2
-    width = int(window.width) + 4
-    height = int(window.height) + 4
-    col_off_c = max(0, col_off)
-    row_off_c = max(0, row_off)
-    col_end = min(src.width, col_off + width)
-    row_end = min(src.height, row_off + height)
-    if col_end <= col_off_c or row_end <= row_off_c:
+    col0 = max(0, math.floor(window.col_off) - 1)
+    row0 = max(0, math.floor(window.row_off) - 1)
+    col1 = min(src.width, math.ceil(window.col_off + window.width) + 1)
+    row1 = min(src.height, math.ceil(window.row_off + window.height) + 1)
+    if col1 <= col0 or row1 <= row0:
         return None
-    return Window(col_off_c, row_off_c, col_end - col_off_c, row_end - row_off_c)
+    return Window(col0, row0, col1 - col0, row1 - row0)
 
 
 def _valid(data: Any, nodata: float | None) -> Any:
@@ -324,12 +323,12 @@ def _valid(data: Any, nodata: float | None) -> Any:
 _LATTICE_TOLERANCE_PX = 0.01
 
 
-def _mosaic_windows(
-    parts: list[tuple[Any, Any]], nodata: float | None
-) -> tuple[Any, Any]:
-    """Copy ``(data, transform)`` windows onto the FIRST one's pixel grid, wherever it
-    has no data yet. Nothing is resampled: every output pixel is a source pixel, so the
-    windows must sit on one lattice, and a source that does not is an error.
+def _mosaic_windows(parts: list[tuple[Any, Any, float | None]]) -> tuple[Any, Any]:
+    """Copy ``(data, transform, nodata)`` windows onto the FIRST one's pixel grid,
+    wherever it has no data yet. Nothing is resampled: every output pixel is a source
+    pixel, so the windows must sit on one lattice, and a source that does not is an
+    error. Each window's own NoData marks its own gaps (national files need not agree);
+    the clip is written with the first one's.
 
     The national rasters are cut from one global grid and are NoData outside their own
     border, so wherever two windows overlap at most one holds a value."""
@@ -338,10 +337,10 @@ def _mosaic_windows(
     import numpy as np
     from rasterio.transform import Affine
 
-    first_transform = parts[0][1]
+    first_transform, nodata = parts[0][1], parts[0][2]
     px, py = first_transform.a, first_transform.e
-    placed: list[tuple[Any, int, int]] = []
-    for data, transform in parts:
+    placed: list[tuple[Any, int, int, float | None]] = []
+    for data, transform, own_nodata in parts:
         if not (
             math.isclose(transform.a, px, rel_tol=1e-6)
             and math.isclose(transform.e, py, rel_tol=1e-6)
@@ -360,24 +359,24 @@ def _mosaic_windows(
                 "the national population rasters are not on one pixel grid (offset "
                 f"{col:.3f} x {row:.3f} px); they cannot be mosaicked without resampling"
             )
-        placed.append((data, round(row), round(col)))
+        placed.append((data, round(row), round(col), own_nodata))
 
-    min_row = min(r for _, r, _ in placed)
-    min_col = min(c for _, _, c in placed)
-    max_row = max(r + d.shape[1] for d, r, _ in placed)
-    max_col = max(c + d.shape[2] for d, _, c in placed)
+    min_row = min(r for _, r, _, _ in placed)
+    min_col = min(c for _, _, c, _ in placed)
+    max_row = max(r + d.shape[1] for d, r, _, _ in placed)
+    max_col = max(c + d.shape[2] for d, _, c, _ in placed)
     bands = placed[0][0].shape[0]
     fill = np.nan if nodata is None else nodata
     canvas = np.full(
         (bands, max_row - min_row, max_col - min_col), fill, dtype=placed[0][0].dtype
     )
-    for data, row, col in placed:
+    for data, row, col, own_nodata in placed:
         view = canvas[
             :,
             row - min_row : row - min_row + data.shape[1],
             col - min_col : col - min_col + data.shape[2],
         ]
-        take = _valid(data, nodata) & ~_valid(view, nodata)
+        take = _valid(data, own_nodata) & ~_valid(view, nodata)
         view[take] = data[take]
     return canvas, first_transform @ Affine.translation(min_col, min_row)
 
@@ -393,25 +392,24 @@ def _window_clip_to_4326(
     import rasterio
 
     def _write(part: Path) -> None:
-        parts: list[tuple[Any, Any]] = []
+        parts: list[tuple[Any, Any, float | None]] = []
         profile: dict[str, Any] = {}
-        nodata: float | None = None
         for src_path in src_paths:
             with rasterio.open(src_path) as src:
                 window = _padded_window(src, bbox)
                 if window is None:
                     continue
                 if not parts:
-                    profile, nodata = src.profile.copy(), src.nodata
-                parts.append((src.read(window=window), src.window_transform(window)))
+                    profile = src.profile.copy()
+                parts.append(
+                    (src.read(window=window), src.window_transform(window), src.nodata)
+                )
         if not parts:
             names = ", ".join(path.name for path in src_paths)
             raise ValueError(
                 f"population raster(s) {names} do not overlap the project AOI {bbox}"
             )
-        data, transform = (
-            parts[0] if len(parts) == 1 else _mosaic_windows(parts, nodata)
-        )
+        data, transform = parts[0][:2] if len(parts) == 1 else _mosaic_windows(parts)
         profile.update(
             height=int(data.shape[1]),
             width=int(data.shape[2]),
@@ -649,6 +647,33 @@ def _download_extract_ghsl_tile(
     return tif
 
 
+def _require_tiles_on_the_lattice(tif_paths: list[Path]) -> None:
+    """Every tile must be a 100 m raster whose edges sit on the product's lattice.
+    ``merge`` rounds a tile's offset to whole pixels, so one that is off the grid would
+    be shifted by up to half a pixel without a word, which is resampling."""
+    import math
+
+    import rasterio
+
+    for path in tif_paths:
+        with rasterio.open(path) as src:
+            t = src.transform
+            col = (t.c - _GHSL_GRID_X0) / _GHSL_PIXEL_M
+            row = (_GHSL_GRID_Y0 - t.f) / _GHSL_PIXEL_M
+            on_grid = (
+                math.isclose(t.a, _GHSL_PIXEL_M, rel_tol=1e-9)
+                and math.isclose(-t.e, _GHSL_PIXEL_M, rel_tol=1e-9)
+                and abs(col - round(col)) < 1e-6
+                and abs(row - round(row)) < 1e-6
+            )
+        if not on_grid:
+            raise ValueError(
+                f"GHSL tile {path.name} is not on the product's 100 m lattice (pixel "
+                f"{t.a} x {-t.e} m, offset {col:.3f} x {row:.3f} px); it cannot be "
+                "mosaicked without resampling."
+            )
+
+
 def _mosaic_clip(
     tif_paths: list[Path], bounds: tuple[float, float, float, float], out_path: Path
 ) -> None:
@@ -658,6 +683,7 @@ def _mosaic_clip(
     import rasterio
     from rasterio.merge import merge
 
+    _require_tiles_on_the_lattice(tif_paths)
     srcs = [rasterio.open(p) for p in tif_paths]
     try:
         # ``bounds`` clips the mosaic to the AOI as it merges.
@@ -715,7 +741,14 @@ def _fetch_ghsl(
         )
 
     clip_name = f"ghsl_E{epoch}_54009_100_{bbox_key(bbox)}.tif"
-    clip_key = ac.fingerprint("population_ghsl_54009_100_clip", epoch, bbox_key(bbox))
+    # The tiles are part of the identity: a clip built from fewer tiles than the index
+    # now names (a corrected index) must not be served for the same bbox.
+    clip_key = ac.fingerprint(
+        "population_ghsl_54009_100_clip",
+        epoch,
+        bbox_key(bbox),
+        *(f"R{row}_C{col}" for row, col in tiles),
+    )
     bounds = ghsl_bounds(bbox)
 
     def _build(staging: Path) -> None:

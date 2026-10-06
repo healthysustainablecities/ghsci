@@ -845,31 +845,16 @@ def test_worldpop_bytes_land_in_the_bound_catalog(
         assert any(f.resolve().is_relative_to(root) for root in recorded), f
 
 
-# ---- the fetch margin follows the grid ------------------------------------
+# ---- the fetch area follows the grid ---------------------------------------
 
 
-@pytest.mark.unit
-@pytest.mark.parametrize(
-    ("grain", "margin_m"),
-    [
-        ({}, 0.0),  # raster_pixels: the window is clipped to the region itself
-        ({"grid_method": "canonical", "active_grid_name": "g1_mollweide_100m"}, 100.0),
-        (
-            {"grid_method": "canonical", "active_grid_name": "g1_mollweide_1000m"},
-            1000.0,
-        ),
-        ({"grid_method": "metric_regular", "grid_size_m": 2000.0}, 3000.0),
-    ],
-)
-def test_fetch_margin_follows_the_grain_not_the_buffer(
+def _resolve_fetch_bbox(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    region_bounds: tuple[float, float, float, float],
     grain: dict[str, object],
-    margin_m: float,
-) -> None:
-    """The cells that touch the region reach up to one cell beyond it. The margin
-    used to be the project buffer alone, so with a small buffer the edge cells of
-    a 200 m-1 km lattice (or a coarse fishnet) hung off the clip and failed."""
+) -> tuple[float, float, float, float]:
+    """The lon/lat box ``resolve_runtime_params`` asks the fetch for."""
     import shapely.geometry
     import shapely.wkb
 
@@ -891,7 +876,7 @@ def test_fetch_margin_follows_the_grain_not_the_buffer(
                 SimpleNamespace(
                     source_record_ref=REGION_SOURCE_RECORD_REF,
                     geometry_wkb_hex=shapely.wkb.dumps(
-                        shapely.geometry.box(*_AOI)
+                        shapely.geometry.box(*region_bounds)
                     ).hex(),
                     attributes_json={"country_code": "ES"},
                 )
@@ -905,12 +890,29 @@ def test_fetch_margin_follows_the_grain_not_the_buffer(
         **grain,
     }
     RasterGridLoader.resolve_runtime_params(params, {"region": region})
+    return seen["bbox"]
 
-    # True metres past the region on every side (the helper buffers in a local
-    # metric CRS), and nothing at all when the grain adds no reach.
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("grain", "margin_m"),
+    [
+        ({}, 0.0),  # raster_pixels: the window is clipped to the region itself
+        ({"grid_method": "metric_regular", "grid_size_m": 2000.0}, 3000.0),
+    ],
+)
+def test_fetch_margin_for_a_fishnet_follows_its_size_not_the_buffer(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    grain: dict[str, object],
+    margin_m: float,
+) -> None:
+    """A fishnet is rotated against lon/lat, so its cells reach by the diagonal: 1.5
+    sides past the region, in ground metres; ``raster_pixels`` reaches for nothing."""
     from pyproj import Geod
 
-    west, south, east, north = seen["bbox"]
+    west, south, east, north = _resolve_fetch_bbox(tmp_path, monkeypatch, _AOI, grain)
+
     geod = Geod(ellps="WGS84")
     mid_lat = (_AOI[1] + _AOI[3]) / 2
     reach = {
@@ -922,6 +924,145 @@ def test_fetch_margin_follows_the_grain_not_the_buffer(
     for side, metres in reach.items():
         # UTM's scale factor (0.9996-1.0004) is why this is not exact.
         assert metres == pytest.approx(margin_m, rel=0.003, abs=1.0), side
+
+
+# Latitudes from the equator to Tromso and Punta Arenas: a Mollweide cell is not the
+# size it says on the ground, and how much it differs depends on where it is.
+_PLACES = [
+    ("equator", 0.0, 0.0),
+    ("las_palmas", -15.43, 28.10),
+    ("san_francisco", -122.42, 37.77),
+    ("helsinki", 24.94, 60.19),
+    ("oslo", 10.75, 59.92),
+    ("reykjavik", -21.90, 64.13),
+    ("tromso", 18.95, 69.65),
+    ("punta_arenas", -70.91, -53.16),
+    ("sydney", 151.21, -33.87),
+]
+
+
+def _touching_cells(region_bounds: Any, grid: Any) -> list[Any]:
+    """Every cell of ``grid`` (as a polygon in the lattice CRS) that touches the region,
+    enumerated independently of the code under test."""
+    import math
+
+    import shapely
+    import shapely.ops as sops
+    from pyproj import Transformer
+    from shapely.geometry import box
+
+    to_grid = Transformer.from_crs("EPSG:4326", grid.crs, always_xy=True)
+    polygon = sops.transform(
+        to_grid.transform, shapely.segmentize(box(*region_bounds), 0.0005)
+    )
+    c = float(grid.cell_size_m)
+    min_x, min_y, max_x, max_y = polygon.bounds
+    return [
+        cell
+        for i in range(math.floor(min_x / c), math.ceil(max_x / c))
+        for j in range(math.floor(min_y / c), math.ceil(max_y / c))
+        if (cell := box(i * c, j * c, (i + 1) * c, (j + 1) * c)).intersects(polygon)
+    ]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("level", ["100m", "200m", "500m", "1000m"])
+@pytest.mark.parametrize("place", _PLACES, ids=[p[0] for p in _PLACES])
+@pytest.mark.parametrize("offset", [0.0, 0.0137])
+def test_the_fetch_area_covers_every_cell_that_touches_the_region(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    place: tuple[str, float, float],
+    level: str,
+    offset: float,
+) -> None:
+    """The cells that touch a region reach past it. The margin used to be metres on the
+    ground, which stops short where a Mollweide cell is taller than it says (about 17 %
+    at 60 degrees north): the cells on the edge hung off the clip, for GHSL as for
+    WorldPop (whose window then lost its padding to rounding). The fetch area is derived
+    from the lattice itself, so every cell is covered, whatever the latitude, level and
+    where the region falls against the lattice lines."""
+    import shapely
+    from pyproj import Transformer
+    from rasterio.transform import Affine
+
+    from ghsci.loaders.builtins._grid_registry import get_grid
+
+    _, lon, lat = place
+    region_bounds = (
+        lon + offset,
+        lat + offset,
+        lon + offset + 0.03,
+        lat + offset + 0.03,
+    )
+    name = f"g1_mollweide_{level}"
+    grid = get_grid(name)
+    bbox = _resolve_fetch_bbox(
+        tmp_path,
+        monkeypatch,
+        region_bounds,
+        {"grid_method": "canonical", "active_grid_name": name},
+    )
+
+    to_lonlat = Transformer.from_crs(grid.crs, "EPSG:4326", always_xy=True)
+    pixel = 0.00083333333  # WorldPop's 3 arc-second
+    stub = SimpleNamespace(
+        transform=Affine(pixel, 0.0, -180.0, 0.0, -pixel, 90.0),
+        width=round(360.0 / pixel),
+        height=round(180.0 / pixel),
+    )
+    window = pf._padded_window(stub, bbox)
+    assert window is not None
+    win_west = -180.0 + window.col_off * pixel
+    win_east = win_west + window.width * pixel
+    win_north = 90.0 - window.row_off * pixel
+    win_south = win_north - window.height * pixel
+    ghsl_min_x, ghsl_min_y, ghsl_max_x, ghsl_max_y = pf.ghsl_bounds(bbox)
+
+    cells = _touching_cells(region_bounds, grid)
+    assert cells
+    for cell in cells:
+        ring = shapely.segmentize(cell, grid.cell_size_m / 4).exterior.coords
+        x, y = zip(*ring, strict=True)
+        lons, lats = to_lonlat.transform(x, y)
+        extent = (min(lons), min(lats), max(lons), max(lats))
+        # The box handed to the fetch holds the whole cell...
+        assert bbox[0] <= extent[0] and bbox[1] <= extent[1], (cell.bounds, bbox)
+        assert extent[2] <= bbox[2] and extent[3] <= bbox[3], (cell.bounds, bbox)
+        # ...so does the WorldPop window cut for it...
+        assert win_west <= extent[0] and extent[2] <= win_east, cell.bounds
+        assert win_south <= extent[1] and extent[3] <= win_north, cell.bounds
+        # ...and so does the GHSL clip (in the lattice's own CRS).
+        c_min_x, c_min_y, c_max_x, c_max_y = cell.bounds
+        assert ghsl_min_x <= c_min_x and c_max_x <= ghsl_max_x, cell.bounds
+        assert ghsl_min_y <= c_min_y and c_max_y <= ghsl_max_y, cell.bounds
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("fraction", [0.0, 0.31, 0.77, 0.999])
+def test_a_worldpop_window_rounds_outward_and_keeps_a_pixel_of_padding(
+    fraction: float,
+) -> None:
+    """``int(offset) + int(width)`` padded by two pixels left NO padding on the east
+    and south when both fractions were large (0.15 px at 10.9 + 20.95)."""
+    from rasterio.transform import Affine
+
+    pixel = 0.001
+    stub = SimpleNamespace(
+        transform=Affine(pixel, 0.0, 0.0, 0.0, -pixel, 1.0), width=1000, height=1000
+    )
+    west = (10 + fraction) * pixel
+    east = west + (20 + fraction) * pixel
+    south = 1.0 - (40 + fraction) * pixel
+    north = 1.0 - (10 + fraction) * pixel
+
+    window = pf._padded_window(stub, (west, south, east, north))
+
+    assert window is not None
+    assert window.col_off * pixel <= west - pixel * 0.999
+    assert (window.col_off + window.width) * pixel >= east + pixel * 0.999
+    assert 1.0 - window.row_off * pixel >= north + pixel * 0.999
+    assert 1.0 - (window.row_off + window.height) * pixel <= south - pixel * 0.999
 
 
 @pytest.mark.unit
@@ -1140,7 +1281,12 @@ _NODATA = -99999.0
 
 
 def _national(
-    path: Path, *, lon_range: tuple[float, float], value: float, origin_lon: float = 0.0
+    path: Path,
+    *,
+    lon_range: tuple[float, float],
+    value: float,
+    origin_lon: float = 0.0,
+    nodata: float = _NODATA,
 ) -> None:
     """A national raster on the shared 0.01 deg lattice: ``value`` inside the
     country (``lon_range``), NoData outside its border, over lon 0-1, lat 0-1."""
@@ -1150,7 +1296,7 @@ def _national(
 
     lons = origin_lon + 0.01 * (np.arange(100) + 0.5)
     data = (
-        np.where((lons >= lon_range[0]) & (lons < lon_range[1]), value, _NODATA)
+        np.where((lons >= lon_range[0]) & (lons < lon_range[1]), value, nodata)
         .astype("float32")[None, :]
         .repeat(100, axis=0)
     )
@@ -1164,7 +1310,7 @@ def _national(
         dtype="float32",
         crs="EPSG:4326",
         transform=from_origin(origin_lon, 1.0, 0.01, 0.01),
-        nodata=_NODATA,
+        nodata=nodata,
     ) as dst:
         dst.write(data, 1)
 
@@ -1270,6 +1416,83 @@ def test_a_raster_off_the_shared_grid_is_refused_not_resampled(
 
     with pytest.raises(ValueError, match="not on one pixel grid"):
         pf._window_clip_to_4326([home, off], (0.4, 0.4, 0.6, 0.6), tmp_path / "out.tif")
+
+
+@pytest.mark.unit
+def test_a_mosaic_reads_each_file_by_its_own_nodata(tmp_path: Path) -> None:
+    """The national files need not agree on their NoData value. Judging the second
+    file by the first one's copied its own marker into the clip as if it were a count
+    wherever neither country had data, and the loader then blamed "negative values" on
+    a file nobody had made."""
+    import numpy as np
+    import rasterio
+
+    other_nodata = -3.4028234663852886e38  # float32 min
+    home = tmp_path / "home.tif"
+    away = tmp_path / "away.tif"
+    _national(home, lon_range=(0.0, 0.5), value=10.0)  # NoData -99999
+    _national(away, lon_range=(0.7, 1.0), value=20.0, nodata=other_nodata)
+
+    out = tmp_path / "out.tif"
+    pf._window_clip_to_4326([home, away], (0.4, 0.4, 0.9, 0.6), out)
+
+    with rasterio.open(out) as src:
+        clip = src.read(1)
+        assert src.nodata == _NODATA
+    assert set(np.unique(clip)) == {10.0, 20.0, _NODATA}, "no stray foreign marker"
+
+
+@pytest.mark.unit
+def test_a_ghsl_tile_off_the_lattice_is_refused_not_shifted(tmp_path: Path) -> None:
+    """``merge`` rounds a tile's offset to whole pixels: a tile 50 m off the product's
+    lattice would be moved by half a pixel without a word."""
+    x0 = pf._GHSL_GRID_X0 + 16 * pf._GHSL_TILE_M  # west edge of column 17
+    y0 = pf._GHSL_GRID_Y0 - 5 * pf._GHSL_TILE_M  # north edge of row 6
+    good = write_population_raster(
+        tmp_path / "good.tif",
+        shape=(4, 4),
+        origin=(x0 + 300.0, y0 - 200.0),
+        pixel=100.0,
+        crs="ESRI:54009",
+    )
+    pf._require_tiles_on_the_lattice([good])  # on the lattice: no error
+
+    shifted = write_population_raster(
+        tmp_path / "shifted.tif",
+        shape=(4, 4),
+        origin=(x0 + 350.0, y0 - 200.0),
+        pixel=100.0,
+        crs="ESRI:54009",
+    )
+    with pytest.raises(ValueError, match="not on the product's 100 m lattice"):
+        pf._require_tiles_on_the_lattice([good, shifted])
+
+    coarse = write_population_raster(
+        tmp_path / "coarse.tif",
+        shape=(4, 4),
+        origin=(x0, y0),
+        pixel=99.0,
+        crs="ESRI:54009",
+    )
+    with pytest.raises(ValueError, match="not on the product's 100 m lattice"):
+        pf._require_tiles_on_the_lattice([coarse])
+
+
+@pytest.mark.unit
+def test_the_ghsl_clip_cache_is_keyed_by_the_tiles_too(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A corrected tile index must not be answered with a clip built from the old one
+    for the same bbox."""
+    monkeypatch.setattr(pf, "_download_extract_ghsl_tile", _fake_ghsl_tile())
+    spec = PopulationFetchSpec(provider="ghsl", year=2024)
+
+    monkeypatch.setattr(pf, "ghsl_tiles_for_bbox", lambda _bbox: [(6, 17)])
+    first = fetch_population_raster(spec, _AOI, None, tmp_path)
+    monkeypatch.setattr(pf, "ghsl_tiles_for_bbox", lambda _bbox: [(6, 17), (6, 17)])
+    second = fetch_population_raster(spec, _AOI, None, tmp_path)
+
+    assert first != second
 
 
 @pytest.mark.unit

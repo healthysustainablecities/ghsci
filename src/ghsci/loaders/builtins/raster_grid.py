@@ -497,6 +497,40 @@ def _raster_spatial_metadata(source_path: str) -> dict[str, Any]:
         return {}
 
 
+def _lattice_cover_bbox(
+    bbox: tuple[float, float, float, float], grid: Any
+) -> tuple[float, float, float, float]:
+    """A lon/lat box holding every cell of ``grid`` that touches ``bbox``, and one more
+    cell on each side.
+
+    The lattice is square in ITS OWN CRS, so the cells that touch a box are those inside
+    its bounds in that CRS, rounded out to whole cells. Falls back to the box widened by
+    two cells' worth of degrees where the lattice has no valid image of that area (the
+    edge of the Mollweide world)."""
+    import math
+
+    from pyproj import Transformer
+
+    to_grid = Transformer.from_crs("EPSG:4326", grid.crs, always_xy=True)
+    to_lonlat = Transformer.from_crs(grid.crs, "EPSG:4326", always_xy=True)
+    cell = float(grid.cell_size_m)
+    min_x, min_y, max_x, max_y = to_grid.transform_bounds(*bbox, densify_pts=21)
+    ox, oy = float(grid.origin_x_m), float(grid.origin_y_m)
+    x0 = ox + (math.floor((min_x - ox) / cell) - 1) * cell
+    y0 = oy + (math.floor((min_y - oy) / cell) - 1) * cell
+    x1 = ox + (math.ceil((max_x - ox) / cell) + 1) * cell
+    y1 = oy + (math.ceil((max_y - oy) / cell) + 1) * cell
+    west, south, east, north = to_lonlat.transform_bounds(
+        x0, y0, x1, y1, densify_pts=21
+    )
+    if all(math.isfinite(v) for v in (west, south, east, north)) and (
+        west < east and south < north
+    ):
+        return west, south, east, north
+    pad = 2.0 * cell / 111_000.0  # degrees of latitude; generous in longitude too
+    return bbox[0] - pad, bbox[1] - pad, bbox[2] + pad, bbox[3] + pad
+
+
 class RasterGridExpectations(ExpectationSet):
     """At least one cell + one observation, else the run is empty
     (region doesn't intersect raster, or filter is too strict).
@@ -560,17 +594,40 @@ class RasterGridLoader:
         cls.resolve_runtime_params(params, upstreams, force_refresh=force_refresh)
 
     @staticmethod
-    def _fetch_margin_m(params: dict[str, Any]) -> float:
-        """How far past the region the fetched raster must reach, in metres: the
-        reach of the largest cell that can touch the region."""
+    def _fetch_area(
+        params: dict[str, Any], aoi: Any
+    ) -> tuple[tuple[float, float, float, float], float]:
+        """``(bbox, reach_m)``: the lon/lat box the fetched raster must cover, and how far
+        past the region (in metres, for the neighbouring-country lookup) the cells reach.
+
+        A cell is allocated from its whole footprint and the cells that touch the region
+        reach past it, so the fetch has to cover them, not just the region.
+
+        * Standard grid: the cells that touch a region are exactly those inside its
+          bounds IN THE LATTICE CRS, rounded out to whole cells (plus one to spare), so
+          that is what is fetched. A margin in ground metres cannot do this: Mollweide
+          is equal-area, not conformal, so a "1 km" cell is about 17 % taller than that
+          at 60 degrees north and a metre margin stopped short of the cells that touch.
+        * Fishnet: it is rotated against lon/lat, so its cells reach by the diagonal: 1.5
+          sides past the region, in ground metres.
+        * ``raster_pixels``: one cell per pixel, nothing to reach for.
+        """
+        west, south, east, north = (float(c) for c in aoi.bounds)
+        bbox = (west, south, east, north)
         method = params.get("grid_method", "raster_pixels")
         if method == "canonical" and params.get("active_grid_name"):
-            from ghsci.loaders.builtins._grid_registry import get_grid
+            grid = get_grid(str(params["active_grid_name"]))
+            return (
+                _lattice_cover_bbox(bbox, grid),
+                1.5 * float(grid.cell_size_m),
+            )
+        return bbox, 0.0
 
-            return float(get_grid(str(params["active_grid_name"])).cell_size_m)
-        if method == "metric_regular" and params.get("grid_size_m"):
-            # A fishnet in a local UTM is rotated against lon/lat: its cells reach by
-            # the diagonal, not the side.
+    @staticmethod
+    def _fetch_margin_m(params: dict[str, Any]) -> float:
+        """How far past the region (in ground metres) the AOI is buffered before the
+        fetch area is derived: only a fishnet reaches that way (see ``_fetch_area``)."""
+        if params.get("grid_method") == "metric_regular" and params.get("grid_size_m"):
             return 1.5 * float(params["grid_size_m"])
         return 0.0
 
@@ -641,9 +698,9 @@ class RasterGridLoader:
         # population/grid coverage; result reporting is scoped separately via
         # ``relationship_region_record_ref``.
         # A cell is allocated from ITS WHOLE footprint, and the cells that touch the
-        # region reach up to one cell beyond it: with no buffer, or one smaller than the
-        # grain, the cells on the edge hung off the clip and failed ("extends beyond the
-        # source raster's extent"). The margin follows the grid, not the buffer.
+        # region reach past it: with no buffer, or one smaller than the grain, the cells
+        # on the edge hung off the clip and failed ("extends beyond the source raster's
+        # extent"). The fetch area follows the grid, not the buffer (``_fetch_area``).
         aoi = region_aoi_polygon(
             region,
             prefer_buffered=params.get("region_record_ref")
@@ -655,7 +712,7 @@ class RasterGridLoader:
                 "RasterGridLoader population fetch could not derive an AOI bbox "
                 "from the resolved region."
             )
-        bbox = tuple(float(c) for c in aoi.bounds)
+        bbox, reach_m = RasterGridLoader._fetch_area(params, aoi)
         spec = PopulationFetchSpec.model_validate(fetch)
         if force_refresh:
             # A 'refresh sources' apply bypasses the population cache too.
@@ -667,11 +724,11 @@ class RasterGridLoader:
         # reaches a border needs the neighbour's raster too, or the far side is zeros.
         also_countries: list[str] = []
         if spec.provider == "worldpop":
-            also_countries = countries_reaching(aoi)
+            also_countries = countries_reaching(aoi, reach_m=reach_m)
         catalog_path = params.get("fetch_cache_catalog_path")
         local_path = fetch_population_raster(
             spec,
-            bbox,  # type: ignore[arg-type]
+            bbox,
             country_alpha2,
             Path(cache_dir),
             also_countries=also_countries,

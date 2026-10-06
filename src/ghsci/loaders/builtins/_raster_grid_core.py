@@ -139,16 +139,17 @@ def require_raster_covers_region(
     situation, and the spec promises "never a short count", so this one raises too.
 
     The raster's footprint is a rectangle in its own CRS, so the region lies inside it
-    exactly when its bounds do; one pixel of slack absorbs the reprojection's rounding.
-    Buffer-only area (outside the analysis region) may hang off the raster: it is not
-    analytical."""
+    exactly when its bounds do; a millionth of a pixel absorbs the reprojection's
+    rounding (about 1e-9 m), no more: a strip of the region missing from a raster that
+    a clip tool shaved by half a pixel is a short count too. Buffer-only area (outside
+    the analysis region) may hang off the raster: it is not analytical."""
     import pyproj
     import shapely.ops as sops
 
     to_src = pyproj.Transformer.from_crs("EPSG:4326", src.crs, always_xy=True).transform
     min_x, min_y, max_x, max_y = sops.transform(to_src, analysis_polygon_4326).bounds
     left, bottom, right, top = src.bounds
-    slack_x, slack_y = abs(src.transform.a), abs(src.transform.e)
+    slack_x, slack_y = abs(src.transform.a) * 1e-6, abs(src.transform.e) * 1e-6
     if (
         min_x < left - slack_x
         or max_x > right + slack_x
@@ -160,7 +161,8 @@ def require_raster_covers_region(
             f"extent (region bounds {(min_x, min_y, max_x, max_y)}, raster bounds "
             f"{tuple(src.bounds)}), so the grid would be a short count: pixels the "
             f"raster does not have produce no cells. Supply a raster that covers the "
-            f"analysis region ({params.source_path!r} does not)."
+            f"analysis region ({params.source_path!r} does not); a clip made to the "
+            "region's bounds can lose half a pixel at each edge, so clip with a margin."
         )
 
 
