@@ -123,8 +123,9 @@ _FORBIDDEN_FORWARD_ONLY = re.compile(
 #: the legal way to remove a table — forbidding it everywhere is what pushed
 #: #293 into editing an applied baseline instead, which bricked databases.
 #: Adding a file here is a deliberate review event: name the file, and the
-#: drop must target something demonstrably safe to destroy.
-_FORWARD_DROP_ALLOWED = frozenset(
+#: drop must target something demonstrably safe to destroy, or the UPDATE must
+#: leave every row meaning what it meant before.
+_REVIEWED_EXEMPTIONS = frozenset(
     {
         # Empty registry table (no rows anywhere, readers deleted in #288);
         # forward re-expression of #293's baseline edit.
@@ -137,6 +138,12 @@ _FORWARD_DROP_ALLOWED = frozenset(
         # 4,672 for the same rows). The Postgres half is storage_postgres
         # migration 0010.
         "project/0015_observation_provenance_side_table.sql",
+        # UPDATEs drafts that have no `aggregation` section to the one they
+        # already resolved to (the fishnet, ProjectConfig's default until the
+        # canonical lattice replaced it), so no stored draft changes meaning
+        # and none silently moves grid. Reviewed 2026-10-06 (Rossano). The
+        # Postgres half is storage_postgres migration 0017.
+        "global/0002_pin_implicit_draft_aggregation.sql",
     }
 )
 
@@ -148,7 +155,7 @@ def test_migrations_never_rewrite_history() -> None:
 
     root = Path(__file__).resolve().parents[3] / "src/ghsci/migrations/v1"
     for path in sorted(root.rglob("*.sql")):
-        if path.relative_to(root).as_posix() in _FORWARD_DROP_ALLOWED:
+        if path.relative_to(root).as_posix() in _REVIEWED_EXEMPTIONS:
             continue
         forbidden = _FORBIDDEN_FORWARD_ONLY
         body = "\n".join(

@@ -117,10 +117,10 @@ describe('ProjectStore autosave resilience', () => {
 	});
 
 	it('create() seeds the canonical lattice — and ONLY create() does', async () => {
-		// New projects start on the system of record (ADR 0009). The seed must
-		// live in create() alone: defaultProjectDraft() is spread into every
-		// hydration path, where injecting canonical would silently change the
-		// lattice of old drafts that always resolved to the metric default.
+		// New projects record the system of record explicitly (ADR 0009). The
+		// seed must live in create() alone: defaultProjectDraft() is spread into
+		// every hydration path, where a seed would stand in for a stored draft
+		// that never chose a grid and be saved back as if it had.
 		put.mockResolvedValue({ error: undefined, response: { status: 200 } });
 
 		await projectStore.create('Fresh Start');
