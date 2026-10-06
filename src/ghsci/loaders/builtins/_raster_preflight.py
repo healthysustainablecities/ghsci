@@ -120,18 +120,28 @@ def validate_raster_source(
     )
 
 
+# Counts of people cannot be negative. A value below this is not rounding noise: it is a
+# NoData sentinel (-1, -999, -9999, -3.4e38) whose tag was lost, and summing it would
+# silently subtract people from every cell it lands in.
+_NEGATIVE_COUNT_FLOOR = -0.5
+
+
 def read_decoded_band(
     src: Any,
     *,
     profile: RasterSourceProfile,
     window: Any,
     nodata_override: float | None = None,
+    counts: bool = False,
 ) -> np.ndarray:
     """Read one window with mask, scale, offset, and finite-value rules unified.
 
     Invalid samples are represented as ``NaN``. Every raster strategy consumes
     this function, so source alignment cannot change which pixels are valid or
     whether scale/offset metadata is applied.
+
+    ``counts`` says the band holds counts of things (population): a negative value
+    then raises instead of being summed.
     """
     raw = np.asarray(src.read(profile.band, window=window, masked=False))
     valid = np.asarray(src.read_masks(profile.band, window=window) > 0, dtype=bool)
@@ -142,7 +152,18 @@ def read_decoded_band(
     decoded = raw.astype("float64", copy=False)
     decoded = decoded * profile.scale + profile.offset
     valid &= np.isfinite(decoded)
-    return np.where(valid, decoded, np.nan)
+    decoded = np.where(valid, decoded, np.nan)
+    if counts:
+        negative = decoded < _NEGATIVE_COUNT_FLOOR  # NaN compares False: NoData is fine
+        if negative.any():
+            raise ValueError(
+                f"RasterGridLoader: {int(negative.sum())} pixel(s) of band {profile.band} "
+                f"hold negative values (lowest {float(np.nanmin(decoded)):g}), but a "
+                "population count cannot be negative. If that is the raster's NoData "
+                "value, set it in the file (gdal_edit.py -a_nodata <value>) so it is "
+                "skipped instead of summed."
+            )
+    return decoded
 
 
 def validate_canonical_aoi(geometry_4326: Any) -> None:

@@ -21,7 +21,11 @@ from uuid import uuid4
 import pytest
 
 from ghsci.storage.errors import DbLockedError
-from ghsci.storage.interfaces.workflow import PhaseRunRow, WorkflowRunRow
+from ghsci.storage.interfaces.workflow import (
+    PhaseOutputRow,
+    PhaseRunRow,
+    WorkflowRunRow,
+)
 from ghsci.storage.project_lease import ProjectDbBusy
 from ghsci.storage.sqlite.backend import SqliteControlPlane
 from ghsci.workflow.engine import (
@@ -127,7 +131,11 @@ def _workflow(
 
 
 def _plan(
-    plane: SqliteControlPlane, workflow_id: str, keys: tuple[str, ...]
+    plane: SqliteControlPlane,
+    workflow_id: str,
+    keys: tuple[str, ...],
+    *,
+    desired: str | None = None,
 ) -> list[PhaseRunRow]:
     rows = [
         PhaseRunRow(
@@ -137,6 +145,7 @@ def _plan(
             phase_version=1,
             position=(index + 1) * 100,
             status="pending",
+            desired_input_fingerprint=desired,
             created_at=NOW,
         )
         for index, key in enumerate(keys)
@@ -791,3 +800,111 @@ def test_a_non_lock_publication_failure_is_not_retried(
 
     assert publisher.attempts == 1
     assert plane.workflow.get_workflow(workflow.id).status == "failed"
+
+
+# --- A phase that writes in place and then fails ------------------------
+
+
+def _publish_data(plane: SqliteControlPlane, project_id: str, fingerprint: str) -> None:
+    """A published, current data-preparation output at ``fingerprint``."""
+    workflow = _workflow(plane, project_id)
+    (phase,) = _plan(plane, workflow.id, (DATA,))
+    plane.phase_output.publish(
+        PhaseOutputRow(
+            id=str(uuid4()),
+            project_id=project_id,
+            scenario_id=None,
+            scenario_key="",
+            phase_key=DATA,
+            phase_version=1,
+            generation=1,
+            phase_run_id=phase.id,
+            input_fingerprint=fingerprint,
+            created_at=NOW,
+        ),
+        invalidates=[],
+        now=NOW,
+    )
+    plane.workflow.set_workflow_status(workflow.id, status="succeeded")
+
+
+def _data_prep_run(
+    plane: SqliteControlPlane,
+    engine: WorkflowExecutionEngine,
+    project_id: str,
+    *,
+    desired: str,
+    outcome: str,
+) -> None:
+    """Run data preparation at ``desired`` to ``outcome`` (failed / cancelled)."""
+    workflow = _workflow(plane, project_id)
+    (phase, _) = _plan(plane, workflow.id, (DATA, INDICATORS), desired=desired)
+    engine.advance(workflow.id)
+    plane.workflow.claim_phase_start(phase.id, now=NOW, fingerprint=desired)
+    if outcome == "cancelled":
+        plane.workflow.set_workflow_status(workflow.id, status="cancelling")
+    plane.workflow.complete_phase(phase.id, status=outcome, now=NOW, error="boom")
+    engine.advance(workflow.id)
+
+
+@pytest.mark.parametrize("outcome", ["failed", "cancelled"])
+def test_a_changed_input_apply_that_stops_midway_stops_vouching_for_the_old_output(
+    plane: SqliteControlPlane,
+    engine: WorkflowExecutionEngine,
+    project: str,
+    outcome: str,
+) -> None:
+    """Loaders commit one by one. A run on CHANGED inputs that dies after the
+    first of them has already rewritten the canonical store, so the output
+    published for the OLD inputs no longer describes it. Left current, reverting
+    the draft made the old fingerprint match again and data preparation was
+    skipped — indicators then computed on a store that is part new, part old,
+    and were published as if it were the old one."""
+    _publish_data(plane, project, "fp-A")
+
+    _data_prep_run(plane, engine, project, desired="fp-B", outcome=outcome)
+
+    state = plane.phase_output.get_current(project, "", DATA)
+    assert state is not None
+    assert state.stale_since is not None
+    assert state.invalidation_reason == "partial_apply"
+
+
+def test_a_same_input_refresh_that_fails_keeps_the_output_current(
+    plane: SqliteControlPlane, engine: WorkflowExecutionEngine, project: str
+) -> None:
+    """The inputs did not change, so what a half-finished refresh rewrote is the
+    same data again; the published output still describes the store."""
+    _publish_data(plane, project, "fp-A")
+
+    _data_prep_run(plane, engine, project, desired="fp-A", outcome="failed")
+
+    state = plane.phase_output.get_current(project, "", DATA)
+    assert state is not None and state.stale_since is None
+
+
+def test_a_failed_first_run_has_nothing_to_invalidate(
+    plane: SqliteControlPlane, engine: WorkflowExecutionEngine, project: str
+) -> None:
+    _data_prep_run(plane, engine, project, desired="fp-B", outcome="failed")
+
+    assert plane.phase_output.get_current(project, "", DATA) is None
+
+
+def test_a_failed_indicator_run_leaves_data_preparation_current(
+    plane: SqliteControlPlane, engine: WorkflowExecutionEngine, project: str
+) -> None:
+    """Indicators write versioned result sets, not the canonical store in place:
+    only a phase that rewrites shared state can leave it undescribed."""
+    _publish_data(plane, project, "fp-A")
+    workflow = _workflow(plane, project)
+    data, indicators = _plan(plane, workflow.id, (DATA, INDICATORS), desired="fp-B")
+    plane.workflow.complete_phase(data.id, status="skipped", now=NOW)
+    engine.advance(workflow.id)
+    plane.workflow.claim_phase_start(indicators.id, now=NOW, fingerprint="fp-B")
+    plane.workflow.complete_phase(indicators.id, status="failed", now=NOW, error="boom")
+
+    engine.advance(workflow.id)
+
+    state = plane.phase_output.get_current(project, "", DATA)
+    assert state is not None and state.stale_since is None

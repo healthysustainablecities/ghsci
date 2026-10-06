@@ -29,6 +29,7 @@ from ghsci.storage.errors import CycleDetectedError, PreconditionFailedError
 from ghsci.storage.ids import new_row_id
 from ghsci_server.storage_postgres._partitions import analyze_project_partition
 from ghsci_server.storage_postgres.input_generation import (
+    GenerationTerm,
     bump_generations,
     feature_term,
     observation_term,
@@ -57,7 +58,9 @@ def apply_columnar_batch(
         # features THIS batch retired, so the sweeps cost follows the batch
         # rather than project history (the startup reconcile audits residue).
         with task_performance_phase("persist_curated.retire_dependents"):
-            _retire_dependents_of_retired_features(conn, project_id, retired_ids, now)
+            dependent_terms = _retire_dependents_of_retired_features(
+                conn, project_id, retired_ids, now
+            )
         with task_performance_phase("persist_curated.observations"):
             applied_obs, observations_changed = _apply_observations(
                 conn, project_id, batch, applied_ids, now
@@ -69,7 +72,7 @@ def apply_columnar_batch(
 
         # A generation moves only when its rows did: an unchanged re-apply must
         # leave the indicators' reuse keys alone.
-        terms = []
+        terms: list[GenerationTerm] = list(dependent_terms)
         if features_changed:
             terms.append(feature_term(batch.features.type_slug))
         if observations_changed:
@@ -115,11 +118,40 @@ def _layer_srid(conn: Any, project_id: Any, type_slug: str) -> int:
 
 def _retire_dependents_of_retired_features(
     conn: Any, project_id: Any, retired_ids: list[str], now: datetime
-) -> None:
+) -> list[GenerationTerm]:
     """Retire current observations and relationships referencing features this
-    batch just retired. Scoped: cost follows the batch, not project history."""
+    batch just retired. Scoped: cost follows the batch, not project history.
+
+    Returns the generation terms those retirements move, for the caller to bump (see
+    the DuckDB counterpart: rows that stop being current are a change, and the batch's
+    own terms do not name them)."""
     if not retired_ids:
-        return
+        return []
+    # Read BEFORE the updates: afterwards the rows no longer match. Every probe carries
+    # `project_id` (partition pruning).
+    moved: list[GenerationTerm] = [
+        observation_term(type_slug, attribute_key)
+        for type_slug, attribute_key in conn.execute(
+            "SELECT DISTINCT f.type_slug, o.attribute_key FROM observation o "
+            "JOIN feature f ON f.project_id = o.project_id AND f.id = o.feature_id "
+            "WHERE o.project_id = %s AND o.is_current "
+            "AND o.feature_id = ANY(%s::uuid[])",
+            (project_id, retired_ids),
+        ).fetchall()
+    ]
+    moved += [
+        relationship_term(child_type_slug, kind)
+        for child_type_slug, kind in conn.execute(
+            "SELECT DISTINCT cf.type_slug, r.relationship_kind "
+            "FROM feature_relationship r "
+            "JOIN feature cf ON cf.project_id = r.project_id "
+            "  AND cf.id = r.child_feature_id "
+            "WHERE r.project_id = %s AND r.is_current AND r.scenario_id IS NULL AND ("
+            " r.parent_feature_id = ANY(%s::uuid[])"
+            " OR r.child_feature_id = ANY(%s::uuid[]))",
+            (project_id, retired_ids, retired_ids),
+        ).fetchall()
+    ]
     conn.execute(
         "UPDATE observation SET valid_to = %s, is_current = false "
         "WHERE project_id = %s AND is_current "
@@ -133,6 +165,7 @@ def _retire_dependents_of_retired_features(
         " OR child_feature_id = ANY(%s::uuid[]))",
         (now, project_id, retired_ids, retired_ids),
     )
+    return moved
 
 
 def _apply_features(

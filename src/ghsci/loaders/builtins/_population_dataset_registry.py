@@ -52,27 +52,21 @@ _REGISTRY: dict[str, PopulationDatasetCertification] = {
     "ghsl_ghs_pop_r2023a": PopulationDatasetCertification(
         dataset_id="ghsl_ghs_pop_r2023a",
         provider="European Commission JRC",
-        product="GHS-POP 3 arc-second",
+        product="GHS-POP 100 m (World Mollweide)",
         release="R2023A",
         value_semantics="count",
         unit="people",
         nodata_policy="zero",
-        title="GHSL GHS-POP R2023A (3 arc-second)",
+        title="GHSL GHS-POP R2023A (100 m)",
         attribution="© European Commission JRC",
         license="CC-BY-4.0",
-        # Fetch-backed: `_population_fetch` ALWAYS hands the loader a local
-        # EPSG:4326 GeoTIFF clipped to the AOI, and the GHSL tiles it mosaics are
-        # `..._R2023A_4326_3ss_...` — already 4326, merged with no warp. So the
-        # raster this certification is checked against is 4326 by contract, not
-        # by coincidence.
-        #
-        # `expected_resolution` stays unset: the product is 3 arc-second, but the
-        # check is `math.isclose(rel_tol=1e-9)` against the pixel size stored in
-        # the file, and whether that is exactly 1/1200 or a rounded decimal is not
-        # established anywhere in this repo and there is no 4326 fixture to
-        # measure. A too-strict value here rejects every real ingest, which is
-        # worse than the gap it closes.
-        expected_crs="EPSG:4326",
+        # Fetch-backed: `_population_fetch` hands the loader a local clip of the
+        # native `..._R2023A_54009_100_...` tiles, mosaicked with no warp, so the
+        # raster this certification is checked against is ESRI:54009 at 100 m by
+        # contract — the same product and grid as `ghs_pop_2023a`. Measured on
+        # the live tiles: exactly 100.0 m pixels.
+        expected_crs="ESRI:54009",
+        expected_resolution=(100.0, 100.0),
     ),
     "worldpop_r2025a": PopulationDatasetCertification(
         dataset_id="worldpop_r2025a",
@@ -85,16 +79,35 @@ _REGISTRY: dict[str, PopulationDatasetCertification] = {
         title="WorldPop Global Population (R2025A, 100 m)",
         attribution="© WorldPop, University of Southampton",
         license="CC-BY-4.0",
-        # Same contract as the GHSL entry: fetch-backed, so the loader always sees
-        # a local EPSG:4326 clip (`_population_fetch` window-clips the per-country
-        # raster without reprojecting).
+        # Fetch-backed: the loader always sees a local EPSG:4326 clip
+        # (`_population_fetch` window-clips the per-country raster without
+        # reprojecting).
         #
-        # `expected_resolution` stays unset for a second reason on top of the GHSL
-        # one: the preset calls this product "100 m", but it arrives in EPSG:4326,
-        # where the pixel pitch is in degrees. Nothing in this repo states what
-        # that pitch is, so any value here would be imported from outside and
-        # would reject valid rasters if wrong.
+        # The pitch stored in every R2025A national file is the rounded decimal
+        # 0.00083333333 (measured on ESP, MLT, LIE, MUS, SGP and ISL), not exactly
+        # 1/1200 (3 arc-seconds). The check is `math.isclose` with a 1e-9 degree
+        # absolute tolerance, which also admits the UN-adjusted files below.
         expected_crs="EPSG:4326",
+        expected_resolution=(0.00083333333, 0.00083333333),
+    ),
+    # The fetch's "unconstrained" variant: a different release of the product, not a
+    # variant of R2025A, so it is certified and cited as what it is.
+    "worldpop_unadj_2000_2020": PopulationDatasetCertification(
+        dataset_id="worldpop_unadj_2000_2020",
+        provider="WorldPop",
+        product="Global Project Population Counts, UN-adjusted (unconstrained)",
+        release="2000-2020",
+        value_semantics="count",
+        unit="people",
+        nodata_policy="zero",
+        title="WorldPop Global Population (2000-2020, UN-adjusted, 100 m)",
+        attribution="© WorldPop, University of Southampton",
+        license="CC-BY-4.0",
+        # Each file stores its own rounding of 3 arc-seconds (0.000833333329...
+        # 0.000833333331..., measured on MLT, MUS, SGP, LIE, SMR, AND, LUX, CHE,
+        # BEL), all within the 1e-9 degree tolerance of this value.
+        expected_crs="EPSG:4326",
+        expected_resolution=(0.00083333333, 0.00083333333),
     ),
 }
 

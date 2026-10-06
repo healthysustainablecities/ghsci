@@ -130,6 +130,42 @@ def resolve_region_window(
     return window, region_in_src
 
 
+def require_raster_covers_region(
+    src: Any, analysis_polygon_4326: Any, params: RasterGridLoaderParams
+) -> None:
+    """``raster_pixels`` makes one cell per pixel the analysis region touches, so a
+    region that extends past the raster is a silently SHORT count: the pixels that do
+    not exist simply produce no cells. The lattice methods raise per cell for the same
+    situation, and the spec promises "never a short count", so this one raises too.
+
+    The raster's footprint is a rectangle in its own CRS, so the region lies inside it
+    exactly when its bounds do; a millionth of a pixel absorbs the reprojection's
+    rounding (about 1e-9 m), no more: a strip of the region missing from a raster that
+    a clip tool shaved by half a pixel is a short count too. Buffer-only area (outside
+    the analysis region) may hang off the raster: it is not analytical."""
+    import pyproj
+    import shapely.ops as sops
+
+    to_src = pyproj.Transformer.from_crs("EPSG:4326", src.crs, always_xy=True).transform
+    min_x, min_y, max_x, max_y = sops.transform(to_src, analysis_polygon_4326).bounds
+    left, bottom, right, top = src.bounds
+    slack_x, slack_y = abs(src.transform.a) * 1e-6, abs(src.transform.e) * 1e-6
+    if (
+        min_x < left - slack_x
+        or max_x > right + slack_x
+        or min_y < bottom - slack_y
+        or max_y > top + slack_y
+    ):
+        raise ValueError(
+            "RasterGridLoader: the analysis region extends beyond the source raster's "
+            f"extent (region bounds {(min_x, min_y, max_x, max_y)}, raster bounds "
+            f"{tuple(src.bounds)}), so the grid would be a short count: pixels the "
+            f"raster does not have produce no cells. Supply a raster that covers the "
+            f"analysis region ({params.source_path!r} does not); a clip made to the "
+            "region's bounds can lose half a pixel at each edge, so clip with a margin."
+        )
+
+
 def stripe_height(
     src: Any, window: Any, *, band: int = 1, max_stripe_pixels: int
 ) -> int:
@@ -194,6 +230,7 @@ def iter_region_stripes(
                 profile=profile,
                 window=stripe,
                 nodata_override=params.nodata,
+                counts=params.value_semantics == "count",
             ),
             stripe,
             src.window_transform(stripe),
@@ -252,6 +289,7 @@ def open_region_window(
         profile=profile,
         window=window,
         nodata_override=params.nodata,
+        counts=params.value_semantics == "count",
     )
     return band_data, window, src.window_transform(window), region_in_src
 
@@ -743,6 +781,7 @@ def _iterate_pixels_stripewise_columnar(
             region_polygon_4326,
             source_profile=source_profile,
         )
+        require_raster_covers_region(src, analysis_polygon, params)
         window_transform = src.window_transform(window)
         to_raster = pyproj.Transformer.from_crs(
             "EPSG:4326", raster_crs, always_xy=True
@@ -1120,6 +1159,7 @@ def _iterate_pixels_arrayops_columnar(
             region_polygon_4326,
             source_profile=source_profile,
         )
+        require_raster_covers_region(src, analysis_polygon, params)
         _sh.prepare(region_in_raster)
         window_transform = src.window_transform(window)
         px_size_x = abs(window_transform.a)

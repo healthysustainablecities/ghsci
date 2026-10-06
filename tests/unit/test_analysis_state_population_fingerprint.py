@@ -32,13 +32,15 @@ from ghsci.loaders.builtins._population_dataset_registry import (
 from ghsci.loaders.builtins._raster_grid_canonical import (
     _unverified_citation_warnings,
 )
+from ghsci.settings.accessibility import AccessScoresConfig, OpenSpaceConfig
 from ghsci.settings.aggregation import (
     CanonicalGridAggregation,
     RegularGridAggregation,
 )
 from ghsci.settings.population import PopulationConfig
+from ghsci.settings.sources import SourceSelection
 from ghsci.settings.threshold import Threshold
-from ghsci.testing import make_project_config
+from ghsci.testing import make_population_source, make_project_config
 
 # `compute_fingerprints` is pure over the config and never touches the backend.
 _SERVICE = AnalysisStateService(cast(Any, None))
@@ -128,6 +130,117 @@ def test_display_threshold_does_not_invalidate_the_map() -> None:
 
 
 @pytest.mark.unit
+def test_science_version_and_open_space_invalidate_what_they_change() -> None:
+    """Both feed data preparation (`apply_resolution` hands the methodology's
+    shape policies to the network loader and the open-space section to its own),
+    and neither was hashed, so switching them left both phases "current"."""
+    base_map, base_indicators = _digests()
+
+    v1_map, v1_indicators = _digests(methodology="v1")
+    assert (v1_map, v1_indicators) != (base_map, base_indicators)
+    assert v1_map != base_map, "the science version rewrites the network"
+
+    open_map, open_indicators = _digests(
+        open_space=OpenSpaceConfig(threshold=Threshold(enabled=True, value=5000.0))
+    )
+    assert open_map != base_map
+    assert open_indicators != base_indicators
+
+
+@pytest.mark.unit
+def test_access_scoring_invalidates_indicators_but_not_the_map() -> None:
+    """The scoring method is seeded into the indicator parameters only: the grid
+    and the network do not change, so data preparation stays current."""
+    base_map, base_indicators = _digests()
+
+    scored_map, scored_indicators = _digests(
+        access_scores=AccessScoresConfig(scoring="soft_threshold")
+    )
+
+    assert scored_map == base_map
+    assert scored_indicators != base_indicators
+
+
+@pytest.mark.unit
+def test_default_sections_keep_the_digest_every_project_already_has() -> None:
+    """The sections above are hashed only when not at their default, so this change
+    does not flag every existing project (all of them default) as out of date."""
+    from ghsci.indicators.methodology import DEFAULT_METHODOLOGY
+
+    explicit_defaults = _digests(
+        methodology=DEFAULT_METHODOLOGY,
+        open_space=OpenSpaceConfig(),
+        access_scores=AccessScoresConfig(),
+    )
+
+    assert explicit_defaults == _digests()
+
+
+def _population_digests(selection: SourceSelection) -> tuple[str, str]:
+    fingerprints = _SERVICE.compute_fingerprints(
+        make_project_config(population=selection)
+    )
+    return fingerprints.map_layers, fingerprints.indicators
+
+
+@pytest.mark.unit
+def test_a_fetch_that_started_returning_other_data_flags_its_projects(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """GHSL's fetch moved from the 3 arc-second tiles to the native 100 m Mollweide
+    ones, and WorldPop's now reaches past the region and mosaics neighbouring
+    countries. The config did not change, so without a product revision in the digest
+    those projects kept reporting "up to date" on the old data."""
+    from ghsci.loaders.builtins import _population_fetch
+
+    ghsl = SourceSelection(
+        loader="raster_grid_loader", preset="ghsl_ghs_pop_r2023a", params={}
+    )
+    worldpop = SourceSelection(
+        loader="raster_grid_loader", preset="worldpop_r2025a", params={}
+    )
+    upload = make_population_source()
+
+    before = {
+        name: _population_digests(selection)
+        for name, selection in (("ghsl", ghsl), ("worldpop", worldpop), ("up", upload))
+    }
+    monkeypatch.setattr(
+        _population_fetch, "_FETCH_REVISION", {"ghsl": 1, "worldpop": 1}
+    )
+    original = {
+        name: _population_digests(selection)
+        for name, selection in (("ghsl", ghsl), ("worldpop", worldpop), ("up", upload))
+    }
+
+    assert before["ghsl"] != original["ghsl"], "GHSL projects must show out of date"
+    assert before["worldpop"] != original["worldpop"], "WorldPop's clip changed too"
+    assert before["up"] == original["up"], "an upload never touches the fetch"
+
+
+@pytest.mark.unit
+def test_an_upload_beside_a_fetch_preset_is_not_versioned_with_the_fetch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The loader drops a preset's ``fetch`` whenever ``source_path`` is set, so the
+    raster read never came from the fetch: a revision of the fetch must not flag it
+    (it did, and would on every future bump)."""
+    from ghsci.loaders.builtins import _population_fetch
+
+    beside = SourceSelection(
+        loader="raster_grid_loader",
+        preset="ghsl_ghs_pop_r2023a",
+        params={"source_path": "/uploads/turin.tif"},
+    )
+    before = _population_digests(beside)
+    monkeypatch.setattr(
+        _population_fetch, "_FETCH_REVISION", {"ghsl": 99, "worldpop": 99}
+    )
+
+    assert _population_digests(beside) == before
+
+
+@pytest.mark.unit
 def test_identical_aggregation_config_is_stable() -> None:
     """The digest is a change detector, not a nonce — equal configs, equal hash."""
     assert _digests(
@@ -148,48 +261,68 @@ def test_canonical_lattice_name_is_hashed() -> None:
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("dataset_id", ["ghsl_ghs_pop_r2023a", "worldpop_r2025a"])
-def test_fetched_presets_pin_the_crs_the_fetcher_guarantees(dataset_id: str) -> None:
-    """Both fetch-backed presets must pin EPSG:4326.
+@pytest.mark.parametrize(
+    "dataset_id,crs",
+    [
+        ("ghsl_ghs_pop_r2023a", "ESRI:54009"),
+        ("worldpop_r2025a", "EPSG:4326"),
+        ("worldpop_unadj_2000_2020", "EPSG:4326"),
+    ],
+)
+def test_fetched_presets_pin_the_crs_the_fetcher_guarantees(
+    dataset_id: str, crs: str
+) -> None:
+    """Each fetch-backed preset must pin the CRS its fetch returns.
 
-    ``_population_fetch`` documents that it ALWAYS returns a local EPSG:4326
-    GeoTIFF clipped to the AOI — GHSL tiles are ``_4326_3ss`` and are mosaicked
-    without a warp, WorldPop is window-clipped without one. So 4326 holds by
-    contract, and pinning it costs nothing while rejecting a raster smuggled in
-    under one of these ids in some other projection.
+    ``_population_fetch`` clips each product in its own CRS and never warps it —
+    GHSL's ``_54009_100`` tiles are mosaicked, WorldPop's 4326 country file is
+    window-clipped. So the CRS holds by contract, and pinning it costs nothing
+    while rejecting a raster smuggled in under one of these ids in some other
+    projection.
     """
     import pyproj
 
     certification = get_population_dataset(dataset_id)
     assert certification.expected_crs is not None
     assert pyproj.CRS.from_user_input(certification.expected_crs).equals(
-        pyproj.CRS.from_user_input("EPSG:4326")
+        pyproj.CRS.from_user_input(crs)
     )
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("dataset_id", ["ghsl_ghs_pop_r2023a", "worldpop_r2025a"])
-def test_crs_only_binding_still_flags_the_citation(dataset_id: str) -> None:
+def test_crs_only_binding_still_flags_the_citation() -> None:
     """CRS alone does not verify a citation, so the warning has to survive it.
 
-    Both presets arrive as 4326 by contract, so a CRS check separates them from a
-    Mollweide file and from nothing else — not from each other, and not from any
-    other 4326 population product at a different grain. Until
-    ``expected_resolution`` is pinned the manifest must keep saying so.
+    A certification that pins only a CRS separates its product from a file in
+    another projection and from nothing else — not from another population product
+    at a different grain. Every built-in now pins its grain too (measured on live
+    files), so the case is built here rather than found in the registry.
     """
-    certification = get_population_dataset(dataset_id)
-    assert certification.expected_resolution is None
+    from dataclasses import replace
+
+    certification = replace(
+        get_population_dataset("worldpop_r2025a"), expected_resolution=None
+    )
 
     warnings = _unverified_citation_warnings(certification)
     assert len(warnings) == 1
-    assert dataset_id in warnings[0]
+    assert "worldpop_r2025a" in warnings[0]
     assert "CRS alone" in warnings[0]
 
 
 @pytest.mark.unit
-def test_resolution_bound_builtin_citation_is_not_flagged() -> None:
-    """``ghs_pop_2023a`` pins CRS *and* grain, so its citation is bound."""
-    certification = get_population_dataset("ghs_pop_2023a")
+@pytest.mark.parametrize(
+    "dataset_id",
+    [
+        "ghs_pop_2023a",
+        "ghsl_ghs_pop_r2023a",
+        "worldpop_r2025a",
+        "worldpop_unadj_2000_2020",
+    ],
+)
+def test_resolution_bound_builtin_citation_is_not_flagged(dataset_id: str) -> None:
+    """Every built-in pins CRS *and* grain, so its citation is bound."""
+    certification = get_population_dataset(dataset_id)
     assert certification.expected_crs is not None
     assert certification.expected_resolution is not None
     assert _unverified_citation_warnings(certification) == []

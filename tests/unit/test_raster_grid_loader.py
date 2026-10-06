@@ -213,9 +213,9 @@ def test_derive_pixel_geometry_is_in_4326(tmp_path: Path) -> None:
         pixel_size=1000.0,
         crs="EPSG:3857",
     )
-    # Region covers a tiny area near origin (in 4326). The pixel
-    # extends ~9° at the equator (1000 m × m → degrees roughly).
-    region_polygon = box(-1.0, -1.0, 1.0, 1.0)
+    # The 1 km pixel spans ~0.009° east/north of the origin; the region sits inside it
+    # (a region past the raster is refused: the grid would be a short count).
+    region_polygon = box(0.001, 0.001, 0.008, 0.008)
     p = RasterGridLoaderParams(source_path=str(src_tif), feature_type_id=str(uuid4()))
     ctx = _make_ctx(p.model_dump(), tmp_path)
     batch = RasterGridLoader().derive(
@@ -1345,17 +1345,28 @@ def test_external_file_reports_mode_a_reports_the_source_raster() -> None:
 
 def test_external_file_reports_mode_b_carries_fetch_provenance() -> None:
     """Mode B: the runner calls this with the post-resolve params (injected
-    source_path = the downloaded clip); the fetch intent rides in metadata."""
+    source_path = the downloaded clip); the product the file IS rides in metadata, not
+    the year a project asked for (the file is shared by every request that resolves to
+    it, and the asset row is registered once)."""
     from ghsci.loaders.builtins.raster_grid import RasterGridLoader
 
+    resolved = {
+        "provider": "worldpop",
+        "variant": "constrained",
+        "year": 2025,
+        "release": "R2025A",
+        "projection": None,
+        "countries": ["ESP"],
+    }
     reports = RasterGridLoader.external_file_reports(
         {
-            "source_path": "/cache/population/worldpop_es_2024_clip.tif",
-            "fetch": {"provider": "worldpop", "year": 2024},
+            "source_path": "/cache/population/worldpop_es_2025_clip.tif",
+            "fetch": {"provider": "worldpop", "year": 2026},
+            "fetch_resolved": resolved,
         }
     )
     assert len(reports) == 1
-    assert reports[0].metadata_json == {"fetch": {"provider": "worldpop", "year": 2024}}
+    assert reports[0].metadata_json == {"fetch": resolved}
 
 
 def test_external_file_reports_empty_without_source_path() -> None:
@@ -1731,3 +1742,222 @@ def test_stripe_height_aligns_to_block_height_and_covers_window(
         assert all(int(s.width) == 8 for _, s, _ in stripes)
         assert sum(int(s.height) for _, s, _ in stripes) == 8
         assert sum(d.shape[0] * d.shape[1] for d, _, _ in stripes) == 64
+
+
+# ---- a population count is never negative ------------------------------------
+
+
+def _count_params(src: Path, **extra: Any) -> dict[str, Any]:
+    return RasterGridLoaderParams(
+        source_path=str(src),
+        feature_type_id=str(uuid4()),
+        value_semantics="count",
+        **extra,
+    ).model_dump()
+
+
+@pytest.mark.unit
+def test_an_untagged_nodata_sentinel_in_a_count_raster_is_refused_not_summed(
+    tmp_path: Path,
+) -> None:
+    """One -9999 whose NoData tag was lost would subtract 9,999 people from its cell
+    (and from every aggregate above it) with no error: only a wholly negative cell
+    used to raise, much later."""
+    src = tmp_path / "ras.tif"
+    pixels = np.array([[3.0, 4.0], [-9999.0, 5.0]], dtype="float32")
+    _make_synthetic_raster(src, pixels=pixels, origin=(0.0, 2.0))  # no nodata tag
+    ctx = _make_ctx(_count_params(src), tmp_path)
+
+    with pytest.raises(
+        ValueError, match=r"1 pixel\(s\).*negative values \(lowest -9999\)"
+    ):
+        RasterGridLoader().derive(
+            ctx, {"region": _make_region_upstream(box(0.2, 0.2, 1.8, 1.8))}
+        )
+
+
+@pytest.mark.unit
+def test_a_tagged_sentinel_is_nodata_and_small_noise_is_left_alone(
+    tmp_path: Path,
+) -> None:
+    tagged = tmp_path / "tagged.tif"
+    _make_synthetic_raster(
+        tagged,
+        pixels=np.array([[3.0, 4.0], [-9999.0, 5.0]], dtype="float32"),
+        origin=(0.0, 2.0),
+        nodata=-9999.0,
+    )
+    noisy = tmp_path / "noisy.tif"
+    _make_synthetic_raster(
+        noisy,
+        pixels=np.array(
+            [[3.0, 4.0], [-0.1, 5.0]], dtype="float32"
+        ),  # resampling ringing
+        origin=(0.0, 2.0),
+    )
+    region = _make_region_upstream(box(0.2, 0.2, 1.8, 1.8))
+
+    for src in (tagged, noisy):
+        # "zero": a tagged sentinel is NoData inside the analysis region, which the
+        # default policy refuses; the point here is that it is skipped, not summed.
+        ctx = _make_ctx(_count_params(src, nodata_policy="zero"), tmp_path)
+        batch = RasterGridLoader().derive(ctx, {"region": region})
+        assert len(batch.features) == 4
+
+
+@pytest.mark.unit
+def test_a_raster_that_is_not_a_count_may_hold_negatives(tmp_path: Path) -> None:
+    """The guard is about counts of people; an elevation raster has below-sea-level
+    pixels."""
+    src = tmp_path / "dem.tif"
+    _make_synthetic_raster(
+        src,
+        pixels=np.array([[3.0, -5.0], [-9999.0, 5.0]], dtype="float32"),
+        origin=(0.0, 2.0),
+    )
+    params = RasterGridLoaderParams(
+        source_path=str(src), feature_type_id=str(uuid4()), attribute_key="elevation_m"
+    ).model_dump()
+
+    batch = RasterGridLoader().derive(
+        _make_ctx(params, tmp_path),
+        {"region": _make_region_upstream(box(0.2, 0.2, 1.8, 1.8))},
+    )
+
+    assert len(batch.features) == 4
+
+
+# ---- raster_pixels must not silently under-count -----------------------------
+
+
+@pytest.mark.unit
+def test_raster_pixels_refuses_a_raster_that_does_not_cover_the_analysis_region(
+    tmp_path: Path,
+) -> None:
+    """The pixels the raster does not have produce no cells, so the grid is a short
+    count with no error (a 4x4 raster of 10s over a region 75% off it gave 4 cells and
+    a total for the quarter that existed). The lattice methods raise per cell."""
+    src = tmp_path / "ras.tif"
+    _make_synthetic_raster(
+        src, pixels=np.full((4, 4), 10.0, dtype="float32"), origin=(0.0, 4.0)
+    )
+    ctx = _make_ctx(_count_params(src), tmp_path)
+
+    with pytest.raises(ValueError, match="extends beyond the source raster's extent"):
+        RasterGridLoader().derive(
+            ctx, {"region": _make_region_upstream(box(2.0, 2.0, 6.0, 6.0))}
+        )
+    with pytest.raises(ValueError, match="extends beyond the source raster's extent"):
+        RasterGridLoader().derive_columnar(
+            ctx, {"region": _make_region_upstream(box(2.0, 2.0, 6.0, 6.0))}
+        )
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "grain",
+    [
+        {"grid_method": "raster_pixels"},
+        {
+            "grid_method": "metric_regular",
+            "grid_size_m": 100.0,
+            "grid_crs": "EPSG:32631",
+        },
+    ],
+    ids=["raster_pixels", "fishnet"],
+)
+def test_an_upload_is_cited_as_a_dataset_only_when_the_file_is_that_dataset(
+    tmp_path: Path, grain: dict[str, Any]
+) -> None:
+    """The UI always uploads under the GHS-POP preset, and only the Standard grid checks
+    the file against it. A census raster read by a fishnet was then cited on the Data
+    page as GHS-POP, JRC, CC-BY: a false citation. The run now records whether the file
+    was PROVEN to be the dataset (CRS and pixel size), and only a proven one is cited."""
+    region = {"region": _make_region_upstream(box(0.0002, 0.0002, 0.003, 0.003))}
+
+    census = tmp_path / "census.tif"  # EPSG:4326, a 0.001 degree grid: not GHS-POP
+    _make_synthetic_raster(
+        census,
+        pixels=np.full((16, 16), 10.0, dtype="float32"),
+        origin=(-0.004, 0.008),
+        pixel_size=0.001,
+    )
+    ghsl_like = tmp_path / "ghsl.tif"  # ESRI:54009 at 100 m: exactly GHS-POP's shape
+    _make_synthetic_raster(
+        ghsl_like,
+        pixels=np.full((12, 12), 10.0, dtype="float32"),
+        origin=(-400.0, 700.0),
+        pixel_size=100.0,
+        crs="ESRI:54009",
+    )
+
+    def source_of(raster: Path) -> dict[str, Any]:
+        params = _count_params(raster, dataset_id="ghs_pop_2023a", **grain)
+        batch = RasterGridLoader().derive(_make_ctx(params, tmp_path), region)
+        return batch.details_json["population_source"]  # type: ignore[no-any-return]
+
+    assert source_of(census) == {"dataset_id": "ghs_pop_2023a", "certified": False}
+    assert source_of(ghsl_like) == {"dataset_id": "ghs_pop_2023a", "certified": True}
+
+
+@pytest.mark.unit
+def test_a_certification_that_promises_nothing_proves_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``certification_mismatch`` finds no mismatch when nothing was promised, which is
+    not proof: a dataset that declares neither a CRS nor a pixel size is never cited as
+    verified."""
+    import dataclasses
+
+    import ghsci.loaders.builtins.raster_grid as raster_grid
+
+    census = tmp_path / "census.tif"
+    _make_synthetic_raster(census, pixels=np.full((4, 4), 10.0, dtype="float32"))
+    vague = dataclasses.replace(
+        raster_grid.get_population_dataset("ghs_pop_2023a"),
+        expected_crs=None,
+        expected_resolution=None,
+    )
+    monkeypatch.setattr(raster_grid, "get_population_dataset", lambda _id: vague)
+    params = RasterGridLoaderParams.model_validate(
+        _count_params(census, dataset_id="ghs_pop_2023a")
+    )
+
+    assert RasterGridLoader._certified(params, None) is False
+
+
+@pytest.mark.unit
+def test_raster_pixels_does_not_forgive_a_pixel_of_missing_region(
+    tmp_path: Path,
+) -> None:
+    """A clip tool that rounds the extent can shave up to half a pixel off an edge. The
+    check used to allow a whole pixel of slack, so a 0.9 pixel strip of the region
+    simply produced no cells. Only reprojection rounding (about 1e-9 m) is forgiven."""
+    src = tmp_path / "ras.tif"
+    _make_synthetic_raster(
+        src, pixels=np.full((4, 4), 10.0, dtype="float32"), origin=(0.0, 4.0)
+    )
+    ctx = _make_ctx(_count_params(src), tmp_path)
+    shaved = {"region": _make_region_upstream(box(0.0, 0.0, 4.9, 4.0))}
+
+    with pytest.raises(ValueError, match="clip with a margin"):
+        RasterGridLoader().derive(ctx, shaved)
+    with pytest.raises(ValueError, match="clip with a margin"):
+        RasterGridLoader().derive_columnar(ctx, shaved)
+
+
+@pytest.mark.unit
+def test_raster_pixels_accepts_a_region_inside_the_raster_edge_to_edge(
+    tmp_path: Path,
+) -> None:
+    src = tmp_path / "ras.tif"
+    _make_synthetic_raster(
+        src, pixels=np.full((4, 4), 10.0, dtype="float32"), origin=(0.0, 4.0)
+    )
+    ctx = _make_ctx(_count_params(src), tmp_path)
+
+    batch = RasterGridLoader().derive(
+        ctx, {"region": _make_region_upstream(box(0.0, 0.0, 4.0, 4.0))}
+    )
+
+    assert len(batch.features) == 16

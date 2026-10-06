@@ -54,21 +54,16 @@ def single_flight(key: str) -> Iterator[None]:
         yield
 
 
-def atomic_write(dest: Path, write_fn: Callable[[Path], object]) -> object:
+def atomic_write(dest: Path, write_fn: Callable[[Path], object]) -> None:
     """Write to a unique temp sibling of ``dest`` then atomically ``replace`` it
     into place, so a concurrent apply never sees a truncated file. ``write_fn``
-    receives the temp path and writes the payload; if it returns ``False`` the
-    write is treated as "no content" and ``dest`` is left untouched (used by the
-    404 / sparse-tile path). Returns whatever ``write_fn`` returned. The temp is
-    always cleaned up. A uuid4 token names the temp (the prior ``id(obj)`` token
-    recycled after GC)."""
+    receives the temp path and writes the payload. The temp is always cleaned up. A
+    uuid4 token names the temp (the prior ``id(obj)`` token recycled after GC)."""
     dest.parent.mkdir(parents=True, exist_ok=True)
     part = dest.with_suffix(dest.suffix + f".part-{uuid4().hex}")
     try:
-        result = write_fn(part)
-        if result is not False:
-            part.replace(dest)
-        return result
+        write_fn(part)
+        part.replace(dest)
     finally:
         part.unlink(missing_ok=True)
 
@@ -78,15 +73,12 @@ def download_to_file(
     dest: Path,
     *,
     timeout_s: float,
-    allow_missing: bool = False,
     transport: Any = None,
     headers: dict[str, str] | None = None,
     label: str = "source fetch",
-) -> bool:
+) -> None:
     """Stream ``url`` to ``dest`` via :func:`atomic_write` (``.part`` temp then
-    atomic rename). Returns ``True`` on success. With ``allow_missing`` a 404
-    returns ``False`` (used for the sparse GHSL tile grid, where ocean tiles
-    legitimately 404); otherwise a non-200 raises ``RuntimeError`` with the URL.
+    atomic rename). A non-200 raises ``RuntimeError`` with the URL.
 
     ``transport`` is an injection seam for tests (an ``httpx.MockTransport``);
     production passes ``None`` and gets an ``httpx.HTTPTransport(retries=3)``."""
@@ -105,15 +97,13 @@ def download_to_file(
     if transport is None:
         transport = httpx.HTTPTransport(retries=3)
 
-    def _write(part: Path) -> bool:
+    def _write(part: Path) -> None:
         with (
             httpx.Client(
                 transport=transport, follow_redirects=True, timeout=timeout
             ) as client,
             client.stream("GET", url, headers=headers) as response,
         ):
-            if response.status_code == 404 and allow_missing:
-                return False  # sparse-tile 404 → leave dest untouched
             if response.status_code != 200:
                 raise RuntimeError(
                     f"{label} failed: HTTP {response.status_code} for {url}"
@@ -125,20 +115,18 @@ def download_to_file(
                     # country file. The .part temp is discarded on the way out.
                     raise_if_aborted()
                     fh.write(chunk)
-        return True
 
     # try/finally so a mid-transfer failure still attributes its seconds
     # (failed tasks keep partial timings); bytes only count landed payloads.
     recorder = current_task_performance()
     started = time.perf_counter()
     try:
-        ok = atomic_write(dest, _write) is not False
+        atomic_write(dest, _write)
     finally:
         if recorder is not None:
             recorder.add_phase("fetch_raw", time.perf_counter() - started)
-    if ok and recorder is not None:
+    if recorder is not None:
         try:
             recorder.increment("bytes_downloaded", dest.stat().st_size)
         except OSError:
             pass
-    return ok

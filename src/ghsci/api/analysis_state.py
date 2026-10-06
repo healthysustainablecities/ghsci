@@ -20,8 +20,11 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from ghsci._hashing import canonical_digest
+from ghsci.catalog.resolution import resolve_source_selection
+from ghsci.indicators.methodology import DEFAULT_METHODOLOGY
 from ghsci.launch.fingerprints import AnalysisFingerprints
 from ghsci.settings import ProjectConfig
+from ghsci.settings.accessibility import AccessScoresConfig, OpenSpaceConfig
 from ghsci.settings.draft import project_config_from_stored_json
 from ghsci.storage.errors import DbConnectionClosedError, DbLockedError
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId
@@ -113,6 +116,25 @@ _MISSING_REASON: dict[str, AnalysisReasonCode] = {
 }
 
 
+def _population_fetch_revision(config: ProjectConfig) -> int | None:
+    """The revision of the population fetch this project resolves to, when it is not
+    the original (see ``_population_fetch.fetch_revision``); ``None`` otherwise, so
+    uploads and untouched providers keep the digest they always had."""
+    from ghsci.loaders.builtins._population_fetch import fetch_revision
+
+    try:
+        params = resolve_source_selection(config.sources.population).params
+    except Exception:  # noqa: BLE001 - an unresolvable source has no fetch to version
+        return None
+    if params.get("source_path"):
+        return None  # an upload wins over a preset's fetch spec, which the loader drops
+    fetch = params.get("fetch")
+    revision = fetch_revision(
+        fetch.get("provider") if isinstance(fetch, dict) else None
+    )
+    return revision if revision > 1 else None
+
+
 class AnalysisStateService:
     """Computes analysis state from the draft plus workflow publications."""
 
@@ -129,7 +151,12 @@ class AnalysisStateService:
         self._workflow_repository = workflow_repository
         self._phase_registry = phase_registry
 
-    def compute_fingerprints(self, config: ProjectConfig) -> AnalysisFingerprints:
+    def compute_fingerprints(
+        self, config: ProjectConfig, *, fetch_revision: bool = True
+    ) -> AnalysisFingerprints:
+        """The digests the freshness oracle compares. ``fetch_revision=False`` leaves
+        out the population fetch's revision, to tell "only the source's revision moved"
+        from "a setting changed"."""
         map_payload = {
             "region": _model_dict(config.region),
             "metric_crs": _model_dict(config.metric_crs),
@@ -158,10 +185,22 @@ class AnalysisStateService:
             "sample_points": _model_dict(config.sample_points),
             "poi": _model_dict(config.poi),
         }
-        indicator_payload = {
+        # Everything below changes what a run produces, and was missing: switching
+        # the science version or the open-space filter left both phases "current".
+        # Added only when not the default, so every existing project (all default)
+        # keeps the digest it has and is not flagged out of date by this change.
+        if config.methodology != DEFAULT_METHODOLOGY:
+            map_payload["methodology"] = config.methodology
+        if config.open_space != OpenSpaceConfig():
+            map_payload["open_space"] = _model_dict(config.open_space)
+        if fetch_revision and (revision := _population_fetch_revision(config)):
+            map_payload["population_fetch_revision"] = revision
+        indicator_payload: dict[str, Any] = {
             "map_layers": map_payload,
             "indicators": _model_dict(config.indicators),
         }
+        if config.access_scores != AccessScoresConfig():
+            indicator_payload["access_scores"] = _model_dict(config.access_scores)
         return AnalysisFingerprints(
             map_layers=canonical_digest(map_payload),
             indicators=canonical_digest(indicator_payload),
@@ -205,6 +244,17 @@ class AnalysisStateService:
             )
 
         desired = self.compute_fingerprints(config)
+        # Only worked out when a verdict needs it: what the digests would be had the
+        # fetch's revision not moved (see ``published_component``).
+        revision_free: list[AnalysisFingerprints] = []
+
+        def digests(fingerprints: AnalysisFingerprints, phase_key: str) -> str:
+            return (
+                fingerprints.map_layers
+                if phase_key == _MAP_PHASE
+                else fingerprints.indicators
+            )
+
         freshness = derive_freshness(
             registry,
             phase_states(
@@ -244,12 +294,30 @@ class AnalysisStateService:
             # explicitly invalidated by an upstream publication. blocked: a
             # prerequisite is not current. Keep these reasons distinct so every
             # consumer can explain the same validity decision without heuristics.
-            reasons: list[AnalysisReasonCode] = (
-                ["upstream_output_changed"]
-                if verdict == "blocked"
+            reasons: list[AnalysisReasonCode]
+            if (
+                verdict == "blocked"
                 or state.invalidation_reason == "upstream_generation_changed"
-                else ["settings_changed"]
-            )
+            ):
+                reasons = ["upstream_output_changed"]
+            elif state.invalidation_reason == "partial_apply":
+                # A run on other settings stopped part-way and rewrote part of the
+                # store. If the draft was reverted since, "settings changed" would be
+                # untrue; if it moved on again, it is true as well.
+                reasons = ["previous_run_failed"]
+                if state.input_fingerprint != digests(desired, phase_key):
+                    reasons.append("settings_changed")
+            else:
+                reasons = ["settings_changed"]
+                if not revision_free:
+                    revision_free.append(
+                        self.compute_fingerprints(config, fetch_revision=False)
+                    )
+                if state.input_fingerprint == digests(revision_free[0], phase_key):
+                    # Nothing was changed by anyone: the population fetch itself now
+                    # returns different data (a revision), so the output was built from
+                    # a source that no longer is what the settings resolve to.
+                    reasons = ["population_source_changed"]
             return _component(
                 "stale",
                 run_id=run_id,

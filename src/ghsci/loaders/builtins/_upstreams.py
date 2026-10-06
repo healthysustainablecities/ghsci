@@ -118,6 +118,25 @@ def _selected_region_feature(
     return next((by_ref[ref] for ref in order if ref in by_ref), None)
 
 
+def region_aoi_polygon(
+    region_result: Any,
+    *,
+    prefer_buffered: bool = True,
+    margin_m: float = 0.0,
+) -> Any | None:
+    """The resolved region's polygon (grown by ``margin_m`` metres), or ``None`` when
+    no region feature is present. See :func:`region_aoi_bbox` for ``prefer_buffered``."""
+    feat = _selected_region_feature(region_result, prefer_buffered=prefer_buffered)
+    if feat is None:
+        return None
+    geometry = decode_wkb_hex(feat.geometry_wkb_hex)
+    if margin_m:
+        from ghsci.roi._geometry import buffer_polygon
+
+        geometry = buffer_polygon(geometry, margin_m)
+    return geometry
+
+
 def region_aoi_bbox(
     region_result: Any,
     *,
@@ -138,14 +157,11 @@ def region_aoi_bbox(
       (``project_region``); fall back to the buffered region only if the
       unbuffered one is somehow absent.
     """
-    feat = _selected_region_feature(region_result, prefer_buffered=prefer_buffered)
-    if feat is None:
+    geometry = region_aoi_polygon(
+        region_result, prefer_buffered=prefer_buffered, margin_m=margin_m
+    )
+    if geometry is None:
         return None
-    geometry = decode_wkb_hex(feat.geometry_wkb_hex)
-    if margin_m:
-        from ghsci.roi._geometry import buffer_polygon
-
-        geometry = buffer_polygon(geometry, margin_m)
     minx, miny, maxx, maxy = geometry.bounds
     return (float(minx), float(miny), float(maxx), float(maxy))
 
@@ -173,6 +189,7 @@ __all__ = [
     "decode_wkb_hex",
     "region_aoi_bbox",
     "region_aoi_country_alpha2",
+    "region_aoi_polygon",
     "region_feature",
     "region_polygon",
     "require_osm_asset",

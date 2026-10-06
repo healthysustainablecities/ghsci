@@ -1185,12 +1185,30 @@ def test_builtin_certification_rejects_unexpected_resolution(tmp_path: Path) -> 
     wrong = tmp_path / "wrong-resolution-rewritten.tif"
     with rasterio.open(wrong, "w", **profile) as dst:
         dst.write(data, 1)
-    with pytest.raises(ValueError, match="certified for resolution"):
+    with pytest.raises(ValueError, match="certified for resolution.*Custom fishnet"):
         _run(
             tmp_path,
             _off_phase_aoi(transform),
             source_path=wrong,
         )
+
+
+@pytest.mark.unit
+def test_builtin_certification_rejects_unexpected_crs_and_says_what_to_do(
+    tmp_path: Path,
+) -> None:
+    path, transform, _ = _off_phase_raster(
+        tmp_path, name="wrong-crs.tif", phase_offset_m=0.0
+    )
+    with rasterio.open(path) as src:
+        profile = src.profile.copy()
+        data = src.read(1)
+    profile["crs"] = "EPSG:4326"
+    wrong = tmp_path / "wrong-crs-rewritten.tif"
+    with rasterio.open(wrong, "w", **profile) as dst:
+        dst.write(data, 1)
+    with pytest.raises(ValueError, match="certified for CRS.*Custom fishnet"):
+        _run(tmp_path, _off_phase_aoi(transform), source_path=wrong)
 
 
 @pytest.mark.unit
@@ -1588,6 +1606,53 @@ def test_derive_emits_canonical_batch(tmp_path: Path) -> None:
     assert materialized.observations == batch.observations
     assert materialized.relationships == batch.relationships
     assert materialized.details_json == batch.details_json
+
+
+@pytest.mark.unit
+def test_the_manifest_records_the_vintage_that_was_fetched_not_the_year_asked_for(
+    tmp_path: Path,
+) -> None:
+    """A GHSL request for 2026 returns epoch 2025, a projection. The manifest (and
+    the run-level source block every grid method gets) said 2026. The request itself is
+    not recorded on the run: it is reused when the same product recurs, so a recorded
+    request would go stale at the next target-year change."""
+    resolved = {
+        "provider": "ghsl",
+        "variant": None,
+        "year": 2025,
+        "release": "R2023A",
+        "dataset_id": "ghs_pop_2023a",
+        "projection": True,
+    }
+    params = _canonical_params(
+        fetch={"provider": "ghsl", "year": 2026}, fetch_resolved=resolved
+    )
+    ctx = _ctx(tmp_path, params)
+    upstreams = {"region": _region_upstream(_aoi_4326())}
+
+    for batch in (
+        RasterGridLoader().derive(ctx, upstreams),
+        RasterGridLoader().derive_columnar(ctx, upstreams),
+    ):
+        assert batch.details_json["allocation_manifest"]["vintage"] == 2025
+        source = batch.details_json["population_source"]
+        assert source["fetch"] == resolved
+        assert source["certified"] is True, "a fetch builds the raster from the product"
+        assert source["warnings"] == ["2025 is a projection, not an observation"]
+        assert "requested_year" not in source["fetch"]
+
+
+@pytest.mark.unit
+def test_an_uploaded_raster_claims_no_vintage_and_no_fetch(tmp_path: Path) -> None:
+    ctx = _ctx(tmp_path, _canonical_params())
+    batch = RasterGridLoader().derive(ctx, {"region": _region_upstream(_aoi_4326())})
+
+    assert batch.details_json["allocation_manifest"]["vintage"] is None
+    # The Standard grid refused anything that was not that dataset, so it is proven.
+    assert batch.details_json["population_source"] == {
+        "dataset_id": "ghs_pop_2023a",
+        "certified": True,
+    }
 
 
 @pytest.mark.unit
