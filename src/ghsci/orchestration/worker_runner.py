@@ -25,7 +25,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from ghsci.diagnostics_log import BoundedRotatingWriter
 from ghsci.orchestration.events import publish_run_status, publish_task_transition
@@ -542,7 +542,7 @@ class WorkerHandle:
         user cancel that had to be killed (what the cooperative path records),
         else ``failed`` with the breached ceiling or the exit code."""
         cancelled = self._stop_requested and self._termination_reason is None
-        status: RunStatus = "cancelled" if cancelled else "failed"
+        status: Literal["cancelled", "failed"] = "cancelled" if cancelled else "failed"
         err = None
         if not cancelled:
             err = self._termination_reason or (
