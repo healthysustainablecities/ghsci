@@ -2,7 +2,9 @@
 
 Covers ``ghsci.api.builtin_examples.reconcile_builtin_examples`` against a real
 ephemeral DuckDB backend (the standard unit seam). The route-level 403
-delete-guard reads ``BUILTIN_EXAMPLE_CODENAMES``; its membership is asserted here.
+delete-guard reads ``is_builtin_fixture``; the identity it encodes — unowned AND
+a built-in codename — is what the reconcile must share, so users' owned copies
+of the example are never reconciled.
 """
 
 from __future__ import annotations
@@ -11,8 +13,12 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
+import pytest
+
+from ghsci.api import builtin_examples
 from ghsci.api.builtin_examples import (
     BUILTIN_EXAMPLE_CODENAMES,
+    BuiltinExampleReseedError,
     _stable_example_config_hash,
     ensure_builtin_example,
     reconcile_builtin_examples,
@@ -24,6 +30,13 @@ from ghsci.settings.examples import (
 )
 from ghsci.settings.project_config import ProjectConfig
 from ghsci.storage.ids import ProjectId
+from ghsci.storage.interfaces.project_config import ProjectRecord
+from ghsci.storage.interfaces.workflow import (
+    PhaseOutputRow,
+    PhaseRunRow,
+    WorkflowRunRow,
+)
+from ghsci.storage.sqlite.backend import SqliteControlPlane
 from tests._support.duckdb_backend import duckdb_backend
 
 
@@ -63,10 +76,17 @@ def test_example_fixture_hash_preserves_non_package_paths() -> None:
 
 
 def _seed_applied_project(backend: object, cfg: ProjectConfig) -> ProjectId:
-    """A project with one *succeeded* apply run whose snapshot is ``cfg`` — i.e.
-    materialized data built from ``cfg``. Returns its id."""
+    """An unowned project materialized from ``cfg`` (see ``_record_build``)."""
     pid = ProjectId(uuid4())
     backend.project_config.save_intent(pid, cfg)  # type: ignore[attr-defined]
+    _record_build(backend, pid, cfg)
+    return pid
+
+
+def _record_build(backend: object, pid: ProjectId, cfg: ProjectConfig) -> None:
+    """One *succeeded* apply run whose snapshot is ``cfg`` — i.e. materialized
+    data built from ``cfg``. ``reset_project`` deletes runs, so it doubles as
+    the wipe tripwire: ``latest_succeeded`` is None once the data is gone."""
     snap = backend.project_config.create_snapshot(  # type: ignore[attr-defined]
         pid, cfg, source="api", code_version="t"
     )
@@ -82,7 +102,88 @@ def _seed_applied_project(backend: object, cfg: ProjectConfig) -> ProjectId:
     backend.run.complete_run(  # type: ignore[attr-defined]
         run.id, status="succeeded", completed_at=datetime.now(UTC)
     )
-    return pid
+
+
+def _publish_build(
+    plane: SqliteControlPlane, backend: object, pid: ProjectId, cfg: ProjectConfig
+) -> None:
+    """Publish a data-preparation output whose workflow pins ``cfg`` — the
+    provenance the reconcile's drift check reads off the control plane."""
+    snap = backend.project_config.create_snapshot(  # type: ignore[attr-defined]
+        pid, cfg, source="api", code_version="t"
+    )
+    plane.project_config.save_draft(
+        pid, name="x", codename="x", config={}, create_if_absent=True
+    )
+    plane.project_config.mirror_snapshot(snap)
+    now = datetime.now(UTC)
+    workflow = plane.workflow.create_workflow(
+        WorkflowRunRow(
+            id=str(uuid4()),
+            project_id=str(pid),
+            scenario_id=None,
+            scenario_key="",
+            scope="required",
+            start_phase=None,
+            target_phase="data_preparation",
+            recompute_policy="if_changed",
+            stop_after_phase=False,
+            status="succeeded",
+            config_snapshot_id=str(snap.id),
+            workflow_definition_json={"phases": []},
+            workflow_definition_hash="h",
+            idempotency_key=None,
+            request_fingerprint=None,
+            created_by="t",
+            code_version="t",
+            trace_context=None,
+            created_at=now,
+        )
+    )
+    phase = PhaseRunRow(
+        id=str(uuid4()),
+        workflow_run_id=workflow.id,
+        phase_key="data_preparation",
+        phase_version=1,
+        position=100,
+        status="succeeded",
+        created_at=now,
+    )
+    plane.workflow.create_phases([phase])
+    plane.phase_output.publish(
+        PhaseOutputRow(
+            id=str(uuid4()),
+            project_id=str(pid),
+            scenario_id=None,
+            scenario_key="",
+            phase_key="data_preparation",
+            phase_version=1,
+            generation=1,
+            phase_run_id=phase.id,
+            input_fingerprint="fp",
+            created_at=now,
+        ),
+        invalidates=[],
+        now=now,
+    )
+
+
+def _edit_description(backend: object, project: ProjectRecord, text: str) -> None:
+    """A user's autosave: the draft, with one field changed."""
+    draft = backend.project_config.get_draft(project.id)  # type: ignore[attr-defined]
+    assert draft is not None
+    backend.project_config.save_draft(  # type: ignore[attr-defined]
+        project.id,
+        name=project.name,
+        codename=project.codename,
+        config={**draft, "description": text},
+    )
+
+
+def _description(backend: object, project: ProjectRecord) -> object:
+    draft = backend.project_config.get_draft(project.id)  # type: ignore[attr-defined]
+    assert draft is not None
+    return draft["description"]
 
 
 def test_reconcile_seeds_example_when_absent(tmp_path: Path) -> None:
@@ -122,86 +223,17 @@ def test_reconcile_leaves_current_example_untouched(tmp_path: Path) -> None:
 
 def test_reconcile_resets_data_when_config_drifted(tmp_path: Path) -> None:
     # A "previous version" of the example: same codename, different hash.
-    # Provenance now comes from the workflow publication chain, so the drift
-    # is expressed as a published data-preparation output whose workflow pins
-    # the OLD snapshot. The legacy run row stays as the wipe tripwire —
-    # ``reset_project`` deletes runs, so ``latest_succeeded`` observes it.
-    from datetime import UTC, datetime
-    from uuid import uuid4 as _uuid4
-
-    from ghsci.storage.interfaces.workflow import (
-        PhaseOutputRow,
-        PhaseRunRow,
-        WorkflowRunRow,
-    )
-    from ghsci.storage.sqlite.backend import SqliteControlPlane
-
+    # Provenance comes from the workflow publication chain, so the drift is a
+    # published data-preparation output whose workflow pins the OLD snapshot.
     old = las_palmas_template().model_copy(update={"target_year": 2020})
     assert hash_project_config(old)[1] != _example_hash()
 
     with duckdb_backend(tmp_path) as backend:
         pid = _seed_applied_project(backend, old)
         assert backend.run.latest_succeeded(pid, kind="data_preparation") is not None
-        snap = backend.project_config.create_snapshot(
-            pid, old, source="api", code_version="t"
-        )
         plane = SqliteControlPlane(tmp_path / "control.sqlite")
         try:
-            plane.project_config.save_draft(
-                pid, name="x", codename="x", config={}, create_if_absent=True
-            )
-            plane.project_config.mirror_snapshot(snap)
-            now = datetime.now(UTC)
-            workflow = plane.workflow.create_workflow(
-                WorkflowRunRow(
-                    id=str(_uuid4()),
-                    project_id=str(pid),
-                    scenario_id=None,
-                    scenario_key="",
-                    scope="required",
-                    start_phase=None,
-                    target_phase="data_preparation",
-                    recompute_policy="if_changed",
-                    stop_after_phase=False,
-                    status="succeeded",
-                    config_snapshot_id=str(snap.id),
-                    workflow_definition_json={"phases": []},
-                    workflow_definition_hash="h",
-                    idempotency_key=None,
-                    request_fingerprint=None,
-                    created_by="t",
-                    code_version="t",
-                    trace_context=None,
-                    created_at=now,
-                )
-            )
-            phase = PhaseRunRow(
-                id=str(_uuid4()),
-                workflow_run_id=workflow.id,
-                phase_key="data_preparation",
-                phase_version=1,
-                position=100,
-                status="succeeded",
-                created_at=now,
-            )
-            plane.workflow.create_phases([phase])
-            plane.phase_output.publish(
-                PhaseOutputRow(
-                    id=str(_uuid4()),
-                    project_id=str(pid),
-                    scenario_id=None,
-                    scenario_key="",
-                    phase_key="data_preparation",
-                    phase_version=1,
-                    generation=1,
-                    phase_run_id=phase.id,
-                    input_fingerprint="fp",
-                    created_at=now,
-                ),
-                invalidates=[],
-                now=now,
-            )
-
+            _publish_build(plane, backend, pid, old)
             reconcile_builtin_examples(backend, plane)
         finally:
             plane.close()
@@ -215,6 +247,95 @@ def test_reconcile_resets_data_when_config_drifted(tmp_path: Path) -> None:
             _example_hash()
         )
         assert len(backend.project_config.list_projects()) == 1
+
+
+def test_reconcile_leaves_a_users_copy_alone(tmp_path: Path) -> None:
+    """An account's clone keeps the fixture's codename (codenames are unique
+    per OWNER) and is the newest ``las-palmas`` row — the one a codename-only
+    lookup picked, clobbering the user's draft on every boot."""
+    alice = str(uuid4())
+    with duckdb_backend(tmp_path) as backend:
+        reconcile_builtin_examples(backend)  # boot 1 seeds the fixture
+        ensure_builtin_example(backend, alice)
+        (mine,) = backend.project_config.list_projects_for_owner(alice)
+        (fixture,) = [
+            p for p in backend.project_config.list_projects() if p.owner_id is None
+        ]
+        assert backend.project_config.list_projects()[0].id == mine.id  # newest
+        _edit_description(backend, mine, "ALICE EDITED THIS")
+        _edit_description(backend, fixture, "TAMPERED")
+
+        reconcile_builtin_examples(backend)  # boot 2
+
+        assert _description(backend, mine) == "ALICE EDITED THIS"
+        # The fixture itself is still not persistently modifiable.
+        assert _description(backend, fixture) == las_palmas_template().description
+        assert len(backend.project_config.list_projects()) == 2
+
+
+def test_reconcile_reseeds_the_fixture_beside_an_adopted_one(tmp_path: Path) -> None:
+    """``--adopt-unowned`` at cutover hands the fixture itself to a user. That
+    row is theirs now: left alone, and a fresh unowned fixture is seeded."""
+    admin = str(uuid4())
+    with duckdb_backend(tmp_path) as backend:
+        reconcile_builtin_examples(backend)
+        assert backend.project_config.adopt_unowned_projects(admin) == 1
+        (adopted,) = backend.project_config.list_projects_for_owner(admin)
+        _edit_description(backend, adopted, "ADMIN EDITED THIS")
+
+        reconcile_builtin_examples(backend)
+
+        assert _description(backend, adopted) == "ADMIN EDITED THIS"
+        (fixture,) = [
+            p for p in backend.project_config.list_projects() if p.owner_id is None
+        ]
+        assert fixture.codename == LAS_PALMAS_CODENAME
+        assert fixture.id != adopted.id
+
+
+def test_reconcile_never_resets_a_users_data(tmp_path: Path) -> None:
+    """With the control plane present, a user's copy built under a config that
+    differs from the frozen definition — their own edit, or an older definition
+    (#497 changed the buffer) — must keep its data. Only the fixture is reset."""
+    alice = str(uuid4())
+    edited = las_palmas_template().model_copy(update={"target_year": 2020})
+    with duckdb_backend(tmp_path) as backend:
+        reconcile_builtin_examples(backend)
+        ensure_builtin_example(backend, alice)
+        (mine,) = backend.project_config.list_projects_for_owner(alice)
+        backend.project_config.save_draft(
+            mine.id,
+            name=mine.name,
+            codename=mine.codename,
+            config=edited.model_dump(mode="json", by_alias=True),
+        )
+        _record_build(backend, mine.id, edited)
+        plane = SqliteControlPlane(tmp_path / "control.sqlite")
+        try:
+            _publish_build(plane, backend, mine.id, edited)
+            reconcile_builtin_examples(backend, plane)
+        finally:
+            plane.close()
+
+        assert (
+            backend.run.latest_succeeded(mine.id, kind="data_preparation") is not None
+        )
+        draft = backend.project_config.get_draft(mine.id)
+        assert draft is not None
+        assert draft["target_year"] == 2020
+
+
+def test_strict_reseed_does_not_count_a_users_copy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The strict convergence check counts fixtures only: an owned
+    ``las-palmas`` must not pass for a fixture a reseed failed to create."""
+    with duckdb_backend(tmp_path) as backend:
+        ensure_builtin_example(backend, str(uuid4()))
+        monkeypatch.setattr(builtin_examples, "_reconcile_one", lambda *_, **__: None)
+
+        with pytest.raises(BuiltinExampleReseedError, match="missing"):
+            reconcile_builtin_examples(backend, strict=True)
 
 
 def test_example_codename_is_delete_protected() -> None:
