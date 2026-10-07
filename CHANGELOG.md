@@ -10,6 +10,12 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
+- `GHSCI_PERSIST_SAMPLE_GRAIN=1` keeps the sample-point results again. Since
+  early September, when runs started cleaning up their own history, those rows
+  were written and then deleted the moment the run published, so a research run
+  ended with every sample-point result set empty. They now stay until an
+  explicit Maintenance reclaim. Runs without the setting are unchanged.
+
 - Population: a city's population and its population-weighted results no longer
   depend on the grid size. A grid cell on the region's edge used to count its people
   in proportion to its area inside the region, which on a coast put people in the sea:
