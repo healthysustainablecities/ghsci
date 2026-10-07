@@ -70,6 +70,7 @@ def resampled_source(
     import shapely.ops
     from rasterio.io import MemoryFile
     from rasterio.warp import Resampling, calculate_default_transform, reproject
+    from rasterio.windows import bounds as window_bounds
 
     from ghsci.roi._geometry import resolve_metric_crs
 
@@ -113,6 +114,7 @@ def resampled_source(
             "height": int(window.height),
             "nodata": nodata,
         }
+        clip_bounds = window_bounds(window, t)
 
     def total(values: Any) -> float:
         valid = np.isfinite(values)
@@ -154,6 +156,8 @@ def resampled_source(
             "method": "sum",
             "crs": dst_crs,
             "cell_size_m": params.resample_m,
+            # The clip read: its bounds in the source CRS, and as a window of the file.
+            "source_bounds": list(clip_bounds),
             "source_window": [
                 int(window.col_off),
                 int(window.row_off),

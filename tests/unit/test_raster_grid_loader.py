@@ -2122,6 +2122,8 @@ def test_resampled_raster_is_legacys_reproject_raster(tmp_path: Path) -> None:
         window.width,
         window.height,
     ]
+    with rasterio.open(clip_tif) as clip:
+        assert audit["source_bounds"] == list(clip.bounds)
     # GDAL's sum conserves the clip's total.
     assert audit["resampled_total"] == pytest.approx(audit["source_total"], rel=1e-12)
 
