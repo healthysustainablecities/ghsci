@@ -58,7 +58,6 @@ from ghsci.indicators._weights import (
     ANALYSIS_REGION_OVERLAP_ATTRIBUTE,
     BOUNDARY_APPORTIONING_LINEAGE,
     effective_population_weight,
-    validated_multiplier,
     validated_population_weight,
 )
 from ghsci.indicators.builtins._accessibility_config import (
@@ -151,18 +150,14 @@ def _region_population_total(
     pop_by_cell = inputs["pop"]
     context = f"region population total, region_id={region_feat.id!r}"
     if border_cells == "whole":
+        # Every cell in the containment set touches the region (its edge comes from
+        # a positive AREA share), so legacy counts it whole, even when its pixels put
+        # none of its people inside (a population share of 0).
         return sum(
             validated_population_weight(
                 pop_by_cell.get(cell_id), feature_id=cell_id, context=context
             )
-            for cell_id, fraction in overlap_by_cell.items()
-            if validated_multiplier(
-                fraction,
-                feature_id=cell_id,
-                attribute_key=ANALYSIS_REGION_OVERLAP_ATTRIBUTE,
-                context=context,
-            )
-            > 0.0
+            for cell_id in overlap_by_cell
         )
     return sum(
         effective_population_weight(
