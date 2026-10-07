@@ -703,7 +703,9 @@ sudo -u ghsci /opt/ghsci/current/venv/bin/python -m ghsci.auth.bootstrap \
 #    token in place (POST /api/v1/admin/invites/{id}/resend) — the old link
 #    dies at that moment, so tell anybody mid-signup to use the newest email.
 
-# 7. Assign every existing project to the confirmed administrator.
+# 7. Assign every existing project to the confirmed administrator. The
+#    built-in example fixture stays unowned by design (every account has its
+#    own copy), and activate expects that.
 sudo -u ghsci /opt/ghsci/current/venv/bin/python -m ghsci.auth.bootstrap \
     --email you@your-institution.example --adopt-unowned
 

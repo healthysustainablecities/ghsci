@@ -22,7 +22,6 @@ from fastapi import APIRouter, Depends, Query, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field
 
 from ghsci.api.auth_dependencies import request_identity
-from ghsci.api.builtin_examples import is_builtin_fixture
 from ghsci.api.deletion_service import service_for_app
 from ghsci.api.dependencies import DbGateDep, ProjectConfigRepoDep, require_project
 from ghsci.api.errors import DraftNotFoundError, ProtectedProjectError
@@ -42,6 +41,7 @@ from ghsci.api.routes.project_deletions import (
     ProjectDeletionOut,
     project_deletion_out,
 )
+from ghsci.settings.examples import is_builtin_fixture
 from ghsci.settings.serialization import project_config_json_to_yaml
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId
 from ghsci.storage.interfaces.project_config import (

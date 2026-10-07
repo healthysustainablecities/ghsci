@@ -368,15 +368,19 @@ class DuckdbProjectConfigRepository:
             for r in rows
         ]
 
-    def adopt_unowned_projects(self, owner_id: str) -> int:
+    def adopt_unowned_projects(
+        self, owner_id: str, *, except_codenames: frozenset[str]
+    ) -> int:
+        adoptable = "owner_id IS NULL AND codename NOT IN (SELECT unnest(?::VARCHAR[]))"
+        excepted = sorted(except_codenames)
         with atomic(self._con):
             row = self._con.execute(
-                "SELECT COUNT(*) FROM projects WHERE owner_id IS NULL"
+                f"SELECT COUNT(*) FROM projects WHERE {adoptable}", [excepted]
             ).fetchone()
             before = 0 if row is None else int(row[0])
             self._con.execute(
-                "UPDATE projects SET owner_id = ? WHERE owner_id IS NULL",
-                [owner_id],
+                f"UPDATE projects SET owner_id = ? WHERE {adoptable}",
+                [owner_id, excepted],
             )
             return before
 

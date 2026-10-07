@@ -41,6 +41,7 @@ from ghsci.storage.interfaces.project_config import (
 )
 from ghsci.storage.sqlite._serde import (
     from_json_text,
+    placeholders,
     require_timestamp,
     to_json_text,
     to_timestamp_text,
@@ -384,16 +385,25 @@ class SqliteProjectConfigRepository:
         )
         return [_to_project(r) for r in rows]
 
-    def adopt_unowned_projects(self, owner_id: str) -> int:
+    def adopt_unowned_projects(
+        self, owner_id: str, *, except_codenames: frozenset[str]
+    ) -> int:
         # The SQLite table is the lazy mirror (DuckDB is authoritative); this
-        # keeps a mirror row's owner in step where one exists.
+        # keeps a mirror row's owner in step where one exists. SQLite accepts
+        # an empty ``NOT IN ()``.
+        excepted = sorted(except_codenames)
+        adoptable = (
+            f"owner_id IS NULL AND codename NOT IN ({placeholders(len(excepted))})"
+        )
         with atomic(self._con):
             before = fetch_one(
-                self._con, "SELECT COUNT(*) AS n FROM projects WHERE owner_id IS NULL"
+                self._con,
+                f"SELECT COUNT(*) AS n FROM projects WHERE {adoptable}",
+                tuple(excepted),
             )
             self._con.execute(
-                "UPDATE projects SET owner_id = ? WHERE owner_id IS NULL",
-                (owner_id,),
+                f"UPDATE projects SET owner_id = ? WHERE {adoptable}",
+                (owner_id, *excepted),
             )
             return int(before["n"]) if before is not None else 0
 

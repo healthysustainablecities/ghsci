@@ -17,7 +17,6 @@ import pytest
 
 from ghsci.api import builtin_examples
 from ghsci.api.builtin_examples import (
-    BUILTIN_EXAMPLE_CODENAMES,
     BuiltinExampleReseedError,
     _stable_example_config_hash,
     ensure_builtin_example,
@@ -25,6 +24,7 @@ from ghsci.api.builtin_examples import (
 )
 from ghsci.catalog.resolution import hash_project_config
 from ghsci.settings.examples import (
+    BUILTIN_EXAMPLE_CODENAMES,
     LAS_PALMAS_CODENAME,
     las_palmas_template,
 )
@@ -275,24 +275,32 @@ def test_reconcile_leaves_a_users_copy_alone(tmp_path: Path) -> None:
         assert len(backend.project_config.list_projects()) == 2
 
 
-def test_reconcile_reseeds_the_fixture_beside_an_adopted_one(tmp_path: Path) -> None:
-    """``--adopt-unowned`` at cutover hands the fixture itself to a user. That
-    row is theirs now: left alone, and a fresh unowned fixture is seeded."""
+def test_reconcile_reseeds_the_fixture_beside_a_transferred_one(
+    tmp_path: Path,
+) -> None:
+    """An ownership transfer (§6.5), or an adoption from before adoption
+    skipped fixtures, hands the fixture itself to a user. That row is theirs
+    now: left alone, and a fresh unowned fixture is seeded."""
     admin = str(uuid4())
     with duckdb_backend(tmp_path) as backend:
         reconcile_builtin_examples(backend)
-        assert backend.project_config.adopt_unowned_projects(admin) == 1
-        (adopted,) = backend.project_config.list_projects_for_owner(admin)
-        _edit_description(backend, adopted, "ADMIN EDITED THIS")
+        (seeded,) = backend.project_config.list_projects()
+        draft = backend.project_config.get_draft(seeded.id)
+        assert draft is not None
+        backend.project_config.transfer_owner_and_draft(
+            seeded.id, owner_id=admin, config=draft
+        )
+        (transferred,) = backend.project_config.list_projects_for_owner(admin)
+        _edit_description(backend, transferred, "ADMIN EDITED THIS")
 
         reconcile_builtin_examples(backend)
 
-        assert _description(backend, adopted) == "ADMIN EDITED THIS"
+        assert _description(backend, transferred) == "ADMIN EDITED THIS"
         (fixture,) = [
             p for p in backend.project_config.list_projects() if p.owner_id is None
         ]
         assert fixture.codename == LAS_PALMAS_CODENAME
-        assert fixture.id != adopted.id
+        assert fixture.id != transferred.id
 
 
 def test_reconcile_never_resets_a_users_data(tmp_path: Path) -> None:

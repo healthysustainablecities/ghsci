@@ -260,7 +260,7 @@ def test_the_api_boots_on_postgres_and_serves(tmp_path: Any) -> None:
     from fastapi.testclient import TestClient
 
     from ghsci.api import build_app
-    from ghsci.api.builtin_examples import BUILTIN_EXAMPLE_CODENAMES
+    from ghsci.settings.examples import BUILTIN_EXAMPLE_CODENAMES
 
     worker = os.environ.get("PYTEST_XDIST_WORKER", "main")
     schema = f"ghsci_boot_{worker}_{abs(hash(str(tmp_path))) % 10**8}"

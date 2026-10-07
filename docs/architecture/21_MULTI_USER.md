@@ -377,7 +377,7 @@ The CSP ships hash-mode in a `<meta>` tag (`svelte/vite.config.ts:49-78`): `conn
 
 - If any `role='admin'` exists → prints "an admin already exists", exits 0. Idempotent, safe in a deploy script.
 - Otherwise creates the admin **with no password** and prints a **one-time invite URL** — built from `public_base_url` when set, else printed as a path. The operator opens it and chooses password or Google/GitHub — the same flow everyone gets. No password on a command line, nothing in shell history, no default credential.
-- `--adopt-unowned` assigns every `owner_id IS NULL` project to that admin.
+- `--adopt-unowned` assigns every `owner_id IS NULL` project to that admin, except the built-in example fixture, which stays unowned (§6.4).
 
 Not an env var (a secret in a systemd unit) and not "first signup becomes admin" (a race between deploy and bootstrap).
 
@@ -620,7 +620,7 @@ Opening a template materializes nothing. Instantiation and execution are two sep
 
 Still rejected: a read-only global-example exception in the authz gate (a project you can see but cannot run is worse than not seeing it).
 
-**Cutover.** The fixture is unowned, so `--adopt-unowned` (§4.5) assigns it with every other unowned project, and `activate` refuses while it is still unowned; #299 left that path alone because it runs once, offline. **Known gap:** an administrator who has accepted their invite already owns a `las-palmas` copy, so adopting the fixture onto them violates the per-owner codename key and the whole adoption rolls back.
+**Cutover.** The fixture stays unowned. `--adopt-unowned` (§4.5) skips it and `activate` does not count it as unowned. Both key on the identity the reconcile and the delete guard use: unowned, with a codename in `BUILTIN_EXAMPLE_CODENAMES`. That identity lives in `ghsci.settings.examples`, below the API layer, because the auth commands may not import `ghsci.api`. Adopting the fixture cannot work anyway: an administrator who has accepted their invite already owns a `las-palmas` copy, so the per-owner codename key rejects the update and the whole adoption rolls back. Before this exemption that is what happened, and no deployment could reach `enforced` after #299.
 
 The `las-palmas-example` row a pre-template deployment seeded needs no cleanup command: the cutover's `--adopt-unowned` assigns it to the administrator like every other unowned project (activation refuses while any project is unowned), and the administrator deletes it like any other project.
 
@@ -672,7 +672,7 @@ Conventions to match exactly (from `0001_control_plane.sql:12-21` and `storage/s
 
 **Not a migration** — a migration would hard-code a user id that does not exist when it runs, and freeze it in a checksum forever.
 
-The bootstrap CLI's `--adopt-unowned` (§4.5) does `UPDATE projects SET owner_id = ? WHERE owner_id IS NULL` against the **DuckDB** global tier *through the repository*, mirroring into SQLite where a mirror row exists. It runs during the cutover window, **after** the first administrator has accepted their invite and confirmed TOTP, so projects are adopted to a real, confirmed identity — not a pending placeholder. Runtime escape hatch: the §6.5 transfer operation, so an operator is not stuck on the box.
+The bootstrap CLI's `--adopt-unowned` (§4.5) does `UPDATE projects SET owner_id = ? WHERE owner_id IS NULL`, skipping the built-in example fixture (§6.4), against the **DuckDB** global tier *through the repository*, mirroring into SQLite where a mirror row exists. It runs during the cutover window, **after** the first administrator has accepted their invite and confirmed TOTP, so projects are adopted to a real, confirmed identity — not a pending placeholder. Runtime escape hatch: the §6.5 transfer operation, so an operator is not stuck on the box.
 
 Until it runs, all 3 projects are invisible to everyone — the correct fail-closed default (and in `bootstrap` mode the project APIs are 503 anyway, §4.0).
 
