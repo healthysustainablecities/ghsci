@@ -27,7 +27,8 @@ feature (``source_record_ref == REGION_SOURCE_RECORD_REF``) and clips:
   ``population_total`` by its ``analysis_region_overlap_fraction``. Membership excludes
   buffer-only cells; the fraction then apportions a boundary cell's *modelled*
   population rather than admitting or rejecting the whole cell. No geometric clip
-  needed. Driving the loop from the edges rather than from the observations is what
+  needed. Under a methodology whose ``population_border_cells`` is ``"whole"``
+  (``legacy_v4_16``) every contained cell counts whole instead, legacy GHSCI's rule. Driving the loop from the edges rather than from the observations is what
   lets a contained cell with a missing population be *seen*, and refused, instead of
   silently dropping out of the sum.
 - ``intersection_count`` / ``intersections_per_sqkm`` / ``urban_sample_point_count``
@@ -54,6 +55,8 @@ from ghsci.indicators._artifact_cache import RunScopedArtifactCache
 from ghsci.indicators._weights import (
     ANALYSIS_REGION_OVERLAP_ATTRIBUTE,
     effective_population_weight,
+    validated_multiplier,
+    validated_population_weight,
 )
 from ghsci.indicators.builtins._accessibility_config import (
     _CURATED_CRS,
@@ -117,8 +120,10 @@ def _region_polygon_and_area_km2(region_feat: Any) -> tuple[Any, float]:
     return polygon, geodesic_area_km2(polygon)
 
 
-def _region_population_total(inputs: dict[str, Any], region_feat: Any) -> float | None:
-    """Coverage-weighted population inside the unbuffered analysis region, or ``None``.
+def _region_population_total(
+    inputs: dict[str, Any], region_feat: Any, *, border_cells: str
+) -> float | None:
+    """Population inside the unbuffered analysis region, or ``None``.
 
     Iterate the CONTAINMENT SET (``cell_overlap``, grouped_by="region"), not the
     observations: membership comes from the edges — every grid cell with an edge into
@@ -127,6 +132,11 @@ def _region_population_total(inputs: dict[str, Any], region_feat: Any) -> float 
     ``analysis_region_overlap_fraction``. Driving the loop from the edges lets a
     contained cell with a missing population be *seen* and refused (``effective_
     population_weight`` RAISES — missing is not zero) instead of silently dropping out.
+
+    ``border_cells`` is the methodology's ``population_border_cells``. Under
+    ``"whole"`` a contained cell (any overlap) counts with all its people, as legacy
+    GHSCI's "Population estimate" sums every cell that touches the region; its
+    missing population still raises.
 
     ``None`` means no contained cells. Shared by ``pop_per_sqkm`` (÷ area) and
     ``region_population`` (as-is), so ``region_population == pop_per_sqkm ×
@@ -137,6 +147,20 @@ def _region_population_total(inputs: dict[str, Any], region_feat: Any) -> float 
         return None
     pop_by_cell = inputs["pop"]
     context = f"region population total, region_id={region_feat.id!r}"
+    if border_cells == "whole":
+        return sum(
+            validated_population_weight(
+                pop_by_cell.get(cell_id), feature_id=cell_id, context=context
+            )
+            for cell_id, fraction in overlap_by_cell.items()
+            if validated_multiplier(
+                fraction,
+                feature_id=cell_id,
+                attribute_key=ANALYSIS_REGION_OVERLAP_ATTRIBUTE,
+                context=context,
+            )
+            > 0.0
+        )
     return sum(
         effective_population_weight(
             pop_by_cell.get(cell_id),
@@ -146,6 +170,21 @@ def _region_population_total(inputs: dict[str, Any], region_feat: Any) -> float 
         )
         for cell_id, fraction in overlap_by_cell.items()
     )
+
+
+def _population_boundary_lineage(border_cells: str) -> dict[str, str]:
+    """What the region's population counted of the cells its boundary cuts."""
+    if border_cells == "whole":
+        return {
+            "population_boundary_method": "whole_cells_touching_region",
+            "boundary_allocation_assumption": "none_border_cells_counted_whole",
+        }
+    return {
+        "population_boundary_method": "geodesic_fractional_cell_coverage",
+        "boundary_allocation_assumption": (
+            "uniform_population_distribution_within_analysis_grid_cell"
+        ),
+    }
 
 
 # ---- pop_per_sqkm ---------------------------------------------------
@@ -196,7 +235,8 @@ def compute_pop_per_sqkm(
     _polygon, area_km2 = _region_polygon_and_area_km2(region_feat)
     if area_km2 <= 0:
         return
-    total = _region_population_total(inputs, region_feat)
+    border_cells = ctx.methodology.population_border_cells
+    total = _region_population_total(inputs, region_feat, border_cells=border_cells)
     if total is None:
         return
     yield IndicatorResultRow(
@@ -205,10 +245,7 @@ def compute_pop_per_sqkm(
         quality_flag="ok",
         lineage_json={
             "method": "geodesic_area_via_pyproj_Geod_WGS84",
-            "population_boundary_method": "geodesic_fractional_cell_coverage",
-            "boundary_allocation_assumption": (
-                "uniform_population_distribution_within_analysis_grid_cell"
-            ),
+            **_population_boundary_lineage(border_cells),
         },
     )
 
@@ -518,19 +555,15 @@ def compute_region_population(
     region_feat = _unbuffered_region(inputs["region"])
     if region_feat is None:
         return
-    total = _region_population_total(inputs, region_feat)
+    border_cells = ctx.methodology.population_border_cells
+    total = _region_population_total(inputs, region_feat, border_cells=border_cells)
     if total is None:
         return
     yield IndicatorResultRow(
         feature_id=region_feat.id,
         value=total,
         quality_flag="ok",
-        lineage_json={
-            "population_boundary_method": "geodesic_fractional_cell_coverage",
-            "boundary_allocation_assumption": (
-                "uniform_population_distribution_within_analysis_grid_cell"
-            ),
-        },
+        lineage_json=_population_boundary_lineage(border_cells),
     )
 
 

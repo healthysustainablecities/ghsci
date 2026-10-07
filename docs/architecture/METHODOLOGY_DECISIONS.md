@@ -400,3 +400,39 @@ since those cells carry zero weight — or a compute budget where the extra samp
 cost more than the coverage is worth. On Las Palmas they cost 6.6% more sample
 points, which is not a budget argument. In that case the honest fix would be a
 documented compute knob, not a silent redefinition of what was measured.
+
+## A region's population counts its border cells by share
+
+**What we do.** `region_population` and `pop_per_sqkm` count a grid cell that the
+region's boundary cuts by the share of its people inside the region (its
+`analysis_region_overlap_fraction`). The methodology version `legacy_v4_16`, which
+reproduces legacy GHSCI (global-indicators 4.16), counts every cell that touches the
+region with all its people instead: the policy field `population_border_cells`,
+`"share"` in `legacy_v0` and `v1`, `"whole"` in `legacy_v4_16`.
+
+**Why.** A region's population is the people who live inside it. A border cell's
+people are partly outside, and counting them whole adds those to the region. The
+excess is not a fixed bias: it is the population of the border cells' outer parts, so
+it grows with the cell size and with how populated the boundary is.
+
+**The alternative.** Count border cells whole. Legacy GHSCI does (`_04`: the sum of
+`pop_est` over every cell that intersects the study region), and its published
+"Population estimate" and "Population per sqkm" are that. It needs no assumption
+about where people live inside a cell, and it is the only way to reproduce those
+figures, which is why `legacy_v4_16` keeps it. Legacy also divides that whole-cell
+total by the region's exact area, so its density is inflated by the same excess.
+
+**Evidence.** Legacy's own Las Palmas 2025 run (reference at 08f9614e):
+- the resampling legacy applies conserves the population exactly (408,160.0916
+  people before and after, bit for bit), so the difference is not the reprojection;
+- on legacy's own cells, counting by share gives 374,937 and counting whole gives
+  legacy's 379,235: the 739 border cells hold 4,313 people who live outside the
+  region (+1.15%);
+- on the source product's own pixels, counting by share gives 375,998 (the exact
+  apportioning of the source) and counting whole 379,222 (+0.86%).
+
+`harness/pop_border.py` in the parity workspace computes these.
+
+**What would change our mind.** Nothing would make whole-cell counting the analysis
+default: it reports people who do not live in the region. It stays available, under
+`legacy_v4_16`, for comparisons with published legacy figures.
