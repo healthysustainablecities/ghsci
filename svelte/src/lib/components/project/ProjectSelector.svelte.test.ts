@@ -75,8 +75,9 @@ beforeEach(() => {
 	mocks.refetch.mockReset();
 });
 
-// No projects at all. Templates are code rather than seeded rows, so a first run
-// really is an empty list — there is no built-in example row to discount.
+// No projects at all — the selector's first-run state. Signing up no longer
+// reaches it (every account starts with its own copy of the built-in example);
+// deleting that copy, or a factory reset, does.
 const NO_PROJECTS: typeof mocks.projects = [];
 
 async function mount(onDeleteProject = vi.fn()) {

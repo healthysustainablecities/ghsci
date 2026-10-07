@@ -205,12 +205,11 @@ def test_factory_reset_deletes_all_projects_and_clears_fs(
 
 @pytest.mark.integration
 def test_factory_reset_leaves_no_projects_and_re_seeds_nothing(tmp_path: Path) -> None:
-    """First-run state now means an EMPTY project list.
+    """Reset leaves an EMPTY project list and re-seeds nothing.
 
-    Reset used to re-seed the Las Palmas fixture, because a missing shared row
-    would have vanished from every user's list until the next restart. Templates
-    are packaged code, so a reset deployment offers the same catalog it always
-    did — there is nothing to restore, and nothing to recreate unowned.
+    The built-in example fixture goes with every other row and returns only at
+    the next startup's reconcile, which ``create_app`` (used here) never runs.
+    Templates are packaged code, so the catalog is unaffected.
     """
 
     dep = DeploymentConfig.model_validate(

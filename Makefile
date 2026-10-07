@@ -232,10 +232,9 @@ py:
 shell:
 	@. .venv/bin/activate && exec $${SHELL:-bash}
 
-# Force a reconcile of the built-in example fixtures (Las Palmas) into the local
-# DB — seed if absent, heal the draft to the frozen definition, wipe data built
-# from a superseded config. Run after editing the example's code. Stop any API
-# against the same data_dir first (DuckDB is single-writer per file).
+# Regenerate the checked-in template previews (`make lint` runs the --check).
+# The built-in example fixture needs no target: the API reconciles it to the
+# code on every start.
 build-previews:
 	@$(PY) -m ghsci.templates.build_preview
 

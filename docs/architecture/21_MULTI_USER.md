@@ -598,24 +598,29 @@ Each tier now enforces per-owner uniqueness differently, because they must. SQLi
 
 All eight collision call sites — four per adapter, covering `save_intent` and `save_draft` create AND rename — run through the one owner-scoped `_codename_taken_by_other`. The suffix now means "you already have one of these", not "somebody invisible does". Transferring a project into an owner who already holds that codename is `409 destination_codename_conflict`, never a silent rename.
 
-### 6.4 Templates replace the built-in example
+### 6.4 The built-in example: a template, a fixture, and a copy per account
 
-**Resolved: Las Palmas is a template in packaged code, not a project row.**
+**Resolved: Las Palmas exists in three forms, all built from the one frozen factory `las_palmas_template()` (`ghsci.settings.examples`) — a catalog template, an unowned fixture row the server seeds, and an owned copy in every account.** An earlier revision of this section kept only the template and rejected the per-account copy; #299 restored the fixture and adopted the copy.
 
-The old model seeded one `las-palmas-example` row and reconciled it on every boot. Under fail-closed ownership that row has no owner, so it 404s for every user — visible to nobody, deletable by nobody, and still holding the codename that made the second user's project `las-palmas-example_2`. That is not a bug in the seeding; it is what a shared row means once projects belong to people.
-
-`ghsci.templates` holds the catalog: a frozen `ProjectConfig` plus the name, description, runtime and storage estimates a visitor needs in order to decide. Consequences, all of them the point:
+`ghsci.templates` holds the catalog: a frozen `ProjectConfig` plus the name, description, runtime and storage estimates a visitor needs in order to decide. A template is code, never a project row:
 
 - nothing squats a codename;
 - the catalog cannot drift from the code, because it *is* the code;
-- the list is **computed, never seeded** — an existing member sees a new template on the next page load, with no backfill and no migration;
-- there is no unowned row for `--adopt-unowned` to have an opinion about.
+- the list is **computed, never seeded** — an existing member sees a new template on the next page load, with no backfill and no migration.
 
 `GET /api/v1/templates` and `GET /api/v1/templates/{id}` are PUBLIC and serve dedicated DTOs, never a serialized `ProjectConfig`. **No project, result, tile, layer or workflow endpoint becomes public, and anonymous computation stays forbidden.** `POST /{id}/instantiate` is authenticated and creates a private, owner-stamped project; it starts no workflow.
 
 Opening a template materializes nothing. Instantiation and execution are two separate explicit confirmations. Clone-on-open — the shape Snowflake and Databricks use — was considered and rejected here: deletion is durable and uncancellable, so a stray click must not leave real cleanup work behind.
 
-Rejected alternatives: a read-only global-example exception in the authz gate (a project you can see but cannot run is worse than not seeing it), and a per-user clone at invite acceptance (it still mints project rows nobody asked for, and does not fix the `_2` collision *between* users).
+**The fixture.** `ghsci.api.builtin_examples` seeds one unowned `las-palmas` row and reconciles it on every boot, ungated: an absent fixture is seeded, an edited draft is overwritten, and materialized data is wiped only when it was built under a different config. The reconcile runs in `build_app`'s lifespan rather than in `create_app`, because the drift check reads the pinned config hash off the control plane. `DELETE /projects/{id}` refuses the row with `403 protected_project`; the guard keys on `owner_id IS NULL` plus the fixture codename, never the codename alone, which every account's copy shares. In `disabled` mode this row is the example everyone sees.
+
+**The per-account copy.** Under enforced ownership the fixture belongs to nobody, so no account can see it. `ensure_builtin_example` gives each account its own copy when the account is created — at invite acceptance and at OAuth create-from-invite, not on the recovery or provider-linking paths. It is idempotent per owner and never fatal: an account without its example beats a redeemed invite that reports failure. The copy is an ordinary owned project — editable, runnable, deletable.
+
+**Why the earlier rejection was reversed.** It held that a per-user clone "still mints project rows nobody asked for, and does not fix the `_2` collision *between* users". Template-only left a first sign-in on an empty project list, and both objections turned out cheap to answer: the example ships configured, not computed, so a copy is a draft with no materialized data behind it; and codenames are unique per owner (§6.3), so every copy keeps `las-palmas` and the unowned fixture collides with no account's project.
+
+Still rejected: a read-only global-example exception in the authz gate (a project you can see but cannot run is worse than not seeing it).
+
+**Cutover.** The fixture is unowned, so `--adopt-unowned` (§4.5) assigns it with every other unowned project, and `activate` refuses while it is still unowned; #299 left that path alone because it runs once, offline. **Known gap:** an administrator who has accepted their invite already owns a `las-palmas` copy, so adopting the fixture onto them violates the per-owner codename key and the whole adoption rolls back.
 
 The row a pre-template deployment already seeded is removed by `python -m ghsci.templates.remove_legacy_example --apply`, offline, matching the complete registered fixture identity rather than the codename alone.
 
@@ -925,7 +930,7 @@ make dev
 python -m ghsci.auth.bootstrap --email you@unito.it --adopt-unowned
 ```
 
-Then in a browser: open the printed invite URL → set a password → land on the picker → confirm the 3 adopted projects appear → open a second browser profile, accept a second invite → confirm it sees **zero** projects and that a direct URL to the first user's project renders the not-found panel, not a 403.
+Then in a browser: open the printed invite URL → set a password → land on the picker → confirm the 3 adopted projects appear → open a second browser profile, accept a second invite → confirm it sees **only its own copy** of the built-in example (§6.4) and that a direct URL to the first user's project renders the not-found panel, not a 403.
 
 ---
 
