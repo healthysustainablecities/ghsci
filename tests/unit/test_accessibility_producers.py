@@ -956,6 +956,22 @@ def test_interpolate_density_coincident_and_missing_sides() -> None:
 
 
 @pytest.mark.unit
+def test_interpolate_density_lets_a_known_endpoint_stand_in_for_an_unknown_one() -> (
+    None
+):
+    """Per field: an endpoint whose density is NaN (no reached cell with a value)
+    gives way to the other, rather than dragging the weighted mean to NaN or (as
+    legacy's grouped sum does) shrinking it to the known endpoint's weighted share."""
+    nan = float("nan")
+    ends = _SPEndpoints(n1_idx=10, n2_idx=20, n1_distance=10.0, n2_distance=30.0)
+    pop, inter = _interpolate_density(ends, {10: (nan, 5.0), 20: (200.0, 10.0)})
+    assert pop == 200.0
+    assert inter == pytest.approx(6.25)
+    both_unknown = _interpolate_density(ends, {10: (nan, 5.0), 20: (nan, 10.0)})
+    assert both_unknown is not None and math.isnan(both_unknown[0])
+
+
+@pytest.mark.unit
 def test_distance_kernel_two_node_adds_along_edge_offset(tmp_path: Path) -> None:
     """A mid-edge sample point: the nearest-node snap drops the along-edge
     offset; two_node_interpolation adds it (legacy v0). POI at node 3 (x=200);
@@ -1164,6 +1180,59 @@ def test_density_kernel_computes_intersection_density(tmp_path: Path) -> None:
     # One reachable cell containing 1 intersection over 0.16 km² → density 1/0.16;
     # the mean over the single reachable cell is that value.
     assert rows[0].value == pytest.approx(1 / 0.16, rel=0.01)
+
+
+@pytest.mark.unit
+def test_an_unknown_population_never_changes_intersection_density(
+    tmp_path: Path,
+) -> None:
+    """Intersection density is street geometry. A cell whose population is unknown
+    still maps its nodes and keeps its junctions in the mean; only the population
+    column skips it. Before, the node-to-cell map was built from populated cells
+    only, so a WorldPop project and a GHSL project over the same streets reported
+    different intersection densities (171 Las Palmas cells, up to 7.7%)."""
+    import networkx as nx
+
+    graph = nx.MultiDiGraph()
+    graph.graph["crs"] = "EPSG:4326"
+    for nid, x, y in [(0, 0, 0), (1, 100, 0), (2, -100, 0), (3, 0, 100), (4, 0, -100)]:
+        graph.add_node(nid, x=x, y=y)
+    for u, v in [(0, 1), (0, 2), (0, 3), (0, 4)]:
+        graph.add_edge(u, v, length=100.0)
+    sentinel = _network_sentinel(graph, tmp_path)
+    west, east = uuid4(), uuid4()
+    cells = [
+        _grid_cell_feat(west, sg.box(-200, -200, -50, 200), area_km2=0.06),
+        _grid_cell_feat(east, sg.box(-50, -200, 200, 200), area_km2=0.10),
+    ]
+    params = DensityProducerParams(
+        density_buffer_m=200.0, intersection_count_tolerance_m=None
+    )
+
+    def run(pop: dict[Any, float], kind: str) -> Any:
+        rows = _rows(
+            _density_kernel(
+                {
+                    "network": [sentinel],
+                    "sample_points": _points([_feat("sample_point", sg.Point(0, 0))]),
+                    "grid_cells": cells,
+                    "pop": pop,
+                },
+                params,
+                kind,
+            )
+        )
+        assert len(rows) == 1
+        return rows[0].value
+
+    both = {west: 600.0, east: 500.0}
+    west_only = {west: 600.0}
+    # The degree-4 junction (node 0) is in the east cell: (0/0.06 + 1/0.10) / 2.
+    assert run(both, "intersection") == pytest.approx(5.0)
+    assert run(west_only, "intersection") == run(both, "intersection")
+    # Population: the unknown east cell is left out, not counted as empty.
+    assert run(both, "population") == pytest.approx((600 / 0.06 + 500 / 0.10) / 2)
+    assert run(west_only, "population") == pytest.approx(600 / 0.06)
 
 
 @pytest.mark.unit

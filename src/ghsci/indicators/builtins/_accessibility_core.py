@@ -551,8 +551,10 @@ def _interpolate_density(
     a coincident endpoint (offset 0) uses that node's per-node density directly;
     otherwise the proximity-weighted mean of the two endpoints, weight
     ``wᵢ = 1 − offsetᵢ/(offset1+offset2)`` (the nearer node dominates; weights sum
-    to 1). ``None`` when neither endpoint has a per-node density (so the caller can
-    fall back to the nearest-node snap)."""
+    to 1). Per field, an endpoint whose density is NaN (unknown) gives way to the
+    other one; legacy's grouped ``sum`` would keep only the known endpoint's
+    weighted share, understating it. ``None`` when neither endpoint has a per-node
+    density (so the caller can fall back to the nearest-node snap)."""
     v1 = node_value.get(endpoints.n1_idx) if endpoints.n1_idx is not None else None
     v2 = node_value.get(endpoints.n2_idx) if endpoints.n2_idx is not None else None
     if endpoints.n1_distance == 0:
@@ -563,7 +565,15 @@ def _interpolate_density(
         denom = endpoints.n1_distance + endpoints.n2_distance
         w1 = 1.0 - endpoints.n1_distance / denom
         w2 = 1.0 - endpoints.n2_distance / denom
-        return (v1[0] * w1 + v2[0] * w2, v1[1] * w1 + v2[1] * w2)
+
+        def mix(a: float, b: float) -> float:
+            if math.isnan(a):
+                return b
+            if math.isnan(b):
+                return a
+            return a * w1 + b * w2
+
+        return (mix(v1[0], v2[0]), mix(v1[1], v2[1]))
     return v1 if v1 is not None else v2
 
 
@@ -906,8 +916,9 @@ def reached_cell_means(
 ) -> Any:
     """For each source, the mean of each column of ``values`` over the
     distinct cells of the nodes it reaches within ``max_distance_m``
-    (inclusive), or 0.0 when it reaches none: a ``(len(sources), columns)``
-    float64 array. Node ``n`` lies in cells
+    (inclusive), each column over the reached cells that hold a value in it
+    (NaN is unknown): a ``(len(sources), columns)`` float64 array, NaN where no
+    reached cell holds a value. Node ``n`` lies in cells
     ``cell_idx[cell_ptr[n]:cell_ptr[n + 1]]``.
 
     The mean is ``math.fsum(terms) / len(terms)``, bit for bit (see

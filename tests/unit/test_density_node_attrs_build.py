@@ -3,10 +3,13 @@ one per cell. It must build exactly what the per-cell loop built: the same
 node -> cell map ("first cell wins" on shared boundaries), the same per-cell
 population and intersection densities, after the same reprojection.
 
-The loop is kept below, verbatim, as the oracle."""
+The loop is kept below as the oracle. A cell without a population value still
+maps its nodes (its population density is NaN, "unknown"), so intersection
+density never depends on whether the population of a cell is known."""
 
 from __future__ import annotations
 
+import math
 from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
@@ -51,8 +54,6 @@ def _node_attrs_loop(
             continue
         cell_id = feat.id
         pop = cell_pop.get(cell_id)
-        if pop is None:
-            continue
         polygon = shapely.wkb.loads(bytes.fromhex(feat.geometry_wkb_hex))
         polygon = reproject(polygon, src_crs=GRID_CRS, dst_crs=NETWORK_CRS)
         candidate_idxs = node_tree.query(polygon, predicate="intersects")
@@ -64,7 +65,7 @@ def _node_attrs_loop(
         attrs = getattr(feat, "attributes_json", None) or {}
         area_km2 = attrs.get("area_km2")
         if area_km2 and area_km2 > 0:
-            cell_pop_per_sqkm[cell_id] = pop / area_km2
+            cell_pop_per_sqkm[cell_id] = math.nan if pop is None else pop / area_km2
             in_cell_int_count = len(
                 intersection_tree.query(polygon, predicate="contains")
             )
@@ -145,9 +146,23 @@ def test_bulk_map_and_densities_match_the_per_cell_loop(
         graph=None,
     )
 
-    assert actual == expected
+    def comparable(built: Any) -> Any:
+        node_to_cells, pop_density, int_density = built
+        return (
+            node_to_cells,
+            {
+                cell: None if math.isnan(value) else value
+                for cell, value in pop_density.items()
+            },
+            int_density,
+        )
+
+    assert comparable(actual) == comparable(expected)
     node_to_cells, cell_pop_per_sqkm, cell_int_per_sqkm = expected
-    assert len(cell_pop_per_sqkm) < len(f.cell_pop), "some cells lack an area"
+    assert len(cell_pop_per_sqkm) < len(f.grid_cells) - 1, "some cells lack an area"
+    unknown = [c for c, v in cell_pop_per_sqkm.items() if math.isnan(v)]
+    assert unknown, "some cells with an area have no population"
+    assert all(c in cell_int_per_sqkm for c in unknown)
     assert any(cell_int_per_sqkm.values()) and not all(cell_int_per_sqkm.values())
 
 
