@@ -617,7 +617,7 @@ Opening a template materializes nothing. Instantiation and execution are two sep
 
 Rejected alternatives: a read-only global-example exception in the authz gate (a project you can see but cannot run is worse than not seeing it), and a per-user clone at invite acceptance (it still mints project rows nobody asked for, and does not fix the `_2` collision *between* users).
 
-The row a pre-template deployment already seeded is removed by `python -m ghsci.templates.remove_legacy_example --apply`, offline, matching the complete registered fixture identity rather than the codename alone.
+The `las-palmas-example` row a pre-template deployment seeded needs no cleanup command: the cutover's `--adopt-unowned` assigns it to the administrator like every other unowned project (activation refuses while any project is unowned), and the administrator deletes it like any other project.
 
 ### 6.5 Ownership transfer moves the uploads too
 
