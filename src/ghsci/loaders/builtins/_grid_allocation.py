@@ -14,11 +14,14 @@ interchangeable:
   not a partial value.
 - **NoData inside the raster** — the product modelled that ground and recorded "no data".
   What that means is ``nodata_policy``'s decision (ocean → zero, hole → unknown).
-- **Buffer-only cells** — no analysis-region overlap, so they contribute nothing
-  analytically and their missing data is never an error. They are still emitted — as is
-  every other candidate cell, including one with no valid pixels under it at all. Which
-  cells exist is a property of the lattice and the region, never of the dataset. One
-  that hangs off the raster is unknown too, never the partial sum of its covered part.
+- **Buffer-only cells** — no analysis-region overlap, so they never enter a regional
+  total and their missing data never fails a run. They still matter: a sample point
+  near the boundary reaches them in its neighbourhood densities. So their NoData follows
+  the same ``nodata_policy`` as an analysis cell's (NoData is decided once), except that
+  a strict policy records "unknown" plus a diagnostic instead of raising. They are
+  always emitted. Which cells exist is a property of the lattice and the region, never
+  of the dataset. A buffer cell that hangs off the raster is unknown, never the partial
+  sum of its covered part.
 
 A partial edge block is an **extent** failure, not NoData. Conflating the two is how a
 coastline turns into a data hole.
@@ -100,8 +103,8 @@ def estimate_retained_cells(
 class CellAllocation:
     """One cell's aggregated value plus the diagnostics reporting/validation needs.
 
-    ``value is None`` means *unknown* (``nodata_policy="missing"``, or a buffer-only cell
-    with no analytically meaningful answer) — never "zero".
+    ``value is None`` means *unknown* (``nodata_policy="missing"``, a buffer-only cell
+    under a strict policy, or a buffer cell hanging off the raster) — never "zero".
 
     There is no "skipped" outcome: **every** candidate cell gets an allocation, and one
     with nothing under it gets ``value=None``. Dropping those made lattice membership a
@@ -143,14 +146,16 @@ class CellAllocation:
 def _buffer_only_partial_nodata(
     params: RasterGridLoaderParams, *, record_ref: str, missing_detail: str
 ) -> tuple[bool, str | None]:
-    """Policy for a **buffer-only** cell that is part valid, part missing.
+    """Policy for a **buffer-only** cell with NoData under it (some or all of it).
 
     Shared by both allocators on purpose: this is the one rule where the obvious
-    implementation differs from the correct one, so two copies would drift. A buffer cell
-    has no analysis-region overlap — it contributes nothing analytically — so a strict
-    ``nodata_policy`` must **not** fail the regional ingestion over it. It records
-    "unknown" plus a diagnostic instead, consistent with ``resolve_partial_nodata_value``,
-    which guards on positive analysis overlap for the same reason.
+    implementation differs from the correct one, so two copies would drift. NoData means
+    what ``nodata_policy`` says it means wherever the raster covers the cell, so ``zero``
+    keeps what the valid pixels hold (nothing, when none are valid). A buffer cell has no
+    analysis-region overlap, so a strict policy must **not** fail the regional ingestion
+    over it: it records "unknown" plus a diagnostic instead, consistent with
+    ``resolve_partial_nodata_value``, which guards on positive analysis overlap for the
+    same reason.
 
     Returns ``(keep_the_computed_value, diagnostic)``.
     """
@@ -238,16 +243,25 @@ def allocate_block(
     nodata_count = int(invalid.sum())
 
     if valid_count == 0:
-        # No data at all here. Inside the analysis region that is policy's business; out
-        # in the buffer it is "unknown" — emitted, because whether this cell exists must
-        # not depend on whether the product spells empty ground NoData or 0.0.
+        # No data at all here: policy's business, in the buffer as in the region. A
+        # product may spell unpopulated ground NoData (WorldPop's constrained rasters do
+        # for unsettled land), and `zero` reads it as such wherever the raster covers the
+        # cell; only a cell hanging off the raster stays unknown.
         if not participates:
+            keep, diagnostic = (
+                (False, None)
+                if truncated
+                else _buffer_only_partial_nodata(
+                    params, record_ref=record_ref, missing_detail="has no valid pixels"
+                )
+            )
             return CellAllocation(
-                value=None,
+                value=0.0 if keep else None,
                 valid_pixels=0,
                 nodata_pixels=nodata_count,
                 outside_pixels=outside,
                 valid_value=0.0,
+                diagnostic=diagnostic,
             )
         value = resolve_partial_nodata_value(
             params,
@@ -573,10 +587,15 @@ def _resolve_off_frame_cell(
             # Outside the raster entirely — unknown, but still a cell on the lattice.
             return allocated(None)
 
-    # 2. Nothing valid under the cell at all.
+    # 2. Nothing valid under the cell at all: policy's business, as on the aligned path.
     if valid_area <= 0.0:
         if not participates:
-            return allocated(None)
+            if truncated:
+                return allocated(None)
+            keep, diagnostic = _buffer_only_partial_nodata(
+                params, record_ref=record_ref, missing_detail="has no valid pixels"
+            )
+            return allocated(0.0 if keep else None, diagnostic=diagnostic)
         return allocated(
             resolve_partial_nodata_value(
                 params,

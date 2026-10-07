@@ -726,11 +726,16 @@ def test_a_nodata_override_means_the_same_thing_on_both_paths(
 
 
 @pytest.mark.unit
-def test_off_frame_zero_coverage_is_unknown(tmp_path: Path) -> None:
-    """A buffer cell with nothing valid under it is ``None``, not a dead run.
+@pytest.mark.parametrize(("policy", "over_nodata"), [("zero", 0.0), ("missing", None)])
+def test_off_frame_zero_coverage_follows_the_policy(
+    tmp_path: Path, policy: str, over_nodata: float | None
+) -> None:
+    """A buffer cell with nothing valid under it follows ``nodata_policy`` (and is never
+    a dead run); one off the raster is ``None`` whatever the policy.
 
     ``sum`` returns 0.0 for no valid coverage, so validity must be resolved from the
-    separately measured area rather than inferred from the aggregate value.
+    separately measured area rather than inferred from the aggregate value: under
+    ``missing`` the cell over the NoData pixel must come back unknown, not 0.0.
     """
     from ghsci.loaders.builtins._grid_allocation import allocate_off_frame
 
@@ -764,13 +769,13 @@ def test_off_frame_zero_coverage_is_unknown(tmp_path: Path) -> None:
             params=RasterGridLoaderParams(
                 source_path=str(path),
                 feature_type_id=str(uuid4()),
-                nodata_policy="zero",
+                nodata_policy=policy,
             ),
             analysis_overlaps=[1.0, 0.0, 0.0],
             record_refs=["inside", "over_nodata", "off_raster"],
         )
 
-    assert [a.value for a in got] == [300.0, None, None]
+    assert [a.value for a in got] == [300.0, over_nodata, None]
     assert got[2].outside_pixels == pytest.approx(1.0)
 
 
