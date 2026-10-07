@@ -897,7 +897,7 @@
       "version": "1"
     },
     "population_per_sqkm": {
-      "aggregation_method": "weighted_mean",
+      "aggregation_method": "mean",
       "applies_to": [],
       "category": "population",
       "computation_kind": "direct",
