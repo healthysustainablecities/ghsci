@@ -131,9 +131,10 @@ The single `derive` step:
    feature attributes; population lives in observations, with a minimal
    `allocation_id` lineage reference. Canonical mode rejects thresholding,
    rounding, centroid membership, and minimum-intersection filtering.
-6. Project footprints to EPSG:4326 (densified), stamp geodesic `area_km2` and
-   both overlap fractions, and emit containment only when
-   `analysis_region_overlap_fraction > 0`.
+6. Project footprints to EPSG:4326 (densified), stamp geodesic `area_km2`, the
+   acquisition overlap fraction, the analysis-region area fraction and the
+   analysis-region population share, and emit containment only when
+   `analysis_region_area_fraction > 0`.
 7. Return a `CuratedWriteBatch`. Canonical batches additionally carry an
    `allocation_manifest` in `details_json`; the runner persists it on the
    ingestion run on success and preserves the typed audit diagnostics on
@@ -145,13 +146,25 @@ Population is an **extensive** quantity, so a cell straddling the analysis-regio
 boundary owes the region its *share* of the people, not all of them and not none:
 
 ```
-analysis_region_overlap_fraction
+analysis_region_area_fraction
     = geodesic_area(cell INTERSECT project_region) / geodesic_area(cell)
+
+analysis_region_overlap_fraction  (the share of the cell's PEOPLE inside)
+    = sum(v_p x |p INTERSECT cell INTERSECT project_region| / |p|)
+      / sum(v_p x |p INTERSECT cell| / |p|)        over the source pixels p
 ```
 
-Every cell with any positive overlap gets a containment edge; downstream, regional
-population and every population-weighted regional indicator multiply the cell's
-`population_total` by this fraction. There is **no membership threshold**. The
+Every cell with any positive area fraction gets a containment edge; downstream,
+regional population and every population-weighted regional indicator multiply the
+cell's `population_total` by the population share. It is measured on the source
+pixels with the estimator that gave the cell its value (exactextract over
+`cell INTERSECT project_region`), so it assumes uniformity only inside a source
+pixel: the area fraction assumed it across the whole cell, and at a coarse grain or
+on a coastline put people where the pixels say there are none (11.9% of Las Palmas
+at 1000 m). Where a cell is one source pixel (GHS-POP on the Standard grid's 100 m
+level, `raster_pixels`) the two fractions are the same number and only the area
+fraction is computed; a cell holding no population keeps its area fraction. There
+is **no membership threshold**. The
 previous rule admitted a cell at ≥10 % overlap and dropped it below, so a cell 9.9 %
 inside contributed nothing while one 10.1 % inside contributed its entire population —
 a whole cell's people turning on a 0.2 % boundary nudge.
@@ -161,12 +174,13 @@ population, under both `grid_method`s (the `metric_regular` value is not clipped
 region). Grid-cell `population_per_sqkm` accordingly stays full-cell population over
 full-cell area. Apportioning is the *aggregation's* job, not the cell's.
 
-### The two overlap fractions are different things
+### The overlap fractions are different things
 
 | Attribute | Measured against | How | What it is for |
 | --------- | ---------------- | --- | -------------- |
 | `acquisition_region_overlap_fraction` | the **buffered acquisition** polygon (`region_record_ref`) | planar, in the mode's working CRS | a diagnostic: how much of the pixel the vectoriser reached for. With a buffer it is ~1.0 for essentially every cell and carries **no** boundary information. |
-| `analysis_region_overlap_fraction` | the **unbuffered `project_region`** (`analysis_region_record_ref`) | **geodesic** | *the* analytical quantity — the containment edge, all regional grouping, all population weighting. |
+| `analysis_region_area_fraction` | the **unbuffered `project_region`** (`analysis_region_record_ref`) | **geodesic** area | membership: the containment edge and all regional grouping. |
+| `analysis_region_overlap_fraction` | the **unbuffered `project_region`** | population share, on the source pixels | *the* analytical weight: every regional population total and population-weighted mean. |
 
 The old `area_intersection_pct` was the former under a name that sounded like the
 latter. It is removed outright, not aliased.
@@ -197,7 +211,10 @@ raster's valid extent fails ingestion** — the population product does not cove
 study area, and counting the missing part as zero people would understate the region
 silently. (A `quality_flag` would not help: every consumer that did not explicitly
 filter on it would still sum the short count.) Cells with zero analysis overlap may
-extend past the raster; they contribute nothing analytically.
+extend past the raster; such a cell is unknown (no value), never the partial sum of
+its covered part. A buffer cell the raster covers follows `nodata_policy` like any
+other: buffer cells enter no regional total, but the neighbourhood densities of the
+sample points near the boundary reach them.
 
 `source_fingerprint` stream-hashes the raster bytes with SHA-256 so the
 runner's ingestion idempotency key tracks content identity — a re-apply

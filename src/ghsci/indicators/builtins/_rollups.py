@@ -22,7 +22,10 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict
 
-from ghsci.indicators._weights import ANALYSIS_REGION_OVERLAP_ATTRIBUTE
+from ghsci.indicators._weights import (
+    ANALYSIS_REGION_OVERLAP_ATTRIBUTE,
+    BOUNDARY_APPORTIONING_LINEAGE,
+)
 from ghsci.indicators.builtins._factory import KernelBody, register_from_table
 from ghsci.indicators.builtins._kernels import aggregated_mean_passthrough
 from ghsci.indicators.idl import (
@@ -36,27 +39,14 @@ from ghsci.indicators.idl import (
 # Region aggregations are weighted by each cell's population — but by the population
 # that is actually *in the region*, not the population of the whole cell. A grid cell
 # straddling the boundary is only partly inside, and population is extensive, so it
-# brings only its share: ``population_total × analysis_region_overlap_fraction``.
+# brings only its share: ``population_total × analysis_region_overlap_fraction``, the
+# fraction being the share of its people the source pixels put inside the region.
 #
 # The two factors are multiplied at compute time, never stored pre-multiplied. A
 # coverage-adjusted population observation would go stale the moment a scenario
 # overrode ``population_total`` or swapped a cell.
 _POPULATION_WEIGHT_ATTRIBUTE_KEY = "population_total"
 _COVERAGE_MULTIPLIER_ATTRIBUTE_KEY = ANALYSIS_REGION_OVERLAP_ATTRIBUTE
-
-_BOUNDARY_LINEAGE = {
-    "population_boundary_method": "geodesic_fractional_cell_coverage",
-    "boundary_allocation_assumption": (
-        "uniform_population_distribution_within_analysis_grid_cell"
-    ),
-}
-"""How a boundary cell's people were apportioned, recorded on every region-grain row.
-
-The assumption is named for what it actually is: population is taken to be spread
-evenly *within an analysis grid cell*. Not "within the source cell" — under
-``metric_regular`` the raster's pixels have already been redistributed into the
-analysis grid before this point, so the source pixel is no longer the unit being
-assumed uniform."""
 
 
 def _city_weighted_mean_kernel(
@@ -74,7 +64,7 @@ def _city_weighted_mean_kernel(
         yield IndicatorResultRow(
             feature_id=region_id,
             value=float(weighted_mean),
-            lineage_json=dict(_BOUNDARY_LINEAGE),
+            lineage_json=dict(BOUNDARY_APPORTIONING_LINEAGE),
         )
 
 

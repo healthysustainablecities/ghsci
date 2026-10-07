@@ -183,14 +183,56 @@ def test_all_nodata_analysis_cell_follows_policy() -> None:
         _alloc([[-200.0, -200.0]], policy="error")
 
 
-def test_all_nodata_buffer_cell_is_unknown_under_every_policy() -> None:
-    """Unknown, but still a cell. Dropping it made membership depend on how the product
-    spells empty ground: measured, encoding a buffer ring as NoData rather than 0.0
-    changed the emitted lattice by 22,081 of 36,481 cells over identical terrain."""
-    for policy in ("zero", "missing", "error"):
-        got = _alloc([[-200.0, -200.0]], policy=policy, overlap=0.0)
-        assert got.value is None, policy
-        assert got.nodata_pixels == 2, policy
+@pytest.mark.parametrize(
+    ("policy", "expected_value", "wants_diagnostic"),
+    [("zero", 0.0, False), ("missing", None, False), ("error", None, True)],
+)
+def test_all_nodata_buffer_cell_follows_the_policy_like_an_analysis_cell(
+    policy: str, expected_value: float | None, wants_diagnostic: bool
+) -> None:
+    """NoData is decided once. A buffer cell the raster covers but holds no valid pixel
+    for is what the policy says NoData is: WorldPop's constrained rasters spell
+    unsettled land NoData, and calling those cells "unknown" dropped them from every
+    neighbourhood density near the boundary (and, through the shared node-to-cell map,
+    from intersection density too). It is still emitted either way, and a strict
+    policy still never fails the run over a buffer cell."""
+    got = _alloc([[-200.0, -200.0]], policy=policy, overlap=0.0)
+    assert got.value == expected_value
+    assert got.nodata_pixels == 2
+    assert (got.diagnostic is not None) is wants_diagnostic
+
+
+def test_all_nodata_buffer_cell_hanging_off_the_raster_stays_unknown() -> None:
+    """Part of it was never modelled, so zero would be a claim the data cannot make."""
+    got = _alloc([[-200.0, -200.0]], policy="zero", overlap=0.0, shape=(2, 2))
+    assert got.value is None
+    assert got.outside_pixels == 2
+
+
+def test_off_frame_all_nodata_buffer_cell_follows_the_policy_too() -> None:
+    """The coverage-fraction twin: same rule, same answers."""
+    from shapely.geometry import box
+
+    from ghsci.loaders.builtins._grid_allocation import _resolve_off_frame_cell
+
+    def resolve(policy: str, raster_extent: Any) -> Any:
+        return _resolve_off_frame_cell(
+            value=float("nan"),
+            valid_area=0.0,
+            cell_raster=box(0, 0, 2, 2),
+            raster_extent=raster_extent,
+            pixel_area=1.0,
+            analysis_overlap=0.0,
+            record_ref="g_test_0_0",
+            params=_params(policy),
+        )
+
+    covered = box(-1, -1, 3, 3)
+    assert resolve("zero", covered).value == 0.0
+    assert resolve("missing", covered).value is None
+    strict = resolve("error", covered)
+    assert strict.value is None and strict.diagnostic is not None
+    assert resolve("zero", box(0, 0, 2, 1)).value is None  # hangs off the raster
 
 
 def test_nan_counts_as_nodata_even_without_a_sentinel() -> None:

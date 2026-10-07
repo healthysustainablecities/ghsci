@@ -49,6 +49,7 @@ def emit_grid_cells_columnar(
     lineage_extras: Sequence[dict[str, Any]],
     stamp_value_attr: bool = True,
     details_json: dict[str, Any] | None = None,
+    population_shares: Sequence[float] | None = None,
 ) -> ColumnarCuratedBatch:
     """Encode homogeneous grid cells as one validated columnar batch.
 
@@ -56,6 +57,13 @@ def emit_grid_cells_columnar(
     This function owns IDs, WKB, attributes, observations, and containment
     relationships, matching ``emit_cell`` field-for-field and in the same order.
     Exactly one of ``geometries_4326`` and ``geometry_wkb`` must be supplied.
+
+    ``analysis_overlap_fractions`` are the cells' AREA fractions inside the analysis
+    region: they decide membership (a containment edge for any positive fraction)
+    and are stamped as ``analysis_region_area_fraction``. ``population_shares`` (see
+    ``_grid_allocation.population_shares``) become ``analysis_region_overlap_fraction``,
+    the multiplier every population weight uses; a caller whose cells are source
+    pixels passes none, and the area fraction is the share.
     """
     columns: tuple[Sequence[Any], ...] = (
         record_refs,
@@ -66,6 +74,7 @@ def emit_grid_cells_columnar(
         analysis_overlap_fractions,
         areas_km2,
         lineage_extras,
+        *([] if population_shares is None else [population_shares]),
     )
     n = len(record_refs)
     if any(len(column) != n for column in columns[1:]):
@@ -104,7 +113,10 @@ def emit_grid_cells_columnar(
                 ),
                 "analysis_region_overlap_fraction": float(
                     analysis_overlap_fractions[i]
+                    if population_shares is None
+                    else population_shares[i]
                 ),
+                "analysis_region_area_fraction": float(analysis_overlap_fractions[i]),
                 "area_km2": float(areas_km2[i]),
                 **({params.attribute_key: value} if stamp_value_attr else {}),
                 **({} if extra_attributes is None else extra_attributes[i]),

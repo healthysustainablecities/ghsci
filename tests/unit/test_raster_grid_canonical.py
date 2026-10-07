@@ -726,11 +726,16 @@ def test_a_nodata_override_means_the_same_thing_on_both_paths(
 
 
 @pytest.mark.unit
-def test_off_frame_zero_coverage_is_unknown(tmp_path: Path) -> None:
-    """A buffer cell with nothing valid under it is ``None``, not a dead run.
+@pytest.mark.parametrize(("policy", "over_nodata"), [("zero", 0.0), ("missing", None)])
+def test_off_frame_zero_coverage_follows_the_policy(
+    tmp_path: Path, policy: str, over_nodata: float | None
+) -> None:
+    """A buffer cell with nothing valid under it follows ``nodata_policy`` (and is never
+    a dead run); one off the raster is ``None`` whatever the policy.
 
     ``sum`` returns 0.0 for no valid coverage, so validity must be resolved from the
-    separately measured area rather than inferred from the aggregate value.
+    separately measured area rather than inferred from the aggregate value: under
+    ``missing`` the cell over the NoData pixel must come back unknown, not 0.0.
     """
     from ghsci.loaders.builtins._grid_allocation import allocate_off_frame
 
@@ -764,13 +769,13 @@ def test_off_frame_zero_coverage_is_unknown(tmp_path: Path) -> None:
             params=RasterGridLoaderParams(
                 source_path=str(path),
                 feature_type_id=str(uuid4()),
-                nodata_policy="zero",
+                nodata_policy=policy,
             ),
             analysis_overlaps=[1.0, 0.0, 0.0],
             record_refs=["inside", "over_nodata", "off_raster"],
         )
 
-    assert [a.value for a in got] == [300.0, None, None]
+    assert [a.value for a in got] == [300.0, over_nodata, None]
     assert got[2].outside_pixels == pytest.approx(1.0)
 
 
@@ -1530,9 +1535,55 @@ def test_the_two_overlap_fractions_are_not_interchangeable(tmp_path: Path) -> No
     # A containment edge means "this cell participates in the analysis region". Under the
     # swap every buffer-only cell gains one, which is how the 4x overstatement propagates
     # into the region's descendants rather than staying inside one attribute.
+    # Membership is geometric: any cell whose AREA reaches into the region.
     assert len(relationships) == sum(
-        1 for c in cells if c.attributes_json["analysis_region_overlap_fraction"] > 0.0
+        1 for c in cells if c.attributes_json["analysis_region_area_fraction"] > 0.0
     )
+
+
+@pytest.mark.unit
+def test_a_coarse_cell_brings_the_people_its_pixels_put_inside_the_region(
+    tmp_path: Path,
+) -> None:
+    """At the 1000 m level a boundary cell is 100 source pixels, and its people are
+    wherever those pixels put them, not spread evenly over the cell. The region's
+    population must therefore come out the same at every level of the ladder (the
+    levels nest exactly); apportioning by the cell's AREA put a coastal city's people
+    in the sea and lost 11.9% of Las Palmas at 1000 m."""
+    import shapely.affinity
+
+    acquisition = _aoi_4326(
+        east_m=_DENSE_EAST_M - 3000.0, south_m=_DENSE_SOUTH_M - 3000.0, size_m=8000.0
+    )
+    # Edges through the populated block, at an angle to the lattice, so they cut
+    # populated cells at every level.
+    analysis = shapely.affinity.rotate(
+        shapely.affinity.scale(_aoi_4326(), 0.8, 0.8), 27.0
+    )
+
+    totals: dict[str, float] = {}
+    by_area: dict[str, float] = {}
+    for grid_name in ("g1_mollweide_100m", "g1_mollweide_1000m"):
+        cells, observations, _ = _run(
+            tmp_path, acquisition, analysis, active_grid_name=grid_name
+        )
+        population = {o.feature_id: o.value_numeric or 0.0 for o in observations}
+        totals[grid_name] = math.fsum(
+            population[c.id] * c.attributes_json["analysis_region_overlap_fraction"]
+            for c in cells
+        )
+        by_area[grid_name] = math.fsum(
+            population[c.id] * c.attributes_json["analysis_region_area_fraction"]
+            for c in cells
+        )
+
+    fine, coarse = totals["g1_mollweide_100m"], totals["g1_mollweide_1000m"]
+    assert fine > 1000.0, "a near-empty region would make this test vacuous"
+    # 100 m cells ARE the source pixels: their share is their area fraction.
+    assert by_area["g1_mollweide_100m"] == fine
+    assert coarse == pytest.approx(fine, rel=1e-6)
+    # ...and the test has teeth: the area fraction misplaces people at 1000 m.
+    assert abs(by_area["g1_mollweide_1000m"] / fine - 1.0) > 1e-3
 
 
 @pytest.mark.unit

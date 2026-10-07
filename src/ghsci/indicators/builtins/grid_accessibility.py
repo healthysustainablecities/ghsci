@@ -452,12 +452,13 @@ def _score_rows(
             raise_if_aborted()
         if location.unconnected:
             # v1 snap cap: no defensible walk onto the network from this cell's
-            # origin. An explicit low-confidence state, distinct from a routed
-            # zero and from "no destination".
+            # origin. A measurement that could not be made: no value, never a
+            # routed zero (the regional rollups count a zero as residents with no
+            # access) and never "no destination".
             yield IndicatorResultRow(
                 feature_id=feature_id,
-                value=0.0,
-                quality_flag="low_coverage",
+                value=None,
+                quality_flag="null",
                 lineage_json={
                     "reason": "origin_unconnected",
                     "connector_distance_m": location.connector_distance,
@@ -512,7 +513,8 @@ def _score_cells_from_origins(
     An origin the network could not accept (connector beyond the snap cap) is
     excluded from its cell's mean rather than scored zero: it is a measurement
     the support could not make, not a place without access. A cell left with no
-    usable origin says so explicitly.
+    usable origin has no value, and says why: a zero there was counted by the
+    regional rollups as residents without access.
     """
     import numpy as np
 
@@ -543,8 +545,8 @@ def _score_cells_from_origins(
         if origins_here == 0:
             yield IndicatorResultRow(
                 feature_id=cell_id,
-                value=0.0,
-                quality_flag="low_coverage",
+                value=None,
+                quality_flag="null",
                 lineage_json={
                     "reason": (
                         "origin_unconnected"

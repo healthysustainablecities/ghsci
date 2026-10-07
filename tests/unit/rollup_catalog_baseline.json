@@ -861,7 +861,7 @@
       "applies_to": [],
       "category": "population",
       "computation_kind": "direct",
-      "description": "Analysis-region population density in people/km\u00b2: the coverage-weighted sum of grid-cell population \u2014 each cell's population_total times its analysis_region_overlap_fraction \u2014 divided by the region's geodesic area. A cell straddling the boundary contributes its estimated population share under the documented uniform-within-cell allocation assumption; the fraction apportions the cell's modelled population, it does not locate residents.",
+      "description": "Analysis-region population density in people/km\u00b2: the sum of grid-cell population \u2014 each cell's population_total times its analysis_region_overlap_fraction, the share of its people that the source pixels put inside the region \u2014 divided by the region's geodesic area. The share assumes population is uniform only within a source pixel; it apportions the cell's modelled population, it does not locate residents.",
       "materializations_json": {
         "kinds": []
       },
@@ -897,7 +897,7 @@
       "version": "1"
     },
     "population_per_sqkm": {
-      "aggregation_method": "weighted_mean",
+      "aggregation_method": "mean",
       "applies_to": [],
       "category": "population",
       "computation_kind": "direct",
@@ -941,7 +941,7 @@
       "applies_to": [],
       "category": "population",
       "computation_kind": "direct",
-      "description": "Modelled population inside the unbuffered analysis region: the coverage-weighted sum of grid-cell ``population_total`` \u2014 each cell's population times its ``analysis_region_overlap_fraction`` \u2014 so a boundary cell contributes only the people who live inside the region (legacy ``Population estimate``). Equals ``pop_per_sqkm \u00d7 region_area_sqkm``.",
+      "description": "Modelled population inside the unbuffered analysis region: the sum of grid-cell ``population_total`` \u2014 each cell's population times its ``analysis_region_overlap_fraction``, the share of its people that the source pixels put inside the region \u2014 so a boundary cell contributes only the people who live inside the region, and the total is the same at every grid grain (legacy ``Population estimate``). Equals ``pop_per_sqkm \u00d7 region_area_sqkm``.",
       "materializations_json": {
         "kinds": []
       },
