@@ -23,9 +23,9 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from ghsci.api.builtin_examples import BUILTIN_EXAMPLE_CODENAMES
 from ghsci.api.docs_app import build_documentation_app
 from ghsci.auth.bootstrap import main as bootstrap_main
+from ghsci.settings.examples import BUILTIN_EXAMPLE_CODENAMES
 from ghsci.storage.ids import AuthUserId
 from ghsci.storage.interfaces.identity import UserDeletionOperation
 from tests._support.auth_http import (

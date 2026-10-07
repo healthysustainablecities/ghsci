@@ -11,9 +11,10 @@ printed — the operator opens it and chooses a password (then enrolls TOTP,
 line, nothing in shell history, no default credential.
 
 ``--adopt-unowned`` (assign every ``owner_id IS NULL`` project to the
-admin) parses now and executes in phase 2 — during the cutover it runs
-*after* the administrator has accepted and confirmed TOTP, so projects
-adopt a real, confirmed identity.
+admin, except the built-in example fixture, which stays unowned by design)
+parses now and executes in phase 2 — during the cutover it runs *after* the
+administrator has accepted and confirmed TOTP, so projects adopt a real,
+confirmed identity.
 """
 
 from __future__ import annotations
@@ -26,6 +27,7 @@ from ghsci.auth.emails import normalize_email
 from ghsci.auth.env import add_env_file_argument, load_cli_context
 from ghsci.auth.passwords import hash_token, new_token
 from ghsci.settings import DeploymentConfig
+from ghsci.settings.examples import BUILTIN_EXAMPLE_CODENAMES
 from ghsci.storage.ids import AuthInviteId, new_row_id
 from ghsci.storage.sqlite.auth_store import AuthStore, default_auth_db_path
 
@@ -48,8 +50,9 @@ def main(argv: list[str] | None = None) -> int:
         "--adopt-unowned",
         action="store_true",
         help=(
-            "assign every unowned project to this administrator "
-            "(runs after the admin has accepted and confirmed TOTP)"
+            "assign every unowned project except the built-in example to "
+            "this administrator (runs after the admin has accepted and "
+            "confirmed TOTP)"
         ),
     )
     add_env_file_argument(parser)
@@ -131,24 +134,32 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _adopt_unowned(deployment: DeploymentConfig, owner_id: str) -> int:
-    """Assign every unowned project to ``owner_id`` (§7.1). Opens the DuckDB
-    global tier directly, so it must not run while the API holds it — run it
-    inside the cutover maintenance window with the API stopped."""
+    """Assign every unowned project to ``owner_id`` (§7.1), except the built-in
+    example fixtures (§6.4). Opens the DuckDB global tier directly, so it must
+    not run while the API holds it — run it inside the cutover maintenance
+    window with the API stopped."""
 
     from ghsci.storage.manager import StorageManager
 
     manager = StorageManager(deployment=deployment)
     backend = manager.open_global_backend()
     try:
-        count = backend.project_config.adopt_unowned_projects(owner_id)
+        count = backend.project_config.adopt_unowned_projects(
+            owner_id, except_codenames=BUILTIN_EXAMPLE_CODENAMES
+        )
         # Keep the lazy SQLite mirror in step where mirror rows exist.
-        manager.open_control_plane().project_config.adopt_unowned_projects(owner_id)
+        manager.open_control_plane().project_config.adopt_unowned_projects(
+            owner_id, except_codenames=BUILTIN_EXAMPLE_CODENAMES
+        )
     finally:
         manager.close_control_plane()
         close = getattr(backend, "close", None)
         if callable(close):
             close()
-    print(f"adopted {count} unowned project(s) to administrator {owner_id}")
+    print(
+        f"adopted {count} unowned project(s) to administrator {owner_id}; "
+        "the built-in example fixture stays unowned"
+    )
     return 0
 
 

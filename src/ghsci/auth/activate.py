@@ -46,6 +46,7 @@ from ghsci.auth.activation import SENTINEL_CONTENT
 from ghsci.auth.audit import audit
 from ghsci.auth.env import add_env_file_argument, load_cli_context
 from ghsci.settings import DeploymentConfig
+from ghsci.settings.examples import is_builtin_fixture
 from ghsci.storage.interfaces.identity import META_ACTIVATION
 from ghsci.storage.sqlite.backup import BackupVerificationError
 from ghsci.storage.sqlite.backup import verify as verify_sqlite
@@ -183,9 +184,16 @@ def _check_ownership(
     exists is unreachable under enforcement — 404 for everyone, including the
     administrator — and there is no in-app repair for it once the sentinel is
     armed.
+
+    The built-in example fixture is the one exception: unowned by design
+    (§6.4), and unreachable on purpose, because every account has its own copy.
     """
 
-    unowned = [str(r.id) for r in projects if getattr(r, "owner_id", None) is None]
+    unowned = [
+        str(r.id)
+        for r in projects
+        if getattr(r, "owner_id", None) is None and not is_builtin_fixture(r)
+    ]
     if unowned:
         report.record(
             "every project owned",

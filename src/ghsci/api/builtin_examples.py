@@ -15,14 +15,14 @@ without it the drift check cannot read what config the materialized data was
 built under, so a changed definition would re-save the draft and leave stale data
 in place. It is idempotent and cheap on the steady state.
 
-The registry ``BUILTIN_EXAMPLES`` is the extension point: append a factory and it
-is seeded, drift-reconciled, and delete-protected with no other change.
+The registry ``BUILTIN_EXAMPLES`` (``ghsci.settings.examples``) is the extension
+point: append a factory and it is seeded, drift-reconciled, and delete-protected
+with no other change.
 """
 
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -33,35 +33,17 @@ from ghsci.bundled_data import (
     LAS_PALMAS_POP_TIF,
     LAS_PALMAS_REGION_GEOJSON,
 )
-from ghsci.settings.examples import las_palmas_template
+from ghsci.settings.examples import (
+    BUILTIN_EXAMPLE_CODENAMES,
+    BUILTIN_EXAMPLES,
+    is_builtin_fixture,
+)
 from ghsci.settings.project_config import ProjectConfig
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId
 from ghsci.storage.interfaces.backend import GlobalBackend
-from ghsci.storage.interfaces.project_config import ProjectInUseError, ProjectRecord
+from ghsci.storage.interfaces.project_config import ProjectInUseError
 
 _log = logging.getLogger(__name__)
-
-#: The built-in example fixtures, as zero-arg factories returning a frozen
-#: ``ProjectConfig``. Extension point: append a factory and it is seeded,
-#: drift-reconciled, and delete-protected automatically.
-BUILTIN_EXAMPLES: list[Callable[[], ProjectConfig]] = [las_palmas_template]
-
-#: Codenames of the built-in fixtures — the delete-protection set (a fixture
-#: can't be removed via ``DELETE /projects/{id}``). Computed once at import;
-#: each factory is a cheap in-memory build.
-BUILTIN_EXAMPLE_CODENAMES: frozenset[str] = frozenset(
-    factory().codename for factory in BUILTIN_EXAMPLES
-)
-
-
-def is_builtin_fixture(project: ProjectRecord) -> bool:
-    """Whether ``project`` is a server-seeded fixture row: UNOWNED, with a
-    built-in codename. The one identity the reconcile and the delete guard
-    share. An owned row with the same codename — an account's clone, a template
-    instance, or the fixture handed to a user by ``--adopt-unowned`` — is that
-    user's project."""
-    return project.owner_id is None and project.codename in BUILTIN_EXAMPLE_CODENAMES
-
 
 _BUNDLED_ASSET_NAMES = frozenset(
     {LAS_PALMAS_REGION_GEOJSON, LAS_PALMAS_POP_TIF, LAS_PALMAS_GTFS_ZIP}

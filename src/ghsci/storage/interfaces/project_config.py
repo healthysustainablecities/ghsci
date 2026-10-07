@@ -169,11 +169,19 @@ class ProjectConfigRepository(Protocol):
         caller's list can never contain another user's rows."""
         ...
 
-    def adopt_unowned_projects(self, owner_id: str) -> int:
-        """Assign every ``owner_id IS NULL`` project to ``owner_id``; return the
-        count. The cutover backfill (§7.1) — run once, on the box, after the
-        first administrator is confirmed. Not a migration (a migration would
-        freeze a user id that does not exist when it runs into a checksum)."""
+    def adopt_unowned_projects(
+        self, owner_id: str, *, except_codenames: frozenset[str]
+    ) -> int:
+        """Assign every ``owner_id IS NULL`` project to ``owner_id``, except rows
+        whose codename is in ``except_codenames``; return the count. The cutover
+        backfill (§7.1) — run once, on the box, after the first administrator is
+        confirmed. Not a migration (a migration would freeze a user id that does
+        not exist when it runs into a checksum).
+
+        The exception is the built-in example fixtures, unowned by design
+        (§6.4). The administrator already owns a copy with the same codename,
+        so adopting the fixture as well would break the per-owner codename key
+        and roll the whole adoption back."""
         ...
 
     def delete_project_if_present(self, project_id: ProjectId) -> bool:

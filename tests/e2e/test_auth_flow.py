@@ -231,7 +231,7 @@ def test_a_new_account_gets_its_own_copy_of_the_built_in_example(
     nobody and invisible to every account. Accepting an invite has to hand the
     new account its own copy, or a first sign-in lands on an empty project list
     with no example to open."""
-    from ghsci.api.builtin_examples import BUILTIN_EXAMPLE_CODENAMES
+    from ghsci.settings.examples import BUILTIN_EXAMPLE_CODENAMES
 
     token = _bootstrap_invite_token(app_root, capsys, monkeypatch)
     accept_invite(client, token)

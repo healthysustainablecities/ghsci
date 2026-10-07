@@ -16,6 +16,9 @@ buffer plus OSMnx's graph-construction guard area.
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from typing import TYPE_CHECKING
+
 from ghsci.bundled_data import (
     LAS_PALMAS_GTFS_ZIP,
     LAS_PALMAS_POP_TIF,
@@ -38,6 +41,9 @@ from ghsci.settings.region import RegionFromFile
 from ghsci.settings.sources import ProjectSources, SourceSelection
 from ghsci.settings.street_network import StreetNetworkConfig
 from ghsci.settings.threshold import Threshold
+
+if TYPE_CHECKING:
+    from ghsci.storage.interfaces.project_config import ProjectRecord
 
 #: The template's own codename.
 LAS_PALMAS_CODENAME = "las-palmas"
@@ -214,3 +220,27 @@ def las_palmas_template(*, codename: str = LAS_PALMAS_CODENAME) -> ProjectConfig
             ],
         ),
     )
+
+
+#: The built-in example fixtures, as zero-arg factories returning a frozen
+#: ``ProjectConfig``. Extension point: append a factory and it is seeded,
+#: drift-reconciled and delete-protected (``ghsci.api.builtin_examples``), and
+#: left unowned by ``--adopt-unowned`` (``ghsci.auth.bootstrap``), with no other
+#: change. It lives here, below the API layer, because those auth commands must
+#: know the fixture too.
+BUILTIN_EXAMPLES: list[Callable[[], ProjectConfig]] = [las_palmas_template]
+
+#: Codenames of the built-in fixtures. Computed once at import; each factory is
+#: a cheap in-memory build.
+BUILTIN_EXAMPLE_CODENAMES: frozenset[str] = frozenset(
+    factory().codename for factory in BUILTIN_EXAMPLES
+)
+
+
+def is_builtin_fixture(project: ProjectRecord) -> bool:
+    """Whether ``project`` is a server-seeded fixture row: UNOWNED, with a
+    built-in codename. The one identity the reconcile, the delete guard, the
+    cutover adoption and the activation check share. An owned row with the same
+    codename — an account's clone, a template instance, or the fixture handed to
+    a user by an ownership transfer — is that user's project."""
+    return project.owner_id is None and project.codename in BUILTIN_EXAMPLE_CODENAMES

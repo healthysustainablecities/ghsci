@@ -25,8 +25,14 @@ from pathlib import Path
 
 import pytest
 
+from ghsci.api.builtin_examples import (
+    ensure_builtin_example,
+    reconcile_builtin_examples,
+)
 from ghsci.auth.activate import activate
+from ghsci.auth.bootstrap import _adopt_unowned
 from ghsci.settings import DeploymentConfig
+from ghsci.settings.examples import is_builtin_fixture
 from ghsci.storage.ids import AuthUserId
 from ghsci.storage.interfaces.identity import META_ACTIVATION
 from ghsci.storage.manager import StorageManager
@@ -191,6 +197,41 @@ def test_dry_run_validates_and_writes_nothing(
     assert report.ok, report.render()
     assert not Path(deployment.auth.sentinel_path).exists()
     assert not (tmp_path / "ownership.json").exists()
+
+
+def test_the_cutover_completes_beside_the_builtin_example(
+    deployment: DeploymentConfig, tmp_path: Path
+) -> None:
+    """Boot seeds the unowned ``las-palmas`` fixture, and the admin's accepted
+    invite gave them their own ``las-palmas``. ``--adopt-unowned`` used to adopt
+    the fixture too, which collided on the per-owner codename key and rolled the
+    whole adoption back, so activation then refused every unowned project."""
+
+    owner = _admin(deployment)
+    legacy = _project(deployment, owner_id=None)
+    manager = StorageManager(deployment=deployment)
+    backend = manager.open_global_backend()
+    try:
+        reconcile_builtin_examples(backend)  # every boot
+        ensure_builtin_example(backend, owner)  # the admin's invite acceptance
+        (fixture,) = [
+            p for p in backend.project_config.list_projects() if is_builtin_fixture(p)
+        ]
+    finally:
+        manager.close_control_plane()
+        close = getattr(backend, "close", None)
+        if callable(close):
+            close()
+
+    assert _adopt_unowned(deployment, owner) == 0
+    report = _run(deployment, tmp_path)
+
+    assert report.ok, report.render()
+    doc = json.loads((tmp_path / "ownership.json").read_text())
+    owners = {row["id"]: row["owner_id"] for row in doc["projects"]}
+    assert owners.pop(str(fixture.id)) is None  # unowned by design (§6.4)
+    assert owners[legacy] == owner
+    assert set(owners.values()) == {owner}  # the admin's own copy included
 
 
 # --- the refusals ----------------------------------------------------

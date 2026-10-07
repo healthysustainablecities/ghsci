@@ -306,13 +306,16 @@ class PostgresProjectConfigRepository:
             (owner_id,),
         )
 
-    def adopt_unowned_projects(self, owner_id: str) -> int:
+    def adopt_unowned_projects(
+        self, owner_id: str, *, except_codenames: frozenset[str]
+    ) -> int:
         # One statement. The baseline counts first and then updates, because it
         # cannot trust a DuckDB rowcount; psycopg reports it.
         with self._connections.connection() as conn:
             cur = conn.execute(
-                "UPDATE projects SET owner_id = %s WHERE owner_id IS NULL",
-                (owner_id,),
+                "UPDATE projects SET owner_id = %s "
+                "WHERE owner_id IS NULL AND codename <> ALL(%s)",
+                (owner_id, sorted(except_codenames)),
             )
             return cur.rowcount
 

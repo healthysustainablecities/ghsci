@@ -108,6 +108,37 @@ def test_transfer_codename_conflict_rolls_back_owner_and_draft(repo: Any) -> Non
 
 
 @pytest.mark.contract
+def test_adoption_leaves_excepted_codenames_unowned(repo: Any) -> None:
+    """The cutover backfill skips the built-in fixture, whose codename the
+    administrator's own copy shares. Adopting it as well broke the per-owner
+    codename key and rolled the whole adoption back."""
+    admin, other = str(uuid4()), str(uuid4())
+    fixture, copy, legacy = uuid4(), uuid4(), uuid4()
+    for pid, codename, owner in (
+        (fixture, "atlas", None),
+        (copy, "atlas", admin),
+        (legacy, "dublin", None),
+    ):
+        repo.save_draft(
+            pid,
+            name=codename,
+            codename=codename,
+            config={"codename": codename},
+            create_if_absent=True,
+            owner_id=owner,
+        )
+
+    adopted = repo.adopt_unowned_projects(admin, except_codenames=frozenset({"atlas"}))
+
+    assert adopted == 1
+    assert repo.get_project(legacy).owner_id == admin
+    assert repo.get_project(fixture).owner_id is None
+    # An empty exception set is valid SQL on every adapter.
+    assert repo.adopt_unowned_projects(other, except_codenames=frozenset()) == 1
+    assert repo.get_project(fixture).owner_id == other
+
+
+@pytest.mark.contract
 def test_save_intent_then_create_snapshot(repo: Any) -> None:
     pid = uuid4()
     record = repo.save_intent(pid, _config())
