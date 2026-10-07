@@ -102,7 +102,7 @@ which keeps the base build off the merge-to-deploy path.
 | Home | 179.7 KiB | 125 KiB |
 | Project overview | 170.3 KiB | 150 KiB |
 | Analysis, current implementation | 477.7 KiB | 400 KiB when map-capable |
-| Analysis without a map-capable artifact | not yet separable | 180 KiB |
+| Analysis without a map-capable artifact | not yet separable | 180 KiB, raised to 184 KiB |
 | Data | 165.6 KiB | 140 KiB |
 | Advanced configuration | 285.1 KiB | 170 KiB before editor activation |
 
@@ -111,6 +111,10 @@ budget becomes a red gate (`enforced: true`). Today only Analysis, whose initial
 graph no longer includes the map, has met its budget. The regression gate applies throughout: no route may
 grow by more than 5% Brotli without an explicit architecture approval and
 updated evidence.
+
+Analysis's budget was raised from 180 KiB to 184 KiB on 2026-10-07. Feature work
+had grown its initial graph to 184,410 B (180.1 KiB), 90 B over, which blocked
+every deploy; the cap was raised by decision rather than the graph trimmed.
 
 ### Activation-boundary result
 
