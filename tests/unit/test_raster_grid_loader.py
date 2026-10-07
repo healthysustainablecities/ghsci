@@ -1961,3 +1961,274 @@ def test_raster_pixels_accepts_a_region_inside_the_raster_edge_to_edge(
     )
 
     assert len(batch.features) == 16
+
+
+# ---- resample_m: legacy GHSCI's population grid -------------------------------
+#
+# Legacy clips the population raster to the buffered region's bounds with
+# gdal.Translate(projWin=...) and resamples the clip with GDAL's sum onto a lattice in
+# the project CRS (calculate_default_transform(resolution=)); its pixels are the cells.
+
+_MOLLWEIDE_ORIGIN = (-1442700.0, 3433000.0)  # a GHS-POP tile corner near Las Palmas
+
+
+def _mollweide_counts(path: Path) -> np.ndarray:
+    """A 40 x 40 GHS-POP-like raster (100 m, ESRI:54009) with a NoData corner."""
+    pixels = np.random.default_rng(7).gamma(2.0, 30.0, size=(40, 40))
+    pixels[:6, :6] = -200.0
+    _make_synthetic_raster(
+        path,
+        pixels=pixels,
+        origin=_MOLLWEIDE_ORIGIN,
+        pixel_size=100.0,
+        crs="ESRI:54009",
+        nodata=-200.0,
+    )
+    return pixels
+
+
+def _mollweide_regions() -> tuple[Any, Any]:
+    """(buffered acquisition, analysis) polygons in EPSG:4326, inside the raster."""
+    import pyproj
+    import shapely.ops
+
+    x0, y0 = _MOLLWEIDE_ORIGIN
+    to_4326 = pyproj.Transformer.from_crs(
+        "ESRI:54009", "EPSG:4326", always_xy=True
+    ).transform
+    analysis = box(x0 + 1234.5, y0 - 2765.4, x0 + 2789.1, y0 - 1210.7)
+    return (
+        shapely.ops.transform(to_4326, analysis.buffer(437.0)),
+        shapely.ops.transform(to_4326, analysis),
+    )
+
+
+def _resample_params(src: Path, **overrides: Any) -> RasterGridLoaderParams:
+    return RasterGridLoaderParams(
+        **{
+            "source_path": str(src),
+            "feature_type_id": str(uuid4()),
+            "attribute_key": "population_total",
+            "unit": "people",
+            "grid_method": "raster_pixels",
+            "value_semantics": "count",
+            "nodata_policy": "zero",
+            "validate_as_cog": False,
+            "resample_m": 100.0,
+            "resample_crs": "EPSG:32628",
+            "round_value": True,
+            **overrides,
+        }
+    )
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("bounds", "expected"),
+    [
+        # Outward to whole pixels: the corner snaps down, the size rounds up.
+        ((15.0, 925.0, 47.0, 985.0), (1, 1, 4, 7)),
+        # GDAL's 0.001-pixel tolerance: a bound a ten-thousandth of a pixel past an
+        # edge does not pull in the next pixel, on either side.
+        ((19.999, 919.999, 50.001, 980.001), (2, 2, 3, 6)),
+        # Exactly on the edges: nothing extra.
+        ((20.0, 920.0, 50.0, 980.0), (2, 2, 3, 6)),
+    ],
+)
+def test_resample_clip_window_follows_gdal_translate_projwin(
+    bounds: tuple[float, float, float, float], expected: tuple[int, int, int, int]
+) -> None:
+    from ghsci.loaders.builtins._raster_grid_resample import projwin_window
+
+    window = projwin_window(bounds, from_origin(0.0, 1000.0, 10.0, 10.0))
+
+    assert (window.col_off, window.row_off, window.width, window.height) == expected
+
+
+@pytest.mark.unit
+def test_resampled_raster_is_legacys_reproject_raster(tmp_path: Path) -> None:
+    """Bit for bit what legacy's file-based chain writes: gdal.Translate's clip to a
+    GeoTIFF, then ``_utils.reproject_raster`` (transcribed) to another GeoTIFF."""
+    import pyproj
+    import shapely.ops
+    from rasterio.warp import Resampling, calculate_default_transform, reproject
+
+    from ghsci.loaders.builtins._raster_grid_resample import (
+        projwin_window,
+        resampled_source,
+    )
+
+    src_tif = tmp_path / "pop_54009.tif"
+    _mollweide_counts(src_tif)
+    buffered, analysis = _mollweide_regions()
+
+    clip_tif, warp_tif = tmp_path / "clip.tif", tmp_path / "warp.tif"
+    with rasterio.open(src_tif) as src:
+        to_src = pyproj.Transformer.from_crs("EPSG:4326", src.crs, always_xy=True)
+        window = projwin_window(
+            shapely.ops.transform(to_src.transform, buffered).bounds, src.transform
+        )
+        profile = src.meta | {
+            "width": window.width,
+            "height": window.height,
+            "transform": src.window_transform(window),
+        }
+        with rasterio.open(clip_tif, "w", **profile) as dst:
+            dst.write(src.read(1, window=window), 1)
+    with rasterio.open(clip_tif) as src:
+        transform, width, height = calculate_default_transform(
+            src.crs,
+            "EPSG:32628",
+            src.width,
+            src.height,
+            *src.bounds,
+            resolution=(100.0, 100.0),
+        )
+        kwargs = src.meta.copy()
+        kwargs.update(
+            {
+                "crs": "EPSG:32628",
+                "transform": transform,
+                "width": width,
+                "height": height,
+            }
+        )
+        with rasterio.open(warp_tif, "w", **kwargs) as dst:
+            reproject(
+                source=rasterio.band(src, 1),
+                destination=rasterio.band(dst, 1),
+                src_transform=src.transform,
+                src_crs=src.crs,
+                dst_transform=transform,
+                dst_crs="EPSG:32628",
+                resampling=Resampling.sum,
+            )
+
+    params = _resample_params(src_tif)
+    with (
+        resampled_source(params, buffered, analysis) as (resampled, audit),
+        rasterio.open(resampled.source_path) as ours,
+        rasterio.open(warp_tif) as legacy,
+    ):
+        assert ours.transform == legacy.transform
+        assert ours.crs == legacy.crs
+        assert ours.nodata == legacy.nodata == -200.0
+        assert ours.read(1).tobytes() == legacy.read(1).tobytes()
+    assert resampled.band == 1
+    assert audit is not None
+    assert audit["source_window"] == [
+        window.col_off,
+        window.row_off,
+        window.width,
+        window.height,
+    ]
+    with rasterio.open(clip_tif) as clip:
+        assert audit["source_bounds"] == list(clip.bounds)
+    # GDAL's sum conserves the clip's total.
+    assert audit["resampled_total"] == pytest.approx(audit["source_total"], rel=1e-12)
+
+
+@pytest.mark.unit
+def test_resample_m_cells_are_the_resampled_pixels(tmp_path: Path) -> None:
+    """The cells are the resampled raster's pixels that touch the buffered region,
+    with its values rounded (``round_value``), and the run records the resampling."""
+    import pyproj
+
+    from ghsci.loaders.builtins._raster_grid_resample import resampled_source
+
+    src_tif = tmp_path / "pop_54009.tif"
+    _mollweide_counts(src_tif)
+    buffered, analysis = _mollweide_regions()
+    params = _resample_params(src_tif)
+    upstream, _ = _make_region_upstream_with_refs(
+        {"project_region_buffered": buffered, "project_region": analysis}
+    )
+    region = {"region": upstream}
+    params_dict = params.model_dump() | {
+        "region_record_ref": "project_region_buffered",
+        "analysis_region_record_ref": "project_region",
+    }
+
+    batch = RasterGridLoader().derive(_make_ctx(params_dict, tmp_path), region)
+    columnar = RasterGridLoader().derive_columnar(
+        _make_ctx(params_dict, tmp_path), region
+    )
+
+    with (
+        resampled_source(params, buffered, analysis) as (resampled, _),
+        rasterio.open(resampled.source_path) as ours,
+    ):
+        values, t = ours.read(1), ours.transform
+    keys = {f.id: f.source_record_ref for f in batch.features}
+    by_key = {
+        keys[o.feature_id]: o.value_numeric
+        for o in batch.observations
+        if o.attribute_key == "population_total"
+    }
+    assert len(by_key) == len(batch.features) > 100
+    for key, value in by_key.items():
+        _, row, col = key.split("_")
+        assert value == round(values[int(row), int(col)])
+    # Each stored footprint is a resampled pixel: 100 m squares on its lattice.
+    to_utm = pyproj.Transformer.from_crs("EPSG:4326", "EPSG:32628", always_xy=True)
+    for feature in batch.features[:25]:
+        xs, ys = to_utm.transform(
+            *shapely.wkb.loads(bytes.fromhex(feature.geometry_wkb_hex)).exterior.xy
+        )
+        cols, rows = (np.array(xs) - t.c) / t.a, (np.array(ys) - t.f) / t.e
+        assert np.allclose(cols, np.round(cols), atol=1e-6)
+        assert np.allclose(rows, np.round(rows), atol=1e-6)
+    assert batch.details_json["resample"]["crs"] == "EPSG:32628"
+    assert batch.details_json["resample"]["cell_size_m"] == 100.0
+    assert columnar.details_json["resample"] == batch.details_json["resample"]
+    assert columnar.observations is not None
+    assert {
+        columnar.features.source_record_ref[i]: value
+        for i, value in zip(
+            columnar.observations.feature_idx,
+            columnar.observations.value_numeric,
+            strict=True,
+        )
+    } == by_key
+
+
+@pytest.mark.unit
+def test_resample_m_without_crs_uses_the_regions_utm_zone(tmp_path: Path) -> None:
+    from ghsci.loaders.builtins._raster_grid_resample import resampled_source
+
+    src_tif = tmp_path / "pop_54009.tif"
+    _mollweide_counts(src_tif)
+    buffered, analysis = _mollweide_regions()
+
+    with resampled_source(
+        _resample_params(src_tif, resample_crs=None), buffered, analysis
+    ) as (_, audit):
+        assert audit is not None
+        assert audit["crs"] == "EPSG:32628"  # Las Palmas, UTM zone 28N
+
+
+@pytest.mark.unit
+def test_resample_m_is_raster_pixels_only_and_counts_only(tmp_path: Path) -> None:
+    with pytest.raises(ValidationError, match="only to grid_method='raster_pixels'"):
+        _resample_params(
+            tmp_path / "x.tif",
+            grid_method="metric_regular",
+            grid_size_m=100.0,
+            round_value=False,
+        )
+    with pytest.raises(ValidationError, match="counts only"):
+        _resample_params(tmp_path / "x.tif", value_semantics=None)
+
+
+@pytest.mark.unit
+def test_unset_resample_m_leaves_the_aggregation_dump_unchanged() -> None:
+    """Existing raster_pixels projects keep the drafts, freshness digests and loader
+    parameters they had: an unset ``resample_m`` is not dumped at all."""
+    from ghsci.settings.aggregation import NativeGridAggregation
+
+    assert NativeGridAggregation(method="raster_pixels").model_dump() == {
+        "method": "raster_pixels"
+    }
+    assert NativeGridAggregation(
+        method="raster_pixels", resample_m=100.0
+    ).model_dump() == {"method": "raster_pixels", "resample_m": 100.0}

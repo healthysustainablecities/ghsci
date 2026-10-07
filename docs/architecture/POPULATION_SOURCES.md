@@ -5,7 +5,8 @@ is how they are read and allocated. This is the contract, and what each product 
 
 ## The method (identical for every source)
 
-1. **Read the product on its own grid, never resampled.** The raster is read in its native
+1. **Read the product on its own grid, never resampled** (the one exception is the
+   legacy-parity option below). The raster is read in its native
    CRS and pixel grid; a clip is a pixel-exact window of it. A mosaic (several GHSL tiles,
    several countries' WorldPop files) copies source pixels onto one grid and refuses a
    source that is not on that grid rather than resampling it.
@@ -58,6 +59,29 @@ is how they are read and allocated. This is the contract, and what each product 
 
 The Standard grid defaults to the 100 m level, the finest of the ladder; 200, 500 and
 1000 m are exact aggregations of it.
+
+## Legacy parity: `raster_pixels` with `resample_m`
+
+Legacy GHSCI (main, since v4.15) does not read the product on its own grid. It clips the
+raster to the buffered region's bounds (whole source pixels, `gdal.Translate(projWin=…)`),
+resamples the clip with GDAL's `sum` onto 100 m cells in the project CRS, on a lattice GDAL
+anchors at the clip's corner, and stores each cell's value as an integer.
+`aggregation: {method: raster_pixels, resample_m: 100}` with `population.round_value: true`
+builds that grid inside ghsci, in the project's `metric_crs`, with the same rasterio calls.
+On legacy's Las Palmas 2025 example it gives legacy's lattice and the same integer on
+every cell (raw values agree to 6e-9 across GDAL builds).
+
+It exists to reproduce legacy results, not as a method: GDAL's `sum` conserves the total
+but weights source pixels by approximate coverage, so a cell differs from exact area
+weighting by up to about a quarter of its population (20% of the Las Palmas cells round to
+a different integer), and every cell blends several source pixels. It requires
+`value_semantics: count` on the source.
+
+The grid is half of legacy's population figures. Legacy's region population counts every
+cell that touches the region whole, where ghsci counts each border cell's share inside
+the region. `methodology: legacy_v4_16` switches the region statistics to legacy's rule. With
+the grid above and `round_value: true`, Las Palmas then gives legacy's 379,235 people and
+10,192 people per km².
 
 ## Access (2026)
 

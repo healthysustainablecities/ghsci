@@ -11,7 +11,7 @@ produces_relationship_kinds: [spatial_containment]
 produces_observation_keys: []
 parameters_model: RasterGridLoaderParams
 parameters_fields:
-  [active_grid_name, analysis_region_record_ref, attribute_key, band, dataset_id, feature_type_id, fetch, fetch_cache_catalog_path, fetch_cache_dir, fetch_cache_enabled, fetch_country_alpha2, fetch_resolved, grid_crs, grid_method, grid_size_m, min_intersection_pct, nodata, nodata_policy, pixel_inclusion, region_record_ref, round_value, source_path, stac_metadata, threshold, unit, validate_as_cog, value_semantics]
+  [active_grid_name, analysis_region_record_ref, attribute_key, band, dataset_id, feature_type_id, fetch, fetch_cache_catalog_path, fetch_cache_dir, fetch_cache_enabled, fetch_country_alpha2, fetch_resolved, grid_crs, grid_method, grid_size_m, min_intersection_pct, nodata, nodata_policy, pixel_inclusion, region_record_ref, resample_crs, resample_m, round_value, source_path, stac_metadata, threshold, unit, validate_as_cog, value_semantics]
 expectation_set: RasterGridExpectations
 expectation_fields:
   [expected_min_features, expected_min_observations, expected_min_relationships]
@@ -64,6 +64,8 @@ governed denominator surface.
 | `min_intersection_pct` | `float \| None` | `None` | — | Drop pixels whose **acquisition**-region intersection covers less than this fraction (0.0–1.0) of the pixel area. Only meaningful with `pixel_inclusion="intersect"`. This is an *acquisition-side* filter — it decides which pixels are worth vectorising at all — and it is **not** a boundary-weighting rule. Analytical boundary treatment is fractional and automatic (see §4). Do not reach for this expecting the old all-or-nothing 10 % membership test; that test is gone. |
 | `threshold` | `Threshold` | `{enabled:false}` | — | Minimum-value filter on the cell's stamped value (the `attribute_key` observation, e.g. `population_total`). Applied in the ingestion **Filter phase** (not during the pixel read), so the grid is built complete then sub-threshold cells are dropped. Off by default. |
 | `round_value` | `bool` | `False` | raster pixels only | Emit `round(raw)` as the observation value. Allocated grids reject rounding because rounding before or after fractional allocation breaks conservation. |
+| `resample_m` | `float \| None` | `None` | raster pixels only; `value_semantics="count"` | Legacy GHSCI's population grid (`_raster_grid_resample.py`). Before its pixels become cells, the raster is clipped to the acquisition region's bounds in the raster CRS, rounded out to whole source pixels exactly as `gdal.Translate(projWin=…)` does (0.001-pixel tolerance), and resampled with `calculate_default_transform(resolution=)` + `reproject(Resampling.sum)` onto a lattice of this cell size in `resample_crs`, in memory. The total is conserved; GDAL's per-cell weights approximate coverage. The run records the window, lattice and both totals in `details_json.resample`. Threaded from `aggregation.resample_m`. |
+| `resample_crs` | `str \| None` | `None` | `resample_m` | Resolver-injected from the project's `metric_crs`. Unset → the analysis region's auto-picked UTM zone, which is the CRS the buffer is built in. |
 | `grid_method` | `Literal["raster_pixels","metric_regular","canonical"]` | threaded from `aggregation.method` (default `canonical`) | — | Grid construction strategy. The default `canonical` uses a registered lattice; a `metric_regular` fishnet is independent of the population product. |
 | `active_grid_name` | `str \| None` | `None` | canonical | Registry selector — the `g1` Mollweide ladder: `g1_mollweide_100m` / `200m` / `500m` / `1000m` (ADR 0009; `GET /api/v1/catalog/grids` lists them). The loader computes and persists the geometry-only `grid_id`; a registry name is not itself an id. |
 | `dataset_id` | `str \| None` | `None` | canonical | Certified product id from a built-in preset, or `custom:<content-sha256>` for an operator declaration. |
@@ -110,9 +112,10 @@ The single `derive` step:
 3. Pick the upstream region by a strict `source_record_ref` match and
    decode its EPSG:4326 WKB polygon.
 4. Dispatch on `grid_method`:
-   - `raster_pixels` (default) → `iterate_pixels_vectorized`: reproject the region
+   - `raster_pixels` → `iterate_pixels_vectorized`: reproject the region
      into the raster's native CRS once and process its bounded window in full-width,
-     block-aligned stripes.
+     block-aligned stripes. With `resample_m`, `resampled_source` first resamples the
+     raster in memory and the pixels read are the resampled ones.
    - `metric_regular` → `emit_metric_regular_grid`: snap a
      `grid_size_m` fishnet over the region in `grid_crs` and assign all cells in one
      batched exactextract call through the same fractional allocator used by canonical
@@ -266,16 +269,22 @@ In fetch mode `source_fingerprint` hashes the downloaded local clip (which
 
 ## 7. Choosing a grid strategy
 
-`raster_pixels` (default) — cells inherit the raster's native tessellation in one
-read pass: fastest, exact values, no resampling. Use it unless you specifically
-need uniform metric cells.
+`raster_pixels` — cells inherit the raster's native tessellation in one read pass:
+fastest, exact values, no resampling. It ties the cells to the source product, so the
+web UI offers it only under `methodology: legacy_v0`. With `resample_m` the cells are
+the pixels of the raster resampled the way legacy GHSCI does it, which reproduces
+legacy's population grid: on legacy's Las Palmas 2025 example, the same lattice and
+the same integer populations on every cell.
 
 `metric_regular` — a project-local regular `grid_size_m` fishnet (in `grid_crs`) with
 area-weighted, mass-conserving pixel sums: uniform square cells of a fixed metric
 size, comparable across regions and rasters, decoupled from raster resolution. Use
-it for analyses that need a consistent footprint within a project. It is **not** the
-legacy GHSCI v0 warp: v0 used a GDAL-chosen ~104.63 m lattice, nearest-neighbour values,
-integer rounding, and full-value boundary inclusion, none of which is mass-conserving.
+it for analyses that need a consistent footprint within a project. It is **not**
+legacy GHSCI's grid: legacy resamples with GDAL's `sum` onto a lattice GDAL anchors at
+the clip's corner (`raster_pixels` with `resample_m` reproduces it), where a fishnet is
+anchored at the CRS origin, weights by exact coverage and does not round. (Legacy up to
+v4.14 used a GDAL-chosen ~104.63 m lattice with nearest-neighbour values, which lost
+~8.7 % of the population.)
 Metric record references include the normalized CRS/origin/grain grid digest; changing
 cell size or CRS therefore mints new identities instead of attaching a new footprint to
 an existing row/column ID.

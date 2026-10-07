@@ -21,6 +21,12 @@ status machinery; no schema change, no new lineage table.
 ``legacy_v0`` is frozen: it reproduces the pre-review pipeline exactly and is
 pinned by parity fixtures. ``v1`` fields are switched on by their own PRs; a
 field listed here before its implementing PR lands simply has no reader yet.
+
+``legacy_v4_16`` reproduces legacy GHSCI (``global-indicators`` 4.16, main @
+08f9614e), rule by rule. It starts as ``legacy_v0`` and each step of the parity
+plan switches one rule here once it reproduces legacy's reference run; it is
+frozen when every legacy indicator does. Until then a field equal to
+``legacy_v0``'s has not been aligned yet, which is not the same as checked.
 """
 
 from __future__ import annotations
@@ -28,7 +34,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
-MethodologyVersion = Literal["legacy_v0", "v1"]
+MethodologyVersion = Literal["legacy_v0", "v1", "legacy_v4_16"]
 
 #: The version whose result sets carry NO ``methodology`` key (byte-identical
 #: to the pre-versioning era). Only non-default versions are stamped.
@@ -98,6 +104,23 @@ class MethodologyPolicy:
 
     Raise it where boundaries are drawn loosely, lower it where the data are
     precise and a stricter entrance model is wanted."""
+    population_border_cells: Literal["share", "whole"]
+    """How a grid cell cut by the region's boundary counts toward the region's
+    population and population density (``region_population``, ``pop_per_sqkm``).
+
+    ``"share"`` counts the share of its people that lives inside the region (its
+    ``analysis_region_overlap_fraction``): the population of the region.
+    ``"whole"`` counts all of its people, as legacy GHSCI's "Population estimate"
+    sums every cell that touches the region (``_04``). That also counts the border
+    cells' people who live outside the region (1.1 % more in Las Palmas) and grows
+    with the cell size, so it is the legacy-parity rule only
+    (``docs/architecture/METHODOLOGY_DECISIONS.md``, "A region's population
+    counts its border cells by share")."""
+    population_density_integer: bool
+    """Report the region's population density (``pop_per_sqkm``) as a whole number,
+    rounded half to even, as legacy GHSCI stores "Population per sqkm" in an
+    integer column (``_04``). Legacy parity only: the rounding is a storage
+    artefact, not a measurement."""
 
 
 _POLICIES: dict[str, MethodologyPolicy] = {
@@ -114,6 +137,8 @@ _POLICIES: dict[str, MethodologyPolicy] = {
         all_origin_grid=False,
         open_space_entry_interval_m=20.0,
         open_space_network_gate_m=30.0,
+        population_border_cells="share",
+        population_density_integer=False,
     ),
     "v1": MethodologyPolicy(
         version="v1",
@@ -143,6 +168,27 @@ _POLICIES: dict[str, MethodologyPolicy] = {
         # effects impossible to separate in the comparison report.
         open_space_entry_interval_m=20.0,
         open_space_network_gate_m=30.0,
+        population_border_cells="share",
+        population_density_integer=False,
+    ),
+    # Legacy GHSCI 4.16, built from legacy_v0 one measured rule at a time (see the
+    # module docstring). Aligned so far: the region's population counts border
+    # cells whole, and its density is a whole number.
+    "legacy_v4_16": MethodologyPolicy(
+        version="legacy_v4_16",
+        connector_charging=False,
+        offset_unit_scaling=False,
+        max_snap_m=None,
+        component_min_nodes=None,
+        edge_intersection_truncation=False,
+        dedup_junctions=False,
+        gtfs_coverage_gate=None,
+        entrance_first=False,
+        all_origin_grid=False,
+        open_space_entry_interval_m=20.0,
+        open_space_network_gate_m=30.0,
+        population_border_cells="whole",
+        population_density_integer=True,
     ),
 }
 

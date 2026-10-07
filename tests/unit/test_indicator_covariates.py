@@ -14,6 +14,7 @@ import math
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
 
@@ -34,6 +35,7 @@ from ghsci.indicators.builtins.covariates import (
     compute_region_population,
     compute_urban_sample_point_count,
 )
+from ghsci.indicators.methodology import resolve_methodology
 from ghsci.loaders.builtins.region import REGION_SOURCE_RECORD_REF
 from ghsci.roi._geometry import geodesic_area_km2
 from ghsci.storage.errors import PreconditionFailedError
@@ -45,6 +47,11 @@ from ghsci.storage.ids import (
 from ghsci.storage.interfaces.feature import FeatureRow
 
 pytestmark = pytest.mark.unit
+
+
+def _ctx(version: str = "legacy_v0") -> Any:
+    """The one thing the population covariates read from their context."""
+    return SimpleNamespace(methodology=resolve_methodology(version))
 
 
 def _points(rows: list[Any]) -> Any:
@@ -217,7 +224,7 @@ def test_pop_per_sqkm_sums_grouped_population_over_region_area() -> None:
         # weighting is a no-op and the regional population is the plain sum.
         "cell_overlap": {region.id: {c0: 1.0, c1: 1.0}},
     }
-    rows = list(compute_pop_per_sqkm(None, inputs, None))
+    rows = list(compute_pop_per_sqkm(_ctx(), inputs, None))
     assert len(rows) == 1
     assert rows[0].feature_id == region.id
     assert rows[0].value == pytest.approx(1000.0 / area_km2)
@@ -242,7 +249,7 @@ def test_pop_per_sqkm_weights_boundary_cells_by_coverage() -> None:
         "pop": {inside: 1000.0, boundary: 1000.0, sliver: 1000.0},
         "cell_overlap": {region.id: {inside: 1.0, boundary: 0.3, sliver: 0.05}},
     }
-    rows = list(compute_pop_per_sqkm(None, inputs, None))
+    rows = list(compute_pop_per_sqkm(_ctx(), inputs, None))
     # 1000·1.0 + 1000·0.3 + 1000·0.05 = 1350 people, NOT 3000 (all-in) and NOT 1300
     # (the 5 % sliver silently dropped).
     assert rows[0].value == pytest.approx(1350.0 / area_km2)
@@ -268,7 +275,7 @@ def test_pop_per_sqkm_raises_when_a_contributing_cell_has_no_coverage() -> None:
         "cell_overlap": {region.id: {cell: None}},
     }
     with pytest.raises(PreconditionFailedError, match="no usable"):
-        list(compute_pop_per_sqkm(None, inputs, None))
+        list(compute_pop_per_sqkm(_ctx(), inputs, None))
 
 
 def test_pop_per_sqkm_raises_when_a_contained_cell_has_no_population() -> None:
@@ -291,7 +298,7 @@ def test_pop_per_sqkm_raises_when_a_contained_cell_has_no_population() -> None:
         "cell_overlap": {region.id: {present: 1.0, removed: 1.0}},
     }
     with pytest.raises(PreconditionFailedError, match="no population observation"):
-        list(compute_pop_per_sqkm(None, inputs, None))
+        list(compute_pop_per_sqkm(_ctx(), inputs, None))
 
 
 def test_pop_per_sqkm_raises_on_a_null_population() -> None:
@@ -306,7 +313,7 @@ def test_pop_per_sqkm_raises_on_a_null_population() -> None:
         "cell_overlap": {region.id: {cell: 1.0}},
     }
     with pytest.raises(PreconditionFailedError, match="no population observation"):
-        list(compute_pop_per_sqkm(None, inputs, None))
+        list(compute_pop_per_sqkm(_ctx(), inputs, None))
 
 
 def test_pop_per_sqkm_picks_unbuffered_region_only() -> None:
@@ -322,7 +329,7 @@ def test_pop_per_sqkm_picks_unbuffered_region_only() -> None:
         "pop": {c_in: 500.0, c_buf: 9999.0},
         "cell_overlap": {unbuffered.id: {c_in: 1.0}, buffered.id: {c_buf: 1.0}},
     }
-    rows = list(compute_pop_per_sqkm(None, inputs, None))
+    rows = list(compute_pop_per_sqkm(_ctx(), inputs, None))
     assert len(rows) == 1
     assert rows[0].feature_id == unbuffered.id  # buffered region ignored
 
@@ -332,7 +339,7 @@ def test_pop_per_sqkm_emits_nothing_when_no_population() -> None:
         "region", sg.box(0, 0, 0.01, 0.01), source_record_ref=REGION_SOURCE_RECORD_REF
     )
     inputs: dict[str, Any] = {"region": [region], "pop": {}, "cell_overlap": {}}
-    assert list(compute_pop_per_sqkm(None, inputs, None)) == []
+    assert list(compute_pop_per_sqkm(_ctx(), inputs, None)) == []
 
 
 # ---- urban_sample_point_count ---------------------------------------
@@ -598,7 +605,7 @@ def _pop_region_inputs() -> tuple[FeatureRow, dict[str, Any]]:
 
 def test_region_population_is_coverage_weighted_sum() -> None:
     region, inputs = _pop_region_inputs()
-    rows = list(compute_region_population(None, inputs, None))
+    rows = list(compute_region_population(_ctx(), inputs, None))
     assert len(rows) == 1
     assert rows[0].feature_id == region.id
     assert rows[0].value == pytest.approx(1000.0 * 1.0 + 1000.0 * 0.3)
@@ -608,10 +615,52 @@ def test_region_population_over_area_equals_pop_per_sqkm() -> None:
     """Load-bearing invariant: region_population / region_area_sqkm == pop_per_sqkm
     (all three share the coverage-weighted numerator)."""
     region, inputs = _pop_region_inputs()
-    pop_total = list(compute_region_population(None, inputs, None))[0].value
+    pop_total = list(compute_region_population(_ctx(), inputs, None))[0].value
     area = list(compute_region_area_sqkm(None, {"region": [region]}, None))[0].value
-    density = list(compute_pop_per_sqkm(None, inputs, None))[0].value
+    density = list(compute_pop_per_sqkm(_ctx(), inputs, None))[0].value
     assert pop_total / area == pytest.approx(density)
+
+
+def test_legacy_methodology_counts_border_cells_whole() -> None:
+    """``legacy_v4_16`` reproduces legacy GHSCI's "Population estimate", which sums
+    every cell that touches the region with all its people (``_04``). The other
+    versions count a border cell's share inside the region."""
+    region, inputs = _pop_region_inputs()  # 1000 people at 1.0, 1000 at 0.3
+    area = list(compute_region_area_sqkm(None, {"region": [region]}, None))[0].value
+
+    (legacy,) = compute_region_population(_ctx("legacy_v4_16"), inputs, None)
+    (legacy_density,) = compute_pop_per_sqkm(_ctx("legacy_v4_16"), inputs, None)
+    assert legacy.value == 2000.0
+    # ... and, as legacy stores it, the density is a whole number.
+    assert legacy_density.value == round(2000.0 / area)
+    assert legacy_density.lineage_json["rounding"] == "whole_number_half_to_even"
+    assert legacy.lineage_json["population_boundary_method"] == (
+        "whole_cells_touching_region"
+    )
+    assert legacy_density.lineage_json["population_boundary_method"] == (
+        "whole_cells_touching_region"
+    )
+    for version in ("legacy_v0", "v1"):
+        (share,) = compute_region_population(_ctx(version), inputs, None)
+        (density,) = compute_pop_per_sqkm(_ctx(version), inputs, None)
+        assert share.value == pytest.approx(1300.0)
+        assert density.value == pytest.approx(1300.0 / area)
+        assert "rounding" not in density.lineage_json
+
+
+def test_whole_border_cells_still_refuse_a_missing_population() -> None:
+    """Counting a cell whole does not make its missing population zero."""
+    region = _feat(
+        "region", sg.box(0, 0, 0.01, 0.01), source_record_ref=REGION_SOURCE_RECORD_REF
+    )
+    present, removed = uuid4(), uuid4()
+    inputs: dict[str, Any] = {
+        "region": [region],
+        "pop": {present: 600.0},
+        "cell_overlap": {region.id: {present: 1.0, removed: 0.2}},
+    }
+    with pytest.raises(PreconditionFailedError, match="no population observation"):
+        list(compute_region_population(_ctx("legacy_v4_16"), inputs, None))
 
 
 def test_region_population_emits_no_row_when_no_contained_cells() -> None:
@@ -621,7 +670,7 @@ def test_region_population_emits_no_row_when_no_contained_cells() -> None:
         source_record_ref=REGION_SOURCE_RECORD_REF,
     )
     inputs = {"region": [region], "pop": {}, "cell_overlap": {}}
-    assert list(compute_region_population(None, inputs, None)) == []
+    assert list(compute_region_population(_ctx(), inputs, None)) == []
 
 
 # ---- grid_sample_point_count ----------------------------------------

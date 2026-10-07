@@ -32,7 +32,7 @@ export type ProjectDraftConfig = {
 	// Science version (backend ProjectConfig.methodology; legacy_v0 = the
 	// published pre-review pipeline). Read by the Aggregation editor to gate
 	// the legacy raster_pixels lattice; no editor writes it yet.
-	methodology?: 'legacy_v0' | 'v1';
+	methodology?: 'legacy_v0' | 'v1' | 'legacy_v4_16';
 	country?: {
 		code: string;
 	} | null;
@@ -149,6 +149,8 @@ export interface AggregationCfg {
 	grid_size_m?: number | null;
 	grid_crs?: string | null;
 	active_grid_name?: string | null;
+	/** raster_pixels only: resample to legacy GHSCI's grid of this cell size (m). */
+	resample_m?: number | null;
 }
 // Per-indicator method/parameter config (mirrors backend
 // ``project_config.indicators`` / IndicatorSettings). overrides: {slug: {param:

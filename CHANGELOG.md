@@ -10,6 +10,25 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
+- A new methodology version, `legacy_v4_16`, reproduces legacy GHSCI
+  (global-indicators 4.16) rule by rule. Its first rule: the region's population
+  and population density count every grid cell that touches the region with all
+  its people, as legacy's "Population estimate" does, where the other versions
+  count each border cell's share inside the region; the density is reported as a
+  whole number, as legacy stores it. With the legacy population grid
+  (`resample_m`) and rounding, Las Palmas gives legacy's 379,235 people and
+  10,192 people per km² exactly. The version is chosen in Settings › General. Existing projects are
+  unchanged.
+
+- Legacy GHSCI's population grid can be built inside ghsci. Under
+  `aggregation: {method: raster_pixels, resample_m: 100}` the population raster is
+  clipped to the buffered region's bounds and resampled with GDAL's `sum` onto 100 m
+  cells in the project's `metric_crs`, exactly as legacy GHSCI does it, before its
+  pixels become cells. Reproducing legacy's population no longer needs legacy's own
+  output raster as an upload: on legacy's Las Palmas 2025 example the lattice and the
+  integer populations equal legacy's on every cell. Configuration and API only; the
+  setting is off unless set, and existing projects are unchanged.
+
 - Settings › Aggregation says what each grid is in plain words. The grid types
   (Standard grid, Custom grid, which used to be called "Custom fishnet", and Raster
   pixels under the legacy methodology) are a list of choices that each describe
