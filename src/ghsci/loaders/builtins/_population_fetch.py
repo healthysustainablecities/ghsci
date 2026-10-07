@@ -45,7 +45,12 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict
 
 from ghsci._hashing import tagged_digest
-from ghsci.loaders._download import atomic_write, download_to_file, single_flight
+from ghsci.loaders._download import (
+    DownloadHTTPError,
+    atomic_write,
+    download_to_file,
+    single_flight,
+)
 
 # ---------------------------------------------------------------------------
 # Spec.
@@ -164,7 +169,10 @@ def ghsl_tile_exists(row: int, col: int) -> bool:
 #   ghsl 2: the native 100 m World Mollweide tiles replaced the 3 arc-second WGS84 ones.
 #   worldpop 2: the clip covers every cell that touches the region and mosaics the
 #     neighbouring countries' rasters, so every WorldPop project's data can differ.
-_FETCH_REVISION: dict[str, int] = {"ghsl": 2, "worldpop": 2}
+#   worldpop 3: a neighbour WorldPop publishes no raster for is left out instead of
+#     failing the fetch; the clip reaches past a national raster's edge as NoData
+#     instead of stopping at it; and NoData buffer cells now read as unpopulated.
+_FETCH_REVISION: dict[str, int] = {"ghsl": 2, "worldpop": 3}
 
 
 def fetch_revision(provider: str | None) -> int:
@@ -298,18 +306,23 @@ def worldpop_url(variant: WorldPopVariant, iso3: str, year: int) -> str:
 
 def _padded_window(src: Any, bbox: tuple[float, float, float, float]) -> Any | None:
     """The window of ``src`` holding ``bbox`` (lon/lat): every pixel it touches, rounded
-    outward, plus one more on each side, clamped to the raster; ``None`` when they do
-    not overlap."""
+    outward, plus one more on each side; ``None`` when they do not overlap.
+
+    NOT clamped to the raster. A national file is cropped tight to its own country, so
+    a region on its coast or border reaches past the file's edge; that ground is outside
+    the country, which the file says nothing about, and is read as NoData (a boundless
+    read) rather than cut off. Cut off, the cells there hung off the clip and the run
+    failed ("extends beyond the source raster's extent")."""
     import math
 
     from rasterio.windows import Window, from_bounds
 
     window = from_bounds(*bbox, transform=src.transform)
-    col0 = max(0, math.floor(window.col_off) - 1)
-    row0 = max(0, math.floor(window.row_off) - 1)
-    col1 = min(src.width, math.ceil(window.col_off + window.width) + 1)
-    row1 = min(src.height, math.ceil(window.row_off + window.height) + 1)
-    if col1 <= col0 or row1 <= row0:
+    col0 = math.floor(window.col_off) - 1
+    row0 = math.floor(window.row_off) - 1
+    col1 = math.ceil(window.col_off + window.width) + 1
+    row1 = math.ceil(window.row_off + window.height) + 1
+    if min(col1, src.width) <= max(col0, 0) or min(row1, src.height) <= max(row0, 0):
         return None
     return Window(col0, row0, col1 - col0, row1 - row0)
 
@@ -404,8 +417,13 @@ def _window_clip_to_4326(
                     continue
                 if not parts:
                     profile = src.profile.copy()
+                fill = float("nan") if src.nodata is None else src.nodata
                 parts.append(
-                    (src.read(window=window), src.window_transform(window), src.nodata)
+                    (
+                        src.read(window=window, boundless=True, fill_value=fill),
+                        src.window_transform(window),
+                        src.nodata,
+                    )
                 )
         if not parts:
             names = ", ".join(path.name for path in src_paths)
@@ -494,7 +512,15 @@ def _fetch_worldpop(
     *,
     cache_catalog_path: Path | None,
     cache_enabled: bool,
+    report: dict[str, Any] | None = None,
 ) -> Path:
+    """Download the national rasters ``iso3s`` (the project's own country first) and
+    clip the region out of them. WorldPop does not publish every product for every
+    code (no 100 m raster for the Vatican, which every Rome region reaches; no
+    UN-adjusted 2000-2020 file for Kosovo or Jersey): a NEIGHBOUR without one is left
+    out, its ground reading as NoData, and named in ``report``; the project's own
+    country without one is an error. ``report`` receives ``countries`` (the rasters
+    actually read) and ``countries_without_product``."""
     year = int(resolve_fetch_product(spec)["year"])
 
     from ghsci.loaders import _artifact_cache as ac
@@ -506,37 +532,51 @@ def _fetch_worldpop(
     # no catalog is bound; the catalog's lease covers every other case.
     src_paths: list[Path] = []
     src_keys: list[str] = []
-    for iso3 in iso3s:
+    used: list[str] = []
+    missing: list[str] = []
+    for position, iso3 in enumerate(iso3s):
         url = worldpop_url(spec.variant, iso3, year)
         src_name = f"worldpop_{spec.variant}_{iso3}_{year}.tif"
         src_key = ac.fingerprint("population_worldpop_src", spec.variant, iso3, year)
-        with single_flight(src_key):
-            src = ac.get_or_build_cached_at(
-                cache_enabled=cache_enabled,
+        try:
+            src = _worldpop_source(
+                ac,
+                spec,
+                url=url,
+                src_name=src_name,
+                src_key=src_key,
+                iso3=iso3,
+                year=year,
+                cache_dir=cache_dir,
                 cache_catalog_path=cache_catalog_path,
-                landing_dir=cache_dir / "src" / src_key,
-                members=[src_name],
-                build=_source_builder(url, src_name, spec.timeout_s),
-                artifact_key=src_key,
-                artifact_kind="population_source",
-                producer="ghsci.loaders.population_fetch",
-                producer_version="1",
-                input_manifest={
-                    "provider": "worldpop",
-                    "variant": spec.variant,
-                    "iso3": iso3,
-                    "year": year,
-                    "url": url,
-                },
-                force=spec.force_refetch,
+                cache_enabled=cache_enabled,
             )
+        except DownloadHTTPError as exc:
+            if exc.status_code != 404:
+                raise
+            if position == 0:
+                raise ValueError(
+                    f"WorldPop publishes no {spec.variant} {year} raster for {iso3} "
+                    f"({url} does not exist). Choose the other WorldPop variant, or GHSL."
+                ) from exc
+            missing.append(iso3)
+            continue
         src_paths.append(src.root_path / src_name)
         src_keys.append(src_key)
+        used.append(iso3)
 
-    countries = "-".join(iso3s)
+    if report is not None:
+        report["countries"] = list(used)
+        report["countries_without_product"] = missing
+    countries = "-".join(used)
     clip_name = f"worldpop_{spec.variant}_{countries}_{year}_{bbox_key(bbox)}.tif"
     clip_key = ac.fingerprint(
-        "population_worldpop_clip", spec.variant, countries, year, bbox_key(bbox)
+        "population_worldpop_clip",
+        spec.variant,
+        countries,
+        year,
+        bbox_key(bbox),
+        fetch_revision("worldpop"),
     )
     with single_flight(clip_key):
         clip = ac.get_or_build_cached_at(
@@ -554,14 +594,52 @@ def _fetch_worldpop(
             input_manifest={
                 "provider": "worldpop",
                 "variant": spec.variant,
-                "countries": list(iso3s),
+                "countries": list(used),
                 "year": year,
                 "bbox_key": bbox_key(bbox),
                 "source_artifacts": src_keys,
+                "fetch_revision": fetch_revision("worldpop"),
             },
             force=spec.force_refetch,
         )
     return clip.root_path / clip_name
+
+
+def _worldpop_source(
+    ac: Any,
+    spec: PopulationFetchSpec,
+    *,
+    url: str,
+    src_name: str,
+    src_key: str,
+    iso3: str,
+    year: int,
+    cache_dir: Path,
+    cache_catalog_path: Path | None,
+    cache_enabled: bool,
+) -> Any:
+    """One national file as a cached artifact (downloaded once, reused across bbox
+    changes). Raises ``DownloadHTTPError`` when the server has no such file."""
+    with single_flight(src_key):
+        return ac.get_or_build_cached_at(
+            cache_enabled=cache_enabled,
+            cache_catalog_path=cache_catalog_path,
+            landing_dir=cache_dir / "src" / src_key,
+            members=[src_name],
+            build=_source_builder(url, src_name, spec.timeout_s),
+            artifact_key=src_key,
+            artifact_kind="population_source",
+            producer="ghsci.loaders.population_fetch",
+            producer_version="1",
+            input_manifest={
+                "provider": "worldpop",
+                "variant": spec.variant,
+                "iso3": iso3,
+                "year": year,
+                "url": url,
+            },
+            force=spec.force_refetch,
+        )
 
 
 def ghsl_bounds(
@@ -799,12 +877,14 @@ def fetch_population_raster(
     also_countries: Sequence[str] = (),
     cache_catalog_path: Path | None = None,
     cache_enabled: bool = True,
+    report: dict[str, Any] | None = None,
 ) -> Path:
     """Resolve the population ``fetch`` spec to a local GeoTIFF clipped to
     ``bbox_4326``, in the product's own CRS (see the module docstring). Routes by
     provider; raises ``ValueError`` for a WorldPop fetch without a country code.
     WorldPop is one raster per country: ``also_countries`` (ISO alpha-3) are the other
-    countries the region reaches, whose rasters are mosaicked in without resampling.
+    countries the region reaches, whose rasters are mosaicked in without resampling;
+    ``report`` receives which were read and which have no published raster.
     With a catalog bound the bytes land as leased,
     budgeted Tier-1 artifacts (see module docstring); without one the plain
     filesystem primitive keeps tests and cache-disabled runs working."""
@@ -816,6 +896,7 @@ def fetch_population_raster(
             cache_dir,
             cache_catalog_path=cache_catalog_path,
             cache_enabled=cache_enabled,
+            report=report,
         )
     return _fetch_ghsl(
         spec,
