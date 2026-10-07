@@ -44,6 +44,19 @@ updates:
     ignore:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
+      # Held on purpose. pyproject.toml gives the reason next to each bound, and
+      # Dependabot widens a bound whenever it proposes the update, so each hold
+      # needs its entry here. Lift the bound and the entry together, in a PR of
+      # their own with the gate the bound names.
+      - dependency-name: "pyproj"
+        versions: [">=3.8"]
+      - dependency-name: "quackosm"
+        versions: [">=0.19"]
+      - dependency-name: "pyrosm"
+      # Never alone. pydantic pins its core with ==, so a lone bump is always
+      # unsatisfiable (it broke the deploy of 2026-08-08). It moves with pydantic,
+      # through `uv lock`.
+      - dependency-name: "pydantic-core"
 
   # GitHub Actions: majors in one PR, everything else in another.
   - package-ecosystem: "github-actions"
