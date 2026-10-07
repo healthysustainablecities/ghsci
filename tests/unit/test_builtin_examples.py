@@ -11,6 +11,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
+import pytest
+
 from ghsci.api.builtin_examples import (
     BUILTIN_EXAMPLE_CODENAMES,
     _stable_example_config_hash,
@@ -24,6 +26,12 @@ from ghsci.settings.examples import (
 )
 from ghsci.settings.project_config import ProjectConfig
 from ghsci.storage.ids import ProjectId
+from ghsci.storage.interfaces.workflow import (
+    PhaseOutputRow,
+    PhaseRunRow,
+    WorkflowRunRow,
+)
+from ghsci.storage.sqlite.backend import SqliteControlPlane
 from tests._support.duckdb_backend import duckdb_backend
 
 
@@ -85,6 +93,70 @@ def _seed_applied_project(backend: object, cfg: ProjectConfig) -> ProjectId:
     return pid
 
 
+def _publish_build(
+    plane: SqliteControlPlane, backend: object, pid: ProjectId, cfg: ProjectConfig
+) -> None:
+    """Publish a data-preparation output whose workflow pins ``cfg`` — the
+    provenance the reconcile's drift check reads off the control plane."""
+    snap = backend.project_config.create_snapshot(  # type: ignore[attr-defined]
+        pid, cfg, source="api", code_version="t"
+    )
+    plane.project_config.save_draft(
+        pid, name="x", codename="x", config={}, create_if_absent=True
+    )
+    plane.project_config.mirror_snapshot(snap)
+    now = datetime.now(UTC)
+    workflow = plane.workflow.create_workflow(
+        WorkflowRunRow(
+            id=str(uuid4()),
+            project_id=str(pid),
+            scenario_id=None,
+            scenario_key="",
+            scope="required",
+            start_phase=None,
+            target_phase="data_preparation",
+            recompute_policy="if_changed",
+            stop_after_phase=False,
+            status="succeeded",
+            config_snapshot_id=str(snap.id),
+            workflow_definition_json={"phases": []},
+            workflow_definition_hash="h",
+            idempotency_key=None,
+            request_fingerprint=None,
+            created_by="t",
+            code_version="t",
+            trace_context=None,
+            created_at=now,
+        )
+    )
+    phase = PhaseRunRow(
+        id=str(uuid4()),
+        workflow_run_id=workflow.id,
+        phase_key="data_preparation",
+        phase_version=1,
+        position=100,
+        status="succeeded",
+        created_at=now,
+    )
+    plane.workflow.create_phases([phase])
+    plane.phase_output.publish(
+        PhaseOutputRow(
+            id=str(uuid4()),
+            project_id=str(pid),
+            scenario_id=None,
+            scenario_key="",
+            phase_key="data_preparation",
+            phase_version=1,
+            generation=1,
+            phase_run_id=phase.id,
+            input_fingerprint="fp",
+            created_at=now,
+        ),
+        invalidates=[],
+        now=now,
+    )
+
+
 def test_reconcile_seeds_example_when_absent(tmp_path: Path) -> None:
     with duckdb_backend(tmp_path) as backend:
         reconcile_builtin_examples(backend)
@@ -122,86 +194,19 @@ def test_reconcile_leaves_current_example_untouched(tmp_path: Path) -> None:
 
 def test_reconcile_resets_data_when_config_drifted(tmp_path: Path) -> None:
     # A "previous version" of the example: same codename, different hash.
-    # Provenance now comes from the workflow publication chain, so the drift
-    # is expressed as a published data-preparation output whose workflow pins
-    # the OLD snapshot. The legacy run row stays as the wipe tripwire —
-    # ``reset_project`` deletes runs, so ``latest_succeeded`` observes it.
-    from datetime import UTC, datetime
-    from uuid import uuid4 as _uuid4
-
-    from ghsci.storage.interfaces.workflow import (
-        PhaseOutputRow,
-        PhaseRunRow,
-        WorkflowRunRow,
-    )
-    from ghsci.storage.sqlite.backend import SqliteControlPlane
-
+    # Provenance comes from the workflow publication chain, so the drift is a
+    # published data-preparation output whose workflow pins the OLD snapshot.
+    # The legacy run row stays as the wipe tripwire — ``reset_project``
+    # deletes runs, so ``latest_succeeded`` observes it.
     old = las_palmas_template().model_copy(update={"target_year": 2020})
     assert hash_project_config(old)[1] != _example_hash()
 
     with duckdb_backend(tmp_path) as backend:
         pid = _seed_applied_project(backend, old)
         assert backend.run.latest_succeeded(pid, kind="data_preparation") is not None
-        snap = backend.project_config.create_snapshot(
-            pid, old, source="api", code_version="t"
-        )
         plane = SqliteControlPlane(tmp_path / "control.sqlite")
         try:
-            plane.project_config.save_draft(
-                pid, name="x", codename="x", config={}, create_if_absent=True
-            )
-            plane.project_config.mirror_snapshot(snap)
-            now = datetime.now(UTC)
-            workflow = plane.workflow.create_workflow(
-                WorkflowRunRow(
-                    id=str(_uuid4()),
-                    project_id=str(pid),
-                    scenario_id=None,
-                    scenario_key="",
-                    scope="required",
-                    start_phase=None,
-                    target_phase="data_preparation",
-                    recompute_policy="if_changed",
-                    stop_after_phase=False,
-                    status="succeeded",
-                    config_snapshot_id=str(snap.id),
-                    workflow_definition_json={"phases": []},
-                    workflow_definition_hash="h",
-                    idempotency_key=None,
-                    request_fingerprint=None,
-                    created_by="t",
-                    code_version="t",
-                    trace_context=None,
-                    created_at=now,
-                )
-            )
-            phase = PhaseRunRow(
-                id=str(_uuid4()),
-                workflow_run_id=workflow.id,
-                phase_key="data_preparation",
-                phase_version=1,
-                position=100,
-                status="succeeded",
-                created_at=now,
-            )
-            plane.workflow.create_phases([phase])
-            plane.phase_output.publish(
-                PhaseOutputRow(
-                    id=str(_uuid4()),
-                    project_id=str(pid),
-                    scenario_id=None,
-                    scenario_key="",
-                    phase_key="data_preparation",
-                    phase_version=1,
-                    generation=1,
-                    phase_run_id=phase.id,
-                    input_fingerprint="fp",
-                    created_at=now,
-                ),
-                invalidates=[],
-                now=now,
-            )
-
+            _publish_build(plane, backend, pid, old)
             reconcile_builtin_examples(backend, plane)
         finally:
             plane.close()
@@ -215,6 +220,39 @@ def test_reconcile_resets_data_when_config_drifted(tmp_path: Path) -> None:
             _example_hash()
         )
         assert len(backend.project_config.list_projects()) == 1
+
+
+def test_drift_reset_stops_serving_the_build_and_is_not_repeated(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The wipe must take the serving projection with it. Left current, Analysis
+    # reads the wiped phases as current, and the drift check keeps reading the
+    # old publication's hash — wiping the fixture again on every boot.
+    old = las_palmas_template().model_copy(update={"target_year": 2020})
+
+    with duckdb_backend(tmp_path) as backend:
+        pid = _seed_applied_project(backend, old)
+        resets: list[ProjectId] = []
+        wipe = backend.reset_project
+
+        def _counting_reset(project_id: ProjectId) -> None:
+            resets.append(project_id)
+            wipe(project_id)
+
+        monkeypatch.setattr(backend, "reset_project", _counting_reset)
+        plane = SqliteControlPlane(tmp_path / "control.sqlite")
+        try:
+            _publish_build(plane, backend, pid, old)
+
+            reconcile_builtin_examples(backend, plane)
+            assert resets == [pid]
+            state = plane.phase_output.get_current(str(pid), "", "data_preparation")
+            assert state is None or state.stale_since is not None
+
+            reconcile_builtin_examples(backend, plane)  # the next boot
+            assert resets == [pid]
+        finally:
+            plane.close()
 
 
 def test_example_codename_is_delete_protected() -> None:

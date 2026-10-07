@@ -26,6 +26,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 from ghsci._hashing import canonical_digest
+from ghsci.api.maintenance_service import reset_project_data
 from ghsci.bundled_data import (
     LAS_PALMAS_GTFS_ZIP,
     LAS_PALMAS_POP_TIF,
@@ -237,7 +238,7 @@ def _reconcile_one(
     if built_hash == desired_hash:
         return
     try:
-        backend.reset_project(project_id)
+        reset_project_data(backend, plane, project_id)
         _log.info(
             "re-seeded built-in example %r: config changed, wiped stale data",
             desired.codename,
@@ -262,7 +263,10 @@ def _built_config_hash(
     if plane is None:
         return None
     state = plane.phase_output.get_current(str(project_id), "", "data_preparation")
-    if state is None:
+    # An invalidated pointer (a reset, a partial apply) still names its old
+    # output, but nothing is served from it: there is no build to have drifted,
+    # and comparing its hash would wipe the fixture again on every boot.
+    if state is None or state.stale_since is not None:
         return None
     output = plane.phase_output.get_output(state.current_output_id)
     phase = (
