@@ -6,8 +6,8 @@
 # wipes to a clean slate. A restart alone does NOT fix on-disk corruption — the
 # file must be replaced, which is what this does: stop the services, delete the
 # DuckDB files + derived caches/uploads, restart. On startup the API recreates a
-# fresh global.duckdb (+ migrations) and re-seeds the built-in example
-# (GHSCI_EXECUTOR__SEED_BUILTIN_EXAMPLES) -> the "first run" state.
+# fresh global.duckdb (+ migrations) and re-seeds the built-in example -> the
+# "first run" state.
 #
 # IRREVERSIBLE: all projects, runs, uploads, and cached downloads are destroyed.
 # Keeps: the host .env, the code, and logs.
