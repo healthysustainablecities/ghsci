@@ -87,12 +87,18 @@ def _sync_upstream_indicator(pb: Any) -> None:
     )
 
 
-def _seed_two_parents_four_children(
-    pb: Any, child_attributes: list[dict[str, Any]] | None = None
+def _seed_containment(
+    pb: Any,
+    child_attributes: list[dict[str, Any]] | None = None,
+    *,
+    children_per_parent: int = 2,
+    reverse: bool = False,
 ) -> tuple[Any, list[Any], list[Any]]:
-    """Build (result_set, [grid_cells], [sample_points]) with the
-    standard 2-parents × 2-children-each layout used by the tests.
+    """Build (result_set, [grid_cells], [sample_points]): two grid cells, each
+    over ``children_per_parent`` consecutive sample points.
 
+    Child ids ascend; ``reverse`` writes the children and their edges in
+    descending id order instead — the same data, stored the other way round.
     ``child_attributes`` seeds each child's ``attributes_json`` — that is where a
     coverage multiplier such as ``analysis_region_overlap_fraction`` lives."""
     _sync_upstream_indicator(pb)
@@ -147,7 +153,9 @@ def _seed_two_parents_four_children(
             for i in range(2)
         ]
     )
-    child_ids = [FeatureId(uuid4()) for _ in range(4)]
+    n_children = 2 * children_per_parent
+    child_ids = sorted(FeatureId(uuid4()) for _ in range(n_children))
+    order = range(n_children)[::-1] if reverse else range(n_children)
     pb.feature.bulk_insert_features(
         [
             FeatureWrite(
@@ -163,40 +171,20 @@ def _seed_two_parents_four_children(
                 ),
                 valid_from=_NOW,
             )
-            for i in range(4)
+            for i in order
         ]
     )
-    # Children 0,1 → parent 0; children 2,3 → parent 1
+    # The first children_per_parent children → parent 0, the rest → parent 1
     pb.feature_relationship.bulk_upsert_current_relationships(
         [
             RelationshipWrite(
-                parent_feature_id=parents[0].id,
-                child_feature_id=child_ids[0],
+                parent_feature_id=parents[i // children_per_parent].id,
+                child_feature_id=child_ids[i],
                 relationship_kind="spatial_containment",
                 derived_from_ingestion_run_id=run.id,
                 valid_from=_NOW,
-            ),
-            RelationshipWrite(
-                parent_feature_id=parents[0].id,
-                child_feature_id=child_ids[1],
-                relationship_kind="spatial_containment",
-                derived_from_ingestion_run_id=run.id,
-                valid_from=_NOW,
-            ),
-            RelationshipWrite(
-                parent_feature_id=parents[1].id,
-                child_feature_id=child_ids[2],
-                relationship_kind="spatial_containment",
-                derived_from_ingestion_run_id=run.id,
-                valid_from=_NOW,
-            ),
-            RelationshipWrite(
-                parent_feature_id=parents[1].id,
-                child_feature_id=child_ids[3],
-                relationship_kind="spatial_containment",
-                derived_from_ingestion_run_id=run.id,
-                valid_from=_NOW,
-            ),
+            )
+            for i in order
         ]
     )
     rs = pb.indicator_result.open_result_set(
@@ -282,7 +270,7 @@ def test_aggregate_by_parent_mean(project_backend: Any) -> None:
     """Per-parent arithmetic mean across child rows. p0 = mean(0.2, 0.4),
     p1 = mean(0.6, 0.8)."""
     pb = project_backend
-    rs, parents, child_ids = _seed_two_parents_four_children(pb)
+    rs, parents, child_ids = _seed_containment(pb)
     pb.indicator_result.write_indicator_results(
         rs.id, _result_rows(rs.id, child_ids, [0.2, 0.4, 0.6, 0.8])
     )
@@ -302,7 +290,7 @@ def test_aggregate_by_parent_mean(project_backend: Any) -> None:
 def test_aggregate_by_parent_skips_null_values(project_backend: Any) -> None:
     """Null/NaN children are skipped; mean computed over the remainder."""
     pb = project_backend
-    rs, parents, child_ids = _seed_two_parents_four_children(pb)
+    rs, parents, child_ids = _seed_containment(pb)
     # parent 0: one None one value; parent 1: both values
     pb.indicator_result.write_indicator_results(
         rs.id, _result_rows(rs.id, child_ids, [None, 0.5, 0.6, 0.8])
@@ -322,7 +310,7 @@ def test_aggregate_by_parent_skips_null_values(project_backend: Any) -> None:
 def test_aggregate_by_parent_skips_nonfinite_values(project_backend: Any) -> None:
     """SQL pushdown must mirror grouped_mean: NaN/Inf values are skipped."""
     pb = project_backend
-    rs, parents, child_ids = _seed_two_parents_four_children(pb)
+    rs, parents, child_ids = _seed_containment(pb)
     pb.indicator_result.write_indicator_results(
         rs.id, _result_rows(rs.id, child_ids, [float("nan"), 0.5, float("inf"), 0.8])
     )
@@ -338,6 +326,47 @@ def test_aggregate_by_parent_skips_nonfinite_values(project_backend: Any) -> Non
 
 
 @pytest.mark.contract
+def test_rollups_do_not_depend_on_storage_order(
+    backend_kind: str, tmp_path: Path
+) -> None:
+    """Two runs on identical inputs give bitwise-identical rollups.
+
+    Both projects hold the same data — child ids in the same relative order, the
+    same values — but the second stores every row the other way round, as a run
+    with different write timing does. A sum taken in storage order differs in its
+    last bit between them: (0.1 + 0.2) + 0.3 is not (0.3 + 0.2) + 0.1."""
+    values = [0.1, 0.2, 0.3, 0.3, 0.2, 0.1]
+    runs = []
+    with open_backend(backend_kind, tmp_path) as backend:
+        for reverse in (False, True):
+            pb = open_project(backend).backend
+            rs, parents, children = _seed_containment(
+                pb, children_per_parent=3, reverse=reverse
+            )
+            rows = _result_rows(rs.id, children, values)
+            pb.indicator_result.write_indicator_results(
+                rs.id, rows[::-1] if reverse else rows
+            )
+            pb.indicator_result.complete_result_set(
+                rs.id, status="succeeded", completed_at=_NOW
+            )
+            _seed_weight_observations(
+                pb, children[::-1] if reverse else children, [1.0] * len(children)
+            )
+            mean = pb.indicator_result.aggregate_by_parent(
+                rs.id, parent_type_slug="grid_cell"
+            )
+            weighted = pb.indicator_result.aggregate_weighted_by_parent(
+                rs.id,
+                parent_type_slug="grid_cell",
+                weight_attribute_key="population_total",
+                weight_feature_type_slug="sample_point",
+            )
+            runs.append([(mean[p.id].hex(), weighted[p.id].hex()) for p in parents])
+    assert runs[0] == runs[1]
+
+
+@pytest.mark.contract
 def test_aggregate_by_parent_unknown_result_set(project_backend: Any) -> None:
     pb = project_backend
     with pytest.raises(NotFoundError):
@@ -347,7 +376,7 @@ def test_aggregate_by_parent_unknown_result_set(project_backend: Any) -> None:
 @pytest.mark.contract
 def test_aggregate_by_parent_rejects_unimplemented_agg(project_backend: Any) -> None:
     pb = project_backend
-    rs, _, _ = _seed_two_parents_four_children(pb)
+    rs, _, _ = _seed_containment(pb)
     with pytest.raises(PreconditionFailedError, match="mean"):
         pb.indicator_result.aggregate_by_parent(
             rs.id,
@@ -361,7 +390,7 @@ def test_aggregate_by_parent_rejects_scenario(project_backend: Any) -> None:
     """v1 scope: scenario_id != None falls back to the row-materialisation
     path in the worker; the pushdown is baseline-only."""
     pb = project_backend
-    rs, _, _ = _seed_two_parents_four_children(pb)
+    rs, _, _ = _seed_containment(pb)
     with pytest.raises(PreconditionFailedError, match="scenario"):
         pb.indicator_result.aggregate_by_parent(
             rs.id,
@@ -376,7 +405,7 @@ def test_aggregate_weighted_by_parent_mean(project_backend: Any) -> None:
     p0 = (0.2*100 + 0.4*300) / 400 = 0.35,
     p1 = (0.6*100 + 0.8*100) / 200 = 0.7."""
     pb = project_backend
-    rs, parents, child_ids = _seed_two_parents_four_children(pb)
+    rs, parents, child_ids = _seed_containment(pb)
     pb.indicator_result.write_indicator_results(
         rs.id, _result_rows(rs.id, child_ids, [0.2, 0.4, 0.6, 0.8])
     )
@@ -409,7 +438,7 @@ def test_aggregate_weighted_by_parent_rejects_invalid_weights(
     project_backend: Any,
 ) -> None:
     pb = project_backend
-    rs, _, child_ids = _seed_two_parents_four_children(pb)
+    rs, _, child_ids = _seed_containment(pb)
     pb.indicator_result.write_indicator_results(
         rs.id, _result_rows(rs.id, child_ids, [0.2, 0.4, 0.6, 0.8])
     )
@@ -432,7 +461,7 @@ def test_aggregate_weighted_by_parent_rejects_nonfinite_weights(
     project_backend: Any,
 ) -> None:
     pb = project_backend
-    rs, _, child_ids = _seed_two_parents_four_children(pb)
+    rs, _, child_ids = _seed_containment(pb)
     pb.indicator_result.write_indicator_results(
         rs.id, _result_rows(rs.id, child_ids, [0.2, 0.4, 0.6, 0.8])
     )
@@ -455,7 +484,7 @@ def test_aggregate_weighted_by_parent_omits_zero_weight_groups(
     project_backend: Any,
 ) -> None:
     pb = project_backend
-    rs, parents, child_ids = _seed_two_parents_four_children(pb)
+    rs, parents, child_ids = _seed_containment(pb)
     pb.indicator_result.write_indicator_results(
         rs.id, _result_rows(rs.id, child_ids, [0.2, 0.4, 0.6, 0.8])
     )
@@ -490,7 +519,7 @@ def test_aggregate_weighted_by_parent_applies_coverage_multiplier(
     (0.2·100 + 0.4·25) / 125 = 0.24. Without the multiplier it would be the flat 0.3.
     """
     pb = project_backend
-    rs, parents, child_ids = _seed_two_parents_four_children(
+    rs, parents, child_ids = _seed_containment(
         pb,
         child_attributes=[
             {_OVERLAP: 1.0},
@@ -532,9 +561,7 @@ def test_aggregate_weighted_by_parent_raises_on_missing_population(
     the query needs an outer join.
     """
     pb = project_backend
-    rs, _, child_ids = _seed_two_parents_four_children(
-        pb, child_attributes=[{_OVERLAP: 1.0}] * 4
-    )
+    rs, _, child_ids = _seed_containment(pb, child_attributes=[{_OVERLAP: 1.0}] * 4)
     pb.indicator_result.write_indicator_results(
         rs.id, _result_rows(rs.id, child_ids, [0.2, 0.4, 0.6, 0.8])
     )
@@ -562,7 +589,7 @@ def test_aggregate_weighted_by_parent_raises_on_missing_multiplier(
     not an implicit 1.0. Guessing full coverage would over-count exactly the boundary
     cells the multiplier exists to apportion."""
     pb = project_backend
-    rs, _, child_ids = _seed_two_parents_four_children(
+    rs, _, child_ids = _seed_containment(
         pb,
         child_attributes=[{_OVERLAP: 1.0}, {}, {_OVERLAP: 1.0}, {_OVERLAP: 1.0}],
     )
@@ -594,7 +621,7 @@ def test_child_with_null_value_is_excluded_from_numerator_and_denominator(
     Child 1 has 900 people and a NULL value. If it leaked into the denominator the
     mean would collapse toward zero; the correct answer ignores it entirely."""
     pb = project_backend
-    rs, parents, child_ids = _seed_two_parents_four_children(
+    rs, parents, child_ids = _seed_containment(
         pb, child_attributes=[{_OVERLAP: 1.0}] * 4
     )
     pb.indicator_result.write_indicator_results(
@@ -629,7 +656,7 @@ def test_baseline_sql_and_scenario_python_agree_exactly(project_backend: Any) ->
     overlaps = [1.0, 0.25, 0.6, 1.0]
     values = [0.2, 0.4, 0.6, 0.8]
     weights = [100.0, 100.0, 250.0, 50.0]
-    rs, parents, child_ids = _seed_two_parents_four_children(
+    rs, parents, child_ids = _seed_containment(
         pb, child_attributes=[{_OVERLAP: m} for m in overlaps]
     )
     pb.indicator_result.write_indicator_results(

@@ -17,6 +17,8 @@ Use the earliest tier that can solve the operation:
 
 **Float reductions are exactly-rounded or they are not parity-safe.** A mean over a *set* has no defined summation order, so only a correctly-rounded sum makes the result independent of one. CPython's `sum` (Neumaier since 3.12) and `math.fsum` agree; DuckDB's `sum` and `kahan_sum` and NumPy's pairwise `mean` do not. Reducing the density means with `np.add.reduce` still passes a small-fixture unit test while shifting the real published Turin values by `1.09e-11` — a silent revision of every density value and of the walkability chain downstream, disguised as a pure refactor. Reduce with `math.fsum`, and size the guarding test until it can actually detect the swap.
 
+The storage rollups obey this too. `aggregate_by_parent` collects each parent's values and reduces them with `math.fsum`, so a grid mean has the same bits on either engine and on every run (a SQL `AVG` summed in parallel-aggregation order and did not), and the same bits as the Python rollup the default run uses. The one exception is `aggregate_weighted_by_parent`, which sums in child `feature_id` order: deterministic too, and the order Postgres already summed the published `pop_*` values in, so they did not move. Making it exactly rounded would revise each of them in its last bit, which is a separate decision.
+
 This is a decision order, not a requirement to use every tier. A scalar regional aggregate should normally finish in storage or return one row; a million-cell numeric indicator should normally use pushdown plus a columnar batch.
 
 ## Shared artifact contract

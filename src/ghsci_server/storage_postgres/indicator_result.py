@@ -21,6 +21,7 @@ which excludes NaN precisely because NaN sorts above ``'Infinity'``.
 from __future__ import annotations
 
 import json
+import math
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import UTC, datetime
@@ -1078,9 +1079,9 @@ class PostgresIndicatorResultRepository:
         agg: str = "mean",
         scenario_id: Any = None,
     ) -> dict[Any, float]:
-        """Per-parent ``AVG(value_numeric)`` through current containment
-        edges, in one hash-aggregate query. Same v1 scope as the baseline:
-        ``mean`` only, baseline only."""
+        """Per-parent mean of ``value_numeric`` through current containment
+        edges: one aggregate query, then one ``math.fsum`` per parent. Same
+        v1 scope as the baseline: ``mean`` only, baseline only."""
         if agg != "mean":
             raise PreconditionFailedError(
                 f"aggregate_by_parent: agg={agg!r} not implemented; "
@@ -1106,8 +1107,15 @@ class PostgresIndicatorResultRepository:
             # raised so the hash build stays in memory at city scale.
             conn.execute("SET LOCAL enable_nestloop = off")
             conn.execute("SET LOCAL work_mem = '64MB'")
+            # The parent's values, summed in Python with math.fsum: AVG's
+            # partial aggregates combined in whatever order the parallel
+            # workers finished, so two runs on identical inputs differed in the
+            # last bit. A correctly rounded sum has no order to depend on.
+            # Binary transfer, reduced row by row: the float8[] arrays are the
+            # bulk of the result, and only one parent's become Python floats at
+            # a time.
             rows = conn.execute(
-                "SELECT fr.parent_feature_id, AVG(ir.value_numeric) "
+                "SELECT fr.parent_feature_id, array_agg(ir.value_numeric) "
                 "FROM indicator_result ir "
                 "JOIN feature_relationship fr "
                 "  ON fr.project_id = ir.project_id "
@@ -1128,8 +1136,9 @@ class PostgresIndicatorResultRepository:
                     relationship_kind,
                     parent_type_slug,
                 ),
-            ).fetchall()
-        return {FeatureId(r[0]): float(r[1]) for r in rows if r[1] is not None}
+                binary=True,
+            )
+            return {FeatureId(r[0]): math.fsum(r[1]) / len(r[1]) for r in rows}
 
     def aggregate_weighted_by_parent(
         self,
@@ -1223,9 +1232,13 @@ class PostgresIndicatorResultRepository:
                 "    AND fr.relationship_kind = %s "
                 "    AND parent.is_current AND parent.type_slug = %s "
                 ") "
+                # Both sums in child order. The ordered witnesses already make
+                # the planner presort the input that way; stating it keeps the
+                # sums deterministic whatever plan the planner picks.
                 "SELECT parent_id, "
-                "       SUM(value * weight * multiplier) "
-                "       / NULLIF(SUM(weight * multiplier), 0) AS weighted_mean, "
+                "       SUM(value * weight * multiplier ORDER BY child_id) "
+                "       / NULLIF(SUM(weight * multiplier ORDER BY child_id), 0) "
+                "         AS weighted_mean, "
                 "       (array_agg(child_id ORDER BY child_id) "
                 f"        FILTER (WHERE {invalid}))[1] AS invalid_child_id, "
                 "       (array_agg(weight ORDER BY child_id) "
