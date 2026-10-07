@@ -73,7 +73,9 @@ def las_palmas_template(*, codename: str = LAS_PALMAS_CODENAME) -> ProjectConfig
       used (bundled, Mode A ``source_path``; SHA256-identical to the study's own
       copy) — so the ~+7 % v2-vs-published gap is **not** a product difference.
 
-      It is a **cell-size mismatch with unrescaled counts** in the legacy chain.
+      It is a **cell-size mismatch with unrescaled counts** in the legacy chain
+      of that study (legacy up to v4.14; legacy main resamples with ``sum`` at the
+      configured 100 m instead, which ``aggregation.resample_m`` reproduces).
       Legacy warps the raster to the project CRS via
       ``rasterio.warp.calculate_default_transform(...)`` with **no ``resolution=``
       argument**, so GDAL picks its own output lattice: **104.63 m**, not the

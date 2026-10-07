@@ -326,6 +326,23 @@
           "description": "One cell per source pixel \u2014 native and lossless, but the spatial\nsupport changes when the population product changes. This is the one\nmethod that couples the aggregation support to a source.",
           "title": "Method",
           "type": "string"
+        },
+        "resample_m": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Legacy GHSCI's population grid. When set, the population raster is first\nclipped to the buffered region's bounds (whole source pixels) and resampled\nwith GDAL's ``sum`` onto a lattice of this cell size, in metres, in the\nproject's ``metric_crs`` (the auto-picked UTM zone when that is unset); the\nresampled pixels then become the cells. The total is conserved, but each new\ncell blends several source pixels by approximate coverage, so use it to\nreproduce legacy results, not as an analysis default. Requires\n``value_semantics=\"count\"`` on the population source. Unset (default): the\nsource's own pixels.",
+          "title": "Resample M",
+          "x-ui": {
+            "advanced": true
+          }
         }
       },
       "required": [
