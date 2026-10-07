@@ -260,18 +260,15 @@ ignore = [
 "src/ghsci/auth/activate.py" = ["T20"]
 "src/ghsci/auth/backup.py" = ["T20"]
 "src/ghsci/auth/restore.py" = ["T20"]
+# Build-time command: its report to the operator IS its output, and
+# `--check` is a CI gate that has to say what is stale.
+"src/ghsci/templates/build_preview.py" = ["T20"]
 # Operator tools shipped inside the wheel (so a release gate can run them from
 # the installed artifact rather than a source tree). Same contract as scripts/:
 # stdout IS the interface — the geometry probe emits one JSON line per cell.
 # TID251: the probe measures DuckDB itself, so it must import it; it is
 # deliberately standalone and imports nothing from ghsci, which is what lets a
 # throwaway virtualenv run it by file path.
-# Offline operator command: its machine-readable report IS its output, so an
-# operator can pipe it. Same terms as the other operator CLIs.
-"src/ghsci/templates/remove_legacy_example.py" = ["T20"]
-# Build-time command: its report to the operator IS its output, and
-# `--check` is a CI gate that has to say what is stale.
-"src/ghsci/templates/build_preview.py" = ["T20"]
 "src/ghsci/tools/**" = ["T20", "TID251"]
 # v2 DuckDB adapter (M3 migration runner + M4 storage adapter) — the
 # only legal importer of duckdb in the v2 architecture per
@@ -398,14 +395,6 @@ source_modules = [
     "ghsci.workflow",
 ]
 forbidden_modules = ["ghsci.api"]
-# One recorded exception, not a hole: an operator command that drives the
-# deletion service directly (deferred import, stdout-driven CLI). It should
-# move out of templates/ or take the service as a parameter — tracked as a
-# Low in the 2026-08-31 review sweep — but until then the exception is
-# explicit here rather than the whole templates package going unpinned.
-ignore_imports = [
-    "ghsci.templates.remove_legacy_example -> ghsci.api.deletion_service",
-]
 
 # ghsci/retrying.py's docstring stated this rule as prose ("storage may not
 # import ghsci.workflow"); now it is a contract.
