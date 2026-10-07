@@ -1651,3 +1651,207 @@ def test_ghsl_needs_no_country(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
 def test_kosovo_has_a_worldpop_code_although_iso_does_not() -> None:
     assert alpha2_to_alpha3("XK") == "XKX"
     assert alpha2_to_alpha3("xk") == "XKX"
+
+
+def _fake_downloads_with_a_gap(
+    monkeypatch: pytest.MonkeyPatch, *, missing: str
+) -> list[str]:
+    """Like ``_fake_national_downloads``, but the server has no file for ``missing``:
+    WorldPop publishes no 100 m raster for some codes (the Vatican, inside every Rome
+    region; no UN-adjusted 2000-2020 one for Kosovo or Jersey)."""
+    from ghsci.loaders._download import DownloadHTTPError
+
+    requested = _fake_national_downloads(monkeypatch)
+    serve = pf.download_to_file
+
+    def fake(url: str, dest: Path, **kw: object) -> None:
+        if f"/{missing}/" in url:
+            raise DownloadHTTPError(
+                f"population fetch failed: HTTP 404 for {url}", status_code=404
+            )
+        serve(url, dest, **kw)
+
+    monkeypatch.setattr(pf, "download_to_file", fake)
+    return requested
+
+
+@pytest.mark.unit
+def test_a_neighbour_without_a_published_raster_is_left_out_and_named(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rome reaches the Vatican, which has no 100 m WorldPop file: the fetch failed
+    with HTTP 404 for every Rome region. The neighbour is now left out (its ground
+    reads as NoData, i.e. unpopulated) and the report says so."""
+    _fake_downloads_with_a_gap(monkeypatch, missing="FRA")
+    spec = PopulationFetchSpec(provider="worldpop", year=2024)
+    report: dict[str, Any] = {}
+
+    clip = fetch_population_raster(
+        spec,
+        (0.40, 0.40, 0.60, 0.60),
+        "ES",
+        tmp_path,
+        also_countries=["FRA"],
+        report=report,
+    )
+
+    assert clip.exists()
+    assert report == {"countries": ["ESP"], "countries_without_product": ["FRA"]}
+
+
+@pytest.mark.unit
+def test_the_projects_own_country_without_a_published_raster_is_an_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _fake_downloads_with_a_gap(monkeypatch, missing="ESP")
+    spec = PopulationFetchSpec(provider="worldpop", year=2024)
+
+    with pytest.raises(
+        ValueError, match="publishes no constrained 2024 raster for ESP"
+    ):
+        fetch_population_raster(spec, (0.40, 0.40, 0.60, 0.60), "ES", tmp_path)
+
+
+@pytest.mark.unit
+def test_a_server_error_on_a_neighbour_is_never_skipped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only "this file does not exist" may drop a neighbour; an outage must surface,
+    or a transient 503 would silently remove a country's people from the region."""
+    from ghsci.loaders._download import DownloadHTTPError
+
+    _fake_national_downloads(monkeypatch)
+    serve = pf.download_to_file
+
+    def flaky(url: str, dest: Path, **kw: object) -> None:
+        if "/FRA/" in url:
+            raise DownloadHTTPError(f"HTTP 503 for {url}", status_code=503)
+        serve(url, dest, **kw)
+
+    monkeypatch.setattr(pf, "download_to_file", flaky)
+    spec = PopulationFetchSpec(provider="worldpop", year=2024)
+    with pytest.raises(DownloadHTTPError):
+        fetch_population_raster(
+            spec, (0.40, 0.40, 0.60, 0.60), "ES", tmp_path, also_countries=["FRA"]
+        )
+
+
+@pytest.mark.unit
+def test_a_clip_reaches_past_the_edge_of_a_national_raster_as_nodata(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """National files are cropped tight to their country, so a coastal region reaches
+    past the file's edge. The clip used to stop at the edge, the cells there hung off
+    it, and the run failed. Past the edge is now NoData, and every pixel inside the
+    file is copied exactly."""
+    import numpy as np
+    import rasterio
+
+    _fake_national_downloads(monkeypatch)
+    spec = PopulationFetchSpec(provider="worldpop", year=2024)
+    bbox = (-0.05, 0.40, 0.20, 0.60)  # the ESP file starts at lon 0.0
+
+    clip = fetch_population_raster(spec, bbox, "ES", tmp_path)
+
+    with rasterio.open(clip) as src:
+        data = src.read(1)
+        assert src.bounds.left < -0.05  # reaches past the file's west edge
+        west_of_file = int(round((0.0 - src.bounds.left) / src.res[0]))
+        assert (data[:, :west_of_file] == _NODATA).all()
+        assert set(np.unique(data[:, west_of_file:])) == {10.0}
+
+
+@pytest.mark.unit
+def test_provenance_names_a_neighbour_that_had_no_raster() -> None:
+    """The run records what was read: the countries whose rasters were mosaicked, and
+    a warning naming any neighbour whose part of the region reads as unpopulated
+    because WorldPop publishes nothing for it."""
+    from uuid import uuid4
+
+    from ghsci.loaders.builtins.raster_grid import (
+        RasterGridLoader,
+        RasterGridLoaderParams,
+    )
+
+    params = RasterGridLoaderParams.model_validate(
+        {
+            "source_path": "unused.tif",
+            "feature_type_id": str(uuid4()),
+            "dataset_id": "worldpop_r2025a",
+            "fetch_resolved": {
+                "provider": "worldpop",
+                "variant": "constrained",
+                "year": 2026,
+                "release": "R2025A (2015-2030)",
+                "dataset_id": "worldpop_r2025a",
+                "projection": None,
+                "countries": ["ITA"],
+                "countries_without_product": ["VAT"],
+            },
+        }
+    )
+
+    block = RasterGridLoader._population_source(params, None)
+
+    assert block["fetch"]["countries"] == ["ITA"]
+    assert block["warnings"] == [
+        "WorldPop publishes no raster for VAT: its part of the region reads as "
+        "unpopulated"
+    ]
+
+
+@pytest.mark.unit
+def test_a_fetch_certifies_only_the_dataset_it_fetched() -> None:
+    """A fetch proves the raster is the product it fetched, nothing else: the upload
+    preset (GHS-POP) given a WorldPop fetch is WorldPop data, and must not be cited
+    as GHS-POP on the grids that read any raster."""
+    from uuid import uuid4
+
+    from ghsci.loaders.builtins.raster_grid import (
+        RasterGridLoader,
+        RasterGridLoaderParams,
+    )
+
+    def params(dataset_id: str) -> Any:
+        return RasterGridLoaderParams.model_validate(
+            {
+                "source_path": "unused.tif",
+                "feature_type_id": str(uuid4()),
+                "dataset_id": dataset_id,
+                "fetch_resolved": {
+                    "provider": "worldpop",
+                    "variant": "constrained",
+                    "year": 2026,
+                    "release": "R2025A (2015-2030)",
+                    "dataset_id": "worldpop_r2025a",
+                    "projection": None,
+                },
+            }
+        )
+
+    assert RasterGridLoader._certified(params("worldpop_r2025a"), None)
+    assert not RasterGridLoader._certified(params("ghs_pop_2023a"), None)
+
+
+@pytest.mark.unit
+def test_every_builtin_dataset_is_cited_with_its_doi_and_its_preset_agrees() -> None:
+    """Each run records the citation of the dataset it was certified as. The WorldPop
+    preset used to cite a DOI that does not exist (10.5258/SOTON/WP00803); the
+    certifications now carry DataCite's records, and the presets quote the same."""
+    from ghsci.catalog.presets import preset_registry
+    from ghsci.loaders.builtins._population_dataset_registry import (
+        get_population_dataset,
+    )
+
+    for dataset_id in (
+        "ghs_pop_2023a",
+        "ghsl_ghs_pop_r2023a",
+        "worldpop_r2025a",
+        "worldpop_unadj_2000_2020",
+    ):
+        citation = get_population_dataset(dataset_id).citation
+        assert citation is not None and "doi:10." in citation, dataset_id
+    for preset_id in ("ghs_pop_2023a", "ghsl_ghs_pop_r2023a", "worldpop_r2025a"):
+        assert preset_registry.get(preset_id).metadata.citations == [
+            get_population_dataset(preset_id).citation
+        ], preset_id

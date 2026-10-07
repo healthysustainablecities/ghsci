@@ -200,7 +200,7 @@ test('each choice explains itself in plain words, and says nothing constant abou
 		.element(screen.getByRole('radio', { name: 'Custom grid' }))
 		.toHaveAccessibleDescription(/size you choose.*not GHS-POP.*specific to this project/);
 	// Legacy is not offered, so it is not described either.
-	expect(screen.getByText(/first version of GHSCI/).query()).toBeNull();
+	expect(screen.getByText(/reproducing legacy GHSCI results/).query()).toBeNull();
 
 	const text = screen.container.textContent ?? '';
 	for (const jargon of ['lattice', 'CRS', 'byte-parity', 'mass-conserving', 'fishnet']) {
@@ -223,7 +223,7 @@ test('the legacy choice says what it is for', async () => {
 	const screen = await mount();
 	await expect
 		.element(screen.getByRole('radio', { name: 'Raster pixels Legacy' }))
-		.toHaveAccessibleDescription(/first version of GHSCI \(v0\)/);
+		.toHaveAccessibleDescription(/Only for reproducing legacy GHSCI results/);
 });
 
 test('only the selected grid shows its own settings', async () => {
@@ -239,13 +239,46 @@ test('only the selected grid shows its own settings', async () => {
 	projectStore.config.methodology = 'legacy_v0';
 	await screen.getByRole('radio', { name: 'Raster pixels' }).click();
 	await expect
-		.element(
-			screen.getByText(
-				'Nothing to set here: the cells follow the pixels of your population raster.'
-			)
-		)
+		.element(screen.getByRole('switch', { name: "Legacy GHSCI's 100 m grid" }))
 		.toBeInTheDocument();
 	expect(screen.getByLabelText('Cell size (metres)').query()).toBeNull();
+});
+
+// ---- legacy GHSCI's grid (raster pixels) -----------------------------------
+
+test('the legacy 100 m grid switch stores resample_m and removes it when off', async () => {
+	projectStore.config.methodology = 'legacy_v4_16';
+	projectStore.config.aggregation = { method: 'raster_pixels' };
+	const screen = await mount();
+	const legacyGrid = screen.getByRole('switch', { name: "Legacy GHSCI's 100 m grid" });
+	await expect.element(legacyGrid).not.toBeChecked();
+	await expect
+		.element(legacyGrid)
+		.toHaveAccessibleDescription(/redraws them as 100 m squares.*reproduce its population figures/);
+
+	await legacyGrid.click();
+	await vi.waitFor(() => expect(projectStore.config.aggregation?.resample_m).toBe(100));
+
+	await legacyGrid.click();
+	await vi.waitFor(() =>
+		expect(Object.keys(projectStore.config.aggregation ?? {})).not.toContain('resample_m')
+	);
+});
+
+test('leaving raster pixels removes the legacy grid setting', async () => {
+	// Only raster pixels accepts it: the backend union is strict, so a leftover
+	// resample_m on the Standard grid would make the project unrunnable.
+	projectStore.config.aggregation = { method: 'raster_pixels', resample_m: 100 };
+	const screen = await mount();
+	await screen.getByRole('radio', { name: 'Standard grid' }).click();
+	await vi.waitFor(() => expect(projectStore.config.aggregation?.method).toBe('canonical'));
+	expect(Object.keys(projectStore.config.aggregation ?? {})).not.toContain('resample_m');
+});
+
+test('the legacy GHSCI 4.16 method offers raster pixels too', async () => {
+	projectStore.config.methodology = 'legacy_v4_16';
+	const screen = await mount();
+	await expect.element(screen.getByRole('radio', { name: 'Raster pixels' })).toBeInTheDocument();
 });
 
 test('the arrow keys move between the choices', async () => {

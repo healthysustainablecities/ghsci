@@ -110,6 +110,8 @@ pixels, a project-local metric fishnet, and the governed canonical lattice.
 | `min_intersection_pct` | float \| None | `None` | typically `None` or `0.5` (not applicable in centroid mode) |
 | `threshold` | `Threshold` | `{enabled:false}` | `{enabled:false}`; set `{enabled:true, value:1.0}` to drop sub-threshold cells (applied in the ingestion Filter phase, not the pixel read) |
 | `round_value` | bool | `False` | raster pixels only; allocated grids reject rounding |
+| `resample_m` | float \| None | `None` | raster pixels only, counts only: resample with GDAL `sum` onto this cell size in `resample_crs` first (legacy GHSCI's grid; from `aggregation.resample_m`) |
+| `resample_crs` | str \| None | `None` | resolver-injected `metric_crs`; unset → the region's local UTM CRS |
 | `grid_method` | Literal | threaded from `aggregation.method` (default `"canonical"`) | `"metric_regular"` for a custom fishnet; `"raster_pixels"` for source-native compatibility |
 | `active_grid_name` | str \| None | `None` | required for canonical, e.g. `"g1_mollweide_100m"` |
 | `dataset_id` | str \| None | `None` | certified preset identity; custom sources use `custom:<lowercase SHA-256>` |
@@ -149,7 +151,7 @@ re-applies and sibling projects. See `specs/loaders/raster_grid.md` §4.
 ### Output
 
 For each pixel that survives the filters, the loader emits:
-- One `grid_cell` feature: geometry = the pixel's densified EPSG:4326 footprint, `attributes_json` carrying `row`, `col`, `area_km2`, `acquisition_region_overlap_fraction` (planar, vs the buffered acquisition polygon — a diagnostic) and `analysis_region_overlap_fraction` (geodesic, vs the unbuffered `project_region` — the analytical quantity every regional population number is weighted by)
+- One `grid_cell` feature: geometry = the pixel's densified EPSG:4326 footprint, `attributes_json` carrying `row`, `col`, `area_km2`, `acquisition_region_overlap_fraction` (planar, vs the buffered acquisition polygon — a diagnostic), `analysis_region_area_fraction` (geodesic, vs the unbuffered `project_region` — membership) and `analysis_region_overlap_fraction` (the share of the cell's population inside the unbuffered `project_region`, measured on the source pixels — the analytical quantity every regional population number is weighted by; for a one-pixel cell it equals the area fraction)
 - One observation: `value_numeric` = pixel value (optionally rounded), `attribute_key`/`unit` from params, `lineage_json` recording source raster + band + (row, col)
 - One `spatial_containment` relationship: region → pixel cell
 

@@ -1,16 +1,17 @@
 """Project templates — catalog entries in code, never projects in a database.
 
 A template is a frozen ``ProjectConfig`` plus what a visitor needs to decide
-whether to run it. It is **not** a project row, and that is the whole design
-(21_MULTI_USER.md §6.4):
+whether to run it. It is **not** a project row (21_MULTI_USER.md §6.4):
 
 * nothing squats a codename, so no user is silently renamed ``las-palmas_2``
   over a project they cannot see;
 * the catalog cannot drift from the code, because it *is* the code;
 * an existing member sees a new template on the next page load — the list is
-  computed, never seeded, so there is no backfill and no migration;
-* there is no unowned row to 404 for every user, which is exactly what the
-  seeded Las Palmas fixture did.
+  computed, never seeded, so there is no backfill and no migration.
+
+The built-in example is *also* a project row, by a separate mechanism:
+``ghsci.api.builtin_examples`` seeds an unowned fixture from the same factory
+and gives every new account its own copy.
 
 Anonymous visitors may read a template and its static preview. Running one
 requires authentication and **instantiates a new private project** — the two

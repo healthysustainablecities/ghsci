@@ -127,14 +127,14 @@ test('the state block explains why results went out of date', async () => {
 	const screen = await render(ProjectStateBlock, {
 		title: 'Results are out of date',
 		detail: 'Analysis shows which phases need to run again.',
-		reasons: ['The study area changed', 'The population source changed']
+		reasons: ['The study area changed', 'The population data was updated']
 	});
 
 	await expect
 		.element(screen.getByRole('heading', { name: 'Results are out of date' }))
 		.toBeInTheDocument();
 	await expect.element(screen.getByText('The study area changed')).toBeInTheDocument();
-	await expect.element(screen.getByText('The population source changed')).toBeInTheDocument();
+	await expect.element(screen.getByText('The population data was updated')).toBeInTheDocument();
 });
 
 test('the state block lists setup steps and marks the next one', async () => {

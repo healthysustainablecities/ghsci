@@ -83,9 +83,8 @@ def case_codename(region_key: str, variant: str) -> str:
     Codenames are UNIQUE per owner in the DB and are silently uniquified on
     collision, so a per-case one keeps the read-back honest — a case that
     collided would assert against a project the suffix renamed out from under
-    it. (``las-palmas-example`` was additionally reserved back when the server
-    seeded and reconciled a fixture under it; nothing seeds now, but a per-case
-    codename was always the reason this function exists.)
+    it. (``las-palmas`` is always taken: the server seeds and reconciles the
+    built-in example fixture under it on every boot, the sweep's included.)
     """
     return f"sweep-{region_key}-{variant}".replace("_", "-").lower()
 

@@ -86,8 +86,7 @@ CONFIG_YAML_COMMENTS: dict[str, str] = {
     ),
     # --- Methodology --------------------------------------------------------
     "methodology": (
-        "Science version: legacy_v0 (frozen; default) / v1 (reviewed fixes). "
-        "Mints new result sets."
+        "Science version: legacy_v0 (default) / v1 (reviewed) / legacy_v4_16 (legacy parity)."
     ),
     # --- Documentation ------------------------------------------------------
     "documentation": "Authorship / contact metadata (optional).",

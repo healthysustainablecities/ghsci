@@ -22,7 +22,7 @@ from fastapi import APIRouter, Depends, Query, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field
 
 from ghsci.api.auth_dependencies import request_identity
-from ghsci.api.builtin_examples import BUILTIN_EXAMPLE_CODENAMES
+from ghsci.api.builtin_examples import is_builtin_fixture
 from ghsci.api.deletion_service import service_for_app
 from ghsci.api.dependencies import DbGateDep, ProjectConfigRepoDep, require_project
 from ghsci.api.errors import DraftNotFoundError, ProtectedProjectError
@@ -250,7 +250,7 @@ async def delete_project(
         # row being created for work that is not going to start.
         assert_not_busy(request, project_id)
         record = repo.get_project(ProjectId(project_id))  # -> 404 if unknown
-        if record.owner_id is None and record.codename in BUILTIN_EXAMPLE_CODENAMES:
+        if is_builtin_fixture(record):
             raise ProtectedProjectError(record.codename)
         # The service owns the stage order, including the two parts that are
         # easy to get wrong: the lock sidecars survive the storage wipe because

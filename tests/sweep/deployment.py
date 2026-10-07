@@ -29,9 +29,10 @@ from ghsci.settings.deployment import DeploymentConfig
 def sweep_deployment(root: Path | None = None) -> DeploymentConfig:
     """A deployment rooted at a persistent directory.
 
-    ``seed_builtin_examples`` is left at its default (``False``). A deployment
-    that seeds fixtures reconciles them at startup, which can wipe materialized
-    data on drift — nothing the sweep wants happening between cases.
+    ``seed_builtin_examples`` is retired and seeding is ungated, so the app the
+    driver builds seeds and reconciles the built-in example fixture at startup,
+    which can wipe that fixture's data on drift. It never reaches a case: cases
+    run under their own codenames (``case_codename``), never ``las-palmas``.
     """
     # Relative by default, so the sweep must be run from the repository root —
     # from anywhere else this silently starts a second, empty data directory and

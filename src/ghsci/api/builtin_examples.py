@@ -1,18 +1,19 @@
 """Built-in example fixtures — declarative seed reconciliation on startup.
 
-A built-in example (currently just Las Palmas) is a **fixture**: it must always
-exist in a running install, and the user cannot remove or persistently modify it.
-Its definition lives in one place — the frozen ``las_palmas_template()``
-factory (``ghsci.settings.examples``). When that definition changes *in code*, the
-running app must notice and self-heal: wipe the stale materialized data and
-re-seed the current config.
+A built-in example (currently just Las Palmas) is a **fixture**: an UNOWNED row
+(``is_builtin_fixture``) that must always exist in a running install and that
+nobody can remove or persistently modify. Its definition lives in one place — the
+frozen ``las_palmas_template()`` factory (``ghsci.settings.examples``). When that
+definition changes *in code*, the running app must notice and self-heal: wipe the
+stale materialized data and re-seed the current config. Users' owned copies are
+never reconciled.
 
-``reconcile_builtin_examples`` is that reconcile, run from ``create_app`` once the
-control plane is open (same "converge state to the desired shape on startup"
-pattern as the orphaned-run reconcile). It needs the plane: without it the drift
-check cannot read what config the materialized data was built under, so a changed
-definition would re-save the draft and leave stale data in place. It is idempotent
-and cheap on the steady state.
+``reconcile_builtin_examples`` is that reconcile, run from the ``build_app``
+lifespan once the control plane is open (same "converge state to the desired
+shape on startup" pattern as the orphaned-run reconcile). It needs the plane:
+without it the drift check cannot read what config the materialized data was
+built under, so a changed definition would re-save the draft and leave stale data
+in place. It is idempotent and cheap on the steady state.
 
 The registry ``BUILTIN_EXAMPLES`` is the extension point: append a factory and it
 is seeded, drift-reconciled, and delete-protected with no other change.
@@ -36,7 +37,7 @@ from ghsci.settings.examples import las_palmas_template
 from ghsci.settings.project_config import ProjectConfig
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId
 from ghsci.storage.interfaces.backend import GlobalBackend
-from ghsci.storage.interfaces.project_config import ProjectInUseError
+from ghsci.storage.interfaces.project_config import ProjectInUseError, ProjectRecord
 
 _log = logging.getLogger(__name__)
 
@@ -51,6 +52,16 @@ BUILTIN_EXAMPLES: list[Callable[[], ProjectConfig]] = [las_palmas_template]
 BUILTIN_EXAMPLE_CODENAMES: frozenset[str] = frozenset(
     factory().codename for factory in BUILTIN_EXAMPLES
 )
+
+
+def is_builtin_fixture(project: ProjectRecord) -> bool:
+    """Whether ``project`` is a server-seeded fixture row: UNOWNED, with a
+    built-in codename. The one identity the reconcile and the delete guard
+    share. An owned row with the same codename — an account's clone, a template
+    instance, or the fixture handed to a user by ``--adopt-unowned`` — is that
+    user's project."""
+    return project.owner_id is None and project.codename in BUILTIN_EXAMPLE_CODENAMES
+
 
 _BUNDLED_ASSET_NAMES = frozenset(
     {LAS_PALMAS_REGION_GEOJSON, LAS_PALMAS_POP_TIF, LAS_PALMAS_GTFS_ZIP}
@@ -118,7 +129,11 @@ def reconcile_builtin_examples(
         raise BuiltinExampleReseedError(
             f"strict built-in example reseed failed: {failures!r}"
         )
-    present = {p.codename for p in backend.project_config.list_projects()}
+    present = {
+        p.codename
+        for p in backend.project_config.list_projects()
+        if is_builtin_fixture(p)
+    }
     missing = BUILTIN_EXAMPLE_CODENAMES - present
     if missing:
         raise BuiltinExampleReseedError(
@@ -193,15 +208,14 @@ def _reconcile_one(
     # re-hydrated draft round-trips identically.
     dump = desired.model_dump(mode="json", by_alias=True)
 
-    # ``codename`` is UNIQUE, so this matches the one canonical fixture row (or
-    # none). Any stale ``…_2`` duplicate a prior client minted has a different
-    # codename and is left alone — server-side seeding now owns this identity, so
-    # no new duplicates form.
+    # ``codename`` is unique per OWNER, so at most one unowned row matches — the
+    # fixture. Owned rows with this codename are users' projects and are never
+    # touched; with none unowned, the fixture is re-seeded beside them.
     existing = next(
         (
             p
             for p in backend.project_config.list_projects()
-            if p.codename == desired.codename
+            if is_builtin_fixture(p) and p.codename == desired.codename
         ),
         None,
     )

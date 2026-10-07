@@ -326,6 +326,23 @@
           "description": "One cell per source pixel \u2014 native and lossless, but the spatial\nsupport changes when the population product changes. This is the one\nmethod that couples the aggregation support to a source.",
           "title": "Method",
           "type": "string"
+        },
+        "resample_m": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Legacy GHSCI's population grid. When set, the population raster is first\nclipped to the buffered region's bounds (whole source pixels) and resampled\nwith GDAL's ``sum`` onto a lattice of this cell size, in metres, in the\nproject's ``metric_crs`` (the auto-picked UTM zone when that is unset); the\nresampled pixels then become the cells. The total is conserved, but each new\ncell blends several source pixels by approximate coverage, so use it to\nreproduce legacy results, not as an analysis default. Requires\n``value_semantics=\"count\"`` on the population source. Unset (default): the\nsource's own pixels.",
+          "title": "Resample M",
+          "x-ui": {
+            "advanced": true
+          }
         }
       },
       "required": [
@@ -1169,10 +1186,11 @@
     },
     "methodology": {
       "default": "legacy_v0",
-      "description": "Science-methodology version for every derived layer and indicator.\n``legacy_v0`` (default) reproduces the pre-review pipeline exactly and is\nfrozen by parity fixtures. ``v1`` switches on the reviewed corrections\n(symmetric charged connectors with a snap cap, offset unit scaling,\nsmall-component retention, edge-intersection AOI truncation, junction\ndedup, GTFS service-coverage gating, entrance-first open-space access,\nall-origins grid support). Changing it mints NEW indicator result sets \u2014\nthe version is stamped into ``parameters_json`` for non-default versions \u2014\nso v0 and v1 results coexist and old ones are superseded, never mutated.\nResolved to per-behavior switches in ``ghsci.indicators.methodology``.",
+      "description": "Science-methodology version for every derived layer and indicator.\n``legacy_v0`` (default) reproduces the pre-review pipeline exactly and is\nfrozen by parity fixtures. ``v1`` switches on the reviewed corrections\n(symmetric charged connectors with a snap cap, offset unit scaling,\nsmall-component retention, edge-intersection AOI truncation, junction\ndedup, GTFS service-coverage gating, entrance-first open-space access,\nall-origins grid support). ``legacy_v4_16`` reproduces legacy GHSCI\n(global-indicators 4.16) rule by rule, starting from ``legacy_v0``; so far\nthe region's population counts border cells whole and its density is a\nwhole number, as legacy's. Changing\nit mints NEW indicator result sets \u2014\nthe version is stamped into ``parameters_json`` for non-default versions \u2014\nso v0 and v1 results coexist and old ones are superseded, never mutated.\nResolved to per-behavior switches in ``ghsci.indicators.methodology``.",
       "enum": [
         "legacy_v0",
-        "v1"
+        "v1",
+        "legacy_v4_16"
       ],
       "title": "Methodology",
       "type": "string"

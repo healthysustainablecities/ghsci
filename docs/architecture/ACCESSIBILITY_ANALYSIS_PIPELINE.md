@@ -24,8 +24,11 @@ This separation follows four invariants:
    driving, or transit profiles require their corresponding policy rather than
    reinterpreting the pedestrian graph.
 4. **Population weights summaries only.** A regional accessibility mean uses
-   `population_total × analysis_region_overlap_fraction`; a grid result does not
-   read population.
+   `population_total × analysis_region_overlap_fraction` (the share of the cell's
+   people its source pixels put inside the region); a grid result does not read
+   population. A grid cell whose access could not be measured (no usable street
+   origin, under `v1`) has no value, so it is left out of the regional mean rather
+   than counted as residents without access.
 
 The high-resolution/aggregate split is consistent with Liu et al., *A
 Generalized Framework for Measuring Pedestrian Accessibility around the World

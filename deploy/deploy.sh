@@ -91,14 +91,6 @@ if [ -n "$CURRENT" ] && [ -f "$CURRENT/release-manifest.json" ]; then
   fi
 fi
 
-# Host-level, so it lives here rather than in the release: .env is deliberately
-# outside every release directory and survives them all. Add-if-missing, so an
-# operator who set it False is still honoured.
-if ! grep -q '^GHSCI_EXECUTOR__SEED_BUILTIN_EXAMPLES=' "$APP_DIR/.env" 2>/dev/null; then
-  echo "==> Enabling built-in example seeding in .env"
-  echo 'GHSCI_EXECUTOR__SEED_BUILTIN_EXAMPLES=true' >> "$APP_DIR/.env"
-fi
-
 ID="$(date -u +%Y%m%dT%H%M%SZ)-${COMMIT:0:8}"
 
 # Build with the CANDIDATE's builder, not this box's copy — the same rule the

@@ -7,7 +7,8 @@ the network". It reduces inside the search.
 That only stays safe if the reduction is exactly the definition, however the
 sources are chunked and threaded: the reached set of an independent Dijkstra
 (scipy's, on a CSR built separately), the distinct cells of those nodes, and
-``math.fsum(terms) / len(terms)`` bit for bit.
+``math.fsum(terms) / len(terms)`` bit for bit, over the cells holding a value
+in that column (NaN is unknown and skipped there only; NaN when none do).
 """
 
 from __future__ import annotations
@@ -103,15 +104,19 @@ def _definition(
         shape=(n, n),
     ).tocsr()
     directed = isinstance(graph, rx.PyDiGraph)
-    out = np.zeros((len(sources), values.shape[1]))
+    out = np.full((len(sources), values.shape[1]), np.nan)
     for row, source in enumerate(sources):
         distances = dijkstra(csr, directed=directed, indices=source, limit=CUTOFF)
         cells = {
             c for node in np.flatnonzero(distances <= CUTOFF) for c in node_cells[node]
         }
         for column in range(values.shape[1]):
-            if cells:
-                terms = [float(values[c, column]) for c in cells]
+            terms = [
+                float(values[c, column])
+                for c in cells
+                if not math.isnan(values[c, column])
+            ]
+            if terms:
                 out[row, column] = math.fsum(terms) / len(terms)
     return out
 
@@ -141,7 +146,9 @@ def test_every_value_is_the_definition(directed: bool) -> None:
 
     got = _means(graph, sources, node_cells, values)
 
-    assert np.array_equal(got, _definition(graph, sources, node_cells, values))
+    assert np.array_equal(
+        got, _definition(graph, sources, node_cells, values), equal_nan=True
+    )
     assert np.count_nonzero(got[:, 0]) > len(sources) // 2, "fixture reaches little"
 
 
@@ -158,18 +165,41 @@ def test_chunks_and_threads_do_not_change_a_value(
     serial = _means(graph, sources, node_cells, values, max_workers=1)
     threaded = _means(graph, sources, node_cells, values, max_workers=4)
 
-    assert np.array_equal(serial, threaded)
-    assert np.array_equal(serial, _definition(graph, sources, node_cells, values))
+    assert np.array_equal(serial, threaded, equal_nan=True)
+    assert np.array_equal(
+        serial, _definition(graph, sources, node_cells, values), equal_nan=True
+    )
 
 
-def test_a_node_reaching_no_mapped_cell_scores_zero() -> None:
+def test_a_node_reaching_no_mapped_cell_is_unknown_not_zero() -> None:
+    """Nothing reached is no evidence of an empty neighbourhood (legacy returns
+    NaN too); 0 would pull the city's mean and spread of densities down."""
     graph = _grid(6)
     orphan = graph.add_node(None)
     node_cells: list[list[int]] = [[0]] * (graph.num_nodes() - 1) + [[]]
 
     got = _means(graph, [0, orphan], node_cells, np.array([[5.0, 7.0]]))
 
-    assert got.tolist() == [[5.0, 7.0], [0.0, 0.0]]
+    assert got[0].tolist() == [5.0, 7.0]
+    assert np.isnan(got[1]).all()
+
+
+def test_an_unknown_value_is_skipped_in_its_own_column_only() -> None:
+    """A cell whose population is unknown still counts for intersection density:
+    the two columns are averaged over their own known cells."""
+    graph = _grid(4)  # spacing 100 m, CUTOFF 300 m
+    node_cells = [[n] for n in range(graph.num_nodes())]
+    values = np.column_stack(
+        [np.arange(16, dtype=float) * 10.0, np.arange(16, dtype=float)]
+    )
+    values[[1, 4], 0] = np.nan  # two cells next to node 0 with no population
+
+    got = _means(graph, [0], node_cells, values)
+
+    reached = [0, 1, 2, 3, 4, 5, 6, 8, 9, 12]  # within 300 m of node 0
+    population = [values[c, 0] for c in reached if c not in (1, 4)]
+    assert got[0, 0] == math.fsum(population) / len(population)
+    assert got[0, 1] == math.fsum(values[reached, 1]) / len(reached)
 
 
 def test_an_edgeless_graph_reaches_only_itself() -> None:
@@ -233,7 +263,7 @@ def test_the_cached_adjacency_is_rebuilt_when_the_graph_changes() -> None:
 def test_the_density_map_is_read_in_any_order() -> None:
     """``_densities_for_nodes`` turns the node -> cells dict into the kernel's
     CSR: any insertion order, cell ids of any type, and a cell with no density
-    entry contributing zero while still counting toward the divisor."""
+    entry is unknown — left out of the mean and its divisor, never a zero."""
     graph = _grid(12)
     sources = list(range(graph.num_nodes()))
     node_cells, values = _cells(graph.num_nodes(), seed=8)
@@ -254,9 +284,11 @@ def test_the_density_map_is_read_in_any_order() -> None:
         buffer_m=CUTOFF,
     )
 
-    values[::5] = 0.0
+    values[::5] = np.nan
     expected = _definition(graph, sources, node_cells, values)
-    assert got == {n: (row[0], row[1]) for n, row in enumerate(expected.tolist())}
+    assert np.array_equal(
+        np.array([got[n] for n in sources]), expected[sources], equal_nan=True
+    )
 
 
 # ---- the port of math.fsum -------------------------------------------------

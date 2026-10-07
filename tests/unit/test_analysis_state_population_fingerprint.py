@@ -35,6 +35,7 @@ from ghsci.loaders.builtins._raster_grid_canonical import (
 from ghsci.settings.accessibility import AccessScoresConfig, OpenSpaceConfig
 from ghsci.settings.aggregation import (
     CanonicalGridAggregation,
+    NativeGridAggregation,
     RegularGridAggregation,
 )
 from ghsci.settings.population import PopulationConfig
@@ -336,3 +337,30 @@ def test_operator_declared_citation_is_not_flagged() -> None:
     certification = get_population_dataset(f"custom:{digest}")
     assert certification.certification_kind == "operator_declared"
     assert _unverified_citation_warnings(certification) == []
+
+
+@pytest.mark.parametrize(
+    ("aggregation", "moved"),
+    [
+        (RegularGridAggregation(grid_size_m=100.0), True),
+        (CanonicalGridAggregation(method="canonical"), False),
+        (
+            CanonicalGridAggregation(
+                method="canonical", active_grid_name="g1_mollweide_500m"
+            ),
+            True,
+        ),
+        (NativeGridAggregation(method="raster_pixels"), False),
+    ],
+)
+def test_only_grids_whose_cells_hold_several_pixels_are_out_of_date_after_reapportioning(
+    aggregation: Any, moved: bool
+) -> None:
+    """Boundary cells are now apportioned by the share of their people the source
+    pixels put inside the region. Where a cell IS one source pixel the two shares are
+    one number, so only grids whose cells aggregate several pixels changed results,
+    and only those report the revision (as a population change, not a setting)."""
+    config = make_project_config().model_copy(update={"aggregation": aggregation})
+    with_revision = _SERVICE.compute_fingerprints(config)
+    without = _SERVICE.compute_fingerprints(config, population_revisions=False)
+    assert (with_revision.map_layers != without.map_layers) is moved

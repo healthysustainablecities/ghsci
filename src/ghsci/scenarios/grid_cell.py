@@ -2,13 +2,17 @@
 
 A ``feature_add`` delta carries whatever ``attributes_json`` its caller put in it. For
 a ``grid_cell`` that is a problem, because one of those attributes —
-``analysis_region_overlap_fraction`` — is not an opinion. It is a geometric fact about
-the cell and the analysis region, and every regional population number is weighted by
-it. A caller that omitted it would make the aggregation raise; a caller that invented
-one would silently move the city's population.
+``analysis_region_overlap_fraction`` — is not an opinion, and every regional population
+number is weighted by it. On a built grid it is the share of the cell's people that the
+source pixels put inside the region; an added cell has no source pixels, so its share is
+the geometric fact that remains: the fraction of its area inside the analysis region.
+A caller that omitted it would make the aggregation raise; a caller that invented one
+would silently move the city's population.
 
 So the fraction is **derived here, from the geometry, and validated against anything the
-caller supplied**. Then the cell, its fraction and its containment edge are written as
+caller supplied**, together with the other geometric attributes a built cell carries
+(``analysis_region_area_fraction`` and ``area_km2``, which the neighbourhood densities
+divide by). Then the cell, its fraction and its containment edge are written as
 one atomic group — a cell that exists without its edge is invisible to every regional
 aggregate, and an edge without its fraction makes them refuse to compute.
 
@@ -69,9 +73,9 @@ class GridCellScenarioService:
         """
         region = self._analysis_region(scenario_id)
         cell_geom = shapely.wkb.loads(bytes.fromhex(payload["geometry_wkb_hex"]))
-        derived = AnalysisRegionOverlap(
+        (derived,), (area_km2,) = AnalysisRegionOverlap(
             shapely.wkb.loads(bytes.fromhex(region.geometry_wkb_hex))
-        ).fraction(cell_geom)
+        ).evaluate([cell_geom])
 
         attributes = dict(payload.get("attributes_json") or {})
         supplied = attributes.get(ANALYSIS_REGION_OVERLAP_ATTRIBUTE)
@@ -87,6 +91,8 @@ class GridCellScenarioService:
                 "the correct value or omit it."
             )
         attributes[ANALYSIS_REGION_OVERLAP_ATTRIBUTE] = derived
+        attributes["analysis_region_area_fraction"] = derived
+        attributes["area_km2"] = area_km2
 
         cell_id = (
             FeatureId(payload["id"]) if "id" in payload else FeatureId(new_row_id())

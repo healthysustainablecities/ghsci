@@ -136,8 +136,7 @@ ENV PATH="/opt/venv/bin:$PATH" \
     GHSCI_STORAGE__UPLOADS_DIR=/data/uploads \
     GHSCI_LINEAGE__FILE_PATH=/data/lineage \
     GHSCI_SERVER__FRONTEND_DIR=/app/web \
-    GHSCI_SERVER__SERVE_FRONTEND=true \
-    GHSCI_EXECUTOR__SEED_BUILTIN_EXAMPLES=true
+    GHSCI_SERVER__SERVE_FRONTEND=true
 
 # Why each of those matters, since none is guessable from its name:
 #   HOME=/data                  DuckDB caches the spatial extension in
@@ -151,8 +150,6 @@ ENV PATH="/opt/venv/bin:$PATH" \
 #   SERVER__SERVE_FRONTEND      makes a missing SPA a startup failure instead of
 #                               a healthy API with no UI — a difference no
 #                               health check can otherwise see.
-#   EXECUTOR__SEED_BUILTIN_...  seeds the Las Palmas example so a fresh
-#                               container has something to open.
 
 # Created in the image so a fresh NAMED volume inherits ghsci ownership (Docker
 # seeds an empty named volume from the image path, permissions included). A bind

@@ -172,7 +172,8 @@ def test_a_cell_with_no_usable_origin_says_which_kind_of_nothing() -> None:
         )
     )
     by_id = {row.feature_id: row for row in rows}
-    assert by_id[empty].quality_flag == "low_coverage"
+    assert by_id[empty].value is None and by_id[cut_off].value is None
+    assert by_id[empty].quality_flag == "null"
     assert by_id[empty].lineage_json["reason"] == "no_on_network_origins"
     assert by_id[cut_off].lineage_json["reason"] == "origin_unconnected"
 
