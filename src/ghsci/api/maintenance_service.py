@@ -24,6 +24,7 @@ from __future__ import annotations
 import logging
 import shutil
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal, cast
 from uuid import UUID
@@ -33,7 +34,8 @@ from pydantic import BaseModel, ConfigDict
 from ghsci.api.errors import MaintenanceCleanupError, MaintenanceSafetyError
 from ghsci.api.layer_registry import LAYER_REGISTRY
 from ghsci.settings.deployment import DeploymentConfig
-from ghsci.storage.interfaces.backend import ProjectBackend
+from ghsci.storage.ids import ProjectId
+from ghsci.storage.interfaces.backend import GlobalBackend, ProjectBackend
 from ghsci.uploads import user_uploads_root
 
 _log = logging.getLogger("ghsci.api.maintenance")
@@ -629,6 +631,28 @@ def repair_curated_integrity(project_backend: ProjectBackend) -> CuratedIntegrit
     project_backend.observation.retire_current_for_retired_features()
     project_backend.feature_relationship.retire_current_for_retired_features()
     return audit_curated_integrity(project_backend)
+
+
+def reset_project_data(
+    backend: GlobalBackend, plane: Any | None, project_id: ProjectId
+) -> None:
+    """Wipe one project's data, keep its config, and stop serving the wiped phases.
+
+    The one reset both ``POST /projects/{id}/reset`` and the built-in example
+    drift reconcile run. The backend wipe is only half of it: without the
+    invalidation the current publications still point at data that is gone,
+    and Analysis reads those phases as current. The invalidation runs only
+    after the wipe succeeds, so a refused wipe (``ProjectInUseError``) keeps
+    serving data that is still there.
+    """
+    backend.reset_project(project_id)
+    if plane is None:
+        return
+    now = datetime.now(UTC)
+    for phase_key in ("data_preparation", "indicator_computation"):
+        plane.phase_output.invalidate_current(
+            str(project_id), "", phase_key, now=now, reason="project_reset"
+        )
 
 
 # ---- Per-project disk reclaim (retention + tiles + compaction) --------------

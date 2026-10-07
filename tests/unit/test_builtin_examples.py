@@ -225,6 +225,8 @@ def test_reconcile_resets_data_when_config_drifted(tmp_path: Path) -> None:
     # A "previous version" of the example: same codename, different hash.
     # Provenance comes from the workflow publication chain, so the drift is a
     # published data-preparation output whose workflow pins the OLD snapshot.
+    # The legacy run row stays as the wipe tripwire — ``reset_project``
+    # deletes runs, so ``latest_succeeded`` observes it.
     old = las_palmas_template().model_copy(update={"target_year": 2020})
     assert hash_project_config(old)[1] != _example_hash()
 
@@ -336,6 +338,39 @@ def test_strict_reseed_does_not_count_a_users_copy(
 
         with pytest.raises(BuiltinExampleReseedError, match="missing"):
             reconcile_builtin_examples(backend, strict=True)
+
+
+def test_drift_reset_stops_serving_the_build_and_is_not_repeated(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The wipe must take the serving projection with it. Left current, Analysis
+    # reads the wiped phases as current, and the drift check keeps reading the
+    # old publication's hash — wiping the fixture again on every boot.
+    old = las_palmas_template().model_copy(update={"target_year": 2020})
+
+    with duckdb_backend(tmp_path) as backend:
+        pid = _seed_applied_project(backend, old)
+        resets: list[ProjectId] = []
+        wipe = backend.reset_project
+
+        def _counting_reset(project_id: ProjectId) -> None:
+            resets.append(project_id)
+            wipe(project_id)
+
+        monkeypatch.setattr(backend, "reset_project", _counting_reset)
+        plane = SqliteControlPlane(tmp_path / "control.sqlite")
+        try:
+            _publish_build(plane, backend, pid, old)
+
+            reconcile_builtin_examples(backend, plane)
+            assert resets == [pid]
+            state = plane.phase_output.get_current(str(pid), "", "data_preparation")
+            assert state is None or state.stale_since is not None
+
+            reconcile_builtin_examples(backend, plane)  # the next boot
+            assert resets == [pid]
+        finally:
+            plane.close()
 
 
 def test_example_codename_is_delete_protected() -> None:

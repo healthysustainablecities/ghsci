@@ -14,7 +14,7 @@ existing run rather than starting a new one.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any, Literal
 from uuid import UUID
 
@@ -30,6 +30,7 @@ from ghsci.api.maintenance_service import (
     CuratedIntegrityAudit,
     audit_curated_integrity,
     repair_curated_integrity,
+    reset_project_data,
 )
 from ghsci.api.pagination import (
     PageEnvelope,
@@ -299,14 +300,7 @@ async def reset_project(project_id: UUID, request: Request) -> Response:
 
     def _reset() -> None:
         assert_not_busy(request, project_id)
-        request.app.state.backend.reset_project(ProjectId(project_id))
-        # Everything material was wiped; the projection follows.
-        if plane is not None:
-            now = datetime.now(UTC)
-            for phase_key in ("data_preparation", "indicator_computation"):
-                plane.phase_output.invalidate_current(
-                    str(project_id), "", phase_key, now=now, reason="project_reset"
-                )
+        reset_project_data(request.app.state.backend, plane, ProjectId(project_id))
 
     await request.app.state.db_gate.run(_reset, label="projects:reset")
     return Response(status_code=status.HTTP_204_NO_CONTENT)
