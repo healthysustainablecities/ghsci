@@ -1798,3 +1798,60 @@ def test_provenance_names_a_neighbour_that_had_no_raster() -> None:
         "WorldPop publishes no raster for VAT: its part of the region reads as "
         "unpopulated"
     ]
+
+
+@pytest.mark.unit
+def test_a_fetch_certifies_only_the_dataset_it_fetched() -> None:
+    """A fetch proves the raster is the product it fetched, nothing else: the upload
+    preset (GHS-POP) given a WorldPop fetch is WorldPop data, and must not be cited
+    as GHS-POP on the grids that read any raster."""
+    from uuid import uuid4
+
+    from ghsci.loaders.builtins.raster_grid import (
+        RasterGridLoader,
+        RasterGridLoaderParams,
+    )
+
+    def params(dataset_id: str) -> Any:
+        return RasterGridLoaderParams.model_validate(
+            {
+                "source_path": "unused.tif",
+                "feature_type_id": str(uuid4()),
+                "dataset_id": dataset_id,
+                "fetch_resolved": {
+                    "provider": "worldpop",
+                    "variant": "constrained",
+                    "year": 2026,
+                    "release": "R2025A (2015-2030)",
+                    "dataset_id": "worldpop_r2025a",
+                    "projection": None,
+                },
+            }
+        )
+
+    assert RasterGridLoader._certified(params("worldpop_r2025a"), None)
+    assert not RasterGridLoader._certified(params("ghs_pop_2023a"), None)
+
+
+@pytest.mark.unit
+def test_every_builtin_dataset_is_cited_with_its_doi_and_its_preset_agrees() -> None:
+    """Each run records the citation of the dataset it was certified as. The WorldPop
+    preset used to cite a DOI that does not exist (10.5258/SOTON/WP00803); the
+    certifications now carry DataCite's records, and the presets quote the same."""
+    from ghsci.catalog.presets import preset_registry
+    from ghsci.loaders.builtins._population_dataset_registry import (
+        get_population_dataset,
+    )
+
+    for dataset_id in (
+        "ghs_pop_2023a",
+        "ghsl_ghs_pop_r2023a",
+        "worldpop_r2025a",
+        "worldpop_unadj_2000_2020",
+    ):
+        citation = get_population_dataset(dataset_id).citation
+        assert citation is not None and "doi:10." in citation, dataset_id
+    for preset_id in ("ghs_pop_2023a", "ghsl_ghs_pop_r2023a", "worldpop_r2025a"):
+        assert preset_registry.get(preset_id).metadata.citations == [
+            get_population_dataset(preset_id).citation
+        ], preset_id

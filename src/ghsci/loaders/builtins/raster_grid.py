@@ -952,7 +952,9 @@ class RasterGridLoader:
         if params.dataset_id is None:
             return False
         if params.fetch_resolved is not None:
-            return True
+            # The fetch proves only the product it fetched: a preset naming another
+            # dataset (an upload preset given a WorldPop fetch) is not that dataset.
+            return params.dataset_id == params.fetch_resolved["dataset_id"]
         if params.dataset_id.startswith("custom:"):
             return (
                 source_content_sha256 is not None
