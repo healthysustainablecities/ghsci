@@ -80,7 +80,8 @@ a different integer), and every cell blends several source pixels. It requires
 The grid is half of legacy's population figures. Legacy's region population counts every
 cell that touches the region whole, where ghsci counts each border cell's share inside
 the region. `methodology: legacy_v4_16` switches the region statistics to legacy's rule. With
-the grid above and `round_value: true`, Las Palmas then gives legacy's 379,235 people.
+the grid above and `round_value: true`, Las Palmas then gives legacy's 379,235 people and
+10,192 people per km².
 
 ## Access (2026)
 

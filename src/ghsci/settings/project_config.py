@@ -127,7 +127,8 @@ class ProjectConfig(BaseModel):
     dedup, GTFS service-coverage gating, entrance-first open-space access,
     all-origins grid support). ``legacy_v4_16`` reproduces legacy GHSCI
     (global-indicators 4.16) rule by rule, starting from ``legacy_v0``; so far
-    the region's population counts border cells whole, as legacy does. Changing
+    the region's population counts border cells whole and its density is a
+    whole number, as legacy's. Changing
     it mints NEW indicator result sets —
     the version is stamped into ``parameters_json`` for non-default versions —
     so v0 and v1 results coexist and old ones are superseded, never mutated.

@@ -132,5 +132,6 @@ def test_legacy_v4_16_is_legacy_v0_plus_the_rules_aligned_so_far() -> None:
     assert differences == {
         "version": "legacy_v4_16",
         "population_border_cells": "whole",
+        "population_density_integer": True,
     }
     assert resolve_methodology("v1").population_border_cells == "share"

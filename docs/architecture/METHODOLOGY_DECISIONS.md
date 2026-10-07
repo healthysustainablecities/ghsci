@@ -408,7 +408,10 @@ region's boundary cuts by the share of its people inside the region (its
 `analysis_region_overlap_fraction`). The methodology version `legacy_v4_16`, which
 reproduces legacy GHSCI (global-indicators 4.16), counts every cell that touches the
 region with all its people instead: the policy field `population_border_cells`,
-`"share"` in `legacy_v0` and `v1`, `"whole"` in `legacy_v4_16`.
+`"share"` in `legacy_v0` and `v1`, `"whole"` in `legacy_v4_16`. That version also
+reports the density as a whole number (`population_density_integer`), because legacy
+stores "Population per sqkm" in an integer column; that is a storage artefact, kept
+only so the figures match.
 
 **Why.** A region's population is the people who live inside it. A border cell's
 people are partly outside, and counting them whole adds those to the region. The
@@ -429,7 +432,9 @@ total by the region's exact area, so its density is inflated by the same excess.
   legacy's 379,235: the 739 border cells hold 4,313 people who live outside the
   region (+1.15%);
 - on the source product's own pixels, counting by share gives 375,998 (the exact
-  apportioning of the source) and counting whole 379,222 (+0.86%).
+  apportioning of the source) and counting whole 379,222 (+0.86%);
+- under `legacy_v4_16`, on legacy's grid built by ghsci (`resample_m`), the run gives
+  legacy's 379,235 people and 10,192 people per km² exactly.
 
 `harness/pop_border.py` in the parity workspace computes these.
 

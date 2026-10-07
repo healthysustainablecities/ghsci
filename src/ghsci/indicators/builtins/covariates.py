@@ -239,14 +239,21 @@ def compute_pop_per_sqkm(
     total = _region_population_total(inputs, region_feat, border_cells=border_cells)
     if total is None:
         return
+    density = total / area_km2
+    lineage: dict[str, str] = {
+        "method": "geodesic_area_via_pyproj_Geod_WGS84",
+        **_population_boundary_lineage(border_cells),
+    }
+    if ctx.methodology.population_density_integer:
+        # Legacy stores the density in an integer column; PostgreSQL's cast rounds
+        # half to even, as Python's round does.
+        density = float(round(density))
+        lineage["rounding"] = "whole_number_half_to_even"
     yield IndicatorResultRow(
         feature_id=region_feat.id,
-        value=total / area_km2,
+        value=density,
         quality_flag="ok",
-        lineage_json={
-            "method": "geodesic_area_via_pyproj_Geod_WGS84",
-            **_population_boundary_lineage(border_cells),
-        },
+        lineage_json=lineage,
     )
 
 

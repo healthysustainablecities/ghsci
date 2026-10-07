@@ -14,9 +14,10 @@ Add the line on the day the build ships, not later.
   (global-indicators 4.16) rule by rule. Its first rule: the region's population
   and population density count every grid cell that touches the region with all
   its people, as legacy's "Population estimate" does, where the other versions
-  count each border cell's share inside the region. With the legacy population
-  grid (`resample_m`) and rounding, Las Palmas gives legacy's 379,235 people
-  exactly. The version is chosen in Settings › General. Existing projects are
+  count each border cell's share inside the region; the density is reported as a
+  whole number, as legacy stores it. With the legacy population grid
+  (`resample_m`) and rounding, Las Palmas gives legacy's 379,235 people and
+  10,192 people per km² exactly. The version is chosen in Settings › General. Existing projects are
   unchanged.
 
 - Legacy GHSCI's population grid can be built inside ghsci. Under

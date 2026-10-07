@@ -631,7 +631,9 @@ def test_legacy_methodology_counts_border_cells_whole() -> None:
     (legacy,) = compute_region_population(_ctx("legacy_v4_16"), inputs, None)
     (legacy_density,) = compute_pop_per_sqkm(_ctx("legacy_v4_16"), inputs, None)
     assert legacy.value == 2000.0
-    assert legacy_density.value == pytest.approx(2000.0 / area)
+    # ... and, as legacy stores it, the density is a whole number.
+    assert legacy_density.value == round(2000.0 / area)
+    assert legacy_density.lineage_json["rounding"] == "whole_number_half_to_even"
     assert legacy.lineage_json["population_boundary_method"] == (
         "whole_cells_touching_region"
     )
@@ -640,7 +642,10 @@ def test_legacy_methodology_counts_border_cells_whole() -> None:
     )
     for version in ("legacy_v0", "v1"):
         (share,) = compute_region_population(_ctx(version), inputs, None)
+        (density,) = compute_pop_per_sqkm(_ctx(version), inputs, None)
         assert share.value == pytest.approx(1300.0)
+        assert density.value == pytest.approx(1300.0 / area)
+        assert "rounding" not in density.lineage_json
 
 
 def test_whole_border_cells_still_refuse_a_missing_population() -> None:

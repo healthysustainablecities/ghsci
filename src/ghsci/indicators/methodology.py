@@ -116,6 +116,11 @@ class MethodologyPolicy:
     with the cell size, so it is the legacy-parity rule only
     (``docs/architecture/METHODOLOGY_DECISIONS.md``, "A region's population
     counts its border cells by share")."""
+    population_density_integer: bool
+    """Report the region's population density (``pop_per_sqkm``) as a whole number,
+    rounded half to even, as legacy GHSCI stores "Population per sqkm" in an
+    integer column (``_04``). Legacy parity only: the rounding is a storage
+    artefact, not a measurement."""
 
 
 _POLICIES: dict[str, MethodologyPolicy] = {
@@ -133,6 +138,7 @@ _POLICIES: dict[str, MethodologyPolicy] = {
         open_space_entry_interval_m=20.0,
         open_space_network_gate_m=30.0,
         population_border_cells="share",
+        population_density_integer=False,
     ),
     "v1": MethodologyPolicy(
         version="v1",
@@ -163,10 +169,11 @@ _POLICIES: dict[str, MethodologyPolicy] = {
         open_space_entry_interval_m=20.0,
         open_space_network_gate_m=30.0,
         population_border_cells="share",
+        population_density_integer=False,
     ),
     # Legacy GHSCI 4.16, built from legacy_v0 one measured rule at a time (see the
     # module docstring). Aligned so far: the region's population counts border
-    # cells whole.
+    # cells whole, and its density is a whole number.
     "legacy_v4_16": MethodologyPolicy(
         version="legacy_v4_16",
         connector_charging=False,
@@ -181,6 +188,7 @@ _POLICIES: dict[str, MethodologyPolicy] = {
         open_space_entry_interval_m=20.0,
         open_space_network_gate_m=30.0,
         population_border_cells="whole",
+        population_density_integer=True,
     ),
 }
 
