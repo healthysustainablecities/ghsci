@@ -139,28 +139,35 @@ def _worldpop_like(path: Path) -> Path:
 
 def _allocate(
     tmp_path: Path, raster: Path, dataset_id: str
-) -> tuple[dict[str, float], dict[str, float], Any]:
-    """``(value by cell, region overlap by cell, allocation manifest)`` through the loader."""
+) -> tuple[dict[str, float], dict[str, float], dict[str, float], Any]:
+    """``(value, population share inside the region, area fraction inside it, allocation
+    manifest)`` by cell, through the loader."""
     params = _canonical_params(raster, dataset_id=dataset_id)
     batch = RasterGridLoader().derive(
         _ctx(tmp_path, params), {"region": _region_upstream(box(*_AOI))}
     )
     ref = {f.id: f.source_record_ref for f in batch.features}
-    overlap = {
+    share = {
         f.source_record_ref: f.attributes_json["analysis_region_overlap_fraction"]
+        for f in batch.features
+    }
+    area = {
+        f.source_record_ref: f.attributes_json["analysis_region_area_fraction"]
         for f in batch.features
     }
     value = {
         ref[o.feature_id]: float(o.value_numeric or 0.0) for o in batch.observations
     }
-    return value, overlap, batch.details_json["allocation_manifest"]
+    return value, share, area, batch.details_json["allocation_manifest"]
 
 
 def test_two_native_products_are_allocated_by_one_method(tmp_path: Path) -> None:
     ghsl = _ghsl_like(tmp_path / "ghsl.tif")
     worldpop = _worldpop_like(tmp_path / "worldpop.tif")
-    g_value, g_overlap, g_manifest = _allocate(tmp_path, ghsl, "ghs_pop_2023a")
-    w_value, w_overlap, w_manifest = _allocate(tmp_path, worldpop, "worldpop_r2025a")
+    g_value, g_share, g_area, g_manifest = _allocate(tmp_path, ghsl, "ghs_pop_2023a")
+    w_value, w_share, w_area, w_manifest = _allocate(
+        tmp_path, worldpop, "worldpop_r2025a"
+    )
 
     # Which path each took is the product's own grid, not a different method.
     assert g_manifest["audit"]["allocation_path"] == "aligned_block_sum"
@@ -172,15 +179,20 @@ def test_two_native_products_are_allocated_by_one_method(tmp_path: Path) -> None
     assert w_manifest["audit"]["relative_error"] < 1e-8
 
     # The lattice belongs to the grid, not to the dataset: the same cells, the same ids,
-    # the same share of each inside the region.
+    # the same share of each cell's AREA inside the region. The share of its PEOPLE
+    # inside is a property of the product, measured on its own pixels: GHS-POP's 100 m
+    # pixels are the cells, so there it is the area share; WorldPop's 3" pixels are
+    # not, so a boundary cell's people sit where those pixels put them.
     assert set(g_value) == set(w_value)
-    assert g_overlap == w_overlap
+    assert g_area == w_area
+    assert g_share == g_area
+    assert w_share != w_area
 
     # Both agree with the field's true integral over the region (what each product is
     # an estimate of), well inside what the two products' own discretisation costs.
     true_total = _true_region_total()
-    g_total = sum(g_value[k] * g_overlap[k] for k in g_value)
-    w_total = sum(w_value[k] * w_overlap[k] for k in w_value)
+    g_total = sum(g_value[k] * g_share[k] for k in g_value)
+    w_total = sum(w_value[k] * w_share[k] for k in w_value)
     # Measured -0.02% and -0.04%: what is left is the boundary cells' uniform share.
     assert g_total == pytest.approx(true_total, rel=0.002)
     assert w_total == pytest.approx(true_total, rel=0.002)

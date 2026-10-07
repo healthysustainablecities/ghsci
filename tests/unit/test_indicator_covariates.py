@@ -254,7 +254,7 @@ def test_pop_per_sqkm_weights_boundary_cells_by_coverage() -> None:
     # (the 5 % sliver silently dropped).
     assert rows[0].value == pytest.approx(1350.0 / area_km2)
     assert rows[0].lineage_json["population_boundary_method"] == (
-        "geodesic_fractional_cell_coverage"
+        "source_pixel_population_share"
     )
 
 

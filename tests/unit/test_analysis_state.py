@@ -367,7 +367,7 @@ def test_a_fetch_revision_alone_is_not_reported_as_a_settings_change(
     service = _service(
         plane, stored_results={"walkability"}, draft=config.model_dump(mode="json")
     )
-    before_revision = service.compute_fingerprints(config, fetch_revision=False)
+    before_revision = service.compute_fingerprints(config, population_revisions=False)
     assert service.compute_fingerprints(config).map_layers != before_revision.map_layers
     workflow = _workflow(plane)
     _publish(plane, workflow.id, DATA, before_revision.map_layers, position=100)

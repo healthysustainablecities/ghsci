@@ -7,6 +7,7 @@ GhsPopLoader tests so regressions surface quickly.
 
 from __future__ import annotations
 
+import math
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -1170,6 +1171,53 @@ def test_metric_regular_full_cell_population_is_invariant_to_buffer(
         assert tight[ref][1] == pytest.approx(none[ref][1], abs=1e-12), ref
     # And at least one of them is a genuine boundary cell, or this proves nothing.
     assert any(0.0 < none[ref][1] < 1.0 for ref in shared)
+
+
+@pytest.mark.unit
+def test_metric_regular_boundary_cells_bring_the_people_their_pixels_put_inside(
+    tmp_path: Path,
+) -> None:
+    """A fishnet cell straddling the region boundary brings the share of its people
+    that the SOURCE PIXELS put inside the region, not its area share. Here everyone
+    lives in the western half of the raster and the region is exactly that half, so
+    the region holds all 400 people whatever the fishnet; by area, the cells across
+    the boundary would have dropped some of them."""
+    src_tif = tmp_path / "ras.tif"
+    pixels = np.zeros((8, 8), dtype="float32")  # lon -2..6, lat -2..6: room for cells
+    pixels[3:5, 2:4] = 100.0  # lon 0..2, lat 1..3: 4 pixels x 100 people
+    _make_synthetic_raster(src_tif, pixels=pixels, origin=(-2.0, 6.0))
+    region = box(0.0, 1.0, 2.0, 3.0)
+    p = RasterGridLoaderParams(
+        source_path=str(src_tif),
+        feature_type_id=str(uuid4()),
+        attribute_key="population_total",
+        unit="people",
+        nodata_policy="zero",
+        grid_method="metric_regular",
+        value_semantics="count",
+        grid_size_m=150_000.0,  # cells straddle lon 2 at an offset from the pixels
+        grid_crs="EPSG:3857",  # axis-aligned with lon/lat: exact edges both ways
+    )
+    batch = RasterGridLoader().derive(
+        _make_ctx(p.model_dump(), tmp_path), {"region": _make_region_upstream(region)}
+    )
+    population = {o.feature_id: o.value_numeric or 0.0 for o in batch.observations}
+    by_share = math.fsum(
+        population[f.id] * f.attributes_json["analysis_region_overlap_fraction"]
+        for f in batch.features
+    )
+    by_area = math.fsum(
+        population[f.id] * f.attributes_json["analysis_region_area_fraction"]
+        for f in batch.features
+    )
+    straddling = [
+        f
+        for f in batch.features
+        if 0.0 < f.attributes_json["analysis_region_area_fraction"] < 1.0
+    ]
+    assert straddling, "no cell straddles the boundary, so this proves nothing"
+    assert by_share == pytest.approx(400.0, rel=1e-6)
+    assert abs(by_area - 400.0) > 1.0
 
 
 @pytest.mark.unit

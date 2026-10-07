@@ -24,11 +24,13 @@ feature (``source_record_ref == REGION_SOURCE_RECORD_REF``) and clips:
 
 - ``pop_per_sqkm`` iterates the **containment set** — the grid cells with an edge to
   the unbuffered region (same edge Family 5 uses) — and weights each one's
-  ``population_total`` by its ``analysis_region_overlap_fraction``. Membership excludes
-  buffer-only cells; the fraction then apportions a boundary cell's *modelled*
-  population rather than admitting or rejecting the whole cell. No geometric clip
-  needed. Under a methodology whose ``population_border_cells`` is ``"whole"``
-  (``legacy_v4_16``) every contained cell counts whole instead, legacy GHSCI's rule. Driving the loop from the edges rather than from the observations is what
+  ``population_total`` by its ``analysis_region_overlap_fraction`` (the share of its
+  people the source pixels put inside the region). Membership excludes buffer-only
+  cells; the fraction then apportions a boundary cell's *modelled* population rather
+  than admitting or rejecting the whole cell. No geometric clip needed. Under a
+  methodology whose ``population_border_cells`` is ``"whole"`` (``legacy_v4_16``)
+  every contained cell counts whole instead, legacy GHSCI's rule. Driving the loop
+  from the edges rather than from the observations is what
   lets a contained cell with a missing population be *seen*, and refused, instead of
   silently dropping out of the sum.
 - ``intersection_count`` / ``intersections_per_sqkm`` / ``urban_sample_point_count``
@@ -54,6 +56,7 @@ from pydantic import BaseModel, ConfigDict, PositiveFloat
 from ghsci.indicators._artifact_cache import RunScopedArtifactCache
 from ghsci.indicators._weights import (
     ANALYSIS_REGION_OVERLAP_ATTRIBUTE,
+    BOUNDARY_APPORTIONING_LINEAGE,
     effective_population_weight,
     validated_multiplier,
     validated_population_weight,
@@ -179,12 +182,7 @@ def _population_boundary_lineage(border_cells: str) -> dict[str, str]:
             "population_boundary_method": "whole_cells_touching_region",
             "boundary_allocation_assumption": "none_border_cells_counted_whole",
         }
-    return {
-        "population_boundary_method": "geodesic_fractional_cell_coverage",
-        "boundary_allocation_assumption": (
-            "uniform_population_distribution_within_analysis_grid_cell"
-        ),
-    }
+    return dict(BOUNDARY_APPORTIONING_LINEAGE)
 
 
 # ---- pop_per_sqkm ---------------------------------------------------
@@ -194,11 +192,11 @@ def _population_boundary_lineage(border_cells: str) -> dict[str, str]:
     slug="pop_per_sqkm",
     name="Regional population density",
     description=(
-        "Analysis-region population density in people/km²: the coverage-weighted sum "
-        "of grid-cell population — each cell's population_total times its "
-        "analysis_region_overlap_fraction — divided by the region's geodesic area. A "
-        "cell straddling the boundary contributes its estimated population share under "
-        "the documented uniform-within-cell allocation assumption; the fraction "
+        "Analysis-region population density in people/km²: the sum of grid-cell "
+        "population — each cell's population_total times its "
+        "analysis_region_overlap_fraction, the share of its people that the source "
+        "pixels put inside the region — divided by the region's geodesic area. The "
+        "share assumes population is uniform only within a source pixel; it "
         "apportions the cell's modelled population, it does not locate residents."
     ),
     category="population",
@@ -526,11 +524,13 @@ def compute_region_area_sqkm(
     slug="region_population",
     name="Regional population estimate",
     description=(
-        "Modelled population inside the unbuffered analysis region: the "
-        "coverage-weighted sum of grid-cell ``population_total`` — each cell's "
-        "population times its ``analysis_region_overlap_fraction`` — so a boundary "
-        "cell contributes only the people who live inside the region (legacy "
-        "``Population estimate``). Equals ``pop_per_sqkm × region_area_sqkm``."
+        "Modelled population inside the unbuffered analysis region: the sum of "
+        "grid-cell ``population_total`` — each cell's population times its "
+        "``analysis_region_overlap_fraction``, the share of its people that the "
+        "source pixels put inside the region — so a boundary cell contributes only "
+        "the people who live inside the region, and the total is the same at every "
+        "grid grain (legacy ``Population estimate``). Equals ``pop_per_sqkm × "
+        "region_area_sqkm``."
     ),
     category="population",
     version="1",

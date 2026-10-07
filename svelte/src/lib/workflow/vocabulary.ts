@@ -177,7 +177,7 @@ export const REASONS: Record<ReasonCode, string> = {
 	missing_indicator_results: 'No indicator results have been computed yet',
 	settings_changed: 'A project setting changed',
 	region_changed: 'The study area changed',
-	population_source_changed: 'The population source changed',
+	population_source_changed: 'The population data was updated',
 	indicator_settings_changed: 'The indicator settings changed',
 	upstream_output_changed: 'An earlier step produced new output',
 	previous_run_failed: 'The previous run stopped before finishing'
