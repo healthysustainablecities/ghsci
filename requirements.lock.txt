@@ -1431,9 +1431,9 @@ pyyaml==6.0.3 \
     #   ghsci
     #   openlineage-python
     #   uvicorn
-quackosm==0.18.1 \
-    --hash=sha256:2d064562a5ec74a647e8e213eab705d778e164e717f8a0e4f925b78ad203f553 \
-    --hash=sha256:d82dfae34e94f368398750246c1dd320f48e76b6c6e379f8e334958c06633958
+quackosm==0.18.2 \
+    --hash=sha256:e8fa8dfdb9fc699cd8014dd9d5765fdc3796f79918cdad514cd3ce83bbf46377 \
+    --hash=sha256:ed8efd2e0367acb486b28dfb7e9af9cdbf5dccf1fa7674136084befd196ba20c
     # via ghsci
 rasterio==1.5.2 \
     --hash=sha256:0278c967ca3e95677add4cefa635baae4596fab17f42b5562da43cf1e71162dd \
