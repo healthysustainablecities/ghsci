@@ -254,7 +254,7 @@ def test_pop_per_sqkm_weights_boundary_cells_by_coverage() -> None:
     # (the 5 % sliver silently dropped).
     assert rows[0].value == pytest.approx(1350.0 / area_km2)
     assert rows[0].lineage_json["population_boundary_method"] == (
-        "geodesic_fractional_cell_coverage"
+        "source_pixel_population_share"
     )
 
 
@@ -646,6 +646,25 @@ def test_legacy_methodology_counts_border_cells_whole() -> None:
         assert share.value == pytest.approx(1300.0)
         assert density.value == pytest.approx(1300.0 / area)
         assert "rounding" not in density.lineage_json
+
+
+def test_whole_border_cells_count_a_touching_cell_whose_people_live_outside() -> None:
+    """A cell is in the containment set because it touches the region (a positive
+    area share), but its share of the region's population can be 0: its pixels
+    put all its people outside. Legacy still counts such a cell whole."""
+    region = _feat(
+        "region", sg.box(0, 0, 0.01, 0.01), source_record_ref=REGION_SOURCE_RECORD_REF
+    )
+    inside, touching = uuid4(), uuid4()
+    inputs: dict[str, Any] = {
+        "region": [region],
+        "pop": {inside: 1000.0, touching: 500.0},
+        "cell_overlap": {region.id: {inside: 1.0, touching: 0.0}},
+    }
+    (legacy,) = compute_region_population(_ctx("legacy_v4_16"), inputs, None)
+    (share,) = compute_region_population(_ctx("legacy_v0"), inputs, None)
+    assert legacy.value == 1500.0
+    assert share.value == 1000.0
 
 
 def test_whole_border_cells_still_refuse_a_missing_population() -> None:

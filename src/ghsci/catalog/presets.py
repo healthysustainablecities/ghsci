@@ -85,9 +85,10 @@ for _preset in (
             title="Global Human Settlement Population (GHS-POP) 2023A",
             short_name="GHS-POP",
             citations=[
-                "Schiavina M., Freire S., MacManus K. (2023). "
-                "GHS-POP R2023A — GHS population grid multitemporal. "
-                "European Commission, Joint Research Centre (JRC).",
+                "Schiavina M., Freire S., MacManus K. (2023): GHS-POP R2023A "
+                "- GHS population grid multitemporal (1975-2030). European "
+                "Commission, Joint Research Centre (JRC). "
+                "doi:10.2905/2FF68A52-5B5B-4A22-8F40-C41DA8332CFE",
             ],
             attribution="© European Commission JRC",
             license="CC-BY-4.0",
@@ -110,9 +111,12 @@ for _preset in (
         # to the 2000-2020 product (R2025A has no unconstrained 100 m).
         #
         # nodata_policy="zero": WorldPop's per-country population-count rasters carry
-        # NoData outside the country's mapped land area (sea, and beyond the national
-        # boundary), which is unpopulated by construction rather than unmeasured.
-        # Cited: WorldPop Global High Resolution Population Denominators, R2025A.
+        # NoData wherever they place nobody: the sea, the ground beyond the national
+        # boundary, and (in the constrained product) every unsettled pixel on land:
+        # Spain's file holds a value in 2.8% of its pixels. Unpopulated by
+        # construction rather than unmeasured.
+        # Cited as the constrained R2025A release (DOI 10.5258/SOTON/WP00839); an
+        # unconstrained run is certified and cited as the 2000-2020 release instead.
         default_params={
             "dataset_id": "worldpop_r2025a",
             "value_semantics": "count",
@@ -123,8 +127,13 @@ for _preset in (
             title="WorldPop Global Population (R2025A, 100 m)",
             short_name="WorldPop",
             citations=[
-                "WorldPop (www.worldpop.org). Global High Resolution Population "
-                "Denominators Project. https://dx.doi.org/10.5258/SOTON/WP00803",
+                "Bondarenko M., Priyatikanto R., Tejedor Garavito N., Zhang "
+                "W., McKeen T., Cunningham A., Woods T., Hilton J., Cihan D., "
+                "Nosatiuk B., Brinkhoff T., Tatem A., Sorichetta A. (2025): "
+                "Constrained estimates of 2015-2030 total number of people "
+                "per grid square at a resolution of 3 arc (approximately 100m "
+                "at the equator) R2025A version v1. University of "
+                "Southampton. doi:10.5258/SOTON/WP00839",
             ],
             attribution="© WorldPop, University of Southampton",
             license="CC-BY-4.0",
@@ -159,9 +168,10 @@ for _preset in (
             title="GHSL GHS-POP R2023A (100 m)",
             short_name="GHS-POP",
             citations=[
-                "Schiavina M., Freire S., MacManus K. (2023). "
-                "GHS-POP R2023A — GHS population grid multitemporal. "
-                "European Commission, Joint Research Centre (JRC).",
+                "Schiavina M., Freire S., MacManus K. (2023): GHS-POP R2023A "
+                "- GHS population grid multitemporal (1975-2030). European "
+                "Commission, Joint Research Centre (JRC). "
+                "doi:10.2905/2FF68A52-5B5B-4A22-8F40-C41DA8332CFE",
             ],
             attribution="© European Commission JRC",
             license="CC-BY-4.0",

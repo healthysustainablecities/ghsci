@@ -21,6 +21,7 @@ from ghsci.loaders.builtins._grid_allocation import (
     MAX_MATERIALIZED_GRID_CELLS,
     allocate_off_frame,
     estimate_retained_cells,
+    population_shares,
 )
 from ghsci.loaders.builtins._grid_candidates import intersecting_grid_cells
 from ghsci.loaders.builtins._grid_registry import GridDefinition
@@ -70,8 +71,9 @@ def emit_metric_regular_grid_columnar(
     grid-grain density, which divides by the **full** cell's area.
 
     Boundary treatment therefore lives entirely downstream, in
-    ``analysis_region_overlap_fraction``: full-cell value here, fractional weight
-    there.
+    ``analysis_region_overlap_fraction``: full-cell value here, and there the share
+    of the cell's population inside the region, measured on the source pixels
+    (``_grid_allocation.population_shares``), never assumed even across the cell.
 
     The lattice is anchored to the fixed numeric origin ``(0, 0)`` of ``grid_crs``, so
     a cell's identity depends only on ``grid_crs`` and ``grid_size_m``. Anchoring it to
@@ -200,6 +202,15 @@ def emit_metric_regular_grid_columnar(
             record_refs=record_refs,
             source_profile=source_profile,
         )
+        shares = population_shares(
+            cells_4326,
+            analysis_fractions,
+            allocations,
+            region_4326=overlap.region,
+            src=src,
+            params=params,
+            source_profile=source_profile,
+        )
     return emit_grid_cells_columnar(
         ctx,
         params,
@@ -235,6 +246,7 @@ def emit_metric_regular_grid_columnar(
             }
             for allocation in allocations
         ],
+        population_shares=shares,
     )
 
 

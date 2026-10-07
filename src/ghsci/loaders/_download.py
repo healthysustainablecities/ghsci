@@ -68,6 +68,18 @@ def atomic_write(dest: Path, write_fn: Callable[[Path], object]) -> None:
         part.unlink(missing_ok=True)
 
 
+class DownloadHTTPError(RuntimeError):
+    """A download the server answered with a status other than 200.
+
+    ``status_code`` lets a caller tell "this file does not exist" (404, final) from a
+    failure worth surfacing (a 5xx, a refusal): a fetch that mosaics optional pieces
+    may skip the first and must never skip the second."""
+
+    def __init__(self, message: str, *, status_code: int) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+
+
 def download_to_file(
     url: str,
     dest: Path,
@@ -105,8 +117,9 @@ def download_to_file(
             client.stream("GET", url, headers=headers) as response,
         ):
             if response.status_code != 200:
-                raise RuntimeError(
-                    f"{label} failed: HTTP {response.status_code} for {url}"
+                raise DownloadHTTPError(
+                    f"{label} failed: HTTP {response.status_code} for {url}",
+                    status_code=response.status_code,
                 )
             with part.open("wb") as fh:
                 for chunk in response.iter_bytes(_DOWNLOAD_CHUNK):

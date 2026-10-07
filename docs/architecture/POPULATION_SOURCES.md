@@ -1,7 +1,7 @@
 # Population sources: one method, each product read natively
 
 Different products give different totals (they are different data). What must not differ
-is how they are read and allocated. This is the contract, and what each product is.
+is how they are read, allocated and used. This is the contract, and what each product is.
 
 ## The method (identical for every source)
 
@@ -9,7 +9,10 @@ is how they are read and allocated. This is the contract, and what each product 
    legacy-parity option below). The raster is read in its native
    CRS and pixel grid; a clip is a pixel-exact window of it. A mosaic (several GHSL tiles,
    several countries' WorldPop files) copies source pixels onto one grid and refuses a
-   source that is not on that grid rather than resampling it.
+   source that is not on that grid rather than resampling it. A WorldPop window that
+   reaches past a national file's edge reads that ground as NoData instead of stopping
+   there: national files are cropped tight to their country, and the ground past the edge
+   is another country's or the sea.
 2. **Allocate counts to the analysis lattice conservatively.** When the source sits on
    the lattice (GHSL on the Standard grid: ESRI:54009, 100 m, origin 0,0) each cell is an
    exact integer block sum. Otherwise (WorldPop in EPSG:4326, an upload in another CRS)
@@ -18,47 +21,82 @@ is how they are read and allocated. This is the contract, and what each product 
    estimator; the first is exact, the second assumes uniformity inside a source pixel.
    Either way the audit checks the cells sum to the raster's own total.
    `tests/unit/test_population_source_consistency.py` pins this: one smooth field,
-   rasterised natively as each product, gives the same cells and ids, totals within 0.04%
-   of the true integral (asserted at 0.2%), and cells within 1% of each other (worst
-   measured 0.96%, median 0.2%; asserted at 2%).
-3. **One lattice, whatever the source.** For the lattice methods (the Standard grid and
-   the fishnet) which cells exist is a property of the lattice and the region, never of
-   the dataset, so switching source changes values, not cells. (`raster_pixels` is one
-   cell per pixel of the raster, by definition.)
-4. **NoData is decided once.** Inside the analysis region it follows `nodata_policy`
-   (`zero` for every built-in product: NoData there is unpopulated or unmodelled ground);
-   a buffer-only cell with no valid data, or one that hangs off the raster, is unknown. A
-   cell of the analysis region that hangs off the raster is an error, never a smaller
-   number. A count raster with negative values is refused (an untagged sentinel would be
-   summed).
-5. **The fetch covers every cell that touches the region**, whatever the buffer. For the
+   rasterised natively as each product, gives the same cells and ids, region totals
+   within 0.02% of the true integral (GHS-POP -0.02%, WorldPop +0.0001%; asserted at
+   0.2%), and cells within 1% of each other (worst measured 0.96%, median 0.2%; asserted
+   at 2%).
+3. **A boundary cell brings the people its pixels put inside the region.** Population is
+   extensive, so a cell straddling the analysis-region boundary contributes its
+   population times `analysis_region_overlap_fraction`: the share of its people inside
+   the region, measured on the source pixels with the estimator that gave the cell its
+   value (the sum of each pixel's value times the part of it inside both the cell and the
+   region, over the cell's value). It assumes uniformity only inside a source pixel, never
+   across the cell. Where a cell is one source pixel (GHS-POP on the 100 m level,
+   `raster_pixels`) the share is the cell's geodesic area fraction; a cell holding no
+   population keeps its area fraction. The geometric fact is stored alongside as
+   `analysis_region_area_fraction` and decides membership: any cell whose area reaches
+   into the region has a containment edge. As a result a region's population is the
+   same at every grid and level. Measured on Las Palmas (GHS-POP 2025), the area share
+   it replaced lost 0.49% of the people at 200 m, 3.85% at 500 m and 11.88% at 1000 m
+   (it put a coastal city's people in the sea), 0.20% on a 100 m fishnet and 0.21% with
+   WorldPop at 100 m.
+4. **One lattice, whatever the source.** For the lattice methods (the Standard grid and
+   the fishnet) which cells exist, and how much of each lies inside the region, is a
+   property of the lattice and the region, never of the dataset, so switching source
+   changes values (and the population shares of boundary cells), not cells.
+   (`raster_pixels` is one cell per pixel of the raster, by definition.)
+5. **NoData is decided once.** NoData means what `nodata_policy` says, in the analysis
+   region and in the buffer alike: `zero` for every built-in product, because NoData
+   there is unpopulated or unmodelled ground (WorldPop's constrained rasters spell
+   unsettled land NoData). In the buffer a strict policy records "unknown" plus a
+   diagnostic instead of failing the run. Only a cell that hangs off the raster is
+   unknown, never the partial sum of its covered part; inside the analysis region that is
+   an error, never a smaller number. A count raster with negative values is refused (an
+   untagged sentinel would be summed). Buffer cells matter: the sample points near the
+   boundary reach them in their neighbourhood densities.
+6. **The fetch covers every cell that touches the region**, whatever the buffer. For the
    Standard grid the fetch area is derived from the lattice itself: the region's bounds
    in the lattice CRS, rounded out to whole cells, plus one, reprojected back. A margin
    in ground metres cannot do it: a cell is square in the lattice CRS, not on the ground
    (about 17% taller than nominal at 60 degrees north). A fishnet reaches 1.5 sides past
    the region (it is rotated against lon/lat); `raster_pixels` needs nothing.
-6. **Provenance records what was read, not what was asked for:** the product and release,
+7. **Provenance records what was read, not what was asked for:** the product and release,
    the vintage used and whether it is a projection (GHSL says which epochs are; WorldPop
-   does not, so it is unknown), the countries consulted, and whether the file is *proven*
-   to be the dataset it is cited as (a fetch builds it from the product; an upload is
-   checked against the dataset's CRS and pixel size, or its SHA-256). Every grid method
-   records it (`ingestion_run.details_json["population_source"]`). The year the project
-   asked for is the project's own target year and is not recorded on a run (a run is
-   reused whenever the same product recurs, so it would go stale): the Data page sets the
-   vintage used against it, and cites only a dataset the file is proven to be.
+   does not, so it is unknown), the countries whose rasters were read (and a warning
+   naming any neighbour WorldPop publishes no raster for), and whether the file is
+   *proven* to be the dataset it is cited as (a fetch proves only the product it fetched;
+   an upload is checked against the dataset's CRS and pixel size, or its SHA-256). Every
+   grid method records it (`ingestion_run.details_json["population_source"]`); the
+   dataset's certification, its citation and DOI included, is in the registry and, on the
+   Standard grid, copied into the allocation manifest. The year the project asked for is the project's own target year and
+   is not recorded on a run (a run is reused whenever the same product recurs, so it would
+   go stale): the Data page sets the vintage used against it, and cites only a dataset
+   the file is proven to be.
 
-## The products (checked 2026-10-06)
+## How population is used
+
+| Output | Definition | What to know |
+|---|---|---|
+| `population_per_sqkm` (grid cell) | the cell's population / its `area_km2` | `area_km2` is the cell's true (geodesic, WGS84) area. A "100 m" World Mollweide cell is not one hectare of ground: PROJ's Mollweide is equal-area on a sphere of radius *a*, so its true area is (1-e²)/(1-e² sin²φ)² ha, -0.67% at the equator, -0.38% at 28°N, +0.15% at 51.5°N, +0.34% at 60°N. Zoomed-out map blocks show the block's people per km² (the mean of its cells' densities; the cells are equal-area). |
+| `region_population`, `pop_per_sqkm` | the sum of cell population times its share inside the region; over the region's geodesic area | The same at every grid and level. The region is the project's polygon as given (repaired once if it is invalid): a polygon that includes water or countryside gives a gross density. |
+| `sp_local_nh_avg_pop_density`, then `local_nh_population_density` | per network node, the mean density of the distinct grid cells holding the nodes reachable within 1,000 m of network distance (legacy GHSCI); a sample point takes the proximity-weighted mean of its edge's two end nodes | A cell with no population value leaves the population mean but keeps its junctions in intersection density; a node that reaches no cell with a value is unknown, not 0. The definition depends on the grain: the union of reached cells grows with the cell size. |
+| `pop_*` (region) | the population-weighted mean of the grid values, each cell weighted by its population times its share inside the region, over the cells that have a value | The walkability family (`pop_walkability`, `pop_daily_living`, `pop_nh_*`) has a value only in cells with a street sample point (97.2% of Las Palmas' residents at 100 m). Under `legacy_v0` the `pop_pct_access_*` grids score every cell at a representative point (100%); under `v1` a cell with no usable street origin has no value. |
+| `sample_points.origin_pop_threshold` | off by default | When on, it gates origins on the whole cell's population, so it means "people per cell" at the chosen grain. |
+
+## The products (checked 2026-10-07)
 
 | | GHS-POP R2023A | WorldPop R2025A | Upload |
 |---|---|---|---|
-| Native grid | ESRI:54009, 100 m, 1,000 km tiles R1-R18 x C1-C36 (375 hold data) | EPSG:4326, 3 arc-second (0.00083333333 deg), one file per country | the file's own |
-| Epochs | 1975-2030 every 5 years; 2025 and 2030 are projections | constrained 2015-2030; the unconstrained variant is a separate 2000-2020 UN-adjusted release | |
+| Native grid | ESRI:54009, 100 m, 1,000 km tiles R1-R18 x C1-C36 (375 hold data; the last column, C36, is 1,082 km wide) | EPSG:4326, 3 arc-second (0.00083333333 deg), one file per country | the file's own |
+| Epochs | 1975-2030 every 5 years (the nearest is used); 2025 and 2030 are projections | constrained 2015-2030; the unconstrained variant is a separate 2000-2020 UN-adjusted release | |
 | Finest published | 100 m (GHS-POP has no finer grid; GHS-WUP-POP R2025A is 1 km only) | 100 m (global); 1 km mosaics only | |
 | Certified as | `ghsl_ghs_pop_r2023a` | `worldpop_r2025a` / `worldpop_unadj_2000_2020` | `ghs_pop_2023a` (ESRI:54009, 100 m) or `custom:<sha256>` |
+| Cited as | Schiavina, Freire, MacManus (2023), doi:10.2905/2FF68A52-5B5B-4A22-8F40-C41DA8332CFE | constrained: Bondarenko et al. (2025), doi:10.5258/SOTON/WP00839; unconstrained: WorldPop (2018), doi:10.5258/SOTON/WP00645 | as declared |
 | Borders | seamless | one raster per country, and one for each overseas department or territory (French Guiana, Reunion, Svalbard, Bonaire...): a region that reaches a border also gets the neighbours' rasters (bundled Natural Earth map-unit outlines, so each such unit has its own) | |
 
 The Standard grid defaults to the 100 m level, the finest of the ladder; 200, 500 and
-1000 m are exact aggregations of it.
+1000 m are exact aggregations of it, and a boundary cell at any level brings the people
+its 100 m pixels put inside the region.
 
 ## Legacy parity: `raster_pixels` with `resample_m`
 
@@ -103,17 +141,23 @@ locally (the result is cached and shared across projects):
 
 ## Known limits
 
-- At coarse lattice levels the region total is Σ cell x overlap fraction, which assumes
-  the population is uniform inside a boundary cell: at 1000 m on a coastal city that was
-  11.9% low against the raster's own sum over the region (-0.5% at 200 m, -3.8% at 500 m;
-  exact at 100 m, where a cell is a pixel). The same for every source.
-- WorldPop's per-pixel allocation to a 100 m cell assumes uniformity inside the 3 arc-second
-  pixel (about 0.75 ha); GHSL aligned has no such assumption.
-
+- An off-frame source (WorldPop on the Standard grid, any source on a fishnet) is
+  allocated, and its boundary cells apportioned, assuming uniformity inside a source
+  pixel (WorldPop's 3 arc-second pixel is about 0.75 ha). GHS-POP on the Standard grid
+  has no such assumption.
+- WorldPop publishes no raster for some codes (measured for 2020: 7 in the constrained
+  product, among them the Vatican; 16 in the unconstrained one, among them Kosovo,
+  Jersey, Guernsey, Aland and Svalbard). A neighbour without one reads as unpopulated,
+  and the run's warnings name it; a project in such a country must use the other
+  variant or GHSL.
 - Each neighbouring country's whole national file is downloaded (the server ignores
   `Range`) before its window is cut, and the outlines that choose the neighbours are
   generalised (about a kilometre) with 2 km of slack: a border town beside a large country
   downloads that country's file even when its window turns out empty.
+- GHSL clips are cached per region, but the tiles they are cut from are not: each new
+  region extent downloads its tiles again (Rome needs two, about 94 MB).
+- Region totals no longer depend on the grain, but the indicators do (see
+  `METHODOLOGY_DECISIONS.md` section 2): compare cities at a common cell size.
 
 ## Maintaining the bundled data
 

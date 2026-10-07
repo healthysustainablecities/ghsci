@@ -439,10 +439,12 @@ def emit_cell(
       against the *buffered acquisition* polygon. A diagnostic: it says how much of the
       pixel the vectoriser had to reach for. In production, with a buffer, it is ~1.0
       for essentially every cell and carries no boundary information.
-    - ``analysis_region_overlap_fraction`` — geodesic, against the *unbuffered
-      ``project_region``*. **The** analytical quantity: population is extensive, so a
-      boundary cell contributes its people in proportion to this. Regional population,
-      regional density and every population-weighted rollup are resolved from it.
+    - ``analysis_region_overlap_fraction`` — the share of the cell's population inside
+      the *unbuffered ``project_region``*. **The** analytical quantity: population is
+      extensive, so a boundary cell contributes its people in proportion to this.
+      Regional population, regional density and every population-weighted rollup are
+      resolved from it. Here a cell is one source pixel, so the share is its geodesic
+      area fraction (``analysis_region_area_fraction``, stamped alongside).
 
     ``value`` is ``None`` only under ``nodata_policy="missing"``, where the cell is
     real but its population is unknown: the observation is then written with
@@ -483,6 +485,7 @@ def emit_cell(
             "col": col,
             "acquisition_region_overlap_fraction": acquisition_region_overlap_fraction,
             "analysis_region_overlap_fraction": analysis_region_overlap_fraction,
+            "analysis_region_area_fraction": analysis_region_overlap_fraction,
             "area_km2": area_km2,
             # Stamp the cell value so the Filter phase can threshold on it
             # without re-reading the observation (e.g. population_total).

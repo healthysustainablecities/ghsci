@@ -122,14 +122,20 @@ before shipping, not just against the previous release.
 
 ## 2. The analysis grain moves the answer more than the methodology does
 
-**What we do.** A uniform 100 m metric fishnet (`PopulationConfig.grid_size_m`),
-with area-weighted, mass-conserving population allocation.
+**What we do.** The Standard grid (`aggregation.method: canonical`): a World
+Mollweide (ESRI:54009) lattice anchored at the CRS origin, at 100 m by default
+(`g1_mollweide_100m`; 200, 500 and 1000 m are exact aggregations of it). The
+custom fishnet (`metric_regular`, `grid_size_m`) remains available. Population
+is allocated mass-conservingly (an exact block sum for GHS-POP, which shares the
+lattice; areal weighting for other sources), and a boundary cell contributes the
+share of its people its source pixels put inside the analysis region
+(`POPULATION_SOURCES.md`).
 
-**Why.** It is the default a tester gets, its geometry is independent of the
-population product, and 100 m matches the source resolution of the default
-population raster.
+**Why.** It is the default a new project gets, its cells are fixed pieces of the
+earth whatever the population product, and 100 m is the source resolution of the
+default population product, which it reads with no resampling at all.
 
-**Evidence.** Monaco, same methodology, only the cell size changed:
+**Evidence.** Monaco on the fishnet, same methodology, only the cell size changed:
 
 | indicator | 100 m | 250 m | change |
 |---|---|---|---|
@@ -147,10 +153,17 @@ destination model.
 size. Any cross-city comparison must state its grain, and the 25-city reference
 distribution is only meaningful against runs at the grain it was computed for.
 
-**Open question.** The 3.0 % drift in `region_population` between grains should
-not happen if allocation were perfectly mass-conserving. It is small, but it is
-the population denominator under every population-weighted indicator. Worth
-isolating: it may be boundary-cell clipping rather than the allocation itself.
+**Resolved (2026-10-07): the drift in `region_population`.** It was not the
+allocation, which conserves mass exactly. A boundary cell used to bring its
+population times the share of its *area* inside the region, i.e. it assumed the
+people were spread evenly over the cell; on a coastline the source pixels put
+them on land and the area share put some of them in the sea. On Las Palmas
+(GHS-POP 2025) that lost 0.49% of the region's people at 200 m, 3.85% at 500 m and
+11.88% at 1000 m, and moved population-weighted indicators at 1000 m by up to
+6.3%. A boundary cell now brings the share of its people that its source pixels
+put inside the region, so the region's population is the same at every grain;
+the Monaco figure above predates that. The indicators themselves still move with
+the grain, which is the consequence stated above.
 
 ---
 

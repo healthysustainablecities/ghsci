@@ -22,7 +22,9 @@ wrong cell — conservation is invariant under misplacement, so it cannot be the
 catches this. Congruence is; the per-cell oracle in the ADR is the other half.
 
 Boundary treatment matches the other modes exactly: the cell's value is that of the
-**complete** cell, and the analysis-region fraction does the discounting downstream.
+**complete** cell, and the share of that population inside the analysis region
+(``analysis_region_overlap_fraction``, measured on the source pixels) does the
+discounting downstream.
 """
 
 from __future__ import annotations
@@ -42,6 +44,7 @@ from ghsci.loaders.builtins._grid_allocation import (
     allocate_block,
     allocate_off_frame,
     coverage_reference_sums,
+    population_shares,
 )
 from ghsci.loaders.builtins._grid_candidates import intersecting_grid_cells
 from ghsci.loaders.builtins._grid_registry import GridDefinition, get_grid
@@ -435,6 +438,27 @@ def emit_canonical_grid_columnar(
         )
         if not audit.passed:
             raise AllocationConservationError(audit)
+        # A boundary cell's people are apportioned by where the source pixels put
+        # them, not spread evenly over the cell. When a cell IS one source pixel
+        # (GHS-POP on the 100 m level) the two are the same number, so the geodesic
+        # area fraction stands as the share and nothing is recomputed.
+        cells_are_pixels = congruence.ok and (
+            congruence.block_rows,
+            congruence.block_cols,
+        ) == (1, 1)
+        shares = (
+            None
+            if cells_are_pixels
+            else population_shares(
+                cells_4326,
+                fractions,
+                allocations,
+                region_4326=overlap.region,
+                src=src,
+                params=params,
+                source_profile=source_profile,
+            )
+        )
         # The vintage of the data, not the year the project asked for: a GHSL request
         # for 2026 returns epoch 2025, and an unconstrained WorldPop one is clamped to
         # 2020. A raster that was not fetched has no vintage to claim.
@@ -499,6 +523,11 @@ def emit_canonical_grid_columnar(
                     "residual_y_m": congruence.residual_y_m,
                 },
                 "audit": audit.manifest(),
+                "boundary_apportioning": (
+                    "area_fraction_cells_are_source_pixels"
+                    if cells_are_pixels
+                    else "source_pixel_population_share"
+                ),
                 "runtime_versions": raster_runtime_versions(),
             }
 
@@ -553,6 +582,7 @@ def emit_canonical_grid_columnar(
         ],
         stamp_value_attr=False,
         details_json=details_out,
+        population_shares=shares,
     )
 
 

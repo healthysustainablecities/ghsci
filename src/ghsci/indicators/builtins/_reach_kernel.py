@@ -104,7 +104,11 @@ def reached_cell_means_chunk(
 
     A source settles a node at most once, and only within ``cutoff``
     (inclusive); the cells of every settled node are counted once each,
-    and each column of ``values`` is averaged over them with ``_fsum``.
+    and each column of ``values`` is averaged with ``_fsum`` over those of
+    them that hold a value in that column: NaN is "unknown" and is skipped
+    by its own column only, so an unknown population never thins out the
+    intersection density beside it. A column with no value among the
+    reached cells (or a source that reaches no cell) is NaN, not 0.
     Nothing per (source, node) pair leaves the kernel.
     """
     n = indptr.size - 1
@@ -118,6 +122,7 @@ def reached_cell_means_chunk(
     # many nodes counts once per source without clearing anything.
     counted_by = np.full(values.shape[0], -1, np.int64)
     cells = np.empty(values.shape[0], np.int32)
+    known = np.empty(values.shape[0], np.int32)
     # fsum's partials never overlap, so there is at most one per bit
     # position a double can hold (2**-1074 .. 2**1023).
     partials = np.empty(2098, np.float64)
@@ -181,9 +186,14 @@ def reached_cell_means_chunk(
         for t in range(n_touched):
             dist[touched[t]] = np.inf  # clear only what this source touched
         for column in range(values.shape[1]):
-            if n_cells > 0:
+            n_known = 0
+            for t in range(n_cells):
+                if not np.isnan(values[cells[t], column]):
+                    known[n_known] = cells[t]
+                    n_known += 1
+            if n_known > 0:
                 out[si, column] = (
-                    fsum_cells(values, cells, n_cells, column, partials) / n_cells
+                    fsum_cells(values, known, n_known, column, partials) / n_known
                 )
             else:
-                out[si, column] = 0.0
+                out[si, column] = np.nan

@@ -754,6 +754,7 @@ class RasterGridLoader:
         if spec.provider == "worldpop":
             also_countries = countries_reaching(aoi, reach_m=reach_m)
         catalog_path = params.get("fetch_cache_catalog_path")
+        report: dict[str, Any] = {}
         local_path = fetch_population_raster(
             spec,
             bbox,
@@ -762,10 +763,20 @@ class RasterGridLoader:
             also_countries=also_countries,
             cache_catalog_path=Path(catalog_path) if catalog_path else None,
             cache_enabled=bool(params.get("fetch_cache_enabled", True)),
+            report=report,
         )
         product = resolve_fetch_product(spec)
         if spec.provider == "worldpop":
-            product["countries"] = worldpop_countries(country_alpha2, also_countries)
+            # The countries consulted, minus any WorldPop publishes no raster for
+            # (the fetch leaves a neighbour like that out and names it).
+            missing = list(report.get("countries_without_product", ()))
+            product["countries"] = [
+                iso3
+                for iso3 in worldpop_countries(country_alpha2, also_countries)
+                if iso3 not in missing
+            ]
+            if missing:
+                product["countries_without_product"] = missing
         return {
             **params,
             "source_path": str(local_path),
@@ -941,7 +952,10 @@ class RasterGridLoader:
         if params.dataset_id is None:
             return False
         if params.fetch_resolved is not None:
-            return True
+            # The fetch proves only the product it fetched: a preset naming another
+            # dataset (an upload preset given a WorldPop fetch) is not that dataset.
+            fetched: str = params.fetch_resolved["dataset_id"]
+            return params.dataset_id == fetched
         if params.dataset_id.startswith("custom:"):
             return (
                 source_content_sha256 is not None
@@ -987,11 +1001,18 @@ class RasterGridLoader:
         resolved = params.fetch_resolved
         if resolved is not None:
             block["fetch"] = dict(resolved)
-            block["warnings"] = (
-                [f"{resolved['year']} is a projection, not an observation"]
-                if resolved["projection"]
-                else []
-            )
+            block["warnings"] = [
+                *(
+                    [f"{resolved['year']} is a projection, not an observation"]
+                    if resolved["projection"]
+                    else []
+                ),
+                *(
+                    f"WorldPop publishes no raster for {iso3}: its part of the "
+                    "region reads as unpopulated"
+                    for iso3 in resolved.get("countries_without_product", ())
+                ),
+            ]
         return block
 
     def derive_columnar(

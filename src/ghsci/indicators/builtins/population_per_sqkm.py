@@ -46,7 +46,12 @@ from ghsci.roi._geometry import geodesic_area_km2
     value_type="numeric",
     unit="people_per_km2",
     valid_min=0.0,
-    aggregation_method="weighted_mean",
+    # A block of cells (a zoomed-out map tile) has the density of the block: its
+    # people per km². The cells are equal-area (geodesic areas within 1e-5 inside a
+    # city), so that is the plain mean of their densities. A population-weighted
+    # mean is the density the average resident lives at, which is always at least
+    # the block's and painted a block of one populated cell in four at 4x.
+    aggregation_method="mean",
     inputs={
         "pop": ObservationInput(
             attribute_key="population_total",

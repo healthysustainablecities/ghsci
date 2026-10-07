@@ -10,6 +10,25 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
+- Population: a city's population and its population-weighted results no longer
+  depend on the grid size. A grid cell on the region's edge used to count its people
+  in proportion to its area inside the region, which on a coast put people in the sea:
+  Las Palmas lost 0.5% of its population at 200 m cells, 3.8% at 500 m and 11.9% at
+  1000 m, and some 1000 m access figures moved by up to 6%. Each edge cell now counts
+  the people its population pixels actually place inside. Also: WorldPop projects
+  near a border with a country WorldPop publishes nothing for (every Rome region
+  reaches the Vatican) or on a coast no longer fail to build; a cell with no
+  population data no longer changes the street-junction density around it; empty
+  WorldPop countryside in the buffer counts as unpopulated, not unknown, so densities
+  near the region's edge are no longer overstated (by up to 26%); zoomed-out
+  population density maps show people per km² instead of up to four times more; an
+  invalid (self-crossing) study-area polygon is repaired once instead of halving its
+  area; under the v1 method, a grid cell whose access could not be measured is left
+  out of the city's percentages instead of counting as no access; and the datasets
+  are cited with their DOIs (WorldPop's was wrong). Projects on a custom grid, a
+  coarser Standard grid level or WorldPop show their results out of date once
+  ("The population data was updated").
+
 - A new methodology version, `legacy_v4_16`, reproduces legacy GHSCI
   (global-indicators 4.16) rule by rule. Its first rule: the region's population
   and population density count every grid cell that touches the region with all
