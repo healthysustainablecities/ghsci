@@ -110,6 +110,14 @@ against the `g1` lattice. Regression test required at a high-latitude city.
 `area_km2` and `analysis_region_overlap_fraction` stay WGS84 geodesic. The equal-area lattice
 is an allocation convenience, not an area authority.
 
+> **Amended 2026-10-07.** The geodesic area share is now `analysis_region_area_fraction`
+> (membership: the containment edge). `analysis_region_overlap_fraction`, the weight every
+> regional population number uses, is the share of the cell's *population* inside the
+> region, measured on the source pixels: the area share assumed the people were spread
+> evenly over the cell, which at the coarser levels put a coastal city's people in the sea
+> (Las Palmas -11.9% at 1000 m). For a cell that is one source pixel the two coincide.
+> `area_km2` is unchanged. See `docs/architecture/POPULATION_SOURCES.md`.
+
 **"Every cell is 0.01 km²" is false** — measured WGS84 geodesic area of a 100 m Mollweide
 cell varies **1.23 %** across latitude (0.009933 km² at the equator → 0.010056 km² at 72.8°).
 Area stays per-cell.
@@ -375,6 +383,13 @@ The asymmetry that showed it was unintended: under `nodata_policy="zero"` an all
 vanished. This supersedes the "no valid coverage → skip" row of the plan's buffer-only
 table; the remaining rows of that table are unchanged, and a strict `nodata_policy` still
 never fails the run over a buffer cell.
+
+> **Amended 2026-10-07.** An all-NoData buffer cell that the raster covers now follows
+> `nodata_policy` like a partly-NoData one (`0.0` under `zero`); only a buffer cell that
+> hangs off the raster is unknown. Buffer cells enter no regional total, but the
+> neighbourhood densities of the sample points near the boundary reach them, and WorldPop's
+> constrained rasters spell unsettled land NoData. Membership is unaffected: every
+> candidate cell is still emitted.
 
 **Membership needs its own oracle.** Every *value* oracle in the canonical test file builds
 its reference by iterating the **emitted** cells and reading each cell's own `row`/`col`, so

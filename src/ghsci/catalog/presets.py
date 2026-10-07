@@ -111,8 +111,10 @@ for _preset in (
         # to the 2000-2020 product (R2025A has no unconstrained 100 m).
         #
         # nodata_policy="zero": WorldPop's per-country population-count rasters carry
-        # NoData outside the country's mapped land area (sea, and beyond the national
-        # boundary), which is unpopulated by construction rather than unmeasured.
+        # NoData wherever they place nobody: the sea, the ground beyond the national
+        # boundary, and (in the constrained product) every unsettled pixel on land:
+        # Spain's file holds a value in 2.8% of its pixels. Unpopulated by
+        # construction rather than unmeasured.
         # Cited as the constrained R2025A release (DOI 10.5258/SOTON/WP00839); an
         # unconstrained run is certified and cited as the 2000-2020 release instead.
         default_params={
