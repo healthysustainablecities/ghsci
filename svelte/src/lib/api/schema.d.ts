@@ -2094,9 +2094,10 @@ export interface paths {
          *     DBs, uploads, lineage). Physical deletion of the global DB file is the separate
          *     offline command.
          *
-         *     Nothing is re-seeded. Templates are packaged code rather than project rows, so a
-         *     reset deployment offers the same catalog it always did — there is no fixture to
-         *     restore, and no unowned row to recreate.
+         *     Nothing is re-seeded here. The purge takes the built-in example fixture and every
+         *     account's copy of it with the other rows; the fixture returns at the next startup's
+         *     reconcile, and no account gets a new copy (one is made only when an account is
+         *     created). Templates are packaged code, so the catalog is unaffected.
          *
          *     ``204`` on success; ``409`` if any workflow is live; ``409``
          *     ``maintenance_unsafe_configuration`` if a target fails path validation (no state

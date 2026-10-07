@@ -246,12 +246,9 @@ def test_factory_reset_without_reseed_removes_all_projects(tmp_path: Path) -> No
 
 @pytest.mark.e2e
 def test_factory_reset_leaves_an_empty_project_list(tmp_path: Path) -> None:
-    """First-run state is now genuinely empty.
-
-    Reset used to recreate the Las Palmas fixture, because a missing shared row
-    would have disappeared from every list until the next restart. The catalog
-    is packaged code, so there is nothing to re-seed — and nothing unowned to
-    recreate.
+    """Reset re-seeds nothing: the list stays empty until the next startup's
+    reconcile puts the built-in example fixture back (``create_app``, used here,
+    never runs it). The catalog is packaged code, so it survives the reset.
     """
     with duckdb_backend(tmp_path) as backend:
         client = TestClient(create_app(backend))
