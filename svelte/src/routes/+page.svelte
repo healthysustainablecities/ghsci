@@ -103,8 +103,9 @@
 	// Instantiating a template is a SERVER operation: it creates the project,
 	// stamps the owner, and records an idempotency key so a retry after a timeout
 	// resolves to the same project instead of a second one. The client no longer
-	// finds-or-creates a shared example row — there is no shared row, and the
-	// client guessing at one is what produced `las-palmas-example_2`.
+	// finds-or-creates an example row — the server seeds the built-in example and
+	// gives each account its own copy, and the client guessing at one is what
+	// produced `las-palmas-example_2`.
 	//
 	// It starts NO workflow. We navigate into the new project, where running it is
 	// its own confirmation.

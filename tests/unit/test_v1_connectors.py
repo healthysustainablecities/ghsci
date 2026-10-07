@@ -204,7 +204,9 @@ def test_grid_rows_surface_unconnected_origins_as_low_coverage() -> None:
     assert by_id[ok_id].quality_flag == "ok"
     assert by_id[ok_id].lineage_json["unsnapped_destinations"] == 2
     cut = by_id[cut_id]
-    assert (cut.value, cut.quality_flag) == (0.0, "low_coverage")
+    # Not a routed zero: no value, so the rollups leave these residents out
+    # rather than counting them as having no access.
+    assert (cut.value, cut.quality_flag) == (None, "null")
     assert cut.lineage_json["reason"] == "origin_unconnected"
 
 

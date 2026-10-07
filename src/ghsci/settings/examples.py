@@ -39,10 +39,7 @@ from ghsci.settings.sources import ProjectSources, SourceSelection
 from ghsci.settings.street_network import StreetNetworkConfig
 from ghsci.settings.threshold import Threshold
 
-#: The template's own codename. NOT ``las-palmas-example`` — that codename
-#: belongs to the pre-template seeded fixture and only to it, so
-#: ``remove_legacy_example`` can still identify that row unambiguously after
-#: this template has moved on.
+#: The template's own codename.
 LAS_PALMAS_CODENAME = "las-palmas"
 
 
@@ -73,7 +70,9 @@ def las_palmas_template(*, codename: str = LAS_PALMAS_CODENAME) -> ProjectConfig
       used (bundled, Mode A ``source_path``; SHA256-identical to the study's own
       copy) — so the ~+7 % v2-vs-published gap is **not** a product difference.
 
-      It is a **cell-size mismatch with unrescaled counts** in the legacy chain.
+      It is a **cell-size mismatch with unrescaled counts** in the legacy chain
+      of that study (legacy up to v4.14; legacy main resamples with ``sum`` at the
+      configured 100 m instead, which ``aggregation.resample_m`` reproduces).
       Legacy warps the raster to the project CRS via
       ``rasterio.warp.calculate_default_transform(...)`` with **no ``resolution=``
       argument**, so GDAL picks its own output lattice: **104.63 m**, not the
@@ -111,11 +110,6 @@ def las_palmas_template(*, codename: str = LAS_PALMAS_CODENAME) -> ProjectConfig
     return ProjectConfig(
         name="Las Palmas de Gran Canaria",
         codename=codename,
-        # Left alone deliberately. ``remove_legacy_example`` identifies the old
-        # seeded row by hashing this config with name and codename excluded, so
-        # every OTHER field here is load-bearing for that match: editing one
-        # makes the command refuse to clean up a fixture it can no longer
-        # recognise.
         description="Example project — Las Palmas de Gran Canaria, Spain.",
         target_year=2026,
         country=CountryReference(code="ES"),
@@ -127,9 +121,9 @@ def las_palmas_template(*, codename: str = LAS_PALMAS_CODENAME) -> ProjectConfig
             buffer_m=1600.0,
         ),
         metric_crs=CRSReference(id="EPSG:5635"),
-        # Explicit pin (so the identifying config hash does not move): the
-        # example's bundled R2022A tile carries no certified ``dataset_id``, so
-        # it stays on the metric fishnet although the default is canonical.
+        # Explicit pin: the example's bundled R2022A tile carries no certified
+        # ``dataset_id``, so it stays on the metric fishnet although the default
+        # is canonical.
         aggregation=RegularGridAggregation(),
         street_network=StreetNetworkConfig(),
         sample_points=SamplePointsConfig(

@@ -2,11 +2,10 @@
 	import { Label } from '#lib/components/ui/label/index.js';
 	import { SelectField } from '#lib/components/ui/select/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
-	import { Badge } from '#lib/components/ui/badge/index.js';
-	import type { BadgeVariant } from '#lib/components/ui/badge/badge.svelte';
-	import * as RadioGroup from '#lib/components/ui/radio-group/index.js';
+	import { Switch } from '#lib/components/ui/switch/index.js';
 	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
-	import { cn, formatNumber, numberOrNull } from '#lib/utils.js';
+	import ChoiceGroup, { type Choice } from '#lib/components/settings/ChoiceGroup.svelte';
+	import { formatNumber, numberOrNull } from '#lib/utils.js';
 	import { projectStore, disabledThreshold } from '#lib/stores/project.svelte.js';
 	import {
 		catalogGridsQuery,
@@ -53,6 +52,9 @@
 		if (agg.method !== 'canonical') {
 			delete agg.active_grid_name;
 		}
+		if (agg.method !== 'raster_pixels') {
+			delete agg.resample_m;
+		}
 		// Cross-section forcing (owned here because it reacts to THIS knob):
 		// rounding is a raster-pixels compatibility option, and canonical
 		// ingestion keeps the complete lattice — the loader rejects both combos
@@ -95,20 +97,16 @@
 	);
 	const estimate = regionGridEstimateQuery(() => estimateInput);
 
-	// The legacy-parity mode exists to reproduce the published v0 results: offer it
-	// only under methodology legacy_v0 — but never hide the option out from under a
-	// draft that already carries it (the group would show nothing selected).
+	// The legacy-parity mode exists to reproduce published legacy GHSCI results:
+	// offer it only under a legacy methodology — but never hide the option out from
+	// under a draft that already carries it (the group would show nothing selected).
 	const showLegacy = $derived(
-		projectStore.config.methodology === 'legacy_v0' || agg?.method === 'raster_pixels'
+		projectStore.config.methodology === 'legacy_v0' ||
+			projectStore.config.methodology === 'legacy_v4_16' ||
+			agg?.method === 'raster_pixels'
 	);
-	type Method = {
-		value: 'canonical' | 'metric_regular' | 'raster_pixels';
-		label: string;
-		badge: string;
-		badgeVariant: BadgeVariant;
-		description: string;
-	};
-	const METHODS = $derived<Method[]>([
+	type Method = 'canonical' | 'metric_regular' | 'raster_pixels';
+	const METHODS = $derived<Choice<Method>[]>([
 		{
 			value: 'canonical',
 			label: 'Standard grid',
@@ -133,7 +131,7 @@
 						badge: 'Legacy',
 						badgeVariant: 'attention' as const,
 						description:
-							'One cell per pixel of the population raster. Only for reproducing results from the first version of GHSCI (v0). The grid changes when the population source changes.'
+							'One cell per pixel of the population raster, or of the 100 m grid legacy GHSCI builds from it. Only for reproducing legacy GHSCI results. The grid changes when the population source changes.'
 					}
 				]
 			: [])
@@ -177,50 +175,13 @@
 					You can change this later. Your next run recalculates the results on the new grid.
 				</p>
 			</div>
-			<RadioGroup.Root
-				value={agg.method}
-				onValueChange={(v) => (agg.method = v as Method['value'])}
-				aria-labelledby="{uid}-type"
-				aria-describedby="{uid}-type-hint"
-				class="grid gap-2"
-			>
-				{#each METHODS as option (option.value)}
-					<RadioGroup.Item value={option.value}>
-						{#snippet child({ props, checked })}
-							<button
-								{...props}
-								aria-labelledby="{uid}-{option.value}-name"
-								aria-describedby="{uid}-{option.value}-desc"
-								class={cn(
-									'focus-visible:ring-ring flex w-full items-start gap-3 rounded-lg border p-3 text-left transition-colors focus-visible:ring-2 focus-visible:outline-none',
-									checked ? 'border-primary bg-primary/5' : 'hover:bg-muted/50'
-								)}
-							>
-								<span
-									aria-hidden="true"
-									class={cn(
-										'mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full border',
-										checked ? 'border-primary' : 'border-input'
-									)}
-								>
-									{#if checked}
-										<span class="bg-primary size-2 rounded-full"></span>
-									{/if}
-								</span>
-								<span class="min-w-0 space-y-1">
-									<span id="{uid}-{option.value}-name" class="flex flex-wrap items-center gap-2">
-										<span class="text-sm font-medium">{option.label}</span>
-										<Badge variant={option.badgeVariant}>{option.badge}</Badge>
-									</span>
-									<span id="{uid}-{option.value}-desc" class="text-muted-foreground block text-sm">
-										{option.description}
-									</span>
-								</span>
-							</button>
-						{/snippet}
-					</RadioGroup.Item>
-				{/each}
-			</RadioGroup.Root>
+			<ChoiceGroup
+				value={agg.method ?? 'canonical'}
+				onValueChange={(v) => (agg.method = v)}
+				choices={METHODS}
+				labelledby="{uid}-type"
+				describedby="{uid}-type-hint"
+			/>
 		</div>
 
 		<!-- Only the selected grid's own settings: nothing here applies to the others. -->
@@ -266,9 +227,28 @@
 				</p>
 			</div>
 		{:else if agg.method === 'raster_pixels'}
-			<p class="text-muted-foreground text-sm">
-				Nothing to set here: the cells follow the pixels of your population raster.
-			</p>
+			<div class="flex items-start justify-between gap-3">
+				<div class="space-y-1">
+					<span id="{uid}-resample" class="text-sm font-semibold tracking-wide">
+						Legacy GHSCI's 100 m grid
+					</span>
+					<p id="{uid}-resample-help" class="text-muted-foreground text-xs">
+						Legacy GHSCI does not use the raster's own pixels. It redraws them as 100 m squares in
+						the map projection your project measures distances in, adding up the people in each
+						square. Turn this on to reproduce its population figures; off, each cell is one pixel of
+						your raster.
+					</p>
+				</div>
+				<Switch
+					aria-labelledby="{uid}-resample"
+					aria-describedby="{uid}-resample-help"
+					checked={agg.resample_m != null}
+					onCheckedChange={(on) => {
+						if (on) agg.resample_m = 100;
+						else delete agg.resample_m;
+					}}
+				/>
+			</div>
 		{/if}
 
 		{#if estimate.data?.grid_cell_warning}

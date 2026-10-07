@@ -732,7 +732,8 @@ sudo systemctl enable --now ghsci-auth-backup.timer
 ```
 
 Then verify from a browser, signed in as a second, non-admin account: it sees
-zero projects, and a direct URL to somebody else's project returns **404**, not
+only its own copy of the built-in Las Palmas example (every account is created
+with one), and a direct URL to somebody else's project returns **404**, not
 403 — the API never confirms that a project it will not show you exists.
 
 ### What activation refuses, and why

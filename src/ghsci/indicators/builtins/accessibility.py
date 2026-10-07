@@ -53,6 +53,7 @@ the legacy loader's null-observation behaviour.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
@@ -1220,7 +1221,14 @@ def _build_density_node_attrs(
     The per-cell intersection density (``cell_int_per_sqkm``) counts the
     intersection POINTS contained by each cell — legacy ``ST_Contains``
     semantics (boundary-exclusive), matching v0's ``st_contains(h.geom,
-    i.geom)`` per-cell count."""
+    i.geom)`` per-cell count.
+
+    Every grid cell maps nodes, whether or not its population is known: a
+    cell's population density is NaN ("unknown") when it has no population
+    value, and the search skips NaN per column, so an unknown population never
+    removes a cell's intersections from intersection density (legacy averages
+    each field over its own non-null cells the same way). A cell without a
+    usable ``area_km2`` has no density of either kind."""
     intersection_pts = _intersection_points(
         rx_graph=rx_graph,
         kdtree=kdtree,
@@ -1231,9 +1239,6 @@ def _build_density_node_attrs(
 
     cell_pop_per_sqkm: dict[Any, float] = {}
     cell_int_per_sqkm: dict[Any, float] = {}
-
-    if not cell_pop:
-        return {}, cell_pop_per_sqkm, cell_int_per_sqkm
 
     import numpy as np
     from shapely.strtree import STRtree
@@ -1246,11 +1251,10 @@ def _build_density_node_attrs(
     )
 
     cells = [
-        feat
-        for feat in grid_cells
-        if getattr(feat, "type_slug", None) == "grid_cell"
-        and cell_pop.get(feat.id) is not None
+        feat for feat in grid_cells if getattr(feat, "type_slug", None) == "grid_cell"
     ]
+    if not cells:
+        return {}, cell_pop_per_sqkm, cell_int_per_sqkm
     # One WKB decode, one PROJ call and one query per tree for the whole grid,
     # with the same predicates the per-cell loop evaluated one cell at a time.
     polygons = reproject_many(
@@ -1272,7 +1276,10 @@ def _build_density_node_attrs(
         attrs = getattr(feat, "attributes_json", None) or {}
         area_km2 = attrs.get("area_km2")
         if area_km2 and area_km2 > 0:
-            cell_pop_per_sqkm[feat.id] = cell_pop[feat.id] / area_km2
+            population = cell_pop.get(feat.id)
+            cell_pop_per_sqkm[feat.id] = (
+                math.nan if population is None else population / area_km2
+            )
             cell_int_per_sqkm[feat.id] = in_cell_int_count / area_km2
 
     # Legacy v0 assigns each node exactly ONE grid_id (a single spatial join).
@@ -1297,6 +1304,13 @@ def _build_density_node_attrs(
         cell_pop_per_sqkm,
         cell_int_per_sqkm,
     )
+
+
+def _known_mean(values: Iterable[float]) -> float:
+    """``math.fsum`` mean of the non-NaN ``values`` (the search kernel's rule, bit
+    for bit); NaN when there are none."""
+    known = [value for value in values if not math.isnan(value)]
+    return math.fsum(known) / len(known) if known else math.nan
 
 
 # Per-sample density values are computed once for both producers through the
@@ -1357,7 +1371,8 @@ def _densities_for_nodes(
     """``{node_idx: (pop_density, intersection_density)}`` for ``nodes``.
 
     The per-node value is the ``unique_cell_mean``: the mean density over the
-    DISTINCT grid cells reachable within ``buffer_m``. The search reduces it
+    DISTINCT grid cells reachable within ``buffer_m``, each column over the
+    cells that hold a value in it (NaN when none do). The search reduces it
     per source as it goes (``reached_cell_means``).
 
     **Bit-exact.** The mean is ``math.fsum(densities) / count``: correctly
@@ -1370,9 +1385,8 @@ def _densities_for_nodes(
 
     # Dense cell indices. ``cell_pop_per_sqkm``/``cell_int_per_sqkm`` are keyed
     # by cell id and may be MISSING a cell that node_to_cells references (a cell
-    # with no usable area still maps nodes), which is why the row path reads them
-    # with ``.get(c, 0.0)`` — a zero contribution that still counts toward the
-    # divisor. Zero-filled dense arrays reproduce that exactly.
+    # with no usable area still maps nodes). Missing is unknown, not zero: NaN,
+    # which the search leaves out of that column's mean (and its divisor).
     cell_index: dict[Any, int] = {}
     pair_nodes: list[int] = []
     pair_cells: list[int] = []
@@ -1387,8 +1401,8 @@ def _densities_for_nodes(
     densities = np.zeros((len(cell_index), 2), dtype=np.float64)
     for cell, idx in cell_index.items():
         densities[idx] = (
-            cell_pop_per_sqkm.get(cell, 0.0),
-            cell_int_per_sqkm.get(cell, 0.0),
+            cell_pop_per_sqkm.get(cell, math.nan),
+            cell_int_per_sqkm.get(cell, math.nan),
         )
     # node -> cells as CSR over the graph's node indices.
     node_of_pair = np.asarray(pair_nodes, dtype=np.int64)
@@ -1494,13 +1508,10 @@ def _compute_density_per_sample(
             return cached
         reachable = _reach(node_idx)
         touched = {c for n in reachable if n in node_to_cells for c in node_to_cells[n]}
-        if touched:
-            pop_val = sum(cell_pop_per_sqkm.get(c, 0.0) for c in touched) / len(touched)
-            int_val = sum(cell_int_per_sqkm.get(c, 0.0) for c in touched) / len(touched)
-        else:
-            pop_val = 0.0
-            int_val = 0.0
-        result = (pop_val, int_val)
+        result = (
+            _known_mean(cell_pop_per_sqkm.get(c, math.nan) for c in touched),
+            _known_mean(cell_int_per_sqkm.get(c, math.nan) for c in touched),
+        )
         density_by_node[node_idx] = result
         return result
 
@@ -1551,10 +1562,17 @@ def _density_kernel(
         shared_artifacts=shared_artifacts,
     )
     idx = 0 if attribute_kind == "population" else 1
+    values = [both[idx] for both in per_sample.values()]
     return IndicatorResultBatch(
         feature_ids=list(per_sample),
-        values=[values[idx] for values in per_sample.values()],
+        values=values,
         lineage_json={"buffer_m": params.density_buffer_m},
+        # No reached cell holds a value: unknown, never 0 people or 0 junctions.
+        nulls=[math.isnan(value) for value in values],
+        null_lineage_json={
+            "buffer_m": params.density_buffer_m,
+            "reason": "no_reached_cell_with_a_value",
+        },
     )
 
 

@@ -209,7 +209,7 @@ METRIC_LABELS: dict[str, MetricLabel] = {
     ),
     "region_area_sqkm": MetricLabel(
         label="City area",
-        summary="Land area of the study area.",
+        summary="Area of the study-area polygon, including any water inside it.",
         unit_label="km²",
         topic="city_profile",
     ),

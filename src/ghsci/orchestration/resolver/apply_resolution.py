@@ -222,6 +222,14 @@ def _shape_apply_args(
         **pop_params,
     }
 
+    # Legacy resamples the population into the project CRS, the one the buffer and
+    # the network use; unset, the loader falls back to the same auto-picked UTM zone.
+    if (
+        raster_grid_params.get("resample_m") is not None
+        and project_config.metric_crs is not None
+    ):
+        raster_grid_params["resample_crs"] = project_config.metric_crs.id
+
     # Mode B (auto-fetch): resolve the fetch spec's runtime inputs so
     # ``RasterGridLoader.resolve_runtime_params`` can download at loader time.
     if isinstance(raster_grid_params.get("fetch"), dict):

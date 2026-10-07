@@ -122,14 +122,20 @@ before shipping, not just against the previous release.
 
 ## 2. The analysis grain moves the answer more than the methodology does
 
-**What we do.** A uniform 100 m metric fishnet (`PopulationConfig.grid_size_m`),
-with area-weighted, mass-conserving population allocation.
+**What we do.** The Standard grid (`aggregation.method: canonical`): a World
+Mollweide (ESRI:54009) lattice anchored at the CRS origin, at 100 m by default
+(`g1_mollweide_100m`; 200, 500 and 1000 m are exact aggregations of it). The
+custom fishnet (`metric_regular`, `grid_size_m`) remains available. Population
+is allocated mass-conservingly (an exact block sum for GHS-POP, which shares the
+lattice; areal weighting for other sources), and a boundary cell contributes the
+share of its people its source pixels put inside the analysis region
+(`POPULATION_SOURCES.md`).
 
-**Why.** It is the default a tester gets, its geometry is independent of the
-population product, and 100 m matches the source resolution of the default
-population raster.
+**Why.** It is the default a new project gets, its cells are fixed pieces of the
+earth whatever the population product, and 100 m is the source resolution of the
+default population product, which it reads with no resampling at all.
 
-**Evidence.** Monaco, same methodology, only the cell size changed:
+**Evidence.** Monaco on the fishnet, same methodology, only the cell size changed:
 
 | indicator | 100 m | 250 m | change |
 |---|---|---|---|
@@ -147,10 +153,17 @@ destination model.
 size. Any cross-city comparison must state its grain, and the 25-city reference
 distribution is only meaningful against runs at the grain it was computed for.
 
-**Open question.** The 3.0 % drift in `region_population` between grains should
-not happen if allocation were perfectly mass-conserving. It is small, but it is
-the population denominator under every population-weighted indicator. Worth
-isolating: it may be boundary-cell clipping rather than the allocation itself.
+**Resolved (2026-10-07): the drift in `region_population`.** It was not the
+allocation, which conserves mass exactly. A boundary cell used to bring its
+population times the share of its *area* inside the region, i.e. it assumed the
+people were spread evenly over the cell; on a coastline the source pixels put
+them on land and the area share put some of them in the sea. On Las Palmas
+(GHS-POP 2025) that lost 0.49% of the region's people at 200 m, 3.85% at 500 m and
+11.88% at 1000 m, and moved population-weighted indicators at 1000 m by up to
+6.3%. A boundary cell now brings the share of its people that its source pixels
+put inside the region, so the region's population is the same at every grain;
+the Monaco figure above predates that. The indicators themselves still move with
+the grain, which is the consequence stated above.
 
 ---
 
@@ -400,3 +413,44 @@ since those cells carry zero weight — or a compute budget where the extra samp
 cost more than the coverage is worth. On Las Palmas they cost 6.6% more sample
 points, which is not a budget argument. In that case the honest fix would be a
 documented compute knob, not a silent redefinition of what was measured.
+
+## A region's population counts its border cells by share
+
+**What we do.** `region_population` and `pop_per_sqkm` count a grid cell that the
+region's boundary cuts by the share of its people inside the region (its
+`analysis_region_overlap_fraction`). The methodology version `legacy_v4_16`, which
+reproduces legacy GHSCI (global-indicators 4.16), counts every cell that touches the
+region with all its people instead: the policy field `population_border_cells`,
+`"share"` in `legacy_v0` and `v1`, `"whole"` in `legacy_v4_16`. That version also
+reports the density as a whole number (`population_density_integer`), because legacy
+stores "Population per sqkm" in an integer column; that is a storage artefact, kept
+only so the figures match.
+
+**Why.** A region's population is the people who live inside it. A border cell's
+people are partly outside, and counting them whole adds those to the region. The
+excess is not a fixed bias: it is the population of the border cells' outer parts, so
+it grows with the cell size and with how populated the boundary is.
+
+**The alternative.** Count border cells whole. Legacy GHSCI does (`_04`: the sum of
+`pop_est` over every cell that intersects the study region), and its published
+"Population estimate" and "Population per sqkm" are that. It needs no assumption
+about where people live inside a cell, and it is the only way to reproduce those
+figures, which is why `legacy_v4_16` keeps it. Legacy also divides that whole-cell
+total by the region's exact area, so its density is inflated by the same excess.
+
+**Evidence.** Legacy's own Las Palmas 2025 run (reference at 08f9614e):
+- the resampling legacy applies conserves the population exactly (408,160.0916
+  people before and after, bit for bit), so the difference is not the reprojection;
+- on legacy's own cells, counting by share gives 374,937 and counting whole gives
+  legacy's 379,235: the 739 border cells hold 4,313 people who live outside the
+  region (+1.15%);
+- on the source product's own pixels, counting by share gives 375,998 (the exact
+  apportioning of the source) and counting whole 379,222 (+0.86%);
+- under `legacy_v4_16`, on legacy's grid built by ghsci (`resample_m`), the run gives
+  legacy's 379,235 people and 10,192 people per km² exactly.
+
+`harness/pop_border.py` in the parity workspace computes these.
+
+**What would change our mind.** Nothing would make whole-cell counting the analysis
+default: it reports people who do not live in the region. It stays available, under
+`legacy_v4_16`, for comparisons with published legacy figures.

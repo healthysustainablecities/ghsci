@@ -822,12 +822,24 @@ class Orchestrator:
         DuckDB file does not shrink on delete; it stops growing instead —
         freed blocks are reused by the next run, and the explicit reclaim
         endpoint remains the way to hand bytes back to the filesystem.
+
+        Under ``GHSCI_PERSIST_SAMPLE_GRAIN`` the compute-intermediate rows this
+        run kept on purpose stay: only superseded history goes. The explicit
+        reclaim still purges them.
         """
-        from ghsci.indicators._ephemeral import ephemeral_slugs_to_grain
+        from ghsci.indicators._ephemeral import (
+            ephemeral_slugs_to_grain,
+            persist_sample_grain_override,
+        )
 
         try:
             report = self._project.indicator_result.prune_result_history(
-                ephemeral_slugs_to_grain=ephemeral_slugs_to_grain(), dry_run=False
+                ephemeral_slugs_to_grain=(
+                    {}
+                    if persist_sample_grain_override()
+                    else ephemeral_slugs_to_grain()
+                ),
+                dry_run=False,
             )
         except Exception:  # noqa: BLE001 - retention is fail-open
             _log.exception("post-publish result retention failed; run unaffected")

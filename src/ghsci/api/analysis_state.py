@@ -135,6 +135,27 @@ def _population_fetch_revision(config: ProjectConfig) -> int | None:
     return revision if revision > 1 else None
 
 
+#: Revision of how a grid apportions a boundary cell's population to the analysis
+#: region. 2: by the share of its people the source pixels put inside, instead of its
+#: area share. Grids whose cells are the source pixels (the Standard grid's 100 m level
+#: with GHS-POP, ``raster_pixels``) gave the same numbers both ways and are not flagged.
+_POPULATION_APPORTIONING_REVISION = 2
+
+
+def _population_apportioning_revision(config: ProjectConfig) -> int | None:
+    """``_POPULATION_APPORTIONING_REVISION`` for a project whose grid cells aggregate
+    several source pixels (a fishnet, a Standard-grid level coarser than 100 m), so its
+    regional population and population-weighted results moved; ``None`` otherwise, so
+    every other project keeps the digest it had. A WorldPop project on the 100 m level
+    moved too, and is flagged by its fetch revision."""
+    aggregation = config.aggregation
+    coarse = aggregation.method == "metric_regular" or (
+        aggregation.method == "canonical"
+        and aggregation.active_grid_name != "g1_mollweide_100m"
+    )
+    return _POPULATION_APPORTIONING_REVISION if coarse else None
+
+
 class AnalysisStateService:
     """Computes analysis state from the draft plus workflow publications."""
 
@@ -152,11 +173,11 @@ class AnalysisStateService:
         self._phase_registry = phase_registry
 
     def compute_fingerprints(
-        self, config: ProjectConfig, *, fetch_revision: bool = True
+        self, config: ProjectConfig, *, population_revisions: bool = True
     ) -> AnalysisFingerprints:
-        """The digests the freshness oracle compares. ``fetch_revision=False`` leaves
-        out the population fetch's revision, to tell "only the source's revision moved"
-        from "a setting changed"."""
+        """The digests the freshness oracle compares. ``population_revisions=False``
+        leaves out the population revisions (the fetch's and the grid's apportioning),
+        to tell "only how the population is produced moved" from "a setting changed"."""
         map_payload = {
             "region": _model_dict(config.region),
             "metric_crs": _model_dict(config.metric_crs),
@@ -193,8 +214,11 @@ class AnalysisStateService:
             map_payload["methodology"] = config.methodology
         if config.open_space != OpenSpaceConfig():
             map_payload["open_space"] = _model_dict(config.open_space)
-        if fetch_revision and (revision := _population_fetch_revision(config)):
-            map_payload["population_fetch_revision"] = revision
+        if population_revisions:
+            if revision := _population_fetch_revision(config):
+                map_payload["population_fetch_revision"] = revision
+            if apportioning := _population_apportioning_revision(config):
+                map_payload["population_apportioning_revision"] = apportioning
         indicator_payload: dict[str, Any] = {
             "map_layers": map_payload,
             "indicators": _model_dict(config.indicators),
@@ -311,12 +335,13 @@ class AnalysisStateService:
                 reasons = ["settings_changed"]
                 if not revision_free:
                     revision_free.append(
-                        self.compute_fingerprints(config, fetch_revision=False)
+                        self.compute_fingerprints(config, population_revisions=False)
                     )
                 if state.input_fingerprint == digests(revision_free[0], phase_key):
-                    # Nothing was changed by anyone: the population fetch itself now
-                    # returns different data (a revision), so the output was built from
-                    # a source that no longer is what the settings resolve to.
+                    # Nothing was changed by anyone: the population fetch now returns
+                    # different data, or the grid now apportions it differently (a
+                    # revision), so the output was built from population that no longer
+                    # is what the settings resolve to.
                     reasons = ["population_source_changed"]
             return _component(
                 "stale",

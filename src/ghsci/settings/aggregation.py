@@ -91,6 +91,24 @@ class NativeGridAggregation(BaseModel):
     support changes when the population product changes. This is the one
     method that couples the aggregation support to a source."""
 
+    resample_m: float | None = Field(
+        default=None,
+        gt=0,
+        # Left out of every dump while unset, so the drafts, freshness digests and
+        # loader parameters of existing raster_pixels projects stay byte-identical.
+        exclude_if=lambda value: value is None,
+        json_schema_extra={"x-ui": {"advanced": True}},
+    )
+    """Legacy GHSCI's population grid. When set, the population raster is first
+    clipped to the buffered region's bounds (whole source pixels) and resampled
+    with GDAL's ``sum`` onto a lattice of this cell size, in metres, in the
+    project's ``metric_crs`` (the auto-picked UTM zone when that is unset); the
+    resampled pixels then become the cells. The total is conserved, but each new
+    cell blends several source pixels by approximate coverage, so use it to
+    reproduce legacy results, not as an analysis default. Requires
+    ``value_semantics="count"`` on the population source. Unset (default): the
+    source's own pixels."""
+
 
 AggregationConfig = Annotated[
     RegularGridAggregation | CanonicalGridAggregation | NativeGridAggregation,

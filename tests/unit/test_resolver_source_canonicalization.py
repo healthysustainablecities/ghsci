@@ -273,3 +273,38 @@ def test_buffered_region_does_not_leak_buffer_m_into_subspec(
     # The actual repro: the produced params validate against the loader model
     # (this raised "Extra inputs are not permitted" before the fix).
     RegionLoaderParams.model_validate(region_params)
+
+
+@pytest.mark.unit
+def test_resample_m_reaches_the_loader_with_the_projects_metric_crs(
+    project_backend: Any,
+) -> None:
+    """``aggregation.resample_m`` threads to the population loader, which resamples
+    into the project's ``metric_crs`` (the CRS the buffer and the network use); unset,
+    neither key reaches the loader, so existing projects keep their parameters."""
+    from ghsci.settings.aggregation import NativeGridAggregation
+
+    counts = make_population_source(
+        params={
+            "source_path": "pop.tif",
+            "validate_as_cog": False,
+            "value_semantics": "count",
+        }
+    )
+    resampled = make_project_config(
+        osm=make_osm_source(),
+        population=counts,
+        aggregation=NativeGridAggregation(method="raster_pixels", resample_m=100.0),
+    )
+    params = resolve_apply_args(resampled, project_backend).params_by_role[
+        "raster_grid"
+    ]
+    assert params["resample_m"] == 100.0
+    assert params["resample_crs"] == "EPSG:32633"
+
+    native = resampled.model_copy(
+        update={"aggregation": NativeGridAggregation(method="raster_pixels")}
+    )
+    params = resolve_apply_args(native, project_backend).params_by_role["raster_grid"]
+    assert "resample_m" not in params
+    assert "resample_crs" not in params

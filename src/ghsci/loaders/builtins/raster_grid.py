@@ -37,6 +37,7 @@ from ghsci.loaders.builtins._raster_grid_canonical import (
     emit_canonical_grid_columnar,
 )
 from ghsci.loaders.builtins._raster_grid_core import iterate_pixels_vectorized
+from ghsci.loaders.builtins._raster_grid_resample import resampled_source
 from ghsci.loaders.builtins._raster_grid_strategies import (
     emit_metric_regular_grid,
     emit_metric_regular_grid_columnar,
@@ -210,6 +211,17 @@ class RasterGridLoaderParams(BaseModel):
     Other grid methods reject it because rounding before or after fractional
     allocation changes conservation."""
 
+    resample_m: float | None = None
+    """``raster_pixels`` only: before its pixels become cells, resample the raster
+    with GDAL's ``sum`` onto a lattice of this cell size (metres) in
+    ``resample_crs`` — legacy GHSCI's population grid (``_raster_grid_resample``).
+    Threaded from ``aggregation.resample_m``. Counts only."""
+
+    resample_crs: str | None = None
+    """Resolver-injected: the project's ``metric_crs``, the CRS ``resample_m``
+    resamples into. ``None`` falls back to the analysis region's auto-picked UTM
+    zone (``resolve_metric_crs``), which is the CRS the buffer is built in then."""
+
     grid_method: Literal["raster_pixels", "metric_regular", "canonical"] = (
         "raster_pixels"
     )
@@ -219,7 +231,8 @@ class RasterGridLoaderParams(BaseModel):
     ``"raster_pixels"`` (default): each raster pixel is one ``grid_cell``. Cells
     inherit the raster's native tessellation (~100 m × ~88 m at 28° latitude for
     GHS-POP in EPSG:54009 World Mollweide). One read pass, no separate grid
-    construction, exact pixel values — fast and lossless.
+    construction, exact pixel values — fast and lossless. With ``resample_m`` the
+    pixels are those of the raster resampled the way legacy GHSCI does it.
 
     ``"metric_regular"``: build a regular ``grid_size_m × grid_size_m`` fishnet over
     the region in a metric CRS, then assign each cell the **area-weighted** sum of
@@ -228,13 +241,14 @@ class RasterGridLoaderParams(BaseModel):
     fixed size, comparable across regions and rasters. Requires ``grid_size_m`` +
     ``grid_crs``.
 
-    NOTE: this does **not** reproduce the legacy GHSCI v0 grid, and an earlier version
-    of this docstring wrongly claimed it did. Legacy has **no area weighting anywhere**:
-    it warps the raster with ``Resampling.nearest`` onto a lattice GDAL chooses for it
-    (**104.63 m**, not 100 m — ``calculate_default_transform`` is called with no
-    ``resolution=``), so each cell inherits one source pixel's raw person-count and
-    ~8.7 % of the population is lost. Mass-conserving assignment is precisely how we
-    *differ* from legacy — see ``settings/examples.py``.
+    NOTE: this does **not** reproduce the legacy GHSCI grid. Legacy (``main``, since
+    v4.15) resamples the clipped raster with GDAL's ``sum`` onto 100 m cells in the
+    project CRS, on a lattice GDAL anchors at the clip's corner. A fishnet differs in
+    three ways: its cells are anchored at the CRS origin, its weights are exact
+    coverage fractions where GDAL's are approximate, and nothing is rounded.
+    ``raster_pixels`` with ``resample_m`` reproduces legacy (``_raster_grid_resample``).
+    (Legacy up to v4.14 used ``Resampling.nearest`` on a GDAL-chosen ~104.63 m lattice,
+    which lost ~8.7 % of the population; see ``settings/examples.py``.)
 
     ``"canonical"``: allocate onto the registered, content-addressed lattice named by
     ``active_grid_name`` (ADR 0002 — World Mollweide, 100 m for ``g1``). Unlike the other
@@ -316,6 +330,19 @@ class RasterGridLoaderParams(BaseModel):
     def _validate_band_and_grid(self) -> RasterGridLoaderParams:
         if self.band < 1:
             raise ValueError(f"band must be >= 1; got {self.band!r}")
+        if self.resample_m is not None:
+            if self.grid_method != "raster_pixels":
+                raise ValueError(
+                    "resample_m applies only to grid_method='raster_pixels' (it "
+                    f"resamples the pixels that become cells); got {self.grid_method!r}."
+                )
+            if self.resample_m <= 0:
+                raise ValueError(f"resample_m must be > 0; got {self.resample_m!r}")
+            if self.value_semantics != "count":
+                raise ValueError(
+                    "resample_m sums pixel values onto new cells, which is valid for "
+                    "counts only: set value_semantics='count' on the population source."
+                )
         if self.min_intersection_pct is not None and not (
             0.0 <= self.min_intersection_pct <= 1.0
         ):
@@ -727,6 +754,7 @@ class RasterGridLoader:
         if spec.provider == "worldpop":
             also_countries = countries_reaching(aoi, reach_m=reach_m)
         catalog_path = params.get("fetch_cache_catalog_path")
+        report: dict[str, Any] = {}
         local_path = fetch_population_raster(
             spec,
             bbox,
@@ -735,10 +763,20 @@ class RasterGridLoader:
             also_countries=also_countries,
             cache_catalog_path=Path(catalog_path) if catalog_path else None,
             cache_enabled=bool(params.get("fetch_cache_enabled", True)),
+            report=report,
         )
         product = resolve_fetch_product(spec)
         if spec.provider == "worldpop":
-            product["countries"] = worldpop_countries(country_alpha2, also_countries)
+            # The countries consulted, minus any WorldPop publishes no raster for
+            # (the fetch leaves a neighbour like that out and names it).
+            missing = list(report.get("countries_without_product", ()))
+            product["countries"] = [
+                iso3
+                for iso3 in worldpop_countries(country_alpha2, also_countries)
+                if iso3 not in missing
+            ]
+            if missing:
+                product["countries_without_product"] = missing
         return {
             **params,
             "source_path": str(local_path),
@@ -876,15 +914,20 @@ class RasterGridLoader:
                 analysis_region_id=analysis_region_id,
             )
         else:
-            cells, observations, relationships = iterate_pixels_vectorized(
-                ctx,
-                params,
-                region_polygon_4326,
-                feature_type_id,
-                region_id,
-                analysis_region_polygon_4326=analysis_region_polygon_4326,
-                analysis_region_id=analysis_region_id,
-            )
+            with resampled_source(
+                params, region_polygon_4326, analysis_region_polygon_4326
+            ) as (pixel_params, resample_audit):
+                cells, observations, relationships = iterate_pixels_vectorized(
+                    ctx,
+                    pixel_params,
+                    region_polygon_4326,
+                    feature_type_id,
+                    region_id,
+                    analysis_region_polygon_4326=analysis_region_polygon_4326,
+                    analysis_region_id=analysis_region_id,
+                )
+            if resample_audit is not None:
+                details_json["resample"] = resample_audit
         details_json["population_source"] = self._population_source(
             params, ctx.source_content_sha256
         )
@@ -909,7 +952,10 @@ class RasterGridLoader:
         if params.dataset_id is None:
             return False
         if params.fetch_resolved is not None:
-            return True
+            # The fetch proves only the product it fetched: a preset naming another
+            # dataset (an upload preset given a WorldPop fetch) is not that dataset.
+            fetched: str = params.fetch_resolved["dataset_id"]
+            return params.dataset_id == fetched
         if params.dataset_id.startswith("custom:"):
             return (
                 source_content_sha256 is not None
@@ -955,11 +1001,18 @@ class RasterGridLoader:
         resolved = params.fetch_resolved
         if resolved is not None:
             block["fetch"] = dict(resolved)
-            block["warnings"] = (
-                [f"{resolved['year']} is a projection, not an observation"]
-                if resolved["projection"]
-                else []
-            )
+            block["warnings"] = [
+                *(
+                    [f"{resolved['year']} is a projection, not an observation"]
+                    if resolved["projection"]
+                    else []
+                ),
+                *(
+                    f"WorldPop publishes no raster for {iso3}: its part of the "
+                    "region reads as unpopulated"
+                    for iso3 in resolved.get("countries_without_product", ())
+                ),
+            ]
         return block
 
     def derive_columnar(
@@ -1004,15 +1057,20 @@ class RasterGridLoader:
                 analysis_region_id=analysis_region_id,
             )
         else:
-            batch = iterate_pixels_vectorized_columnar(
-                ctx,
-                params,
-                region_polygon_4326,
-                feature_type_id,
-                region_id,
-                analysis_region_polygon_4326=analysis_region_polygon_4326,
-                analysis_region_id=analysis_region_id,
-            )
+            with resampled_source(
+                params, region_polygon_4326, analysis_region_polygon_4326
+            ) as (pixel_params, resample_audit):
+                batch = iterate_pixels_vectorized_columnar(
+                    ctx,
+                    pixel_params,
+                    region_polygon_4326,
+                    feature_type_id,
+                    region_id,
+                    analysis_region_polygon_4326=analysis_region_polygon_4326,
+                    analysis_region_id=analysis_region_id,
+                )
+            if resample_audit is not None:
+                batch.details_json["resample"] = resample_audit
         batch.details_json["population_source"] = self._population_source(
             params, ctx.source_content_sha256
         )

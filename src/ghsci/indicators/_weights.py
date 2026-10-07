@@ -9,13 +9,16 @@ of the cell inside the region::
 
     regional_indicator = SUM(value_i x w_i) / SUM(w_i)
 
-**What this claims, and what it does not.** The fraction apportions a cell's *modelled*
-population under a uniform-within-cell allocation assumption (recorded in result lineage
-as ``boundary_allocation_assumption``). It **estimates** how much of the cell's
-population lies inside the region; it does **not** locate residents, and the population
-surface it apportions is itself a model. Fractional areal weighting is a standard,
-defensible estimator — strictly better founded than an all-or-nothing threshold — but it
-is an estimate, and nothing here should be read as asserting where people actually live.
+**What this claims, and what it does not.** The fraction is the share of a cell's
+*modelled* population that lies inside the region, measured on the source raster's own
+pixels: it assumes population is uniform only within a source pixel (recorded in result
+lineage as ``boundary_allocation_assumption``), not across the analysis cell, which at a
+coarse grain or on a coastline puts people where the raster says there are none. It
+**estimates** how much of the cell's population lies inside the region; it does **not**
+locate residents, and the population surface it apportions is itself a model. Fractional
+weighting is a standard, defensible estimator — strictly better founded than an
+all-or-nothing threshold — but it is an estimate, and nothing here should be read as
+asserting where people actually live.
 
 The weight is *resolved*, never stored. A coverage-adjusted population observation
 materialised at ingest would go stale the moment a scenario overrode
@@ -53,12 +56,27 @@ from typing import Any
 from ghsci.storage.errors import PreconditionFailedError
 
 ANALYSIS_REGION_OVERLAP_ATTRIBUTE = "analysis_region_overlap_fraction"
-"""The ``curated.feature.attributes_json`` key holding a grid cell's geodesic fraction
-inside the unbuffered analysis region.
+"""The ``curated.feature.attributes_json`` key holding the share of a grid cell's
+population that lies inside the unbuffered analysis region.
 
-Stamped on every cell by ``RasterGridLoader``, and named here so the indicators that
-weight by it, the SQL that multiplies by it, and the scenario service that derives it
-for an added cell all say the same word."""
+Stamped on every cell by ``RasterGridLoader``, measured on the source pixels
+(``_grid_allocation.population_shares``); where a cell is one source pixel, or holds no
+population, it is the cell's geodesic area fraction (``analysis_region_area_fraction``,
+stamped alongside). Named here so the indicators that weight by it, the SQL that
+multiplies by it, and the scenario service that derives it for an added cell all say the
+same word."""
+
+BOUNDARY_APPORTIONING_LINEAGE: dict[str, str] = {
+    "population_boundary_method": "source_pixel_population_share",
+    "boundary_allocation_assumption": (
+        "uniform_population_distribution_within_source_pixel"
+    ),
+}
+"""How a boundary cell's people were apportioned, recorded on every region-grain row
+that weights by population. The assumption is named for what it is: population is taken
+to be spread evenly within a SOURCE PIXEL, the finest support the data has. Under
+``metric_regular`` the pixels have been redistributed into the fishnet before this
+point, so the share is measured on the source again, at the grid build."""
 
 
 def validated_population_weight(
@@ -143,6 +161,7 @@ def effective_population_weight(
 
 __all__ = [
     "ANALYSIS_REGION_OVERLAP_ATTRIBUTE",
+    "BOUNDARY_APPORTIONING_LINEAGE",
     "effective_population_weight",
     "validated_multiplier",
     "validated_population_weight",

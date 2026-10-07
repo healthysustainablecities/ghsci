@@ -344,7 +344,8 @@ class SamplePointLoader:
         don't sample accessibility where habitation is uncertain. Origins with no
         ``cell_population`` (outside the grid, or a cell with no population) are
         kept or dropped per ``origin_pop_threshold.on_missing`` (defaults to
-        ``"drop"`` — no known population can't meet a min-population gate)."""
+        ``"keep"``; the legacy-parity example sets ``"drop"``, since no known
+        population cannot meet a minimum-population gate)."""
         p = SamplePointLoaderParams.model_validate(params)
         if not p.origin_pop_threshold.enabled:
             return []

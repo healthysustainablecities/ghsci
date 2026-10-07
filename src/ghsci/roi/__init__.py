@@ -88,6 +88,7 @@ def resolve_roi(
     buffered by that many metres (in ``buffer_crs``, or an auto-picked UTM zone)
     — the standard edge-effect-mitigation buffer.
     """
+    import shapely
     import shapely.geometry
 
     from ghsci.roi import _geometry as g
@@ -155,6 +156,17 @@ def resolve_roi(
         }
     else:  # pragma: no cover - exhaustive over ROISpec
         raise ROIError(f"resolve_roi: unsupported spec type {type(spec).__name__}")
+
+    # One valid polygon for every consumer. Every reader above accepts a
+    # self-intersecting ring, and its raw area is the signed sum of its lobes (5.4 km2
+    # for a bow-tie whose repaired area is 11.6), while the grid's overlap fractions are
+    # measured against the repaired polygon: regional density came out about 2x on the
+    # grids that do not refuse invalid regions. Repaired once, here, and said so.
+    if not geom.is_valid:
+        geom = g.coerce_to_polygonal(
+            shapely.make_valid(geom), context=f"{provenance['source_kind']} region"
+        )
+        provenance = {**provenance, "repaired": "make_valid"}
 
     if buffer_m:
         geom = g.buffer_polygon(geom, buffer_m, crs=buffer_crs)

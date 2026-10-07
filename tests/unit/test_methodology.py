@@ -100,7 +100,7 @@ def test_settings_literal_matches_resolvable_versions() -> None:
         resolvable.add(version)
     # And nothing resolvable is hidden from config: probing the two known
     # names is exact as long as this test names them all.
-    assert literal_versions == {"legacy_v0", "v1"} == resolvable
+    assert literal_versions == {"legacy_v0", "v1", "legacy_v4_16"} == resolvable
 
 
 def test_open_space_entry_geometry_is_tunable_and_published_by_default() -> None:
@@ -118,3 +118,20 @@ def test_open_space_entry_geometry_is_tunable_and_published_by_default() -> None
         policy = resolve_methodology(version)
         assert policy.open_space_entry_interval_m == 20.0
         assert policy.open_space_network_gate_m == 30.0
+
+
+def test_legacy_v4_16_is_legacy_v0_plus_the_rules_aligned_so_far() -> None:
+    """The legacy GHSCI 4.16 parity version starts from ``legacy_v0`` and changes
+    one measured rule per parity step. Each step adds its field here, so the list
+    of differences is the list of rules aligned with legacy so far."""
+    from dataclasses import asdict
+
+    v0 = asdict(resolve_methodology("legacy_v0"))
+    legacy = asdict(resolve_methodology("legacy_v4_16"))
+    differences = {k: legacy[k] for k in legacy if legacy[k] != v0[k]}
+    assert differences == {
+        "version": "legacy_v4_16",
+        "population_border_cells": "whole",
+        "population_density_integer": True,
+    }
+    assert resolve_methodology("v1").population_border_cells == "share"

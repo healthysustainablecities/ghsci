@@ -14,11 +14,14 @@ interchangeable:
   not a partial value.
 - **NoData inside the raster** — the product modelled that ground and recorded "no data".
   What that means is ``nodata_policy``'s decision (ocean → zero, hole → unknown).
-- **Buffer-only cells** — no analysis-region overlap, so they contribute nothing
-  analytically and their missing data is never an error. They are still emitted — as is
-  every other candidate cell, including one with no valid pixels under it at all. Which
-  cells exist is a property of the lattice and the region, never of the dataset. One
-  that hangs off the raster is unknown too, never the partial sum of its covered part.
+- **Buffer-only cells** — no analysis-region overlap, so they never enter a regional
+  total and their missing data never fails a run. They still matter: a sample point
+  near the boundary reaches them in its neighbourhood densities. So their NoData follows
+  the same ``nodata_policy`` as an analysis cell's (NoData is decided once), except that
+  a strict policy records "unknown" plus a diagnostic instead of raising. They are
+  always emitted. Which cells exist is a property of the lattice and the region, never
+  of the dataset. A buffer cell that hangs off the raster is unknown, never the partial
+  sum of its covered part.
 
 A partial edge block is an **extent** failure, not NoData. Conflating the two is how a
 coastline turns into a data hole.
@@ -44,7 +47,7 @@ from ghsci.loaders.builtins._raster_preflight import (
     read_decoded_band,
     validate_raster_source,
 )
-from ghsci.roi._geometry import transform_densified
+from ghsci.roi._geometry import coerce_to_polygonal, transform_densified
 
 if TYPE_CHECKING:
     from ghsci.loaders.builtins.raster_grid import RasterGridLoaderParams
@@ -100,8 +103,8 @@ def estimate_retained_cells(
 class CellAllocation:
     """One cell's aggregated value plus the diagnostics reporting/validation needs.
 
-    ``value is None`` means *unknown* (``nodata_policy="missing"``, or a buffer-only cell
-    with no analytically meaningful answer) — never "zero".
+    ``value is None`` means *unknown* (``nodata_policy="missing"``, a buffer-only cell
+    under a strict policy, or a buffer cell hanging off the raster) — never "zero".
 
     There is no "skipped" outcome: **every** candidate cell gets an allocation, and one
     with nothing under it gets ``value=None``. Dropping those made lattice membership a
@@ -143,14 +146,16 @@ class CellAllocation:
 def _buffer_only_partial_nodata(
     params: RasterGridLoaderParams, *, record_ref: str, missing_detail: str
 ) -> tuple[bool, str | None]:
-    """Policy for a **buffer-only** cell that is part valid, part missing.
+    """Policy for a **buffer-only** cell with NoData under it (some or all of it).
 
     Shared by both allocators on purpose: this is the one rule where the obvious
-    implementation differs from the correct one, so two copies would drift. A buffer cell
-    has no analysis-region overlap — it contributes nothing analytically — so a strict
-    ``nodata_policy`` must **not** fail the regional ingestion over it. It records
-    "unknown" plus a diagnostic instead, consistent with ``resolve_partial_nodata_value``,
-    which guards on positive analysis overlap for the same reason.
+    implementation differs from the correct one, so two copies would drift. NoData means
+    what ``nodata_policy`` says it means wherever the raster covers the cell, so ``zero``
+    keeps what the valid pixels hold (nothing, when none are valid). A buffer cell has no
+    analysis-region overlap, so a strict policy must **not** fail the regional ingestion
+    over it: it records "unknown" plus a diagnostic instead, consistent with
+    ``resolve_partial_nodata_value``, which guards on positive analysis overlap for the
+    same reason.
 
     Returns ``(keep_the_computed_value, diagnostic)``.
     """
@@ -238,16 +243,25 @@ def allocate_block(
     nodata_count = int(invalid.sum())
 
     if valid_count == 0:
-        # No data at all here. Inside the analysis region that is policy's business; out
-        # in the buffer it is "unknown" — emitted, because whether this cell exists must
-        # not depend on whether the product spells empty ground NoData or 0.0.
+        # No data at all here: policy's business, in the buffer as in the region. A
+        # product may spell unpopulated ground NoData (WorldPop's constrained rasters do
+        # for unsettled land), and `zero` reads it as such wherever the raster covers the
+        # cell; only a cell hanging off the raster stays unknown.
         if not participates:
+            keep, diagnostic = (
+                (False, None)
+                if truncated
+                else _buffer_only_partial_nodata(
+                    params, record_ref=record_ref, missing_detail="has no valid pixels"
+                )
+            )
             return CellAllocation(
-                value=None,
+                value=0.0 if keep else None,
                 valid_pixels=0,
                 nodata_pixels=nodata_count,
                 outside_pixels=outside,
                 valid_value=0.0,
+                diagnostic=diagnostic,
             )
         value = resolve_partial_nodata_value(
             params,
@@ -513,6 +527,85 @@ def coverage_reference_sums(
     }
 
 
+#: Segment length, in degrees, for densifying a cell's in-region piece before it is
+#: reprojected into the raster's CRS: about 11 m, finer than the cell edges' own
+#: densification (cell/8) at every registered grain. The region's edges are straight
+#: in lon/lat (as the area fraction measures them) and curve in a projected raster.
+_PIECE_DENSIFY_DEG = 1e-4
+
+
+def population_shares(
+    cells_4326: Sequence[Any],
+    area_fractions: Sequence[float],
+    allocations: Sequence[CellAllocation],
+    *,
+    region_4326: Any,
+    src: Any,
+    params: RasterGridLoaderParams,
+    source_profile: RasterSourceProfile | None = None,
+) -> list[float]:
+    """The share of each cell's modelled population that lies inside the region.
+
+    A boundary cell's people are not spread evenly over the cell: the raster says where
+    they are, at its own pixel size. So the share is measured on the source pixels with
+    the estimator that gave the cell its value,
+
+        share = sum(v x |pixel ∩ cell ∩ region| / |pixel|) / sum(v x |pixel ∩ cell| / |pixel|)
+
+    which assumes uniformity only inside a source pixel. Assuming it inside the analysis
+    cell instead (the area fraction) put a coastal city's people in the sea: 11.9% of
+    Las Palmas at the 1000 m level, 3.8% at 500 m, 0.2% on a 100 m fishnet or with
+    WorldPop at 100 m.
+
+    Cells wholly inside or outside keep 1 or 0. A cell holding no population keeps its
+    area fraction: there are no people to locate, and a scenario that puts some there
+    has nothing better to apportion them by. Callers whose cells ARE source pixels skip
+    this, because there the two shares are one and the same number.
+    """
+    import geopandas as gpd
+    from exactextract import exact_extract
+
+    shares = [float(fraction) for fraction in area_fractions]
+    boundary = [
+        i
+        for i, fraction in enumerate(shares)
+        if 0.0 < fraction < 1.0 and allocations[i].valid_value > 0.0
+    ]
+    if not boundary:
+        return shares
+    pieces = [
+        coerce_to_polygonal(
+            cells_4326[i].intersection(region_4326), context="cell inside the region"
+        )
+        for i in boundary
+    ]
+    pieces_raster = transform_densified(
+        pieces,
+        transform=_transform_to("EPSG:4326", src.crs),
+        max_segment_m=_PIECE_DENSIFY_DEG,
+    )
+    source = _decoded_source(src, pieces_raster, params=params, profile=source_profile)
+    if source is None:
+        return shares
+    frame = exact_extract(
+        source,
+        gpd.GeoDataFrame(
+            {"i": range(len(boundary))}, geometry=pieces_raster, crs=src.crs
+        ),
+        ["sum"],
+        include_cols=["i"],
+        strategy="raster-sequential",
+        output="pandas",
+    )
+    if list(frame["i"]) != list(range(len(boundary))):
+        raise AssertionError("exactextract reordered the in-region cell pieces")
+    for position, i in enumerate(boundary):
+        inside = float(frame["sum"].iloc[position])
+        inside = 0.0 if math.isnan(inside) else inside
+        shares[i] = min(1.0, max(0.0, inside / allocations[i].valid_value))
+    return shares
+
+
 def _resolve_off_frame_cell(
     *,
     value: float,
@@ -573,10 +666,15 @@ def _resolve_off_frame_cell(
             # Outside the raster entirely — unknown, but still a cell on the lattice.
             return allocated(None)
 
-    # 2. Nothing valid under the cell at all.
+    # 2. Nothing valid under the cell at all: policy's business, as on the aligned path.
     if valid_area <= 0.0:
         if not participates:
-            return allocated(None)
+            if truncated:
+                return allocated(None)
+            keep, diagnostic = _buffer_only_partial_nodata(
+                params, record_ref=record_ref, missing_detail="has no valid pixels"
+            )
+            return allocated(0.0 if keep else None, diagnostic=diagnostic)
         return allocated(
             resolve_partial_nodata_value(
                 params,
@@ -732,4 +830,5 @@ __all__ = [
     "allocate_off_frame",
     "coverage_reference_sums",
     "estimate_retained_cells",
+    "population_shares",
 ]

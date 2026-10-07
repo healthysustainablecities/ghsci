@@ -32,6 +32,10 @@ class PopulationDatasetCertification:
     allowed_bands: tuple[int, ...] = (1,)
     expected_crs: str | None = None
     expected_resolution: tuple[float, float] | None = None
+    #: How to cite the dataset, with its DOI (DataCite's record). Recorded on every
+    #: run certified as it, so a result can be traced to the product it was read
+    #: from; ``None`` for an operator-declared raster, which names no publisher.
+    citation: str | None = None
 
 
 _REGISTRY: dict[str, PopulationDatasetCertification] = {
@@ -48,6 +52,12 @@ _REGISTRY: dict[str, PopulationDatasetCertification] = {
         license="CC-BY-4.0",
         expected_crs="ESRI:54009",
         expected_resolution=(100.0, 100.0),
+        citation=(
+            "Schiavina M., Freire S., MacManus K. (2023): GHS-POP R2023A - "
+            "GHS population grid multitemporal (1975-2030). European "
+            "Commission, Joint Research Centre (JRC). "
+            "doi:10.2905/2FF68A52-5B5B-4A22-8F40-C41DA8332CFE"
+        ),
     ),
     "ghsl_ghs_pop_r2023a": PopulationDatasetCertification(
         dataset_id="ghsl_ghs_pop_r2023a",
@@ -67,6 +77,12 @@ _REGISTRY: dict[str, PopulationDatasetCertification] = {
         # the live tiles: exactly 100.0 m pixels.
         expected_crs="ESRI:54009",
         expected_resolution=(100.0, 100.0),
+        citation=(
+            "Schiavina M., Freire S., MacManus K. (2023): GHS-POP R2023A - "
+            "GHS population grid multitemporal (1975-2030). European "
+            "Commission, Joint Research Centre (JRC). "
+            "doi:10.2905/2FF68A52-5B5B-4A22-8F40-C41DA8332CFE"
+        ),
     ),
     "worldpop_r2025a": PopulationDatasetCertification(
         dataset_id="worldpop_r2025a",
@@ -89,6 +105,15 @@ _REGISTRY: dict[str, PopulationDatasetCertification] = {
         # absolute tolerance, which also admits the UN-adjusted files below.
         expected_crs="EPSG:4326",
         expected_resolution=(0.00083333333, 0.00083333333),
+        citation=(
+            "Bondarenko M., Priyatikanto R., Tejedor Garavito N., Zhang W., "
+            "McKeen T., Cunningham A., Woods T., Hilton J., Cihan D., "
+            "Nosatiuk B., Brinkhoff T., Tatem A., Sorichetta A. (2025): "
+            "Constrained estimates of 2015-2030 total number of people per "
+            "grid square at a resolution of 3 arc (approximately 100m at the "
+            "equator) R2025A version v1. University of Southampton. "
+            "doi:10.5258/SOTON/WP00839"
+        ),
     ),
     # The fetch's "unconstrained" variant: a different release of the product, not a
     # variant of R2025A, so it is certified and cited as what it is.
@@ -108,6 +133,10 @@ _REGISTRY: dict[str, PopulationDatasetCertification] = {
         # BEL), all within the 1e-9 degree tolerance of this value.
         expected_crs="EPSG:4326",
         expected_resolution=(0.00083333333, 0.00083333333),
+        citation=(
+            "WorldPop (2018): Global 100m Population. University of "
+            "Southampton. doi:10.5258/SOTON/WP00645"
+        ),
     ),
 }
 

@@ -823,3 +823,27 @@ def test_geodesic_area_adds_multipart_regions_whatever_each_part_s_winding() -> 
     assert geodesic_area_km2(MultiPolygon([west, east_reversed])) == pytest.approx(
         together
     )
+
+
+def test_a_self_intersecting_region_is_repaired_once_and_says_so() -> None:
+    """Every reader accepts a self-intersecting ring, whose raw area is the signed sum
+    of its lobes. The grid's overlap fractions are measured against the repaired
+    polygon, so measuring the region's area on the raw ring put regional density at
+    about 2x. The region is now one valid polygon for every consumer."""
+    import shapely.geometry
+
+    from ghsci.roi import GeoJSONSpec, resolve_roi
+    from ghsci.roi._geometry import geodesic_area_km2
+
+    bow_tie = shapely.geometry.Polygon(
+        [(-15.45, 28.10), (-15.40, 28.15), (-15.40, 28.10), (-15.45, 28.13)]
+    )
+    assert not bow_tie.is_valid
+
+    roi = resolve_roi(GeoJSONSpec(geojson=shapely.geometry.mapping(bow_tie)))
+
+    assert roi.geometry.is_valid
+    assert geodesic_area_km2(roi.geometry) == pytest.approx(
+        geodesic_area_km2(shapely.make_valid(bow_tie))
+    )
+    assert roi.provenance["repaired"] == "make_valid"

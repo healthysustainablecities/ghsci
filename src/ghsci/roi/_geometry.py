@@ -302,14 +302,17 @@ _UNIT_EPS = 1e-9
 
 
 class AnalysisRegionOverlap:
-    """The geodesic fraction of a grid cell that lies inside the analysis region.
+    """The geodesic fraction of a grid cell's AREA that lies inside the analysis region.
 
-        analysis_region_overlap_fraction
+        analysis_region_area_fraction
             = geodesic_area(cell ∩ project_region) / geodesic_area(cell)
 
-    This is *the* analytical boundary quantity: population is extensive, so a cell
-    straddling the boundary contributes its population in proportion to this fraction
-    rather than all-or-nothing.
+    The geometric boundary quantity: it decides which cells belong to the region
+    (any positive fraction), and at the pixel level it apportions population. A cell
+    straddling the boundary contributes the share of its *population* inside the
+    region (``analysis_region_overlap_fraction``), measured on the source's own
+    pixels; only where a cell is one source pixel, or holds no population, is that
+    share this area fraction.
 
     The region is normalized and prepared **once**, at construction — ``make_valid``,
     polygonal extraction and the prepared spatial index are per-region work, not
@@ -327,6 +330,11 @@ class AnalysisRegionOverlap:
             region = shapely.make_valid(region)
         self._region = coerce_to_polygonal(region, context="analysis region")
         self._prepared = shapely.prepared.prep(self._region)
+
+    @property
+    def region(self) -> Any:
+        """The normalized (valid, polygonal) region the fractions are measured against."""
+        return self._region
 
     def fraction(self, cell_4326: Any) -> float:
         cell, cell_area = self._validate_and_area(cell_4326)
