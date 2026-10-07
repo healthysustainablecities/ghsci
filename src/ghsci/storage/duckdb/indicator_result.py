@@ -20,7 +20,8 @@ import math
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, cast
+from uuid import UUID
 
 import duckdb
 
@@ -59,6 +60,9 @@ from ghsci.storage.interfaces.indicator_result import (
     ResultRetentionReport,
 )
 from ghsci.storage.row_mapping import indicator_result_row, indicator_result_set_row
+
+if TYPE_CHECKING:
+    from ghsci.storage.duckdb.threadsafe import ThreadSafeConnection
 
 
 def _scenario_predicate(scenario_id: ScenarioId | None) -> tuple[str, list[Any]]:
@@ -955,7 +959,7 @@ class DuckdbIndicatorResultRepository:
         # the last bit. A correctly rounded sum has no order to depend
         # on (docs/architecture/24_INDICATOR_PERFORMANCE.md).
         sql = (
-            "SELECT fr.parent_feature_id, list(ir.value_numeric) "
+            "SELECT fr.parent_feature_id::VARCHAR, list(ir.value_numeric) "
             "FROM curated.indicator_result ir "
             "JOIN curated.feature_relationship fr "
             "  ON fr.child_feature_id = ir.feature_id "
@@ -971,15 +975,23 @@ class DuckdbIndicatorResultRepository:
             "  AND parent.type_slug = ? "
             "GROUP BY fr.parent_feature_id"
         )
-        rows = self._con.execute(
+        # Fetched as Arrow: fetchall would build a Python float per value up
+        # front (~100 ms per million); this way only the parent being summed
+        # has Python floats. Every project backend holds the thread-safe
+        # wrapper (backend.py wraps the connection it opens).
+        table = cast("ThreadSafeConnection", self._con).execute_arrow(
             sql, [str(result_set_id), relationship_kind, parent_type_slug]
-        ).fetchall()
-        # DuckDB returns the UUID column as a python UUID object; keep
-        # as FeatureId by passing through the existing wrapper (UUID
-        # objects accepted directly by NewType FeatureId).
-        from ghsci.storage.ids import FeatureId
-
-        return {FeatureId(r[0]): math.fsum(r[1]) / len(r[1]) for r in rows}
+        )
+        lists = table.column(1).combine_chunks()
+        values = lists.values.to_numpy()
+        bounds = lists.offsets.to_numpy().tolist()
+        return {
+            FeatureId(UUID(parent)): math.fsum(values[start:end].tolist())
+            / (end - start)
+            for parent, start, end in zip(
+                table.column(0).to_pylist(), bounds[:-1], bounds[1:], strict=True
+            )
+        }
 
     def aggregate_weighted_by_parent(
         self,
