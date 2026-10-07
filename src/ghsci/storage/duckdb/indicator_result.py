@@ -16,10 +16,12 @@ referential integrity guarantee.
 from __future__ import annotations
 
 import json
+import math
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, cast
+from uuid import UUID
 
 import duckdb
 
@@ -58,6 +60,9 @@ from ghsci.storage.interfaces.indicator_result import (
     ResultRetentionReport,
 )
 from ghsci.storage.row_mapping import indicator_result_row, indicator_result_set_row
+
+if TYPE_CHECKING:
+    from ghsci.storage.duckdb.threadsafe import ThreadSafeConnection
 
 
 def _scenario_predicate(scenario_id: ScenarioId | None) -> tuple[str, list[Any]]:
@@ -904,14 +909,15 @@ class DuckdbIndicatorResultRepository:
         agg: str = "mean",
         scenario_id: Any = None,
     ) -> dict[Any, float]:
-        """SQL-pushdown: per-parent ``AVG(value_numeric)`` joined
+        """SQL-pushdown: per-parent mean of ``value_numeric`` joined
         through current ``spatial_containment`` relationships.
 
         Profile (Slice 2 baseline) showed the row-materialisation
         path costs ~960ms on Las-Palmas-scale Family-4 indicators
         — 28% UUID construction, 20% Pydantic, 9% JSON, < 2%
-        actual kernel math. This method skips all of that and runs
-        a single hash-aggregation query against DuckDB.
+        actual kernel math. This method skips all of that: one
+        hash-aggregation query against DuckDB, then one ``math.fsum``
+        per parent.
 
         Returns ``{parent_feature_id: float}``; NULL aggregates are
         dropped (mirrors ``grouped_mean`` semantics that emits no
@@ -946,9 +952,14 @@ class DuckdbIndicatorResultRepository:
         # feature_relationship filters edges to the requested kind
         # and current rows. DuckDB's planner pushes the predicate
         # down so the aggregation only sees rows that survive both
-        # filters.
+        # filters. The query collects each parent's values and Python
+        # sums them with ``math.fsum``: AVG added them in whatever
+        # order the parallel hash aggregate delivered — threads and
+        # table layout — so two runs on identical inputs differed in
+        # the last bit. A correctly rounded sum has no order to depend
+        # on (docs/architecture/24_INDICATOR_PERFORMANCE.md).
         sql = (
-            "SELECT fr.parent_feature_id, AVG(ir.value_numeric) "
+            "SELECT fr.parent_feature_id::VARCHAR, list(ir.value_numeric) "
             "FROM curated.indicator_result ir "
             "JOIN curated.feature_relationship fr "
             "  ON fr.child_feature_id = ir.feature_id "
@@ -964,15 +975,23 @@ class DuckdbIndicatorResultRepository:
             "  AND parent.type_slug = ? "
             "GROUP BY fr.parent_feature_id"
         )
-        rows = self._con.execute(
+        # Fetched as Arrow: fetchall would build a Python float per value up
+        # front (~100 ms per million); this way only the parent being summed
+        # has Python floats. Every project backend holds the thread-safe
+        # wrapper (backend.py wraps the connection it opens).
+        table = cast("ThreadSafeConnection", self._con).execute_arrow(
             sql, [str(result_set_id), relationship_kind, parent_type_slug]
-        ).fetchall()
-        # DuckDB returns the UUID column as a python UUID object; keep
-        # as FeatureId by passing through the existing wrapper (UUID
-        # objects accepted directly by NewType FeatureId).
-        from ghsci.storage.ids import FeatureId
-
-        return {FeatureId(r[0]): float(r[1]) for r in rows if r[1] is not None}
+        )
+        lists = table.column(1).combine_chunks()
+        values = lists.values.to_numpy()
+        bounds = lists.offsets.to_numpy().tolist()
+        return {
+            FeatureId(UUID(parent)): math.fsum(values[start:end].tolist())
+            / (end - start)
+            for parent, start, end in zip(
+                table.column(0).to_pylist(), bounds[:-1], bounds[1:], strict=True
+            )
+        }
 
     def aggregate_weighted_by_parent(
         self,
@@ -1082,10 +1101,15 @@ class DuckdbIndicatorResultRepository:
             "OR multiplier IS NULL OR NOT isfinite(multiplier) "
             "OR multiplier < 0 OR multiplier > 1"
         )
+        # Both sums in child order: a parallel hash aggregate otherwise adds a
+        # group's products in whatever order its threads and the table's layout
+        # deliver them. Child order is also the order the Postgres twin's plan
+        # has fed them in (its ordered witness presorts the input).
         rows = self._con.execute(
             participating + " SELECT parent_id, "
-            "       SUM(value * weight * multiplier) "
-            "       / NULLIF(SUM(weight * multiplier), 0) AS weighted_mean, "
+            "       SUM(value * weight * multiplier ORDER BY child_id) "
+            "       / NULLIF(SUM(weight * multiplier ORDER BY child_id), 0) "
+            "         AS weighted_mean, "
             f"      first(child_id ORDER BY child_id) FILTER (WHERE {invalid}) "
             "         AS invalid_child_id, "
             f"      first(weight ORDER BY child_id) FILTER (WHERE {invalid}) "

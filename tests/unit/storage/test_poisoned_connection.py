@@ -121,6 +121,7 @@ def test_fatal_during_materialization_poisons() -> None:
     [
         ("execute", lambda c: c.execute("SELECT 1")),
         ("executemany", lambda c: c.executemany("SELECT 1", [])),
+        ("execute_arrow", lambda c: c.execute_arrow("SELECT 1")),
         ("append", lambda c: c.append("t", None)),
         ("register", lambda c: c.register("t", None)),
         ("cursor().execute", lambda c: c.cursor().execute("SELECT 1")),

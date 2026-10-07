@@ -29,10 +29,10 @@ M6 caveat's deferred "per-thread connections" hardening.
 
 Because the lock must span ``execute`` **and** the fetch (a streamed fetch
 does native work), results are *eagerly materialized* under the lock and
-returned as an ``_EagerResult``. The adapters' fetch surface is small
-(``execute`` / ``fetchall`` / ``fetchone`` / ``fetchmany`` / ``append`` /
-``register`` — no ``.df()`` / ``.arrow()`` / relation chaining), so this is a
-faithful drop-in.
+returned as an ``_EagerResult`` — or, from ``execute_arrow``, as an Arrow
+table. The adapters' fetch surface is small (``execute`` / ``fetchall`` /
+``fetchone`` / ``fetchmany`` / ``execute_arrow`` / ``append`` / ``register``
+— no ``.df()`` / relation chaining), so this is a faithful drop-in.
 """
 
 from __future__ import annotations
@@ -40,7 +40,7 @@ from __future__ import annotations
 import threading
 import time
 from collections.abc import Callable
-from typing import Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar
 
 import duckdb
 
@@ -48,6 +48,9 @@ from ghsci.performance import current_task_performance
 from ghsci.storage.duckdb.connection import classify_duckdb_error, fatal_subtype
 from ghsci.storage.duckdb.transactions import serialization_lock
 from ghsci.storage.errors import DatabaseInvalidatedError, DbConnectionClosedError
+
+if TYPE_CHECKING:
+    import pyarrow as pa
 
 _T = TypeVar("_T")
 
@@ -166,7 +169,9 @@ class ThreadSafeConnection:
 
     Drop-in for a ``duckdb.DuckDBPyConnection`` across the adapters'
     ``execute`` / ``executemany`` / ``append`` / ``register`` / ``cursor``
-    surface (anything else routes through ``__getattr__``, still locked).
+    surface (anything else routes through ``__getattr__``, still locked),
+    plus ``execute_arrow``, which a bare connection spells
+    ``execute(...).to_arrow_table()``.
     """
 
     def __init__(self, root: duckdb.DuckDBPyConnection) -> None:
@@ -310,6 +315,18 @@ class ThreadSafeConnection:
     def executemany(self, *args: Any, **kwargs: Any) -> _EagerResult:
         return self._invoke_native(
             lambda: _materialize(self._con().executemany(*args, **kwargs))
+        )
+
+    def execute_arrow(self, *args: Any, **kwargs: Any) -> pa.Table:
+        """``execute``, materialized as an Arrow table instead of Python rows.
+
+        For results whose bulk is numbers: ``fetchall`` builds a Python object
+        per value — about 100 ms per million doubles in a ``list(...)`` column —
+        where Arrow fills one buffer per column. The whole fetch still happens
+        under the lock, and the table owns its buffers, so reading it never
+        touches the native cursor."""
+        return self._invoke_native(
+            lambda: self._con().execute(*args, **kwargs).to_arrow_table()
         )
 
     def append(self, *args: Any, **kwargs: Any) -> Any:

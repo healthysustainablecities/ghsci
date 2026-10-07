@@ -402,6 +402,10 @@ class IndicatorResultRepository(Protocol):
         v1 supports ``agg="mean"`` only (arithmetic, value_type ==
         "numeric", null/NaN-skipping). Weighted-mean lands in a
         sibling method (``aggregate_weighted_by_parent``).
+
+        Each mean is ``math.fsum(values) / len(values)``: a correctly
+        rounded sum depends on the values alone — never on storage order or
+        parallelism — so repeated runs, and the two engines, agree bit for bit.
         """
 
     def aggregate_weighted_by_parent(
@@ -436,7 +440,8 @@ class IndicatorResultRepository(Protocol):
         missing/out-of-[0,1] multiplier — **raises** (``PreconditionFailedError``).
         Missing population is not zero population: dropping such a child would
         understate the region silently, so it must be an error rather than a filter.
-        A group whose effective denominator is zero yields no row.
+        A group whose effective denominator is zero yields no row. Both sums run
+        in ascending child ``feature_id`` order, so repeated runs agree bit for bit.
 
         The rules are stated once in ``ghsci.indicators._weights``; this pushdown and
         the scenario-path Python aggregation must both obey them.
