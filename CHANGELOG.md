@@ -10,6 +10,12 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
+- `GHSCI_PERSIST_SAMPLE_GRAIN=1` keeps the sample-point results again. Since
+  early September, when runs started cleaning up their own history, those rows
+  were written and then deleted the moment the run published, so a research run
+  ended with every sample-point result set empty. They now stay until an
+  explicit Maintenance reclaim. Runs without the setting are unchanged.
+
 - A new methodology version, `legacy_v4_16`, reproduces legacy GHSCI
   (global-indicators 4.16) rule by rule. Its first rule: the region's population
   and population density count every grid cell that touches the region with all

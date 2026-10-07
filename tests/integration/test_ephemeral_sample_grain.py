@@ -30,9 +30,12 @@ from ghsci.indicators.idl import (
     IndicatorResultRow,
     ObservationInput,
 )
+from ghsci.orchestration import Orchestrator
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId
 from ghsci.storage.interfaces.feature_relationship import RelationshipWrite
 from ghsci.storage.interfaces.observation import ObservationWrite
+from ghsci.testing import make_project_config
+from tests._support.backends import CONTRACT_BACKENDS, open_backend
 from tests._support.duckdb_backend import duckdb_backend
 from tests.integration.test_indicator_worker_m10_4a import (
     _now,
@@ -224,6 +227,49 @@ def test_the_override_puts_the_intermediate_back_on_disk(
 
     assert sorted(_values(backend, rs).values()) == sorted(_METRIC_VALUES)
     assert EPHEMERAL_LINEAGE_KEY not in rs.lineage_json
+
+
+@pytest.mark.parametrize("backend_kind", CONTRACT_BACKENDS)
+def test_the_override_rows_survive_the_post_publish_prune(
+    backend_kind: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A full run keeps what the override wrote.
+
+    The worker-only test above stops before publication. A real run then
+    prunes result history, and that prune purges compute-intermediate rows by
+    default — it emptied every sample-grain set of the legacy-parity runs,
+    which were made with the override on.
+    """
+    monkeypatch.setenv("GHSCI_PERSIST_SAMPLE_GRAIN", "1")
+    with open_backend(backend_kind, tmp_path) as global_backend:
+        project_id = ProjectId(uuid4())
+        backend = global_backend.open_project_backend(project_id)
+        config = make_project_config()
+        global_backend.project_config.save_intent(project_id, config)
+        snapshot = global_backend.project_config.create_snapshot(
+            project_id, config, source="api", code_version="test"
+        )
+        _seed(backend)
+
+        final = Orchestrator(
+            global_backend=global_backend,
+            project_backend=backend,
+            project_id=project_id,
+            config_snapshot_id=snapshot.id,
+            scratch_dir=tmp_path / "scratch",
+            code_version="test",
+            loader_classes=[],
+            indicator_slugs=[_SP_SLUG],
+            sources={},
+        ).run()
+
+        assert final.status == "succeeded"
+        rs = backend.indicator_result.find_current_succeeded_result_set(
+            indicator_slug=_SP_SLUG, scenario_id=None
+        )
+        assert rs is not None
+        assert sorted(_values(backend, rs).values()) == sorted(_METRIC_VALUES)
+        assert EPHEMERAL_LINEAGE_KEY not in rs.lineage_json
 
 
 # ---- the claim: same numbers ------------------------------------------

@@ -82,6 +82,9 @@ def ephemeral_slugs_to_grain() -> dict[str, str]:
     publication rule directly — deliberately NOT via :func:`is_ephemeral_spec` —
     because the ``GHSCI_PERSIST_SAMPLE_GRAIN`` research override changes what
     new runs *write* and must not change what an explicit reclaim *removes*.
+    The automatic post-publish prune is the one caller that honours the
+    override: while it is on, that prune passes an empty map instead
+    (``Orchestrator._prune_superseded_results``).
     """
     from ghsci.indicators import indicator_registry
 

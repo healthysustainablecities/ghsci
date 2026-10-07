@@ -190,7 +190,7 @@ What this does and does not change:
 - **Reads fail closed.** A consumer that asks for values the run cannot produce raises; it is never served the empty container the repository would have returned. `/indicator-results/{id}/values` answers 404 for an intermediate rather than 200 with `count: 0`.
 - **Repeat runs stay cheap.** The duplicate guard short-circuits the whole chain as before. When only a downstream changed, the guard still skips the producer, and the store holds a thunk that recomputes its kernel on demand — nothing recomputes unless a consumer needs it.
 
-`GHSCI_PERSIST_SAMPLE_GRAIN=1` restores persistence for research use, and is how a sweep proves bit-identity across the intermediate chain itself. Certification fixtures must be seeded with it: `_assert_mean_parity` re-derives the grid mean from the upstream's persisted rows and needs them to exist.
+`GHSCI_PERSIST_SAMPLE_GRAIN=1` restores persistence for research use, and is how a sweep proves bit-identity across the intermediate chain itself. The rows it writes survive the run's own retention prune after publication; only an explicit Maintenance reclaim removes them. Certification fixtures must be seeded with it: `_assert_mean_parity` re-derives the grid mean from the upstream's persisted rows and needs them to exist.
 
 ## Retention and cleanup
 
