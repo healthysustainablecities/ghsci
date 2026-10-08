@@ -42,17 +42,3 @@ class PasswordPolicyError(AuthError):
     def __init__(self, reason: str) -> None:
         super().__init__(reason)
         self.reason = reason
-
-
-class InvalidTokenError(AuthError):
-    """An invite token that is unknown, expired, revoked or already redeemed
-    — one error, one shape, so the probe cannot be used as an oracle (§4.5)."""
-
-    code = "invalid_token"
-
-
-class NotPermittedError(AuthError):
-    """The caller is authenticated but lacks the required privilege (admin
-    surface, recent-MFA requirement)."""
-
-    code = "not_permitted"

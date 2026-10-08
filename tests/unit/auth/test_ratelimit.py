@@ -55,7 +55,7 @@ def test_map_is_bounded_with_lru_eviction() -> None:
     for i in range(500):
         limiter.record_failure(f"attacker-{i}@x.it", _T0)
     # §4.8: attacker-controlled keys must not grow memory without limit.
-    assert limiter.snapshot_size() <= 100
+    assert len(limiter._buckets) <= 100
 
 
 def test_distinct_keys_do_not_interfere() -> None:

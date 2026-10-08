@@ -168,7 +168,3 @@ def hmac_value(secret: str, value: str) -> str:
     return hmac.new(
         secret.encode("utf-8"), value.encode("utf-8"), hashlib.sha256
     ).hexdigest()
-
-
-def compare_digest(a: str, b: str) -> bool:
-    return secrets.compare_digest(a, b)
