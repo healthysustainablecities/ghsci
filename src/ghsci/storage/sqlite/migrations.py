@@ -29,8 +29,8 @@ from pathlib import Path
 
 from ghsci.storage._migrations import (
     Migration,
-    MigrationChecksumMismatch,
     discover_migrations,
+    pending_migrations,
 )
 from ghsci.storage.sqlite._serde import to_timestamp_text
 from ghsci.storage.sqlite.transaction import atomic, serialization_lock
@@ -66,32 +66,17 @@ class MigrationRunner:
 
     def apply_migrations(self, migrations: list[Migration]) -> list[Migration]:
         applied = self.applied()
-        newly_applied: list[Migration] = []
-
-        for migration in migrations:
-            if migration.id in applied and applied[migration.id] != migration.checksum:
-                raise MigrationChecksumMismatch(
-                    migration_id=migration.id,
-                    applied_checksum=applied[migration.id],
-                    file_checksum=migration.checksum,
-                )
-
-        pending = [migration for migration in migrations if migration.id not in applied]
-        if not pending:
-            return []
+        pending = pending_migrations(migrations, applied)
 
         if not applied:
             with atomic(self._con):
                 for migration in pending:
                     self._apply_one(migration)
-                    newly_applied.append(migration)
-            return newly_applied
+            return pending
 
         for migration in pending:
             self._apply_one(migration)
-            newly_applied.append(migration)
-
-        return newly_applied
+        return pending
 
     def _apply_one(self, migration: Migration) -> None:
         """Run one migration body and its ledger row as one unit."""
