@@ -140,6 +140,7 @@ def test_legacy_v4_16_is_legacy_v0_plus_the_rules_aligned_so_far() -> None:
         "dedup_junctions": True,
         "origin_excluded_highways": ("trunk", "trunk_link"),
         "origin_integer_offsets": True,
+        "origin_open_space_surface": "all_areas",
     }
     assert resolve_methodology("v1").population_border_cells == "share"
     # ghsci's own street-network build and intersection rule in every other version.
@@ -155,6 +156,7 @@ def test_legacy_v4_16_is_legacy_v0_plus_the_rules_aligned_so_far() -> None:
         policy = resolve_methodology(version)
         assert policy.origin_excluded_highways == ()
         assert policy.origin_integer_offsets is False
+        assert policy.origin_open_space_surface == "public"
 
 
 def test_trunk_origins_are_excluded_only_where_the_network_records_highways() -> None:

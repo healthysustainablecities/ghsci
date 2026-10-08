@@ -296,6 +296,18 @@ class SamplePointLoaderParams(BaseModel):
     GHSCI stores them (``_07``: ``ST_Length(...)::int``). The resolver sets it from
     ``origin_integer_offsets`` of the methodology."""
 
+    open_space_surface: Literal["public", "all_areas"] = Field(
+        default="public",
+        exclude_if=lambda value: value == "public",
+    )
+    """Which open space ``exclude_open_space`` keeps points out of. ``"public"``: the
+    upstream ``open_space`` features (public Areas of Open Space only). ``"all_areas"``:
+    every Area of Open Space, public or not, as legacy GHSCI (``_06``
+    ``open_space_areas``), built here from the OSM data in the network's CRS (the
+    upstream features are stored in EPSG:4326, and the round trip moves a polygon
+    corner by about a millimetre, which decides a point sitting on it). The resolver
+    sets it from ``origin_open_space_surface`` of the methodology."""
+
     exclude_open_space: bool = False
     """When ``True``, drop sample points whose geometry intersects an upstream
     ``open_space`` feature (points along paths *through* parks are not
@@ -303,12 +315,11 @@ class SamplePointLoaderParams(BaseModel):
     (``_07_locate_origins_destinations`` ``DELETE … USING open_space_areas …
     ST_Intersects``); opt-in like the other legacy filters.
 
-    Scope note: v2's ``OpenSpaceLoader`` emits **public** areas of open space
-    only, while legacy's ``open_space_areas`` table also carries not-public and
-    linear branches — so this filter reproduces the legacy step over the public
-    surface (the accessibility-relevant one), not byte-exactly. Measured on Las
-    Palmas the residual is immaterial; revisit only if a parity run proves
-    otherwise."""
+    Which open space this is depends on ``open_space_surface``: by default the
+    **public** areas ``OpenSpaceLoader`` emits, which is what ghsci's access
+    indicators use; legacy's ``open_space_areas`` table also holds the not-public
+    areas (private gardens, sports grounds), 160 of Las Palmas's origins lie in
+    them, and ``open_space_surface="all_areas"`` excludes those too."""
 
     origin_pop_threshold: Threshold = Threshold()
     """Minimum population of a pedestrian sample's containing grid cell.
@@ -343,7 +354,7 @@ class SamplePointExpectations(ExpectationSet):
 @source_loader(
     provider="derived",
     integration_role="sample_points",
-    upstream_loaders=["region", "network", "raster_grid", "open_space"],
+    upstream_loaders=["region", "network", "raster_grid", "open_space", "osm"],
     transformation_steps=["derive"],
     standardized_contract="vector_v1",
     produces_feature_types=["sample_point"],
@@ -654,16 +665,7 @@ class SamplePointLoader:
 
         # 3. Open-space exclusion (boundary-inclusive ``intersects``).
         if params.exclude_open_space:
-            open_space_result = upstreams.get("open_space")
-            if open_space_result is None:
-                raise ValueError(
-                    "SamplePointLoader: exclude_open_space=True requires the "
-                    "'open_space' upstream loader in the apply chain."
-                )
-            os_polys = [
-                _reproject_to(polygon, src_crs="EPSG:4326", dst_crs=network_crs)
-                for polygon in self._load_open_space_polygons(open_space_result)
-            ]
+            os_polys = self._open_space_surface(params, upstreams, network_crs)
             if os_polys:
                 os_tree = STRtree(os_polys)
                 surv = np.flatnonzero(keep)
@@ -966,6 +968,41 @@ class SamplePointLoader:
             if obs.value_numeric is not None:
                 out[obs.feature_id] = float(obs.value_numeric)
         return out
+
+    def _open_space_surface(
+        self,
+        params: SamplePointLoaderParams,
+        upstreams: dict[str, Any],
+        network_crs: str,
+    ) -> list[BaseGeometry]:
+        """The polygons ``exclude_open_space`` keeps points out of, in the network CRS."""
+        if params.open_space_surface == "all_areas":
+            from ghsci.loaders.builtins import _upstreams
+            from ghsci.loaders.builtins.open_space import all_areas_of_open_space
+
+            return all_areas_of_open_space(
+                _upstreams.require_osm_asset(
+                    upstreams["osm"],
+                    kind="standardized",
+                    loader_name="SamplePointLoader",
+                ),
+                _upstreams.region_polygon(
+                    upstreams["region"],
+                    params.region_record_ref,
+                    loader_name="SamplePointLoader",
+                ),
+                network_crs,
+            )
+        open_space_result = upstreams.get("open_space")
+        if open_space_result is None:
+            raise ValueError(
+                "SamplePointLoader: exclude_open_space=True requires the "
+                "'open_space' upstream loader in the apply chain."
+            )
+        return [
+            _reproject_to(polygon, src_crs="EPSG:4326", dst_crs=network_crs)
+            for polygon in self._load_open_space_polygons(open_space_result)
+        ]
 
     def _load_open_space_polygons(
         self, open_space_result: LoaderRunResult

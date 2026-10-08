@@ -457,6 +457,28 @@ def _cluster_public_aos(spaces: list[_OS], d: osdef.OpenSpaceDefinition) -> list
     return public_aos
 
 
+def _in_legacy_aos(s: _OS) -> bool:
+    """Whether the polygon is part of ANY Area of Open Space in legacy's
+    ``open_space_areas`` (``_06``): the union of the four cluster branches.
+
+    1. public, or not public but inside a public space, and not an unacceptable
+       linear feature (``_cluster_public_aos``'s mainstream pool);
+    2. not public and not inside a public space, whatever its shape (the pool
+       ``_cluster_public_aos`` leaves out because it carries no public area);
+    3. an unacceptable linear feature that is public;
+    4. a pure water line.
+
+    Not in any branch: a non-public unacceptable linear feature inside a public
+    space."""
+    if s.linear_features:  # branch 4
+        return True
+    if not s.public_access and not s.within_public:  # branch 2
+        return True
+    if s.linear_feature and not s.acceptable_linear:  # branch 3, or no branch
+        return s.public_access
+    return s.public_access or s.within_public  # branch 1
+
+
 def _pick_rep(members: list[_OS]) -> _OS:
     """Representative member with the lowest OSM id — stable AOS identity
     independent of input order (mirrors legacy's integer ``min(os_id)``).
@@ -573,36 +595,9 @@ class OpenSpaceLoader:
 
         metric_crs = resolve_metric_crs(region_4326, params.metric_crs)
 
-        # Decode and reproject in bounded vector batches. This retains the one
-        # metric geometry collection needed by the downstream spatial indexes,
-        # but never holds complete 4326 and metric collections simultaneously.
-        source_iter = iter(
-            self._read_osm_polygons(parquet_path=osm_parquet, aoi_polygon=region_4326)
+        all_polys, source_count, source_seconds, reproject_seconds = (
+            self._read_metric_polygons(osm_parquet, region_4326, metric_crs)
         )
-        all_polys: list[tuple[str, str, dict[str, str], BaseGeometry]] = []
-        source_count = 0
-        source_seconds = 0.0
-        reproject_seconds = 0.0
-        while True:
-            stage_started = time.perf_counter()
-            source_batch = list(islice(source_iter, _GEOMETRY_BATCH_ROWS))
-            source_seconds += time.perf_counter() - stage_started
-            if not source_batch:
-                break
-            source_count += len(source_batch)
-            stage_started = time.perf_counter()
-            metric_geoms = reproject_many(
-                [row[3] for row in source_batch],
-                src_crs="EPSG:4326",
-                dst_crs=metric_crs,
-            )
-            reproject_seconds += time.perf_counter() - stage_started
-            all_polys.extend(
-                (etype, eid, tags, geom)
-                for (etype, eid, tags, _), geom in zip(
-                    source_batch, metric_geoms, strict=True
-                )
-            )
         stages["source_scan_decode"] = round(source_seconds, 6)
         stages["reproject"] = round(reproject_seconds, 6)
         started = time.perf_counter()
@@ -669,6 +664,44 @@ class OpenSpaceLoader:
                 }
             },
         )
+
+    def _read_metric_polygons(
+        self, parquet_path: Path, aoi_4326: BaseGeometry, metric_crs: str
+    ) -> tuple[list[tuple[str, str, dict[str, str], BaseGeometry]], int, float, float]:
+        """The OSM polygons inside ``aoi_4326`` in ``metric_crs``, with the number
+        of source rows and the seconds spent decoding and reprojecting.
+
+        Decoded and reprojected in bounded vector batches. This retains the one
+        metric geometry collection needed by the downstream spatial indexes,
+        but never holds complete 4326 and metric collections simultaneously."""
+        source_iter = iter(
+            self._read_osm_polygons(parquet_path=parquet_path, aoi_polygon=aoi_4326)
+        )
+        all_polys: list[tuple[str, str, dict[str, str], BaseGeometry]] = []
+        source_count = 0
+        source_seconds = 0.0
+        reproject_seconds = 0.0
+        while True:
+            stage_started = time.perf_counter()
+            source_batch = list(islice(source_iter, _GEOMETRY_BATCH_ROWS))
+            source_seconds += time.perf_counter() - stage_started
+            if not source_batch:
+                break
+            source_count += len(source_batch)
+            stage_started = time.perf_counter()
+            metric_geoms = reproject_many(
+                [row[3] for row in source_batch],
+                src_crs="EPSG:4326",
+                dst_crs=metric_crs,
+            )
+            reproject_seconds += time.perf_counter() - stage_started
+            all_polys.extend(
+                (etype, eid, tags, geom)
+                for (etype, eid, tags, _), geom in zip(
+                    source_batch, metric_geoms, strict=True
+                )
+            )
+        return all_polys, source_count, source_seconds, reproject_seconds
 
     def _build_open_spaces(
         self,
@@ -749,6 +782,29 @@ class OpenSpaceLoader:
                 dict(tags_map) if tags_map else {},
                 geom,
             )
+
+
+def all_areas_of_open_space(
+    parquet_path: Path, aoi_4326: BaseGeometry, metric_crs: str
+) -> list[BaseGeometry]:
+    """Every polygon of every Area of Open Space, public or not, in ``metric_crs``:
+    the surface legacy's origins are kept out of (``_07``: ``DELETE ... USING
+    open_space_areas ... ST_Intersects``).
+
+    ``derive`` emits the public areas only, and stores them in EPSG:4326. A point
+    sitting exactly on a park's corner (a street node that is also an OSM vertex of
+    the park) is on the polygon only if the polygon is projected the way the node
+    was, and a round trip through 4326 moves it by about a millimetre; so a consumer
+    that needs legacy's answer builds the surface here, from the OSM data."""
+    loader = OpenSpaceLoader()
+    all_polys, *_ = loader._read_metric_polygons(  # noqa: SLF001
+        parquet_path, aoi_4326, metric_crs
+    )
+    spaces = loader._build_open_spaces(all_polys, _DEFINITION)  # noqa: SLF001
+    _flag_morphology(spaces, _DEFINITION)
+    _flag_acceptable_linear(spaces, _DEFINITION)
+    _flag_within_public(spaces)
+    return [s.geom for s in spaces if _in_legacy_aos(s)]
 
 
 def _sql_string(value: str) -> str:

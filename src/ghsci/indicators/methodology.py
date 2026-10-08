@@ -193,6 +193,20 @@ class MethodologyPolicy:
 
     Read by the resolver, which hands it to the sample point loader as
     ``integer_offsets``; ``legacy_v4_16`` sets it."""
+    origin_open_space_surface: Literal["public", "all_areas"]
+    """Which open space keeps sample points out, when the project excludes them from
+    open space (``sample_points.exclude_open_space``).
+
+    ``"public"`` is the public open space ghsci already derives (the destinations of
+    the access indicators). ``"all_areas"`` is every Area of Open Space legacy GHSCI
+    builds (``_06`` ``open_space_areas``), public or not: private gardens, sports
+    grounds and the like. Legacy keeps origins out of all of them (``_07``:
+    ``DELETE ... USING open_space_areas ... ST_Intersects``), not only the public
+    ones. In Las Palmas the non-public areas add 1.55 km2 to the 2.08 km2 of public
+    ones. Legacy parity only.
+
+    Read by the resolver, which hands it to the sample point loader as
+    ``open_space_surface``; ``legacy_v4_16`` sets it to ``"all_areas"``."""
 
 
 _POLICIES: dict[str, MethodologyPolicy] = {
@@ -217,6 +231,7 @@ _POLICIES: dict[str, MethodologyPolicy] = {
         region_buffer_quad_segs=16,
         origin_excluded_highways=(),
         origin_integer_offsets=False,
+        origin_open_space_surface="public",
     ),
     "v1": MethodologyPolicy(
         version="v1",
@@ -254,6 +269,7 @@ _POLICIES: dict[str, MethodologyPolicy] = {
         region_buffer_quad_segs=16,
         origin_excluded_highways=(),
         origin_integer_offsets=False,
+        origin_open_space_surface="public",
     ),
     # Legacy GHSCI 4.16, built from legacy_v0 one measured rule at a time (see the
     # module docstring). Aligned so far: the region's population counts border
@@ -263,7 +279,8 @@ _POLICIES: dict[str, MethodologyPolicy] = {
     # street, dead ends under half the sample interval dropped), and an
     # intersection is a node with at least two streets left after that. Origins
     # follow legacy's rules too: one point where several streets meet, none on
-    # trunk roads, and distances to the end nodes in whole metres.
+    # trunk roads, distances to the end nodes in whole metres, and none inside any
+    # area of open space, public or not.
     "legacy_v4_16": MethodologyPolicy(
         version="legacy_v4_16",
         connector_charging=False,
@@ -285,6 +302,7 @@ _POLICIES: dict[str, MethodologyPolicy] = {
         region_buffer_quad_segs=8,
         origin_excluded_highways=("trunk", "trunk_link"),
         origin_integer_offsets=True,
+        origin_open_space_surface="all_areas",
     ),
 }
 

@@ -404,6 +404,7 @@ _RESOLVED_ROWS: dict[str, dict[str, dict[str, Any]]] = {
             "dedup_coincident": True,
             "exclude_highways": ["trunk", "trunk_link"],
             "integer_offsets": True,
+            "open_space_surface": "all_areas",
         },
     },
 }

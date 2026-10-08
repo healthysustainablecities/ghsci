@@ -5,13 +5,13 @@ integration_role: sample_points
 provider: derived
 standardized_contract: vector_v1
 transformation_steps: [derive]
-upstream_loaders: [network, open_space, raster_grid, region]
+upstream_loaders: [network, open_space, osm, raster_grid, region]
 produces_feature_types: [sample_point]
 produces_relationship_kinds: [spatial_containment]
 produces_observation_keys: []
 parameters_model: SamplePointLoaderParams
 parameters_fields:
-  [analysis_region_record_ref, clip_to_grid_cells, dedup_coincident, exclude_highways, exclude_open_space, feature_type_id, grid_crs, integer_offsets, interval_m, origin_model, origin_pop_threshold, region_record_ref, source_record_ref_prefix]
+  [analysis_region_record_ref, clip_to_grid_cells, dedup_coincident, exclude_highways, exclude_open_space, feature_type_id, grid_crs, integer_offsets, interval_m, open_space_surface, origin_model, origin_pop_threshold, region_record_ref, source_record_ref_prefix]
 expectation_set: SamplePointExpectations
 expectation_fields:
   [expected_min_features, expected_min_observations, expected_min_relationships]
@@ -47,9 +47,9 @@ these features:
 - **Integration role** — `sample_points`
 - **Provider** — `derived` (no external fetch; consumes upstream loader output)
 - **Standardized contract** — `vector_v1`
-- **Required upstreams** — `region`, `network`, `raster_grid`, `open_space`
-  (the open-space features are read only when `exclude_open_space=True`, but
-  the upstream is declared unconditionally — OpenSpaceLoader is in every
+- **Required upstreams** — `region`, `network`, `raster_grid`, `open_space`, `osm`
+  (the open-space features are read only when `exclude_open_space=True`, and the OSM data only with `open_space_surface="all_areas"`, but
+  the upstreams are declared unconditionally — OpenSpaceLoader is in every
   default apply chain, and a static declaration keeps ordering deterministic)
 - **Optional upstreams** — none
 - **Produces** — feature type `sample_point`; relationship kind `spatial_containment`; no observations
@@ -71,7 +71,8 @@ these features:
 | `dedup_coincident` | `bool` | `False` | — | When `True`, drop geometrically-coincident sample points (the duplicate points emitted where several edges share a start node). GHSCI v0 behaviour (`_07`'s `DELETE … st_equals`); opt-in so the modern default keeps every interpolated point. |
 | `exclude_highways` | `tuple[str, ...]` | `()` | — | OSM `highway` values on which no sample point is placed (legacy `_07`: `WHERE highway NOT IN ('trunk','trunk_link')`). Matched against the edge's whole `highway` text, so a street tagged with several kinds (`residential\|trunk`) is kept. A mask on the walk, applied after the analysis clip and before the dedup, so the point counter does not move and an excluded point cannot shadow a neighbour's. Needs the network artifact's `highway` column (written by the legacy fold build); raises without it. Resolver-owned from the methodology (`origin_excluded_highways`); left out of the dump while empty. |
 | `integer_offsets` | `bool` | `False` | — | When `True`, round `n1_distance` and `n2_distance` to whole metres, half to even (legacy `_07`: `ST_Length(...)::int`). Resolver-owned from the methodology (`origin_integer_offsets`); left out of the dump while `False`. |
-| `exclude_open_space` | `bool` | `False` | — | When `True`, drop sample points whose geometry intersects an upstream `open_space` feature (points along paths *through* parks are not residential origins). GHSCI v0 behaviour (`_07`'s `DELETE … USING open_space_areas … ST_Intersects`), evaluated against v2's **public** open-space surface (legacy's table also carries not-public/linear branches — measured immaterial). Applied after dedup (the legacy sequence), boundary-inclusive `intersects`. Raises when enabled without the `open_space` upstream in the chain. |
+| `open_space_surface` | `Literal["public","all_areas"]` | `public` | — | Which open space `exclude_open_space` keeps points out of. `public`: the upstream `open_space` features (public Areas of Open Space only). `all_areas`: every Area of Open Space, public or not, as legacy's `open_space_areas` (`_06`), built here from the upstream `osm` data in the network's CRS (the upstream features are stored in EPSG:4326, and the round trip moves a polygon corner by about a millimetre, which decides a point on it). Resolver-owned from the methodology (`origin_open_space_surface`); left out of the dump while `public`. |
+| `exclude_open_space` | `bool` | `False` | — | When `True`, drop sample points whose geometry intersects an upstream `open_space` feature (points along paths *through* parks are not residential origins). GHSCI v0 behaviour (`_07`'s `DELETE … USING open_space_areas … ST_Intersects`), evaluated against the surface `open_space_surface` names: by default v2's **public** open-space features, under `legacy_v4_16` every Area of Open Space as legacy's `open_space_areas` table has them (not-public ones too; 160 of Las Palmas's origins lie in those). Applied after dedup (the legacy sequence), boundary-inclusive `intersects`. Raises when enabled without the `open_space` upstream in the chain. |
 | `origin_pop_threshold` | `Threshold` | `{enabled:false}` (param-model **and** `SamplePointsConfig`) | — | Drop pedestrian samples whose containing grid cell holds fewer than `value` people (compared against `round(cell_population)`). Applied in the ingestion **Filter phase** for both pedestrian sample models (legacy `pop_min_threshold`). It never filters generic grid accessibility. **Off by default** since 2026-09-11 — accessibility is a property of location, not of habitation; the packaged Las Palmas example opts in to reproduce the published v0 origin set. Advanced setting. |
 
 ## 4. Behavior

@@ -533,6 +533,11 @@ def _shape_osm_chain(
             else {}
         ),
         **({"integer_offsets": True} if policy.origin_integer_offsets else {}),
+        **(
+            {"open_space_surface": policy.origin_open_space_surface}
+            if policy.origin_open_space_surface != "public"
+            else {}
+        ),
     }
     params_by_role["poi"] = {
         **project_config.poi.model_dump(mode="json"),
