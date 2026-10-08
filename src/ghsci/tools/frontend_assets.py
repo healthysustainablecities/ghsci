@@ -41,6 +41,8 @@ import time
 from collections.abc import Iterator
 from pathlib import Path
 
+from ghsci._hashing import sha256_file
+
 # Bumped when the framing below changes. A stored digest computed under a
 # different algorithm must not silently compare equal to one computed now.
 ALGORITHM = "ghsci-frontend-tree-v1"
@@ -64,14 +66,6 @@ class AssetError(RuntimeError):
 
 
 # --- digesting ---------------------------------------------------------------
-
-
-def _sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        while chunk := handle.read(_CHUNK):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def _walk_regular_files(root: Path) -> Iterator[tuple[str, Path]]:
@@ -113,7 +107,7 @@ def build_manifest(build_dir: Path) -> dict[str, object]:
     entries: list[tuple[bytes, int, str]] = []
     immutable: dict[str, str] = {}
     for relative, absolute in _walk_regular_files(build_dir):
-        content = _sha256_file(absolute)
+        content = sha256_file(absolute)
         entries.append((relative.encode("utf-8"), absolute.stat().st_size, content))
         if relative.startswith(IMMUTABLE_PREFIX):
             immutable[relative] = content
@@ -139,7 +133,7 @@ def build_manifest(build_dir: Path) -> dict[str, object]:
         # this one file on its own: the release smoke test, asking "is the shell
         # this server returns the shell we built", and the public monitor, asking
         # the same question of the live host. Neither can re-walk the tree.
-        "index_html": _sha256_file(build_dir / "index.html"),
+        "index_html": sha256_file(build_dir / "index.html"),
         "immutable": dict(sorted(immutable.items())),
     }
 
@@ -199,7 +193,7 @@ def _publish_one(source: Path, store: Path, relative: str, expected: str) -> str
     target = store / relative
 
     if target.exists():
-        found = _sha256_file(target)
+        found = sha256_file(target)
         if found != expected:
             raise AssetError(
                 f"asset store already holds different bytes for {relative}\n"
@@ -274,7 +268,7 @@ def verify_store(store: Path, manifest_path: Path) -> int:
         target = store / relative
         if not target.is_file():
             missing.append(relative)
-        elif _sha256_file(target) != expected:
+        elif sha256_file(target) != expected:
             wrong.append(relative)
     if missing or wrong:
         raise AssetError(

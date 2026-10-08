@@ -19,9 +19,8 @@ from pathlib import Path
 from typing import Any, Literal
 from uuid import uuid4
 
-from ghsci._hashing import canonical_digest
+from ghsci._hashing import canonical_digest, sha256_file
 from ghsci.spatial._publish import durable_replace as _durable_replace
-from ghsci.spatial._publish import sha256_of as _sha256
 from ghsci.storage.interfaces.backend import ProjectBackend
 from ghsci.storage.interfaces.file_asset import FileAssetRow
 
@@ -835,7 +834,7 @@ def materialize_pmtiles(
                 storage_uri=destination.resolve().as_uri(),
                 format="pmtiles",
                 crs="EPSG:3857",
-                sha256=_sha256(destination),
+                sha256=sha256_file(destination),
                 size_bytes=destination.stat().st_size,
                 metadata_json={
                     "kind": "vector_tiles",

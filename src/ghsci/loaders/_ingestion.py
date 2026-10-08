@@ -28,7 +28,7 @@ from ghsci._code_identity import (
     library_versions,
     storage_code_files,
 )
-from ghsci._hashing import tagged_digest
+from ghsci._hashing import sha256_file, tagged_digest
 from ghsci.loaders.decorator import LoaderSpec
 from ghsci.loaders.types import ExternalFileReportsHook
 from ghsci.storage.ids import (
@@ -379,8 +379,6 @@ class RawAssetRecorder:
         inventory write fails the task rather than silently dropping
         provenance.
         """
-        from ghsci.loaders._fingerprint import stream_file_into
-
         repo = self._backend.file_asset
         if raw_asset is not None:
             path = Path(raw_asset.path)
@@ -409,15 +407,13 @@ class RawAssetRecorder:
             return
         for report in reports_fn(params):
             path = Path(report.path)
-            digest = hashlib.sha256()
-            stream_file_into(digest, path)
             repo.register_file_asset(
                 source_id=source_id,
                 ingestion_run_id=ingestion_run_id,
                 zone="raw",
                 storage_uri=str(path),
                 format=report.format,
-                sha256=digest.hexdigest(),
+                sha256=sha256_file(path),
                 size_bytes=path.stat().st_size,
                 metadata_json={**report.metadata_json, "original_name": path.name},
             )

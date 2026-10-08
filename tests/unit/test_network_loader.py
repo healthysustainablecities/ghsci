@@ -18,6 +18,7 @@ import shapely.geometry as sg
 import shapely.wkb
 from pydantic import ValidationError
 
+from ghsci._hashing import sha256_file
 from ghsci.loaders.builtins.network import (
     NetworkExpectations,
     NetworkLoader,
@@ -26,7 +27,7 @@ from ghsci.loaders.builtins.network import (
     _network_pbf_from_upstream,
 )
 from ghsci.loaders.builtins.network_profiles import resolve_profile
-from ghsci.loaders.builtins.osm_assets import PreparedOsmAsset, sha256_file
+from ghsci.loaders.builtins.osm_assets import PreparedOsmAsset
 from ghsci.loaders.builtins.osm_network_extract import NetworkExtractionManifest
 from ghsci.loaders.result import LoaderRunResult
 from ghsci.loaders.types import (

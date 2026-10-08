@@ -33,7 +33,6 @@ cutover is rehearsed on staging and re-checked on production before committing.
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import os
 import sys
@@ -42,6 +41,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from ghsci._hashing import sha256_file
 from ghsci.auth.activation import SENTINEL_CONTENT
 from ghsci.auth.audit import audit
 from ghsci.auth.env import add_env_file_argument, load_cli_context
@@ -79,14 +79,6 @@ class ActivationReport:
         return "\n".join(lines)
 
 
-def _sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
 def _check_release_manifest(
     report: ActivationReport, manifest_path: Path, expected_sha256: str | None
 ) -> None:
@@ -102,7 +94,7 @@ def _check_release_manifest(
         report.record("release manifest", False, f"{manifest_path} not found")
         return
     if expected_sha256 is not None:
-        actual = _sha256_file(manifest_path)
+        actual = sha256_file(manifest_path)
         if actual != expected_sha256.strip().lower():
             report.record(
                 "release manifest",

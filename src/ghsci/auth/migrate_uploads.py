@@ -38,11 +38,12 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from ghsci._hashing import sha256_file
 from ghsci.auth.env import add_env_file_argument, load_cli_context
 from ghsci.settings import DeploymentConfig
 from ghsci.storage.ids import new_row_id
 from ghsci.storage.interfaces.isolation import LegacyUploadMapping
-from ghsci.uploads import iter_config_paths, sha256_file, user_uploads_root
+from ghsci.uploads import iter_config_paths, user_uploads_root
 
 QUARANTINE_DIRNAME = "_quarantined"
 

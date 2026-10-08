@@ -45,7 +45,8 @@ from pathlib import Path
 from typing import Any, Literal
 from uuid import uuid4
 
-from ghsci.spatial._publish import durable_replace, sha256_of
+from ghsci._hashing import sha256_file
+from ghsci.spatial._publish import durable_replace
 from ghsci.storage.interfaces.backend import ProjectBackend
 from ghsci.storage.interfaces.file_asset import FileAssetRow
 
@@ -156,7 +157,7 @@ def _write(directory: Path, name: str, export: Any) -> dict[str, Any]:
         export(staged)
         destination = directory / name
         size = staged.stat().st_size
-        digest = sha256_of(staged)
+        digest = sha256_file(staged)
         durable_replace(staged, destination)
     finally:
         staged.unlink(missing_ok=True)
@@ -300,7 +301,7 @@ def materialize_generation_snapshots(
         storage_uri=manifest_path.resolve().as_uri(),
         format="json",
         crs="EPSG:4326",
-        sha256=sha256_of(manifest_path),
+        sha256=sha256_file(manifest_path),
         size_bytes=manifest_path.stat().st_size,
         metadata_json={
             "kind": "generation_snapshot_manifest",

@@ -25,6 +25,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, model_validator
 
+from ghsci._hashing import sha256_file
 from ghsci.loaders.builtins import _upstreams
 from ghsci.loaders.builtins._grid_registry import get_grid, registered_grids
 from ghsci.loaders.builtins._population_dataset_registry import (
@@ -806,10 +807,7 @@ class RasterGridLoader:
         Single-file only. A future extension can add deterministic tile-set
         fingerprinting for mosaics.
         """
-        import hashlib
         from pathlib import Path as _Path
-
-        from ghsci.loaders._fingerprint import stream_file_into
 
         source_path = params.get("source_path")
         if not source_path:
@@ -841,9 +839,7 @@ class RasterGridLoader:
             )
         # Stream-hash (shared helper) to support large rasters without
         # loading the whole file into memory.
-        h = hashlib.sha256()
-        stream_file_into(h, src)
-        return h.hexdigest()
+        return sha256_file(src)
 
     @staticmethod
     def external_file_reports(params: dict[str, Any]) -> list[ExternalFileReport]:
