@@ -36,6 +36,7 @@ from ghsci.api.layer_registry import LAYER_REGISTRY
 from ghsci.settings.deployment import DeploymentConfig
 from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces.backend import GlobalBackend, ProjectBackend
+from ghsci.storage.sqlite.backend import CONTROL_MIGRATIONS, default_control_db_path
 from ghsci.uploads import user_uploads_root
 
 _log = logging.getLogger("ghsci.api.maintenance")
@@ -243,7 +244,7 @@ def build_reset_manifest(
     # storage root. Online reset does not physically remove database files; the
     # offline clean-start operation must remove this one so rewritten
     # pre-deployment baselines cannot collide with an older ledger.
-    control_db = data_dir / "global.sqlite"
+    control_db = default_control_db_path(deployment)
     add(
         "control_db",
         control_db,
@@ -789,9 +790,8 @@ def clear_downloads(deployment: DeploymentConfig | None) -> None:
     )
     from ghsci.storage.sqlite.transaction import forget_connection
 
-    connection = open_connection(Path(deployment.storage.data_dir) / "global.sqlite")
-    migrations = Path(__file__).resolve().parents[1] / "migrations/v1/control_sqlite"
-    MigrationRunner(connection).apply_directory(migrations)
+    connection = open_connection(default_control_db_path(deployment))
+    MigrationRunner(connection).apply_directory(CONTROL_MIGRATIONS)
     try:
         SqliteCacheCatalogRepository(connection).forget_payloads_under(
             str(cache_root.resolve())
