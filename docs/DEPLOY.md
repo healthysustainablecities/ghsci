@@ -412,6 +412,20 @@ allowlist as needed.
 names, `GET /api/v1/catalog/enums`, and a `404 application/problem+json` for an
 unknown `/api` path under `Accept: */*`.)*
 
+## Red means an issue (`ops-status.yml`)
+
+Every 15 minutes `ops-status.yml` keeps one `[ops] <what> is red` issue, label
+`ops-alert`, for each of these:
+- the newest finished `main` CI run;
+- the newest scheduled `nightly`, `network-smoke` and `frontend-qualification` runs;
+- the deploy: is the public `/api/v1/health` `code_version` the `production`
+  commit, 30 minutes after it was promoted?
+
+It opens the issue when the thing goes red, comments when the evidence changes,
+and closes it when it is green again. It is the only workflow allowed to write
+issues. It runs on the CI runners on this box, so it cannot report the box
+itself being down.
+
 ## Immutable releases
 
 A deploy no longer mutates the live tree. `deploy/release.sh` builds a complete,

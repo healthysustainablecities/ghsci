@@ -1,0 +1,148 @@
+name: Ops status
+
+# Red means an issue. Every 15 minutes this looks at what can go red without
+# anyone noticing and keeps one `[ops] <what> is red` issue per thing (label
+# ops-alert): opened when it goes red, a comment when the evidence changes, closed
+# when it is green again. GitHub notifies watchers of the repository, so a red
+# main, a failing nightly or a deploy that never landed reaches people instead of
+# waiting for someone to open the Actions tab.
+#
+# The deploy check is outside-in: the box reports what it runs in the public
+# /api/v1/health `code_version`. If that is not the `production` commit 30
+# minutes after it was promoted, the deploy failed, is stuck, or the site is down
+# — and the box needs no GitHub credential for anyone to find out (ADR 0013).
+#
+# The only workflow that may write issues, and it reads runs and refs only.
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+  issues: write
+
+concurrency:
+  group: ops-status
+  cancel-in-progress: true
+
+jobs:
+  status:
+    name: Open or close ops alerts
+    runs-on: ${{ fromJSON(vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/github-script@v9
+        env:
+          HEALTH_URL: https://ghsci.hpc4ai.unito.it/api/v1/health
+          DEPLOY_GRACE_MINUTES: "30"
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const LABEL = "ops-alert";
+
+            // The newest FINISHED run that means something: a cancelled or
+            // skipped run is no verdict either way.
+            async function newestVerdict(workflow, params) {
+              const { data } = await github.rest.actions.listWorkflowRuns({
+                owner, repo, workflow_id: workflow, per_page: 30, ...params,
+              });
+              return data.workflow_runs.find(
+                (run) => run.status === "completed" && !["cancelled", "skipped"].includes(run.conclusion),
+              );
+            }
+
+            const checks = [];
+            const main = await newestVerdict("ci.yml", { branch: "main", event: "push" });
+            if (main) {
+              checks.push({
+                key: "main",
+                red: main.conclusion !== "success",
+                detail: `[${main.conclusion}](${main.html_url}) on ${main.head_sha.slice(0, 7)}`,
+              });
+            }
+            for (const workflow of ["nightly.yml", "network-smoke.yml", "frontend-qualification.yml"]) {
+              const run = await newestVerdict(workflow, { event: "schedule" });
+              if (run) {
+                checks.push({
+                  key: workflow.replace(".yml", ""),
+                  red: run.conclusion !== "success",
+                  detail: `[${run.conclusion}](${run.html_url}) on ${run.head_sha.slice(0, 7)}`,
+                });
+              }
+            }
+
+            let production = null;
+            try {
+              const { data } = await github.rest.git.getRef({ owner, repo, ref: "heads/production" });
+              production = data.object.sha;
+            } catch (error) {
+              if (error.status !== 404) throw error;
+            }
+            if (production) {
+              let live = null;
+              let problem = "";
+              try {
+                const response = await fetch(process.env.HEALTH_URL, { signal: AbortSignal.timeout(15000) });
+                const body = await response.json();
+                live = String(body.code_version || "").split("/")[0] || null;
+              } catch (error) {
+                problem = `health unreachable: ${error}`;
+              }
+              const inSync = live !== null && production.startsWith(live);
+              // Promoted when the run that verified it finished; give the box
+              // that long plus a build and a drain before calling it late.
+              const { data: runs } = await github.rest.actions.listWorkflowRuns({
+                owner, repo, workflow_id: "ci.yml", branch: "main", event: "push", head_sha: production, per_page: 10,
+              });
+              const promoted = runs.workflow_runs.find((run) => run.conclusion === "success");
+              const since = promoted ? Date.parse(promoted.updated_at) : 0;
+              const late = Date.now() - since > Number(process.env.DEPLOY_GRACE_MINUTES) * 60 * 1000;
+              checks.push({
+                key: "deploy",
+                red: !inSync && late,
+                detail: inSync
+                  ? `live at ${live}, the promoted commit`
+                  : `production is ${production.slice(0, 7)} but the site reports ${live ?? problem}`,
+              });
+            }
+
+            try {
+              await github.rest.issues.getLabel({ owner, repo, name: LABEL });
+            } catch (error) {
+              if (error.status !== 404) throw error;
+              await github.rest.issues.createLabel({ owner, repo, name: LABEL, color: "d93f0b" });
+            }
+            const open = await github.paginate(github.rest.issues.listForRepo, {
+              owner, repo, state: "open", labels: LABEL, per_page: 100,
+            });
+
+            for (const check of checks) {
+              const title = `[ops] ${check.key} is red`;
+              const issue = open.find((candidate) => candidate.title === title);
+              if (check.red && !issue) {
+                await github.rest.issues.create({
+                  owner, repo, title, labels: [LABEL],
+                  body: `${check.detail}\n\nOpened by the Ops status workflow; it closes this once ${check.key} is green again.`,
+                });
+                core.warning(`${title}: ${check.detail}`);
+              } else if (check.red && issue) {
+                const comments = await github.paginate(github.rest.issues.listComments, {
+                  owner, repo, issue_number: issue.number, per_page: 100,
+                });
+                const seen = [issue.body ?? "", ...comments.map((comment) => comment.body ?? "")];
+                if (!seen.some((text) => text.includes(check.detail))) {
+                  await github.rest.issues.createComment({
+                    owner, repo, issue_number: issue.number, body: `Still red: ${check.detail}`,
+                  });
+                }
+              } else if (!check.red && issue) {
+                await github.rest.issues.createComment({
+                  owner, repo, issue_number: issue.number, body: `Green again: ${check.detail}`,
+                });
+                await github.rest.issues.update({ owner, repo, issue_number: issue.number, state: "closed" });
+              }
+              core.info(`${check.key}: ${check.red ? "RED" : "ok"} — ${check.detail}`);
+            }
