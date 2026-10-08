@@ -32,18 +32,25 @@ updates:
       - dependency-name: "typescript"
         versions: [">=7"]
 
-  # Backend (Python) — pyproject.toml at the repo root, one grouped PR.
-  - package-ecosystem: "pip"
+  # Backend (Python) — pyproject.toml and uv.lock at the repo root, one grouped
+  # PR. The uv ecosystem, not pip: pip's PRs edited exported lockfiles and never
+  # uv.lock, so every one failed lock-check and was redone by hand (#514, #501).
+  - package-ecosystem: "uv"
     directory: "/"
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5
+    cooldown:
+      default-days: 7
+    # Majors too, as for npm, each group in a PR of its own: ignoring them is how
+    # a tree falls a major behind on everything at once.
     groups:
+      majors:
+        update-types: ["major"]
       python:
         patterns: ["*"]
+        update-types: ["minor", "patch"]
     ignore:
-      - dependency-name: "*"
-        update-types: ["version-update:semver-major"]
       # Held on purpose. pyproject.toml gives the reason next to each bound, and
       # Dependabot widens a bound whenever it proposes the update, so each hold
       # needs its entry here. Lift the bound and the entry together, in a PR of

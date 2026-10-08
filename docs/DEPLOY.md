@@ -552,8 +552,9 @@ long apply swapped code underneath a process mid-write, and a failed build left
 production on a half-updated checkout with no way back.
 
 **The build is hash-locked and self-sufficiency is proven, not assumed.**
-`requirements.lock.txt` and `build-requirements.lock.txt` are committed and
-installed with `--require-hashes`; the wheel is built with `--no-build-isolation`
+`uv.lock` (rendered with its hashes by `uv export --frozen --extra server`) and
+`build-requirements.lock.txt` (which also pins pip and uv) are installed with
+`--require-hashes`; the wheel is built with `--no-build-isolation`
 (with isolation *on*, pip fetches the build backend from the network, outside
 every hash) and installed `--no-deps --no-index`. The candidate is then smoke-
 tested **with `source/` renamed away** — the only thing that actually proves the

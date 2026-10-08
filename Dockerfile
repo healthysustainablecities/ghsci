@@ -66,9 +66,15 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 RUN python -m venv /opt/venv
 
-# Hash-locked, the same committed artifact deploy/release.sh installs from.
-COPY requirements.lock.txt ./
-RUN pip install --require-hashes -r requirements.lock.txt
+# Hash-locked: uv.lock rendered with its hashes and the server extra, exactly as
+# deploy/release.sh renders it, then installed by pip with --require-hashes. uv
+# is copied from its pinned image (Astral's documented way) and stays in this
+# stage.
+COPY --from=ghcr.io/astral-sh/uv:0.12.23@sha256:61d393e44e249f2e4b526b6c7ddcecce245946826e608e11c93ad4f5bba55b21 /uv /bin/uv
+COPY pyproject.toml uv.lock ./
+RUN uv export --frozen --quiet --format requirements.txt --no-emit-project --no-dev \
+        --extra server -o requirements.lock.txt \
+    && pip install --require-hashes -r requirements.lock.txt
 
 # --no-deps: everything came from the hash-locked file above; installing the
 # project itself must not re-resolve anything.

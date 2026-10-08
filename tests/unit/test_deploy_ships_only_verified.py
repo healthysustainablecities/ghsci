@@ -58,7 +58,10 @@ def test_the_python_jobs_install_the_locks_into_a_cold_environment(name: str) ->
     # Nothing unhashed: an unpinned pip upgrade fetched whatever PyPI served.
     assert "--upgrade pip" not in action
     assert 'python -m venv "$RUNNER_TEMP/venv"' in action
-    assert "--require-hashes -r requirements-test.lock.txt" in action
+    # uv.lock rendered with the release's server extra, plus the test extra.
+    assert '"$V/uv" export --locked' in action
+    assert "--extra server --extra test" in action
+    assert '--require-hashes -r "$RUNNER_TEMP/requirements-test.lock.txt"' in action
     assert 'echo "HOME=$RUNNER_TEMP/home" >> "$GITHUB_ENV"' in action
 
 

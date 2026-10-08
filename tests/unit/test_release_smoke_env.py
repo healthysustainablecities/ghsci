@@ -15,6 +15,7 @@ production runner.
 
 from __future__ import annotations
 
+import tomllib
 from pathlib import Path
 
 from pydantic import BaseModel
@@ -56,20 +57,25 @@ def test_the_sentinel_is_one_of_them() -> None:
 
 
 def test_the_deploy_lock_carries_the_server_driver() -> None:
-    """`--extra server` in the export, seen from the artifact that needs it.
+    """`--extra server` in the release's export, and psycopg behind that extra.
 
-    release.sh installs this lock with ``--require-hashes`` and then the wheel
-    with ``--no-deps --no-index``: what is not here is not in the release. An
-    export without the extra builds a release that cannot run
+    release.sh installs uv.lock's export with ``--require-hashes`` and then the
+    wheel with ``--no-deps --no-index``: what is not exported is not in the
+    release. An export without the extra builds a release that cannot run
     ``GHSCI_EDITION=server`` at all, and the failure lands at startup after a
     cutover rather than at build time.
     """
 
-    lock = (_RELEASE_SH.parents[1] / "requirements.lock.txt").read_text()
-    assert "\npsycopg==" in lock, (
-        "requirements.lock.txt has no psycopg — re-export it with --extra "
-        "server, or the next release cannot serve the Postgres edition."
+    script = _RELEASE_SH.read_text()
+    export = script[script.index('uv" export --frozen') :]
+    assert "--extra server" in export[: export.index(")")], (
+        "release.sh exports uv.lock without --extra server — the next release "
+        "cannot serve the Postgres edition."
     )
+    lock = tomllib.loads((_RELEASE_SH.parents[1] / "uv.lock").read_text())
+    (project,) = (p for p in lock["package"] if p["name"] == "ghsci")
+    server = {dep["name"] for dep in project["optional-dependencies"]["server"]}
+    assert "psycopg" in server, "uv.lock's server extra has no psycopg"
 
 
 def test_every_packaged_sql_file_is_covered_by_package_data() -> None:
@@ -81,8 +87,6 @@ def test_every_packaged_sql_file_is_covered_by_package_data() -> None:
     connection. A source checkout cannot show this: there the directory is an
     implicit namespace package and everything resolves.
     """
-
-    import tomllib
 
     root = _RELEASE_SH.parents[1]
     config = tomllib.loads((root / "pyproject.toml").read_text())
