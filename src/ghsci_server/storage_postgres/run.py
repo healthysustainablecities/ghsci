@@ -21,6 +21,18 @@ _COLUMNS = (
 )
 
 
+#: A run whose launcher is provably gone: no live session holds its advisory
+#: lock. Shared with the task sweep, which reaches tasks through their run (see
+#: ``PostgresRunRepository.reconcile_orphaned``).
+ORPHANED_LAUNCHER = (
+    "(launcher_lock_key IS NULL OR NOT EXISTS ("
+    "  SELECT 1 FROM pg_locks l WHERE l.locktype = 'advisory' "
+    "  AND l.granted AND l.objsubid = 1 "
+    "  AND l.classid = ((launcher_lock_key >> 32) & x'FFFFFFFF'::bigint)::oid "
+    "  AND l.objid = (launcher_lock_key & x'FFFFFFFF'::bigint)::oid))"
+)
+
+
 def _row(d: dict[str, Any]) -> RunRow:
     return run_row(d, json_of=json_or)
 
@@ -140,11 +152,7 @@ class PostgresRunRepository:
             cur = conn.execute(
                 "UPDATE runs SET status = 'failed', completed_at = %s, "
                 "error = 'orphaned' WHERE status IN ('pending', 'running') "
-                "AND (launcher_lock_key IS NULL OR NOT EXISTS ("
-                "  SELECT 1 FROM pg_locks l WHERE l.locktype = 'advisory' "
-                "  AND l.granted AND l.objsubid = 1 "
-                "  AND l.classid = ((launcher_lock_key >> 32) & x'FFFFFFFF'::bigint)::oid "
-                "  AND l.objid = (launcher_lock_key & x'FFFFFFFF'::bigint)::oid))",
+                f"AND {ORPHANED_LAUNCHER}",
                 (datetime.now(UTC),),
             )
             return cur.rowcount
