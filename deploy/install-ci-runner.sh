@@ -99,7 +99,9 @@ if [ -x "$RUNNER_DIR/bin/installdependencies.sh" ]; then
   say "    installing runner dependencies (log: $RUNNER_DIR/installdeps.log)"
   "$RUNNER_DIR/bin/installdependencies.sh" > "$RUNNER_DIR/installdeps.log" 2>&1 || true
 fi
-if ldconfig -p | grep -q 'libicuuc\.so'; then
+# grep reads all of ldconfig's output (no -q): with pipefail, -q exiting at the
+# first match makes ldconfig die of SIGPIPE, and the pipeline fails at random.
+if ldconfig -p | grep 'libicuuc\.so' >/dev/null; then
   echo "    ICU present — any package errors above were version probing, not a problem"
 else
   die "no ICU on this host (no libicuuc.so in the linker cache), so the runner
