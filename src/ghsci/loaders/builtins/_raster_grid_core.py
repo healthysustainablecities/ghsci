@@ -952,6 +952,14 @@ def _iterate_pixels_stripewise_columnar(
     )
 
 
+def _as_rows(
+    batch: ColumnarCuratedBatch,
+) -> tuple[list[FeatureWrite], list[ObservationWrite], list[RelationshipWrite]]:
+    """The pydantic row triple of a columnar batch — the row views' contract."""
+    rows = batch.materialize()
+    return list(rows.features), list(rows.observations), list(rows.relationships)
+
+
 def _iterate_pixels_stripewise(
     ctx: LoaderContext,
     params: RasterGridLoaderParams,
@@ -963,7 +971,7 @@ def _iterate_pixels_stripewise(
     analysis_region_id: FeatureId | None = None,
 ) -> tuple[list[FeatureWrite], list[ObservationWrite], list[RelationshipWrite]]:
     """Compatibility row view over the projected-raster columnar path."""
-    rows = _iterate_pixels_stripewise_columnar(
+    batch = _iterate_pixels_stripewise_columnar(
         ctx,
         params,
         region_polygon_4326,
@@ -971,8 +979,8 @@ def _iterate_pixels_stripewise(
         region_id,
         analysis_region_polygon_4326=analysis_region_polygon_4326,
         analysis_region_id=analysis_region_id,
-    ).materialize()
-    return list(rows.features), list(rows.observations), list(rows.relationships)
+    )
+    return _as_rows(batch)
 
 
 def iterate_pixels_vectorized(
@@ -1010,8 +1018,7 @@ def iterate_pixels_vectorized(
         analysis_region_polygon_4326=analysis_region_polygon_4326,
         analysis_region_id=analysis_region_id,
     )
-    rows = batch.materialize()
-    return list(rows.features), list(rows.observations), list(rows.relationships)
+    return _as_rows(batch)
 
 
 def iterate_pixels_vectorized_columnar(
@@ -1032,7 +1039,6 @@ def iterate_pixels_vectorized_columnar(
     """
     import rasterio
 
-    fallback = None
     with rasterio.open(params.source_path) as probe:
         epsg = probe.crs.to_epsg() if probe.crs is not None else None
     if epsg != 4326:
@@ -1040,8 +1046,6 @@ def iterate_pixels_vectorized_columnar(
             "raster_pixels: source CRS EPSG:%s is not 4326 -> stripewise path",
             epsg,
         )
-        fallback = True
-    if fallback:
         return _iterate_pixels_stripewise_columnar(
             ctx,
             params,
@@ -1086,8 +1090,7 @@ def _iterate_pixels_arrayops(
         analysis_region_polygon_4326=analysis_region_polygon_4326,
         analysis_region_id=analysis_region_id,
     )
-    rows = batch.materialize()
-    return list(rows.features), list(rows.observations), list(rows.relationships)
+    return _as_rows(batch)
 
 
 def _iterate_pixels_arrayops_columnar(

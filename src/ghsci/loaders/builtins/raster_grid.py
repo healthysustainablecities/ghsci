@@ -725,7 +725,7 @@ class RasterGridLoader:
         # against. With a project buffer, the resolver points ``region_record_ref``
         # at ``project_region_buffered`` so Explore can show raw buffered
         # population/grid coverage; result reporting is scoped separately via
-        # ``relationship_region_record_ref``.
+        # ``analysis_region_record_ref``.
         # A cell is allocated from ITS WHOLE footprint, and the cells that touch the
         # region reach past it: with no buffer, or one smaller than the grain, the cells
         # on the edge hung off the clip and failed ("extends beyond the source raster's

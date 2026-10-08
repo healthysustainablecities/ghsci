@@ -134,14 +134,6 @@ class CellAllocation:
     #: Set when a buffer-only cell could not be resolved under a strict policy.
     diagnostic: str | None = None
 
-    @property
-    def total_pixels(self) -> float:
-        return self.valid_pixels + self.nodata_pixels + self.outside_pixels
-
-    @property
-    def fully_valid(self) -> bool:
-        return self.nodata_pixels == 0 and self.outside_pixels == 0
-
 
 def _buffer_only_partial_nodata(
     params: RasterGridLoaderParams, *, record_ref: str, missing_detail: str
