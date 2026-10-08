@@ -1001,6 +1001,7 @@ def build_app(
     from ghsci.workflow.engine import WorkflowExecutionEngine
     from ghsci.workflow.launchers import make_launcher
     from ghsci.workflow.phase_thunks import (
+        PhaseAlreadyFailedError,
         data_preparation_thunks,
         indicator_thunks,
     )
@@ -1092,11 +1093,11 @@ def build_app(
         ),
     )
 
-    publication_failures = FailureEnvelopeFactory(
+    phase_failures = FailureEnvelopeFactory(
         redactor=Redactor(deployment.storage.data_dir),
         runtime_manifest=dict,
     )
-    """Publication failures need an incident like any other failure.
+    """Publication and launch failures need an incident like any other failure.
 
     Task failures record one through ``WorkflowProgressBackend``; publication
     ran outside that path and recorded nothing, so a workflow could fail with
@@ -1139,20 +1140,49 @@ def build_app(
             # id lives, and the engine deliberately knows nothing about opening
             # project databases. Re-raised unchanged — the engine still decides
             # whether the failure is deferrable, retryable or terminal.
-            _record_publication_incident(workflow, phase, exc)
+            _record_phase_incident(
+                workflow, phase, exc, operation=f"publish:{phase.phase_key}"
+            )
             raise
 
-    def _record_publication_incident(workflow: Any, phase: Any, exc: Exception) -> None:
-        """Persist one incident for a failed publication. Never raises.
+    def _recording_launch_failures(launch: Any) -> Any:
+        """The engine's launcher, recording an incident for a phase refused at
+        launch: a configuration the resolver rejects before any worker starts
+        (a map projection in degrees, say) otherwise failed the phase with
+        nothing for the failure screen to show. Re-raised unchanged; the engine
+        still fails the phase."""
+
+        def _launch(request: Any) -> None:
+            try:
+                launch(request)
+            except PhaseAlreadyFailedError:
+                # A relaunch refused because a task already failed: that task's
+                # incident is the cause, and a run-scoped one would outrank it.
+                raise
+            except Exception as exc:
+                _record_phase_incident(
+                    request.workflow,
+                    request.phase,
+                    exc,
+                    operation=f"launch:{request.phase.phase_key}",
+                )
+                raise
+
+        return _launch
+
+    def _record_phase_incident(
+        workflow: Any, phase: Any, exc: Exception, *, operation: str
+    ) -> None:
+        """Persist one incident for a failed publication or launch. Never raises.
 
         A failure while recording a failure must not replace the original, so
         this swallows its own errors and leaves the real exception to propagate.
         """
         try:
-            envelope = publication_failures.from_exception(
+            envelope = phase_failures.from_exception(
                 exc,
                 component="workflow",
-                operation=f"publish:{phase.phase_key}",
+                operation=operation,
                 diagnostic_context={
                     "workflow_run_id": workflow.id,
                     "phase_run_id": phase.id,
@@ -1168,42 +1198,46 @@ def build_app(
                 )
             )
         except Exception:
-            _log.exception("failed to record a publication incident")
+            _log.exception("failed to record a phase incident")
 
     app.state.workflow_engine = WorkflowExecutionEngine(
         workflows=control_plane.workflow,
         events=control_plane.workflow_event,
         registry=registry,
-        launch=make_launcher(
-            context=LaunchContext.from_app_state(app.state),
-            backend=manager.open_global_backend(),
-            progress_for=lambda workflow, phase, use_worker: WorkflowProgressBackend(
-                workflows=control_plane.workflow,
-                phase=phase,
-                project_id=workflow.project_id,
-                config_snapshot_id=workflow.config_snapshot_id,
-                code_version=code_version(),
-                incidents=control_plane.incident,
-                on_phase_terminal=_advance,
-                # A subprocess still holds the project database when it reports
-                # terminal; the supervisor fires this once it has exited.
-                advance_on_terminal=not use_worker,
-            ),
-            thunks_for={
-                "data_preparation": data_preparation_thunks(
-                    workflows=control_plane.workflow,
-                    plane_incidents=control_plane.incident,
-                    on_phase_terminal=_advance,
-                    isolation=control_plane.isolation,
+        launch=_recording_launch_failures(
+            make_launcher(
+                context=LaunchContext.from_app_state(app.state),
+                backend=manager.open_global_backend(),
+                progress_for=lambda workflow, phase, use_worker: (
+                    WorkflowProgressBackend(
+                        workflows=control_plane.workflow,
+                        phase=phase,
+                        project_id=workflow.project_id,
+                        config_snapshot_id=workflow.config_snapshot_id,
+                        code_version=code_version(),
+                        incidents=control_plane.incident,
+                        on_phase_terminal=_advance,
+                        # A subprocess still holds the project database when it reports
+                        # terminal; the supervisor fires this once it has exited.
+                        advance_on_terminal=not use_worker,
+                    )
                 ),
-                "indicator_computation": indicator_thunks(
-                    workflows=control_plane.workflow,
-                    phase_outputs=control_plane.phase_output,
-                    plane_incidents=control_plane.incident,
-                    on_phase_terminal=_advance,
-                    isolation=control_plane.isolation,
-                ),
-            },
+                thunks_for={
+                    "data_preparation": data_preparation_thunks(
+                        workflows=control_plane.workflow,
+                        plane_incidents=control_plane.incident,
+                        on_phase_terminal=_advance,
+                        isolation=control_plane.isolation,
+                    ),
+                    "indicator_computation": indicator_thunks(
+                        workflows=control_plane.workflow,
+                        phase_outputs=control_plane.phase_output,
+                        plane_incidents=control_plane.incident,
+                        on_phase_terminal=_advance,
+                        isolation=control_plane.isolation,
+                    ),
+                },
+            )
         ),
         boot_id=app.state.process_boot_id,
         outputs=control_plane.phase_output,
