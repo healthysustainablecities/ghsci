@@ -52,7 +52,10 @@ def test_the_python_job_installs_the_locks_into_a_cold_environment() -> None:
     assert 'echo "HOME=$RUNNER_TEMP/home" >> "$GITHUB_ENV"' in action
 
 
-@pytest.mark.parametrize("workflow", ["ci.yml", "nightly.yml", "network-smoke.yml"])
+@pytest.mark.parametrize(
+    "workflow",
+    ["ci.yml", "nightly.yml", "network-smoke.yml", "frontend-qualification.yml"],
+)
 def test_test_workflows_install_only_the_locks(workflow: str) -> None:
     """An unpinned `pip install -e .` tests whatever PyPI resolved that day on
     an interpreter that keeps every earlier job's leftovers — not what ships."""
@@ -74,9 +77,14 @@ def test_the_deploy_job_waits_for_every_gate_job_and_ships_its_own_commit() -> N
 def test_nothing_ever_cancels_a_deploy_halfway() -> None:
     """switch.sh stops the API before it starts the new one: a deploy cancelled
     in between leaves production down. Only a PR's superseded runs may be
-    cancelled; deploys queue on their own never-cancel group."""
+    cancelled in progress. Main runs share one group without cancel-in-progress,
+    so a running one always finishes and only a still-pending one is replaced by
+    a newer run; deploys also queue on their own never-cancel group."""
     body = (_WORKFLOWS / "ci.yml").read_text()
-    assert "group: ci-${{ github.event.pull_request.number || github.run_id }}" in body
+    assert "group: ci-${{ github.event.pull_request.number || github.ref }}" in body
+    assert "cancel-in-progress: ${{ github.event_name == 'pull_request' }}" in body, (
+        "a main run in progress must never be cancelled"
+    )
     job = _job("ci.yml", "deploy")
     assert "group: deploy-hpc4ai\n      cancel-in-progress: false" in job
 

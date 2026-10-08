@@ -9,6 +9,10 @@ on:
     - cron: "0 4 * * 0"
   workflow_dispatch:
 
+# Read-only: nothing here writes to the repository.
+permissions:
+  contents: read
+
 env:
   PYTHON_VERSION: "3.12"
   PY: python
@@ -20,6 +24,8 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@v7
