@@ -28,9 +28,10 @@ class PopulationConfig(BaseModel):
     round_value: bool = Field(
         default=False, json_schema_extra={"x-ui": {"advanced": True}}
     )
-    """Raster-pixel compatibility option: store ``round(raw)`` whole-person
-    counts. Allocated grids reject it because rounding breaks conservation —
-    only meaningful under ``aggregation.method="raster_pixels"``."""
+    """Store ``round(raw)`` whole-person counts on a raster-pixel grid. Legacy
+    GHSCI's grid (``aggregation.method="legacy_grid"``) always stores whole
+    people; the allocated grids reject rounding because it breaks
+    conservation."""
 
     threshold: Threshold = Field(
         default=Threshold(), json_schema_extra={"x-ui": {"advanced": True}}

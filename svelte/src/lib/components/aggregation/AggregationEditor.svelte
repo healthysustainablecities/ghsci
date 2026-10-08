@@ -2,11 +2,11 @@
 	import { Label } from '#lib/components/ui/label/index.js';
 	import { SelectField } from '#lib/components/ui/select/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
-	import { Switch } from '#lib/components/ui/switch/index.js';
 	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
 	import ChoiceGroup, { type Choice } from '#lib/components/settings/ChoiceGroup.svelte';
 	import { formatNumber, numberOrNull } from '#lib/utils.js';
-	import { projectStore, disabledThreshold } from '#lib/stores/project.svelte.js';
+	import { settingsHref } from '#lib/nav/paths.js';
+	import { projectStore, disabledThreshold, legacyGrid } from '#lib/stores/project.svelte.js';
 	import {
 		catalogGridsQuery,
 		regionGridEstimateQuery,
@@ -30,11 +30,8 @@
 	// backend union makes unrepresentable).
 	$effect(() => {
 		const cfg = projectStore.config;
-		if (!cfg.aggregation) {
-			cfg.aggregation = { method: 'canonical', active_grid_name: 'g1_mollweide_100m' };
-		}
+		if (!cfg.aggregation?.method) cfg.aggregation = legacyGrid();
 		const agg = cfg.aggregation;
-		if (!agg.method) agg.method = 'canonical';
 		if (agg.method === 'metric_regular' && agg.grid_size_m == null) {
 			agg.grid_size_m = 100;
 		}
@@ -55,8 +52,12 @@
 		if (agg.method !== 'raster_pixels') {
 			delete agg.resample_m;
 		}
+		if (agg.method !== 'legacy_grid') {
+			delete agg.cell_size_m;
+		}
 		// Cross-section forcing (owned here because it reacts to THIS knob):
-		// rounding is a raster-pixels compatibility option, and canonical
+		// rounding is a plain raster-pixels option (legacy GHSCI's grid always
+		// stores whole people), and canonical
 		// ingestion keeps the complete lattice — the loader rejects both combos
 		// at apply, so don't let them sit in the draft until launch.
 		const pop = cfg.population;
@@ -97,21 +98,25 @@
 	);
 	const estimate = regionGridEstimateQuery(() => estimateInput);
 
-	// The legacy-parity mode exists to reproduce published legacy GHSCI results:
-	// offer it only under a legacy methodology — but never hide the option out from
-	// under a draft that already carries it (the group would show nothing selected).
-	const showLegacy = $derived(
-		projectStore.config.methodology === 'legacy_v0' ||
-			projectStore.config.methodology === 'legacy_v4_16' ||
-			agg?.method === 'raster_pixels'
+	// Plain raster pixels exist only to reproduce published GHSCI v0 results, so
+	// they are offered under that method — and never hidden from a draft that
+	// already uses them (the group would show nothing selected).
+	const showPixels = $derived(
+		projectStore.config.methodology === 'legacy_v0' || agg?.method === 'raster_pixels'
 	);
-	type Method = 'canonical' | 'metric_regular' | 'raster_pixels';
+	type Method = 'legacy_grid' | 'canonical' | 'metric_regular' | 'raster_pixels';
 	const METHODS = $derived<Choice<Method>[]>([
+		{
+			value: 'legacy_grid',
+			label: "Legacy GHSCI's grid",
+			badge: 'Default',
+			badgeVariant: 'ok',
+			description:
+				"100 m squares in your project's map projection, filled with the people of the population raster as legacy GHSCI does. Reproduces legacy GHSCI's population figures."
+		},
 		{
 			value: 'canonical',
 			label: 'Standard grid',
-			badge: 'Recommended',
-			badgeVariant: 'ok',
 			description:
 				'Square cells on one shared grid for the whole world, so every project uses the same cells. Best for comparing cities and years.'
 		},
@@ -123,7 +128,7 @@
 			description:
 				'Square cells of a size you choose. Use it if you need a different cell size, or if you upload your own population raster that is not GHS-POP. Its cells are specific to this project.'
 		},
-		...(showLegacy
+		...(showPixels
 			? [
 					{
 						value: 'raster_pixels' as const,
@@ -131,7 +136,7 @@
 						badge: 'Legacy',
 						badgeVariant: 'attention' as const,
 						description:
-							'One cell per pixel of the population raster, or of the 100 m grid legacy GHSCI builds from it. Only for reproducing legacy GHSCI results. The grid changes when the population source changes.'
+							'One cell per pixel of the population raster. Only for reproducing published GHSCI v0 results. The grid changes when the population source changes.'
 					}
 				]
 			: [])
@@ -176,7 +181,7 @@
 				</p>
 			</div>
 			<ChoiceGroup
-				value={agg.method ?? 'canonical'}
+				value={agg.method ?? 'legacy_grid'}
 				onValueChange={(v) => (agg.method = v)}
 				choices={METHODS}
 				labelledby="{uid}-type"
@@ -226,29 +231,13 @@
 					gives very similar accessibility results.
 				</p>
 			</div>
-		{:else if agg.method === 'raster_pixels'}
-			<div class="flex items-start justify-between gap-3">
-				<div class="space-y-1">
-					<span id="{uid}-resample" class="text-sm font-semibold tracking-wide">
-						Legacy GHSCI's 100 m grid
-					</span>
-					<p id="{uid}-resample-help" class="text-muted-foreground text-xs">
-						Legacy GHSCI does not use the raster's own pixels. It redraws them as 100 m squares in
-						the map projection your project measures distances in, adding up the people in each
-						square. Turn this on to reproduce its population figures; off, each cell is one pixel of
-						your raster.
-					</p>
-				</div>
-				<Switch
-					aria-labelledby="{uid}-resample"
-					aria-describedby="{uid}-resample-help"
-					checked={agg.resample_m != null}
-					onCheckedChange={(on) => {
-						if (on) agg.resample_m = 100;
-						else delete agg.resample_m;
-					}}
-				/>
-			</div>
+		{:else if agg.method === 'legacy_grid'}
+			<p class="text-muted-foreground text-sm">
+				The squares follow your project's map projection, set under
+				<a class="underline underline-offset-2" href={settingsHref(projectStore.id, 'general')}
+					>General</a
+				>.
+			</p>
 		{/if}
 
 		{#if estimate.data?.grid_cell_warning}

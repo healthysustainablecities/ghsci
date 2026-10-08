@@ -101,12 +101,14 @@ test('the fishnet keeps the Advanced disclosure with the display threshold', asy
 	await expect.element(screen.getByText('Hide sparsely-populated cells')).toBeInTheDocument();
 });
 
-test('an unset lattice is the default Standard grid, so no disclosure', async () => {
-	// A draft that never chose a grid runs on the backend default (canonical),
-	// so the value knobs must be gated as canonical, not as the fishnet.
+test('an unset lattice is the default legacy grid: the map filter, and no rounding switch', async () => {
+	// A draft that never chose a grid runs on the backend default (legacy GHSCI's
+	// grid), which always stores whole people: there is no rounding to choose, but
+	// the map display filter applies as on any raster-pixel grid.
 	const screen = await mount();
-	await expect.element(screen.getByLabelText('Source')).toHaveValue('ghsl');
-	await expect.element(screen.getByText('Advanced settings')).not.toBeInTheDocument();
+	await screen.getByText('Advanced settings').click();
+	await expect.element(screen.getByText('Hide sparsely-populated cells')).toBeInTheDocument();
+	expect(screen.getByText('Round to whole people').query()).toBeNull();
 });
 
 test('the canonical lattice has no advanced settings, so no disclosure', async () => {

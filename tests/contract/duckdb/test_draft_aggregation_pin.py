@@ -9,18 +9,13 @@ on the same cases by ``tests/integration/test_postgres_draft_aggregation_pin.py`
 
 from __future__ import annotations
 
-import json
-import shutil
 from pathlib import Path
-from uuid import uuid4
 
-import duckdb
 import pytest
 
 from ghsci.settings.draft import normalize_draft
-from ghsci.storage.duckdb.migrations import MigrationRunner
+from tests.contract.duckdb._draft_pins import duckdb_pinned
 
-_GLOBAL_SERIES = Path(__file__).resolve().parents[3] / "src/ghsci/migrations/v1/global"
 _PIN = "0002_pin_implicit_draft_aggregation.sql"
 _FISHNET = {"method": "metric_regular"}
 
@@ -71,35 +66,9 @@ CASES: list[tuple[str, object, bool, str | None]] = [
 
 @pytest.mark.contract
 def test_upgrade_pins_only_drafts_that_never_chose_a_grid(tmp_path: Path) -> None:
-    pre = tmp_path / "pre"
-    pre.mkdir()
-    for sql in sorted(_GLOBAL_SERIES.glob("*.sql")):
-        if sql.name != _PIN:
-            shutil.copy(sql, pre / sql.name)
-
-    db = tmp_path / "global.duckdb"
-    con = duckdb.connect(str(db))
-    MigrationRunner(con, load_spatial=False).apply_directory(pre)
-    ids = {label: str(uuid4()) for label, *_ in CASES}
-    for i, (label, draft, _pinned, _grid) in enumerate(CASES):
-        con.execute(
-            "INSERT INTO projects (id, codename, name, draft_config_json) "
-            "VALUES (?, ?, ?, ?)",
-            [ids[label], f"p{i}", label, None if draft is None else json.dumps(draft)],
-        )
-    con.close()
-
-    con = duckdb.connect(str(db))
-    newly = MigrationRunner(con, load_spatial=False).apply_directory(_GLOBAL_SERIES)
-    assert [m.id for m in newly] == [_PIN]
-    for label, draft, pinned, grid in CASES:
-        row = con.execute(
-            "SELECT draft_config_json FROM projects WHERE id = ?", [ids[label]]
-        ).fetchone()
-        assert row is not None
-        stored = None if row[0] is None else json.loads(row[0])
+    stored = duckdb_pinned(tmp_path, _PIN, [draft for _, draft, _, _ in CASES])
+    for (label, draft, pinned, grid), after in zip(CASES, stored, strict=True):
         expected = {**draft, "aggregation": _FISHNET} if pinned else draft  # type: ignore[dict-item]
-        assert stored == expected, label
+        assert after == expected, label
         if grid is not None:
-            assert normalize_draft(stored)["aggregation"]["method"] == grid, label
-    con.close()
+            assert normalize_draft(after)["aggregation"]["method"] == grid, label

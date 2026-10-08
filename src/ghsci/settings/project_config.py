@@ -21,7 +21,7 @@ from ghsci.settings.accessibility import (
     PoiConfig,
     SamplePointsConfig,
 )
-from ghsci.settings.aggregation import AggregationConfig, CanonicalGridAggregation
+from ghsci.settings.aggregation import AggregationConfig, LegacyGridAggregation
 from ghsci.settings.indicators import IndicatorSettings
 from ghsci.settings.population import PopulationConfig
 from ghsci.settings.region import RegionDefinition
@@ -91,18 +91,12 @@ class ProjectConfig(BaseModel):
     # The acquisition buffer is a region property — see ``region.buffer_m``
     # (``ghsci.settings.region._RegionBase``), default 1600 m (legacy study_buffer).
     metric_crs: CRSReference | None = None
-    """Optional operator-declared operation CRS for workflows that need projected
-    coordinates. v2 raster-native
-    indicators (population_per_sqkm, density observations) compute
-    areas via ``pyproj.Geod(ellps="WGS84").geometry_area_perimeter``
-    on lat/lon polygons, which is latitude-independent — no projection
-    to ``metric_crs`` is involved in area math. The field is retained
-    for: (1) RasterGridLoader vector mode (not wired in v2 default
-    chain); (2) catalog metadata + future report rendering; (3)
-    operator-suggested CRSes per country (see ``catalog/enums.py``).
-    A Reykjavik or Singapore project sets this for documentation,
-    but the indicator results are computed correctly regardless of
-    the chosen CRS in v1."""
+    """The projected CRS the project measures in: legacy GHSCI's 100 m population
+    grid is built in it (``aggregation.method="legacy_grid"``), and the region buffer and
+    the street network are projected into it. Unset (default): the local UTM
+    zone, picked from the study area. Legacy GHSCI names one per study region
+    (EPSG:5635 for Las Palmas); set it to that code to reproduce a legacy study.
+    Areas (cell and region ``area_km2``) stay geodesic whatever it is."""
     default_source_crs: CRSReference | None = None
     """Fallback CRS for source files that carry no embedded CRS metadata.
     This is not a project CRS and never overrides file metadata or explicit
@@ -118,21 +112,21 @@ class ProjectConfig(BaseModel):
     ``sources.network_overrides``. Omitted = ``ghsci_pedestrian`` defaults
     (the published GHSCI pedestrian network)."""
 
-    methodology: Literal["legacy_v0", "v1", "legacy_v4_16"] = "legacy_v0"
+    methodology: Literal["legacy_v0", "v1", "legacy_v4_16"] = "legacy_v4_16"
     """Science-methodology version for every derived layer and indicator.
-    ``legacy_v0`` (default) reproduces the pre-review pipeline exactly and is
-    frozen by parity fixtures. ``v1`` switches on the reviewed corrections
-    (symmetric charged connectors with a snap cap, offset unit scaling,
-    small-component retention, edge-intersection AOI truncation, junction
-    dedup, GTFS service-coverage gating, entrance-first open-space access,
-    all-origins grid support). ``legacy_v4_16`` reproduces legacy GHSCI
-    (global-indicators 4.16) rule by rule, starting from ``legacy_v0``; so far
-    the region's population counts border cells whole, its density is a
-    whole number, and its acquisition buffer has 8 segments per quarter
-    circle, all as in legacy. Changing
-    it mints NEW indicator result sets —
-    the version is stamped into ``parameters_json`` for non-default versions —
-    so v0 and v1 results coexist and old ones are superseded, never mutated.
+    ``legacy_v4_16`` (default) reproduces legacy GHSCI (global-indicators 4.16)
+    rule by rule, starting from ``legacy_v0``; so far the region's population
+    counts border cells whole, its density is a whole number, and its
+    acquisition buffer has 8 segments per quarter circle, all as in legacy.
+    ``legacy_v0`` reproduces ghsci's pre-review pipeline exactly (the default
+    until 2026-10) and is frozen by parity fixtures. ``v1`` switches on the
+    reviewed corrections (symmetric charged connectors with a snap cap, offset
+    unit scaling, small-component retention, edge-intersection AOI truncation,
+    junction dedup, GTFS service-coverage gating, entrance-first open-space
+    access, all-origins grid support). Changing it mints NEW indicator result
+    sets — every version but ``legacy_v0`` is stamped into ``parameters_json``
+    — so the versions' results coexist and old ones are superseded, never
+    mutated.
     Resolved to per-behavior switches in ``ghsci.indicators.methodology``."""
 
     sample_points: SamplePointsConfig = SamplePointsConfig()
@@ -163,12 +157,13 @@ class ProjectConfig(BaseModel):
     *definition* stays fixed-legacy and non-configurable; this exposes only the
     area threshold."""
 
-    aggregation: AggregationConfig = CanonicalGridAggregation(method="canonical")
+    aggregation: AggregationConfig = LegacyGridAggregation(method="legacy_grid")
     """The project's aggregation support — the analysis lattice every
     grid-grain result reports on (choropleth cells, the ``grid_cell`` grain of
     the indicator pyramid). A project-level choice independent of any data
     source; population and every other gridded source are allocated onto it.
-    Defaults to the Standard grid (the canonical 100 m lattice). Threaded to
+    Defaults to legacy GHSCI's 100 m population grid (``legacy_grid``), which
+    reproduces legacy's population figures. Threaded to
     ``RasterGridLoader`` by the same typed channel as ``sample_points`` /
     ``open_space``. See ``ghsci.settings.aggregation``."""
 

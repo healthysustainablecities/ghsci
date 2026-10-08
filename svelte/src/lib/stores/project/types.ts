@@ -29,9 +29,10 @@ export type ProjectDraftConfig = {
 	codename: string;
 	description: string;
 	target_year: number;
-	// Science version (backend ProjectConfig.methodology; legacy_v0 = the
-	// published pre-review pipeline). Read by the Aggregation editor to gate
-	// the legacy raster_pixels lattice; no editor writes it yet.
+	// Science version (backend ProjectConfig.methodology; legacy_v4_16 = the
+	// default, legacy_v0 = the published pre-review pipeline). Written by Settings ›
+	// General › Analysis method; read by the Aggregation editor to gate plain
+	// raster pixels.
 	methodology?: 'legacy_v0' | 'v1' | 'legacy_v4_16';
 	country?: {
 		code: string;
@@ -145,10 +146,12 @@ interface PopulationCfg {
 // the backend union validates for real at apply. `method` values are the
 // legacy grid_method strings, so stored drafts migrate by key moves alone.
 export interface AggregationCfg {
-	method?: 'raster_pixels' | 'metric_regular' | 'canonical';
+	method?: 'legacy_grid' | 'raster_pixels' | 'metric_regular' | 'canonical';
 	grid_size_m?: number | null;
 	grid_crs?: string | null;
 	active_grid_name?: string | null;
+	/** legacy_grid only: cell size in metres (legacy GHSCI's is 100). */
+	cell_size_m?: number | null;
 	/** raster_pixels only: resample to legacy GHSCI's grid of this cell size (m). */
 	resample_m?: number | null;
 }

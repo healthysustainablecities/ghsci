@@ -5,6 +5,7 @@
 		disabledThreshold,
 		DEFAULT_INTERSECTION_TOLERANCE_M
 	} from '#lib/stores/project.svelte.js';
+	import { settingsHref } from '#lib/nav/paths.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
 	import { SelectField } from '#lib/components/ui/select/index.js';
@@ -257,8 +258,9 @@
 	</AdvancedSection>
 
 	<p class="text-xs text-muted-foreground">
-		The metric CRS used to project the graph is auto-picked from the study area unless an explicit <strong
-			>metric_crs</strong
-		> override is set in YAML.
+		The graph is projected into your study area's UTM zone, or into the map projection set under
+		<a class="underline underline-offset-2" href={settingsHref(projectStore.id, 'general')}
+			>General</a
+		>.
 	</p>
 </div>

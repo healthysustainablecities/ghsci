@@ -184,7 +184,9 @@ LAS_PALMAS = ProjectTemplate(
     # population-gated origin set. Same bump rule.
     # v5: `region.buffer_m` dropped from 5000 m to the 1600 m default. Same
     # bump rule.
-    version="5",
+    # v6: the legacy GHSCI 4.16 method and its 100 m population grid, the new
+    # project defaults. Same bump rule.
+    version="6",
     name="Las Palmas de Gran Canaria",
     description=(
         "A complete worked example — published boundary, population raster, "

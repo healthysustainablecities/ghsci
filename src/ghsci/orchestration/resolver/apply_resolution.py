@@ -206,8 +206,9 @@ def _shape_apply_args(
     # are the ``RasterGridLoaderParams`` wire names, so it threads by
     # ``model_dump()`` spread with one rename (``method`` → ``grid_method``).
     # ``round_value`` comes from the ``population`` section (a value knob, not a
-    # lattice knob) through the same channel as ``sample_points`` /
-    # ``open_space``. The SOURCE identity (``fetch`` / ``source_path``) comes
+    # lattice knob). Legacy GHSCI's grid is not a loader method of its own: it is
+    # raster pixels resampled to ``cell_size_m`` and stored as whole people. The
+    # SOURCE identity (``fetch`` / ``source_path``) comes
     # from ``pop_params`` (the SourceSelection; processing keys are stripped
     # there). Resolver-owned identity keys (``feature_type_id`` /
     # ``attribute_key`` / ``unit``) are spread LAST so they always win. The grid
@@ -216,10 +217,21 @@ def _shape_apply_args(
     # NOT an ingest cell drop, so it is excluded from the loader params here (keeps
     # the grid complete → aggregations stay unbiased, intersection density intact).
     aggregation = project_config.aggregation
+    lattice: dict[str, Any] = (
+        {
+            "grid_method": "raster_pixels",
+            "resample_m": aggregation.cell_size_m,
+            "round_value": True,
+        }
+        if aggregation.method == "legacy_grid"
+        else {
+            "grid_method": aggregation.method,
+            **aggregation.model_dump(mode="json", exclude={"method"}),
+            **project_config.population.model_dump(mode="json", exclude={"threshold"}),
+        }
+    )
     raster_grid_params: dict[str, Any] = {
-        "grid_method": aggregation.method,
-        **aggregation.model_dump(mode="json", exclude={"method"}),
-        **project_config.population.model_dump(mode="json", exclude={"threshold"}),
+        **lattice,
         "feature_type_id": str(ft["grid_cell"]),
         "attribute_key": "population_total",
         "unit": "people",

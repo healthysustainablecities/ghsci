@@ -221,15 +221,18 @@ publishing for those modes at all.
 
 ## Configuration
 
-New projects default to the Standard grid: `canonical`, the global
-`g1_mollweide_100m` lattice. A population source congruent with it (GHS-POP
-at 100 m) is summed exactly per cell; any other source is allocated by
-coverage fraction, mass-conservingly. `metric_regular` (custom fishnet) builds
+New projects default to legacy GHSCI's 100 m population grid (`legacy_grid`,
+built in the project's `metric_crs`), under the
+`legacy_v4_16` method, so their figures continue the legacy series
+(METHODOLOGY_DECISIONS.md, "The default method is legacy GHSCI 4.16"). The
+Standard grid is `canonical`, the global `g1_mollweide_100m` lattice: a
+population source congruent with it (GHS-POP at 100 m) is summed exactly per
+cell; any other source is allocated by coverage fraction, mass-conservingly. `metric_regular` (custom fishnet) builds
 a project-local grid of any cell size in a metric CRS; `raster_pixels` is an
 explicit compatibility choice whose spatial support is tied to the selected
-raster. Drafts saved before this default changed that never chose a grid keep
-the fishnet they always ran on (storage migration `global/0002`, Postgres
-`0017`).
+raster. Drafts saved before a default changed keep what they always ran on:
+the fishnet (storage migration `global/0002`, Postgres `0017`), and the
+Standard grid with `legacy_v0` (`global/0003`, Postgres `0018`).
 
 `street_network.profile` selects the routable mode. `sample_points` configures
 only the specialised pedestrian/walkability support; it has no effect on the

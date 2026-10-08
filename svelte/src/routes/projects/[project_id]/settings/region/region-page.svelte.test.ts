@@ -443,28 +443,18 @@ test('the grid ceiling is checked at the project grain, not the API default', as
 	await expect.element(screen.getByText(/too many grid cells/i)).toBeInTheDocument();
 });
 
-test('an unconfigured grain is checked at the backend default, not skipped', async () => {
+test('an unconfigured grid is the legacy grid, which has no cell ceiling to check', async () => {
 	// `defaultProjectDraft()` seeds no aggregation section, so a draft created
-	// outside `create()` reaches this page without one. The run would use the
-	// backend default — the Standard grid at 100 m — and a region too big for it
-	// must be said here rather than discovered when preparation refuses.
-	post.mockImplementation((path: string, init?: { body?: Record<string, unknown> }) => {
-		if (path !== '/api/v1/regions/preview') {
-			return Promise.resolve({ data: { candidates: [], filtered_out: 0 }, error: undefined });
-		}
-		return Promise.resolve({
-			data: summary({
-				kind: 'bounds',
-				grid_cell_warning:
-					init?.body?.grid_size_m === 100 ? 'this region would retain too many cells' : null
-			}),
-			error: undefined
-		});
-	});
+	// outside `create()` reaches this page without one. The run uses the backend
+	// default, legacy GHSCI's grid, which streams the raster's pixels: the
+	// materialisation ceiling does not apply, so no cell estimate is requested.
 	projectStore.config.region = { kind: 'bounds', bbox: [0, 0, 1, 1] };
-	const screen = await mount();
-
-	await expect.element(screen.getByText(/too many grid cells/i)).toBeInTheDocument();
+	await mount();
+	await new Promise((resolve) => setTimeout(resolve, 400));
+	const estimates = post.mock.calls.filter(
+		(call) => (call[1] as { body?: Record<string, unknown> } | undefined)?.body?.grid_size_m
+	);
+	expect(estimates).toEqual([]);
 });
 
 test('the ceiling warning links to Aggregation from anywhere in the settings tree', async () => {
@@ -482,6 +472,7 @@ test('the ceiling warning links to Aggregation from anywhere in the settings tre
 			error: undefined
 		});
 	});
+	projectStore.config.aggregation = { method: 'canonical' };
 	projectStore.config.region = { kind: 'bounds', bbox: [0, 0, 1, 1] };
 	const screen = await mount();
 
@@ -502,6 +493,7 @@ test('a failed ceiling check says so rather than reading as an all-clear', async
 			? Promise.resolve({ data: undefined, error: { detail: 'boom' } })
 			: Promise.resolve({ data: summary({ kind: 'bounds' }), error: undefined });
 	});
+	projectStore.config.aggregation = { method: 'canonical' };
 	projectStore.config.region = { kind: 'bounds', bbox: [0, 0, 1, 1] };
 	const screen = await mount();
 

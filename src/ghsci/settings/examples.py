@@ -26,7 +26,7 @@ from ghsci.bundled_data import (
     bundled_data_locator,
 )
 from ghsci.settings.accessibility import SamplePointsConfig
-from ghsci.settings.aggregation import RegularGridAggregation
+from ghsci.settings.aggregation import LegacyGridAggregation
 from ghsci.settings.metadata import (
     GHS_POP_R2022A_DATASET_METADATA,
     GTFS_GUAGUAS_2023_DATASET_METADATA,
@@ -67,43 +67,21 @@ def las_palmas_template(*, codename: str = LAS_PALMAS_CODENAME) -> ProjectConfig
       acquisition extent. Its checksum and replication timestamp are retained
       in lineage; refreshing data intentionally advances the map snapshot.
     - **Street network** = the canonical PBF-to-OSMnx graph path.
-    - **metric_crs = EPSG:5635** (the legacy analysis CRS) so buffers and areas
-      match the published geometry to the metre. A *new* project should leave
-      ``metric_crs`` unset (backend auto-picks the local UTM zone); this pin is
-      Las-Palmas-specific.
-
-    - **Population** = the same GHS-POP R2022A E2020 tile the published study
-      used (bundled, Mode A ``source_path``; SHA256-identical to the study's own
-      copy) — so the ~+7 % v2-vs-published gap is **not** a product difference.
-
-      It is a **cell-size mismatch with unrescaled counts** in the legacy chain
-      of that study (legacy up to v4.14; legacy main resamples with ``sum`` at the
-      configured 100 m instead, which ``aggregation.resample_m`` reproduces).
-      Legacy warps the raster to the project CRS via
-      ``rasterio.warp.calculate_default_transform(...)`` with **no ``resolution=``
-      argument**, so GDAL picks its own output lattice: **104.63 m**, not the
-      source's 100 m. ``Resampling.nearest`` then hands each 104.63 m cell the
-      person-count of ONE 100 m pixel and never rescales it — every cell carries
-      the people of 10 000 m² while covering 10 948 m²::
-
-          10000 / 10947.58 = 0.9134   →   ~8.7 % of the population evaporates
-
-      v2 reads the raster natively (no warp) and carries each count intact, so it
-      keeps that population. **v2 is the more accurate side.**
-
-      Measured, not asserted: replaying legacy's own warp chain on the lattice
-      GDAL picks for it reproduces **98 %** of its published population grid
-      cell-for-cell (same cell, same integer count). The CRS change itself
-      cannot lose mass (Mollweide and EPSG:5635 are both equal-area; the warp
-      costs ~0.4 %).
-
-      The v2-side boundary artifact noted here previously (~+0.7 % above a true
-      zonal sum, because a pixel ≥10 % inside the region contributed fully) is
-      **fixed**: boundary cells are now weighted by a geodesic
-      ``analysis_region_overlap_fraction`` rather than admitted or rejected whole.
-      Regional population is a coverage-weighted estimate under a uniform-within-cell
-      allocation assumption.
-
+    - **metric_crs = EPSG:5635** (the legacy analysis CRS) so the buffer and
+      legacy's 100 m population grid match the published geometry. A *new*
+      project leaves ``metric_crs`` unset (backend auto-picks the local UTM
+      zone); this pin is Las-Palmas-specific.
+    - **Method and grid** = the project defaults: ``methodology: legacy_v4_16``
+      and legacy GHSCI's 100 m population grid (``aggregation.method:
+      legacy_grid``), so the population grid and the region's population and
+      density are computed as legacy GHSCI 4.16 computes them.
+    - **Population** = the GHS-POP R2022A E2020 tile the published study used
+      (bundled, Mode A ``source_path``; SHA256-identical to the study's own
+      copy). That study ran legacy up to v4.14, which warped the raster with
+      ``Resampling.nearest`` onto a 104.63 m lattice GDAL picked itself and so
+      lost ~8.7 % of the population; legacy 4.16 sums onto 100 m instead, which
+      is what this example reproduces. Its figures therefore differ from that
+      older publication.
     - **Sample points** carry the published methodology's full filter set
       (grid clip + coincident dedup + open-space exclusion; the population
       threshold is already the backend default) — without them the origin
@@ -127,10 +105,8 @@ def las_palmas_template(*, codename: str = LAS_PALMAS_CODENAME) -> ProjectConfig
             buffer_m=1600.0,
         ),
         metric_crs=CRSReference(id="EPSG:5635"),
-        # Explicit pin: the example's bundled R2022A tile carries no certified
-        # ``dataset_id``, so it stays on the metric fishnet although the default
-        # is canonical.
-        aggregation=RegularGridAggregation(),
+        methodology="legacy_v4_16",
+        aggregation=LegacyGridAggregation(method="legacy_grid"),
         street_network=StreetNetworkConfig(),
         sample_points=SamplePointsConfig(
             clip_to_grid_cells=True,
@@ -159,12 +135,12 @@ def las_palmas_template(*, codename: str = LAS_PALMAS_CODENAME) -> ProjectConfig
                     # ``"error"`` precisely so nobody inherits the assumption by
                     # accident. Cited: JRC GHSL Data Package 2023.
                     "nodata_policy": "zero",
-                    # Same rule, same reason: the aggregation pinned above is
-                    # ``metric_regular``, whose fractional area-weighted sum is
-                    # only defined for extensive counts, so the params validator
-                    # requires this explicitly. GHS-POP is a count surface (the
-                    # GHS-POP preset states the same value for this product);
-                    # preset-less sources have to say it themselves.
+                    # Same rule, same reason: legacy's grid sums the raster's
+                    # people onto new cells, which is only defined for extensive
+                    # counts, so the params validator requires this explicitly.
+                    # GHS-POP is a count surface (the GHS-POP preset states the
+                    # same value for this product); preset-less sources have to
+                    # say it themselves.
                     "value_semantics": "count",
                 },
                 metadata=GHS_POP_R2022A_DATASET_METADATA,
