@@ -59,7 +59,6 @@
 	}
 
 	async function run(action: PendingAction) {
-		confirmOpen = false;
 		busy = true;
 		pageError = null;
 		try {

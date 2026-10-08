@@ -70,6 +70,7 @@ test('Restore default settings puts every option back and keeps what describes t
 
 	await screen.getByRole('button', { name: 'Restore default settings' }).click();
 	await screen.getByRole('button', { name: 'Restore defaults' }).click();
+	await expect.element(screen.getByRole('alertdialog')).not.toBeInTheDocument();
 
 	await vi.waitFor(() => expect(projectStore.config.methodology).toBe('legacy_v4_16'));
 	const fresh = defaultProjectDraft();

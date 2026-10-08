@@ -103,7 +103,6 @@
 	confirmLabel="Delete"
 	onconfirm={async () => {
 		if (deleteTarget) await onDeleteProject(deleteTarget.id, deleteTarget.name);
-		confirmOpen = false;
 	}}
 />
 

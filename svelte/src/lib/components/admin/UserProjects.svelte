@@ -181,7 +181,6 @@
 	confirmLabel="Transfer"
 	destructive={false}
 	onconfirm={async () => {
-		confirmOpen = false;
 		if (confirming) await transfer(confirming);
 	}}
 />
