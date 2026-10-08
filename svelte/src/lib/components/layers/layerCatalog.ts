@@ -2,7 +2,7 @@
 // SINGLE frontend source of per-layer metadata (name, render kind) and defaults
 // (color, size, opacity) — it lets the app-level Preferences page render one
 // section per layer WITHOUT a project open (a project manifest is only available
-// inside Explore).
+// on the Analysis page).
 //
 // The default COLORS mirror the backend `LAYER_REGISTRY`
 // (src/ghsci/api/layer_registry.py). Keep them in sync if a layer's registry color
@@ -63,7 +63,7 @@ export function attrLabel(attr: string): string {
 	return ATTR_LABEL[attr] ?? attr.replace(/_/g, ' ');
 }
 
-/** Ordered by z_index (= the Explore layer-panel order). */
+/** Ordered by z_index (= the layer-panel order). */
 export const LAYER_CATALOG: LayerCatalogEntry[] = [
 	{
 		slug: 'region',
@@ -195,7 +195,7 @@ const FALLBACK_OPACITY = 1;
 
 /** Merge a layer's sparse override over its catalog default into a full style.
  *
- *  color:   override → caller `baseColor` (the manifest color in Explore) → catalog.
+ *  color:   override → caller `baseColor` (the manifest color) → catalog.
  *  size:    override → catalog → generic fallback.
  *  opacity: override → catalog → generic fallback (1 for lines / unknown layers). */
 export function resolveLayerStyle(

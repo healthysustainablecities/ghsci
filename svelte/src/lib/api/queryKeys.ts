@@ -7,8 +7,8 @@
 //
 // Per-entity helpers come in two grains where call sites need both: the specific
 // key (e.g. `layers(projectId)`) and the broader PREFIX that `invalidateQueries`
-// matches against (e.g. `layersAll()` / `layerGeojsonForProject(projectId)`,
-// since TanStack invalidation matches by key prefix).
+// matches against (e.g. `layersAll()`, since TanStack invalidation matches by
+// key prefix).
 import type { RegionInput } from '#lib/api/queries.js';
 
 export const queryKeys = {
@@ -37,14 +37,12 @@ export const queryKeys = {
 	layersAll: () => ['layers'] as const,
 	layerGeojson: (projectId: string, typeSlug: string, generation: string | null) =>
 		['layer-geojson', projectId, typeSlug, generation] as const,
-	layerGeojsonForProject: (projectId: string) => ['layer-geojson', projectId] as const,
 
 	runDiagnostics: (runId: string | null) => ['run-diagnostics', runId] as const,
 
 	// `withIds` is part of the identity: an entry fetched WITHOUT the id sidecar
 	// cannot serve a caller that needs it, and reusing one would hand back
 	// `ids: null` to the feature-state join and silently paint nothing.
-	// `resultValuesForProject` stays a valid invalidation prefix either way.
 	resultValues: (
 		projectId: string,
 		resultSetId: string | null,
@@ -52,7 +50,6 @@ export const queryKeys = {
 		withIds: boolean,
 		minimum: number | null
 	) => ['result-values', projectId, resultSetId, mode, withIds, minimum] as const,
-	resultValuesForProject: (projectId: string) => ['result-values', projectId] as const,
 
 	projectIndicators: (projectId: string) => ['project-indicators', projectId] as const,
 	projectIndicatorsAll: () => ['project-indicators'] as const,

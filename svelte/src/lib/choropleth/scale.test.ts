@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { choroplethScale, classCounts, colorForValue, sampleRamp, scaleNote } from './scale';
+import { choroplethScale, classCounts, classIndex, sampleRamp, scaleNote } from './scale';
 import { fixedScaleFor } from './fixedScales';
 
 const RAMP = ['#000', '#222', '#444', '#666', '#888', '#aaa', '#fff'];
@@ -82,11 +82,11 @@ describe('fixed domain — one ruler per unit, not one per city', () => {
 		// paints the ramp's high colour — including the 764 with zero access.
 		const collapsed = choroplethScale(TURIN_TRANSIT, { method: 'quantile', classes: 7 }, RAMP);
 		expect(collapsed.breaks).toEqual([]);
-		expect(colorForValue(collapsed, 0)).toBe(colorForValue(collapsed, 100));
+		expect(classIndex(collapsed, 0)).toBe(classIndex(collapsed, 100));
 
 		// With the fixed domain the zero-access cells separate from the saturated ones.
 		const fixed = choroplethScale(TURIN_TRANSIT, PCT.classification, RAMP, PCT.domain);
-		expect(colorForValue(fixed, 0)).not.toBe(colorForValue(fixed, 100));
+		expect(classIndex(fixed, 0)).not.toBe(classIndex(fixed, 100));
 	});
 
 	it('a fixed domain survives an empty value array (no degenerate 0–0 legend)', () => {
@@ -128,18 +128,18 @@ describe('scaleNote — the legend says when it cannot separate the data', () =>
 	});
 });
 
-describe('colorForValue mirrors the MapLibre step (shared by map + legend + chart)', () => {
+describe('classIndex mirrors the MapLibre step (shared by map + legend)', () => {
 	const scale = { breaks: [150, 250], colors: ['lo', 'mid', 'hi'], min: 100, max: 300 };
 
-	it('value < first break → first colour', () => {
-		expect(colorForValue(scale, 149.9)).toBe('lo');
+	it('value < first break → first class', () => {
+		expect(classIndex(scale, 149.9)).toBe(0);
 	});
 	it('value on a break → upper class (left-closed step)', () => {
-		expect(colorForValue(scale, 150)).toBe('mid');
-		expect(colorForValue(scale, 250)).toBe('hi');
+		expect(classIndex(scale, 150)).toBe(1);
+		expect(classIndex(scale, 250)).toBe(2);
 	});
-	it('value ≥ last break → last colour', () => {
-		expect(colorForValue(scale, 9999)).toBe('hi');
+	it('value ≥ last break → last class', () => {
+		expect(classIndex(scale, 9999)).toBe(2);
 	});
 });
 

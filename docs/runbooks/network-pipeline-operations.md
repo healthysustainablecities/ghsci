@@ -38,22 +38,15 @@ deployment file.
 4. Back up the control plane, project databases, artifact tree, and raw-source
    cache. Verify the backup can be listed/read before enabling user traffic.
 
-## Canary rollout
+## Rollout mode
 
-Set these environment values and restart the single API process through the
-normal drain/switch procedure:
-
-```dotenv
-GHSCI_EXECUTOR__NETWORK_BACKEND_ROLLOUT_MODE=canary
-GHSCI_EXECUTOR__NETWORK_BACKEND_CANARY_PERCENT=10
-GHSCI_EXECUTOR__NETWORK_BACKEND_CANARY_SALT=columnar-2026-08
-```
-
-Assignment is SHA-256 based and stable per project while the salt is fixed.
-Raise 10 → 25 → 50 → 100 only after a complete representative run at each
-stage. Compare completion rate, network task wall time, peak RSS, scratch bytes,
-and compatibility failures with the legacy cohort. Artifact identity includes
-the selected backend, so cohorts cannot cross-reuse network artifacts.
+`GHSCI_EXECUTOR__NETWORK_BACKEND_ROLLOUT_MODE` defaults to `configured`: each
+project runs the backend its own settings name. The other two values,
+`legacy_osmnx_xml` and `columnar_v1`, force one backend for the whole box.
+The percent-based `canary` mode retired with the finished `columnar_v1`
+rollout: `canary` is no longer a valid value, and the API refuses to start
+with it. Artifact identity includes the selected backend, so the two backends
+never reuse each other's network artifacts.
 
 ## Immediate backend rollback
 
@@ -101,7 +94,7 @@ storage locks, and startup reconciliation together.
 5. Force `legacy_osmnx_xml`, restart through the admission drain, and retry.
    Confirm the manifest and diagnostics identify legacy and no columnar artifact
    is accepted as the output.
-6. Restore canary/configured mode only after the failure evidence is archived.
+6. Restore `configured` mode only after the failure evidence is archived.
 
 Pass criteria: no orphan worker, no non-terminal abandoned attempt, no stuck
 project lock, correct backend identity, and capacity fully recovered.

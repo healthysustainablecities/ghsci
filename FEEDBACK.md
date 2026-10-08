@@ -119,10 +119,11 @@ collecting.
   seed the built-in example → run the Las Palmas analysis to completion → confirm the
   layers manifest is ready → send the invitations. Pre-warming before the cutover throws
   the warm data away.
-- **Re-check the example before every tester, not once at setup.** The workspace is
-  shared and unauthenticated, so any tester can delete the prepared Las Palmas project
-  and leave everyone after them with nothing to look at. `scripts/reseed_examples.py`
-  restores it; the analysis must then be re-run before results are readable again.
+- **Re-check the example before every tester, not once at setup.** The built-in
+  Las Palmas project cannot be deleted or persistently changed: it is a protected
+  fixture the API re-seeds on start (`ghsci.api.builtin_examples`). Its results can
+  still be missing (a re-seed after its definition changed wipes them), and then the
+  analysis must be re-run before results are readable again.
 - **Every deployed build gets a `CHANGELOG.md` line** on the day it ships.
 
 ## 7. What round 1 can and cannot tell us

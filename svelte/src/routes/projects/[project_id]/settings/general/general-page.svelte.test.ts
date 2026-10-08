@@ -20,11 +20,8 @@ vi.mock('#lib/api/queries.js', () => ({
 }));
 
 import GeneralSettingsPage from './+page.svelte';
-import {
-	defaultProjectDraft,
-	defaultStreetNetwork,
-	projectStore
-} from '#lib/stores/project.svelte.js';
+import { defaultStreetNetwork, projectStore } from '#lib/stores/project.svelte.js';
+import { defaultProjectDraft } from '#lib/stores/project/defaults.js';
 
 beforeEach(() => {
 	projectStore.id = 'project-1';

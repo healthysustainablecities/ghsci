@@ -1,6 +1,6 @@
 # 21. Multi-user support — accounts, private project spaces, per-user isolation
 
-**Status: specification. No code has been written.** This document specifies multi-user support for the current build: people register by invitation, log in with a password or with Google/GitHub, and own private project spaces that nobody else can see or modify.
+**Status: implemented** ([ADR 0004](../adr/0004-multi-user-auth.md)), and off by default (`GHSCI_AUTH__MODE=disabled`; §4.0 covers turning it on). This document specifies multi-user support for the current build: people register by invitation, log in with a password or with Google/GitHub, and own private project spaces that nobody else can see or modify.
 
 ## 0. Recommendation
 

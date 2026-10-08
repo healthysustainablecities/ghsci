@@ -43,7 +43,7 @@ Per-project rows in `runs` / `tasks` reference canonical-state records in the pe
 
 **Key invariants** (full text in sections below):
 - All canonical geometries are EPSG:4326 (CRS invariant).
-- Timestamps in canonical tables are UTC; project `analysis_timezone` is presentation-only.
+- Timestamps in canonical tables are UTC; there is no project timezone.
 - Exactly one of `value_numeric` / `value_text` / `value_json` populated per `indicator_result` row, discriminated by `value_type`.
 - Current-row uniqueness on `feature`, `observation`, and `feature_relationship` enforced via partial constraints / repository invariants.
 - Every result_set traces to `config_snapshot_id` + ingestion runs of inputs (lineage chain).
@@ -68,7 +68,7 @@ GHSCI carries time at three levels: **system time**, **validity time**, and **an
 |---|---|---|
 | **System time** | When did the row enter the database? | `created_at` on every row; UTC always. |
 | **Validity time** | What real-world period does this fact describe? | `valid_from`, `valid_to`, `is_current` on `curated.feature` and `curated.observation`; UTC always; `valid_to IS NULL` means "open-ended / current." |
-| **Analysis time** | What time should the user see in reports / UI? | Project-level `analysis_timezone` (string, IANA tz like `Australia/Melbourne`); presentation-only. Never used for query semantics. |
+| **Analysis time** | What time should the user see in reports / UI? | No project setting: the API serves UTC and the browser shows each timestamp in the viewer's own locale and time zone. Never used for query semantics. |
 
 Rules:
 

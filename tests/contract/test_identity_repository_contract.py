@@ -21,9 +21,10 @@ from pathlib import Path
 from threading import Barrier
 
 import pytest
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from ghsci.storage.ids import AuthInviteId, AuthUserId
+from ghsci.storage.interfaces import identity
 from ghsci.storage.interfaces.identity import (
     AccessRequest,
     AuthSession,
@@ -36,7 +37,6 @@ from ghsci.storage.interfaces.identity import (
     UnknownUserError,
     UserDeletionOperation,
     delivery_state_from_row,
-    iter_dto_types,
 )
 from tests._support.identity import auth_store
 
@@ -113,7 +113,15 @@ def _access_request(email: str) -> AccessRequest:
 
 
 def test_dtos_are_frozen_and_closed() -> None:
-    for model in iter_dto_types():
+    dtos = [
+        model
+        for model in vars(identity).values()
+        if isinstance(model, type)
+        and issubclass(model, BaseModel)
+        and model.__module__ == identity.__name__
+    ]
+    assert dtos
+    for model in dtos:
         assert model.model_config.get("frozen") is True, model
         assert model.model_config.get("extra") == "forbid", model
 

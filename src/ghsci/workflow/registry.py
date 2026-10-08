@@ -215,9 +215,6 @@ class PhaseRegistry:
     def keys(self) -> tuple[str, ...]:
         return tuple(p.key for p in self.phases)
 
-    def available_keys(self) -> tuple[str, ...]:
-        return tuple(p.key for p in self.phases if p.available)
-
     # --- Graph ------------------------------------------------------
 
     def descendants(self, key: str) -> tuple[str, ...]:

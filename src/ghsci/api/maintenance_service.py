@@ -1,7 +1,7 @@
 """System maintenance + cleanup service (the ``/api/v1/system`` workflow).
 
 Module-level functions in the established service-layer style (mirrors
-``apply_service`` / ``region_service`` / ``layers_service``): routes stay thin and
+``region_service`` / ``layers_service``): routes stay thin and
 delegate here. This module owns the **filesystem** side of reset — an operation-aware
 **reset manifest** built from ``DeploymentConfig``, path-safety validation, and strict
 cleanup — plus the storage-usage walk and the curated-integrity audit/repair. The
@@ -106,7 +106,7 @@ class StorageCategory(BaseModel):
 
 
 class StorageUsage(BaseModel):
-    """Disk footprint per category — powers Settings → Maintenance "Storage"."""
+    """Disk footprint per category — powers Admin › System "Storage"."""
 
     model_config = ConfigDict(extra="forbid")
 

@@ -133,9 +133,9 @@ which nginx has any business seeing.
   control and should not be described as one.
 - **Interactive docs are off in production** (`GHSCI_SERVER__ENABLE_DOCS=false`).
   Swagger UI's "Try it out" issues real mutating requests from the visitor's
-  browser, and v1 ships no authentication, so on a reachable host `/docs` is a
-  control panel rather than a reference page. It grants nothing the open API does
-  not already, but there is no reason to publish it. `/openapi.json` is unaffected.
+  browser, so on a reachable host `/docs` is a control panel rather than a
+  reference page. It grants nothing the API does not already grant the visitor,
+  but there is no reason to publish it. `/openapi.json` is unaffected.
 - **Storage:** `GHSCI_STORAGE__DATA_DIR` is the single storage location — the
   DuckDB paths derive from it. `GHSCI_STORAGE__UPLOADS_DIR` is a required upload
   sandbox. Back up by copying the data dir while no apply is running (see
@@ -953,7 +953,7 @@ non-destructive parent-death recovery drill without contacting external services
 | `GHSCI_EXECUTOR__WORKER_MEMORY_LIMIT_BYTES` | `25769803776` | Hard process-tree RSS limit, 24 GiB. Deliberately loose: it exists to stop a runaway process taking down a shared host, not to police normal work. Raised twice after a real city exceeded it — Rome hit the 12 GiB ceiling at 12.02 GiB. `0` disables. |
 | `GHSCI_EXECUTOR__HOST_MEMORY_RESERVE_BYTES` | `2147483648` | Held for API/OS. Installed RAM derives a stricter worker-slot limit automatically. |
 | `GHSCI_EXECUTOR__WORKER_SCRATCH_LIMIT_BYTES` | `42949672960` | Hard allocated scratch growth per worker, 40 GiB. The columnar reader spills up to 20x the PBF, more as its memory limit falls, so this trades against the memory ceiling. Free space also limits live worker slots; `0` disables both controls. |
-| `GHSCI_EXECUTOR__NETWORK_BACKEND_ROLLOUT_MODE` | `configured` | Use `canary` for rollout and `legacy_osmnx_xml` for emergency rollback. |
+| `GHSCI_EXECUTOR__NETWORK_BACKEND_ROLLOUT_MODE` | `configured` | `configured` runs each project's own backend; `legacy_osmnx_xml` is the emergency rollback. The retired `canary` value stops the API from starting. |
 
 The immutable-release switch applies narrow migrations to the persistent host
 `.env` before restarting the API. It upgrades only the retired shipped defaults
@@ -1194,9 +1194,5 @@ was ever written by the other engine.
 
 ### Known limits of the adapter
 
-- `loader_manifest` is the one unimplemented repository slice. It serves the
-  columnar-network canary comparison, so
-  `GHSCI_EXECUTOR__NETWORK_BACKEND_ROLLOUT_MODE=canary` is not available on
-  this backend yet; `configured` (the default) and the emergency modes are.
 - `aggregate_by_parent` supports `mean` only — identical to the DuckDB
   baseline's v1 scope, kept identical on purpose.

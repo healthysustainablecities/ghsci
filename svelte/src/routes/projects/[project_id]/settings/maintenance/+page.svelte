@@ -115,7 +115,7 @@
 				await queryClient.invalidateQueries({ queryKey: queryKeys.projects() });
 				await queryClient.invalidateQueries({ queryKey: queryKeys.projectIndicators(id) });
 				await queryClient.invalidateQueries({ queryKey: queryKeys.layers(id) });
-				notice = `“${name}” data reset — re-apply from Explore to rebuild.`;
+				notice = `“${name}” data reset — run the analysis again to rebuild.`;
 			}
 		});
 	}

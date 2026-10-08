@@ -338,7 +338,7 @@ def _extended_expiry(
 def revoke_invite(
     invite_id: uuid.UUID, request: Request, response: Response, admin: AdminDep
 ) -> Response:
-    """No ``require_recent_mfa``, deliberately, and the asymmetry is a decision.
+    """No ``require_recent_admin``, deliberately, and the asymmetry is a decision.
 
     Revoking only REMOVES access. A walked-away session can lock people out
     with it, which is recoverable; it cannot let anybody in. Resend mints a

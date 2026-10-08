@@ -1,11 +1,9 @@
 """The event-bus split (ADR 0007 P0 seam 4; v2 README §11.E).
 
-``OrchestrationEventBus`` bundles three separable responsibilities: publishing
-events, handing out per-subscriber queues, and answering whether a run has been
-cancelled. They are split because the two implementations that already exist do
-NOT offer the same set — and because a hosted edition replaces them by different
-mechanisms (a stream tailer for events, a `runs.cancel_requested` read for
-cancellation).
+``OrchestrationEventBus`` bundles two separable responsibilities: publishing
+events and answering whether a run has been cancelled. They are split because a
+hosted edition replaces them by different mechanisms (a stream for events, a
+`runs.cancel_requested` read for cancellation).
 
 These tests assert the ports describe reality. Structural conformance itself is
 verified by mypy at the annotated slots in `events.py` and `worker_adapters.py`;
@@ -20,7 +18,6 @@ import pytest
 from ghsci.orchestration.events import (
     CancellationSignal,
     EventPublisher,
-    EventSubscriptions,
     OrchestrationEventBus,
     OrchestratorBus,
 )
@@ -46,33 +43,27 @@ def _offers(obj: object, protocol: type) -> bool:
     return all(callable(getattr(obj, m, None)) for m in protocol.__protocol_attrs__)
 
 
-def test_the_in_process_bus_offers_all_three_capabilities() -> None:
+def test_the_in_process_bus_offers_both_capabilities() -> None:
     bus = OrchestrationEventBus()
     assert _offers(bus, EventPublisher)
-    assert _offers(bus, EventSubscriptions)
     assert _offers(bus, CancellationSignal)
 
 
-def test_the_worker_stand_in_publishes_and_cancels_but_cannot_subscribe() -> None:
-    """THE reason the bus is three ports and not one.
-
-    The worker runs in a separate process: it publishes (as a no-op, because the
-    API reconstructs events from write records) and answers cancellation (a local
-    flag its SIGTERM handler sets), but it has no subscribers and no event loop to
-    give them. A single fat interface could not describe it — which is why passing
-    it to the orchestrator needed a `# type: ignore[arg-type]` until this split.
+def test_the_worker_stand_in_publishes_and_cancels() -> None:
+    """The worker runs in a separate process: it publishes (as a no-op, because
+    the API reconstructs events from write records) and answers cancellation (a
+    local flag its SIGTERM handler sets).
     """
     worker_bus = WorkerEventBus()
 
     assert _offers(worker_bus, EventPublisher)
     assert _offers(worker_bus, CancellationSignal)
-    assert not _offers(worker_bus, EventSubscriptions)
 
 
 def test_both_satisfy_what_the_execution_side_actually_needs() -> None:
-    """The orchestrator and the run finaliser publish and observe cancellation;
-    neither ever subscribes. `OrchestratorBus` is that narrower need, and it is
-    what makes the worker's substitution legal rather than suppressed."""
+    """The orchestrator and the run finaliser publish and observe cancellation.
+    `OrchestratorBus` is that need, and it is what makes the worker's
+    substitution legal rather than suppressed."""
     assert _offers(OrchestrationEventBus(), OrchestratorBus)
     assert _offers(WorkerEventBus(), OrchestratorBus)
 

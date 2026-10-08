@@ -67,12 +67,6 @@ export function classIndex(scale: ChoroplethScale, value: number): number {
 	return Math.min(i, colors.length - 1);
 }
 
-/** The class colour a single value maps to under a scale. Lets a chart/legend colour
- *  by the SAME scale the map paints, so map + legend + chart never drift. */
-export function colorForValue(scale: ChoroplethScale, value: number): string {
-	return scale.colors[classIndex(scale, value)];
-}
-
 /** How many values land in each class, low→high (length `scale.colors.length`). */
 export function classCounts(scale: ChoroplethScale, values: ArrayLike<number>): number[] {
 	const counts = new Array<number>(scale.colors.length).fill(0);

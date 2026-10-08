@@ -51,6 +51,7 @@ LIVING_DOCS: list[Path] = [
     REPO_ROOT / "docs" / "architecture" / "17_API_DESIGN.md",
     REPO_ROOT / "docs" / "architecture" / "12_ORCHESTRATION.md",
     REPO_ROOT / ".env.example",
+    *sorted((REPO_ROOT / "docs" / "runbooks").glob("*.md")),
 ]
 
 OPENAPI = REPO_ROOT / "openapi.json"

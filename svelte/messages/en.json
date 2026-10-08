@@ -95,7 +95,6 @@
 	"region_method_upload": "Upload boundary",
 	"region_method_coordinates": "Coordinates",
 	"region_method_paste": "Paste WKT or GeoJSON",
-	"region_method_close": "Close",
 	"region_use_this_area": "Use this area",
 	"region_coords_min_lon": "Min lon",
 	"region_coords_min_lat": "Min lat",

@@ -1,7 +1,6 @@
 <script lang="ts">
 	// The inner colour-swatch strip shared by every palette renderer (Preferences
-	// PaletteSelect, the Explore PaletteMenu trigger + menu rows, and the
-	// GraduatedLegend). Each call site keeps its OWN container (grid vs flex, tokens vs
+	// PaletteSelect, the layer panel's LayerSymbol, and the GraduatedLegend). Each call site keeps its OWN container (grid vs flex, tokens vs
 	// dark) — this component only renders the row of `<span>` swatches so the colours
 	// and per-swatch markup stay in one place and can never drift.
 	//

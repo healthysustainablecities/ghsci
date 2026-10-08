@@ -86,7 +86,6 @@ export function useAdminActions() {
 	}
 
 	return {
-		run,
 		refresh: () => queryClient.invalidateQueries({ queryKey: queryKeys.adminUsers() }),
 		patchUser: (userId: string, body: Record<string, string>, fallback: string) =>
 			run(

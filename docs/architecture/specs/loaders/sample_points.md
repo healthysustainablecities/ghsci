@@ -80,10 +80,11 @@ these features:
 The single `derive` step:
 
 1. Validate `ctx.params` into `SamplePointLoaderParams`.
-2. Rebuild the OSMnx graph from the upstream `network` sentinel
-   feature's GeoArrow GeoParquet `nodes.parquet` + `edges.parquet`
-   (`attributes_json["nodes_path"]` / `["edges_path"]`), via the shared
-   `_network_result.load_network_graph` helper (over `ghsci.spatial.network_io`).
+2. Load the network's canonical node and edge tables from the upstream
+   `network` sentinel feature's GeoArrow GeoParquet `nodes.parquet` +
+   `edges.parquet` (`attributes_json["nodes_path"]` / `["edges_path"]`), via
+   the shared `_network_result.load_network_tables` helper, without building
+   an OSMnx graph.
 3. Load grid_cell features from the upstream `raster_grid` loader
    (raises if zero), then reproject each cell polygon from `grid_crs`
    into the network's CRS (the network CRS is read from the graph and

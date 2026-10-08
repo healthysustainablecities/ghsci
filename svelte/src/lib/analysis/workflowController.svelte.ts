@@ -300,9 +300,6 @@ export function createAnalysisWorkflowController(options: {
 		get failedRunId() {
 			return failedRunId;
 		},
-		get failureKey() {
-			return failureKey;
-		},
 		get showFailureBanner() {
 			return showFailureBanner;
 		},

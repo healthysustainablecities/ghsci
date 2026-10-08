@@ -86,24 +86,22 @@ The user-facing project definition. Everything the analyst chooses lives here.
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `name` | `str` (min 1) | required | Human-readable project name shown in UI and reports. |
-| `codename` | `str` | required | Lowercase machine slug; validated against `^[a-z][a-z0-9-]*[a-z0-9]$\|^[a-z]$`. Must start with a letter, contain only `[a-z0-9-]`, end with letter or digit. Used in file paths (`data/projects/<codename>/project.duckdb`), URL routes (`/projects/<codename>`), and as the partition key in the global DB. **Immutable after first apply.** |
+| `codename` | `str` | required | Lowercase machine slug; validated against `^[a-z][a-z0-9_-]*[a-z0-9]$\|^[a-z]$`. Must start with a letter, contain only `[a-z0-9_-]`, end with letter or digit. Used in file paths (`data/projects/<codename>/project.duckdb`), URL routes (`/projects/<codename>`), and as the partition key in the global DB. **Immutable after first apply.** |
 | `description` | `str \| None` | `None` | Optional long-form narrative. Surfaces in reports' methodology section. |
 | `methodology` | `Literal["legacy_v0","v1","legacy_v4_16"]` | `"legacy_v4_16"` | Science version for every derived layer and indicator. `legacy_v4_16` (the default since 2026-10; in the UI the grid carries it: Settings › Aggregation's legacy GHSCI's grid writes `legacy_v4_16`, any other grid `legacy_v0`, and `v1` is kept on every grid) reproduces legacy GHSCI (global-indicators 4.16) rule by rule, starting from `legacy_v0` (so far: the region's population counts border cells whole, `population_border_cells`, and its density is a whole number, `population_density_integer`; the buffer around the study region is drawn with PostGIS's 8 segments per quarter circle instead of 16, `region_buffer_quad_segs`; the street network is built the way legacy built it, a directed OSMnx read folded into one edge per street with dead ends shorter than half the sample-point interval dropped, `network_construction` and `network_dangle_prune_fraction`; a node is an intersection candidate when at least two streets are left at it after that fold and prune, not by the street count OSMnx stored before them, `intersection_candidates`; and the walking sample points are placed as legacy places them, one where several streets meet, `dedup_junctions`, none on a street whose OSM `highway` is exactly `trunk` or `trunk_link`, `origin_excluded_highways`, each one's distances to its two end nodes whole metres, `origin_integer_offsets`, and, where the project keeps sample points out of open space, out of every area of open space legacy builds, public or not, `origin_open_space_surface`; and destinations can attach to a street that starts and ends at one node, `snap_to_self_loops`); `legacy_v0` ("GHSCI method") reproduces the pre-review pipeline exactly (the default before; frozen by the sweep baseline); `v1` enables the reviewed corrections — symmetric charged connectors with a 500 m snap cap, offset unit scaling, small-component retention (`component_min_nodes=20`), edge-intersection AOI truncation, junction dedup, GTFS service-coverage gating, entrance-first open-space access, all-origins grid support. Every version but `legacy_v0` is stamped into result-set `parameters_json`, so changing it mints new result sets and supersedes old ones. Drafts saved before the default moved keep `legacy_v0` (storage migration `global/0003`, Postgres `0018`). Resolved to per-behavior switches in `ghsci.indicators.methodology`. |
 | `region` | `RegionDefinition` | required | Discriminated union — see §2.2. Defines the analysis polygon. |
 | `metric_crs` | `CRSReference \| None` | `None` | Operator-declared **projected (metric)** CRS the project measures in (§2.3; Settings › Region › Map projection). Legacy GHSCI's 100 m population grid is built in it (`aggregation.resample_m`), and it is the street network's `target_crs` (graph projection + consolidation tolerances in metres) and the region-buffer CRS — so apply **rejects a geographic CRS** (e.g. EPSG:4326) via `pyproj.CRS(...).is_projected`. `None`: the local UTM zone, picked from the study area. Legacy GHSCI names one per study region (EPSG:5635 for Las Palmas). Areas stay geodesic (`pyproj.Geod` on EPSG:4326), and it is **not** used to interpret source files. |
 | `default_source_crs` | `CRSReference \| None` | `None` | Optional fallback CRS for source files that carry no embedded CRS metadata. Explicit source-level CRS wins, and embedded file metadata wins over both. This is not a project CRS. |
 | `target_year` | `int` (1900–2100) | required | Temporal scope. Used to: (a) tag indicator runs in lineage, (b) drive the population auto-fetch year (`RasterGridLoader` Mode B). Curated population is the fixed observation key `population_total` (no year suffix). |
-| `country` | `CountryReference` | required | ISO 3166-1 alpha-2 (§2.4). Reports use this to pull country-level baselines for relative scoring. |
+| `country` | `CountryReference \| None` | `None` | ISO 3166-1 alpha-2 (§2.4). Reports use this to pull country-level baselines for relative scoring. |
 | `sources` | `ProjectSources` | required | Data source bindings — see §3.1. |
 | `aggregation` | `AggregationConfig` (discriminated union on `method`) | `LegacyGridAggregation(method="legacy_grid")` | The project's aggregation support — the analysis lattice every grid-grain result reports on. Default: legacy GHSCI's 100 m population grid (Settings › Aggregation › Legacy GHSCI's grid); drafts saved before keep the Standard grid (`global/0003`, Postgres `0018`). Variants: `legacy_grid` (`cell_size_m`, default 100: the population raster resampled with GDAL's `sum` onto squares of that size in `metric_crs`, stored as whole people — threaded as `raster_pixels` with `resample_m` and `round_value: true`), `canonical` ("Standard grid": `active_grid_name` — the `g1` Mollweide resolution ladder: `g1_mollweide_100m` (default) / `200m` / `500m` / `1000m` per ADR 0009, listed by `GET /api/v1/catalog/grids`; the system of record), `metric_regular` (custom fishnet: `grid_size_m`, default 100 m; optional `grid_crs`), `raster_pixels` (the population product's own pixel lattice, UI-visible only under `methodology: legacy_v0`; optional `resample_m` is `legacy_grid`'s loader-level form). Threaded to `RasterGridLoaderParams` by the resolver (`method` → `grid_method`). A `zones` variant (uploaded aggregation polygons) is the planned custom-aggregation surface. |
 | `population` | `PopulationConfig` | `PopulationConfig()` | Population value knobs: `round_value` (plain `raster_pixels` only; `legacy_grid` always stores whole people) + `threshold` (map display filter, never threaded to the loader). The dataset itself is `sources.population`; the lattice is `aggregation`. |
-| `street_network` | `StreetNetworkConfig` | `StreetNetworkConfig()` | How the routable street network is built from OSM (travel-mode profile, origin model, topology, reader) — see §2.6. Replaces the former `sources.network_overrides`. |
+| `street_network` | `StreetNetworkConfig` | `StreetNetworkConfig()` | How the routable street network is built from OSM (travel-mode profile, origin model, topology, construction backend) — see §2.6. Replaces the former `sources.network_overrides`. |
 | `sample_points` | `SamplePointsConfig` | `SamplePointsConfig()` | Origin sampling along the network (§2.7). Replaces `sources.sample_points_overrides`. |
 | `indicators` | `IndicatorSettings` | `IndicatorSettings()` | Per-indicator method/parameter configuration: `overrides` (per-slug param overrides — routing radius, density buffer, sample-point snap, access-score thresholds) + `disabled` (variant selection) — see §6. |
 | `poi` | `PoiConfig` | `PoiConfig()` | Per-project POI (destination) taxonomy overlays (§2.7). Replaces `sources.poi_overrides`. |
 | `documentation` | `ProjectDocumentation` | `ProjectDocumentation()` | Author and contact info — see §2.5. |
-| `policy_review_path` | `Path \| None` | `None` | Optional path to a policy-review markdown/PDF; surfaces verbatim in the project report. |
-| `timezone` | `str \| None` | `None` | IANA timezone (e.g. `"Europe/Madrid"`). Recorded on the project for timestamp rendering. There is no deployment-level default to fall back to — `DeploymentConfig` has no `ui` section. |
 
 **Validators:**
 - `codename`: regex enforcement (`project_config.py:96-104`).
@@ -988,8 +986,6 @@ documentation:
   authors: ["Rossano Schifanella"]
   contact_email: "rossano.schifanella@isi.it"
 
-timezone: "Atlantic/Canary"
-
 aggregation:
   method: "metric_regular"
   grid_size_m: 100.0
@@ -1004,17 +1000,23 @@ sources:
       pixel_inclusion: "centroid"
 
   osm:
-    loader: "OsmLoader"
-    preset: "geofabrik_canary_islands_2023_02"
+    loader: "osm_loader"
+    preset: "osm_geofabrik_planet_latest"
     params:
       osm_extract_source: "Geofabrik"
 
+  # No GTFS preset ships: a feed is a custom source, so it states its metadata.
   gtfs:
-    - loader: "GtfsLoader"
-      preset: "guaguas_lp_2023"
+    - loader: "gtfs_loader"
       params:
+        source_path: "/data/gtfs/guaguas_2023.zip"
         representative_date: "20230315"
         time_window: "weekday_am_peak"
+      metadata:
+        title: "Guaguas Municipales GTFS"
+        attribution: "Guaguas Municipales"
+        license: "CC-BY-4.0"
+        citations: ["Guaguas Municipales GTFS feed, 2023."]
 
 # Top-level sections (siblings of `sources`) — how the network is built and
 # how the accessibility pipeline runs. CRS/identity plumbing is resolver-owned
@@ -1046,7 +1048,7 @@ indicators:
   # disabled: []   # indicator slugs to skip computing (one unified set; no legacy variants)
 
 # poi accepts taxonomy overlays; omitted = packaged defaults.
-# (open space has no config section — fixed legacy definition.)
+# open_space carries only the minimum-area filter; the definition is fixed legacy.
 ```
 
 The matching deployment env (`.env`):

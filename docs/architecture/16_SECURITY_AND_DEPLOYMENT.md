@@ -12,12 +12,12 @@ V1 is shipped as software users **install and run themselves**: on a laptop or a
 
 | Concern | v1 posture |
 |---|---|
-| Authentication | None. The API trusts its caller. The deployment is single-tenant: one user, or a small co-located team that already trusts each other. |
-| Authorization | None. Every authenticated caller (i.e. any caller) can read and modify any project. |
+| Authentication | Built, and off by default (ADR 0004, `21_MULTI_USER.md`). With `GHSCI_AUTH__MODE=disabled`, the default, the auth routes are not mounted and the API trusts its caller: one shared workspace for one user or a small team that already trusts each other. With `enforced`, every project route needs a session: accounts by invitation, password or Google/GitHub login, TOTP for administrators. |
+| Authorization | With auth `disabled`, none: any caller can read and modify any project. With `enforced`, each project has one owner, and only the owner can read or change it. |
 | Identity | `created_by` fields on snapshots and runs accept a free-text label (typically the OS username via the FastAPI process environment). It is not a security claim. |
 | TLS / transport security | Out of scope of GHSCI itself. If exposing the API beyond localhost, deployers run a reverse proxy (Nginx, Caddy, Traefik) that terminates TLS. |
 | Secrets management | Project config may reference external service URLs and tokens (e.g. for OSM extracts behind authenticated endpoints). v1 stores these in environment variables read at startup; the project config snapshot itself never contains plaintext secrets. |
-| Rate limiting / quotas | None. Single-user deployment does not need them. |
+| Rate limiting / quotas | Login, invitation minting and the public auth routes are rate-limited (`21_MULTI_USER.md` §4.8). Project work has no quotas. |
 | Audit log | The `runs` table is the audit log: who triggered which apply, with which config snapshot, with which outcome. There is no separate audit subsystem. |
 | Data privacy | GHSCI processes urban geographic data, not personal data. Standard data-protection concerns (GDPR, etc.) do not apply to canonical state in v1. Deployers responsible for any custom uploads they ingest. |
 | Backups | A project's state is the project directory tree (config snapshots + DuckDB file + Raw/Standardized/Curated assets). Backup strategy is the deployer's responsibility; document the directory layout and recommend filesystem-level backup. |
@@ -68,10 +68,10 @@ What a v1 GHSCI deployment looks like:
 - One DuckDB file per project for the project spatial DB.
 - A directory tree per project for Raw, Standardized, materializations, and reports.
 - Optional beyond localhost: nginx (or a platform LB) terminating TLS in front of uvicorn. It also serves `/_app/immutable/*` from a shared asset store on disk — only nginx can use the precompressed `.gz` the build produces, since Starlette's `StaticFiles` does no content negotiation. The store is append-only and outlives the release that introduced it, so a browser tab holding the previous shell can still resolve its chunks after a deploy.
-- Interactive API docs (`/docs`, `/redoc`) are **off** in any reachable deployment (`server.enable_docs=false`). Swagger UI's "Try it out" issues real mutating requests, and v1 has no authentication — see "v1 deployment model" above.
+- Interactive API docs (`/docs`, `/redoc`) are **off** in any reachable deployment (`server.enable_docs=false`). Swagger UI's "Try it out" issues real mutating requests from the visitor's browser.
 - Optional: an OpenLineage HTTP collector if lineage events are shipped externally; v1 default is the file emitter.
 
-No Redis. No RabbitMQ. No Postgres. No scheduler daemon. No external identity provider. No Kubernetes. No object storage.
+No Redis. No RabbitMQ. No scheduler daemon. Postgres is optional (`GHSCI_STORAGE__BACKEND=postgres`, the production backend); the default is DuckDB files. No external identity provider. No Kubernetes. No object storage.
 
 This is the **install-and-run-on-a-laptop** target. Aligned with the academic and small-team audience.
 
@@ -120,8 +120,8 @@ required by Nominatim's usage policy. Full design + compliance checklist: [`CACH
 Client-uploaded files (e.g. a `region.path` boundary) land under `storage.uploads_dir` (the dev
 default is `<data_dir>/uploads`). This is the **sandbox root**: `POST /api/v1/uploads` stores files
 here under server-chosen uuid names with a per-profile type+size gate (see `17_API_DESIGN.md`), and
-the apply path validates every config file path resolves under it (`_stage_source_file`,
-NOFOLLOW + size checks). Set it to an operator-controlled directory; `create_app_from_deployment`
+the apply path validates every config file path resolves under it (`ghsci.uploads.stage_source_file`,
+NOFOLLOW + size checks). Set it to an operator-controlled directory; `build_app`
 **refuses to start** unless `uploads_dir` is set or `allow_unrestricted_uploads=True` (dev only).
 **Deferred:** GC of orphaned uploads (a file uploaded but never applied lingers) — the directory is
 operator-managed; a TTL sweep is a later add.

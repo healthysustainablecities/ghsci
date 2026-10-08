@@ -74,9 +74,7 @@ export function settingsGuideForConfigPath(path: string): SettingsGuide {
 
 export type ProjectReadiness = {
 	sections: ReadinessSection[];
-	required: ReadinessSection[];
 	missingRequired: ReadinessSection[];
-	warnings: ReadinessSection[];
 	completedRequiredCount: number;
 	requiredCount: number;
 	complete: boolean;
@@ -291,14 +289,11 @@ export function getProjectReadiness(config: ProjectDraftConfig): ProjectReadines
 
 	const required = sections.filter((section) => section.required);
 	const missingRequired = required.filter((section) => section.status === 'missing');
-	const warnings = sections.filter((section) => section.status === 'warning');
 	const completedRequiredCount = required.length - missingRequired.length;
 
 	return {
 		sections,
-		required,
 		missingRequired,
-		warnings,
 		completedRequiredCount,
 		requiredCount: required.length,
 		complete: missingRequired.length === 0,

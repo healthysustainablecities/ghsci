@@ -105,12 +105,6 @@ class LoginRateLimiter:
         with self._lock:
             self._buckets.pop(key, None)
 
-    def snapshot_size(self) -> int:
-        """For tests and diagnostics only."""
-
-        with self._lock:
-            return len(self._buckets)
-
 
 @dataclass
 class _Counter:

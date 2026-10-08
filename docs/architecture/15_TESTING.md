@@ -163,7 +163,7 @@ This means we don't need mock libraries for kernel tests. Tests stay fast and ea
 
 ### Fixture conventions
 
-- Pydantic factories for typed inputs (`FeatureFactory`, `ObservationFactory`, etc.) live in `src/ghsci/testing/factories.py` and are part of the public test surface for downstream contributors.
+- Builders for typed project configs (`make_project_config`, `make_project_sources`, `make_osm_source`, `make_population_source`) live in `src/ghsci/testing/factories.py` and are part of the public test surface for downstream contributors.
 - Real-data fixtures (small OSM extracts, small rasters, small GTFS feeds) live under `tests/<tier>/fixtures/` and are content-addressed (filename includes `sha256` prefix; consistent with the Raw zone convention from `05_DATA_PIPELINE.md`).
 
 ## What this commits the project to

@@ -6,7 +6,7 @@
 
 <PreferenceSection
 	title="Value maps"
-	description="Shared color and classification defaults for choropleth maps in Explore and Results."
+	description="Shared color and classification defaults for choropleth maps on the Analysis page."
 >
 	<div class="space-y-4">
 		<div class="space-y-3">

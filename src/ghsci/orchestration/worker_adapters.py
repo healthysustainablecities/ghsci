@@ -301,7 +301,7 @@ class WorkerGlobalBackend:
 class WorkerEventBus:
     """Stand-in for ``OrchestrationEventBus`` inside the worker.
 
-    ``publish`` is a no-op: the API reader rebuilds the SSE events from the
+    ``publish`` is a no-op: the API reader rebuilds the events from the
     ``WorkerGlobalBackend`` write events, so publishing here would double them.
     ``is_cancelled`` reflects a local flag the worker's SIGTERM handler sets via
     ``request_cancel``; the orchestrator's between-task poll then drives the
@@ -327,10 +327,10 @@ class WorkerEventBus:
 if TYPE_CHECKING:  # pragma: no cover - conformance is checked, never executed
     from ghsci.orchestration.events import OrchestratorBus
 
-    # This stand-in publishes and answers cancellation but never subscribes, which
-    # is precisely why the bus is three ports rather than one: a single fat
-    # interface could not describe it, and the substitution survived only under a
-    # `# type: ignore[arg-type]` at its call site.
+    # This stand-in publishes and answers cancellation, which is all the
+    # orchestrator needs; before `OrchestratorBus` named that need, the
+    # substitution survived only under a `# type: ignore[arg-type]` at its call
+    # site.
     _worker_bus: OrchestratorBus = WorkerEventBus()
 
 

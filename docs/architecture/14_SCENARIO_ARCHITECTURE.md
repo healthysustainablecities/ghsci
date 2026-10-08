@@ -87,7 +87,7 @@ The implementation may *optionally* materialize a scenario's resolved view into 
 ### Orchestration (in `12_ORCHESTRATION.md`)
 
 - `runs.scenario_id` is populated for scenario applies.
-- The `Orchestrator` constructor accepts a `scenario_id` that flows through every task in the resulting run, and the repository overlay / input-fingerprint / compare **serving view + repository** (`indicator_result_compare_v` / `list_indicator_compare`) are all real. **Status:** the apply API endpoint (`POST /api/v1/projects/{id}/data-preparation/run`) does **not** yet expose a `scenario_id` (it hardcodes `scenario_id=None`), and the HTTP compare endpoint was removed (slice 2c), so scenario-tagged applies/compares are reachable from the Orchestrator/repository layer but **not** through any HTTP endpoint — wiring them is a follow-up.
+- The `Orchestrator` constructor accepts a `scenario_id` that flows through every task in the resulting run, and the repository overlay / input-fingerprint / compare **serving view + repository** (`indicator_result_compare_v` / `list_indicator_compare`) are all real. **Status:** the workflow API endpoint (`POST /api/v1/projects/{id}/workflow-runs`) refuses a `scenario_id` ("scenario workflows are not available in this release"), and the HTTP compare endpoint was removed (slice 2c), so scenario-tagged applies/compares are reachable from the Orchestrator/repository layer but **not** through any HTTP endpoint — wiring them is a follow-up.
 - An apply against a scenario reuses successful baseline tasks via the duplicate-run guard *only when the underlying inputs do not change under the scenario*; otherwise the input fingerprint diverges and a fresh result_set is computed.
 
 ### Configuration (in `04_CONFIGURATION_MANAGEMENT.md`)

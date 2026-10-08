@@ -2,6 +2,7 @@
 	import type * as GeoJSON from 'geojson';
 	import MapPreview from '#lib/components/widgets/MapPreview.svelte';
 	import type { RegionInput } from '#lib/api/queries.js';
+	import { DEFAULT_REGION_BUFFER_M } from '#lib/stores/project/defaults.js';
 
 	// The region map: the shared study-area map with the draw tool on it. The
 	// dashboard hero mounts the same map without one.
@@ -10,7 +11,7 @@
 		bufferGeometry = null,
 		bbox = null,
 		loading = false,
-		bufferM = 1600,
+		bufferM = DEFAULT_REGION_BUFFER_M,
 		ondrawn
 	}: {
 		regionGeometry?: GeoJSON.Geometry | null;

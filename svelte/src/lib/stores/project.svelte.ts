@@ -27,26 +27,20 @@ export type {
 	GtfsMetadata,
 	GtfsSource,
 	IndicatorsCfg,
-	NetworkProfile,
-	PedestrianSampleModel,
 	OsmExtractSource,
 	OsmMetadata,
 	OsmSource,
 	ProjectCreateInput,
 	ProjectDraftConfig,
-	ProjectOpenResult,
 	StreetNetwork
 } from './project/types';
 export { OSM_METADATA } from './project/types';
 export {
 	DEFAULT_INTERSECTION_TOLERANCE_M,
-	defaultProjectDraft,
 	defaultStreetNetwork,
 	disabledThreshold,
 	legacyGrid,
-	projectCodenameFrom,
-	restoreDefaultSettings,
-	SAVE_DEBOUNCE_MS
+	restoreDefaultSettings
 } from './project/defaults';
 
 import type { ProjectOpenResult } from './project/types';
@@ -66,7 +60,7 @@ const RETRY_MAX_MS = 30000;
 //      $effect below persists it, and its cross-project `pending.id === this.id`
 //      guard prevents a debounced save from landing under a switched project.
 //   2. The Region editor assembles a region and commits it through an ASYNC
-//      preview/validate round-trip with a monotonic `commitSeq` + `stillCurrent`
+//      preview/validate round-trip with a monotonic `applySeq` + `stillCurrent`
 //      staleness guard — needed ONLY because its validation is async, so a slow
 //      result must not clobber a newer edit (or a switched project).
 // A future editor picks the pattern by whether it needs async validation; no

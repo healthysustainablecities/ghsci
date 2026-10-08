@@ -665,7 +665,7 @@
           "admin"
         ],
         "summary": "Revoke Invite",
-        "description": "No ``require_recent_mfa``, deliberately, and the asymmetry is a decision.\n\nRevoking only REMOVES access. A walked-away session can lock people out\nwith it, which is recoverable; it cannot let anybody in. Resend mints a\nlive credential, so that one is gated.",
+        "description": "No ``require_recent_admin``, deliberately, and the asymmetry is a decision.\n\nRevoking only REMOVES access. A walked-away session can lock people out\nwith it, which is recoverable; it cannot let anybody in. Resend mints a\nlive credential, so that one is gated.",
         "operationId": "revoke_invite_api_v1_admin_invites__invite_id__delete",
         "security": [
           {
@@ -9539,7 +9539,7 @@
           "total_bytes"
         ],
         "title": "StorageUsage",
-        "description": "Disk footprint per category \u2014 powers Settings \u2192 Maintenance \"Storage\"."
+        "description": "Disk footprint per category \u2014 powers Admin \u203a System \"Storage\"."
       },
       "TaskPerformanceMetrics": {
         "properties": {

@@ -5,6 +5,7 @@
 		disabledThreshold,
 		DEFAULT_INTERSECTION_TOLERANCE_M
 	} from '#lib/stores/project.svelte.js';
+	import { defaultSamplePoints } from '#lib/stores/project/defaults.js';
 	import { settingsHref } from '#lib/nav/paths.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
@@ -28,14 +29,14 @@
 	const sn = $derived(projectStore.config.street_network as StreetNetwork);
 
 	// Sample-point knobs live on `sample_points`; seed the origin threshold so the
-	// advanced control has a concrete object to bind to (default on @ 1 person).
+	// advanced control has a concrete object to bind to (off by default).
 	// In an $effect (not top-level) so it re-runs after async hydration replaces
 	// `config` for a legacy draft — otherwise the seed lands on the cached object
 	// and is discarded when the fetch resolves.
 	$effect(() => {
 		const cfg = projectStore.config;
 		if (!cfg.sample_points) {
-			cfg.sample_points = { interval_m: 30.0, clip_to_grid_cells: false, dedup_coincident: false };
+			cfg.sample_points = defaultSamplePoints();
 		}
 		if (!cfg.sample_points.origin_pop_threshold) {
 			cfg.sample_points.origin_pop_threshold = disabledThreshold();

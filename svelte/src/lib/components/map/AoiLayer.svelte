@@ -2,7 +2,7 @@
 	// Reusable AOI layer for any declarative (svelte-maplibre-gl) map. Renders the
 	// project's region as the canonical AOI depiction: ONE `region` GeoJSON source
 	// split into a SOLID boundary line + a DASHED buffer line by the `buffered_from`
-	// property. Drop-in replacement for the generic region layer in Explore; the
+	// property. The map's input layers draw the region with it (`ManifestLayers`); the
 	// styling lives once in `#lib/components/map/aoi.js`.
 	import { GeoJSONSource, LineLayer } from 'svelte-maplibre-gl';
 	import { layerGeojsonQuery } from '#lib/api/layers.js';
@@ -16,8 +16,8 @@
 		aoiRegionLinePaint
 	} from '#lib/components/map/aoi.js';
 
-	// `showBuffer` toggles the dashed acquisition halo. Explore draws it (default);
-	// Results frames + draws the real analysis boundary only.
+	// `showBuffer` toggles the dashed acquisition halo. The input layers draw it
+	// (default); the results overlay frames + draws the real analysis boundary only.
 	let {
 		projectId,
 		version = null,

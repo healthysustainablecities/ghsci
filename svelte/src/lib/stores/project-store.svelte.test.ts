@@ -9,12 +9,8 @@ vi.mock('#lib/api/client.js', () => ({
 
 import { flushSync } from 'svelte';
 import { expectConsoleOutput } from '#lib/test/consoleGuard.js';
-import {
-	projectCodenameFrom,
-	projectStore,
-	ProjectStore,
-	SAVE_DEBOUNCE_MS
-} from './project.svelte';
+import { projectStore, ProjectStore } from './project.svelte';
+import { projectCodenameFrom, SAVE_DEBOUNCE_MS } from './project/defaults';
 
 // A complete, current-schema config to drive the store against (no removed
 // `open_space` section). Deliberately still the OLD `las-palmas-example`

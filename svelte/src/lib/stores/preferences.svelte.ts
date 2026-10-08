@@ -51,7 +51,7 @@ function migrate(parsed: LegacyPrefs): MapPrefs {
 }
 
 export class PreferencesStore {
-	/** The live preferences. Components read these directly; the Explore layers
+	/** The live preferences. Components read these directly; the map's layers
 	 *  derive their MapLibre paint from them, so edits apply to the map live. */
 	prefs = $state<MapPrefs>({ ...DEFAULT_PREFS, layers: {} });
 
@@ -76,7 +76,7 @@ export class PreferencesStore {
 	}
 
 	/** Patch the global choropleth classification (method and/or class count).
-	 *  Applies to every choropleth (Explore + Results) unless a per-layer override
+	 *  Applies to every choropleth unless a per-layer override
 	 *  narrows it; classification is computed client-side, so this repaints live. */
 	setClassification(patch: Partial<MapPrefs['classification']>): void {
 		this.prefs.classification = { ...this.prefs.classification, ...patch };
@@ -86,16 +86,6 @@ export class PreferencesStore {
 	/** Merge a per-layer style patch (color / size / opacity) for `typeSlug`. */
 	setLayerStyle(typeSlug: string, patch: Partial<LayerStyleOverride>): void {
 		this.prefs.layers[typeSlug] = { ...this.prefs.layers[typeSlug], ...patch };
-		this.persist();
-	}
-
-	/** Clear ONE override key for a layer; drop the layer entry if it becomes empty
-	 *  (so the layer falls fully back to its catalog defaults). */
-	clearLayerStyle(typeSlug: string, key: keyof LayerStyleOverride): void {
-		const entry = this.prefs.layers[typeSlug];
-		if (!entry) return;
-		delete entry[key];
-		if (Object.keys(entry).length === 0) delete this.prefs.layers[typeSlug];
 		this.persist();
 	}
 

@@ -1,4 +1,4 @@
-// Shared MapLibre paint builders for Explore layers.
+// Shared MapLibre paint builders for the map's layers.
 //
 // Two jobs:
 //   1. Zoom-responsive geometry — line widths and circle radii grow with the map
@@ -341,27 +341,6 @@ export function choroplethFillPaint(
 			'line-color': hoverCase(CHOROPLETH_SEAM[theme], HOVER_ACCENT[theme]),
 			'line-width': zoomWidth(STROKE_SHAPE, 0.3, zoomScaling)
 		}
-	};
-}
-
-/** Choropleth paint for a POINT layer (sample_point indicator results): the same
- *  classed `step` over the attribute as `choroplethFillPaint`, but on `circle-color`
- *  with a zoom-scaled radius. Lets the Results map render a per-sample-point metric
- *  as graduated dots sharing the SAME scale the grid choropleth + legend + chart use. */
-export function choroplethCirclePaint(
-	attribute: string | ValueRef,
-	scale: ChoroplethScale,
-	opacity: number,
-	radiusPx = 4,
-	zoomScaling = true,
-	theme: PaintTheme = 'dark'
-): CircleLayerSpecification['paint'] {
-	return {
-		'circle-color': choroplethColorExpr(attribute, scale),
-		'circle-radius': zoomWidth(CIRCLE_SHAPE, radiusPx, zoomScaling),
-		'circle-opacity': hoverCase(opacity, 1),
-		'circle-stroke-color': HOVER_HALO[theme],
-		'circle-stroke-width': hoverCase(0, HOVER.haloWidth)
 	};
 }
 

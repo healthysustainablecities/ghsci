@@ -30,9 +30,15 @@ OpenStreetMap, network, transit and accessibility pipelines run end to end — f
 a place-name search to ingested map layers and computed indicators.
 
 **Not built yet**, so you will not find them: scenario modelling, city-to-city
-comparison, report export, and authentication. There is no login and no
-multi-tenancy; anyone who can reach the server has full access to every project
-on it.
+comparison and report export.
+
+Accounts are built ([ADR 0004](docs/adr/0004-multi-user-auth.md),
+[`21_MULTI_USER.md`](docs/architecture/21_MULTI_USER.md)): sign-up by invitation,
+password or Google/GitHub login, administrator TOTP, and private projects with
+one owner each. They are off by default (`GHSCI_AUTH__MODE=disabled`): an
+install then has one shared workspace, and anyone who can reach the server has
+full access to every project on it. Turning them on is a cutover, not a setting
+— see [docs/DEPLOY.md](docs/DEPLOY.md).
 
 ---
 
@@ -99,9 +105,8 @@ Four ideas explain most of the code:
 - **Applies run in a subprocess.** The geospatial native stack is heavy and
   fragile; isolating it means a crash fails one run instead of the server.
 
-The full architecture is 23 numbered documents in
-[`docs/architecture/`](docs/architecture/), read in order. `CLAUDE.md` is a
-faster orientation to the codebase.
+The full architecture is 26 numbered documents in
+[`docs/architecture/`](docs/architecture/), read in order.
 
 ---
 
@@ -111,7 +116,7 @@ faster orientation to the codebase.
 |---|---|
 | [INSTALL.md](INSTALL.md) | Both install routes, configuration, verification, troubleshooting |
 | [docs/DEPLOY.md](docs/DEPLOY.md) | Server deployment: systemd, nginx, TLS, immutable releases, rollback, watchdog |
-| [docs/architecture/](docs/architecture/) | How it works — 23 numbered documents, in order |
+| [docs/architecture/](docs/architecture/) | How it works — 26 numbered documents, in order |
 | [docs/architecture/CONFIGURATION_REFERENCE.md](docs/architecture/CONFIGURATION_REFERENCE.md) | Every configuration field, with type and default |
 | [docs/architecture/LOADER_CONFIGURATION.md](docs/architecture/LOADER_CONFIGURATION.md) | Recipe-oriented cookbook for configuring data sources |
 | [docs/architecture/08_INDICATOR_AUTHORING.md](docs/architecture/08_INDICATOR_AUTHORING.md) | Adding or changing an indicator |

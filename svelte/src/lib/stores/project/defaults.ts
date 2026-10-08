@@ -1,7 +1,7 @@
 // Pure codename + default-factory helpers for the project store, extracted from
 // project.svelte.ts so the reactive class stays a thin coordinator. Everything
-// here is pure (no reactive state, no I/O) and individually re-exported from
-// #lib/stores/project.svelte so existing consumers' imports are unchanged.
+// here is pure (no reactive state, no I/O); the helpers components already took
+// from #lib/stores/project.svelte are still re-exported there.
 
 import { OSM_METADATA } from './types';
 import type {
@@ -19,6 +19,16 @@ export const SAVE_DEBOUNCE_MS = 1000;
 /** Legacy GHSCI's 100 m population grid: the backend's default analysis grid
  *  (ProjectConfig.aggregation). */
 export const legacyGrid = (): AggregationCfg => ({ method: 'legacy_grid' });
+
+/** The backend's default acquisition buffer around the study area, in metres
+ *  (legacy GHSCI's `study_buffer`; `Region.buffer_m`). */
+export const DEFAULT_REGION_BUFFER_M = 1600;
+
+/** The backend's default grid for `aggregation.method: canonical`. */
+export const DEFAULT_CANONICAL_GRID = 'g1_mollweide_100m';
+
+/** The backend's default cell size in metres for `aggregation.method: metric_regular`. */
+export const DEFAULT_FISHNET_SIZE_M = 100;
 
 // Single source for the Threshold seed literals (not copy-pasted across editors).
 /** A disabled filter threshold (off; keeps everything) — matches the backend
@@ -113,18 +123,23 @@ export function defaultStreetNetwork(): StreetNetwork {
 	};
 }
 
+/** Backend-matching sample-point settings. */
+export function defaultSamplePoints(): NonNullable<ProjectDraftConfig['sample_points']> {
+	return {
+		interval_m: 30.0,
+		clip_to_grid_cells: false,
+		dedup_coincident: false,
+		// Off, like every other ingestion filter: accessibility is a property
+		// of location. `defaultsContract.test.ts` pins this against the backend.
+		origin_pop_threshold: disabledThreshold()
+	};
+}
+
 /** Backend-matching defaults for the accessibility-pipeline sections, so a new
  *  project's draft serialises them explicitly (= prior dict-default behaviour). */
 function defaultAccessPipeline(): Pick<ProjectDraftConfig, 'sample_points' | 'indicators' | 'poi'> {
 	return {
-		sample_points: {
-			interval_m: 30.0,
-			clip_to_grid_cells: false,
-			dedup_coincident: false,
-			// Off, like every other ingestion filter: accessibility is a property
-			// of location. `originThresholdContract` pins this against the backend.
-			origin_pop_threshold: disabledThreshold()
-		},
+		sample_points: defaultSamplePoints(),
 		// Empty per-indicator config = every indicator on its published defaults.
 		indicators: { overrides: {}, disabled: [] },
 		// open_space is omitted here: the Open space settings page seeds its

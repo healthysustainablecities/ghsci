@@ -50,7 +50,6 @@
 		 *  optional to read — an overlay the user needs out of the way. A message
 		 *  that IS the state of the surface (empty, blocked) must not be dismissible. */
 		onDismiss?: () => void;
-		icon?: Component;
 	};
 </script>
 
@@ -67,7 +66,6 @@
 		onAction,
 		actionDisabled = false,
 		onDismiss,
-		icon,
 		class: className,
 		...restProps
 	}: InlineMessageProps = $props();
@@ -79,7 +77,7 @@
 		success: CheckCircle2
 	};
 	const styles = $derived(inlineMessageVariants({ variant }));
-	const IconComponent = $derived(icon ?? defaults[variant]);
+	const IconComponent = $derived(defaults[variant]);
 	const role = $derived(variant === 'error' || variant === 'warning' ? 'alert' : 'status');
 </script>
 

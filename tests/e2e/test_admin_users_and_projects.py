@@ -668,7 +668,7 @@ def test_resend_refuses_an_invitation_that_is_no_longer_live(
 def test_minting_invitations_is_rate_limited_per_address(
     admin_client: TestClient,
 ) -> None:
-    """`require_recent_mfa` bounds WHO can invite, not how often.
+    """`require_recent_admin` bounds WHO can invite, not how often.
 
     Charged from every minting route and keyed on the address, so a
     revoke/create/resend loop cannot reset it — and it must surface as a 429

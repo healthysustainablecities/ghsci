@@ -14,8 +14,6 @@ from contextlib import contextmanager
 from ghsci.api.errors import ProblemError
 from ghsci.auth.errors import (
     InvalidCredentialsError,
-    InvalidTokenError,
-    NotPermittedError,
     PasswordPolicyError,
     RateLimitedError,
 )
@@ -141,11 +139,7 @@ class ProjectApisUnavailableProblem(ProblemError):
 
 @contextmanager
 def translate_auth_errors() -> Iterator[None]:
-    """Wrap a route body: domain errors out, problems raised.
-
-    The accept path passes ``InvalidTokenError`` through here too — routes
-    that need the 400 variant catch it themselves first.
-    """
+    """Wrap a route body: domain errors out, problems raised."""
 
     try:
         yield
@@ -159,9 +153,5 @@ def translate_auth_errors() -> Iterator[None]:
         raise RateLimitedProblem(exc.retry_after_s) from exc
     except PasswordPolicyError as exc:
         raise PasswordPolicyProblem(exc.reason) from exc
-    except InvalidTokenError as exc:
-        raise InvalidInviteProblem() from exc
-    except NotPermittedError as exc:
-        raise NotPermittedProblem() from exc
     except AuthStoreUnavailableError as exc:
         raise AuthUnavailableProblem() from exc

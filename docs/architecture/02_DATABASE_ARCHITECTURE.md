@@ -216,14 +216,7 @@ If the worker process crashes between steps 3 and 4, the per-project canonical s
 
 ### Reconciliation on startup
 
-On orchestrator startup (and as a periodic safety net), the orchestrator scans for `tasks.status = 'running'` rows whose `created_at` is older than the configured stale-task threshold (default: 1 hour) and reconciles them:
-
-| Task state | Per-step record state | Reconciliation |
-|---|---|---|
-| `running` (stale) | per-step record exists, `status='succeeded'` | Promote task to `succeeded`; copy `completed_at` from the per-step record. |
-| `running` (stale) | per-step record exists, `status='failed'` | Promote task to `failed`; copy the error. |
-| `running` (stale) | per-step record exists, `status='running'` (orphan, no live worker) | Mark task and per-step record as `failed` with reason `worker_lost`. |
-| `running` (stale) | no per-step record | Mark task as `failed` with reason `pre_commit_crash`. |
+When the API starts (`executor.reconcile_orphaned_at_startup`, on by default), it marks every run and task a previous process left non-terminal as `failed` with `error='orphaned'` (`RunRepository.reconcile_orphaned`, `TaskRepository.reconcile_orphaned`). The DuckDB adapter treats every non-terminal row as orphaned, since it is single-process by construction; the Postgres adapter sweeps only rows whose launcher no longer holds its session advisory lock, so it is safe with concurrent replicas. Opening a project's storage does the same, under the same setting, for that project's `running` ingestion runs and indicator result sets. Nothing is promoted to `succeeded` from a per-step record.
 
 This is the standard "outbox + reconciliation" pattern for transactional consistency without two-phase commit. It is the explicit alternative to a distributed-transaction system: GHSCI's deployment model (one machine, one Python process, one DuckDB-per-tier) does not justify a 2PC infrastructure.
 
@@ -277,7 +270,7 @@ Rules:
   history: never edited, never deleted, no down-migrations. A schema change —
   including a removal — is the next numbered forward migration. Destructive
   statements are lint-forbidden except through the reviewed per-file allowlist
-  (`_FORWARD_DROP_ALLOWED` in `tests/unit/storage/test_migration_runner.py`),
+  (`_REVIEWED_EXEMPTIONS` in `tests/unit/storage/test_migration_runner.py`),
   and `ALTER TABLE … ADD COLUMN` is the one permitted alteration form.
 - **Baselines are final-state as a historical artifact:** the `0001` files
   state their schema directly, with no historical `ALTER`/`DROP` sequence,

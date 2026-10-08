@@ -7,7 +7,6 @@ import {
 	HOVER_HALO,
 	NO_DATA_COLOR,
 	STROKE_SHAPE,
-	choroplethCirclePaint,
 	choroplethFillPaint,
 	circlePaint,
 	fillPaint,
@@ -201,21 +200,6 @@ describe('hover paint is MapLibre-legal', () => {
 		for (const p of props) {
 			expect(has(p, 'zoom') && has(p, 'feature-state')).toBe(false);
 		}
-	});
-});
-
-describe('choroplethCirclePaint', () => {
-	it('colours circles by a step over the attribute with a no-data fallback', () => {
-		const scale = scaleOf([2, 4], 0, 6);
-		const p = choroplethCirclePaint('sp_distance_fresh_food_m', scale, 0.85, 4, true);
-		const color = p!['circle-color'] as unknown[];
-		expect(color[0]).toBe('case');
-		expect(color[1]).toEqual(['has', 'sp_distance_fresh_food_m']);
-		expect(color[3]).toBe(NO_DATA_COLOR);
-		const step = color[2] as unknown[];
-		expect(step[0]).toBe('step');
-		expect(p!['circle-radius']).toEqual(zoomWidth(CIRCLE_SHAPE, 4, true));
-		expect(p!['circle-opacity']).toEqual(hoverCase(0.85, 1));
 	});
 });
 

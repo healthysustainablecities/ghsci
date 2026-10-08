@@ -277,15 +277,11 @@ class Orchestrator:
         """Build + persist the DAG, transition the run row to
         ``running``. Returns the (now-running) run row.
 
-        ``run_row`` (default ``None``) lets the caller open the run
-        atomically (via
-        ``RunRepository.open_run_if_none_in_flight``) BEFORE
-        invoking the orchestrator. Production HTTP path passes a
-        pre-opened row so the find-vs-open race documented in
-        ``open_run_if_none_in_flight`` is closed end-to-end. Tests
-        and the synchronous ``run()`` helper let the orchestrator
-        open its own run for ergonomics — those callers don't have
-        a concurrent-apply concern.
+        ``run_row`` (default ``None``) is a run the caller already
+        holds: a workflow phase passes its own phase run, and the
+        worker the row it was launched with. Tests and the
+        synchronous ``run()`` helper let the orchestrator open its
+        own run for ergonomics.
 
         Splits cleanly from ``dispatch`` so HTTP handlers can
         return ``run_id`` to the client *before* dispatch begins;
@@ -320,9 +316,8 @@ class Orchestrator:
         # exception (DAG cycle, FK validation failure, scratch mkdir
         # error, ANY unanticipated error) must mark the durable run
         # ``failed`` before propagating. Otherwise the row sits
-        # ``pending``, ``find_in_flight`` keeps treating it as
-        # active, and subsequent applies are blocked until process
-        # restart reconciliation. Codex M6 reviews #6 (mkdir) and #7
+        # ``pending`` until process-restart reconciliation ends it.
+        # Codex M6 reviews #6 (mkdir) and #7
         # (DAG/task persistence) flagged narrower variants of this
         # invariant; the unified guard closes both.
         try:
@@ -382,9 +377,8 @@ class Orchestrator:
         # but a repository write failure during a task transition
         # (or any other unexpected exception in the dispatch
         # surface) could escape. Without this guard, the run row
-        # would stay ``running`` and ``find_in_flight`` would block
-        # subsequent applies until startup reconciliation cleaned
-        # it up. We catch any unexpected exception, mark the run
+        # would stay ``running`` until startup reconciliation
+        # cleaned it up. We catch any unexpected exception, mark the run
         # ``failed`` best-effort, and never let dispatch crash
         # without leaving the run terminal.
         try:

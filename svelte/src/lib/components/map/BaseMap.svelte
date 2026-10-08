@@ -14,8 +14,7 @@
 		BASEMAP_CONFIG,
 		BASEMAP_ORIGIN,
 		defaultBasemapStyleFor,
-		OPENFREEMAP_STYLES,
-		type BasemapStyleOption
+		OPENFREEMAP_STYLES
 	} from './basemap';
 	import { themeStore } from '#lib/stores/theme.svelte.js';
 	import { fitMapToBbox, isValidBbox, type MapBbox } from './mapCamera';
@@ -25,9 +24,6 @@
 
 	let {
 		map = $bindable(),
-		style = undefined,
-		center = BASEMAP_CONFIG.initialCenter,
-		zoom = BASEMAP_CONFIG.initialZoom,
 		contentBounds = null,
 		fitOptions = {},
 		autoFit = false,
@@ -41,14 +37,10 @@
 		attributionPosition = 'bottom-right',
 		showFitControl = false,
 		showStyleControl = false,
-		styleOptions = OPENFREEMAP_STYLES,
 		class: className = 'h-full w-full',
 		children
 	}: {
 		map?: MlMap;
-		style?: string;
-		center?: [number, number];
-		zoom?: number;
 		contentBounds?: MapBbox | null;
 		fitOptions?: FitBoundsOptions;
 		/** Auto-frame `contentBounds` once per `fitKey` (preserves user pan/zoom). */
@@ -74,7 +66,6 @@
 		attributionPosition?: ControlPosition;
 		showFitControl?: boolean;
 		showStyleControl?: boolean;
-		styleOptions?: BasemapStyleOption[];
 		class?: string;
 		children?: Snippet;
 	} = $props();
@@ -82,13 +73,11 @@
 	// What the banner over the map says, and whether the next basemap load clears it.
 	let failure = $state<{ message: string; basemap: boolean } | null>(null);
 	// Style precedence: a pick from the style menu (session-local, never
-	// persisted) beats an explicit `style` prop, which beats the theme's default
-	// basemap. So the map opens on a canvas that matches the app theme and
-	// follows it live, but a user who chose a style keeps it across theme flips.
+	// persisted) beats the theme's default basemap. So the map opens on a canvas
+	// that matches the app theme and follows it live, but a user who chose a style
+	// keeps it across theme flips.
 	let userStyle = $state<string | null>(null);
-	const activeStyle = $derived(
-		userStyle ?? style ?? defaultBasemapStyleFor(themeStore.resolved).url
-	);
+	const activeStyle = $derived(userStyle ?? defaultBasemapStyleFor(themeStore.resolved).url);
 	const hasContentBounds = $derived(isValidBbox(contentBounds));
 	const veiled = $derived(veilWhileLoading && loading);
 
@@ -179,8 +168,8 @@
 		bind:map
 		style={activeStyle}
 		class="h-full w-full"
-		{center}
-		{zoom}
+		center={BASEMAP_CONFIG.initialCenter}
+		zoom={BASEMAP_CONFIG.initialZoom}
 		{interactive}
 		autoloadGlobalCss={false}
 		attributionControl={false}
@@ -265,7 +254,7 @@
 								onValueChange={chooseStyle}
 								aria-label="Basemap style"
 							>
-								{#each styleOptions as option (option.id)}
+								{#each OPENFREEMAP_STYLES as option (option.id)}
 									<DropdownMenu.RadioItem
 										value={option.url}
 										class="data-highlighted:bg-accent data-highlighted:text-accent-foreground flex h-8 w-full cursor-pointer items-center justify-between rounded-md px-2 text-sm"

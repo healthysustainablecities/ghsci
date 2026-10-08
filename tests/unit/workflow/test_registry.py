@@ -70,7 +70,7 @@ def test_report_generation_is_unavailable_with_a_reason() -> None:
 
 def test_wiring_an_implementation_makes_a_phase_available() -> None:
     registry = build_default_registry(data_preparation=_impl())
-    assert registry.available_keys() == ("data_preparation",)
+    assert tuple(p.key for p in registry.phases if p.available) == ("data_preparation",)
 
 
 # --- Invalidation closure and prerequisites --------------------------

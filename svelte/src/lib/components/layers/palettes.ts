@@ -82,8 +82,6 @@ export const PALETTES: readonly PaletteOption[] = [
 	{ id: 'ylgnbu', label: 'Yellow → Green → Blue', ramp: schemeYlGnBu[PREVIEW_CLASSES] }
 ];
 
-export const DEFAULT_PALETTE_ID = 'viridis';
-
 /** The `classes`-colour ramp for a palette id, low→high. Continuous palettes are
  *  sampled to `classes`; ColorBrewer schemes use their `classes`-class array
  *  (clamped to the 3..9 range d3 provides). Unknown/missing id → the built-in Blues

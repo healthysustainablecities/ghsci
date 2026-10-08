@@ -24,7 +24,6 @@ join the outer transaction.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
 from contextlib import AbstractContextManager
 from datetime import datetime
 from typing import Literal, Protocol
@@ -788,19 +787,3 @@ class IdentityRepository(Protocol):
         """Increment and return — the restore command's kill switch for every
         pre-restore session (§12)."""
         ...
-
-
-def iter_dto_types() -> Iterator[type[BaseModel]]:
-    """Every DTO in this port — the contract suite iterates them to assert
-    frozen-ness and ``extra='forbid'`` once, rather than per-model."""
-
-    yield from (
-        AuthUser,
-        AuthInvite,
-        AccessRequest,
-        AuthSession,
-        OAuthAccount,
-        OAuthTransaction,
-        TotpCredential,
-        InviteFlow,
-    )
