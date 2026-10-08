@@ -328,8 +328,21 @@ is left on the root disk:
 ```bash
 cd /opt/actions-runner-ci && sudo ./svc.sh stop && sudo ./svc.sh uninstall
 sudo -u ghsci-ci ./config.sh remove --token "$(gh api -X POST repos/healthysustainablecities/ghsci/actions/runners/remove-token --jq .token)"
-sudo usermod -d /mnt/work/ghsci-ci/home ghsci-ci   # .pgpass is already there
 cd / && sudo rm -rf /opt/actions-runner-ci
+```
+
+`usermod` refuses to move a home while any process of that user runs, and the
+four new runners all run as `ghsci-ci`. So move it while CI is idle — stopping a
+busy runner cancels its job — and name the units: `ubuntu` cannot list the
+runner directories, so a glob over them expands to nothing. The runners restart
+even if `usermod` fails:
+
+```bash
+SVCS="$(echo actions.runner.healthysustainablecities-ghsci.ghsci-ci-{1,2,3,4}.service)"
+sudo systemctl stop $SVCS && sudo ls -l /mnt/work/ghsci-ci/home/.pgpass \
+  && sudo usermod -d /mnt/work/ghsci-ci/home ghsci-ci   # .pgpass is already there
+sudo systemctl start $SVCS
+getent passwd ghsci-ci   # the home field reads /mnt/work/ghsci-ci/home
 ```
 
 CI's Postgres legs — Tier 3's contract tests in the python job, and the
