@@ -13,7 +13,8 @@ name: CI
 # - main, then:      promote (fast-forwards `production`, which the box pulls and
 #                    deploys itself — ADR 0013), and, until that cutover is
 #                    complete, deploy (on the deploy runner, once all three pass)
-# - Nightly:         Tier 4 + 5 and indicator timing — see nightly.yml
+# - Nightly:         Tier 4 + 5 — see nightly.yml. Indicator timing is measured
+#                    deliberately, not nightly: docs/architecture/BENCHMARKS.md.
 #
 # Python-only stack — no JVM step (per 05_DATA_PIPELINE.md "Multi-step
 # external loader: GtfsLoader" and 16_SECURITY_AND_DEPLOYMENT.md).
@@ -23,15 +24,13 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
-    # `edited` is NOT redundant with the default
-    # [opened, synchronize, reopened]: retargeting a PR's base fires `edited`
-    # and nothing else, so without it a PR moved onto `main` shows only its
-    # stale checks and can be merged having never been tested against `main`
-    # at all. That happened to #166 — five green-looking ticks, zero runs.
-    # Cost: a title or body edit also re-runs CI. The concurrency group above
-    # cancels the superseded run, so the waste is bounded; being able to merge
-    # untested code is not.
-    types: [opened, synchronize, reopened, edited]
+    # Not `edited`: it fires on every title or description edit, and each one
+    # re-ran the whole suite (~27 runner-minutes) on the one machine CI shares
+    # with production. It was there for one case: retargeting a PR's base fires
+    # only `edited`, so a PR moved onto `main` showed stale checks (#166). After
+    # retargeting, close and reopen the PR to run CI against `main`. Nothing
+    # untested can ship either way: main's own run is the deploy gate.
+    types: [opened, synchronize, reopened]
   # Re-run the route for main's HEAD by hand — tests, then deploy — e.g. to wait
   # a long city run out: `gh workflow run ci.yml -f drain_timeout_s=7200`.
   workflow_dispatch:
@@ -46,13 +45,18 @@ on:
         type: string
         default: "900"
 
-# A pull request's newer push cancels its superseded run. Every other run gets a
-# group of its own, so NOTHING on main is ever cancelled: a cancelled run would
-# kill its deploy mid-switch, after switch.sh has stopped the API and before it
-# starts the new one. Deploys serialise on the deploy job's own group instead.
+# A pull request's newer push cancels its superseded run.
+#
+# On main, a run in progress is NEVER cancelled: a cancelled run would kill its
+# deploy mid-switch, after switch.sh has stopped the API and before it starts
+# the new one. But only one main run waits behind it: GitHub replaces a pending
+# run in the group with the newer one. Only main's HEAD can ship anyway
+# (deploy.sh), so an intermediate run that is still queued could only ever end
+# in "nothing to ship" — and queued runs were being cancelled by hand to
+# unblock the single runner. Deploys also serialise on the deploy job's own group.
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: true
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # Read-only: nothing here writes to the repository.
 permissions:
@@ -79,6 +83,8 @@ jobs:
       GHSCI_TEST_POSTGRES_DSN: ${{ vars.GHSCI_CI_POSTGRES_DSN }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@v7
@@ -110,12 +116,19 @@ jobs:
           # No step pushes, and an artifact must never carry the token.
           persist-credentials: false
 
-      # No `cache: npm`: on a self-hosted runner ~/.npm persists anyway, and
-      # several runners restoring a tarball into that one directory at once race.
-      - name: Set up Node
-        uses: actions/setup-node@v7
-        with:
-          node-version: lts/*
+      # The host's own Node, deliberately not actions/setup-node. CI runs on the
+      # box that builds production (release.sh), so this is the very binary that
+      # ships the frontend: CI cannot test a different toolchain than production
+      # builds with, and upgrading Node is one package upgrade on the box. A pin
+      # file was tried and dropped in #449 because it blocked a deploy when the
+      # host moved majors; `lts/*` drifted from the host the other way.
+      - name: Use the host's Node
+        run: |
+          command -v node >/dev/null || {
+            echo "::error::no node on this runner's PATH — install Node system-wide on the box (docs/DEPLOY.md)"
+            exit 1
+          }
+          echo "node $(node --version) at $(command -v node), npm $(npm --version)"
 
       - name: Install dependencies
         run: npm ci
@@ -161,14 +174,16 @@ jobs:
           mkdir -p /tmp/ghsci-browser-suites.lockdir
           flock /tmp/ghsci-browser-suites.lockdir npm run test:e2e
 
+      # Only on failure: a green run's traces are never opened, and every run
+      # uploading them filled the artifact quota for nothing.
       - name: Upload browser qualification evidence
-        if: always()
+        if: failure()
         uses: actions/upload-artifact@v7
         with:
           name: deterministic-browser-evidence
           path: svelte/test-results
-          if-no-files-found: error
-          retention-days: 14
+          if-no-files-found: warn
+          retention-days: 7
 
       # adapter-static produces a fallback shell only when `fallback` is set. Get
       # that wrong and the build still succeeds — every deep link then 404s in
@@ -250,6 +265,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Parse every script
         run: |
@@ -272,6 +289,15 @@ jobs:
           # SC2086 (unquoted expansions) is deliberate in a few spots where word
           # splitting is the point; everything else should be clean.
           shellcheck --severity=warning --exclude=SC2086 deploy/*.sh deploy/systemd/*.sh
+
+      # The workflows audit themselves: template injection, token permissions,
+      # credentials left on disk, against the policy in .github/zizmor.yml.
+      # Offline (no GitHub API) and pinned, for the same reason as shellcheck:
+      # a linter that upgrades itself goes red for reasons unrelated to the diff.
+      - name: zizmor (GitHub Actions security lint)
+        run: |
+          python -m pip install --quiet zizmor==1.30.1
+          zizmor --offline --config .github/zizmor.yml .github/workflows/ .github/actions/
 
       # The self-hosted runner lives on the deployment box, so the nginx under
       # test is the very binary that will serve this file — a better oracle than
@@ -381,11 +407,13 @@ jobs:
   # to end at city scale (melbourne, 1.38M fixture rows), its canonical results
   # asserted against an independently recomputed SQL aggregate — in every trial,
   # so one trial is enough. A wrong answer fails here however busy the runner
-  # is. Timing is nightly's job (nightly.yml, main against the previous night):
-  # a ratio taken on a box shared with production and two other runners is
-  # noise, and the PR timing gate this replaces never ran once on the
-  # self-hosted runner. One job, two editions (ADR 0007 invariant 5: the server
-  # edition carries its OWN certification).
+  # is. Timing is not judged automatically anywhere: a ratio taken on a box
+  # shared with production and the other runners measures them, not the code
+  # (the nightly version of this gate failed at 2.26x on contention alone). It is
+  # measured deliberately when a change means to move it — `make
+  # test-perf-certify-compare`, docs/architecture/BENCHMARKS.md. One job, two
+  # editions (ADR 0007 invariant 5: the server edition carries its OWN
+  # certification).
   indicator-cert:
     name: Indicator certification (${{ matrix.backend }})
     if: github.event_name == 'pull_request'
@@ -402,6 +430,8 @@ jobs:
       GHSCI_BENCH_BACKEND: ${{ matrix.backend }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@v7

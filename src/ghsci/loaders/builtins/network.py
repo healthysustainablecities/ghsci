@@ -3,7 +3,7 @@
 The certified ``columnar_v1`` builder is the default and preserves the deployed
 OSMnx scientific operation order without XML materialization or NetworkX
 allocation during construction. The OSMnx/XML builder remains an explicit
-rollback option.
+rollback option, and the only one that can build the legacy fold (``legacy_fold``).
 """
 
 from __future__ import annotations
@@ -27,7 +27,14 @@ from uuid import UUID
 import networkx as nx
 import shapely
 import shapely.wkb
-from pydantic import BaseModel, ConfigDict, PositiveInt, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    PositiveFloat,
+    PositiveInt,
+    model_validator,
+)
 
 from ghsci.domain import NetworkProfile
 from ghsci.loaders import _artifact_cache as ac
@@ -35,6 +42,13 @@ from ghsci.loaders._fingerprint import stream_file_into
 from ghsci.loaders.builtins import _upstreams
 from ghsci.loaders.builtins._feature_ids import feature_id_for
 from ghsci.loaders.builtins._geometry import wkb_hex
+from ghsci.loaders.builtins._legacy_network import (
+    LEGACY_FOLD_MAX_SELECTED_NODES,
+    legacy_network_sha256,
+    legacy_single_overpass_request,
+    merged_distinct_ways,
+    prune_short_dangles,
+)
 from ghsci.loaders.builtins.network_profiles import resolve_profile
 from ghsci.loaders.builtins.osm_assets import (
     PREPARED_OSM_METADATA_KEY,
@@ -69,6 +83,27 @@ _COLUMNAR_COMPATIBILITY_FAILURES = frozenset(
     {"columnar_backend_unavailable", "columnar_simplifier_unavailable"}
 )
 
+LEGACY_FOLD_VERSION: Literal["legacy-fold-v1"] = "legacy-fold-v1"
+#: The only backend that can build the legacy fold, because the fold is OSMnx's and
+#: networkx's own code. A columnar port certified against it would change this line.
+LEGACY_FOLD_BACKEND: NetworkBuilderBackend = "legacy_osmnx_xml"
+
+
+class LegacyFoldSpec(BaseModel):
+    """Build the network the way legacy GHSCI does (``_03``): read the OSM data as a
+    directed graph, fold it into an undirected one with networkx's ``to_undirected``,
+    and drop short dead-end edges. The fold keeps one edge per street in the direction
+    networkx visited it, and sample points start at an edge's first vertex, so that
+    direction decides where they sit. Resolver-owned from the methodology."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    version: Literal["legacy-fold-v1"] = LEGACY_FOLD_VERSION
+    dangle_prune_m: PositiveFloat | None = None
+    """Drop an edge shorter than this when one of its ends has no other edge, once
+    over the folded graph (legacy: half the sample-point interval). ``None`` = keep
+    every edge."""
+
 
 class NetworkLoaderParams(BaseModel):
     """Validated, reader-independent input for ``NetworkLoader``."""
@@ -92,6 +127,37 @@ class NetworkLoaderParams(BaseModel):
     apply_osmnx_simplify: bool = True
     builder_backend: NetworkBuilderBackend = "columnar_v1"
     fallback_to_legacy_on_compatibility_error: bool = False
+    legacy_fold: LegacyFoldSpec | None = Field(
+        default=None,
+        # Left out of every dump while unset, so the stored parameters, the ingestion
+        # key's parameter term and the artifact cache key of every project that does
+        # not use the fold stay byte-identical.
+        exclude_if=lambda value: value is None,
+    )
+    """Build the legacy fold instead of ghsci's own bidirectional network. Resolver-
+    owned from ``MethodologyPolicy.network_construction``."""
+
+    @model_validator(mode="after")
+    def _legacy_fold_shape(self) -> Self:
+        if self.legacy_fold is None:
+            return self
+        # The fold replays legacy GHSCI's own build, which has a fixed shape. Anything
+        # else would be a different network under a legacy name.
+        needs: list[str] = []
+        if self.builder_backend != LEGACY_FOLD_BACKEND:
+            needs.append(f"builder_backend={LEGACY_FOLD_BACKEND!r}")
+        if self.profile != "ghsci_pedestrian":
+            # The only profile that mirrors legacy's tag filter (its foot=no
+            # exclusion is why legacy's later foot/bicycle drop removes nothing).
+            needs.append("profile='ghsci_pedestrian'")
+        if not self.apply_osmnx_simplify:
+            needs.append("apply_osmnx_simplify=True")
+        if self.connection_threshold is not None:
+            # Legacy applies it only when it iterates the region's polygons.
+            needs.append("connection_threshold=None")
+        if needs:
+            raise ValueError("legacy_fold requires " + ", ".join(needs))
+        return self
 
     @model_validator(mode="after")
     def _fallback_requires_columnar(self) -> Self:
@@ -242,6 +308,17 @@ def _network_artifact_key(
             else None
         ),
     }
+    if params.legacy_fold is not None:
+        # Only when set, so no other network's key moves. The fold is networkx's own
+        # code, and which edge keeps its attributes where two streets merge (and so
+        # which way it is stored) follows its node and set iteration order: the
+        # network is a function of the networkx version and, for colliding ids, of
+        # the interpreter's set layout.
+        manifest["legacy_fold"] = {
+            **params.legacy_fold.model_dump(mode="json"),
+            "networkx_version": _installed_version("networkx"),
+            "python": f"{sys.version_info.major}.{sys.version_info.minor}",
+        }
     return ac.fingerprint("prepared_street_network_v1", manifest), manifest
 
 
@@ -383,16 +460,30 @@ def _build_osmnx_graph(
     retain_all: bool,
     connection_threshold: int | None,
     target_crs: str,
+    legacy_fold: LegacyFoldSpec | None = None,
+    fold_report: dict[str, int] | None = None,
 ) -> nx.MultiDiGraph[Any, Any]:
-    """Apply OSMnx's canonical buffered graph-from-polygon operation order."""
+    """Apply OSMnx's canonical buffered graph-from-polygon operation order.
+
+    With ``legacy_fold`` the graph is read directed, as legacy GHSCI's
+    ``graph_from_polygon`` does, and after the street counts it is folded into an
+    undirected one and pruned (``_03:213, 82-87``) before it is projected. The counts
+    of what the fold and the prune did are put in ``fold_report``."""
 
     import osmnx as ox
 
     guarded_polygon = _guard_polygon(region_polygon)
+    if legacy_fold is not None:
+        # The fold reads nothing but the way kind and the direction rules: fewer
+        # tags mean smaller attribute dicts to copy, and no other tag can change
+        # the graph's topology, geometry or lengths.
+        profile = profile.model_copy(
+            update={"useful_way_tags": ("highway", "junction", "oneway")}
+        )
     with _osmnx_profile_settings(profile):
         graph_guarded = ox.graph.graph_from_xml(
             xml_path,
-            bidirectional=profile.bidirectional,
+            bidirectional=profile.bidirectional and legacy_fold is None,
             simplify=False,
             retain_all=True,
         )
@@ -447,6 +538,28 @@ def _build_osmnx_graph(
 
         street_count = ox.stats.count_streets_per_node(graph_guarded, nodes=graph.nodes)
         nx.set_node_attributes(graph, street_count, name="street_count")
+        if legacy_fold is not None:
+            assert fold_report is not None, "a fold has to report what it did"
+            fold_report["arcs_read"] = graph.number_of_edges()
+            fold_report["merged_distinct_ways"] = merged_distinct_ways(graph)
+            folded = graph.to_undirected()
+            fold_report["streets_folded"] = folded.number_of_edges()
+            edges_pruned = nodes_pruned = 0
+            if legacy_fold.dangle_prune_m is not None:
+                edges_pruned, nodes_pruned = prune_short_dangles(
+                    folded, legacy_fold.dangle_prune_m
+                )
+            if folded.number_of_nodes() == 0:
+                raise NetworkExtractionError(
+                    "The dead-end prune removed every street of the network.",
+                    error_code="osm_network_graph_empty",
+                    context={"dangle_prune_m": legacy_fold.dangle_prune_m},
+                )
+            fold_report.update(edges_pruned=edges_pruned, nodes_pruned=nodes_pruned)
+            # OSMnx annotates ``project_graph`` for directed graphs only, but it takes an
+            # undirected one and returns a directed one with an arc per street, the
+            # direction each street was stored in, which is what is wanted.
+            return ox.projection.project_graph(cast(Any, folded), to_crs=target_crs)
         return ox.projection.project_graph(graph, to_crs=target_crs)
 
 
@@ -516,6 +629,16 @@ class NetworkLoader:
         osmnx_version = version("osmnx")
         pbf_path = prepared_osm.path
         input_pbf_sha256 = prepared_osm.content_sha256
+        single_overpass_request: bool | None = None
+        if params.legacy_fold is not None:
+            single_overpass_request = legacy_single_overpass_request(guarded_polygon)
+            if not single_overpass_request:
+                _log.warning(
+                    "This region is large enough that legacy GHSCI would have fetched "
+                    "its network from Overpass in several requests, in an order a PBF "
+                    "cannot reproduce: the directions and keys of the legacy build "
+                    "may differ from legacy's here."
+                )
 
         def _build(staging: Path) -> None:
             recorder = current_task_performance()
@@ -526,6 +649,7 @@ class NetworkLoader:
             fallback_used = False
             fallback_error_code: str | None = None
             graph: nx.MultiDiGraph[Any, Any] | None = None
+            fold_report: dict[str, int] = {}
             columnar_result: ColumnarNetworkResult | None = None
             extraction_manifest: NetworkExtractionManifest | None = None
             extraction_payload: dict[str, Any] | None = None
@@ -573,6 +697,7 @@ class NetworkLoader:
                         work_dir=ctx.work_dir / "network",
                         required_bounds=required_bounds,
                         source_metadata=source_metadata,
+                        fold_report=fold_report,
                     )
                     legacy_build_seconds = time.perf_counter() - backend_started
                     extraction_manifest = extraction
@@ -656,10 +781,24 @@ class NetworkLoader:
                 spill_bytes = columnar_result.read_stats.spill_bytes
             else:
                 assert graph is not None
-                write_network_parquet(graph, nodes_path, edges_path)
-                scientific_identity = {
-                    "semantic_graph_sha256": semantic_graph_sha256(graph)
-                }
+                if params.legacy_fold is None:
+                    write_network_parquet(graph, nodes_path, edges_path)
+                    scientific_identity = {
+                        "semantic_graph_sha256": semantic_graph_sha256(graph)
+                    }
+                else:
+                    nodes_flat, edges_flat = write_network_parquet(
+                        graph, nodes_path, edges_path, highway=True
+                    )
+                    # The fold's identity is the written tables (keys, the direction
+                    # each edge is stored in, way kinds): a whole-graph payload costs
+                    # as much memory again on a city-sized network.
+                    scientific_identity = {
+                        "semantic_legacy_network_sha256": legacy_network_sha256(
+                            nodes_flat, edges_flat
+                        )
+                    }
+                    del nodes_flat, edges_flat
                 stage_counts = None  # legacy builder does not stage-count
                 builder_version = NETWORK_BUILDER_VERSION
                 stage_seconds = {"legacy_build": legacy_build_seconds}
@@ -710,6 +849,16 @@ class NetworkLoader:
                     "spill_bytes": spill_bytes,
                 },
             }
+            if params.legacy_fold is not None:
+                # The request, counts of what the build did and whether legacy would
+                # have fetched the region in one request; no timings, because this
+                # block is part of the sentinel and an identical network must read as
+                # an identical sentinel.
+                manifest["legacy_fold"] = {
+                    **params.legacy_fold.model_dump(mode="json"),
+                    **fold_report,
+                    "single_overpass_request": single_overpass_request,
+                }
             (staging / "meta.json").write_text(json.dumps(manifest, indent=2))
             if recorder is not None:
                 recorder.sample_memory("network_end")
@@ -820,6 +969,7 @@ class NetworkLoader:
         work_dir: Path,
         required_bounds: tuple[float, float, float, float] | None = None,
         source_metadata: PbfMetadata | None = None,
+        fold_report: dict[str, int] | None = None,
     ) -> tuple[nx.MultiDiGraph[Any, Any], NetworkExtractionManifest]:
         profile = resolve_profile(params.profile)
         if required_bounds is None:
@@ -831,13 +981,31 @@ class NetworkLoader:
                 float(max_x),
                 float(max_y),
             )
+        fold = params.legacy_fold
         xml_path, extraction = extract_network_xml(
             source_pbf=pbf_path,
             required_bounds=required_bounds,
             profile=profile,
             work_dir=work_dir,
             source_metadata=source_metadata,
+            # The fold's directions and keys follow the order the elements are read in.
+            require_sorted=fold is not None,
         )
+        if (
+            fold is not None
+            and extraction.selected_nodes > LEGACY_FOLD_MAX_SELECTED_NODES
+        ):
+            raise NetworkExtractionError(
+                f"The legacy network build would hold {extraction.selected_nodes:,} "
+                f"selected nodes in memory (more than {LEGACY_FOLD_MAX_SELECTED_NODES:,}): "
+                "it builds the whole graph with OSMnx and networkx, and a columnar port "
+                "of it does not exist yet.",
+                error_code="legacy_fold_too_large",
+                context={
+                    "selected_nodes": extraction.selected_nodes,
+                    "limit": LEGACY_FOLD_MAX_SELECTED_NODES,
+                },
+            )
         graph = _build_osmnx_graph(
             xml_path=xml_path,
             region_polygon=region_polygon,
@@ -846,6 +1014,8 @@ class NetworkLoader:
             retain_all=params.retain_all,
             connection_threshold=params.connection_threshold,
             target_crs=target_crs,
+            legacy_fold=fold,
+            fold_report=fold_report,
         )
         return graph, extraction
 
@@ -917,8 +1087,11 @@ class NetworkLoader:
 
 
 __all__ = [
+    "LEGACY_FOLD_BACKEND",
+    "LEGACY_FOLD_VERSION",
     "NETWORK_BUILDER_VERSION",
     "NETWORK_LOADER_VERSION",
+    "LegacyFoldSpec",
     "NetworkBuilderBackend",
     "NetworkExpectations",
     "NetworkLoader",

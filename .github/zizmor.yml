@@ -1,4 +1,5 @@
-# zizmor (https://docs.zizmor.sh) configuration.
+# zizmor (https://docs.zizmor.sh) configuration. Run in CI by the deploy-config
+# job of ci.yml, offline, against .github/workflows/ and .github/actions/.
 rules:
   unpinned-uses:
     config:
@@ -8,3 +9,19 @@ rules:
         # Everything else still needs a commit hash.
         "actions/*": ref-pin
         "*": hash-pin
+
+  # GitHub's `uses: $/...` self-repository syntax arrived in July 2026; nothing
+  # says the self-hosted runner version here supports it, and the risk it closes
+  # (a local action replaced by an earlier step's clone) does not arise: the one
+  # local action is read from the commit actions/checkout just fetched.
+  self-repository:
+    disable: true
+
+  # install-locked writes HOME, PGPASSFILE and PATH to GITHUB_ENV/GITHUB_PATH on
+  # purpose — the fresh venv first on PATH, an empty HOME for every later step.
+  # The audit's danger is attacker-controlled values under pull_request_target or
+  # workflow_run; neither trigger is used anywhere here, and every value written
+  # is a runner-owned path.
+  github-env:
+    ignore:
+      - action.yml

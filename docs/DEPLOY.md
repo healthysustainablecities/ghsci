@@ -290,8 +290,14 @@ one after another, behind whatever else was queued, and that was most of a
 30-minute CI. Each runner gets its own name and directory, all as the one
 unprivileged user, and `install-ci-runner.sh` puts each in `ci.slice`:
 `CPUWeight=20` against production's 100, first in line for the OOM killer, and
-temp files on its own volume. A CI runner that fills a disk takes production
-down with it, so the directories go on the big volume, not the root disk:
+temp files on its own volume. The slice is also memory- and task-capped, all
+runners together: `MemoryHigh=24G`, `MemoryMax=32G`, `TasksMax=8192` by default.
+Override them with `GHSCI_CI_MEMORY_HIGH`, `GHSCI_CI_MEMORY_MAX` and
+`GHSCI_CI_TASKS_MAX` when installing. Re-running the installer rewrites
+`/etc/systemd/system/ci.slice`; follow it with `systemctl daemon-reload`.
+Deprioritising alone was not enough: the OOM killer chooses only once the box is
+already out of memory. A CI runner that fills a disk takes production down with
+it, so the directories go on the big volume, not the root disk:
 
 ```bash
 df -h / /mnt/work      # want real headroom, not a few GB
@@ -364,6 +370,12 @@ lock. Three python jobs at once can open 3 × 16 xdist workers' worth of
 connections — check `SHOW max_connections` has room. A Melbourne certification
 writes real data, so check `df -h` first.
 
+CI uses the **host's own Node**, not a downloaded one. Install it system-wide so
+every runner user and the deploy user resolve the same `node`. The CI log prints
+which one it found. That binary is the one `release.sh` builds production with,
+so CI cannot test a different toolchain from the one that ships, and upgrading
+Node is one package upgrade here.
+
 Confirm the runners came up; `CI_RUNNER_LABELS` (`["self-hosted","ghsci-ci"]`)
 already routes every CI job to the pool:
 
@@ -377,9 +389,12 @@ amended 2026-10-05). The route is one workflow: `ci.yml`'s `deploy` job runs on
 that run's commit; `deploy.sh` ships `main`'s HEAD only if it IS that commit. No
 verdict fails closed; a `main` that has moved on ships nothing, because its own
 run deploys it (and a re-run of an old run can therefore never roll production
-back). Runs on `main` are never cancelled — a cancelled deploy would leave the
-API stopped mid-switch — and deploys queue on the `deploy-hpc4ai` group, shared
-with `maintenance.yml`. To redeploy by hand, re-run the failed job, or run the
+back). A `main` run in progress is never cancelled: a cancelled deploy would
+leave the API stopped mid-switch. Only one `main` run waits behind it, because a
+newer run replaces a still-pending one, and only `main`'s HEAD could ship anyway.
+Deploys queue on the `deploy-hpc4ai` group, shared with `maintenance.yml`. CI
+does not re-run on PR title or description edits. **After retargeting a PR onto
+`main`, close and reopen it** to run CI against `main`. To redeploy by hand, re-run the failed job, or run the
 route again: `gh workflow run ci.yml -f drain_timeout_s=7200`. `release.sh` checks only the artifact: the locked
 install, a wheel that imports without its source tree, a smoke-tested server.
 CI's python job installs the same locks into a fresh venv and runs with an empty
@@ -550,11 +565,29 @@ everyone looked at instead.
 
 ### Rollback
 
+**Automatic.** A switch that fails after the API is stopped puts the release
+that was serving back by itself:
+- it flips `current` back;
+- it reinstalls that release's unit files and nginx config;
+- it restarts the API and health-checks it;
+- it still exits non-zero, so the deploy reports the failure.
+
+A failed health, readiness, `code_version`, frontend or nginx-reload check
+triggers it.
+
+A new `ghsci-app.conf` is installed and checked with `nginx -t` **before**
+anything stops. A rejected config is put back immediately and the deploy fails
+with the old release still serving. A config that passes is reloaded only after
+the new release has passed every check. `/opt/ghsci/deploy` is refreshed only
+after a successful switch, because root's watchdog runs those files.
+
+**Manual**, to go back to the previous release on purpose:
+
 ```bash
 deploy/switch.sh --rollback     # flip current back, restart, health-check
 ```
 
-Application only. It never restores or overwrites a database, and it is **safe
+Both are application only. It never restores or overwrites a database, and it is **safe
 only while every migration in the candidate is purely additive**: migrations apply
 forward on startup and `MigrationRunner` refuses on checksum mismatch, but nothing
 reverses them. **A migration that rebuilds or drops a table makes symlink rollback

@@ -117,8 +117,17 @@ say "5/5 installing the service in ci.slice, then starting it"
 # `ghsci-ci.slice` as a child of `ghsci.slice`. The OOM killer takes CI first,
 # and CI's temp files (pytest, DuckDB spill) land on this runner's volume, not
 # on the root disk production lives on.
+#
+# Memory is CAPPED for the whole slice, i.e. all runners together, not just
+# deprioritised: OOMScoreAdjust picks the victim only once the box is already
+# out of memory, and by then production has been starved too. Over MemoryHigh
+# CI is throttled and reclaimed; at MemoryMax its own jobs are killed, inside the
+# slice. TasksMax stops a runaway fork from exhausting the host's PIDs.
+# Defaults sized for the 64 GB box; override when the host or its load changes.
 SVC="$(cat "$RUNNER_DIR/.service")"   # written by svc.sh install
-printf '[Slice]\nCPUWeight=20\n' > /etc/systemd/system/ci.slice
+printf '[Slice]\nCPUWeight=20\nMemoryHigh=%s\nMemoryMax=%s\nTasksMax=%s\n' \
+  "${GHSCI_CI_MEMORY_HIGH:-24G}" "${GHSCI_CI_MEMORY_MAX:-32G}" "${GHSCI_CI_TASKS_MAX:-8192}" \
+  > /etc/systemd/system/ci.slice
 install -d -m 0700 -o "$RUNNER_USER" -g "$RUNNER_USER" "$RUNNER_DIR/_tmp"
 install -d "/etc/systemd/system/$SVC.d"
 printf '[Service]\nSlice=ci.slice\nOOMScoreAdjust=500\nEnvironment=TMPDIR=%s/_tmp\n' \

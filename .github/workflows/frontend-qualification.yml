@@ -33,22 +33,28 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Set up Node
-        uses: actions/setup-node@v7
-        with:
-          node-version: lts/*
+      # The host's own Node, as in ci.yml's frontend job: the binary that builds
+      # production is the one qualified.
+      - name: Use the host's Node
+        run: |
+          command -v node >/dev/null || {
+            echo "::error::no node on this runner's PATH — install Node system-wide on the box (docs/DEPLOY.md)"
+            exit 1
+          }
+          echo "node $(node --version) at $(command -v node), npm $(npm --version)"
 
       - name: Set up Python
         uses: actions/setup-python@v7
         with:
           python-version: ${{ env.PYTHON_VERSION }}
 
-      # The grid generator builds its archives through the server's own tile code.
-      - name: Install the grid generator
-        working-directory: .
-        run: |
-          python -m pip install --upgrade pip
-          pip install -e .
+      # The grid generator builds its archives through the server's own tile
+      # code, installed the one way every workflow installs GHSCI: the
+      # hash-locked pins in a fresh venv. That also gives the steps below an
+      # empty HOME, so npm and Playwright fetch cold — a nightly cost, not a
+      # merge-path one, and nothing a previous run cached can make this pass.
+      - name: Install the locked dependencies (fresh venv, empty HOME)
+        uses: ./.github/actions/install-locked
 
       - name: Install dependencies
         run: npm ci
@@ -65,7 +71,7 @@ jobs:
           python scripts/make_grid_pmtiles_fixture.py --side 122 --cell-m 100 --out "$RUNNER_TEMP/grid-joinable"
 
       # One Playwright run per grid, since the fixture reads its grid at load.
-      # Under the host-wide browser-suite lock (see deploy/release.sh), on a port
+      # Under the host-wide browser-suite lock (see ci.yml's frontend job), on a port
       # of its own.
       - name: Qualify (5 trials per grid)
         env:

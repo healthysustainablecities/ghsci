@@ -123,9 +123,20 @@ async def test_saturation_rejects_excess_with_503_at_http(tmp_path: Path) -> Non
             reqs = [
                 asyncio.create_task(client.get("/api/v1/projects")) for _ in range(8)
             ]
-            # Deterministic: wait until both free pending slots are taken (all
-            # admission decisions have been made) before releasing.
+            # Wait until both free pending slots are taken AND every request has
+            # been decided, before releasing. Full slots alone are not enough: on
+            # a busy host a request can still be on its way to the gate, and if
+            # it arrives after release.set() frees a slot it is admitted — the
+            # nightly saw [200, 200, 200, 503 x5]. The six rejections complete at
+            # once (the two admitted ones block on the execution slot), so six
+            # finished tasks means all eight decisions are in.
             await _await_snapshot(gate, "available_pending", 0)
+            loop = asyncio.get_running_loop()
+            t0 = loop.time()
+            while sum(task.done() for task in reqs) < 6:
+                if loop.time() - t0 > _BOUND:
+                    raise AssertionError("the excess requests were never rejected")
+                await asyncio.sleep(0.005)
 
             # Loop still healthy under saturation.
             h = await asyncio.wait_for(client.get("/api/v1/health"), timeout=2.0)
