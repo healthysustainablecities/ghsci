@@ -114,3 +114,14 @@ def test_only_promote_can_write_to_the_repository() -> None:
     body = (_WORKFLOWS / "ci.yml").read_text()
     assert body.count("contents: write") == 1
     assert "contents: write" in _job("ci.yml", "promote")
+
+
+def test_only_ops_status_may_write_issues() -> None:
+    """Alerting lives in one place (ops-status.yml); no build or deploy workflow
+    needs, or gets, the right to write issues."""
+    writers = sorted(
+        workflow.name
+        for workflow in _WORKFLOWS.glob("*.yml")
+        if "issues: write" in workflow.read_text()
+    )
+    assert writers == ["ops-status.yml"]

@@ -486,6 +486,19 @@ A commit that failed to build or switch is not retried every minute; the next
 promoted commit is deployed instead. `/var/lib/ghsci-deploy/state` holds the
 last `<sha> <phase>`. A killed deploy is retried once, and its admission marker
 and stopped watchdog are repaired on the next run.
+## Red means an issue (`ops-status.yml`)
+
+Every 15 minutes `ops-status.yml` keeps one `[ops] <what> is red` issue, label
+`ops-alert`, for each of these:
+- the newest finished `main` CI run;
+- the newest scheduled `nightly`, `network-smoke` and `frontend-qualification` runs;
+- the deploy: is the public `/api/v1/health` `code_version` the `production`
+  commit, 30 minutes after it was promoted?
+
+It opens the issue when the thing goes red, comments when the evidence changes,
+and closes it when it is green again. It is the only workflow allowed to write
+issues. It runs on the CI runners on this box, so it cannot report the box
+itself being down.
 
 ## Immutable releases
 
