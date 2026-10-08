@@ -525,6 +525,14 @@ def _shape_osm_chain(
         # v1 drops geometrically-coincident junction samples so high-degree
         # junctions stop being weighted k times in every rollup.
         "dedup_coincident": policy.dedup_junctions,
+        # The origin rules of the legacy method, only under a methodology that has
+        # them, so every other project's sample point params stay as they were.
+        **(
+            {"exclude_highways": list(policy.origin_excluded_highways)}
+            if policy.origin_excluded_highways
+            else {}
+        ),
+        **({"integer_offsets": True} if policy.origin_integer_offsets else {}),
     }
     params_by_role["poi"] = {
         **project_config.poi.model_dump(mode="json"),

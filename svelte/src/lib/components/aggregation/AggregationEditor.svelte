@@ -131,7 +131,7 @@
 			badge: 'Default',
 			badgeVariant: 'ok',
 			description:
-				"100 m squares in your project's map projection, with legacy GHSCI 4.16's method: your population figures, your street network and its intersections come out as legacy GHSCI computes them."
+				"100 m squares in your project's map projection, with legacy GHSCI 4.16's method: your population figures, your street network, its intersections and your walking sample points come out as legacy GHSCI computes them."
 		},
 		{
 			value: 'canonical',
@@ -217,8 +217,9 @@
 				draws the buffer around the area with the corner shape legacy GHSCI used, and builds the
 				street network as legacy GHSCI did, which decides where the walking sample points sit along
 				each street and drops very short dead-end streets. Street intersections are then counted on
-				that network, as legacy GHSCI counts them. A very large region is refused for now: choose
-				another grid for it.
+				that network, as legacy GHSCI counts them, and the walking sample points follow its rules:
+				none on trunk roads, one where several streets meet, and distances in whole metres. A very
+				large region is refused for now: choose another grid for it.
 			{:else if method === 'legacy_v0'}
 				This project uses the GHSCI method: exact population counts (a grid cell cut by the edge of
 				your study area counts only the people living inside it), and GHSCI's own street network and

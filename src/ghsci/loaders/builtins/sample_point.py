@@ -61,7 +61,7 @@ from collections.abc import Iterable, Sequence
 from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from shapely.geometry.base import BaseGeometry
 
 from ghsci.loaders.builtins._feature_ids import feature_id_for
@@ -270,6 +270,32 @@ class SamplePointLoaderParams(BaseModel):
     ``DELETE … st_equals``); opt-in like ``clip_to_grid_cells`` so the modern
     default leaves every interpolated point in place."""
 
+    exclude_highways: tuple[str, ...] = Field(
+        default=(),
+        # Left out of every dump while empty, so the stored parameters and the
+        # fingerprint (both inputs of the ingestion key) of every project that does
+        # not set it stay byte-identical.
+        exclude_if=lambda value: not value,
+    )
+    """OSM ``highway`` values on which no sample point is placed: the point is
+    dropped, as a point in a junction is, before the walk is thinned. Matched on
+    the edge's whole ``highway`` text, so an edge OSMnx tagged with several kinds
+    (``"residential|trunk"``) is kept. Legacy GHSCI parity
+    (``_07_locate_origins_destinations`` ``WHERE highway NOT IN ('trunk',
+    'trunk_link')``); ``()`` places points on every street. Needs the network's
+    ``highway`` column (the legacy fold artifact); the loader refuses to run
+    without it. The resolver sets it from ``origin_excluded_highways`` of the
+    methodology."""
+
+    integer_offsets: bool = Field(
+        default=False,
+        exclude_if=lambda value: not value,
+    )
+    """When ``True``, round ``n1_distance`` and ``n2_distance`` (a point's distance
+    along its street to the two end nodes) to whole metres, half to even, as legacy
+    GHSCI stores them (``_07``: ``ST_Length(...)::int``). The resolver sets it from
+    ``origin_integer_offsets`` of the methodology."""
+
     exclude_open_space: bool = False
     """When ``True``, drop sample points whose geometry intersects an upstream
     ``open_space`` feature (points along paths *through* parks are not
@@ -433,9 +459,10 @@ class SamplePointLoader:
           included only when the length is an exact multiple);
         - the point counter advances for EVERY walk position before any
           filter, so toggling a filter never renumbers survivors;
-        - filters run analysis-clip -> dedup -> open-space -> containment ->
-          grid-clip, with dedup before open-space so a consumed junction
-          point still shadows its duplicates.
+        - filters run analysis-clip -> highway exclusion -> dedup -> open-space
+          -> containment -> grid-clip, with dedup before open-space so a consumed
+          junction point still shadows its duplicates, and the highway exclusion
+          before dedup because legacy never creates those points.
         """
         import time
 
@@ -478,6 +505,16 @@ class SamplePointLoader:
         v_all = edges_gdf["v"].to_numpy()
         key_all = edges_gdf["key"].to_numpy()
         geoms = edges_gdf.geometry.to_numpy()
+        highway_all = (
+            edges_gdf["highway"].to_numpy() if "highway" in edges_gdf.columns else None
+        )
+        if params.exclude_highways and highway_all is None:
+            raise ValueError(
+                "SamplePointLoader: this methodology keeps trunk roads out of the "
+                "sample points, which needs the kind of each street, and the street "
+                "network on file does not record it. Re-apply the project so the "
+                "network is built again."
+            )
 
         # Straight-line synthesis for edges without stored geometry; an
         # edge whose endpoint coordinates are missing is skipped (the v0
@@ -511,6 +548,8 @@ class SamplePointLoader:
         usable &= lengths > 0
         u_all, v_all, key_all = u_all[usable], v_all[usable], key_all[usable]
         geoms, lengths = geoms[usable], lengths[usable]
+        if highway_all is not None:
+            highway_all = highway_all[usable]
 
         # Reciprocal collapse with the legacy direction rule: the rebuilt
         # graph inserts nodes on first edge reference, so the pair's winner is
@@ -534,6 +573,8 @@ class SamplePointLoader:
         keep_rows = np.sort(order[~dup_sorted])
         u_e, v_e = u_all[keep_rows], v_all[keep_rows]
         geoms, lengths = geoms[keep_rows], lengths[keep_rows]
+        if highway_all is not None:
+            highway_all = highway_all[keep_rows]
 
         interval = float(params.interval_m)
         counts = np.floor(lengths / interval).astype(np.int64) + 1
@@ -562,6 +603,9 @@ class SamplePointLoader:
             llp_v[have_uv] = sh.line_locate_point(geoms[have_uv], v_pts[have_uv])
         n1_dist = np.abs(dists - llp_u[edge_of_point])
         n2_dist = np.abs(dists - llp_v[edge_of_point])
+        if params.integer_offsets:
+            # Half to even, as PostgreSQL's ``::int`` on a double.
+            n1_dist, n2_dist = np.rint(n1_dist), np.rint(n2_dist)
         mark("edge_prepare_interpolate", total)
 
         # The walk-position counter: assigned to EVERY point before any
@@ -585,6 +629,16 @@ class SamplePointLoader:
             sh.prepare(region_metric)
             keep &= sh.covers(region_metric, pts)
         mark("analysis_clip", int(np.count_nonzero(keep)))
+
+        # 1b. Highway exclusion (legacy generates no points on these edges at all,
+        # so they take part in no dedup below). A mask on the walk, not a cut of
+        # the edges: the counter above must not move.
+        if params.exclude_highways:
+            on_excluded = (
+                pd.Series(highway_all).isin(params.exclude_highways).to_numpy()
+            )
+            keep &= ~on_excluded[edge_of_point]
+            mark("highway_exclusion", int(np.count_nonzero(keep)))
 
         # 2. Coincident-junction dedup: mm-rounded, first-wins in walk order
         # among clip survivors — BEFORE open-space, so a junction point

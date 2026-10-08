@@ -278,7 +278,9 @@ def _population_observations(feats: list[Any]) -> list[Any]:
     ]
 
 
-def _make_network_upstream(graph: Any, tmp_path: Path) -> LoaderRunResult:
+def _make_network_upstream(
+    graph: Any, tmp_path: Path, *, highway: bool = False
+) -> LoaderRunResult:
     """Build a network sentinel feature pointing at the two GeoArrow
     GeoParquet files (nodes + edges) at tmp_path, exactly as
     NetworkLoader persists them. Every test goes through this: the loader
@@ -289,7 +291,7 @@ def _make_network_upstream(graph: Any, tmp_path: Path) -> LoaderRunResult:
 
     nodes_path = tmp_path / "nodes.parquet"
     edges_path = tmp_path / "edges.parquet"
-    write_network_parquet(graph, nodes_path, edges_path)
+    write_network_parquet(graph, nodes_path, edges_path, highway=highway)
 
     feat = FeatureRow(
         id=uuid4(),

@@ -102,6 +102,14 @@ Add the line on the day the build ships, not later.
   grid cell the same count (10,831 of 10,831); the intersection density around a
   sample point, and the walkability index built on it, move accordingly, mostly near
   the edge of the collection area.
+  Its fifth rule: the walking sample points are placed as legacy places them. One
+  point where several streets meet instead of one per street, none on streets OSM
+  tags `trunk` or `trunk_link` (a street with several tags, one of them `trunk`, keeps
+  its points), and each point's distances to its street's two end nodes in whole
+  metres. Las Palmas goes from 32,951 sample points to 26,901 against legacy's
+  26,743; every point but 163 of ours, and all but 5 of legacy's, are the same place
+  to 5 mm, and the difference is the open-space exclusion, still to come. Access
+  results move accordingly.
   The grid chosen in Settings › Aggregation decides the version. Existing projects are
   unchanged; a project on it rebuilds its street network on its next run.
 

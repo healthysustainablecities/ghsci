@@ -224,7 +224,7 @@ test('the legacy choices say what they are for', async () => {
 	await expect
 		.element(screen.getByRole('radio', { name: LEGACY_GRID }))
 		.toHaveAccessibleDescription(
-			/100 m squares.*legacy GHSCI 4\.16's method.*population figures, your street network and its intersections/
+			/100 m squares.*legacy GHSCI 4\.16's method.*population figures, your street network, its intersections and your walking sample points/
 		);
 	await expect
 		.element(screen.getByRole('radio', { name: 'Raster pixels Legacy' }))
@@ -406,7 +406,7 @@ test('the selected grid says what its method does, in plain words', async () => 
 	await expect
 		.element(screen.getByText(/Legacy GHSCI 4\.16's method counts your study area's population/))
 		.toMatchTextContent(
-			/touches the area counts in full.*builds the street network as legacy GHSCI did.*intersections are then counted.*refused for now: choose another grid for it\./s
+			/touches the area counts in full.*builds the street network as legacy GHSCI did.*intersections are then counted.*sample points follow its rules.*refused for now: choose another grid for it\./s
 		);
 	expectPlainWords(screen.container);
 

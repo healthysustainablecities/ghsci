@@ -313,6 +313,9 @@ def _read_network_tables(
     if "length" in edge_columns:
         selected_edge_columns.append("length")
     selected_edge_columns.append("geometry")
+    # Only the legacy fold artifact carries the way kind (``write_network_parquet``).
+    if "highway" in edge_columns:
+        selected_edge_columns.append("highway")
     edges = gpd.read_parquet(
         edges_path,
         columns=selected_edge_columns,
@@ -322,7 +325,13 @@ def _read_network_tables(
         # routing falls back to straight-line endpoint distance, while the
         # spatial index continues to use the stored true geometry.
         edges["length"] = 0.0
-        edges = edges[["u", "v", "key", "length", "geometry"]]
+        edges = edges[
+            [
+                c
+                for c in ("u", "v", "key", "length", "geometry", "highway")
+                if c in edges.columns
+            ]
+        ]
     if edges.crs is None:
         edges = edges.set_crs(target_crs)
     elif CRS.from_user_input(edges.crs) != CRS.from_user_input(target_crs):

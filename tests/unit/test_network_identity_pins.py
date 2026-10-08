@@ -399,7 +399,12 @@ _RESOLVED_ROWS: dict[str, dict[str, dict[str, Any]]] = {
             "legacy_fold": {"dangle_prune_m": 15.0, "version": "legacy-fold-v1"},
         },
         "region": _REGION_PARAMS,
-        "sample_points": _SAMPLE_PARAMS,
+        "sample_points": {
+            **_SAMPLE_PARAMS,
+            "dedup_coincident": True,
+            "exclude_highways": ["trunk", "trunk_link"],
+            "integer_offsets": True,
+        },
     },
 }
 
@@ -492,6 +497,36 @@ def test_network_artifact_columns_and_row_order_are_pinned(tmp_path: Path) -> No
     )
     assert list(tables.nodes.columns) == ["osmid", "x", "y", "street_count"]
     assert list(tables.edges.columns) == ["u", "v", "key", "length", "geometry"]
+
+
+@pytest.mark.unit
+def test_the_reader_returns_the_highway_column_only_when_the_artifact_has_it(
+    tmp_path: Path,
+) -> None:
+    """The legacy fold artifact stores the way kind (sample points keep trunk roads
+    out by it); the reader hands it on, last, and leaves every other artifact's
+    tables as pinned above."""
+    nodes, edges = _synthetic_walking_network()
+    graph = ox.project_graph(ox.graph_from_gdfs(nodes, edges), to_crs="EPSG:3857")
+    nodes_path, edges_path = tmp_path / "nodes.parquet", tmp_path / "edges.parquet"
+    write_network_parquet(graph, nodes_path, edges_path, highway=True)
+
+    tables = network_tables_from_sentinel_attrs(
+        {
+            "nodes_path": str(nodes_path),
+            "edges_path": str(edges_path),
+            "target_crs": "EPSG:3857",
+            "artifact_sha256": "pin-highway",
+        }
+    )
+    assert list(tables.edges.columns) == [
+        "u",
+        "v",
+        "key",
+        "length",
+        "geometry",
+        "highway",
+    ]
 
 
 # ---------------------------------------------------------------------------
