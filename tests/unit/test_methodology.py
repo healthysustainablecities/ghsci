@@ -133,5 +133,15 @@ def test_legacy_v4_16_is_legacy_v0_plus_the_rules_aligned_so_far() -> None:
         "version": "legacy_v4_16",
         "population_border_cells": "whole",
         "population_density_integer": True,
+        "region_buffer_quad_segs": 8,
     }
     assert resolve_methodology("v1").population_border_cells == "share"
+    # The street-network fields hold ghsci's own behaviour in every version until
+    # the step that gives each a reader flips legacy_v4_16's.
+    for version in ("legacy_v0", "v1", "legacy_v4_16"):
+        policy = resolve_methodology(version)
+        assert policy.network_construction == "bidirectional"
+        assert policy.network_dangle_prune_fraction is None
+        assert policy.intersection_candidates == "stored_street_count"
+    assert resolve_methodology("legacy_v0").region_buffer_quad_segs == 16
+    assert resolve_methodology("v1").region_buffer_quad_segs == 16

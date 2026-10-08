@@ -14,7 +14,7 @@ slugs. Indicator computation is a separate ``indicator_computation`` run resolve
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, ConfigDict
 
@@ -32,11 +32,15 @@ from ghsci.orchestration.resolver.source_canonicalization import (
     StaticApplyConfigResult,
     validate_static_apply_config,
 )
+from ghsci.roi._geometry import DEFAULT_BUFFER_QUAD_SEGS
 from ghsci.settings.project_config import ProjectConfig
 from ghsci.settings.region import RegionFromBounds
 from ghsci.storage.errors import UnresolvableConfigError
 from ghsci.storage.ids import DataSourceId
 from ghsci.storage.interfaces.backend import ProjectBackend
+
+if TYPE_CHECKING:
+    from ghsci.indicators.methodology import MethodologyPolicy
 
 # Apply-window GTFS knobs taken from the FIRST entry's params (v1 uses one
 # GtfsLoader invocation across every feed); a divergent value on entries 2..N
@@ -169,6 +173,7 @@ def _shape_apply_args(
     network_builder_backend: str | None,
 ) -> ResolvedApplyArgs:
     """Pure: ``(config, provisioned ids, canonical params) → ResolvedApplyArgs``."""
+    from ghsci.indicators.methodology import resolve_methodology
     from ghsci.settings.region import RegionFromFile as _RegionFromFile
     from ghsci.settings.region import RegionFromGeoJSON as _RegionFromGeoJSON
     from ghsci.settings.region import RegionFromPlace as _RegionFromPlace
@@ -186,6 +191,9 @@ def _shape_apply_args(
     )
 
     ft = provisioned.feature_type_ids
+    # The project's science version, resolved once for the whole chain: the region's
+    # buffer corners here, the loader-side shape policies in ``_shape_osm_chain``.
+    policy = resolve_methodology(getattr(project_config, "methodology", "legacy_v0"))
 
     # ---- RasterGrid (population) params ---------------------------
     pop_params = dict(static_config.canonical_pop_params)
@@ -291,8 +299,14 @@ def _shape_apply_args(
     # would NOT mean "no buffer"). Only forward a buffer_crs when actually
     # buffering and a metric CRS is set.
     region_params["buffer_m"] = project_config.region.buffer_m
-    if project_config.region.buffer_m > 0 and project_config.metric_crs is not None:
-        region_params["buffer_crs"] = project_config.metric_crs.id
+    if project_config.region.buffer_m > 0:
+        if project_config.metric_crs is not None:
+            region_params["buffer_crs"] = project_config.metric_crs.id
+        # The corner shape follows the project's science version. Forwarded only when
+        # it is not the loader's default, so every other project's region params stay
+        # as they were.
+        if policy.region_buffer_quad_segs != DEFAULT_BUFFER_QUAD_SEGS:
+            region_params["buffer_quad_segs"] = policy.region_buffer_quad_segs
 
     acquisition_region_record_ref = (
         REGION_BUFFERED_SOURCE_RECORD_REF
@@ -316,6 +330,7 @@ def _shape_apply_args(
         project_config,
         provisioned,
         static_config,
+        policy=policy,
         loader_classes=loader_classes,
         params_by_role=params_by_role,
         gtfs_cache_dir=gtfs_cache_dir,
@@ -349,6 +364,7 @@ def _shape_osm_chain(
     provisioned: Provisioned,
     static_config: StaticApplyConfigResult,
     *,
+    policy: MethodologyPolicy,
     loader_classes: list[type],
     params_by_role: dict[str, dict[str, Any]],
     gtfs_cache_dir: Any | None = None,
@@ -396,12 +412,9 @@ def _shape_osm_chain(
     # ``metric_crs`` — no baked-in EPSG:3857). The network always consumes the
     # fingerprinted raw PBF produced by OsmLoader.
     sn = project_config.street_network
-    # The project's science version decides the loader-side shape policies
-    # (component retention, AOI truncation, junction dedup). Resolver-owned
-    # keys, spread after the typed sections so they always win.
-    from ghsci.indicators.methodology import resolve_methodology
-
-    policy = resolve_methodology(getattr(project_config, "methodology", "legacy_v0"))
+    # ``policy`` (the project's science version) decides the loader-side shape
+    # policies (component retention, AOI truncation, junction dedup).
+    # Resolver-owned keys, spread after the typed sections so they always win.
     params_by_role["network"] = {
         "feature_type_id": str(ft["network"]),
         "region_record_ref": acquisition_region_record_ref,

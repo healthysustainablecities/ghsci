@@ -29,6 +29,12 @@ from shapely.geometry.polygon import orient
 # module is a leaf both ``settings`` and ``loaders`` import — no import cycle.
 LEGACY_STUDY_BUFFER_M: float = 1600.0
 
+# Segments per quarter circle of a buffer's rounded corners: shapely's default, which
+# every buffer here has always used. PostGIS's ``ST_Buffer`` draws 8, so legacy GHSCI's
+# buffered study region (and the network cut from it) differs from ours at its edge;
+# ``legacy_v4_16`` asks for 8 (``buffer_polygon(..., quad_segs=8)``).
+DEFAULT_BUFFER_QUAD_SEGS: int = 16
+
 
 @lru_cache(maxsize=1)
 def _geod() -> Any:
@@ -663,12 +669,19 @@ def resolve_metric_crs(geom: Any, configured: str | None) -> str:
     return configured
 
 
-def buffer_polygon(geom: Any, distance_m: float, *, crs: str | None = None) -> Any:
+def buffer_polygon(
+    geom: Any,
+    distance_m: float,
+    *,
+    crs: str | None = None,
+    quad_segs: int = DEFAULT_BUFFER_QUAD_SEGS,
+) -> Any:
     """Buffer an EPSG:4326 polygon by ``distance_m`` metres; return EPSG:4326.
 
     The buffer is computed in a projected **metric** CRS (``crs``; auto-picked
     UTM zone from the centroid when ``None``) so the distance is true metres,
-    then reprojected back to EPSG:4326. ``distance_m <= 0`` is a no-op.
+    then reprojected back to EPSG:4326. ``distance_m <= 0`` is a no-op. Rounded
+    corners get ``quad_segs`` segments per quarter circle.
 
     Standard edge-effect-mitigation buffer (cf. legacy ``ST_Buffer`` in the
     projected CRS, OSMnx ``buffer_dist``).
@@ -680,7 +693,7 @@ def buffer_polygon(geom: Any, distance_m: float, *, crs: str | None = None) -> A
     metric_crs = resolve_metric_crs(geom, crs)
     to_metric = _transformer("EPSG:4326", metric_crs)
     buffered_metric = shapely.ops.transform(to_metric.transform, geom).buffer(
-        distance_m
+        distance_m, quad_segs=quad_segs
     )
     buffered = reproject_to_4326(buffered_metric, metric_crs)
     buffered = coerce_to_polygonal(buffered, context="buffered region")

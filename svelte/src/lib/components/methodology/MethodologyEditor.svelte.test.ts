@@ -68,6 +68,15 @@ test('choosing legacy GHSCI 4.16 sets the method and lists what legacy figures a
 	await expect
 		.element(steps.getByRole('link', { name: 'Aggregation' }))
 		.toHaveAttribute('href', '/projects/p-test/settings/aggregation');
+
+	// What the version already does is written for someone comparing figures: no code names.
+	await expect
+		.element(screen.getByText(/So far it counts/))
+		.toMatchTextContent(/with the corner shape legacy GHSCI used/);
+	const text = screen.container.textContent ?? '';
+	for (const jargon of ['quad_segs', 'PostGIS', 'ST_Buffer', 'segments', 'border_cells']) {
+		expect(text).not.toContain(jargon);
+	}
 });
 
 test('the steps already done read as done', async () => {
