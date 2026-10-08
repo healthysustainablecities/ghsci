@@ -698,3 +698,72 @@ difference in how a region is counted, not in which nodes are intersections.
 A measurement showing that the recount's loss of junctions at the cut moves a published
 indicator materially would argue for the stored count in a reviewed method (`v1`), never in
 `legacy_v4_16`.
+
+## Walking sample points follow legacy's origin rules
+
+**What we do.** Under `legacy_v4_16` the pedestrian sample points (the origins every access
+indicator starts from) are made as legacy GHSCI makes them (`_07_locate_origins_destinations`),
+by three methodology fields the resolver hands to the sample point loader:
+- `dedup_junctions` is on. Where several streets meet, each starts a point at the junction;
+  legacy keeps one (`DELETE ... WHERE st_equals(a.geom, b.geom)`). `v1` already does this;
+  `legacy_v0` does not, and the project setting `sample_points.dedup_coincident` is overruled
+  by the methodology in all three, as it was.
+- `origin_excluded_highways` is `("trunk", "trunk_link")`. Legacy places no point on a street
+  whose OSM `highway` is exactly one of those values (`WHERE highway NOT IN ('trunk',
+  'trunk_link')`). The test is on the whole text: a street OSMnx tagged with several kinds
+  (`residential|trunk`) is kept, which is what legacy's string comparison does. The network
+  artifact built by the legacy fold now carries a `highway` column for this (sorted,
+  `|`-joined, so it is the same on every run); the loader refuses to run without it when the
+  list is not empty. The points are masked, not cut with their edges, so the walk counter and
+  the ids of the other points do not move, and the mask comes before the dedup (legacy never
+  creates those points, so one cannot take the place of a neighbouring street's).
+- `origin_integer_offsets` is on. Legacy stores each point's distance to its street's two end
+  nodes in integer columns (`ST_Length(...)::int`); ours are rounded half to even, as
+  PostgreSQL rounds a double. These are the distances the access distances start from, so a
+  destination exactly at a threshold can fall either side.
+
+**Why.** These are the rules that decide which points exist and where their distance starts,
+and legacy's access results are computed from them. Without them ghsci has 32,951 origins in
+Las Palmas against legacy's 26,743.
+
+**The alternative.** Keep origins on trunk roads. A trunk road is a road for vehicles, but in
+a city the carriageway is often the street (a boulevard tagged `trunk`, its pavement mapped as
+part of it, no separate footway), so leaving it out removes real walkable streets: here 129
+street segments and 707 places. Whole-metre distances throw away precision for no gain in
+accuracy. A reviewed method would keep both; legacy does neither, and the parity version exists
+to say what legacy says.
+
+**Evidence.** Las Palmas 2025 under `legacy_v4_16`, the whole workflow through the resolver and
+the loader as shipped, against legacy's `urban_sample_points`
+(`harness/s1_8_origins.py` and `harness/s1_8_gate.sh` in the parity workspace):
+- 32,951 origins before the change, 26,901 after, 26,743 in legacy. Of the 6,050 that go, 707
+  sit only on trunk streets (every one within 1.4 mm of a legacy `trunk` or `trunk_link`
+  edge) and the other 5,343 are copies of a point that stays;
+- every legacy origin but five has a ghsci origin within 5 mm, and the other way round for all
+  but 163. The 163 (and the five) are the open-space difference, which this change does not
+  touch (parity plan SP-3, a later step): ghsci excludes origins inside public open space,
+  legacy inside every area of open space. 151 of the 163 are inside a legacy area, the other 12
+  lie within 1.4 mm of its boundary, where legacy's `ST_Intersects` and ghsci's reprojected
+  polygon disagree by millimetres; the five legacy origins ghsci lacks lie within 5 mm of
+  ghsci's public surface;
+- no two ghsci origins are at the same place, and the one pair closer than a millimetre without
+  being equal is also in legacy. Our dedup rounds to the millimetre, legacy's compares exactly;
+  they agree here, but a pair a few micrometres apart would be merged by ours and kept by
+  legacy;
+- every stored distance is a whole number. For the 19,080 origins that are not at a node and
+  not on a loop, the (node, metres) pairs equal legacy's on all of them; for the 7,483 at a
+  node, the coincident node and its zero distance agree;
+- against the same project before the change no origin appears, and `legacy_v0` and `v1` are
+  byte for byte what they were (network artifacts) with the same results.
+
+**Not reproduced.** On a street that starts and ends at one node (a loop; 175 origins in Las
+Palmas), legacy locates that node at the start or at the end of the line, and which one is decided
+by differences of 1 to 5 nm between its node table and its edge table. So a point 30 m along a
+247 m loop is 30 m or 217 m from "its" node, loop by loop: legacy measured from the start for 99 of
+the 175 origins and from the end for 76. That is noise, not a rule, and it cannot be reproduced;
+ghsci measures from the start, which is also what shapely does, so those 76 differ.
+
+**What would change our mind.** Dropping legacy parity would remove the reason for the three
+rules. A comparison showing that trunk exclusion removes walkable streets in the cities this
+method is used for would argue for keeping those origins in a reviewed method (`v1`), never in
+`legacy_v4_16`.

@@ -137,6 +137,9 @@ def test_legacy_v4_16_is_legacy_v0_plus_the_rules_aligned_so_far() -> None:
         "network_dangle_prune_fraction": 0.5,
         "intersection_candidates": "recounted_degree",
         "region_buffer_quad_segs": 8,
+        "dedup_junctions": True,
+        "origin_excluded_highways": ("trunk", "trunk_link"),
+        "origin_integer_offsets": True,
     }
     assert resolve_methodology("v1").population_border_cells == "share"
     # ghsci's own street-network build and intersection rule in every other version.
@@ -147,6 +150,19 @@ def test_legacy_v4_16_is_legacy_v0_plus_the_rules_aligned_so_far() -> None:
         assert policy.intersection_candidates == "stored_street_count"
     assert resolve_methodology("legacy_v0").region_buffer_quad_segs == 16
     assert resolve_methodology("v1").region_buffer_quad_segs == 16
+    # Origins on every street, at the exact distance, in every other version.
+    for version in ("legacy_v0", "v1"):
+        policy = resolve_methodology(version)
+        assert policy.origin_excluded_highways == ()
+        assert policy.origin_integer_offsets is False
+
+
+def test_trunk_origins_are_excluded_only_where_the_network_records_highways() -> None:
+    """The exclusion reads the ``highway`` column, which only the legacy fold writes."""
+    for version in ("legacy_v0", "v1", "legacy_v4_16"):
+        policy = resolve_methodology(version)
+        if policy.origin_excluded_highways:
+            assert policy.network_construction == "legacy_directed_fold", version
 
 
 def test_no_policy_row_prunes_or_recounts_without_the_fold() -> None:

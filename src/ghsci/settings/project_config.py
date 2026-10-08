@@ -119,8 +119,11 @@ class ProjectConfig(BaseModel):
     counts border cells whole, its density is a whole number, its acquisition
     buffer has 8 segments per quarter circle, its street network is built
     the way legacy built it (a directed OSMnx read folded into one edge per
-    street, with short dead ends dropped), and its intersections are the nodes
-    with at least two streets left after that, all as in legacy.
+    street, with short dead ends dropped), its intersections are the nodes
+    with at least two streets left after that, and its walking sample points
+    are placed as legacy places them (one where several streets meet, none on
+    trunk roads, distances to the end nodes as legacy stores them), all as in
+    legacy.
     ``legacy_v0`` reproduces ghsci's pre-review pipeline exactly (the default
     until 2026-10) and is frozen by parity fixtures. ``v1`` switches on the
     reviewed corrections (symmetric charged connectors with a snap cap, offset

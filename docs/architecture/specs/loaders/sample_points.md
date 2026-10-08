@@ -11,7 +11,7 @@ produces_relationship_kinds: [spatial_containment]
 produces_observation_keys: []
 parameters_model: SamplePointLoaderParams
 parameters_fields:
-  [analysis_region_record_ref, clip_to_grid_cells, dedup_coincident, exclude_open_space, feature_type_id, grid_crs, interval_m, origin_model, origin_pop_threshold, region_record_ref, source_record_ref_prefix]
+  [analysis_region_record_ref, clip_to_grid_cells, dedup_coincident, exclude_highways, exclude_open_space, feature_type_id, grid_crs, integer_offsets, interval_m, origin_model, origin_pop_threshold, region_record_ref, source_record_ref_prefix]
 expectation_set: SamplePointExpectations
 expectation_fields:
   [expected_min_features, expected_min_observations, expected_min_relationships]
@@ -69,6 +69,8 @@ these features:
 | `source_record_ref_prefix` | `str` | `sp` | — | Prefix for synthesized `source_record_ref` values — a zero-padded point index is appended (`sp_00000123`). |
 | `clip_to_grid_cells` | `bool` | `False` | — | When `True`, emit only sample points that fall inside at least one grid cell. When `False` (default), emit every point along every edge regardless of grid_cell coverage. |
 | `dedup_coincident` | `bool` | `False` | — | When `True`, drop geometrically-coincident sample points (the duplicate points emitted where several edges share a start node). GHSCI v0 behaviour (`_07`'s `DELETE … st_equals`); opt-in so the modern default keeps every interpolated point. |
+| `exclude_highways` | `tuple[str, ...]` | `()` | — | OSM `highway` values on which no sample point is placed (legacy `_07`: `WHERE highway NOT IN ('trunk','trunk_link')`). Matched against the edge's whole `highway` text, so a street tagged with several kinds (`residential\|trunk`) is kept. A mask on the walk, applied after the analysis clip and before the dedup, so the point counter does not move and an excluded point cannot shadow a neighbour's. Needs the network artifact's `highway` column (written by the legacy fold build); raises without it. Resolver-owned from the methodology (`origin_excluded_highways`); left out of the dump while empty. |
+| `integer_offsets` | `bool` | `False` | — | When `True`, round `n1_distance` and `n2_distance` to whole metres, half to even (legacy `_07`: `ST_Length(...)::int`). Resolver-owned from the methodology (`origin_integer_offsets`); left out of the dump while `False`. |
 | `exclude_open_space` | `bool` | `False` | — | When `True`, drop sample points whose geometry intersects an upstream `open_space` feature (points along paths *through* parks are not residential origins). GHSCI v0 behaviour (`_07`'s `DELETE … USING open_space_areas … ST_Intersects`), evaluated against v2's **public** open-space surface (legacy's table also carries not-public/linear branches — measured immaterial). Applied after dedup (the legacy sequence), boundary-inclusive `intersects`. Raises when enabled without the `open_space` upstream in the chain. |
 | `origin_pop_threshold` | `Threshold` | `{enabled:false}` (param-model **and** `SamplePointsConfig`) | — | Drop pedestrian samples whose containing grid cell holds fewer than `value` people (compared against `round(cell_population)`). Applied in the ingestion **Filter phase** for both pedestrian sample models (legacy `pop_min_threshold`). It never filters generic grid accessibility. **Off by default** since 2026-09-11 — accessibility is a property of location, not of habitation; the packaged Las Palmas example opts in to reproduce the published v0 origin set. Advanced setting. |
 

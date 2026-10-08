@@ -163,6 +163,36 @@ class MethodologyPolicy:
     ``ST_Buffer``, which legacy GHSCI used (``_01``), draws 8. The two polygons
     differ by 0.12 % of their area in Las Palmas, and the 16-segment one reaches
     network nodes at its edge that legacy never had. Legacy parity only."""
+    origin_excluded_highways: tuple[str, ...]
+    """OSM ``highway`` values on which no pedestrian sample point is placed.
+
+    Legacy GHSCI leaves motorway-class roads without origins: ``_07`` drops every
+    sample point whose edge has ``highway`` exactly ``trunk`` or ``trunk_link``
+    (a street OSM tags with several values, say ``["trunk", "residential"]``, is
+    kept, since the test is on the whole value). ``()`` places points on every
+    street. Needs the network's ``highway`` column, which the network loader
+    writes under ``network_construction`` ``"legacy_directed_fold"``; the sample
+    point loader refuses to run without it when this is not empty. Legacy parity
+    only: people do not walk the roadway of a trunk road, but they cross it and
+    live beside it, and a footway mapped as a separate way is already a street of
+    its own.
+
+    Read by the resolver, which hands it to the sample point loader as
+    ``exclude_highways``; ``legacy_v4_16`` sets it to ``("trunk", "trunk_link")``."""
+    origin_integer_offsets: bool
+    """Round each sample point's distances to its two end nodes (``n1_distance``,
+    ``n2_distance``, which the access distances start from) to whole metres, as
+    legacy GHSCI stores them in integer columns (``_07``: ``ST_Length(...)::int``).
+    With ``False`` they are the distances along the street as they come. Rounding
+    is half to even (PostgreSQL ``::int`` on a double). Legacy parity only: it
+    shifts a point's access distance by up to 1 m, which matters only for a
+    destination right at a threshold. Not reproduced: on a street that starts and
+    ends at one node (a loop) legacy locates that node at the start or at the end of
+    the line according to nanometre differences between its tables, so a point on a
+    loop can have a different distance there (76 of Las Palmas's 26,743 origins).
+
+    Read by the resolver, which hands it to the sample point loader as
+    ``integer_offsets``; ``legacy_v4_16`` sets it."""
 
 
 _POLICIES: dict[str, MethodologyPolicy] = {
@@ -185,6 +215,8 @@ _POLICIES: dict[str, MethodologyPolicy] = {
         network_dangle_prune_fraction=None,
         intersection_candidates="stored_street_count",
         region_buffer_quad_segs=16,
+        origin_excluded_highways=(),
+        origin_integer_offsets=False,
     ),
     "v1": MethodologyPolicy(
         version="v1",
@@ -220,6 +252,8 @@ _POLICIES: dict[str, MethodologyPolicy] = {
         network_dangle_prune_fraction=None,
         intersection_candidates="stored_street_count",
         region_buffer_quad_segs=16,
+        origin_excluded_highways=(),
+        origin_integer_offsets=False,
     ),
     # Legacy GHSCI 4.16, built from legacy_v0 one measured rule at a time (see the
     # module docstring). Aligned so far: the region's population counts border
@@ -227,7 +261,9 @@ _POLICIES: dict[str, MethodologyPolicy] = {
     # drawn with PostGIS's 8 segments per quarter circle, and the street network is
     # built the way legacy built it (a directed read folded into one edge per
     # street, dead ends under half the sample interval dropped), and an
-    # intersection is a node with at least two streets left after that.
+    # intersection is a node with at least two streets left after that. Origins
+    # follow legacy's rules too: one point where several streets meet, none on
+    # trunk roads, and distances to the end nodes in whole metres.
     "legacy_v4_16": MethodologyPolicy(
         version="legacy_v4_16",
         connector_charging=False,
@@ -235,7 +271,7 @@ _POLICIES: dict[str, MethodologyPolicy] = {
         max_snap_m=None,
         component_min_nodes=None,
         edge_intersection_truncation=False,
-        dedup_junctions=False,
+        dedup_junctions=True,
         gtfs_coverage_gate=None,
         entrance_first=False,
         all_origin_grid=False,
@@ -247,6 +283,8 @@ _POLICIES: dict[str, MethodologyPolicy] = {
         network_dangle_prune_fraction=0.5,
         intersection_candidates="recounted_degree",
         region_buffer_quad_segs=8,
+        origin_excluded_highways=("trunk", "trunk_link"),
+        origin_integer_offsets=True,
     ),
 }
 
