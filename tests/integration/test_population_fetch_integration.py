@@ -50,6 +50,10 @@ def test_population_fetch_vectorizes_population(tmp_path: Path, preset: str) -> 
             region=RegionFromBounds(bbox=(-15.47, 28.06, -15.37, 28.18)),
             population=pop,
             osm=make_osm_source(),
+            # The factory's metric CRS (UTM 33N) suits its own default bbox, not
+            # Gran Canaria (UTM 28N): unset, as a new project leaves it, the
+            # backend picks the local zone.
+            metric_crs=None,
         )
         args = resolve_apply_args(cfg, pb, population_cache_dir=tmp_path / "popcache")
 
