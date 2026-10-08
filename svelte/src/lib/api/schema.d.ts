@@ -338,7 +338,7 @@ export interface paths {
         post?: never;
         /**
          * Revoke Invite
-         * @description No ``require_recent_mfa``, deliberately, and the asymmetry is a decision.
+         * @description No ``require_recent_admin``, deliberately, and the asymmetry is a decision.
          *
          *     Revoking only REMOVES access. A walked-away session can lock people out
          *     with it, which is recoverable; it cannot let anybody in. Resend mints a
@@ -4052,7 +4052,7 @@ export interface components {
         };
         /**
          * StorageUsage
-         * @description Disk footprint per category — powers Settings → Maintenance "Storage".
+         * @description Disk footprint per category — powers Admin › System "Storage".
          */
         StorageUsage: {
             /** Categories */

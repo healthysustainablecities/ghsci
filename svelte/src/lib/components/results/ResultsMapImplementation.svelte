@@ -453,8 +453,8 @@
 			>
 				<!-- One surface. A CircleLayer branch for `sample_point` lived here while
 					 points were paintable; that grain is a compute intermediate now, so the
-					 fork had no reachable second arm. The Explore view still renders points —
-					 that is a different surface with its own generic circle path. -->
+					 fork had no reachable second arm. The input layers still render points —
+					 that is a different surface (`ManifestLayers`) with its own generic circle path. -->
 				<FillLayer
 					id={`${SRC}:fill`}
 					sourceLayer={grain}

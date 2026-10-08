@@ -51,7 +51,7 @@ function migrate(parsed: LegacyPrefs): MapPrefs {
 }
 
 export class PreferencesStore {
-	/** The live preferences. Components read these directly; the Explore layers
+	/** The live preferences. Components read these directly; the map's layers
 	 *  derive their MapLibre paint from them, so edits apply to the map live. */
 	prefs = $state<MapPrefs>({ ...DEFAULT_PREFS, layers: {} });
 
@@ -76,7 +76,7 @@ export class PreferencesStore {
 	}
 
 	/** Patch the global choropleth classification (method and/or class count).
-	 *  Applies to every choropleth (Explore + Results) unless a per-layer override
+	 *  Applies to every choropleth unless a per-layer override
 	 *  narrows it; classification is computed client-side, so this repaints live. */
 	setClassification(patch: Partial<MapPrefs['classification']>): void {
 		this.prefs.classification = { ...this.prefs.classification, ...patch };

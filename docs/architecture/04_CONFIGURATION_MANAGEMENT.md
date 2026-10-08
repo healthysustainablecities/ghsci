@@ -30,44 +30,63 @@ The legacy GHSCI mixes these. A legacy region YAML carries indicator catalog met
 
 ```text
 DeploymentConfig (Pydantic BaseSettings; env prefix `GHSCI_`,
-                  nested delimiter `__`; e.g. GHSCI_SERVER__PORT=8000)
+                  nested delimiter `__`; e.g. GHSCI_SERVER__ENABLE_DOCS=false)
+
+  edition                            str                 = "community" # "server" defaults storage to postgres
 
   storage: StorageSettings
-    backend                          Literal["duckdb"]   = "duckdb"  # postgres in v2
+    backend                          str                 = "duckdb"  # adapter registry name; "postgres" in the server edition
+    dsn / app_dsn                    SecretStr | None    = None      # server-backed adapter only
+    schema_name                      str                 = "ghsci"   # server-backed adapter only
+    pool                             ConnectionPoolSettings          # min 1, max 10, timeouts; server-backed only
     data_dir                         Path                = "data"    # single storage root
     global_db_path                   Path                = "data/global.duckdb"   # derives from data_dir if unset
     project_db_dir                   Path                = "data/projects"        # derives from data_dir if unset
     uploads_dir                      Path | None         = None      # upload sandbox; required for prod
     uploads_max_size_bytes           int                 = 1073741824 # 1 GiB cap per upload
     allow_unrestricted_uploads       bool                = False     # explicit opt-out of the sandbox (dev only)
+    geometry_shredding_min_rows      int                 = -1
+    auth_db_path                     Path | None         = None      # derives from data_dir if unset
+
+  queue: QueueSettings
+    backend                          str                 = "local"   # crash-isolated subprocesses of the API
 
   executor: ExecutorSettings
     cpu_workers                      int                 = max(1, cpu_count - 1)
+    max_concurrent_applies           int                 = 3
+    worker_memory_limit_bytes        int                 = 25769803776 # 24 GiB; 0 disables
+    host_memory_reserve_bytes        int                 = 2147483648  # 2 GiB for API/OS
+    worker_scratch_limit_bytes       int                 = 42949672960 # 40 GiB; 0 disables
+    resource_poll_interval_s         float               = 2.0
+    network_backend_rollout_mode     Literal["configured", "legacy_osmnx_xml", "columnar_v1"] = "configured"
+    indicator_workers                int                 = 1
+    run_timeout_s                    int                 = 7200
+    statement_timeout_s              int                 = 1800
     reconcile_orphaned_at_startup    bool                = True # stale-row reconciliation on boot
+    apply_in_subprocess              bool                = True
+    admission_marker_path            Path | None         = None
 
-  server: ServerSettings
-    host                             str                 = "0.0.0.0"
-    port                             int                 = 8000
-    timeout_keep_alive_s             int                 = 2
-    timeout_graceful_shutdown_s      int                 = 10
-    request_timeout_default_s        int                 = 30
+  server: ServerSettings             # bind address/port are uvicorn's --host/--port, not settings
     body_size_limit_mb               int                 = 10
+    db_max_pending_requests          int                 = 16
+    db_admission_timeout_s           float               = 2.0
+    db_max_concurrent_execution      int                 = 8
+    enable_docs                      bool                = True  # set False on any reachable host
+    frontend_dir                     Path | None         = None
+    serve_frontend                   bool                = False
 
   cors: CorsSettings
-    allow_origins                    list[str]           = ["*"]   # v2 multi-tenant restricts
+    allow_origins                    list[str]           = []    # same-origin SPA needs no CORS grant
     allow_credentials                bool                = False
     max_age_s                        int                 = 86400
 
   lineage: LineageSettings           # OpenLineage emission
     transport                        Literal["file", "http"] = "file"
     file_path                        Path | None         = "<storage.data_dir>/logs/openlineage"
-                                                                  # (per ingestion_run +
-                                                                  # per indicator_result_set);
-                                                                  # off by default for
-                                                                  # single-machine deploys
-                                                                  # since no consumer exists.
-                                                                  # Run-level events always
-                                                                  # emit regardless.
+
+  logging: LoggingSettings
+    format                           Literal["json", "text"] = "json"
+    level                            Literal["DEBUG", …, "CRITICAL"] = "INFO"
 
   geocoding: GeocodingSettings       # RegionLoader kind="place" (Nominatim)
     provider                         Literal["nominatim"] = "nominatim"
@@ -81,6 +100,7 @@ DeploymentConfig (Pydantic BaseSettings; env prefix `GHSCI_`,
   cache: CacheSettings               # server-side caching (cachelib) — see CACHING.md
     enabled                          bool                = True   # global kill-switch
     dir                              Path                = "data/cache"  # derives from data_dir if unset
+    loader_max_bytes                 int                 = 21474836480 # 20 GiB loader source cache
     geocoding                        {backend,ttl_s,threshold} = {file, 7d, 2048}  # Nominatim policy
     region_preview                   {backend,ttl_s,threshold} = {file, 30d, 2048}
     map_tiles                        {backend,ttl_s,threshold} = {file, 7d, 256}
@@ -90,18 +110,30 @@ DeploymentConfig (Pydantic BaseSettings; env prefix `GHSCI_`,
     pmtiles_enabled                  bool                = True
     tippecanoe_path                  str                 = "tippecanoe"
     materialization_timeout_s        int                 = 600
+    snapshots_enabled                bool                = True
+    snapshot_retention               int                 = 2
 
   gtfs: GtfsSettings                 # public-transport (GTFS) service-fetch keys
     transitland_api_key              str | None          = None   # GHSCI_GTFS__TRANSITLAND_API_KEY;
                                                                   # absent ⇒ Transitland provider disabled
                                                                   # (discovery returns "configure a key");
                                                                   # the Mobility Database provider is keyless.
+
+  auth: AuthSettings                 # multi-user authentication — see 21_MULTI_USER.md
+    mode                             Literal["disabled", "bootstrap", "enforced"] = "disabled"
+    …                                                             # secret, session, invite and rate-limit knobs
+
+  mail: MailSettings                 # invitation mail
+    mode                             Literal["manual", "smtp"] = "manual"
+    …                                                             # SMTP transport, host, credentials
 ```
 
 Loaded once at process start from environment variables (`pydantic-settings`).
-v1 ships only the sections it consumes (`cache` is now wired — see
-[`CACHING.md`](CACHING.md)); `log` / `ui` / `auth` are re-introduced when
-actually wired (v2 auth, etc.).
+Every field, with its type, default and environment variable, is in
+[`CONFIGURATION_REFERENCE.md`](CONFIGURATION_REFERENCE.md) §4. There is no `ui`
+section. A setting the project retired is dropped on read rather than refused
+(`_RETIRED_SETTINGS` in `settings/deployment.py`), so a stale `.env` key cannot
+stop the API.
 
 #### App catalog API endpoints (Layer A2)
 
@@ -171,8 +203,8 @@ When a project doesn't override a default, the catalog default is used. When a p
 
 | Sub-model | Implemented in | Notes |
 |---|---|---|
-| `name`, `codename`, `description`, `region`, `metric_crs`, `default_source_crs`, `target_year`, `country`, `sources`, `documentation`, `policy_review_path`, `timezone` | **implemented** | The fields needed to validate, snapshot, and apply. `default_source_crs` is only a fallback for CRS-less source files; it is not a project CRS. The acquisition buffer lives on the region as `region.buffer_m` (the legacy `study_buffer`). |
-| `street_network: StreetNetworkConfig` | **implemented** (slice 1/2b) | Travel-mode `profile` + `pedestrian_sample_model` + topology + reader. Generic accessibility uses grid-derived origins; the sample model applies only to pedestrian walkability. |
+| `name`, `codename`, `description`, `region`, `metric_crs`, `default_source_crs`, `target_year`, `country`, `sources`, `documentation` | **implemented** | The fields needed to validate, snapshot, and apply. `default_source_crs` is only a fallback for CRS-less source files; it is not a project CRS. The acquisition buffer lives on the region as `region.buffer_m` (the legacy `study_buffer`). |
+| `street_network: StreetNetworkConfig` | **implemented** (slice 1/2b) | Travel-mode `profile` + `pedestrian_sample_model` + topology + construction backend. Generic accessibility uses grid-derived origins; the sample model applies only to pedestrian walkability. |
 | `sample_points`, `poi`, `open_space` (typed sections) | **implemented** (fast-follow) | The OSM-derived accessibility-pipeline *loader* knobs (see `accessibility.py`). `sample_points`/`poi` replace the former `sources.{sample_points,poi}_overrides` dicts. Open space keeps its fixed-legacy *definition* (the old `open_space_overrides` taxonomy section stays dropped) but exposes the operator-facing area filter `open_space.threshold`. The per-layer ingestion filters are `Threshold` value-objects applied in the loader Filter phase (`05_DATA_PIPELINE.md`): `sample_points.origin_pop_threshold` (off by default since 2026-09-11) and `open_space.threshold` are typed (`x-ui`-hintable) fields; the population filter rides on the untyped source `params` dict at `sources.population.params.threshold` (off by default — the grid stays complete). |
 | `indicators: IndicatorSettings` | **implemented** | Per-indicator method/parameter configuration (`overrides` + `disabled`). Accessibility routing radius, density buffer, sample-point snap, and access-score thresholds live here as per-slug overrides. Indicator *selection* is still resolver-driven (auto-schedules the catalog; 44/45 when `sources.osm` is set). |
 | `reports: ReportSelection` (and `LanguageContext`, `ProjectImage`) | planned (M12) | Lands with the `@report` decorator + multilingual rendering. |
@@ -201,7 +233,7 @@ ProjectConfig
   # ---- Processing config (typed top-level sections; IMPLEMENTED) ----
   aggregation               AggregationConfig   = CanonicalGridAggregation(method="canonical")  # the analysis lattice (discriminated union: canonical g1 ladder 100/200/500/1000 m (the default, ADR 0009) | metric_regular custom fishnet | raster_pixels legacy-parity; a zones variant is the planned custom-aggregation surface)
   population                PopulationConfig    = PopulationConfig()     # population value knobs (round_value + map display threshold)
-  street_network            StreetNetworkConfig = StreetNetworkConfig()  # travel-mode profile, origin model, topology, reader
+  street_network            StreetNetworkConfig = StreetNetworkConfig()  # travel-mode profile, origin model, topology, construction backend
   sample_points             SamplePointsConfig  = SamplePointsConfig()   # origin sampling (interval_m, clip_to_grid_cells)
   indicators                IndicatorSettings   = IndicatorSettings()    # per-indicator overrides + disabled (routing radius, density buffer now live here as per-slug overrides)
   poi                       PoiConfig           = PoiConfig()            # POI destination taxonomy overlays
@@ -656,7 +688,7 @@ The `_kind` suffix on DB columns is the convention because there are multiple "k
 
 When the planner computes an apply (per `12_ORCHESTRATION.md`):
 
-1. Read the snapshot's `ProjectConfig.indicator_selection` → the list of indicator slugs to run.
+1. Schedule every catalog indicator the snapshot's sources can feed, minus `ProjectConfig.indicators.disabled` → the list of indicator slugs to run.
 2. For each slug, look up its declaration in the app catalog (`indicator_definition` row).
 3. Resolve parameters: start from the catalog default; merge the snapshot's per-project overrides (if any).
 4. Resolve loader-config assets: start from the app's default asset (e.g. shipped `osm_destination_definitions.csv`); use a project-supplied override if present.

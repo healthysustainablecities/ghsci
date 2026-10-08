@@ -80,7 +80,7 @@
 		// Result values and layer geometry are content-addressed — by `result_set_id`
 		// and by the `?v=<build version>` on the tile URL — so a new generation is a
 		// new key, not a stale one. Invalidating them here only refetched immutable
-		// bytes. Same omission as the analysis page's `invalidateWorkflowOutputs`.
+		// bytes. Same omission as the workflow controller's `invalidateOutputs`.
 		for (const key of [
 			queryKeys.analysisState(pid),
 			queryKeys.layers(pid),

@@ -58,7 +58,7 @@ const AOI_REGION_STYLE: ResolvedLayerStyle = {
 };
 
 /** Solid boundary line paint. Reuses the shared `linePaint` so the boundary
- *  hover-highlights and zoom-scales exactly like every other Explore line.
+ *  hover-highlights and zoom-scales exactly like every other map line.
  *
  *  `style` is the region's RESOLVED style (override → catalog). It is a parameter
  *  rather than a constant because the region is a layer like any other in the
@@ -85,7 +85,7 @@ export function aoiBufferLinePaint(
 	return { ...aoiRegionLinePaint(zoomScaling, style, theme), 'line-dasharray': BUFFER_DASH };
 }
 
-/** Faint boundary fill — for the region-editor preview's filled look. The Explore
+/** Faint boundary fill — for the region-editor preview's filled look. The Analysis
  *  map draws outlines only (a filled region would obscure the layers under it). */
 export const AOI_FILL_OPACITY = 0.12;
 export function aoiRegionFillPaint() {

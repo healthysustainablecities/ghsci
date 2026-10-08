@@ -89,7 +89,7 @@ is absent, malformed, or insufficient.
 | `apply_osmnx_simplify` | `bool` | `true` | Apply OSMnx topological simplification. |
 | `builder_backend` | `legacy_osmnx_xml \| columnar_v1` | `columnar_v1` | Explicit construction backend. |
 | `fallback_to_legacy_on_compatibility_error` | `bool` | `false` | Retry legacy only for classified missing-runtime compatibility failures. |
-| `legacy_fold` | `LegacyFoldSpec \| null` | `null` | Build the network the way legacy GHSCI does: a directed OSMnx read folded into an undirected graph, then short dead ends dropped (`dangle_prune_m`). Resolver-owned from the methodology; requires `builder_backend=legacy_osmnx_xml`, `profile=ghsci_pedestrian`, `apply_osmnx_simplify=true` and no `connection_threshold`. Left out of the dump while unset. |
+| `legacy_fold` | `LegacyFoldSpec \| null` | `null` | Build the network the way legacy GHSCI does: a directed OSMnx read folded into an undirected graph, then short dead ends dropped (`dangle_prune_m`). Resolver-owned from the methodology; requires `builder_backend=legacy_osmnx_xml`, and takes any profile, simplification and component threshold (legacy's own network is the fold with the defaults). Left out of the dump while unset. |
 
 Source freshness belongs to the OSM PBF source, not to graph construction.
 Fallback is never permitted for corrupt/incomplete data, empty topology,

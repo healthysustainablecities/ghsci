@@ -20,7 +20,7 @@ GHSCI's frontend, generated TypeScript SDK, Python notebooks, external dashboard
 | Schema source | **Pydantic v2 models in the backend** (single-source-of-truth IDL per `08_INDICATOR_AUTHORING.md`). OpenAPI 3.1 is generated; SDKs are generated; nothing is hand-coded. |
 | Versioning | URL prefix (`/api/v1/`); additive evolution within v1 forever; breaking changes require `/api/v2/`. Same posture as Stripe / GitHub / most public APIs. |
 | Identifiers | **UUIDv7** for newly-issued primary keys (time-sortable, B-tree friendly). UUIDv4 still accepted for backward compatibility with externally-issued IDs. UUIDs serialised as strings (the canonical 36-char hex form). |
-| Date / time | **RFC 3339** (the IETF profile of ISO 8601). UTC always (`2026-05-02T14:30:00Z`). No timezone offsets, no naive datetimes. Project `analysis_timezone` is presentation-only. |
+| Date / time | **RFC 3339** (the IETF profile of ISO 8601). UTC always (`2026-05-02T14:30:00Z`). No timezone offsets, no naive datetimes. There is no project timezone; the browser renders in the viewer's. |
 | Error contract | **RFC 9457 Problem Details for HTTP APIs** (`application/problem+json`). |
 | Pagination | Cursor-based, opaque tokens. RFC 8288 Link headers also emitted as a courtesy. |
 | Filtering / sorting | Closed set per endpoint; flat-equals + range filters; `order=` supports compound ordering. |
@@ -131,7 +131,7 @@ POST /api/v1/runs/{run_id}/cancel
 
 - **Pydantic v2 models** generated from the same models that drive internal contracts. The OpenAPI schema is the authoritative surface.
 - **Snake-case JSON keys** to match the backend Pydantic conventions. The TypeScript SDK is allowed to map to camelCase at the SDK layer if the frontend prefers (configured via `openapi-typescript` options).
-- **ISO 8601 UTC timestamps** for all date-times (`2026-05-02T14:30:00Z`). No tz offsets, no naive datetimes. Project `analysis_timezone` is presentation-only.
+- **ISO 8601 UTC timestamps** for all date-times (`2026-05-02T14:30:00Z`). No tz offsets, no naive datetimes. There is no project timezone; the browser renders in the viewer's.
 - **UUIDs as strings**, not `urn:uuid:…`.
 - **No HATEOAS hypermedia** — clients construct URLs from typed IDs.
 - **Resource envelopes** are bare. We do not wrap responses in `{"data": …, "meta": …}`. Pagination metadata rides in dedicated fields on list responses.

@@ -17,7 +17,7 @@ import type { components } from '#lib/api/schema.js';
 // (`#lib/choropleth/index.js`), computed client-side from the per-feature values.
 export type LayerManifestEntry = components['schemas']['LayerManifestEntry'];
 
-/** The Explore layer manifest: which layers exist, how to fetch + style each.
+/** The layer manifest: which layers exist, how to fetch + style each.
  *  Short stale time; invalidate `['layers', projectId]` after an apply. */
 export function layersManifestQuery(projectId: () => string) {
 	return createQuery(() => ({

@@ -119,7 +119,7 @@ disables loader reuse as well as small server caches; builds fall back to scratc
 - **Disk hygiene** — small cachelib namespaces use TTL/LRU thresholds. Loader
   staging is bounded by orphan cleanup. Catalog-managed Tier-1 payloads are
   LRU-pruned at safe process startup to `cache.loader_max_bytes` (20 GiB by
-  default), are visible in Settings → Maintenance, and can be safely cleared
+  default), are visible in Admin › System, and can be safely cleared
   while no workflow is live.
 - **Stored as dicts** (`model_dump`), rebuilt on read — a model refactor that no longer validates
   is treated as a miss, not a crash.
@@ -143,7 +143,7 @@ calls (then all workers read the shared file cache). For strict 1 req/s, run the
 
 ## Operations
 
-- **Inspect:** Settings → Maintenance or the `cache_sources`,
+- **Inspect:** Admin › System or the `cache_sources`,
   `cache_project_sources`, `cache_artifacts`, `cache_artifact_generations`,
   `cache_artifact_members`, and `cache_leases` tables in `global.sqlite`.
 - **Bust downloaded sources:** use the maintenance endpoint/UI so files and

@@ -1,6 +1,6 @@
 """``/api/v1/system`` endpoints — storage overview + system-wide cleanup.
 
-Settings → Maintenance back-end. Routes stay thin: they resolve the backend +
+Admin › System back-end. Routes stay thin: they resolve the backend +
 (optional) deployment off ``app.state`` and delegate to ``maintenance_service``.
 
 Every mutation refuses with **409** (``ProjectInUseError`` → ``project_in_use_handler``)

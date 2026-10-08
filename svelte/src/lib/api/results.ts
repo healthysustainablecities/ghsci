@@ -1,4 +1,4 @@
-// TanStack Query factory for the Results explorer: the per-feature numeric values
+// TanStack Query factory for the Analysis page's results map: the per-feature numeric values
 // of a computed indicator result_set. The catalog/status listing lives in
 // `indicators.ts`; this is the one call that returns the actual numbers, which the
 // page joins onto the grain's tiled geometry by feature id to paint a

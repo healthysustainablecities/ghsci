@@ -138,7 +138,7 @@ Re-fetching identical content is a no-op; a new hash means a new asset. There is
 ### Raw-zone inventory
 
 `catalog.file_asset` **raw-zone registration is wired**: at ingest time the
-loader runner (`LoaderRunner._record_file_assets`) registers one raw-zone row
+loader runner (`RawAssetRecorder.record`, `loaders/_ingestion.py`) registers one raw-zone row
 per external file the loader read or fetched — sha256, size, format,
 `source_id`, `ingestion_run_id`, and the original filename in
 `metadata_json.original_name`. Two recording paths, matching the loader
@@ -549,7 +549,7 @@ public_open_space|leisure=park OR landuse=recreation_ground OR leisure=garden|po
 | `min_area_m2` | float | Polygons below this area are dropped (computed in the project's `metric_crs`). Empty = no minimum. |
 | `notes` | str | Free text; not consumed by code. |
 
-`osm_open_space.yml` has a parallel structure for the more-complex public-open-space derivation (multi-tag rules with grouping). Schema specified in the loader's Pydantic params model; treated as a versioned loader-config asset.
+Public open space has no such table: its definition is fixed legacy GHSCI and lives in code (`loaders/builtins/_open_space_def.py`), not in a loader-config asset.
 
 ### Multi-step external loader: `GtfsLoader`
 
@@ -663,9 +663,9 @@ Inputs: a `rasterio` dataset and an iterable of `shapely` geometries. Outputs: p
 
 #### Intersection density (no separate `feature_type`)
 
-Intersections are not a distinct `feature_type` in v1. The "intersection density" metric per sample point is computed *inside* the `sp_local_nh_avg_intersection_density` producer by counting in-memory graph **nodes** of degree ≥ 3 reachable within the network neighbourhood (the graph is rebuilt from the `network` sentinel's GeoParquet; there are no per-node feature rows). Adding a typed `intersection` feature_type would be additive in v2 if a downstream consumer ever needs the per-intersection geometry as a first-class object.
+Intersections are not a distinct `feature_type` in v1. The "intersection density" metric per sample point is computed *inside* the `sp_local_nh_avg_intersection_density` producer from the network's node table (read from the `network` sentinel's GeoParquet; there are no per-node feature rows): by default the centroids of OSMnx `consolidate_intersections` clusters at `intersection_count_tolerance_m` (12 m, published GHSCI), or every node of degree ≥ 3 when the tolerance is unset; the methodology's `intersection_candidates` rule decides which nodes are candidates. Adding a typed `intersection` feature_type would be additive in v2 if a downstream consumer ever needs the per-intersection geometry as a first-class object.
 
-Per-project accessibility tuning (reference distances, neighbourhood buffer, graph cutoff) flows through the config→indicator param channel (`accessibility_params_by_slug`), not loader params — see `11_INDICATOR_CATALOG.md` and `04_CONFIGURATION_MANAGEMENT.md`.
+Per-project accessibility tuning (reference distances, neighbourhood buffer, graph cutoff) flows through the config→indicator param channel (`indicators.overrides`, keyed by indicator slug), not loader params — see `11_INDICATOR_CATALOG.md` and `04_CONFIGURATION_MANAGEMENT.md`.
 
 ### Rules
 
@@ -823,7 +823,7 @@ The pipeline applies the batch atomically: features, observations, and relations
 > **Status (v1).** The v1 `CuratedWriteBatch` carries only those three lists.
 > Two fields from the target design are **not** on the model yet:
 > - `asset_registrations` — **raw-zone** registration is wired outside the
->   batch (the runner's `_record_file_assets`, see "Raw-zone inventory"); a
+>   batch (the runner's `RawAssetRecorder`, see "Raw-zone inventory"); a
 >   batch-carried `asset_registrations` field for Standardized/serving files
 >   remains deferred until a consumer reads those zones. (Durable Standardized
 >   artifacts are still content-addressed and reused on disk — see
@@ -858,7 +858,7 @@ Loaders write only base `feature_relationship` rows — transitive descendants/a
 #### `FileAssetRegistration` — what loaders register for newly-produced files
 
 > **Status (v1): partially wired.** Raw-zone registration ships (the runner's
-> `_record_file_assets` + the `external_file_reports` loader hook — see
+> `RawAssetRecorder` + the `external_file_reports` loader hook — see
 > "Raw-zone inventory"; consumed by `GET …/assets` and the web Data page).
 > A batch-carried `asset_registrations` field for **Standardized/serving**
 > files is still target design — deferred until a consumer reads those zones.

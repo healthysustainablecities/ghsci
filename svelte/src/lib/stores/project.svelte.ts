@@ -60,7 +60,7 @@ const RETRY_MAX_MS = 30000;
 //      $effect below persists it, and its cross-project `pending.id === this.id`
 //      guard prevents a debounced save from landing under a switched project.
 //   2. The Region editor assembles a region and commits it through an ASYNC
-//      preview/validate round-trip with a monotonic `commitSeq` + `stillCurrent`
+//      preview/validate round-trip with a monotonic `applySeq` + `stillCurrent`
 //      staleness guard — needed ONLY because its validation is async, so a slow
 //      result must not clobber a newer edit (or a switched project).
 // A future editor picks the pattern by whether it needs async validation; no

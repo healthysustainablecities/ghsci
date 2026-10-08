@@ -256,8 +256,8 @@ def create_app(
         title="GHSCI API",
         version="0.1.0",
         # Swagger UI's "Try it out" issues real mutating requests from the
-        # visitor's browser, and v1 ships no authentication — so on a reachable
-        # host the docs are a console, not a reference page. Off in production.
+        # visitor's browser — so on a reachable host the docs are a console,
+        # not a reference page. Off in production.
         # `/openapi.json` stays either way (it is data); FastAPI drops
         # `/docs/oauth2-redirect` along with `docs_url`.
         docs_url="/docs" if enable_docs else None,

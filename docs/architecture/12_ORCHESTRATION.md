@@ -708,11 +708,11 @@ class Orchestrator(Protocol):
     up to timeout_s; mark unfinished tasks `cancelled` if exceeded."""
 ```
 
-The `Run`, `Task`, `OrchestrationEvent`, `Page[T]`, and identifier types are Pydantic v2 models defined in `orchestration/interface.py`. Their schemas are auto-generated for the public API and the frontend SDK (per the Pydantic-IDL rule from `08_INDICATOR_AUTHORING.md`).
+`Run`, `Task` and `Page[T]` above are the target shapes, not a module. In code the run and task rows are the Pydantic v2 models `RunRow` (`storage/interfaces/run.py`) and `TaskRow` (`storage/interfaces/task.py`), and the events are `RunStatusEvent` / `TaskStatusEvent` (`orchestration/events.py`).
 
 This protocol is **stable**: changes are additive (new optional fields on existing models, new enum values) or behind a versioned API path. Breaking changes go through the same SemVer-deferred posture as indicator versions (`09_INDICATOR_LIFECYCLE.md`).
 
-A v2 distributed implementation (Celery, Dagster, Prefect) replaces `in_process.py` behind this same `Orchestrator` protocol. The rest of the codebase depends only on the protocol.
+A v2 distributed implementation (Celery, Dagster, Prefect) replaces the in-process `Orchestrator` class (`orchestration/orchestrator.py`) behind this same `Orchestrator` protocol. The rest of the codebase depends only on the protocol.
 
 ## Legacy-code disposition (build fresh, delete in same milestone)
 

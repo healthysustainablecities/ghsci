@@ -108,13 +108,15 @@ Every resolved ROI is validated to final EPSG:4326 lon/lat bounds within
 
 ## 4. Behavior
 
-`derive` is a dispatch over five **acquisition strategies** (one
-`RegionSource` per `kind`); all converge on the same feature-emission tail:
+`derive` hands the `kind`'s typed spec (`ghsci.roi.BoundsSpec`, `FileSpec`,
+`PlaceSpec`, `WKTSpec` or `GeoJSONSpec`) to `ghsci.roi.resolve_roi`, the one
+acquisition function the region preview also uses; all five converge on the
+same feature-emission tail:
 
 1. Validate `ctx.params` into `RegionLoaderParams`.
-2. Acquire the base polygon via the strategy selected by `kind`:
-   - **`bounds`** (`BoundsRegionSource`) — `shapely.geometry.box(*bbox)`.
-   - **`file`** (`FileRegionSource`) — `_read_polygon_from_file()`:
+2. Acquire the base polygon by `kind`:
+   - **`bounds`** — `shapely.geometry.box(*bbox)`, reprojected from its `crs`.
+   - **`file`** — `read_polygon_from_file_with_provenance()`:
      geopandas read, optional `layer` + `where` filter, reproject to
      EPSG:4326, union all rows into one (Multi)Polygon. If the file has
      embedded CRS metadata, that declared CRS wins; `source_crs` is recorded
@@ -128,20 +130,19 @@ Every resolved ROI is validated to final EPSG:4326 lon/lat bounds within
      on file extension so GeoParquet (`.parquet`) and GeoArrow / Feather
      (`.arrow`, `.feather`) are read via `read_parquet` / `read_feather`
      instead of `read_file` (§9).
-   - **`place`** — `_geocode_region_polygon()`: geocode `place`
-     via the `GeocodingService` port (§9). The adapter selects the first
-     **areal** (Polygon/MultiPolygon) result — Nominatim returns points for
+   - **`place`** — geocode `query` via the `GeocodingService` port (§9).
+     The adapter selects the first **areal** (Polygon/MultiPolygon) result — Nominatim returns points for
      many places, which are rejected — or validates the explicit
      `which_result`. The raw response is cached in the content-addressed Raw
      zone (ToS-mandated client-side caching + audit trail); the geometry is
-     already EPSG:4326. Provenance + ODbL attribution (`place_query`,
-     `geocoder_display_name`, `osm_type`, `osm_id`, `source`, `licence`) is
-     recorded in `attributes_json`, and the resolved `osm_type`/`osm_id` is
-     logged so operators can pin it for reproducible re-resolution. Production
+     already EPSG:4326. Provenance + ODbL attribution (`query`,
+     `display_name`, `country_code`, `osm_type`, `osm_id`, `attribution`,
+     `license`) is recorded in `attributes_json`, and the resolved
+     `osm_type`/`osm_id` is logged so operators can pin it for reproducible re-resolution. Production
      project apply requires that pin.
-   - **`wkt`** — parse `wkt` through `ghsci.roi.WKTSpec`, reproject
-     from its `crs` to EPSG:4326, and retain the WKT string in feature
-     attributes for lineage.
+   - **`wkt`** — parse `wkt` through `ghsci.roi.WKTSpec` and reproject
+     from its `crs` to EPSG:4326. The geometry is the lineage; attributes
+     record only a non-default `source_crs`, not the WKT string.
    - **`geojson`** — parse `geojson` through `ghsci.roi.GeoJSONSpec`;
      GeoJSON is treated as EPSG:4326 and the GeoJSON `type` is retained in
      feature attributes for lineage.
@@ -255,11 +256,12 @@ This is a deliberate decision:
   this shape: one loader, a `grid_method` switch selecting one of three
   internal grid-construction strategies.
 
-The recommended internal shape: a small `RegionSource` protocol with
-`BoundsRegionSource`, `FileRegionSource`, and `PlaceRegionSource`
-implementations, each independently unit-testable, dispatched by `kind` in
-`derive`. The loader contract — role, provider, produced feature,
-expectations — stays single and stable regardless of mode.
+The shape it has: each mode is a typed spec in `ghsci.roi` (`BoundsSpec`,
+`FileSpec`, `PlaceSpec`, `WKTSpec`, `GeoJSONSpec`), resolved by one
+`resolve_roi(spec, geocoder=…)` that `derive` and the region preview both
+call, and each is independently unit-testable. The loader contract — role,
+provider, produced feature, expectations — stays single and stable regardless
+of mode.
 
 ### The `place` mode and the network-fetch question
 
@@ -314,12 +316,12 @@ reproducible:
 
 ### File-format support for the `file` mode
 
-Today `_read_polygon_from_file` calls `geopandas.read_file`, which (via
+Today `read_polygon_from_file_with_provenance` calls `geopandas.read_file`, which (via
 GDAL / pyogrio) covers GeoJSON, GeoPackage, Shapefile, FlatGeobuf, GML,
 KML, and similar. **GeoParquet and GeoArrow / Feather are not read by
 `read_file`** — geopandas reads those through `read_parquet` /
 `read_feather`. The planned extension is **extension-based dispatch** in
-`_read_polygon_from_file`: `.parquet` → `read_parquet`, `.arrow` /
+`read_polygon_from_file_with_provenance`: `.parquet` → `read_parquet`, `.arrow` /
 `.feather` → `read_feather`, everything else → `read_file`. `pyarrow` is
 already a dependency, so no new package is required.
 

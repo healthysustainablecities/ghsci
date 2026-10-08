@@ -1,7 +1,6 @@
 <script lang="ts">
-	// A graduated colour legend driven by an EXPLICIT scale + label — the generic
-	// core extracted from ChoroplethLegend so any caller (the Explore manifest layer,
-	// or the Results explorer's client-computed scale) can render the same swatches.
+	// A graduated colour legend driven by an EXPLICIT scale + label, so any caller
+	// (today the Analysis page's results map) renders the same swatches.
 	// It renders the SAME `ChoroplethScale` the map paints, so the legend always
 	// matches the drawn colours.
 	import type { ChoroplethScale } from '#lib/choropleth/index.js';

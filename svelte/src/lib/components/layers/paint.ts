@@ -1,4 +1,4 @@
-// Shared MapLibre paint builders for Explore layers.
+// Shared MapLibre paint builders for the map's layers.
 //
 // Two jobs:
 //   1. Zoom-responsive geometry — line widths and circle radii grow with the map

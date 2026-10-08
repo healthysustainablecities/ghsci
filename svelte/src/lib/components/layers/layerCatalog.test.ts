@@ -100,7 +100,7 @@ describe('resolveLayerStyle', () => {
 	});
 
 	it('color precedence: override > baseColor > catalog', () => {
-		// baseColor (the manifest color in Explore) beats the catalog default…
+		// baseColor (the manifest color) beats the catalog default…
 		expect(resolveLayerStyle('region', '#abcdef', DEFAULT_PREFS).color).toBe('#abcdef');
 		// …but an explicit override beats baseColor.
 		expect(

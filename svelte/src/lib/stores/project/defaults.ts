@@ -1,7 +1,7 @@
 // Pure codename + default-factory helpers for the project store, extracted from
 // project.svelte.ts so the reactive class stays a thin coordinator. Everything
-// here is pure (no reactive state, no I/O) and individually re-exported from
-// #lib/stores/project.svelte so existing consumers' imports are unchanged.
+// here is pure (no reactive state, no I/O); the helpers components already took
+// from #lib/stores/project.svelte are still re-exported there.
 
 import { OSM_METADATA } from './types';
 import type {
@@ -130,7 +130,7 @@ export function defaultSamplePoints(): NonNullable<ProjectDraftConfig['sample_po
 		clip_to_grid_cells: false,
 		dedup_coincident: false,
 		// Off, like every other ingestion filter: accessibility is a property
-		// of location. `originThresholdContract` pins this against the backend.
+		// of location. `defaultsContract.test.ts` pins this against the backend.
 		origin_pop_threshold: disabledThreshold()
 	};
 }
