@@ -29,26 +29,34 @@ def _job(workflow: str, name: str) -> str:
 
 
 @pytest.mark.parametrize(
-    "name", ["python", "frontend-checks", "frontend-build", "deploy-config"]
+    "name", ["python", "contract", "frontend-checks", "frontend-build", "deploy-config"]
 )
 def test_every_gate_job_runs_on_every_push(name: str) -> None:
     """A job-level `if:` would let a push to main deploy without it."""
     assert "\n    if:" not in _job("ci.yml", name)
 
 
-def test_the_python_job_runs_the_whole_former_release_gate() -> None:
-    job = _job("ci.yml", "python")
-    assert "make lint type-check test-fast" in job
-    # Without the DSN the Postgres legs SKIP, and the server edition ships untested.
-    assert "GHSCI_TEST_POSTGRES_DSN: ${{ vars.GHSCI_CI_POSTGRES_DSN }}" in job
+def test_the_python_jobs_run_the_whole_former_release_gate() -> None:
+    """`test-fast` split across two jobs side by side, with nothing dropped."""
+    python, contract = _job("ci.yml", "python"), _job("ci.yml", "contract")
+    assert "make lint type-check test-decorator test-unit" in python
+    assert "make test-contract" in contract
+    makefile = (_ROOT / "Makefile").read_text()
+    assert "test-fast: test-decorator test-unit test-contract" in makefile
+    for job in (python, contract):
+        # Without the DSN the Postgres legs SKIP, and the server edition ships untested.
+        assert "GHSCI_TEST_POSTGRES_DSN: ${{ vars.GHSCI_CI_POSTGRES_DSN }}" in job
 
 
-def test_the_python_job_installs_the_locks_into_a_cold_environment() -> None:
+@pytest.mark.parametrize("name", ["python", "contract"])
+def test_the_python_jobs_install_the_locks_into_a_cold_environment(name: str) -> None:
     """#480: a warm ~/.duckdb let CI pass a bug the deploy box then caught."""
-    assert "uses: ./.github/actions/install-locked" in _job("ci.yml", "python")
+    assert "uses: ./.github/actions/install-locked" in _job("ci.yml", name)
     action = (
         _ROOT / ".github" / "actions" / "install-locked" / "action.yml"
     ).read_text()
+    # Nothing unhashed: an unpinned pip upgrade fetched whatever PyPI served.
+    assert "--upgrade pip" not in action
     assert 'python -m venv "$RUNNER_TEMP/venv"' in action
     assert "--require-hashes -r requirements-test.lock.txt" in action
     assert 'echo "HOME=$RUNNER_TEMP/home" >> "$GITHUB_ENV"' in action
@@ -68,7 +76,10 @@ def test_test_workflows_install_only_the_locks(workflow: str) -> None:
 
 def test_the_deploy_job_waits_for_every_gate_job_and_ships_its_own_commit() -> None:
     job = _job("ci.yml", "deploy")
-    assert "needs: [python, frontend-checks, frontend-build, deploy-config]" in job
+    assert (
+        "needs: [python, contract, frontend-checks, frontend-build, deploy-config]"
+        in job
+    )
     assert (
         "if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'"
         in job
@@ -104,7 +115,10 @@ def test_promote_moves_production_only_forward_after_every_gate() -> None:
     fast-forward only: a forced or unguarded push would let a re-run of an old
     run roll production back."""
     job = _job("ci.yml", "promote")
-    assert "needs: [python, frontend-checks, frontend-build, deploy-config]" in job
+    assert (
+        "needs: [python, contract, frontend-checks, frontend-build, deploy-config]"
+        in job
+    )
     assert "github.ref == 'refs/heads/main'" in job
     assert "git merge-base --is-ancestor FETCH_HEAD" in job
     assert 'git push origin "$GITHUB_SHA:refs/heads/production"' in job
