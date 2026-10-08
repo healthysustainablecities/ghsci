@@ -2,9 +2,8 @@
 
 Three v1 kinds (``spatial_containment``, ``network_proximity``,
 ``euclidean_proximity``) per ``06_CANONICAL_DATA_MODEL.md``. Transitive
-containment descendants/ancestors are **recomputed on read** (recursive CTE in
-the duckdb adapter / shared BFS in memory + scenarios) — there is no
-materialized closure table (removed; see
+containment descendants are **recomputed on read** (a recursive CTE in each
+adapter) — there is no materialized closure table (removed; see
 ``docs/ARCH_REMEDIATION_PLAN_2026-06-14.md`` P1-03').
 """
 
@@ -88,7 +87,7 @@ class RelationshipWrite(BaseModel):
 
 
 class FeatureRelationshipRepository(Protocol):
-    """Bridge-table repository with closure maintenance for transitive kinds."""
+    """Bridge-table repository; transitive reads walk the base edges."""
 
     def bulk_upsert_current_relationships(
         self,
@@ -112,36 +111,6 @@ class FeatureRelationshipRepository(Protocol):
         Idempotent."""
         ...
 
-    def list_children_of(
-        self,
-        parent_feature_id: FeatureId,
-        *,
-        relationship_kind: RelationshipKind,
-        child_type_slug: str | None = None,
-        scenario_id: ScenarioId | None = None,
-    ) -> list[RelationshipRow]:
-        """Direct (depth=1) children — single-level read."""
-
-    def list_parent_of(
-        self,
-        child_feature_id: FeatureId,
-        *,
-        relationship_kind: RelationshipKind,
-        scenario_id: ScenarioId | None = None,
-    ) -> RelationshipRow | None:
-        """Direct parent for one-parent kinds (containment)."""
-
-    def list_descendants_of(
-        self,
-        ancestor_feature_id: FeatureId,
-        *,
-        relationship_kind: RelationshipKind,
-        max_depth: int | None = None,
-        descendant_type_slug: str | None = None,
-        scenario_id: ScenarioId | None = None,
-    ) -> list[RelationshipRow]:
-        """Transitive descendants (recomputed on read); ``max_depth=None`` = unbounded."""
-
     def list_descendant_ids_of(
         self,
         ancestor_feature_id: FeatureId,
@@ -150,36 +119,14 @@ class FeatureRelationshipRepository(Protocol):
         descendant_type_slug: str | None = None,
         max_depth: int | None = None,
     ) -> set[FeatureId]:
-        """The same closure as ``list_descendants_of``, as bare ids.
+        """Transitive descendants (recomputed on read), as bare ids;
+        ``max_depth=None`` = unbounded.
 
         For callers that want membership, not edges. ``descendant_type_slug``
-        filters in the engine (unlike ``list_descendants_of``, which ignores
-        it and leaves the filter to the caller), so the reporting-scope read
-        does not have to materialize a row per node and then re-read every
-        feature of the grain just to intersect ids.
+        filters in the engine, so the reporting-scope read does not have to
+        materialize a row per node and then re-read every feature of the grain
+        just to intersect ids.
         """
-
-    def list_ancestors_of(
-        self,
-        descendant_feature_id: FeatureId,
-        *,
-        relationship_kind: RelationshipKind,
-        max_depth: int | None = None,
-        scenario_id: ScenarioId | None = None,
-    ) -> list[RelationshipRow]:
-        """Transitive ancestors (recomputed on read)."""
-
-    def list_proximate(
-        self,
-        *,
-        source_feature_id: FeatureId,
-        relationship_kind: RelationshipKind,
-        relationship_metric: RelationshipMetric,
-        max_distance_m: float,
-        target_type_slug: str | None = None,
-        scenario_id: ScenarioId | None = None,
-    ) -> list[RelationshipRow]:
-        """Distance-filtered proximity reads."""
 
     def list_relationship_lineage_by_kind(
         self,

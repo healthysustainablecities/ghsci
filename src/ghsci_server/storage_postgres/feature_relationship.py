@@ -5,8 +5,8 @@ makes: `spatial_containment` is TRANSITIVE and one-parent-per-child, the two
 proximity kinds are neither. That is why the migration carries two partial unique
 indexes rather than one, and why there are two handlers here.
 
-There is no materialized closure. Transitive descendants and ancestors are
-recomputed on read by recursive CTE over the base edges — the same decision the
+There is no materialized closure. Transitive descendants are recomputed on read
+by recursive CTE over the base edges — the same decision the
 baseline made when the closure table was removed for having no readers and a
 dangerous maintenance path. Containment is depth <= 2 at single-city scale.
 """
@@ -16,8 +16,7 @@ from __future__ import annotations
 from collections import defaultdict
 from collections.abc import Iterable
 from datetime import UTC, datetime
-from typing import Any, Literal
-from uuid import UUID
+from typing import Any
 
 from psycopg.types.json import Jsonb
 
@@ -29,25 +28,19 @@ from ghsci.storage._fk import (
 from ghsci.storage._relationship_validation import reject_self_loop, validate_kind
 from ghsci.storage.ids import (
     FeatureId,
-    IngestionRunId,
     ProjectId,
-    RelationshipId,
     ScenarioId,
     new_row_id,
 )
 from ghsci.storage.interfaces.feature_relationship import (
     RelationshipKind,
     RelationshipLineage,
-    RelationshipMetric,
     RelationshipRow,
     RelationshipWrite,
 )
 from ghsci.storage.interfaces.scenario import ScenarioRepository
 from ghsci.storage.row_mapping import relationship_row
-from ghsci.storage.scenario_overlay import (
-    apply_relationship_overlay,
-    compute_scenario_closure,
-)
+from ghsci.storage.scenario_overlay import apply_relationship_overlay
 from ghsci_server.storage_postgres._connection import PostgresConnections
 from ghsci_server.storage_postgres._rows import aware_identity, dict_cursor, json_or
 from ghsci_server.storage_postgres.input_generation import (
@@ -56,8 +49,6 @@ from ghsci_server.storage_postgres.input_generation import (
     read_generation,
     relationship_term,
 )
-
-Direction = Literal["descendants", "ancestors"]
 
 _TRANSITIVE_KINDS: frozenset[RelationshipKind] = frozenset({"spatial_containment"})
 
@@ -100,10 +91,6 @@ _ENDPOINTS_CURRENT = (
     "WHERE r.project_id = %s AND r.is_current AND r.scenario_id IS NULL "
     "AND r.relationship_kind = %s"
 )
-
-# Synthesized transitive-read rows are not produced by one ingestion run — their
-# ancestry spans the walked edges — and no consumer reads the field.
-_ZERO_RUN_ID = IngestionRunId(UUID("00000000-0000-0000-0000-000000000000"))
 
 
 def _is_transitive(kind: RelationshipKind) -> bool:
@@ -249,81 +236,7 @@ class PostgresFeatureRelationshipRepository:
             bump_generations(conn, self._project_id, moved)
         return retired
 
-    # -- single-level reads ------------------------------------------
-
-    def list_children_of(
-        self,
-        parent_feature_id: FeatureId,
-        *,
-        relationship_kind: RelationshipKind,
-        child_type_slug: str | None = None,
-        scenario_id: ScenarioId | None = None,
-    ) -> list[RelationshipRow]:
-        del child_type_slug
-        if scenario_id is not None:
-            return [
-                r
-                for r in self._overlaid(relationship_kind, scenario_id)
-                if r.parent_feature_id == parent_feature_id
-            ]
-        return self._all(
-            f"SELECT {_COLUMNS} FROM feature_relationship {_BASELINE} "
-            "AND parent_feature_id = %s AND relationship_kind = %s",
-            (self._project_id, parent_feature_id, relationship_kind),
-        )
-
-    def list_parent_of(
-        self,
-        child_feature_id: FeatureId,
-        *,
-        relationship_kind: RelationshipKind,
-        scenario_id: ScenarioId | None = None,
-    ) -> RelationshipRow | None:
-        if scenario_id is not None:
-            for r in self._overlaid(relationship_kind, scenario_id):
-                if r.child_feature_id == child_feature_id:
-                    return r
-            return None
-        rows = self._all(
-            f"SELECT {_COLUMNS} FROM feature_relationship {_BASELINE} "
-            "AND child_feature_id = %s AND relationship_kind = %s LIMIT 1",
-            (self._project_id, child_feature_id, relationship_kind),
-        )
-        return rows[0] if rows else None
-
-    def list_proximate(
-        self,
-        *,
-        source_feature_id: FeatureId,
-        relationship_kind: RelationshipKind,
-        relationship_metric: RelationshipMetric,
-        max_distance_m: float,
-        target_type_slug: str | None = None,
-        scenario_id: ScenarioId | None = None,
-    ) -> list[RelationshipRow]:
-        del target_type_slug
-        if scenario_id is not None:
-            return [
-                r
-                for r in self._overlaid(relationship_kind, scenario_id)
-                if r.parent_feature_id == source_feature_id
-                and r.relationship_metric == relationship_metric
-                and r.distance_m is not None
-                and r.distance_m <= max_distance_m
-            ]
-        return self._all(
-            f"SELECT {_COLUMNS} FROM feature_relationship {_BASELINE} "
-            "AND parent_feature_id = %s AND relationship_kind = %s "
-            "AND relationship_metric = %s AND distance_m IS NOT NULL "
-            "AND distance_m <= %s",
-            (
-                self._project_id,
-                source_feature_id,
-                relationship_kind,
-                relationship_metric,
-                float(max_distance_m),
-            ),
-        )
+    # -- reads -------------------------------------------------------
 
     def list_relationships_by_kind(
         self,
@@ -404,40 +317,6 @@ class PostgresFeatureRelationshipRepository:
 
     # -- transitive reads --------------------------------------------
 
-    def list_descendants_of(
-        self,
-        ancestor_feature_id: FeatureId,
-        *,
-        relationship_kind: RelationshipKind,
-        max_depth: int | None = None,
-        descendant_type_slug: str | None = None,
-        scenario_id: ScenarioId | None = None,
-    ) -> list[RelationshipRow]:
-        del descendant_type_slug
-        return self._transitive(
-            ancestor_feature_id,
-            relationship_kind,
-            "descendants",
-            max_depth,
-            scenario_id,
-        )
-
-    def list_ancestors_of(
-        self,
-        descendant_feature_id: FeatureId,
-        *,
-        relationship_kind: RelationshipKind,
-        max_depth: int | None = None,
-        scenario_id: ScenarioId | None = None,
-    ) -> list[RelationshipRow]:
-        return self._transitive(
-            descendant_feature_id,
-            relationship_kind,
-            "ancestors",
-            max_depth,
-            scenario_id,
-        )
-
     def list_descendant_ids_of(
         self,
         ancestor_feature_id: FeatureId,
@@ -446,24 +325,43 @@ class PostgresFeatureRelationshipRepository:
         descendant_type_slug: str | None = None,
         max_depth: int | None = None,
     ) -> set[FeatureId]:
-        """The same closure as `list_descendants_of`, stopped at the ids, with
-        the type filter pushed into SQL.
+        """Transitive descendant ids, with the type filter pushed into SQL.
 
         That matters at city scale: the reporting-scope read wants membership,
-        and going through `list_descendants_of` to get it costs a fabricated row
-        per node — around 125k of them on a real project — plus a second full
-        read of the grain's features to intersect against.
+        and a row per node would cost around 125k fabricated rows on a real
+        project plus a second full read of the grain's features to intersect
+        against.
+
+        The base graph is an acyclic one-parent-per-child forest, so the
+        recursion terminates on its own; the depth bound is the caller's cap, or
+        a defensive ceiling far above the depth-2 hierarchy this actually has.
         """
         if not _is_transitive(relationship_kind):
             return set()
-        sql, params = self._closure_query(
-            ancestor_feature_id, relationship_kind, "descendants", max_depth
-        )
+        cap = max_depth if max_depth is not None else 10_000
         sql = (
-            f"WITH RECURSIVE {sql} SELECT w.node FROM w "
+            "WITH RECURSIVE w(node, depth) AS ("
+            "  SELECT child_feature_id, 1 FROM feature_relationship "
+            "  WHERE project_id = %s AND is_current AND scenario_id IS NULL "
+            "    AND relationship_kind = %s AND parent_feature_id = %s "
+            "  UNION ALL "
+            "  SELECT r.child_feature_id, w.depth + 1 FROM w "
+            "  JOIN feature_relationship r ON r.parent_feature_id = w.node "
+            "    AND r.project_id = %s AND r.is_current AND r.scenario_id IS NULL "
+            "    AND r.relationship_kind = %s "
+            "  WHERE w.depth < %s"
+            ") SELECT w.node FROM w "
             "JOIN feature f ON f.project_id = %s AND f.id = w.node AND f.is_current"
         )
-        params = (*params, self._project_id)
+        params: tuple[Any, ...] = (
+            self._project_id,
+            relationship_kind,
+            ancestor_feature_id,
+            self._project_id,
+            relationship_kind,
+            cap,
+            self._project_id,
+        )
         if descendant_type_slug:
             sql += " AND f.type_slug = %s"
             params = (*params, descendant_type_slug)
@@ -718,107 +616,6 @@ class PostgresFeatureRelationshipRepository:
             scenario_id=scenario_id,
             relationship_kind=kind,
         )
-
-    def _closure_query(
-        self,
-        source: FeatureId,
-        kind: RelationshipKind,
-        direction: Direction,
-        max_depth: int | None,
-    ) -> tuple[str, tuple[Any, ...]]:
-        """The recursive term, shared by the row read and the id read.
-
-        The base graph is an acyclic one-parent-per-child forest, so the
-        recursion terminates on its own; the depth bound is the caller's cap, or
-        a defensive ceiling far above the depth-2 hierarchy this actually has.
-        """
-        if direction == "descendants":
-            seed, step, join = (
-                "child_feature_id",
-                "r.child_feature_id",
-                "r.parent_feature_id = w.node",
-            )
-            seed_match = "parent_feature_id = %s"
-        else:
-            seed, step, join = (
-                "parent_feature_id",
-                "r.parent_feature_id",
-                "r.child_feature_id = w.node",
-            )
-            seed_match = "child_feature_id = %s"
-        cap = max_depth if max_depth is not None else 10_000
-        sql = (
-            "w(node, depth) AS ("
-            f"  SELECT {seed}, 1 FROM feature_relationship "
-            "  WHERE project_id = %s AND is_current AND scenario_id IS NULL "
-            f"    AND relationship_kind = %s AND {seed_match} "
-            "  UNION ALL "
-            f"  SELECT {step}, w.depth + 1 FROM w "
-            f"  JOIN feature_relationship r ON {join} "
-            "    AND r.project_id = %s AND r.is_current AND r.scenario_id IS NULL "
-            "    AND r.relationship_kind = %s "
-            "  WHERE w.depth < %s"
-            ")"
-        )
-        return sql, (self._project_id, kind, source, self._project_id, kind, cap)
-
-    def _transitive(
-        self,
-        source: FeatureId,
-        kind: RelationshipKind,
-        direction: Direction,
-        max_depth: int | None,
-        scenario_id: ScenarioId | None,
-    ) -> list[RelationshipRow]:
-        if not _is_transitive(kind):
-            return []
-        if scenario_id is not None:
-            assert self._scenarios is not None, "scenario repo not bound"
-            return compute_scenario_closure(
-                baseline=self._baseline_of_kind(kind),
-                scenarios=self._scenarios,
-                scenario_id=scenario_id,
-                relationship_kind=kind,
-                source_feature_id=source,
-                direction=direction,
-                max_depth=max_depth,
-            )
-        sql, params = self._closure_query(source, kind, direction, max_depth)
-        with self._connections.connection() as conn:
-            rows = conn.execute(
-                f"WITH RECURSIVE {sql} "
-                "SELECT node, MIN(depth) AS depth FROM w GROUP BY node",
-                params,
-            ).fetchall()
-        now = datetime.now(UTC)
-        out: list[RelationshipRow] = []
-        for node, depth in rows:
-            if max_depth is not None and int(depth) > max_depth:
-                continue
-            neighbour = FeatureId(node)
-            out.append(
-                RelationshipRow(
-                    id=RelationshipId(new_row_id()),
-                    parent_feature_id=source
-                    if direction == "descendants"
-                    else neighbour,
-                    child_feature_id=neighbour
-                    if direction == "descendants"
-                    else source,
-                    relationship_kind=kind,
-                    relationship_metric=None,
-                    distance_m=None,
-                    derived_from_ingestion_run_id=_ZERO_RUN_ID,
-                    scenario_id=None,
-                    is_removal=False,
-                    metadata_json={},
-                    valid_from=now,
-                    valid_to=None,
-                    is_current=True,
-                    created_at=now,
-                )
-            )
-        return out
 
 
 __all__ = ["PostgresFeatureRelationshipRepository"]

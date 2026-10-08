@@ -860,12 +860,14 @@ def test_apply_batch_remaps_relationship_endpoints_to_replaced_features(
     assert current_parent.id != parent_provisional
     assert current_child.id != child_provisional
 
-    rel = project_backend.feature_relationship.list_parent_of(
-        current_child.id, relationship_kind="spatial_containment"
-    )
-    assert rel is not None
+    [rel] = [
+        r
+        for r in project_backend.feature_relationship.list_relationships_by_kind(
+            relationship_kind="spatial_containment", child_type_slug=""
+        )
+        if r.child_feature_id == current_child.id
+    ]
     assert rel.parent_feature_id == current_parent.id
-    assert rel.child_feature_id == current_child.id
 
 
 @pytest.mark.contract

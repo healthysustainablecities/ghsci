@@ -434,19 +434,16 @@ Other rules:
 
 - The repository's `bulk_upsert_current_relationships` is the only legal write path; direct `UPDATE … SET is_current = true` is forbidden.
 - Replacement retires old current rows (`valid_to = now()`, `is_current = false`) in the same transaction as the new insert.
-- For transitive kinds (currently `spatial_containment`), transitive descendants/ancestors are **recomputed on read** (see "Transitive containment reads" below) — there is no materialized closure table. Cycle prevention on write walks the base edges.
+- For transitive kinds (currently `spatial_containment`), transitive descendants are **recomputed on read** (see "Transitive containment reads" below) — there is no materialized closure table. Cycle prevention on write walks the base edges.
 - `parent_feature_id` and `child_feature_id` must reference features whose `feature_type.parent_type_slug` advisory is consistent with containment-kind relationships — sync warns at startup if a loader produces features without producing the expected relationship rows.
 
 ## Transitive containment reads — recomputed on read
 
-`spatial_containment` is transitive: callers need "all sample points within this region, regardless of the intermediate grid_cell layer". There is **no materialized closure table** — transitive descendants/ancestors are recomputed on read by walking the base `curated.feature_relationship` edges:
+`spatial_containment` is transitive: callers need "all sample points within this region, regardless of the intermediate grid_cell layer". There is **no materialized closure table** — transitive descendants are recomputed on read by a recursive CTE over the base `curated.feature_relationship` edges (both adapters).
 
-- **duckdb adapter** — a recursive CTE over `curated.feature_relationship`.
-- **scenario overlay** — a BFS (`ghsci.storage._closure_read.bfs_closure`) over the effective overlay edge set, since the overlay resolves deltas in memory before reading.
+Cycle prevention on write walks the same base edges (`assert_acyclic_containment`). The read method (`list_descendant_ids_of`, baseline only) returns the descendant ids, filtered by feature type in SQL when asked; `max_depth` caps the walk inclusively.
 
-Cycle prevention on write walks the same base edges (`assert_acyclic_containment`). The read methods (`list_descendants_of` / `list_ancestors_of`) synthesize `RelationshipRow`s reporting the queried node as ancestor/descendant; `max_depth` caps the walk inclusively.
-
-**Why no closure table.** Containment hierarchies are shallow — only `region → grid_cell → sample_point` (depth ≤ 2) at single-city scale — and the transitive read methods have *zero production callers* (the worker's `grouped_by` resolves a single direct-parent level; multi-level grouping is a roadmapped capability served identically by the recompute reads). A materialized closure was the riskiest, most-duplicated code in the storage layer; deleting it and recomputing on read (sub-millisecond at depth ≤ 2) removes a class of maintenance bugs. With DuckDB the single v1 adapter (the in-memory adapter — and its cross-adapter byte-equality regression test — were removed; see `docs/adr/0001-eliminate-in-memory-storage-adapter.md`), the recursive CTE stands alone as the canonical transitive read. See `docs/ARCH_REMEDIATION_PLAN_2026-06-14.md` P1-03'.
+**Why no closure table.** Containment hierarchies are shallow — only `region → grid_cell → sample_point` (depth ≤ 2) at single-city scale — and the only transitive read is the reporting scope's id set (the worker's `grouped_by` resolves a single direct-parent level and rejects transitive grouping). A materialized closure was the riskiest, most-duplicated code in the storage layer; deleting it and recomputing on read (sub-millisecond at depth ≤ 2) removes a class of maintenance bugs. With DuckDB the single v1 adapter (the in-memory adapter — and its cross-adapter byte-equality regression test — were removed; see `docs/adr/0001-eliminate-in-memory-storage-adapter.md`), the recursive CTE stands alone as the canonical transitive read. See `docs/ARCH_REMEDIATION_PLAN_2026-06-14.md` P1-03'.
 
 > **Superseded design (never implemented).** Earlier drafts specified a `curated.feature_relationship_closure` table maintained by a four-case Celko closure-update algorithm (with a `path_json` column), plus scenario-tagged closure rows and `is_removal` "shadow-retirement" rows for scenario overlays. None of that shipped: scenarios always recomputed transitive closure on read (BFS over the effective overlay edge set), and no closure row was ever written with a non-null `scenario_id`. The recompute-on-read design above replaces it for baseline too.
 
@@ -797,11 +794,8 @@ The qualitative "index-supported" rule above is binding; the budgets below are *
 |---|---|
 | `list_current_observations((attribute_key, feature_type_slug))` | ≤ 50 ms |
 | `list_current_features(feature_type_slug, spatial filter)` | ≤ 100 ms |
-| `list_children_of(parent_feature_id, "spatial_containment")` (single level, baseline) | ≤ 20 ms |
-| `list_descendants_of(ancestor_feature_id, "spatial_containment")` (recompute-on-read, baseline) | ≤ 50 ms |
-| `list_proximate(source_feature_id, ..., max_distance_m)` | ≤ 50 ms |
+| `list_descendant_ids_of(ancestor_feature_id, "spatial_containment")` (recompute-on-read, baseline) | ≤ 50 ms |
 | Indicator duplicate-run guard lookup | ≤ 10 ms |
-| `list_descendants_of(..., scenario_id=S)` recompute under overlay (depth ≤ 2, ≤ 1k delta rows) | ≤ 200 ms |
 | Full scenario overlay resolution (depth 5, ≤ 10⁴ baseline + delta rows total) | ≤ 1 s |
 | Indicator result_set bulk write (10⁵ rows) | ≤ 10 s |
 | Apply-DAG construction (≤ 50 nodes) | ≤ 500 ms (orchestration concern; cross-listed here because the planner reads catalog tables; canonical home is [`12_ORCHESTRATION.md`](12_ORCHESTRATION.md)) |

@@ -121,12 +121,8 @@ Examples:
 - `bulk_insert_features(...)`
 - `bulk_upsert_current_observations(...)`
 - `bulk_upsert_current_relationships(...)` — atomic insert of base rows + retire-current; cycles rejected by walking the base edges (transitive closure is recomputed on read, not materialized)
-- `list_children_of(parent_feature_id, *, relationship_kind, child_type_slug=None, scenario_id=None)` — single-level direct children
-- `list_parent_of(child_feature_id, *, relationship_kind, scenario_id=None)` — direct parent (for one-parent kinds)
 - `list_relationships_by_kind(*, relationship_kind, child_type_slug, scenario_id=None)` — all current rows of a kind
-- `list_descendants_of(ancestor_feature_id, *, relationship_kind, max_depth=None, descendant_type_slug=None, scenario_id=None)` — transitive descendants, recomputed on read; `max_depth=None` means unbounded
-- `list_ancestors_of(descendant_feature_id, *, relationship_kind, max_depth=None, scenario_id=None)` — transitive ancestors, recomputed on read
-- `list_proximate(*, source_feature_id, relationship_kind, relationship_metric, max_distance_m, target_type_slug=None, scenario_id=None)` — proximity reads with distance filter
+- `list_descendant_ids_of(ancestor_feature_id, *, relationship_kind, descendant_type_slug=None, max_depth=None)` — transitive descendant ids (baseline), recomputed on read; `max_depth=None` means unbounded
 - `list_current_observations(*, attribute_key, feature_type_slug, scenario_id=None, limit=None, cursor=None)` — paginated, scenario-aware reads of current observations.
 - `IndicatorCatalogRepository.sync(manifest)` — atomic upsert of `indicator_definition` / `_input` / `_dependency` rows; idempotent on `manifest_hash`.
 - `write_indicator_results(...)`

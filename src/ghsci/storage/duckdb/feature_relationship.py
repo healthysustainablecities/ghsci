@@ -1,11 +1,11 @@
-"""DuckDB-backed ``FeatureRelationshipRepository`` with closure maintenance.
+"""DuckDB-backed ``FeatureRelationshipRepository``.
 
 The ``FeatureRelationshipRepository`` implementation against DuckDB SQL.
-The closure-maintenance algorithm is the architecture doc's four-case
-update; ``bulk_upsert_current_relationships`` wraps the whole
-validate-retire-insert-closure loop in
+``bulk_upsert_current_relationships`` wraps the whole
+validate-retire-insert loop in
 ``ghsci.storage.duckdb.transactions.atomic()`` so a failure on item N
-rolls back items 0..N-1 (base rows + closure rows) together.
+rolls back items 0..N-1 together. There is no materialized closure:
+transitive descendants are recomputed on read by a recursive CTE.
 
 Per-kind partial-unique invariants enforced at the repository layer
 (DuckDB v1.5 has no partial unique indexes).
@@ -22,13 +22,12 @@ from uuid import UUID
 
 import duckdb
 
-from ghsci.storage._closure_read import Direction, assert_acyclic_containment
+from ghsci.storage._closure_read import assert_acyclic_containment
 from ghsci.storage._relationship_validation import reject_self_loop, validate_kind
 from ghsci.storage.duckdb._shared import aware as _aware
 from ghsci.storage.duckdb._shared import (
     bulk_insert_arrow,
     fetch_all_dicts,
-    fetch_one_dict,
     fetch_one_row,
     json_field,
     placeholders,
@@ -45,24 +44,18 @@ from ghsci.storage.duckdb.input_generation import (
 from ghsci.storage.duckdb.transactions import atomic
 from ghsci.storage.ids import (
     FeatureId,
-    IngestionRunId,
-    RelationshipId,
     ScenarioId,
     new_row_id,
 )
 from ghsci.storage.interfaces.feature_relationship import (
     RelationshipKind,
     RelationshipLineage,
-    RelationshipMetric,
     RelationshipRow,
     RelationshipWrite,
 )
 from ghsci.storage.interfaces.scenario import ScenarioRepository
 from ghsci.storage.row_mapping import relationship_row
-from ghsci.storage.scenario_overlay import (
-    apply_relationship_overlay,
-    compute_scenario_closure,
-)
+from ghsci.storage.scenario_overlay import apply_relationship_overlay
 
 _TRANSITIVE_KINDS: frozenset[RelationshipKind] = frozenset({"spatial_containment"})
 
@@ -154,12 +147,6 @@ def _current_identical(con: Any, writes: list[RelationshipWrite]) -> dict[int, s
 
 def _row_from_dict(d: dict[str, Any]) -> RelationshipRow:
     return relationship_row(d, json_of=json_field, aware=_aware)
-
-
-# Synthesized transitive-read rows are not produced by a single ingestion run
-# (their ancestry spans the walked edges); no consumer reads this field, so a
-# zero sentinel is used.
-_ZERO_RUN_ID = IngestionRunId(UUID("00000000-0000-0000-0000-000000000000"))
 
 
 def _is_transitive(kind: RelationshipKind) -> bool:
@@ -552,210 +539,7 @@ class DuckdbFeatureRelationshipRepository:
         )
         return new_id
 
-    # ---- Single-level reads ----------------------------------------
-
-    def list_children_of(
-        self,
-        parent_feature_id: FeatureId,
-        *,
-        relationship_kind: RelationshipKind,
-        child_type_slug: str | None = None,
-        scenario_id: ScenarioId | None = None,
-    ) -> list[RelationshipRow]:
-        del child_type_slug
-        if scenario_id is None:
-            rows = fetch_all_dicts(
-                self._con.execute(
-                    f"SELECT {_REL_COLUMNS} FROM curated.feature_relationship "
-                    "WHERE is_current = TRUE AND scenario_id IS NULL "
-                    "AND parent_feature_id = ? AND relationship_kind = ?",
-                    [str(parent_feature_id), relationship_kind],
-                )
-            )
-            return [_row_from_dict(r) for r in rows]
-        assert self._scenarios is not None, "scenario repo not bound"
-        effective = apply_relationship_overlay(
-            baseline=self._baseline_current_of_kind(relationship_kind),
-            scenarios=self._scenarios,
-            scenario_id=scenario_id,
-            relationship_kind=relationship_kind,
-        )
-        return [r for r in effective if r.parent_feature_id == parent_feature_id]
-
-    def list_parent_of(
-        self,
-        child_feature_id: FeatureId,
-        *,
-        relationship_kind: RelationshipKind,
-        scenario_id: ScenarioId | None = None,
-    ) -> RelationshipRow | None:
-        if scenario_id is None:
-            row = fetch_one_dict(
-                self._con.execute(
-                    f"SELECT {_REL_COLUMNS} FROM curated.feature_relationship "
-                    "WHERE is_current = TRUE AND scenario_id IS NULL "
-                    "AND child_feature_id = ? AND relationship_kind = ? "
-                    "LIMIT 1",
-                    [str(child_feature_id), relationship_kind],
-                )
-            )
-            return _row_from_dict(row) if row is not None else None
-        assert self._scenarios is not None, "scenario repo not bound"
-        effective = apply_relationship_overlay(
-            baseline=self._baseline_current_of_kind(relationship_kind),
-            scenarios=self._scenarios,
-            scenario_id=scenario_id,
-            relationship_kind=relationship_kind,
-        )
-        for r in effective:
-            if r.child_feature_id == child_feature_id:
-                return r
-        return None
-
-    # ---- Transitive (closure-backed) reads -------------------------
-
-    def list_descendants_of(
-        self,
-        ancestor_feature_id: FeatureId,
-        *,
-        relationship_kind: RelationshipKind,
-        max_depth: int | None = None,
-        descendant_type_slug: str | None = None,
-        scenario_id: ScenarioId | None = None,
-    ) -> list[RelationshipRow]:
-        del descendant_type_slug
-        if not _is_transitive(relationship_kind):
-            return []
-
-        if scenario_id is not None:
-            assert self._scenarios is not None, "scenario repo not bound"
-            return compute_scenario_closure(
-                baseline=self._baseline_current_of_kind(relationship_kind),
-                scenarios=self._scenarios,
-                scenario_id=scenario_id,
-                relationship_kind=relationship_kind,
-                source_feature_id=ancestor_feature_id,
-                direction="descendants",
-                max_depth=max_depth,
-            )
-
-        return self._recompute_transitive(
-            source=ancestor_feature_id,
-            kind=relationship_kind,
-            direction="descendants",
-            max_depth=max_depth,
-        )
-
-    def list_ancestors_of(
-        self,
-        descendant_feature_id: FeatureId,
-        *,
-        relationship_kind: RelationshipKind,
-        max_depth: int | None = None,
-        scenario_id: ScenarioId | None = None,
-    ) -> list[RelationshipRow]:
-        if not _is_transitive(relationship_kind):
-            return []
-
-        if scenario_id is not None:
-            assert self._scenarios is not None, "scenario repo not bound"
-            return compute_scenario_closure(
-                baseline=self._baseline_current_of_kind(relationship_kind),
-                scenarios=self._scenarios,
-                scenario_id=scenario_id,
-                relationship_kind=relationship_kind,
-                source_feature_id=descendant_feature_id,
-                direction="ancestors",
-                max_depth=max_depth,
-            )
-
-        return self._recompute_transitive(
-            source=descendant_feature_id,
-            kind=relationship_kind,
-            direction="ancestors",
-            max_depth=max_depth,
-        )
-
-    def _recompute_transitive(
-        self,
-        *,
-        source: FeatureId,
-        kind: RelationshipKind,
-        direction: Direction,
-        max_depth: int | None,
-    ) -> list[RelationshipRow]:
-        """Baseline transitive reads recomputed on read via a recursive CTE
-        over the base containment edges (the materialized closure table was
-        removed). ``direction="descendants"`` follows parent→child; the result
-        rows report ``source`` as parent. Depth ≤ 2 at single-city scale, so
-        this is sub-millisecond. The equivalent in-Python walk
-        (``_closure_read.bfs_closure``) backs the scenario overlay; the
-        feature-relationship contract tests cover both paths."""
-        if direction == "descendants":
-            seed_col, step_col, step_join = (
-                "child_feature_id",
-                "r.child_feature_id",
-                "r.parent_feature_id = w.node",
-            )
-        else:
-            seed_col, step_col, step_join = (
-                "parent_feature_id",
-                "r.parent_feature_id",
-                "r.child_feature_id = w.node",
-            )
-        seed_match = (
-            "parent_feature_id = ?"
-            if direction == "descendants"
-            else "child_feature_id = ?"
-        )
-        # The base graph is an acyclic one-parent-per-child forest, so the
-        # recursion always terminates; the depth bound is the max_depth cap
-        # (or a defensive ceiling well above the depth-2 hierarchy).
-        cap = max_depth if max_depth is not None else 10_000
-        rows = self._con.execute(
-            "WITH RECURSIVE w(node, depth) AS ("
-            f"  SELECT {seed_col}, 1 FROM curated.feature_relationship "
-            "  WHERE is_current = TRUE AND scenario_id IS NULL "
-            f"    AND relationship_kind = ? AND {seed_match} "
-            "  UNION ALL "
-            f"  SELECT {step_col}, w.depth + 1 FROM w "
-            f"  JOIN curated.feature_relationship r ON {step_join} "
-            "    AND r.is_current = TRUE AND r.scenario_id IS NULL "
-            "    AND r.relationship_kind = ? "
-            "  WHERE w.depth < ? "
-            ") SELECT node, MIN(depth) AS depth FROM w GROUP BY node",
-            [kind, str(source), kind, cap],
-        ).fetchall()
-
-        now = datetime.now(UTC)
-        out: list[RelationshipRow] = []
-        for node, depth in rows:
-            if max_depth is not None and int(depth) > max_depth:
-                continue
-            neighbor = FeatureId(node)
-            out.append(
-                RelationshipRow(
-                    id=RelationshipId(new_row_id()),
-                    parent_feature_id=(
-                        source if direction == "descendants" else neighbor
-                    ),
-                    child_feature_id=(
-                        neighbor if direction == "descendants" else source
-                    ),
-                    relationship_kind=kind,
-                    relationship_metric=None,
-                    distance_m=None,
-                    derived_from_ingestion_run_id=_ZERO_RUN_ID,
-                    scenario_id=None,
-                    is_removal=False,
-                    metadata_json={},
-                    valid_from=now,
-                    valid_to=None,
-                    is_current=True,
-                    created_at=now,
-                )
-            )
-        return out
+    # ---- Transitive reads -------------------------------------------
 
     def list_descendant_ids_of(
         self,
@@ -767,14 +551,12 @@ class DuckdbFeatureRelationshipRepository:
     ) -> set[FeatureId]:
         """Transitive descendant IDS, with the type filter pushed into SQL.
 
-        The same recursion as ``_recompute_transitive``, but it stops at the
+        A recursive CTE over the base containment edges that stops at the
         ids. That matters at city scale: the reporting-scope read wants a set
-        of ids, and going through ``list_descendants_of`` to get one costs a
-        fabricated ``RelationshipRow`` per node (~125k of them on a real
-        project, ~200 MB) plus a second full-table read of the grain's
-        features to intersect against — all of it under the DuckDB gate, and
-        all of it discarded except the ids. Joining ``curated.feature`` here
-        does the same filtering in the engine.
+        of ids, and a row per node would cost ~125k fabricated rows on a real
+        project (~200 MB) plus a second full-table read of the grain's
+        features to intersect against — all of it under the DuckDB gate.
+        Joining ``curated.feature`` here does the filtering in the engine.
         """
         if not _is_transitive(relationship_kind):
             return set()
@@ -809,53 +591,6 @@ class DuckdbFeatureRelationshipRepository:
             params,
         ).fetchall()
         return {FeatureId(r[0]) for r in rows}
-
-    # ---- Proximity reads -------------------------------------------
-
-    def list_proximate(
-        self,
-        *,
-        source_feature_id: FeatureId,
-        relationship_kind: RelationshipKind,
-        relationship_metric: RelationshipMetric,
-        max_distance_m: float,
-        target_type_slug: str | None = None,
-        scenario_id: ScenarioId | None = None,
-    ) -> list[RelationshipRow]:
-        del target_type_slug
-        if scenario_id is None:
-            rows = fetch_all_dicts(
-                self._con.execute(
-                    f"SELECT {_REL_COLUMNS} FROM curated.feature_relationship "
-                    "WHERE is_current = TRUE AND scenario_id IS NULL "
-                    "AND parent_feature_id = ? "
-                    "AND relationship_kind = ? "
-                    "AND relationship_metric = ? "
-                    "AND distance_m IS NOT NULL AND distance_m <= ?",
-                    [
-                        str(source_feature_id),
-                        relationship_kind,
-                        relationship_metric,
-                        float(max_distance_m),
-                    ],
-                )
-            )
-            return [_row_from_dict(r) for r in rows]
-        assert self._scenarios is not None, "scenario repo not bound"
-        effective = apply_relationship_overlay(
-            baseline=self._baseline_current_of_kind(relationship_kind),
-            scenarios=self._scenarios,
-            scenario_id=scenario_id,
-            relationship_kind=relationship_kind,
-        )
-        return [
-            r
-            for r in effective
-            if r.parent_feature_id == source_feature_id
-            and r.relationship_metric == relationship_metric
-            and r.distance_m is not None
-            and r.distance_m <= max_distance_m
-        ]
 
     def digest_current_relationship_lineage(
         self,

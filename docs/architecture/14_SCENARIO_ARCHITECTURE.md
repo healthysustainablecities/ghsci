@@ -68,7 +68,7 @@ The implementation may *optionally* materialize a scenario's resolved view into 
 - `curated.scenario_delta` table — append-only typed deltas with six `delta_kind`s: `feature_add`, `feature_remove`, `observation_override`, `observation_remove`, `relationship_add`, `relationship_remove`.
 - `indicator_result_set.scenario_id` — populated when a run computes against a scenario; baseline = `NULL`.
 - `feature_relationship.scenario_id` and `feature_relationship.is_removal` — relationships join the overlay model. Scenarios that modify region boundaries or sample-point sets produce relationship deltas; most scenarios leave relationships unchanged (no rows under that scenario_id).
-- Transitive descendant/ancestor queries under a scenario recompute on read over the *effective* (baseline + overlay-delta) edge set via the shared BFS (`ghsci.storage._closure_read.bfs_closure`) — there is no materialized closure table (see `06_CANONICAL_DATA_MODEL.md` "Transitive containment reads").
+- Relationship reads under a scenario apply the overlay to the baseline edges (`apply_relationship_overlay`). There is no transitive read under a scenario: the only one, `list_descendant_ids_of`, is baseline-only, and there is no materialized closure table (see `06_CANONICAL_DATA_MODEL.md` "Transitive containment reads").
 - The **duplicate-run guard** composite key includes `scenario_id`: uniqueness over `(indicator_slug, input_fingerprint, scenario_id)` for rows where `status IN ('running', 'succeeded')`.
 - The **input fingerprint** composition includes `scenario_id` so two runs against different scenarios produce different fingerprints.
 

@@ -26,7 +26,6 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
-from ghsci.storage._closure_read import Direction, bfs_closure
 from ghsci.storage.ids import (
     DataSourceId,
     FeatureId,
@@ -381,46 +380,11 @@ def apply_relationship_overlay(
     return out
 
 
-def compute_scenario_closure(
-    *,
-    baseline: list[RelationshipRow],
-    scenarios: ScenarioRepository,
-    scenario_id: ScenarioId,
-    relationship_kind: RelationshipKind,
-    source_feature_id: FeatureId,
-    direction: Direction,
-    max_depth: int | None = None,
-) -> list[RelationshipRow]:
-    """Transitive closure under a scenario chain: apply the relationship
-    overlay, then recompute on the effective edge set via the shared BFS.
-
-    Returns one synthesized ``RelationshipRow`` per (source, reachable) pair;
-    ``max_depth`` caps the walk inclusively. A cycle introduced by the overlay
-    raises ``CycleDetectedError``.
-    """
-    effective = apply_relationship_overlay(
-        baseline=baseline,
-        scenarios=scenarios,
-        scenario_id=scenario_id,
-        relationship_kind=relationship_kind,
-    )
-    return bfs_closure(
-        effective,
-        source=source_feature_id,
-        direction=direction,
-        relationship_kind=relationship_kind,
-        scenario_id=scenario_id,
-        max_depth=max_depth,
-        cycle_message="scenario relationship overlay closes a cycle",
-    )
-
-
 __all__ = [
     "apply_feature_get_overlay",
     "apply_feature_overlay",
     "apply_observation_overlay",
     "apply_relationship_overlay",
-    "compute_scenario_closure",
 ]
 
 

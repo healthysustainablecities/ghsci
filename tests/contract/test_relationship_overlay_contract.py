@@ -5,12 +5,7 @@ Per ``docs/architecture/14_SCENARIO_ARCHITECTURE.md``:
 * ``relationship_add`` deltas surface new edges in scenario reads.
 * ``relationship_remove`` deltas filter baseline edges out of scenario
   reads.
-* Closure (``list_descendants_of`` / ``list_ancestors_of``) is computed
-  over the **effective** edge set under the scenario chain, not the
-  baseline closure table.
 * Multi-level chain: leaf supersedes ancestors.
-* Cycle prevention applies to scenario adds too — adding an edge that
-  would close a containment cycle in the effective graph raises.
 
 Parametrized over the registered storage backends.
 """
@@ -25,7 +20,6 @@ from uuid import uuid4
 
 import pytest
 
-from ghsci.storage.errors import CycleDetectedError
 from ghsci.storage.ids import (
     ConfigSnapshotId,
     DataSourceId,
@@ -143,6 +137,21 @@ def _add_rel(
     )
 
 
+def _edges(
+    backend: Any,
+    sid: ScenarioId | None = None,
+    kind: RelationshipKind = "spatial_containment",
+) -> set[tuple[FeatureId, FeatureId]]:
+    """``(parent, child)`` of every effective edge of ``kind`` — under ``sid``,
+    or the baseline when ``None``."""
+    return {
+        (r.parent_feature_id, r.child_feature_id)
+        for r in backend.feature_relationship.list_relationships_by_kind(
+            relationship_kind=kind, child_type_slug="", scenario_id=sid
+        )
+    }
+
+
 # ---- Direct reads ---------------------------------------------------
 
 
@@ -153,11 +162,7 @@ def test_baseline_passthrough_with_empty_scenario(project_backend: Any) -> None:
         [_containment(a, b, run)]
     )
     sid = _scenario(project_backend)
-    rel = project_backend.feature_relationship
-    children = rel.list_children_of(
-        a, relationship_kind="spatial_containment", scenario_id=sid
-    )
-    assert {r.child_feature_id for r in children} == {b}
+    assert _edges(project_backend, sid) == {(a, b)}
 
 
 @pytest.mark.contract
@@ -169,15 +174,10 @@ def test_relationship_add_appears_in_scenario(project_backend: Any) -> None:
     sid = _scenario(project_backend)
     _add_rel(project_backend, sid, parent=a, child=c)
 
-    rel = project_backend.feature_relationship
-    children = rel.list_children_of(
-        a, relationship_kind="spatial_containment", scenario_id=sid
-    )
-    assert {r.child_feature_id for r in children} == {b, c}
+    assert _edges(project_backend, sid) == {(a, b), (a, c)}
 
     # Baseline unchanged.
-    base_children = rel.list_children_of(a, relationship_kind="spatial_containment")
-    assert {r.child_feature_id for r in base_children} == {b}
+    assert _edges(project_backend) == {(a, b)}
 
 
 @pytest.mark.contract
@@ -189,15 +189,11 @@ def test_relationship_remove_filters_in_scenario(project_backend: Any) -> None:
     sid = _scenario(project_backend)
     _add_rel(project_backend, sid, parent=a, child=b, remove=True)
 
-    rel = project_backend.feature_relationship
-    children = rel.list_children_of(
-        a, relationship_kind="spatial_containment", scenario_id=sid
-    )
-    assert {r.child_feature_id for r in children} == {c}
+    assert _edges(project_backend, sid) == {(a, c)}
 
 
 @pytest.mark.contract
-def test_parent_of_under_scenario(project_backend: Any) -> None:
+def test_reparent_under_scenario(project_backend: Any) -> None:
     [a, b, c, _], _, _, run = _seed_features(project_backend)
     project_backend.feature_relationship.bulk_upsert_current_relationships(
         [_containment(a, b, run)]
@@ -207,87 +203,9 @@ def test_parent_of_under_scenario(project_backend: Any) -> None:
     _add_rel(project_backend, sid, parent=a, child=b, remove=True)
     _add_rel(project_backend, sid, parent=c, child=b)
 
-    rel = project_backend.feature_relationship
-    parent = rel.list_parent_of(
-        b, relationship_kind="spatial_containment", scenario_id=sid
-    )
-    assert parent is not None
-    assert parent.parent_feature_id == c
+    assert _edges(project_backend, sid) == {(c, b)}
     # Baseline unaffected.
-    base_parent = rel.list_parent_of(b, relationship_kind="spatial_containment")
-    assert base_parent is not None
-    assert base_parent.parent_feature_id == a
-
-
-# ---- Transitive (closure under scenario) ----------------------------
-
-
-@pytest.mark.contract
-def test_descendants_of_includes_scenario_adds(project_backend: Any) -> None:
-    [a, b, c, d], _, _, run = _seed_features(project_backend)
-    project_backend.feature_relationship.bulk_upsert_current_relationships(
-        [_containment(a, b, run), _containment(b, c, run)]
-    )
-    sid = _scenario(project_backend)
-    _add_rel(project_backend, sid, parent=c, child=d)
-
-    rel = project_backend.feature_relationship
-    desc = rel.list_descendants_of(
-        a, relationship_kind="spatial_containment", scenario_id=sid
-    )
-    assert {r.child_feature_id for r in desc} == {b, c, d}
-
-    # Baseline unaffected.
-    base_desc = rel.list_descendants_of(a, relationship_kind="spatial_containment")
-    assert {r.child_feature_id for r in base_desc} == {b, c}
-
-
-@pytest.mark.contract
-def test_descendants_of_excludes_scenario_removes(project_backend: Any) -> None:
-    [a, b, c, _], _, _, run = _seed_features(project_backend)
-    project_backend.feature_relationship.bulk_upsert_current_relationships(
-        [_containment(a, b, run), _containment(b, c, run)]
-    )
-    sid = _scenario(project_backend)
-    _add_rel(project_backend, sid, parent=b, child=c, remove=True)
-
-    rel = project_backend.feature_relationship
-    desc = rel.list_descendants_of(
-        a, relationship_kind="spatial_containment", scenario_id=sid
-    )
-    assert {r.child_feature_id for r in desc} == {b}
-
-
-@pytest.mark.contract
-def test_ancestors_of_under_scenario(project_backend: Any) -> None:
-    [a, b, c, d], _, _, run = _seed_features(project_backend)
-    project_backend.feature_relationship.bulk_upsert_current_relationships(
-        [_containment(a, b, run), _containment(b, c, run)]
-    )
-    sid = _scenario(project_backend)
-    _add_rel(project_backend, sid, parent=c, child=d)
-
-    rel = project_backend.feature_relationship
-    anc = rel.list_ancestors_of(
-        d, relationship_kind="spatial_containment", scenario_id=sid
-    )
-    assert {r.parent_feature_id for r in anc} == {a, b, c}
-
-
-@pytest.mark.contract
-def test_descendants_max_depth_under_scenario(project_backend: Any) -> None:
-    [a, b, c, d], _, _, run = _seed_features(project_backend)
-    project_backend.feature_relationship.bulk_upsert_current_relationships(
-        [_containment(a, b, run), _containment(b, c, run)]
-    )
-    sid = _scenario(project_backend)
-    _add_rel(project_backend, sid, parent=c, child=d)
-
-    rel = project_backend.feature_relationship
-    desc = rel.list_descendants_of(
-        a, relationship_kind="spatial_containment", scenario_id=sid, max_depth=2
-    )
-    assert {r.child_feature_id for r in desc} == {b, c}
+    assert _edges(project_backend) == {(a, b)}
 
 
 @pytest.mark.contract
@@ -315,22 +233,15 @@ def test_chain_leaf_supersedes_relationship(project_backend: Any) -> None:
     )
     _add_rel(project_backend, leaf, parent=a, child=c, remove=True)
 
-    rel = project_backend.feature_relationship
-    children = rel.list_children_of(
-        a, relationship_kind="spatial_containment", scenario_id=leaf
-    )
-    assert {r.child_feature_id for r in children} == {b}
-    parent_children = rel.list_children_of(
-        a, relationship_kind="spatial_containment", scenario_id=parent
-    )
-    assert {r.child_feature_id for r in parent_children} == {b, c}
+    assert _edges(project_backend, leaf) == {(a, b)}
+    assert _edges(project_backend, parent) == {(a, b), (a, c)}
 
 
 # ---- Proximity overlay ----------------------------------------------
 
 
 @pytest.mark.contract
-def test_list_proximate_under_scenario(project_backend: Any) -> None:
+def test_proximity_add_under_scenario(project_backend: Any) -> None:
     [a, b, c, _], _, _, run = _seed_features(project_backend)
     project_backend.feature_relationship.bulk_upsert_current_relationships(
         [
@@ -356,58 +267,7 @@ def test_list_proximate_under_scenario(project_backend: Any) -> None:
         distance_m=200.0,
     )
 
-    rel = project_backend.feature_relationship
-    prox = rel.list_proximate(
-        source_feature_id=a,
-        relationship_kind="network_proximity",
-        relationship_metric="network_walking",
-        max_distance_m=400.0,
-        scenario_id=sid,
-    )
-    assert {r.child_feature_id for r in prox} == {b, c}
-
-
-# ---- Cycle prevention in scenario adds ------------------------------
-
-
-@pytest.mark.contract
-def test_scenario_add_cannot_close_cycle(project_backend: Any) -> None:
-    [a, b, _, _], _, _, run = _seed_features(project_backend)
-    project_backend.feature_relationship.bulk_upsert_current_relationships(
-        [_containment(a, b, run)]
-    )
-    sid = _scenario(project_backend)
-    # Adding (b, a) under the scenario would close a cycle in the
-    # effective graph.
-    _add_rel(project_backend, sid, parent=b, child=a)
-
-    # Reading descendants of `a` under the cycle-forming scenario
-    # raises rather than looping.
-    rel = project_backend.feature_relationship
-    with pytest.raises(CycleDetectedError):
-        rel.list_descendants_of(
-            a, relationship_kind="spatial_containment", scenario_id=sid
-        )
-
-
-@pytest.mark.contract
-def test_downstream_cycle_detected(project_backend: Any) -> None:
-    """Cycle entirely below the source: A→B baseline; scenario adds
-    B→C and C→B. BFS from A must detect the B↔C cycle even though
-    neither node is the source."""
-    [a, b, c, _], _, _, run = _seed_features(project_backend)
-    project_backend.feature_relationship.bulk_upsert_current_relationships(
-        [_containment(a, b, run)]
-    )
-    sid = _scenario(project_backend)
-    _add_rel(project_backend, sid, parent=b, child=c)
-    _add_rel(project_backend, sid, parent=c, child=b)
-
-    rel = project_backend.feature_relationship
-    with pytest.raises(CycleDetectedError):
-        rel.list_descendants_of(
-            a, relationship_kind="spatial_containment", scenario_id=sid
-        )
+    assert _edges(project_backend, sid, "network_proximity") == {(a, b), (a, c)}
 
 
 # ---- list_relationships_by_kind --------------------------------------

@@ -6,8 +6,8 @@ Invariants under test (per ``06_CANONICAL_DATA_MODEL.md``
 ``curated.feature_relationship``):
 
 * ``spatial_containment`` (transitive): one parent per child; depth-N
-  descendants/ancestors are recomputed on read (no materialized closure
-  table — see ``docs/ARCH_REMEDIATION_PLAN_2026-06-14.md`` P1-03').
+  descendants are recomputed on read (no materialized closure table — see
+  ``docs/ARCH_REMEDIATION_PLAN_2026-06-14.md`` P1-03').
 * ``network_proximity`` / ``euclidean_proximity`` (non-transitive):
   many-to-many; transitive reads return nothing.
 * ``bulk_upsert_current_relationships`` is the only legal write path;
@@ -27,11 +27,13 @@ from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 import pytest
 
 from ghsci.storage.errors import CycleDetectedError, PreconditionFailedError
 from ghsci.storage.ids import (
+    ConfigSnapshotId,
     DataSourceId,
     FeatureId,
     FeatureTypeId,
@@ -54,21 +56,20 @@ def project_backend(backend_kind: str, tmp_path: Path) -> Iterator[Any]:
         yield open_project(b).backend
 
 
-# ---- Containment writes + closure maintenance ----
+def _current_edges(
+    backend: Any, kind: str = "spatial_containment"
+) -> set[tuple[FeatureId, FeatureId]]:
+    """``(parent, child)`` of every current baseline edge of ``kind`` with
+    current endpoints."""
+    return {
+        (r.parent_feature_id, r.child_feature_id)
+        for r in backend.feature_relationship.list_relationships_by_kind(
+            relationship_kind=kind, child_type_slug=""
+        )
+    }
 
 
-@pytest.mark.contract
-def test_single_edge_creates_one_closure_row(project_backend: Any) -> None:
-    """Insert (A, B). Closure must contain exactly one row at depth 1."""
-    [a, b], _, _, run = seed_features(project_backend, count=2)
-    project_backend.feature_relationship.bulk_upsert_current_relationships(
-        [containment(a, b, run_id=run)]
-    )
-
-    descendants = project_backend.feature_relationship.list_descendants_of(
-        a, relationship_kind="spatial_containment"
-    )
-    assert {r.child_feature_id for r in descendants} == {b}
+# ---- Containment writes + transitive reads ----
 
 
 @pytest.mark.contract
@@ -126,24 +127,8 @@ def test_direct_relationship_write_to_retired_feature_fails(
 
 
 @pytest.mark.contract
-def test_two_step_chain_closure(project_backend: Any) -> None:
-    """A→B→C. Closure must include (A, C) at depth 2 in addition to
-    (A, B) and (B, C)."""
-    [a, b, c, _], _, _, run = seed_features(project_backend)
-    project_backend.feature_relationship.bulk_upsert_current_relationships(
-        [containment(a, b, run_id=run), containment(b, c, run_id=run)]
-    )
-
-    descendants_of_a = project_backend.feature_relationship.list_descendants_of(
-        a, relationship_kind="spatial_containment"
-    )
-    descendants = {r.child_feature_id for r in descendants_of_a}
-    assert descendants == {b, c}
-
-
-@pytest.mark.contract
 def test_three_step_chain_closure(project_backend: Any) -> None:
-    """A→B→C→D. list_descendants_of(A) returns {B, C, D}."""
+    """A→B→C→D. list_descendant_ids_of(A) returns {B, C, D}."""
     [a, b, c, d], _, _, run = seed_features(project_backend)
     project_backend.feature_relationship.bulk_upsert_current_relationships(
         [
@@ -152,68 +137,16 @@ def test_three_step_chain_closure(project_backend: Any) -> None:
             containment(c, d, run_id=run),
         ]
     )
-    descendants = project_backend.feature_relationship.list_descendants_of(
+    descendants = project_backend.feature_relationship.list_descendant_ids_of(
         a, relationship_kind="spatial_containment"
     )
-    assert {r.child_feature_id for r in descendants} == {b, c, d}
-
-
-@pytest.mark.contract
-def test_list_ancestors_walks_closure(project_backend: Any) -> None:
-    """A→B→C. list_ancestors_of(C) returns {B, A}."""
-    [a, b, c, _], _, _, run = seed_features(project_backend)
-    project_backend.feature_relationship.bulk_upsert_current_relationships(
-        [containment(a, b, run_id=run), containment(b, c, run_id=run)]
-    )
-    ancestors = project_backend.feature_relationship.list_ancestors_of(
-        c, relationship_kind="spatial_containment"
-    )
-    assert {r.parent_feature_id for r in ancestors} == {a, b}
-
-
-@pytest.mark.contract
-def test_list_descendants_max_depth_filter(project_backend: Any) -> None:
-    """A→B→C. With max_depth=1, only B is returned."""
-    [a, b, c, _], _, _, run = seed_features(project_backend)
-    project_backend.feature_relationship.bulk_upsert_current_relationships(
-        [containment(a, b, run_id=run), containment(b, c, run_id=run)]
-    )
-    direct = project_backend.feature_relationship.list_descendants_of(
-        a, relationship_kind="spatial_containment", max_depth=1
-    )
-    assert {r.child_feature_id for r in direct} == {b}
-
-
-@pytest.mark.contract
-def test_list_descendant_ids_matches_list_descendants(project_backend: Any) -> None:
-    """The id-only closure is the same set as the row-returning one.
-
-    This is the equivalence the reporting-scope read depends on: it swapped
-    ``list_descendants_of`` + a Python intersection for
-    ``list_descendant_ids_of``, so any divergence silently changes which
-    features an indicator publishes.
-    """
-    [a, b, c, d], _, _, run = seed_features(project_backend)
-    project_backend.feature_relationship.bulk_upsert_current_relationships(
-        [
-            containment(a, b, run_id=run),
-            containment(b, c, run_id=run),
-            containment(c, d, run_id=run),
-        ]
-    )
-    rel = project_backend.feature_relationship
-    rows = rel.list_descendants_of(a, relationship_kind="spatial_containment")
-    ids = rel.list_descendant_ids_of(a, relationship_kind="spatial_containment")
-    assert ids == {r.child_feature_id for r in rows} == {b, c, d}
+    assert descendants == {b, c, d}
 
 
 @pytest.mark.contract
 def test_list_descendant_ids_filters_by_type_in_sql(project_backend: Any) -> None:
-    """``descendant_type_slug`` selects one grain out of a mixed closure.
-
-    ``list_descendants_of`` ignores the same argument and returns every node,
-    so this is the behaviour that lets the caller drop its own filtering pass.
-    """
+    """``descendant_type_slug`` selects one grain out of a mixed closure,
+    which lets the caller drop its own filtering pass."""
     [cell, other_cell], _, _, run = seed_group(
         project_backend, ["c_0", "c_1"], type_slug="grid_cell"
     )
@@ -248,7 +181,7 @@ def test_list_descendant_ids_filters_by_type_in_sql(project_backend: Any) -> Non
 
 @pytest.mark.contract
 def test_list_descendant_ids_respects_max_depth(project_backend: Any) -> None:
-    """Same depth semantics as ``list_descendants_of``: A→B→C, depth 1 = {B}."""
+    """``max_depth`` caps the walk inclusively: A→B→C, depth 1 = {B}."""
     [a, b, c, _], _, _, run = seed_features(project_backend)
     project_backend.feature_relationship.bulk_upsert_current_relationships(
         [containment(a, b, run_id=run), containment(b, c, run_id=run)]
@@ -267,7 +200,7 @@ def test_list_descendant_ids_respects_max_depth(project_backend: Any) -> None:
 def test_list_descendant_ids_empty_for_non_transitive_kind(
     project_backend: Any,
 ) -> None:
-    """Proximity kinds have no closure, matching ``list_descendants_of``."""
+    """Proximity kinds have no closure."""
     [a, b, _, _], _, _, run = seed_features(project_backend)
     project_backend.feature_relationship.bulk_upsert_current_relationships(
         [containment(a, b, run_id=run)]
@@ -280,53 +213,15 @@ def test_list_descendant_ids_empty_for_non_transitive_kind(
     )
 
 
-@pytest.mark.contract
-def test_list_children_of_is_depth_one(project_backend: Any) -> None:
-    """list_children_of returns only direct children regardless of closure."""
-    [a, b, c, _], _, _, run = seed_features(project_backend)
-    project_backend.feature_relationship.bulk_upsert_current_relationships(
-        [containment(a, b, run_id=run), containment(b, c, run_id=run)]
-    )
-    direct_children = project_backend.feature_relationship.list_children_of(
-        a, relationship_kind="spatial_containment"
-    )
-    assert {r.child_feature_id for r in direct_children} == {b}
-
-
-@pytest.mark.contract
-def test_list_parent_of_returns_direct_parent(project_backend: Any) -> None:
-    """One-parent-per-child kind: list_parent_of returns the single
-    direct parent, not the root ancestor."""
-    [a, b, c, _], _, _, run = seed_features(project_backend)
-    project_backend.feature_relationship.bulk_upsert_current_relationships(
-        [containment(a, b, run_id=run), containment(b, c, run_id=run)]
-    )
-    parent = project_backend.feature_relationship.list_parent_of(
-        c, relationship_kind="spatial_containment"
-    )
-    assert parent is not None
-    assert parent.parent_feature_id == b
-
-
-@pytest.mark.contract
-def test_list_parent_of_no_parent_returns_none(project_backend: Any) -> None:
-    [a, _, _, _], _, _, _ = seed_features(project_backend)
-    parent = project_backend.feature_relationship.list_parent_of(
-        a, relationship_kind="spatial_containment"
-    )
-    assert parent is None
-
-
-# ---- Retirement cascades through closure ----
+# ---- Retirement cascades through transitive reads ----
 
 
 @pytest.mark.contract
 def test_retiring_middle_edge_cascades_closure(project_backend: Any) -> None:
     """A→B→C. Re-issuing (A, B) with a *new* parent X retires the old
-    edge; closure rows depending on the retired edge must be retired.
+    edge, and the transitive read follows.
 
-    Specifically: the (A, C) closure row depended on the A→B edge.
-    After retirement, list_descendants_of(A) drops C entirely (B has
+    After retirement, list_descendant_ids_of(A) drops C entirely (B has
     no parent A anymore; the C still descends from B but no longer
     from A)."""
     [a, b, c, x], _, _, run = seed_features(project_backend)
@@ -339,12 +234,15 @@ def test_retiring_middle_edge_cascades_closure(project_backend: Any) -> None:
     rel.bulk_upsert_current_relationships([containment(x, b, run_id=run)])
 
     # A is no longer an ancestor of B or C.
-    a_descs = rel.list_descendants_of(a, relationship_kind="spatial_containment")
-    assert {r.child_feature_id for r in a_descs} == set()
+    assert rel.list_descendant_ids_of(a, relationship_kind="spatial_containment") == (
+        set()
+    )
 
     # X reaches B and (transitively) C.
-    x_descs = rel.list_descendants_of(x, relationship_kind="spatial_containment")
-    assert {r.child_feature_id for r in x_descs} == {b, c}
+    assert rel.list_descendant_ids_of(x, relationship_kind="spatial_containment") == {
+        b,
+        c,
+    }
 
 
 # ---- Cycle prevention ----
@@ -383,9 +281,7 @@ def test_one_parent_per_child_forcontainment(project_backend: Any) -> None:
     rel.bulk_upsert_current_relationships([containment(a, b, run_id=run)])
     rel.bulk_upsert_current_relationships([containment(x, b, run_id=run)])
 
-    parent = rel.list_parent_of(b, relationship_kind="spatial_containment")
-    assert parent is not None
-    assert parent.parent_feature_id == x
+    assert {p for p, c in _current_edges(project_backend) if c == b} == {x}
 
 
 @pytest.mark.contract
@@ -420,54 +316,13 @@ def test_proximity_is_many_to_many_no_closure(project_backend: Any) -> None:
         ]
     )
 
-    # list_descendants_of (which reads the closure) returns nothing for
-    # a non-transitive kind.
-    transitive = rel.list_descendants_of(a, relationship_kind="euclidean_proximity")
-    assert transitive == []
-
-    # list_proximate (which reads base relationships) sees both.
-    proximate = rel.list_proximate(
-        source_feature_id=a,
-        relationship_kind="euclidean_proximity",
-        relationship_metric="euclidean",
-        max_distance_m=300.0,
+    # The transitive read returns nothing for a non-transitive kind.
+    assert rel.list_descendant_ids_of(a, relationship_kind="euclidean_proximity") == (
+        set()
     )
-    assert {r.child_feature_id for r in proximate} == {b, c}
 
-
-@pytest.mark.contract
-def test_proximity_distance_filter(project_backend: Any) -> None:
-    """list_proximate respects max_distance_m."""
-    [a, b, c, _], _, _, run = seed_features(project_backend)
-    project_backend.feature_relationship.bulk_upsert_current_relationships(
-        [
-            RelationshipWrite(
-                parent_feature_id=a,
-                child_feature_id=b,
-                relationship_kind="euclidean_proximity",
-                relationship_metric="euclidean",
-                distance_m=100.0,
-                derived_from_ingestion_run_id=run,
-                valid_from=datetime.now(UTC),
-            ),
-            RelationshipWrite(
-                parent_feature_id=a,
-                child_feature_id=c,
-                relationship_kind="euclidean_proximity",
-                relationship_metric="euclidean",
-                distance_m=500.0,
-                derived_from_ingestion_run_id=run,
-                valid_from=datetime.now(UTC),
-            ),
-        ]
-    )
-    near = project_backend.feature_relationship.list_proximate(
-        source_feature_id=a,
-        relationship_kind="euclidean_proximity",
-        relationship_metric="euclidean",
-        max_distance_m=200.0,
-    )
-    assert {r.child_feature_id for r in near} == {b}
+    # Both base edges stay current: the second did not retire the first.
+    assert _current_edges(project_backend, "euclidean_proximity") == {(a, b), (a, c)}
 
 
 @pytest.mark.contract
@@ -575,12 +430,12 @@ def test_relationship_read_excludes_dangling_endpoints(project_backend: Any) -> 
 def test_orphan_relationships_and_closure_retired_on_reapply(
     project_backend: Any,
 ) -> None:
-    """The endpoint-validity sweep retires base relationships AND closure
-    rows whose endpoint feature was retired by an orphaning re-apply, while
-    leaving relationships among still-current features intact.
+    """The endpoint-validity sweep retires base relationships whose endpoint
+    feature was retired by an orphaning re-apply, while leaving relationships
+    among still-current features intact.
 
-    Observed via ``list_children_of`` / ``list_descendants_of``, which read
-    the relationship/closure tables WITHOUT gating on ``feature.is_current``
+    Observed through an empty scenario: the overlay read starts from every
+    current baseline edge of the kind WITHOUT gating on ``feature.is_current``
     — so a surviving dangling row would show up if the sweep didn't run.
     """
     [region], _, _, r_run = seed_features(project_backend, count=1, type_slug="region")
@@ -604,16 +459,22 @@ def test_orphan_relationships_and_closure_retired_on_reapply(
 
     # Base relationships: dangling region→g1/g2 retired (the per-child retire
     # never touched them — only the sweep does); only g_keep remains.
-    children = rel_repo.list_children_of(
-        region, relationship_kind="spatial_containment"
+    empty_scenario = project_backend.scenario.create_scenario(
+        project_id=project_backend.contract_project_id,
+        name="no-deltas",
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+    )
+    children = rel_repo.list_relationships_by_kind(
+        relationship_kind="spatial_containment",
+        child_type_slug="",
+        scenario_id=empty_scenario,
     )
     assert {r.child_feature_id for r in children} == {g_keep}
 
-    # Closure: descendants of region exclude the retired cells.
-    descendants = rel_repo.list_descendants_of(
+    # Transitive: descendants of region exclude the retired cells.
+    assert rel_repo.list_descendant_ids_of(
         region, relationship_kind="spatial_containment"
-    )
-    assert {r.child_feature_id for r in descendants} == {g_keep}
+    ) == {g_keep}
 
 
 # ---- Scenario-aware reads deferred ----

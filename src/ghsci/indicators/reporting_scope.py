@@ -31,10 +31,9 @@ def reporting_scope_feature_ids(
     if grain == "region":
         return {analysis_region.id}
 
-    # Ids only, filtered by grain in SQL. The equivalent through
-    # ``list_descendants_of`` costs a fabricated RelationshipRow per node plus a
-    # second full read of every feature of the grain (which carries geometry and
-    # attributes) purely to intersect ids — ~605 MB and ~7 s on a real city
+    # Ids only, filtered by grain in SQL. Reading a row per node plus a second
+    # full read of every feature of the grain (which carries geometry and
+    # attributes) purely to intersect ids costs ~605 MB and ~7 s on a real city
     # project, against ~17 MB and ~375 ms here, and it runs under the DuckDB
     # gate where that cost is multiplied by every concurrent reader.
     return project_backend.feature_relationship.list_descendant_ids_of(

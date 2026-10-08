@@ -1,38 +1,22 @@
-"""Recompute-on-read for transitive containment relationships.
+"""Cycle prevention for transitive containment relationships.
 
 The materialized ``feature_relationship_closure`` table was removed (it had
 zero production readers and was the riskiest, most-duplicated code in the
 storage layer — see ``docs/ARCH_REMEDIATION_PLAN_2026-06-14.md`` P1-03').
-Transitive descendants/ancestors are now recomputed on read by walking the
-base ``feature_relationship`` edges, and cycle prevention on write walks the
-same base edges.
-
-Two pure, storage-agnostic containment-closure helpers:
-
-* :func:`bfs_closure` — BFS over an effective edge set; the scenario overlay
-  calls it to walk the post-delta edges in Python. The duckdb adapter's baseline
-  closure reads use an equivalent recursive CTE in SQL (see
-  ``feature_relationship``); the per-port contract tests cover each path.
-* :func:`assert_acyclic_containment` — walk-up cycle check over the
-  one-parent-per-child containment forest, used by both write paths.
+Transitive descendants are recomputed on read by a recursive CTE over the
+base ``feature_relationship`` edges in each adapter, and cycle prevention on
+write walks the same base edges with :func:`assert_acyclic_containment` — a
+pure, storage-agnostic walk-up over the one-parent-per-child containment
+forest, used by both write paths.
 
 Containment hierarchies are shallow (region → grid_cell → sample_point,
-depth ≤ 2 per ``06_CANONICAL_DATA_MODEL.md``) and single-city scale, so a
-read-time walk is sub-millisecond.
+depth ≤ 2 per ``06_CANONICAL_DATA_MODEL.md``) and single-city scale, so the
+walk is sub-millisecond.
 """
 
 from __future__ import annotations
 
-from typing import Literal
-
 from ghsci.storage.errors import CycleDetectedError
-from ghsci.storage.ids import FeatureId, RelationshipId, ScenarioId, new_row_id
-from ghsci.storage.interfaces.feature_relationship import (
-    RelationshipKind,
-    RelationshipRow,
-)
-
-Direction = Literal["descendants", "ancestors"]
 
 
 def assert_acyclic_containment[K](
@@ -62,77 +46,4 @@ def assert_acyclic_containment[K](
         cur = parent_of.get(cur)
 
 
-def bfs_closure(
-    effective: list[RelationshipRow],
-    *,
-    source: FeatureId,
-    direction: Direction,
-    relationship_kind: RelationshipKind,
-    scenario_id: ScenarioId | None = None,
-    max_depth: int | None = None,
-    cycle_message: str = "containment closure walk closes a cycle",
-) -> list[RelationshipRow]:
-    """BFS from ``source`` over the effective edge set; return one synthesized
-    ``RelationshipRow`` per reachable (source, node) pair.
-
-    ``direction="descendants"`` follows ``parent → child`` (the result rows
-    report ``source`` as parent); ``"ancestors"`` follows ``child → parent``.
-    ``max_depth`` caps the walk inclusively. A revisit raises
-    ``CycleDetectedError`` (the baseline graph is acyclic by construction, so
-    this only fires for scenario overlays that introduce a cycle).
-    """
-    adj: dict[FeatureId, list[RelationshipRow]] = {}
-    for r in effective:
-        key = r.parent_feature_id if direction == "descendants" else r.child_feature_id
-        adj.setdefault(key, []).append(r)
-
-    out: list[RelationshipRow] = []
-    visited: set[FeatureId] = {source}
-    frontier: list[FeatureId] = [source]
-    depth = 0
-    while frontier:
-        depth += 1
-        if max_depth is not None and depth > max_depth:
-            break
-        next_frontier: list[FeatureId] = []
-        for node in frontier:
-            for edge in adj.get(node, []):
-                neighbor = (
-                    edge.child_feature_id
-                    if direction == "descendants"
-                    else edge.parent_feature_id
-                )
-                if neighbor in visited:
-                    raise CycleDetectedError(
-                        cycle_message, context={"feature_id": str(neighbor)}
-                    )
-                visited.add(neighbor)
-                out.append(
-                    RelationshipRow(
-                        id=RelationshipId(new_row_id()),
-                        parent_feature_id=(
-                            source if direction == "descendants" else neighbor
-                        ),
-                        child_feature_id=(
-                            neighbor if direction == "descendants" else source
-                        ),
-                        relationship_kind=relationship_kind,
-                        relationship_metric=None,
-                        distance_m=None,
-                        derived_from_ingestion_run_id=edge.derived_from_ingestion_run_id,
-                        scenario_id=scenario_id,
-                        is_removal=False,
-                        metadata_json={},
-                        valid_from=edge.valid_from,
-                        valid_to=None,
-                        is_current=True,
-                        created_at=edge.created_at,
-                    )
-                )
-                next_frontier.append(neighbor)
-        frontier = next_frontier
-
-    return out
-
-
-__all__ = ["assert_acyclic_containment", "bfs_closure", "Direction"]
+__all__ = ["assert_acyclic_containment"]
