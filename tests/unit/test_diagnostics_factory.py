@@ -21,7 +21,11 @@ import pytest
 from ghsci.diagnostics import FailureEnvelopeFactory
 from ghsci.redaction import Redactor
 from ghsci.storage.duckdb import connection
-from ghsci.storage.errors import DatabaseInvalidatedError, DbLockedError
+from ghsci.storage.errors import (
+    DatabaseInvalidatedError,
+    DbLockedError,
+    ExpectationSuiteFailed,
+)
 
 _FatalException = connection.duckdb.FatalException
 
@@ -123,6 +127,24 @@ def test_geometry_signature_is_recorded_as_subtype_not_as_the_code(
 
     assert envelope.error_code == "db_invalidated"
     assert envelope.error_subtype == "geometry_shredding_checkpoint"
+
+
+@pytest.mark.unit
+def test_a_loader_code_carried_by_an_expectation_failure_is_the_subtype(
+    tmp_path: Path,
+) -> None:
+    """The failure screen picks the setting that fixes it from this subtype."""
+    envelope = _factory(tmp_path).from_exception(
+        ExpectationSuiteFailed(
+            "NetworkLoader: too many nodes",
+            context={"error_code": "legacy_fold_too_large", "limit": 1_500_000},
+        ),
+        component="loader.network",
+        operation="execute",
+    )
+
+    assert envelope.error_code == "expectation_failure"
+    assert envelope.error_subtype == "legacy_fold_too_large"
 
 
 @pytest.mark.unit

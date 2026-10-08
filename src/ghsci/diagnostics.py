@@ -183,6 +183,13 @@ class FailureEnvelopeFactory:
 
     def _subtype(self, exc: BaseException) -> str | None:
         try:
+            # A loader names its own failure in the context of the expectation
+            # failure it raises (``legacy_fold_too_large``, ``value_out_of_range``):
+            # the code is ``expectation_failure`` for all of them, and only this
+            # tells the UI which setting fixes it.
+            carried = getattr(exc, "context", None)
+            if isinstance(carried, dict) and isinstance(carried.get("error_code"), str):
+                return str(carried["error_code"])
             from ghsci.storage.duckdb.connection import fatal_subtype  # noqa: PLC0415
 
             return fatal_subtype(exc)

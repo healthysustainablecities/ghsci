@@ -86,20 +86,21 @@
 	}
 
 	function stepMessage(step: FailedStep): string {
-		return friendlyFailure(step.user_message || step.technical_summary || 'This step failed.');
+		return friendlyFailure(
+			failurePresentation(step).message || step.technical_summary || 'This step failed.'
+		);
 	}
 
 	const firstFailureError = $derived(
 		primary ? primary.technical_summary || primary.user_message : summaryFailure
 	);
 
-	function failureSettingsHref(error: string | null | undefined): string {
-		return settingsHref(projectId, isMissingGtfsDate(error) ? 'gtfs' : 'general');
-	}
-
-	function failureSettingsLabel(error: string | null | undefined): string {
-		return isMissingGtfsDate(error) ? 'Edit public transport' : 'Edit configuration';
-	}
+	const settingsLink = $derived(
+		primaryPresentation?.settings ??
+			(isMissingGtfsDate(firstFailureError)
+				? { section: 'gtfs', label: 'Edit public transport' }
+				: { section: 'general', label: 'Edit configuration' })
+	);
 </script>
 
 <div
@@ -147,10 +148,10 @@
 		{/if}
 		{#if primaryPresentation?.action === 'settings' || !primaryPresentation}
 			<a
-				href={failureSettingsHref(firstFailureError)}
+				href={settingsHref(projectId, settingsLink.section)}
 				class="text-muted-foreground text-xs underline"
 			>
-				{failureSettingsLabel(firstFailureError)}
+				{settingsLink.label}
 			</a>
 		{:else if primaryPresentation.action === 'operator'}
 			<span class="text-muted-foreground text-xs">
