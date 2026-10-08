@@ -228,5 +228,13 @@ pip and Playwright caches off the root disk) and `PYTEST_XDIST_AUTO_NUM_WORKERS=
 CI's Postgres role is capped at 48 connections out of 100.
 
 **What the slice does not cover.** CI's queries run in Postgres's own service, at
-production's priority. The connection cap bounds them; the cut-over measured production's
-response time with four jobs running (DEPLOY.md, "The CI runners").
+production's priority. The connection cap bounds them.
+
+**Measured at the cut-over** (12 minutes, every 15 s, with all four new runners and the old
+one busy):
+- production's `/api/v1/health` answered in a median 59 ms, the same as idle (58 ms); the
+  slowest answer was 365 ms (idle: 413 ms);
+- `ci.slice` peaked at 14.4 GB and CI at 21 Postgres connections;
+- the root disk stayed at 10–12 GB free;
+- the load average peaked at 67 on 16 cores. Production kept its share; CI's own jobs slow
+  down under that contention (a frontend job took 12 minutes instead of 9).
