@@ -4,6 +4,7 @@ import { untrack } from 'svelte';
 
 import {
 	defaultProjectDraft,
+	legacyGrid,
 	normalizeCreateInput,
 	projectCodenameFrom,
 	SAVE_DEBOUNCE_MS,
@@ -42,8 +43,11 @@ export {
 	defaultProjectDraft,
 	defaultStreetNetwork,
 	disabledThreshold,
+	isLegacyGrid,
+	legacyGrid,
 	projectCodenameFrom,
-	SAVE_DEBOUNCE_MS
+	SAVE_DEBOUNCE_MS,
+	standardGrid
 } from './project/defaults';
 
 import type { ProjectOpenResult } from './project/types';
@@ -239,23 +243,26 @@ export class ProjectStore {
 	 *  project list must invalidate the `['projects']` query on success. */
 	async create(input: string | ProjectCreateInput): Promise<ProjectOpenResult> {
 		const id = crypto.randomUUID();
-		// New projects record their lattice explicitly: the Standard grid
-		// (canonical 100 m, the system of record — ADR 0009, and the backend
-		// default), so no later change of default can move them. HERE and only
-		// here, the one brand-new-project path: `defaultProjectDraft()` is spread
-		// under every hydration, where a seed would stand in for a stored draft
-		// that never chose a grid and get saved back as if it had. Such drafts
-		// resolve to the backend default; the ones saved while the default was
-		// the fishnet were pinned to it by storage migration global/0002
-		// (Postgres 0017).
-		const aggregation = {
-			method: 'canonical',
-			active_grid_name: 'g1_mollweide_100m'
-		} as const;
+		// New projects record their method and lattice explicitly: legacy GHSCI
+		// 4.16 on its 100 m population grid (the backend defaults), so no later
+		// change of default can move them. HERE and only here, the one brand-new-project path:
+		// `defaultProjectDraft()` is spread under every hydration, where a seed
+		// would stand in for a stored draft that never chose a grid and get saved
+		// back as if it had. Such drafts resolve to the backend default; the ones
+		// saved under earlier defaults were pinned to those by storage migrations
+		// global/0002 and 0003 (Postgres 0017 and 0018).
+		const methodology = 'legacy_v4_16';
+		const aggregation = legacyGrid();
 		let draft: ProjectDraftConfig;
 		if (typeof input === 'string') {
 			const name = input.trim();
-			draft = { ...defaultProjectDraft(), aggregation, name, codename: slugify(name) };
+			draft = {
+				...defaultProjectDraft(),
+				methodology,
+				aggregation,
+				name,
+				codename: slugify(name)
+			};
 		} else {
 			let normalized: ProjectCreateInput;
 			try {
@@ -269,6 +276,7 @@ export class ProjectStore {
 			const countryCode = normalized.countryCode;
 			draft = {
 				...defaultProjectDraft(),
+				methodology,
 				aggregation,
 				name: normalized.name,
 				codename: projectCodenameFrom(normalized),

@@ -49,18 +49,18 @@ beforeEach(() => {
 	projectStore.config.methodology = undefined;
 });
 
+const LEGACY_GRID = "Legacy GHSCI's grid Default";
+
 async function mount() {
 	return await render(Harness, { editor: AggregationEditor, client: new QueryClient() });
 }
 
-test('seeds the backend default: the Standard grid at 100 m', async () => {
+test("seeds the backend default: legacy GHSCI's 100 m grid", async () => {
 	const screen = await mount();
-	await expect.element(screen.getByRole('radio', { name: 'Standard grid' })).toBeChecked();
-	await vi.waitFor(() => {
-		expect(projectStore.config.aggregation?.method).toBe('canonical');
-		expect(projectStore.config.aggregation?.active_grid_name).toBe('g1_mollweide_100m');
-		expect(projectStore.config.aggregation?.grid_size_m ?? null).toBeNull();
-	});
+	await expect.element(screen.getByRole('radio', { name: LEGACY_GRID })).toBeChecked();
+	await vi.waitFor(() =>
+		expect(projectStore.config.aggregation).toEqual({ method: 'legacy_grid' })
+	);
 });
 
 test('a draft pinned to the custom grid keeps it', async () => {
@@ -99,6 +99,7 @@ test('choosing a lattice that rejects rounding forces round_value off', async ()
 });
 
 test('shows the neutral cell estimate when under the ceiling', async () => {
+	projectStore.config.aggregation = { method: 'canonical' };
 	const screen = await mount();
 	await expect
 		.element(screen.getByText('Your region has about 20,000 cells at this cell size.'))
@@ -115,6 +116,7 @@ test('renders the server warning when the grain busts the ceiling', async () => 
 		error: undefined,
 		response: { status: 200 }
 	});
+	projectStore.config.aggregation = { method: 'canonical' };
 	const screen = await mount();
 	await expect
 		.element(screen.getByText('This grid is too fine for your region'))
@@ -208,25 +210,27 @@ test('each choice explains itself in plain words, and says nothing constant abou
 	}
 });
 
-test('the recommended and advanced choices are labelled as such', async () => {
+test('the default and advanced choices are labelled as such', async () => {
 	const screen = await mount();
-	await expect
-		.element(screen.getByRole('radio', { name: 'Standard grid Recommended' }))
-		.toBeInTheDocument();
+	await expect.element(screen.getByRole('radio', { name: LEGACY_GRID })).toBeInTheDocument();
 	await expect
 		.element(screen.getByRole('radio', { name: 'Custom grid Advanced' }))
 		.toBeInTheDocument();
 });
 
-test('the legacy choice says what it is for', async () => {
+test('the legacy choices say what they are for', async () => {
 	projectStore.config.methodology = 'legacy_v0';
 	const screen = await mount();
 	await expect
+		.element(screen.getByRole('radio', { name: LEGACY_GRID }))
+		.toHaveAccessibleDescription(/100 m squares.*Reproduces legacy GHSCI's population figures/);
+	await expect
 		.element(screen.getByRole('radio', { name: 'Raster pixels Legacy' }))
-		.toHaveAccessibleDescription(/Only for reproducing legacy GHSCI results/);
+		.toHaveAccessibleDescription(/Only for reproducing published GHSCI v0 results/);
 });
 
 test('only the selected grid shows its own settings', async () => {
+	projectStore.config.aggregation = { method: 'canonical' };
 	const screen = await mount();
 	// Standard grid: a cell-size list, no free-text size.
 	await expect.element(screen.getByLabelText('Cell size')).toBeInTheDocument();
@@ -236,32 +240,34 @@ test('only the selected grid shows its own settings', async () => {
 	await expect.element(screen.getByLabelText('Cell size (metres)')).toHaveValue(100);
 	expect(screen.getByLabelText('Cell size', { exact: true }).query()).toBeNull();
 
-	projectStore.config.methodology = 'legacy_v0';
-	await screen.getByRole('radio', { name: 'Raster pixels' }).click();
+	await screen.getByRole('radio', { name: LEGACY_GRID }).click();
 	await expect
-		.element(screen.getByRole('switch', { name: "Legacy GHSCI's 100 m grid" }))
+		.element(screen.getByText(/The squares follow your project's map projection/))
 		.toBeInTheDocument();
+	await expect
+		.element(screen.getByRole('link', { name: 'General' }))
+		.toHaveAttribute('href', '/projects/p-test/settings/general');
 	expect(screen.getByLabelText('Cell size (metres)').query()).toBeNull();
 });
 
 // ---- legacy GHSCI's grid (raster pixels) -----------------------------------
 
-test('the legacy 100 m grid switch stores resample_m and removes it when off', async () => {
-	projectStore.config.methodology = 'legacy_v4_16';
-	projectStore.config.aggregation = { method: 'raster_pixels' };
+test("switching between legacy GHSCI's grid and plain raster pixels keeps only each one's keys", async () => {
+	// A parity draft from before `legacy_grid` existed: raster pixels resampled by hand.
+	projectStore.config.methodology = 'legacy_v0';
+	projectStore.config.aggregation = { method: 'raster_pixels', resample_m: 100 };
 	const screen = await mount();
-	const legacyGrid = screen.getByRole('switch', { name: "Legacy GHSCI's 100 m grid" });
-	await expect.element(legacyGrid).not.toBeChecked();
-	await expect
-		.element(legacyGrid)
-		.toHaveAccessibleDescription(/redraws them as 100 m squares.*reproduce its population figures/);
+	await expect.element(screen.getByRole('radio', { name: 'Raster pixels Legacy' })).toBeChecked();
 
-	await legacyGrid.click();
-	await vi.waitFor(() => expect(projectStore.config.aggregation?.resample_m).toBe(100));
-
-	await legacyGrid.click();
+	await screen.getByRole('radio', { name: LEGACY_GRID }).click();
 	await vi.waitFor(() =>
-		expect(Object.keys(projectStore.config.aggregation ?? {})).not.toContain('resample_m')
+		expect(projectStore.config.aggregation).toEqual({ method: 'legacy_grid' })
+	);
+
+	projectStore.config.aggregation.cell_size_m = 100;
+	await screen.getByRole('radio', { name: 'Raster pixels Legacy' }).click();
+	await vi.waitFor(() =>
+		expect(projectStore.config.aggregation).toEqual({ method: 'raster_pixels' })
 	);
 });
 
@@ -275,10 +281,11 @@ test('leaving raster pixels removes the legacy grid setting', async () => {
 	expect(Object.keys(projectStore.config.aggregation ?? {})).not.toContain('resample_m');
 });
 
-test('the legacy GHSCI 4.16 method offers raster pixels too', async () => {
+test('under legacy GHSCI 4.16, plain raster pixels are not offered', async () => {
 	projectStore.config.methodology = 'legacy_v4_16';
 	const screen = await mount();
-	await expect.element(screen.getByRole('radio', { name: 'Raster pixels' })).toBeInTheDocument();
+	await expect.element(screen.getByRole('radio', { name: LEGACY_GRID })).toBeChecked();
+	expect(screen.getByRole('radio', { name: /Raster pixels/ }).query()).toBeNull();
 });
 
 test('the arrow keys move between the choices', async () => {

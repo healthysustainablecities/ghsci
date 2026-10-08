@@ -164,17 +164,21 @@ def test_access_scoring_invalidates_indicators_but_not_the_map() -> None:
 
 @pytest.mark.unit
 def test_default_sections_keep_the_digest_every_project_already_has() -> None:
-    """The sections above are hashed only when not at their default, so this change
-    does not flag every existing project (all of them default) as out of date."""
+    """The sections above are hashed only when not at their default, so adding them
+    did not flag every existing project as out of date. Existing projects run
+    ``legacy_v0`` (written into their drafts by migration global/0003), the version
+    the digest never names; every other version is told apart."""
     from ghsci.indicators.methodology import DEFAULT_METHODOLOGY
 
+    existing = _digests(methodology=DEFAULT_METHODOLOGY)
     explicit_defaults = _digests(
         methodology=DEFAULT_METHODOLOGY,
         open_space=OpenSpaceConfig(),
         access_scores=AccessScoresConfig(),
     )
 
-    assert explicit_defaults == _digests()
+    assert explicit_defaults == existing
+    assert _digests(methodology="legacy_v4_16") != existing
 
 
 def _population_digests(selection: SourceSelection) -> tuple[str, str]:

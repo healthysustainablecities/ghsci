@@ -2,7 +2,7 @@
 	import type * as GeoJSON from 'geojson';
 	import { useQueryClient } from '@tanstack/svelte-query';
 	import { toast } from 'svelte-sonner';
-	import { projectStore } from '#lib/stores/project.svelte.js';
+	import { legacyGrid, projectStore } from '#lib/stores/project.svelte.js';
 	import {
 		catalogGridsQuery,
 		regionGridEstimateQuery,
@@ -256,13 +256,13 @@
 	// the aggregation editor passes a DEBOUNCED grain that is legitimately null
 	// mid-edit, and defaulting that to 100 would make it quote the wrong ceiling
 	// for a project configured at 1000 m. Here a missing value means the draft
-	// never said, and the run will use the backend default — the Standard grid
-	// (canonical) at 100 m, the finest grain and the one most likely to hit the
-	// ceiling. `defaultProjectDraft()` does not seed the section, so a draft
-	// created outside `create()` reaches this page without one.
+	// never said, and the run will use the backend default — legacy GHSCI's grid,
+	// which streams the raster's pixels and has no ceiling to quote.
+	// `defaultProjectDraft()` does not seed the section, so a draft created outside
+	// `create()` reaches this page without one.
 	const aggregation = $derived(projectStore.config.aggregation ?? null);
 	const effectiveAggregation = $derived({
-		method: aggregation?.method ?? 'canonical',
+		method: (aggregation ?? legacyGrid()).method,
 		grid_size_m: aggregation?.grid_size_m ?? 100,
 		active_grid_name: aggregation?.active_grid_name ?? 'g1_mollweide_100m'
 	});

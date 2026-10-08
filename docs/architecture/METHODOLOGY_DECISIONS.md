@@ -451,9 +451,15 @@ total by the region's exact area, so its density is inflated by the same excess.
 
 `harness/pop_border.py` in the parity workspace computes these.
 
-**What would change our mind.** Nothing would make whole-cell counting the analysis
-default: it reports people who do not live in the region. It stays available, under
-`legacy_v4_16`, for comparisons with published legacy figures.
+**What would change our mind.** Nothing would make whole-cell counting the more
+accurate count: it reports people who do not live in the region. It stays available,
+under `legacy_v4_16`, for comparisons with published legacy figures.
+
+*Revisited 2026-10-08.* `legacy_v4_16` is now the project default (see "The default
+method is legacy GHSCI 4.16" below), so a new project counts border cells whole. The
+reasoning above is unchanged: counting by share is the exact count, and it is one choice
+away (Settings › General › Analysis method › GHSCI method, `legacy_v0`). Existing
+projects keep the method they had.
 
 ## The acquisition buffer is drawn with 16 segments per quarter circle
 
@@ -506,3 +512,58 @@ before and after the change (`harness/s1_3b_pr1_buffer.py` in the parity workspa
 
 **What would change our mind.** Dropping legacy parity would remove the reason for the
 rule; the default of 16 stays either way.
+
+*Revisited 2026-10-08.* `legacy_v4_16` is now the project default, so a new project draws
+8 segments. `legacy_v0` and `v1` keep 16.
+
+## The default method is legacy GHSCI 4.16
+
+**What we do.** A new project uses legacy GHSCI 4.16's settings unless it chooses
+otherwise:
+- `methodology: legacy_v4_16`;
+- `aggregation: {method: legacy_grid}`, legacy's 100 m population grid: the raster
+  resampled with GDAL's `sum` onto 100 m squares in the project's `metric_crs` (the
+  local UTM zone when unset), each storing whole people. The resolver hands the
+  loader `raster_pixels` with `resample_m: 100` and `round_value: true`.
+
+Settings › General shows the method, with "GHSCI method" (`legacy_v0`) one choice away.
+Choosing a method moves the grid with it: the legacy method onto legacy's grid, the GHSCI
+method from legacy's grid onto the Standard grid. The same page sets the map projection.
+Existing projects keep what they ran on: storage migrations `global/0003` and Postgres
+`0018` write `legacy_v0` and the Standard grid into every draft that relied on the old
+defaults. The built-in Las Palmas example follows the new
+defaults.
+
+**Why.** Decided 2026-10-08 (Rossano): a project run with ghsci's defaults should give
+the figures legacy GHSCI publishes, so default results continue the legacy series. With
+the default settings, ghsci reproduces legacy's population layer for Las Palmas
+(evidence). The exact count stays one choice away.
+
+**The alternative.** Keep the GHSCI method on the Standard grid as the default. It is
+the more accurate population:
+- it splits border cells by the share of their people inside the region instead of
+  counting them whole (+0.86% in Las Palmas; see "A region's population counts its
+  border cells by share");
+- the Standard grid is one equal-area lattice shared by every project, so cells are
+  comparable across cities and years, and population is summed exactly per cell;
+- legacy's grid is resampled with GDAL's `sum`, which splits source pixels by
+  approximate coverage (up to 10.6 people per cell away from exact area weighting), and
+  it is drawn in a projection chosen per project; the default UTM zone is conformal,
+  not equal-area.
+
+**Evidence.** Las Palmas 2025, legacy main @ 08f9614e against two runs of this change
+with no `methodology`, `aggregation` or `population` section, on legacy's inputs and its
+study projection EPSG:5635 (the GHS-POP tile uploaded, and GHS-POP downloaded by ghsci;
+`harness/pop_default.py` in the parity workspace):
+- bitwise: the clip, the lattice, the resampled total (408,160.0916 people), the cell
+  set (10,831 cells), every cell's population, the cell corners, the region's
+  population (379,235) and its density (10,192);
+- within 1e-6: the cells' density (≤ 4.5e-9) and the region's area (6.1e-7), because
+  ghsci measures area geodesically and legacy in the plane. Legacy's cell area is
+  exactly 0.01 km², so a planar cell area on legacy's grid would make the density
+  bitwise too;
+- the GHSCI method on the Standard grid gives 375,997.862 people (−0.854%).
+
+**What would change our mind.** A project mix that needs comparability across cities and
+years, or exact counts, more than continuity with legacy figures; or a reviewed method
+(`v1`) validated against the legacy series, which would become the default in its turn.

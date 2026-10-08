@@ -10,6 +10,16 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
+- New projects now use legacy GHSCI 4.16's method and its 100 m population grid by
+  default, so their population figures match legacy GHSCI's: on legacy's Las Palmas
+  example, every grid cell's population and the city's population and density come out
+  equal. Settings › General shows the analysis method, with "GHSCI method" (exact
+  population counts on the Standard grid) one choice away; choosing a method moves the
+  grid with it. The same page now sets the map projection; legacy GHSCI uses each
+  study's own (EPSG:5635 for Las Palmas). Existing projects keep their method, grid and
+  rounding. The built-in Las Palmas example switches to the new defaults and rebuilds
+  its data once.
+
 - `GHSCI_PERSIST_SAMPLE_GRAIN=1` keeps the sample-point results again. Since
   early September, when runs started cleaning up their own history, those rows
   were written and then deleted the moment the run published, so a research run

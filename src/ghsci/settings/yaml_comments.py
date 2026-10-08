@@ -38,7 +38,7 @@ CONFIG_YAML_COMMENTS: dict[str, str] = {
     "region.original_filename": "The file you uploaded.",
     "region.path": "Internal storage reference (auto-managed — see original_filename).",
     "region.buffer_m": "Edge-effect buffer for data acquisition (metres; 0 = none, 1600 = legacy).",
-    "metric_crs": "Projected CRS for areas/buffers, e.g. EPSG:32628.",
+    "metric_crs": "Projected CRS for the legacy grid, buffer and network; null = local UTM.",
     "default_source_crs": "Fallback CRS for source files that declare none.",
     # --- Scope --------------------------------------------------------------
     "target_year": "Analysis target year.",
@@ -65,7 +65,7 @@ CONFIG_YAML_COMMENTS: dict[str, str] = {
     "access_scores.scoring": "binary = published GHSCI 0/1 at 500 m; soft_threshold = Higgs 2019 sigmoid.",
     "poi": "Per-project POI (destination) taxonomy overlays.",
     "open_space": "Open-space area filter (the definition is fixed-legacy; only the threshold is configurable).",
-    "aggregation": "Aggregation support — the analysis lattice results report on (method, cell size).",
+    "aggregation": "Analysis grid results report on; default = legacy GHSCI's 100 m grid.",
     "population": "Population value knobs (round_value + the map display threshold).",
     # --- Per-indicator method/parameter config (separate from loader sections) -
     "indicators": "Per-indicator method/parameter config (overrides + disabled).",
@@ -86,7 +86,7 @@ CONFIG_YAML_COMMENTS: dict[str, str] = {
     ),
     # --- Methodology --------------------------------------------------------
     "methodology": (
-        "Science version: legacy_v0 (default) / v1 (reviewed) / legacy_v4_16 (legacy parity)."
+        "Science version: legacy_v4_16 (default, legacy GHSCI) / legacy_v0 / v1 (reviewed)."
     ),
     # --- Documentation ------------------------------------------------------
     "documentation": "Authorship / contact metadata (optional).",

@@ -56,7 +56,8 @@ class RegularGridAggregation(BaseModel):
 
 
 class CanonicalGridAggregation(BaseModel):
-    """The registered, content-addressed lattice of record (ADR 0002); the default."""
+    """The registered, content-addressed lattice of record (ADR 0002): the
+    Standard grid."""
 
     model_config = _CONFIG
 
@@ -76,13 +77,29 @@ class CanonicalGridAggregation(BaseModel):
     /api/v1/catalog/grids`` lists what is registered."""
 
 
-class NativeGridAggregation(BaseModel):
-    """The population product's own pixel lattice (legacy-parity mode).
+class LegacyGridAggregation(BaseModel):
+    """Legacy GHSCI's population grid, the project default.
 
-    Deprecated as a user-facing choice: it exists for byte-parity with the
-    published GHSCI v0 results and is shown in the UI only under
-    ``methodology: legacy_v0``. It remains accepted everywhere at apply so
-    parity projects keep running."""
+    Legacy GHSCI 4.16 clips the population raster to the buffered region's bounds
+    (whole source pixels), resamples it with GDAL's ``sum`` onto ``cell_size_m``
+    squares in the project's ``metric_crs`` (the auto-picked UTM zone when that is
+    unset), and stores each square's population as a whole number of people. The
+    resolver hands the loader exactly that: ``raster_pixels`` with ``resample_m``
+    and ``round_value=True``. Requires ``value_semantics="count"`` on the
+    population source."""
+
+    model_config = _CONFIG
+
+    method: Literal["legacy_grid"]
+    """Reproduce legacy GHSCI's population grid and its population figures."""
+
+    cell_size_m: float = Field(default=100.0, gt=0)
+    """Cell size in metres (legacy GHSCI's is 100)."""
+
+
+class NativeGridAggregation(BaseModel):
+    """The population product's own pixel lattice (published GHSCI v0's parity
+    mode), shown in the UI only under ``methodology: legacy_v0``."""
 
     model_config = _CONFIG
 
@@ -104,14 +121,17 @@ class NativeGridAggregation(BaseModel):
     with GDAL's ``sum`` onto a lattice of this cell size, in metres, in the
     project's ``metric_crs`` (the auto-picked UTM zone when that is unset); the
     resampled pixels then become the cells. The total is conserved, but each new
-    cell blends several source pixels by approximate coverage, so use it to
-    reproduce legacy results, not as an analysis default. Requires
-    ``value_semantics="count"`` on the population source. Unset (default): the
-    source's own pixels."""
+    cell blends several source pixels by approximate coverage. ``legacy_grid``
+    is the way to ask for legacy's grid; this knob is its loader-level form.
+    Requires ``value_semantics="count"`` on the population source. Unset
+    (default): the source's own pixels."""
 
 
 AggregationConfig = Annotated[
-    RegularGridAggregation | CanonicalGridAggregation | NativeGridAggregation,
+    LegacyGridAggregation
+    | RegularGridAggregation
+    | CanonicalGridAggregation
+    | NativeGridAggregation,
     Field(discriminator="method"),
 ]
 
@@ -119,6 +139,7 @@ AggregationConfig = Annotated[
 __all__ = [
     "AggregationConfig",
     "CanonicalGridAggregation",
+    "LegacyGridAggregation",
     "NativeGridAggregation",
     "RegularGridAggregation",
 ]

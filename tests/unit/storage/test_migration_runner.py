@@ -144,6 +144,12 @@ _REVIEWED_EXEMPTIONS = frozenset(
         # and none silently moves grid. Reviewed 2026-10-06 (Rossano). The
         # Postgres half is storage_postgres migration 0017.
         "global/0002_pin_implicit_draft_aggregation.sql",
+        # UPDATEs drafts missing `methodology` or `aggregation` to the value each
+        # already resolved to (legacy_v0, the Standard grid: ProjectConfig's
+        # defaults until legacy GHSCI 4.16's replaced them), key by key, so no
+        # stored draft changes meaning. Reviewed 2026-10-08 (Rossano). The
+        # Postgres half is storage_postgres migration 0018.
+        "global/0003_pin_implicit_draft_defaults.sql",
     }
 )
 

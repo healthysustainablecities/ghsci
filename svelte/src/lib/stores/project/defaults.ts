@@ -4,11 +4,32 @@
 // #lib/stores/project.svelte so existing consumers' imports are unchanged.
 
 import { OSM_METADATA } from './types';
-import type { ProjectCreateInput, ProjectDraftConfig, StreetNetwork, ThresholdCfg } from './types';
+import type {
+	AggregationCfg,
+	ProjectCreateInput,
+	ProjectDraftConfig,
+	StreetNetwork,
+	ThresholdCfg
+} from './types';
 
 /** Exported for the store's tests — the timing assertions must advance fake
  *  timers by exactly this window, not a hardcoded copy that silently drifts. */
 export const SAVE_DEBOUNCE_MS = 1000;
+
+/** Legacy GHSCI's 100 m population grid: the backend's default analysis grid
+ *  (ProjectConfig.aggregation). */
+export const legacyGrid = (): AggregationCfg => ({ method: 'legacy_grid' });
+
+/** The Standard grid: the canonical 100 m lattice, shared by every project. */
+export const standardGrid = (): AggregationCfg => ({
+	method: 'canonical',
+	active_grid_name: 'g1_mollweide_100m'
+});
+
+/** Legacy GHSCI's grid, counting a draft with no grid section (the backend
+ *  default) as the grid it resolves to. */
+export const isLegacyGrid = (agg: AggregationCfg | null | undefined): boolean =>
+	(agg?.method ?? 'legacy_grid') === 'legacy_grid';
 
 // Single source for the Threshold seed literals (not copy-pasted across editors).
 /** A disabled filter threshold (off; keeps everything) — matches the backend

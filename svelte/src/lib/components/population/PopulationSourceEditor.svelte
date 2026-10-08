@@ -5,7 +5,7 @@
 	import { FileUploadField } from '#lib/components/ui/file-dropzone/index.js';
 	import AdvancedSection from '#lib/components/settings/AdvancedSection.svelte';
 	import ThresholdControl from '#lib/components/settings/ThresholdControl.svelte';
-	import { projectStore, disabledThreshold } from '#lib/stores/project.svelte.js';
+	import { projectStore, disabledThreshold, legacyGrid } from '#lib/stores/project.svelte.js';
 	import { sourceMode } from '#lib/components/config/sourceMode.svelte.js';
 
 	// Ids that tie each switch to the visible text naming it.
@@ -44,9 +44,9 @@
 	});
 	const pop = $derived(projectStore.config.population);
 	// The lattice choice gates which value knobs apply; unset = the backend
-	// default (canonical). The AggregationEditor owns the forcing rules
+	// default (legacy GHSCI's grid). The AggregationEditor owns the forcing rules
 	// (rounding off outside raster_pixels, threshold disabled under canonical).
-	const aggMethod = $derived(projectStore.config.aggregation?.method ?? 'canonical');
+	const aggMethod = $derived((projectStore.config.aggregation ?? legacyGrid()).method);
 
 	// The user's chosen source, reconciled from the draft only on a definite signal (a configured
 	// fetch.provider ⇒ that dataset; a stored file ⇒ upload); a pending state never overrides the
@@ -161,7 +161,7 @@
 						<div>
 							<span id="{uid}-round" class="text-sm font-medium">Round to whole people</span>
 							<p class="text-muted-foreground text-xs">
-								Store rounded whole-person counts instead of raw fractional values.
+								Store whole-person counts instead of exact fractional values.
 							</p>
 						</div>
 						<Switch

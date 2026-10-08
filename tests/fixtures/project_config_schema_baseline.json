@@ -57,7 +57,7 @@
     },
     "CanonicalGridAggregation": {
       "additionalProperties": false,
-      "description": "The registered, content-addressed lattice of record (ADR 0002); the default.",
+      "description": "The registered, content-addressed lattice of record (ADR 0002): the\nStandard grid.",
       "properties": {
         "active_grid_name": {
           "default": "g1_mollweide_100m",
@@ -317,9 +317,33 @@
       "title": "IndicatorSettings",
       "type": "object"
     },
+    "LegacyGridAggregation": {
+      "additionalProperties": false,
+      "description": "Legacy GHSCI's population grid, the project default.\n\nLegacy GHSCI 4.16 clips the population raster to the buffered region's bounds\n(whole source pixels), resamples it with GDAL's ``sum`` onto ``cell_size_m``\nsquares in the project's ``metric_crs`` (the auto-picked UTM zone when that is\nunset), and stores each square's population as a whole number of people. The\nresolver hands the loader exactly that: ``raster_pixels`` with ``resample_m``\nand ``round_value=True``. Requires ``value_semantics=\"count\"`` on the\npopulation source.",
+      "properties": {
+        "cell_size_m": {
+          "default": 100.0,
+          "description": "Cell size in metres (legacy GHSCI's is 100).",
+          "exclusiveMinimum": 0,
+          "title": "Cell Size M",
+          "type": "number"
+        },
+        "method": {
+          "const": "legacy_grid",
+          "description": "Reproduce legacy GHSCI's population grid and its population figures.",
+          "title": "Method",
+          "type": "string"
+        }
+      },
+      "required": [
+        "method"
+      ],
+      "title": "LegacyGridAggregation",
+      "type": "object"
+    },
     "NativeGridAggregation": {
       "additionalProperties": false,
-      "description": "The population product's own pixel lattice (legacy-parity mode).\n\nDeprecated as a user-facing choice: it exists for byte-parity with the\npublished GHSCI v0 results and is shown in the UI only under\n``methodology: legacy_v0``. It remains accepted everywhere at apply so\nparity projects keep running.",
+      "description": "The population product's own pixel lattice (published GHSCI v0's parity\nmode), shown in the UI only under ``methodology: legacy_v0``.",
       "properties": {
         "method": {
           "const": "raster_pixels",
@@ -338,7 +362,7 @@
             }
           ],
           "default": null,
-          "description": "Legacy GHSCI's population grid. When set, the population raster is first\nclipped to the buffered region's bounds (whole source pixels) and resampled\nwith GDAL's ``sum`` onto a lattice of this cell size, in metres, in the\nproject's ``metric_crs`` (the auto-picked UTM zone when that is unset); the\nresampled pixels then become the cells. The total is conserved, but each new\ncell blends several source pixels by approximate coverage, so use it to\nreproduce legacy results, not as an analysis default. Requires\n``value_semantics=\"count\"`` on the population source. Unset (default): the\nsource's own pixels.",
+          "description": "Legacy GHSCI's population grid. When set, the population raster is first\nclipped to the buffered region's bounds (whole source pixels) and resampled\nwith GDAL's ``sum`` onto a lattice of this cell size, in metres, in the\nproject's ``metric_crs`` (the auto-picked UTM zone when that is unset); the\nresampled pixels then become the cells. The total is conserved, but each new\ncell blends several source pixels by approximate coverage. ``legacy_grid``\nis the way to ask for legacy's grid; this knob is its loader-level form.\nRequires ``value_semantics=\"count\"`` on the population source. Unset\n(default): the source's own pixels.",
           "title": "Resample M",
           "x-ui": {
             "advanced": true
@@ -1102,19 +1126,23 @@
     },
     "aggregation": {
       "default": {
-        "active_grid_name": "g1_mollweide_100m",
-        "method": "canonical"
+        "cell_size_m": 100.0,
+        "method": "legacy_grid"
       },
-      "description": "The project's aggregation support \u2014 the analysis lattice every\ngrid-grain result reports on (choropleth cells, the ``grid_cell`` grain of\nthe indicator pyramid). A project-level choice independent of any data\nsource; population and every other gridded source are allocated onto it.\nDefaults to the Standard grid (the canonical 100 m lattice). Threaded to\n``RasterGridLoader`` by the same typed channel as ``sample_points`` /\n``open_space``. See ``ghsci.settings.aggregation``.",
+      "description": "The project's aggregation support \u2014 the analysis lattice every\ngrid-grain result reports on (choropleth cells, the ``grid_cell`` grain of\nthe indicator pyramid). A project-level choice independent of any data\nsource; population and every other gridded source are allocated onto it.\nDefaults to legacy GHSCI's 100 m population grid (``legacy_grid``), which\nreproduces legacy's population figures. Threaded to\n``RasterGridLoader`` by the same typed channel as ``sample_points`` /\n``open_space``. See ``ghsci.settings.aggregation``.",
       "discriminator": {
         "mapping": {
           "canonical": "#/$defs/CanonicalGridAggregation",
+          "legacy_grid": "#/$defs/LegacyGridAggregation",
           "metric_regular": "#/$defs/RegularGridAggregation",
           "raster_pixels": "#/$defs/NativeGridAggregation"
         },
         "propertyName": "method"
       },
       "oneOf": [
+        {
+          "$ref": "#/$defs/LegacyGridAggregation"
+        },
         {
           "$ref": "#/$defs/RegularGridAggregation"
         },
@@ -1185,8 +1213,8 @@
       "description": "Per-indicator method/parameter configuration (``overrides`` + ``disabled``)\n\u2014 a separate surface from the loader sections above because these knobs are\nper *indicator*. Accessibility routing radius, density buffer,\nsample-point snap, per-slug threshold tweaks, etc. live here as per-slug\noverrides; modern defaults apply when omitted. The access-score *method*\nhas a project-level knob (``access_scores``) seeded under these overrides.\nSee ``ghsci.settings.indicators.IndicatorSettings``."
     },
     "methodology": {
-      "default": "legacy_v0",
-      "description": "Science-methodology version for every derived layer and indicator.\n``legacy_v0`` (default) reproduces the pre-review pipeline exactly and is\nfrozen by parity fixtures. ``v1`` switches on the reviewed corrections\n(symmetric charged connectors with a snap cap, offset unit scaling,\nsmall-component retention, edge-intersection AOI truncation, junction\ndedup, GTFS service-coverage gating, entrance-first open-space access,\nall-origins grid support). ``legacy_v4_16`` reproduces legacy GHSCI\n(global-indicators 4.16) rule by rule, starting from ``legacy_v0``; so far\nthe region's population counts border cells whole, its density is a\nwhole number, and its acquisition buffer has 8 segments per quarter\ncircle, all as in legacy. Changing\nit mints NEW indicator result sets \u2014\nthe version is stamped into ``parameters_json`` for non-default versions \u2014\nso v0 and v1 results coexist and old ones are superseded, never mutated.\nResolved to per-behavior switches in ``ghsci.indicators.methodology``.",
+      "default": "legacy_v4_16",
+      "description": "Science-methodology version for every derived layer and indicator.\n``legacy_v4_16`` (default) reproduces legacy GHSCI (global-indicators 4.16)\nrule by rule, starting from ``legacy_v0``; so far the region's population\ncounts border cells whole, its density is a whole number, and its\nacquisition buffer has 8 segments per quarter circle, all as in legacy.\n``legacy_v0`` reproduces ghsci's pre-review pipeline exactly (the default\nuntil 2026-10) and is frozen by parity fixtures. ``v1`` switches on the\nreviewed corrections (symmetric charged connectors with a snap cap, offset\nunit scaling, small-component retention, edge-intersection AOI truncation,\njunction dedup, GTFS service-coverage gating, entrance-first open-space\naccess, all-origins grid support). Changing it mints NEW indicator result\nsets \u2014 every version but ``legacy_v0`` is stamped into ``parameters_json``\n\u2014 so the versions' results coexist and old ones are superseded, never\nmutated.\nResolved to per-behavior switches in ``ghsci.indicators.methodology``.",
       "enum": [
         "legacy_v0",
         "v1",
@@ -1205,7 +1233,7 @@
         }
       ],
       "default": null,
-      "description": "Optional operator-declared operation CRS for workflows that need projected\ncoordinates. v2 raster-native\nindicators (population_per_sqkm, density observations) compute\nareas via ``pyproj.Geod(ellps=\"WGS84\").geometry_area_perimeter``\non lat/lon polygons, which is latitude-independent \u2014 no projection\nto ``metric_crs`` is involved in area math. The field is retained\nfor: (1) RasterGridLoader vector mode (not wired in v2 default\nchain); (2) catalog metadata + future report rendering; (3)\noperator-suggested CRSes per country (see ``catalog/enums.py``).\nA Reykjavik or Singapore project sets this for documentation,\nbut the indicator results are computed correctly regardless of\nthe chosen CRS in v1."
+      "description": "The projected CRS the project measures in: legacy GHSCI's 100 m population\ngrid is built in it (``aggregation.method=\"legacy_grid\"``), and the region buffer and\nthe street network are projected into it. Unset (default): the local UTM\nzone, picked from the study area. Legacy GHSCI names one per study region\n(EPSG:5635 for Las Palmas); set it to that code to reproduce a legacy study.\nAreas (cell and region ``area_km2``) stay geodesic whatever it is."
     },
     "name": {
       "minLength": 1,
