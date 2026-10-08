@@ -119,14 +119,14 @@ command -v "$PYTHON" >/dev/null 2>&1 || die \
   || die "$PYTHON is $("$PYTHON" -V 2>&1) but pyproject requires >=3.12"
 "$PYTHON" -m venv "$R/venv"
 V="$R/venv/bin"
-# uv.lock is the one Python lock. Render it with its hashes — --frozen, so
-# nothing re-resolves at deploy time; CI's lock-check proved it matches
-# pyproject — and with the server extra, so either edition can run. The build
-# requirements come first: they carry pip itself, hash-checked.
-command -v uv >/dev/null 2>&1 || die "no uv on PATH — install it system-wide (docs/DEPLOY.md)"
-( cd "$R/source" && uv export --frozen --quiet --format requirements.txt --no-emit-project \
-    --no-dev --extra server -o "$R/requirements.lock.txt" ) || die "uv export failed"
+# The build requirements first, hash-checked: they carry pip itself and uv, so
+# nothing unverified is fetched and nothing is needed on the host. Then uv.lock,
+# the one Python lock, rendered with its hashes — --frozen, so nothing
+# re-resolves at deploy time (CI's lock-check proved it matches pyproject) — and
+# with the server extra, so either edition can run.
 "$V/pip" install --quiet --require-hashes -r "$R/source/build-requirements.lock.txt"
+( cd "$R/source" && "$V/uv" export --frozen --quiet --format requirements.txt --no-emit-project \
+    --no-dev --extra server -o "$R/requirements.lock.txt" ) || die "uv export failed"
 "$V/pip" install --quiet --require-hashes -r "$R/requirements.lock.txt"
 
 say "3/11 building the wheel (isolation OFF, so nothing resolves at build time)"

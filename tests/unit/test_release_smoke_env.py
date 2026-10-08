@@ -67,7 +67,7 @@ def test_the_deploy_lock_carries_the_server_driver() -> None:
     """
 
     script = _RELEASE_SH.read_text()
-    export = script[script.index("uv export --frozen") :]
+    export = script[script.index('uv" export --frozen') :]
     assert "--extra server" in export[: export.index(")")], (
         "release.sh exports uv.lock without --extra server — the next release "
         "cannot serve the Postgres edition."

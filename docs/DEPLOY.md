@@ -246,7 +246,7 @@ Committed artifacts under [`deploy/`](../deploy/) turn the above into a specific
 dispatcher that existed purely to stop its 300 s timeout severing SSE streams and
 large uploads *through the extra hop*.
 
-**One-time bootstrap** (on the server): install Python 3.12+ / Node 22+ / uv / nginx / git / tippecanoe; `useradd -r -m -d
+**One-time bootstrap** (on the server): install Python 3.12+ / Node 22+ / nginx / git / tippecanoe; `useradd -r -m -d
 /opt/ghsci ghsci`; clone (private repo) to `/opt/ghsci`; `python -m venv .venv && .venv/bin/pip install -e .`;
 `cd svelte && npm ci && npm run build`; `cp deploy/.env.production.example /opt/ghsci/.env` and fill it; install
 the unit + `systemctl enable --now ghsci-api`; create the asset store
@@ -404,12 +404,6 @@ which one it found. That binary is the one `release.sh` builds production with,
 so CI cannot test a different toolchain from the one that ships, and upgrading
 Node is one package upgrade here.
 
-The same goes for **uv**: `uv.lock` is the only Python lock, and CI and
-`release.sh` both render it with `uv export`. Install uv system-wide
-(`/usr/local/bin`), so the runner users and `ghsci` — under the deploy unit's
-default `PATH` — find the same one. Check:
-`sudo -u ghsci env PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin uv --version`.
-
 Confirm the runners came up; `CI_RUNNER_LABELS` (`["self-hosted","ghsci-ci"]`)
 already routes every CI job to the pool:
 
@@ -559,7 +553,7 @@ production on a half-updated checkout with no way back.
 
 **The build is hash-locked and self-sufficiency is proven, not assumed.**
 `uv.lock` (rendered with its hashes by `uv export --frozen --extra server`) and
-`build-requirements.lock.txt` (which also pins pip) are installed with
+`build-requirements.lock.txt` (which also pins pip and uv) are installed with
 `--require-hashes`; the wheel is built with `--no-build-isolation`
 (with isolation *on*, pip fetches the build backend from the network, outside
 every hash) and installed `--no-deps --no-index`. The candidate is then smoke-
