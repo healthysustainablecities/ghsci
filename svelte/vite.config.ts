@@ -155,6 +155,13 @@ export default defineConfig({
 						locators: { exact: false }
 					},
 					include: ['src/**/*.svelte.{test,spec}.{js,ts}'],
+					// The browser server's port. Vitest gives every browser project the same
+					// fixed default (63315) and refuses a second suite on the host, so CI —
+					// several runners on one box — passes each run a free one rather than
+					// queueing every browser suite behind a host-wide lock. Unset locally.
+					...(process.env.GHSCI_VITEST_PORT
+						? { api: { port: Number(process.env.GHSCI_VITEST_PORT), strictPort: true } }
+						: {}),
 					// Runs before each test file is imported — which is when the
 					// project store's singleton is constructed. See the file.
 					setupFiles: ['./vitest-setup-client.ts', './vitest-setup-console.ts']

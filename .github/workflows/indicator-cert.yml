@@ -1,0 +1,115 @@
+name: Indicator certification
+
+# Correctness of the production IndicatorWorker path at city scale (melbourne,
+# 1.38M fixture rows): its canonical results asserted against an independently
+# recomputed SQL aggregate, in every trial, so one trial is enough. A wrong
+# answer fails here however busy the runner is. Both editions (ADR 0007
+# invariant 5: the server edition carries its OWN certification).
+#
+# Only for pull requests that change what it certifies. It was the most
+# expensive check CI ran (~585 runner-minutes a week) and in ~80 runs it never
+# failed: on the other ~60% of PRs it could not have. The paths are what its
+# execution depends on — the indicators, the worker that runs them, storage and
+# its migrations, the spatial kernel, the catalog and settings that parametrise
+# them, the server-edition adapter, this harness, the dependency locks — not
+# everything it happens to import. Correctness of each indicator is covered on
+# every push by the fast suite (ci.yml, python).
+#
+# Timing is not judged automatically anywhere: a ratio taken on a box shared with
+# production and the other runners measures them, not the code. It is measured
+# deliberately when a change means to move it — `make
+# test-perf-certify-compare`, docs/architecture/BENCHMARKS.md.
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+    paths:
+      - "src/ghsci/indicators/**"
+      - "src/ghsci/orchestration/**"
+      - "src/ghsci/storage/**"
+      - "src/ghsci/spatial/**"
+      - "src/ghsci/catalog/**"
+      - "src/ghsci/migrations/**"
+      - "src/ghsci/settings/**"
+      - "src/ghsci/performance.py"
+      - "src/ghsci/loaders/columnar.py"
+      - "src/ghsci_server/**"
+      - "tests/perf/**"
+      - "pyproject.toml"
+      - "uv.lock"
+      - "*.lock.txt"
+      - ".github/actions/install-locked/**"
+      - ".github/workflows/indicator-cert.yml"
+
+# Read-only: nothing here writes to the repository.
+permissions:
+  contents: read
+
+concurrency:
+  group: indicator-cert-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  PYTHON_VERSION: "3.12"
+  PY: python
+
+jobs:
+  indicator-cert:
+    name: Indicator certification (${{ matrix.backend }})
+    runs-on: ${{ fromJSON(vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        backend: [duckdb, postgres]
+    env:
+      # Explicitly EMPTY on the duckdb cell, which tests/conftest.py treats as
+      # "skip the Postgres legs" rather than probing for a local cluster.
+      GHSCI_TEST_POSTGRES_DSN: ${{ matrix.backend == 'postgres' && vars.GHSCI_CI_POSTGRES_DSN || '' }}
+      GHSCI_BENCH_BACKEND: ${{ matrix.backend }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install the locked dependencies (fresh venv, empty HOME)
+        uses: ./.github/actions/install-locked
+
+      # The postgres fixture is a schema with a FIXED name in the shared CI
+      # database, so two PRs certifying at once would seed over each other: one
+      # host-wide lock, taken by both steps that touch it.
+      - name: Certify (both relational classes)
+        run: |
+          exec 9>/tmp/ghsci-indicator-cert.lock && flock 9
+          make test-perf-certify CERT_BACKEND=${{ matrix.backend }} \
+            CERT_SCALE=melbourne CERT_TRIALS=1 CERT_SLUG=local_walkability \
+            CERT_OUTPUT=reports/certification/${{ matrix.backend }}-mean.json
+          make test-perf-certify CERT_BACKEND=${{ matrix.backend }} \
+            CERT_SCALE=melbourne CERT_TRIALS=1 CERT_SLUG=pop_walkability \
+            CERT_OUTPUT=reports/certification/${{ matrix.backend }}-weighted.json
+
+      - name: Whole indicator pipeline correctness and reuse smoke
+        run: |
+          exec 9>/tmp/ghsci-indicator-cert.lock && flock 9
+          python -m pytest -q tests/perf/test_indicator_pipeline.py \
+            --benchmark-json=reports/certification/pipeline-${{ matrix.backend }}.json
+
+      # The curated write path must stay linear on a re-run (London's grid write
+      # went quadratic twice). Each matrix cell takes its own backend.
+      - name: Write-path scaling contract
+        run: make test-scaling PYTEST_ARGS="-k ${{ matrix.backend }}"
+
+      - name: Upload certification reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: indicator-certification-${{ matrix.backend }}
+          path: reports/certification/*.json
+          if-no-files-found: warn
+          retention-days: 14

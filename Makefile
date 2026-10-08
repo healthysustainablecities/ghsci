@@ -4,7 +4,7 @@
 
 .PHONY: help
 .PHONY: test-decorator test-unit test-contract test-integration test-network test-e2e
-.PHONY: test-fast test-pre-merge test-all test-perf test-perf-compare test-perf-certify test-perf-certify-compare test-perf-certify-apply
+.PHONY: test-fast test-pre-merge test-all test-scaling test-perf test-perf-compare test-perf-certify test-perf-certify-compare test-perf-certify-apply
 .PHONY: lint type-check install-dev py shell build-previews reset-data rebaseline clean-test-schemas
 .PHONY: build dev run stop mail-dev migration-checksums dump-openapi generate-api test-web-e2e check-api-port
 .PHONY: network-deployment-preflight network-recovery-drill network-deployment-gate
@@ -86,7 +86,12 @@ test-unit:
 	$(PY) -m pytest -q $(PYTEST_PARALLEL) -m unit tests/unit $(PYTEST_ARGS)
 
 test-contract:
-	$(PY) -m pytest -q $(PYTEST_PARALLEL) -m contract tests/contract $(PYTEST_ARGS)
+	$(PY) -m pytest -q $(PYTEST_PARALLEL) -m "contract and not scaling" tests/contract $(PYTEST_ARGS)
+
+# Write-path scaling contracts: minutes each, so not on every push — indicator-cert.yml
+# runs them on the PRs that touch the execution path.
+test-scaling:
+	$(PY) -m pytest -q -m scaling tests/contract $(PYTEST_ARGS)
 
 test-integration:
 	$(PY) -m pytest -q $(PYTEST_PARALLEL) -m "integration and not network" tests/integration $(PYTEST_ARGS)

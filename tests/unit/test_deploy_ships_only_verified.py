@@ -28,7 +28,9 @@ def _job(workflow: str, name: str) -> str:
     return match.group(1)
 
 
-@pytest.mark.parametrize("name", ["python", "frontend", "deploy-config"])
+@pytest.mark.parametrize(
+    "name", ["python", "frontend-checks", "frontend-build", "deploy-config"]
+)
 def test_every_gate_job_runs_on_every_push(name: str) -> None:
     """A job-level `if:` would let a push to main deploy without it."""
     assert "\n    if:" not in _job("ci.yml", name)
@@ -66,7 +68,7 @@ def test_test_workflows_install_only_the_locks(workflow: str) -> None:
 
 def test_the_deploy_job_waits_for_every_gate_job_and_ships_its_own_commit() -> None:
     job = _job("ci.yml", "deploy")
-    assert "needs: [python, frontend, deploy-config]" in job
+    assert "needs: [python, frontend-checks, frontend-build, deploy-config]" in job
     assert (
         "if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'"
         in job
@@ -102,7 +104,7 @@ def test_promote_moves_production_only_forward_after_every_gate() -> None:
     fast-forward only: a forced or unguarded push would let a re-run of an old
     run roll production back."""
     job = _job("ci.yml", "promote")
-    assert "needs: [python, frontend, deploy-config]" in job
+    assert "needs: [python, frontend-checks, frontend-build, deploy-config]" in job
     assert "github.ref == 'refs/heads/main'" in job
     assert "git merge-base --is-ancestor FETCH_HEAD" in job
     assert 'git push origin "$GITHUB_SHA:refs/heads/production"' in job
@@ -125,3 +127,19 @@ def test_only_ops_status_may_write_issues() -> None:
         if "issues: write" in workflow.read_text()
     )
     assert writers == ["ops-status.yml"]
+
+
+def test_indicator_certification_runs_when_its_execution_path_changes() -> None:
+    """Path-filtered, not removed: a PR that changes the indicators, the worker,
+    storage or this harness must still be certified at city scale before merge."""
+    body = (_WORKFLOWS / "indicator-cert.yml").read_text()
+    for path in (
+        "src/ghsci/indicators/**",
+        "src/ghsci/orchestration/**",
+        "src/ghsci/storage/**",
+        "src/ghsci_server/**",
+        "tests/perf/**",
+        "uv.lock",
+    ):
+        assert f'"{path}"' in body, path
+    assert "indicator-cert" not in _job("ci.yml", "python")

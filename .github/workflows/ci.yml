@@ -6,15 +6,17 @@ name: CI
 # nothing reaches production that this file did not check.
 #
 # - Every push and PR, in parallel:
-#     python         make lint type-check test-fast (Tier 1+2+3, DuckDB AND Postgres)
-#     frontend       svelte check, lint, vitest, deterministic journeys, build checks
-#     deploy-config  shell scripts, nginx config, systemd units, sudoers
-# - PRs also:        indicator certification (correctness, both editions)
-# - main, then:      promote (fast-forwards `production`, which the box pulls and
-#                    deploys itself — ADR 0013), and, until that cutover is
-#                    complete, deploy (on the deploy runner, once all three pass)
-# - Nightly:         Tier 4 + 5 — see nightly.yml. Indicator timing is measured
-#                    deliberately, not nightly: docs/architecture/BENCHMARKS.md.
+#     python           make lint type-check test-fast (Tier 1+2+3, DuckDB AND Postgres)
+#     frontend-checks  svelte check, lint, vitest (browser mode)
+#     frontend-build   production build, deterministic journeys, build checks, bundle budgets
+#     deploy-config    shell scripts, nginx config, systemd units, sudoers
+# - PRs that touch the indicator execution path also run indicator-cert.yml
+#                      (city-scale correctness, both editions)
+# - main, then:        promote (fast-forwards `production`, which the box pulls and
+#                      deploys itself — ADR 0013), and, until that cutover is
+#                      complete, deploy (on the deploy runner, once all four pass)
+# - Nightly:           Tier 4 + 5 — see nightly.yml. Indicator timing is measured
+#                      deliberately, not nightly: docs/architecture/BENCHMARKS.md.
 #
 # Python-only stack — no JVM step (per 05_DATA_PIPELINE.md "Multi-step
 # external loader: GtfsLoader" and 16_SECURITY_AND_DEPLOYMENT.md).
@@ -101,8 +103,13 @@ jobs:
       - name: Lint, type-check, Tier 1-3
         run: make lint type-check test-fast PYTEST_ARGS="--durations=30"
 
-  frontend:
-    name: Frontend — check, lint, vitest, journeys, build
+  # The frontend is two jobs that run side by side: the checks need no build, and
+  # the build-and-journeys half needs no lint. Each browser suite takes a free port
+  # of its own (Vitest's browser server and the journeys' static server both bind a
+  # fixed one by default), so suites from different runs on this host no longer
+  # queue behind one host-wide lock.
+  frontend-checks:
+    name: Frontend — type-check, lint, unit tests
     runs-on: ${{ fromJSON(vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
     timeout-minutes: 15
     defaults:
@@ -111,9 +118,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          # The bundle gate builds HEAD^1 on pull requests.
-          fetch-depth: 2
-          # No step pushes, and an artifact must never carry the token.
           persist-credentials: false
 
       # The host's own Node, deliberately not actions/setup-node. CI runs on the
@@ -158,21 +162,47 @@ jobs:
       - name: Lint (prettier + eslint)
         run: npm run lint
 
-      # Two browser-mode suites at once collide, and several runners share this
-      # box: one host-wide lock. A DIRECTORY, so that every user can take it
-      # (fs.protected_regular refuses opening another user's file in /tmp);
-      # mkdir first, or flock would create a FILE.
       - name: Unit tests (vitest, browser mode)
         run: |
-          mkdir -p /tmp/ghsci-browser-suites.lockdir
-          flock /tmp/ghsci-browser-suites.lockdir npx vitest run
+          port="$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
+          GHSCI_VITEST_PORT="$port" npx vitest run
+
+  frontend-build:
+    name: Frontend — production build, journeys, bundle budgets
+    runs-on: ${{ fromJSON(vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: svelte
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The bundle gate builds HEAD^1 on pull requests.
+          fetch-depth: 2
+          # No step pushes, and an artifact must never carry the token.
+          persist-credentials: false
+
+      # The host's own Node, as in frontend-checks.
+      - name: Use the host's Node
+        run: |
+          command -v node >/dev/null || {
+            echo "::error::no node on this runner's PATH — install Node system-wide on the box (docs/DEPLOY.md)"
+            exit 1
+          }
+          echo "node $(node --version) at $(command -v node), npm $(npm --version)"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install Playwright Chromium
+        run: npx playwright install chromium
 
       # Builds the app and serves `build/` the way nginx does, so the journeys
       # run on the artifact that ships, and the checks below inspect that build.
       - name: Deterministic product journeys (Playwright, production build)
         run: |
-          mkdir -p /tmp/ghsci-browser-suites.lockdir
-          flock /tmp/ghsci-browser-suites.lockdir npm run test:e2e
+          port="$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
+          GHSCI_E2E_PORT="$port" npm run test:e2e
 
       # Only on failure: a green run's traces are never opened, and every run
       # uploading them filled the artifact quota for nothing.
@@ -237,9 +267,16 @@ jobs:
       # push to main keeps it off the merge-to-deploy path. HEAD^1 is the base
       # branch tip for a pull request's merge commit. `prune` first: a run killed
       # before the removal leaves a registration that would refuse the next add.
+      # Skipped when the PR does not touch svelte/: the base bundle is then the
+      # same bundle, growth is zero by construction, and the rebuild (~1.5 min,
+      # every backend-only PR) bought nothing. The absolute budgets still apply.
       - name: Bundle profile (merge base)
         if: github.event_name == 'pull_request'
         run: |
+          if git diff --quiet HEAD^1 HEAD -- .; then
+            echo "svelte/ unchanged by this PR: the base bundle is this bundle, nothing to compare"
+            exit 0
+          fi
           base="$RUNNER_TEMP/bundle-base"
           git worktree prune
           git worktree add --detach "$base" HEAD^1
@@ -403,72 +440,6 @@ jobs:
               || { echo "::error::switch.sh installs into $dest with no sudoers rule"; exit 1; }
           done
 
-  # Correctness only, and only on PRs: the production IndicatorWorker path end
-  # to end at city scale (melbourne, 1.38M fixture rows), its canonical results
-  # asserted against an independently recomputed SQL aggregate — in every trial,
-  # so one trial is enough. A wrong answer fails here however busy the runner
-  # is. Timing is not judged automatically anywhere: a ratio taken on a box
-  # shared with production and the other runners measures them, not the code
-  # (the nightly version of this gate failed at 2.26x on contention alone). It is
-  # measured deliberately when a change means to move it — `make
-  # test-perf-certify-compare`, docs/architecture/BENCHMARKS.md. One job, two
-  # editions (ADR 0007 invariant 5: the server edition carries its OWN
-  # certification).
-  indicator-cert:
-    name: Indicator certification (${{ matrix.backend }})
-    if: github.event_name == 'pull_request'
-    runs-on: ${{ fromJSON(vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        backend: [duckdb, postgres]
-    env:
-      # Explicitly EMPTY on the duckdb cell, which tests/conftest.py treats as
-      # "skip the Postgres legs" rather than probing for a local cluster.
-      GHSCI_TEST_POSTGRES_DSN: ${{ matrix.backend == 'postgres' && vars.GHSCI_CI_POSTGRES_DSN || '' }}
-      GHSCI_BENCH_BACKEND: ${{ matrix.backend }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-
-      - name: Set up Python
-        uses: actions/setup-python@v7
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-
-      - name: Install the locked dependencies (fresh venv, empty HOME)
-        uses: ./.github/actions/install-locked
-
-      # The postgres fixture is a schema with a FIXED name in the shared CI
-      # database, so two PRs certifying at once would seed over each other: one
-      # host-wide lock, taken by both steps that touch it.
-      - name: Certify (both relational classes)
-        run: |
-          exec 9>/tmp/ghsci-indicator-cert.lock && flock 9
-          make test-perf-certify CERT_BACKEND=${{ matrix.backend }} \
-            CERT_SCALE=melbourne CERT_TRIALS=1 CERT_SLUG=local_walkability \
-            CERT_OUTPUT=reports/certification/${{ matrix.backend }}-mean.json
-          make test-perf-certify CERT_BACKEND=${{ matrix.backend }} \
-            CERT_SCALE=melbourne CERT_TRIALS=1 CERT_SLUG=pop_walkability \
-            CERT_OUTPUT=reports/certification/${{ matrix.backend }}-weighted.json
-
-      - name: Whole indicator pipeline correctness and reuse smoke
-        run: |
-          exec 9>/tmp/ghsci-indicator-cert.lock && flock 9
-          python -m pytest -q tests/perf/test_indicator_pipeline.py \
-            --benchmark-json=reports/certification/pipeline-${{ matrix.backend }}.json
-
-      - name: Upload certification reports
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: indicator-certification-${{ matrix.backend }}
-          path: reports/certification/*.json
-          if-no-files-found: warn
-          retention-days: 14
-
   # Ships main to the hpc4ai server from the self-hosted runner ON that box, as
   # the deploy user. No actions/checkout: deploy.sh fetches into its own bare
   # repo, builds an immutable release with the candidate's release.sh, and
@@ -482,7 +453,7 @@ jobs:
   # job off, and deleting the variable turns it back on.
   deploy:
     name: Deploy to hpc4ai
-    needs: [python, frontend, deploy-config]
+    needs: [python, frontend-checks, frontend-build, deploy-config]
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.GHSCI_DEPLOY_MODE != 'pull'
     # Matches the labels set at `./config.sh --labels ghsci,hpc4ai`.
     runs-on: [self-hosted, ghsci]
@@ -512,7 +483,7 @@ jobs:
   # on main only anyway.
   promote:
     name: Promote to production
-    needs: [python, frontend, deploy-config]
+    needs: [python, frontend-checks, frontend-build, deploy-config]
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ${{ fromJSON(vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
     timeout-minutes: 5

@@ -198,12 +198,20 @@ Indicator timing is nightly's; PRs keep the machine-independent correctness half
 with the previous night on this shared box and failed at 2.26× on contention
 alone, the noise the 2026-10-05 amendment already predicted for PRs. Every
 other red in nightly was then ignored along with it. Correctness at city scale
-stays certified on every PR (`indicator-cert`). Timing is measured deliberately,
-when a change means to move it, with `make test-perf-certify-compare`
-(docs/architecture/BENCHMARKS.md).
+stays certified on every PR that can affect it (`indicator-cert.yml`, below).
+Timing is measured deliberately, when a change means to move it, with
+`make test-perf-certify-compare` (docs/architecture/BENCHMARKS.md).
 
 **Node.** CI uses the host's Node instead of `actions/setup-node`: CI runs on the
 machine that builds the release, so it now tests the binary that ships.
+
+**Certification only where it can fail.** The city-scale indicator
+certification moved to `indicator-cert.yml`, and runs on a pull request only if
+the PR changes its execution path: indicators, orchestration, storage and
+migrations, spatial, catalog, settings, the server-edition adapter, `tests/perf`
+or the dependency locks. It was the most expensive check CI ran (about 585
+runner-minutes a week) and never failed in about 80 runs. Over the month to
+2026-10-08, 98 of 158 commits could not have affected it.
 
 ## Amendment — 2026-10-08: four runners, and what the box actually had
 
