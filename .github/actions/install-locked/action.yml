@@ -12,9 +12,10 @@ description: >-
 # deploy box.
 #
 # uv installs, not pip: the same files and the same hashes (uv checks them on a
-# cache hit too), in seconds instead of the minute or more pip took. It runs
-# before the HOME switch, against the runner's warm cache, and it is the uv that
-# `make lint`'s lock-check already needs on the host. Needs actions/checkout and
+# cache hit too), in seconds instead of the minute or more pip took. uv itself
+# comes from build-requirements.lock.txt, hash-checked, installed by the venv's
+# own pip, so nothing is needed on the host. It runs before the HOME switch,
+# against the runner's warm cache. Needs actions/checkout and
 # actions/setup-python first.
 runs:
   using: composite
@@ -26,10 +27,10 @@ runs:
       run: |
         python -m venv "$RUNNER_TEMP/venv"
         V="$RUNNER_TEMP/venv/bin"
-        uv pip install --python "$V/python" --quiet --require-hashes -r build-requirements.lock.txt
-        uv pip install --python "$V/python" --quiet --require-hashes -r requirements-test.lock.txt
-        uv pip install --python "$V/python" --quiet --no-deps --no-build-isolation .
-        uv pip check --python "$V/python"
+        "$V/pip" install --quiet --require-hashes -r build-requirements.lock.txt
+        "$V/uv" pip install --python "$V/python" --quiet --require-hashes -r requirements-test.lock.txt
+        "$V/uv" pip install --python "$V/python" --quiet --no-deps --no-build-isolation .
+        "$V/uv" pip check --python "$V/python"
         echo "$V" >> "$GITHUB_PATH"
         mkdir -p "$RUNNER_TEMP/home"
         echo "PGPASSFILE=$HOME/.pgpass" >> "$GITHUB_ENV"

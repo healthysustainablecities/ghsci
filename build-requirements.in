@@ -1,2 +1,5 @@
 setuptools>=61.0
 wheel
+# The installer itself, hash-locked: install-locked puts it in the fresh venv
+# with the venv's own pip, then uv installs everything else.
+uv
