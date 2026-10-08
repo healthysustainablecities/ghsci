@@ -10,6 +10,12 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
+- A run refused because its region is too large for legacy GHSCI 4.16's street
+  network build now says so in plain words and links to Settings › Aggregation, where
+  a grid other than legacy GHSCI's switches the project to the GHSCI method. It used
+  to say "a step produced fewer records than this project requires", offer Run
+  again (which fails the same way) and link to General.
+
 - Settings: the analysis method is no longer a setting of its own. The grid chosen under
   Aggregation carries it: legacy GHSCI's grid runs legacy GHSCI 4.16's method, any other
   grid the GHSCI method (a project on the reviewed method keeps it). The map projection

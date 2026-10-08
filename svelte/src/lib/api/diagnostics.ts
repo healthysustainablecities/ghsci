@@ -46,6 +46,8 @@ export type FailurePresentation = {
 	action: FailureAction;
 	showRetry: boolean;
 	showRebuild: boolean;
+	/** The settings section that fixes it, when it is not General. */
+	settings?: { section: string; label: string };
 };
 
 /** Codes where only an operator can help, and a user retry is actively unwise. */
@@ -110,6 +112,21 @@ export function failurePresentation(step: FailedStep): FailurePresentation {
 			action: 'operator',
 			showRetry: false,
 			showRebuild: false
+		};
+	}
+
+	// Legacy GHSCI 4.16's method folds the whole street network in memory, and a
+	// region over its node limit is refused: the same run fails the same way, so
+	// no Retry. The method follows the grid, so another grid is the way out.
+	if (step.error_subtype === 'legacy_fold_too_large') {
+		return {
+			title: "This area is too large for legacy GHSCI 4.16's method",
+			message:
+				"Legacy GHSCI 4.16's method cannot yet build the street network of an area this large. Under Aggregation, choose a grid other than legacy GHSCI's: it uses the GHSCI method, which handles large areas. Then run the analysis again.",
+			action: 'settings',
+			showRetry: false,
+			showRebuild: false,
+			settings: { section: 'aggregation', label: 'Choose another grid' }
 		};
 	}
 
