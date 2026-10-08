@@ -20,9 +20,10 @@ PY ?= .venv/bin/python
 # The import-linter console script next to $(PY); CI overrides it to the
 # runner-installed `lint-imports` the same way it overrides PY (no .venv there).
 LINT_IMPORTS ?= .venv/bin/lint-imports
-# uv drives the lockfiles: uv.lock is the source, and requirements.lock.txt (the
-# release) and requirements-test.lock.txt (CI) are its rendered exports. Both
-# are installed with --require-hashes.
+# uv.lock is the one Python lock. CI (install-locked), release.sh and the
+# Dockerfile each render it with its hashes (`uv export`) and install that with
+# --require-hashes, so there is no second file to drift and Dependabot's uv
+# ecosystem updates everything it needs to.
 UV ?= uv
 # The API port, pinned the way Vite's 5180 is (svelte/vite.config.ts strictPort).
 API_PORT ?= 8000
@@ -183,39 +184,11 @@ lint:
 	$(PY) -m ghsci.templates.build_preview --check
 	$(MAKE) lock-check
 
-# uv.lock must match pyproject (no forgotten `uv lock`), and
-# requirements.lock.txt must be uv.lock's exact export — drift between them
-# ships a deploy that does not match development (the pydantic-core 2.47.0
-# incident). Same export flags as the file's own header.
-#
-# `--extra server` is deliberate. release.sh installs THIS file with
-# --require-hashes and then the wheel with --no-deps --no-index, so a dependency
-# absent here is absent from the release, full stop: a server-edition deployment
-# built from a lock without psycopg fails at startup with no driver, after the
-# cutover. The extra stays out of `pip install -e .` (pyproject is unchanged) —
-# this is the deploy artifact, and it has to be able to build either edition.
-#
-# requirements-test.lock.txt is the same export plus `--extra test`. CI installs
-# it, so CI tests the versions the release runs instead of whatever PyPI
-# resolves that day.
+# uv.lock must match pyproject (no forgotten `uv lock`). Every installer renders
+# uv.lock itself, so this one check covers the release, CI and the image.
 .PHONY: lock-check
-lock-check: SHELL := /bin/bash
 lock-check:
 	$(UV) lock --check
-	@tmp=$$(mktemp) && \
-	$(UV) export --locked --quiet --format requirements.txt --no-emit-project --no-dev --extra server -o $$tmp && \
-	if ! diff -q <(grep -v '^#' $$tmp) <(grep -v '^#' requirements.lock.txt) >/dev/null; then \
-		echo "requirements.lock.txt is stale — regenerate with:"; \
-		echo "  uv export --locked --format requirements.txt --no-emit-project --no-dev --extra server -o requirements.lock.txt"; \
-		rm -f $$tmp; exit 1; \
-	fi; rm -f $$tmp
-	@tmp=$$(mktemp) && \
-	$(UV) export --locked --quiet --format requirements.txt --no-emit-project --no-dev --extra server --extra test -o $$tmp && \
-	if ! diff -q <(grep -v '^#' $$tmp) <(grep -v '^#' requirements-test.lock.txt) >/dev/null; then \
-		echo "requirements-test.lock.txt is stale — regenerate with:"; \
-		echo "  uv export --locked --format requirements.txt --no-emit-project --no-dev --extra server --extra test -o requirements-test.lock.txt"; \
-		rm -f $$tmp; exit 1; \
-	fi; rm -f $$tmp
 
 type-check:
 	@# Both trees: an overlay excluded from the type gate is an adapter whose

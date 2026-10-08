@@ -32,8 +32,10 @@ updates:
       - dependency-name: "typescript"
         versions: [">=7"]
 
-  # Backend (Python) — pyproject.toml at the repo root, one grouped PR.
-  - package-ecosystem: "pip"
+  # Backend (Python) — pyproject.toml and uv.lock at the repo root, one grouped
+  # PR. The uv ecosystem, not pip: pip's PRs edited exported lockfiles and never
+  # uv.lock, so every one failed lock-check and was redone by hand (#514, #501).
+  - package-ecosystem: "uv"
     directory: "/"
     schedule:
       interval: "weekly"

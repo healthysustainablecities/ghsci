@@ -102,8 +102,8 @@ jobs:
       - name: Install the locked dependencies (fresh venv, empty HOME)
         uses: ./.github/actions/install-locked
 
-      # `make lint` ends in lock-check (uv.lock against pyproject, both
-      # .lock.txt files against uv.lock); the install above proves they resolve.
+      # `make lint` ends in lock-check (uv.lock against pyproject); the install
+      # above proves it resolves.
       # Type-check is mypy --strict over src/ghsci AND src/ghsci_server. Its
       # incremental cache lives in this runner's tool cache between runs (one job
       # per runner at a time); mypy re-checks every module whose content hash

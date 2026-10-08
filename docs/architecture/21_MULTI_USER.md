@@ -812,7 +812,7 @@ Recorded in `docs/adr/0005-single-worker-api-retained.md`.
 | `workflow/phase_thunks.py:122,156,316,362`, `workflow/progress.py:234` | `created_by` = user id; worker `uploads_dir`; assert the invariant |
 | `workflow/launchers.py` | `max_concurrent_applies` semaphore (§8.4) |
 | `storage/interfaces/project_config.py` + both adapters | `list_projects_for_owner(owner_id)`; draft creation splits into `create_owned_draft(..., owner_id: str)` / `create_legacy_unowned_draft(...)` — **no defaulted owner parameter** (§5.1); the legacy variant asserts the sentinel is absent and exists only for `disabled` mode |
-| `pyproject.toml` | `authlib>=1.7.2`, `argon2-cffi>=25.1`, `pyotp>=2.9`, `cryptography`; package-data gains `migrations/v1/auth/*.sql` and the blocklist file; regenerate `uv.lock` + `requirements.lock.txt` |
+| `pyproject.toml` | `authlib>=1.7.2`, `argon2-cffi>=25.1`, `pyotp>=2.9`, `cryptography`; package-data gains `migrations/v1/auth/*.sql` and the blocklist file; regenerate `uv.lock` |
 | `.env.example`, `docs/DEPLOY.md`, `INSTALL.md`, `17_API_DESIGN.md`, `16_SECURITY_AND_DEPLOYMENT.md` | **required** — `tests/unit/test_docs_parity.py` fails the build on undocumented `/api/v1/*` paths and on `GHSCI_<SECTION>__<FIELD>` names that don't exist |
 | `openapi.json` | regenerate (`make dump-openapi`) → `npm run generate:api` |
 | `deploy/systemd/ghsci-api.service`, nginx config, `deploy/reset-db.sh` | OAuth secrets via `EnvironmentFile`; `--proxy-headers --forwarded-allow-ips=127.0.0.1` on `ExecStart` **in phase 1** and nginx **overwriting** `X-Forwarded-For` with `$remote_addr` (§4.8); an explicit comment in `reset-db.sh` that `auth.sqlite` is **never** removed (§5.2) |

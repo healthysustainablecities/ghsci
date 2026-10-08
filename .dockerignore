@@ -7,7 +7,7 @@
 
 # --- what the image actually needs ------------------------------------------
 !pyproject.toml
-!requirements.lock.txt
+!uv.lock
 !README.md
 !LICENSE
 !src/

@@ -3,7 +3,8 @@ description: >-
   The one way every workflow installs GHSCI: the hash-locked pins, into a
   fresh venv, then an empty HOME for the rest of the job.
 
-# What ships: the hash-locked pins release.sh installs, into a FRESH venv —
+# What ships: the hash-locked pins release.sh installs (uv.lock, rendered with
+# its hashes and the server extra, plus the test extra), into a FRESH venv —
 # setup-python's interpreter persists between jobs on a self-hosted runner and
 # accumulates whatever any branch put in it (the nightly's OAuth tests failed
 # there for days inside httpx while passing locally). Then an EMPTY HOME for
@@ -28,7 +29,10 @@ runs:
         python -m venv "$RUNNER_TEMP/venv"
         V="$RUNNER_TEMP/venv/bin"
         "$V/pip" install --quiet --require-hashes -r build-requirements.lock.txt
-        "$V/uv" pip install --python "$V/python" --quiet --require-hashes -r requirements-test.lock.txt
+        # --locked: a uv.lock that no longer matches pyproject fails here.
+        "$V/uv" export --locked --quiet --format requirements.txt --no-emit-project --no-dev \
+          --extra server --extra test -o "$RUNNER_TEMP/requirements-test.lock.txt"
+        "$V/uv" pip install --python "$V/python" --quiet --require-hashes -r "$RUNNER_TEMP/requirements-test.lock.txt"
         "$V/uv" pip install --python "$V/python" --quiet --no-deps --no-build-isolation .
         "$V/uv" pip check --python "$V/python"
         echo "$V" >> "$GITHUB_PATH"

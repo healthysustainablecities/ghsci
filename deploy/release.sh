@@ -119,9 +119,15 @@ command -v "$PYTHON" >/dev/null 2>&1 || die \
   || die "$PYTHON is $("$PYTHON" -V 2>&1) but pyproject requires >=3.12"
 "$PYTHON" -m venv "$R/venv"
 V="$R/venv/bin"
-"$V/python" -m pip install --quiet --upgrade pip
+# uv.lock is the one Python lock. Render it with its hashes — --frozen, so
+# nothing re-resolves at deploy time; CI's lock-check proved it matches
+# pyproject — and with the server extra, so either edition can run. The build
+# requirements come first: they carry pip itself, hash-checked.
+command -v uv >/dev/null 2>&1 || die "no uv on PATH — install it system-wide (docs/DEPLOY.md)"
+( cd "$R/source" && uv export --frozen --quiet --format requirements.txt --no-emit-project \
+    --no-dev --extra server -o "$R/requirements.lock.txt" ) || die "uv export failed"
 "$V/pip" install --quiet --require-hashes -r "$R/source/build-requirements.lock.txt"
-"$V/pip" install --quiet --require-hashes -r "$R/source/requirements.lock.txt"
+"$V/pip" install --quiet --require-hashes -r "$R/requirements.lock.txt"
 
 say "3/11 building the wheel (isolation OFF, so nothing resolves at build time)"
 # --no-build-isolation is the point: with isolation on, pip fetches the build
@@ -211,14 +217,14 @@ mv "$R/source" "$R/.source-hidden"
 "$V/python" -c 'import ghsci.api.app, ghsci.orchestration.worker' \
   || die "wheel is not self-sufficient"
 # The server edition's driver, asserted at BUILD time. release.sh installs
-# requirements.lock.txt with --require-hashes and then the wheel with
+# uv.lock's export with --require-hashes and then the wheel with
 # --no-deps --no-index, so anything missing from that lock is missing from the
 # release — and a GHSCI_EDITION=server deployment would discover it at startup,
 # after the cutover, with the DuckDB data already left behind. Cheap here,
 # expensive there.
 "$V/python" - <<'PY' || die "the release cannot bring up the Postgres edition.
-   Either psycopg is missing from requirements.lock.txt (export with
-   --extra server) or the adapter's migrations were not packaged (see
+   Either psycopg is missing from uv.lock's export (it needs --extra
+   server) or the adapter's migrations were not packaged (see
    [tool.setuptools.package-data] in pyproject.toml)."
 from importlib import resources
 
@@ -368,7 +374,7 @@ doc = {
     "spatial": {"path": os.path.relpath("$SPATIAL", r), "sha256": "$SPATIAL_SHA"},
     "frontend": frontend,
     "locks": {
-        "requirements": "$(sha "$R/source/requirements.lock.txt")",
+        "uv_lock": "$(sha "$R/source/uv.lock")",
         "build_requirements": "$(sha "$R/source/build-requirements.lock.txt")",
     },
 }
