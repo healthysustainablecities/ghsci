@@ -6,7 +6,8 @@ name: CI
 # nothing reaches production that this file did not check.
 #
 # - Every push and PR, in parallel:
-#     python           make lint type-check test-fast (Tier 1+2+3, DuckDB AND Postgres)
+#     python           make lint type-check, Tier 1+2
+#     contract         Tier 3 contracts, DuckDB AND Postgres
 #     frontend-checks  svelte check, lint, vitest (browser mode)
 #     frontend-build   production build, deterministic journeys, build checks, bundle budgets
 #     deploy-config    shell scripts, nginx config, systemd units, sudoers
@@ -14,7 +15,7 @@ name: CI
 #                      (city-scale correctness, both editions)
 # - main, then:        promote (fast-forwards `production`, which the box pulls and
 #                      deploys itself — ADR 0013), and, until that cutover is
-#                      complete, deploy (on the deploy runner, once all four pass)
+#                      complete, deploy (on the deploy runner, once all five pass)
 # - Nightly:           Tier 4 + 5 — see nightly.yml. Indicator timing is measured
 #                      deliberately, not nightly: docs/architecture/BENCHMARKS.md.
 #
@@ -73,8 +74,12 @@ env:
   LINT_IMPORTS: lint-imports
 
 jobs:
+  # Python is two jobs side by side, as the frontend is: the contract tier (both
+  # storage editions, the longest stretch of the old single job) runs beside
+  # lint, type-check and the unit tier instead of after them. With uv, the second
+  # install costs seconds.
   python:
-    name: Python — lint, type-check, Tier 1-3 (DuckDB + Postgres)
+    name: Python — lint, type-check, Tier 1-2
     runs-on: ${{ fromJSON(vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
     timeout-minutes: 15
     env:
@@ -84,12 +89,12 @@ jobs:
       # ~/.pgpass holds the credential (docs/DEPLOY.md).
       GHSCI_TEST_POSTGRES_DSN: ${{ vars.GHSCI_CI_POSTGRES_DSN }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Set up Python
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: ${{ env.PYTHON_VERSION }}
 
@@ -99,9 +104,38 @@ jobs:
 
       # `make lint` ends in lock-check (uv.lock against pyproject, both
       # .lock.txt files against uv.lock); the install above proves they resolve.
-      # Type-check is mypy --strict over src/ghsci AND src/ghsci_server.
-      - name: Lint, type-check, Tier 1-3
-        run: make lint type-check test-fast PYTEST_ARGS="--durations=30"
+      # Type-check is mypy --strict over src/ghsci AND src/ghsci_server. Its
+      # incremental cache lives in this runner's tool cache between runs (one job
+      # per runner at a time); mypy re-checks every module whose content hash
+      # changed, so the cache saves time and cannot skip a change.
+      - name: Lint, type-check, Tier 1-2
+        env:
+          MYPY_CACHE_DIR: ${{ runner.tool_cache }}/mypy
+        run: make lint type-check test-decorator test-unit PYTEST_ARGS="--durations=30"
+
+  contract:
+    name: Python — Tier 3 contracts (DuckDB + Postgres)
+    runs-on: ${{ fromJSON(vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
+    timeout-minutes: 15
+    env:
+      # As in python: the Postgres leg skips without it.
+      GHSCI_TEST_POSTGRES_DSN: ${{ vars.GHSCI_CI_POSTGRES_DSN }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      # What ships, cold: see .github/actions/install-locked (#480).
+      - name: Install the locked dependencies (fresh venv, empty HOME)
+        uses: ./.github/actions/install-locked
+
+      - name: Tier 3 contracts
+        run: make test-contract PYTEST_ARGS="--durations=30"
 
   # The frontend is two jobs that run side by side: the checks need no build, and
   # the build-and-journeys half needs no lint. Each browser suite takes a free port
@@ -116,7 +150,7 @@ jobs:
       run:
         working-directory: svelte
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -175,7 +209,7 @@ jobs:
       run:
         working-directory: svelte
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # The bundle gate builds HEAD^1 on pull requests.
           fetch-depth: 2
@@ -208,7 +242,7 @@ jobs:
       # uploading them filled the artifact quota for nothing.
       - name: Upload browser qualification evidence
         if: failure()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: deterministic-browser-evidence
           path: svelte/test-results
@@ -301,7 +335,7 @@ jobs:
     runs-on: ${{ fromJSON(vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -316,7 +350,7 @@ jobs:
       # into the job's own interpreter with no package manager and no root.
       # Pinned: a linter that upgrades itself goes red for reasons unrelated to
       # the diff under review.
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: ${{ env.PYTHON_VERSION }}
       - name: shellcheck
@@ -453,10 +487,14 @@ jobs:
   # job off, and deleting the variable turns it back on.
   deploy:
     name: Deploy to hpc4ai
-    needs: [python, frontend-checks, frontend-build, deploy-config]
+    needs: [python, contract, frontend-checks, frontend-build, deploy-config]
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.GHSCI_DEPLOY_MODE != 'pull'
     # Matches the labels set at `./config.sh --labels ghsci,hpc4ai`.
     runs-on: [self-hosted, ghsci]
+    # The drain alone can be raised to hours by hand (workflow_dispatch), so this
+    # is generous; it only stops a hung deploy holding the runner for GitHub's
+    # six-hour default.
+    timeout-minutes: 180
     # One deploy at a time, and an in-flight one always finishes: a newer one
     # waits (replacing any older one still waiting). Shared with
     # maintenance.yml, whose reset also stops the API and mutates /opt/ghsci.
@@ -483,14 +521,14 @@ jobs:
   # on main only anyway.
   promote:
     name: Promote to production
-    needs: [python, frontend-checks, frontend-build, deploy-config]
+    needs: [python, contract, frontend-checks, frontend-build, deploy-config]
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ${{ fromJSON(vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
     timeout-minutes: 5
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # The ancestry check below needs history; the push needs the token.
           fetch-depth: 0

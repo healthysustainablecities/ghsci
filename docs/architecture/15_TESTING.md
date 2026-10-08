@@ -187,7 +187,7 @@ The architecture tier model defines six discrete bug classes; the **mandatory fl
 - **Tier 3 must pass on both DuckDB and PostgreSQL before any second-backend release.**
 - **Tier 5 (the marquee population apply test) must pass on every release-candidate** — the contract that the architecture's claims actually hold end-to-end.
 
-**Where each runs.** Every push and PR: `ci.yml` — `make lint type-check test-fast` (Tiers 1–3, DuckDB and PostgreSQL) plus the frontend and deploy-config checks. It is the only gate before production: deploy ships nothing CI did not pass, and runs no tests of its own (ADR 0010). PRs add the city-scale indicator certification. Nightly: Tiers 4 and 5, and indicator timing.
+**Where each runs.** Every push and PR: `ci.yml` — `make lint type-check` and Tiers 1–3 (DuckDB and PostgreSQL; Tier 3 as a job of its own) plus the frontend and deploy-config checks. It is the only gate before production: deploy ships nothing CI did not pass, and runs no tests of its own (ADR 0010). PRs that touch the indicator execution path add the city-scale indicator certification and the write-path scaling contract (`indicator-cert.yml`). Nightly: Tiers 4 and 5. Indicator timing is measured deliberately (`docs/architecture/BENCHMARKS.md`).
 
 The intent is honest: the project's engineering capacity is finite; mandating six tiers on every PR creates maintenance debt and slows real shipping. Mandating tiers 1–3 with strong-recommendation discipline on 4–5 captures ~95% of the regression-prevention value at sustainable cost.
 

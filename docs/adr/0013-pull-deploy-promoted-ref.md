@@ -32,8 +32,8 @@ them does not apply here.
 - It is pulled automatically and continuously reconciled by a timer on the box.
 
 1. **Promote.** `ci.yml`'s `promote` job fast-forwards `refs/heads/production`
-   to the commit its run verified, after `python`, both `frontend-*` jobs and
-   `deploy-config` pass, on `main` only. It never forces, so a re-run of an old run cannot move
+   to the commit its run verified, after `python`, `contract`, both `frontend-*`
+   jobs and `deploy-config` pass, on `main` only. It never forces, so a re-run of an old run cannot move
    it back. Pushes made with `GITHUB_TOKEN` trigger no workflows.
 2. **Converge.** `ghsci-deploy.timer` runs `deploy.sh` every minute as root.
    - It fetches `main` and `production` into its own mirror with a read-only

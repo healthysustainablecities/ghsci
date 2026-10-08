@@ -45,15 +45,32 @@ async function preloads(index) {
 	return [...node.imports, ...(node.stylesheets ?? [])];
 }
 
+// Once per file: shared chunks sit in every route's closure, and Brotli at its
+// default quality (11) re-run per route was most of this script's minute in CI.
+const sizeCache = new Map();
+function fileSizes(file) {
+	let sizes = sizeCache.get(file);
+	if (!sizes) {
+		const bytes = readFileSync(resolve(clientRoot, file));
+		sizes = {
+			raw: bytes.byteLength,
+			gzip: gzipSync(bytes, { level: 9 }).byteLength,
+			brotli: brotliCompressSync(bytes).byteLength
+		};
+		sizeCache.set(file, sizes);
+	}
+	return sizes;
+}
+
 function metrics(files) {
 	let raw = 0;
 	let gzip = 0;
 	let brotli = 0;
 	for (const file of files) {
-		const bytes = readFileSync(resolve(clientRoot, file));
-		raw += bytes.byteLength;
-		gzip += gzipSync(bytes, { level: 9 }).byteLength;
-		brotli += brotliCompressSync(bytes).byteLength;
+		const sizes = fileSizes(file);
+		raw += sizes.raw;
+		gzip += sizes.gzip;
+		brotli += sizes.brotli;
 	}
 	return { files: files.size, raw, gzip, brotli };
 }

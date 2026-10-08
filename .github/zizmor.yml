@@ -4,10 +4,9 @@ rules:
   unpinned-uses:
     config:
       policies:
-        # GitHub-owned actions by major tag: the project pins no versions it can
-        # track (dependency lockfiles aside), and GitHub publishes these itself.
-        # Everything else still needs a commit hash.
-        "actions/*": ref-pin
+        # Every action by commit hash, GitHub's own included: a tag can be moved
+        # to new code, a hash cannot (GitHub's hardening guide). Dependabot's
+        # github-actions ecosystem bumps the hash and its `# vX.Y.Z` comment.
         "*": hash-pin
 
   # GitHub's `uses: $/...` self-repository syntax arrived in July 2026; nothing

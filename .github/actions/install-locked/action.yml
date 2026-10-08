@@ -3,14 +3,19 @@ description: >-
   The one way every workflow installs GHSCI: the hash-locked pins, into a
   fresh venv, then an empty HOME for the rest of the job.
 
-# What ships, installed the way release.sh installs it: the hash-locked pins,
-# into a FRESH venv — setup-python's interpreter persists between jobs on a
-# self-hosted runner and accumulates whatever any branch put in it (the nightly's
-# OAuth tests failed there for days inside httpx while passing locally). Then an EMPTY
-# HOME for every later step, so nothing an earlier run cached (DuckDB extensions
-# above all) can make a test pass: #480 passed CI on a warm ~/.duckdb and failed
-# on the deploy box. pip itself runs before the switch, against the warm
-# download cache. Needs actions/checkout and actions/setup-python first.
+# What ships: the hash-locked pins release.sh installs, into a FRESH venv —
+# setup-python's interpreter persists between jobs on a self-hosted runner and
+# accumulates whatever any branch put in it (the nightly's OAuth tests failed
+# there for days inside httpx while passing locally). Then an EMPTY HOME for
+# every later step, so nothing an earlier run cached (DuckDB extensions above
+# all) can make a test pass: #480 passed CI on a warm ~/.duckdb and failed on the
+# deploy box.
+#
+# uv installs, not pip: the same files and the same hashes (uv checks them on a
+# cache hit too), in seconds instead of the minute or more pip took. It runs
+# before the HOME switch, against the runner's warm cache, and it is the uv that
+# `make lint`'s lock-check already needs on the host. Needs actions/checkout and
+# actions/setup-python first.
 runs:
   using: composite
   steps:
@@ -21,11 +26,10 @@ runs:
       run: |
         python -m venv "$RUNNER_TEMP/venv"
         V="$RUNNER_TEMP/venv/bin"
-        "$V/python" -m pip install --quiet --upgrade pip
-        "$V/pip" install --quiet --require-hashes -r build-requirements.lock.txt
-        "$V/pip" install --quiet --require-hashes -r requirements-test.lock.txt
-        "$V/pip" install --quiet --no-deps --no-build-isolation .
-        "$V/pip" check
+        uv pip install --python "$V/python" --quiet --require-hashes -r build-requirements.lock.txt
+        uv pip install --python "$V/python" --quiet --require-hashes -r requirements-test.lock.txt
+        uv pip install --python "$V/python" --quiet --no-deps --no-build-isolation .
+        uv pip check --python "$V/python"
         echo "$V" >> "$GITHUB_PATH"
         mkdir -p "$RUNNER_TEMP/home"
         echo "PGPASSFILE=$HOME/.pgpass" >> "$GITHUB_ENV"
