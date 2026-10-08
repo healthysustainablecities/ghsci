@@ -272,7 +272,7 @@ code as the deploy user. Two labels, two users, no overlap:
 | Label | User | sudo | Runs |
 |---|---|---|---|
 | `ghsci` | `ghsci` | scoped `systemctl` | the `deploy` job of `ci.yml`, `logs.yml`, `maintenance.yml` |
-| `ghsci-ci` | `ghsci-ci` | **none** | `ci.yml`, `nightly.yml`, `frontend-qualification.yml`, `network-smoke.yml` |
+| `ghsci-ci` | `ghsci-ci` | **none** | `ci.yml`, `indicator-cert.yml`, `nightly.yml`, `frontend-qualification.yml`, `network-smoke.yml` |
 
 "No sudo" is a rule those workflows must honour, not just a provisioning fact:
 nothing in them may `sudo` or `apt-get`. Tools come from the job's own package

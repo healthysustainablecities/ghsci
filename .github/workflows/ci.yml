@@ -9,7 +9,8 @@ name: CI
 #     python         make lint type-check test-fast (Tier 1+2+3, DuckDB AND Postgres)
 #     frontend       svelte check, lint, vitest, deterministic journeys, build checks
 #     deploy-config  shell scripts, nginx config, systemd units, sudoers
-# - PRs also:        indicator certification (correctness, both editions)
+# - PRs that touch the indicator execution path also run indicator-cert.yml
+#                    (city-scale correctness, both editions)
 # - main, then:      promote (fast-forwards `production`, which the box pulls and
 #                    deploys itself — ADR 0013), and, until that cutover is
 #                    complete, deploy (on the deploy runner, once all three pass)
@@ -237,9 +238,16 @@ jobs:
       # push to main keeps it off the merge-to-deploy path. HEAD^1 is the base
       # branch tip for a pull request's merge commit. `prune` first: a run killed
       # before the removal leaves a registration that would refuse the next add.
+      # Skipped when the PR does not touch svelte/: the base bundle is then the
+      # same bundle, growth is zero by construction, and the rebuild (~1.5 min,
+      # every backend-only PR) bought nothing. The absolute budgets still apply.
       - name: Bundle profile (merge base)
         if: github.event_name == 'pull_request'
         run: |
+          if git diff --quiet HEAD^1 HEAD -- .; then
+            echo "svelte/ unchanged by this PR: the base bundle is this bundle, nothing to compare"
+            exit 0
+          fi
           base="$RUNNER_TEMP/bundle-base"
           git worktree prune
           git worktree add --detach "$base" HEAD^1
@@ -402,72 +410,6 @@ jobs:
             grep -qF -- "$dest" deploy/sudoers/ghsci-deploy \
               || { echo "::error::switch.sh installs into $dest with no sudoers rule"; exit 1; }
           done
-
-  # Correctness only, and only on PRs: the production IndicatorWorker path end
-  # to end at city scale (melbourne, 1.38M fixture rows), its canonical results
-  # asserted against an independently recomputed SQL aggregate — in every trial,
-  # so one trial is enough. A wrong answer fails here however busy the runner
-  # is. Timing is not judged automatically anywhere: a ratio taken on a box
-  # shared with production and the other runners measures them, not the code
-  # (the nightly version of this gate failed at 2.26x on contention alone). It is
-  # measured deliberately when a change means to move it — `make
-  # test-perf-certify-compare`, docs/architecture/BENCHMARKS.md. One job, two
-  # editions (ADR 0007 invariant 5: the server edition carries its OWN
-  # certification).
-  indicator-cert:
-    name: Indicator certification (${{ matrix.backend }})
-    if: github.event_name == 'pull_request'
-    runs-on: ${{ fromJSON(vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        backend: [duckdb, postgres]
-    env:
-      # Explicitly EMPTY on the duckdb cell, which tests/conftest.py treats as
-      # "skip the Postgres legs" rather than probing for a local cluster.
-      GHSCI_TEST_POSTGRES_DSN: ${{ matrix.backend == 'postgres' && vars.GHSCI_CI_POSTGRES_DSN || '' }}
-      GHSCI_BENCH_BACKEND: ${{ matrix.backend }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-
-      - name: Set up Python
-        uses: actions/setup-python@v7
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-
-      - name: Install the locked dependencies (fresh venv, empty HOME)
-        uses: ./.github/actions/install-locked
-
-      # The postgres fixture is a schema with a FIXED name in the shared CI
-      # database, so two PRs certifying at once would seed over each other: one
-      # host-wide lock, taken by both steps that touch it.
-      - name: Certify (both relational classes)
-        run: |
-          exec 9>/tmp/ghsci-indicator-cert.lock && flock 9
-          make test-perf-certify CERT_BACKEND=${{ matrix.backend }} \
-            CERT_SCALE=melbourne CERT_TRIALS=1 CERT_SLUG=local_walkability \
-            CERT_OUTPUT=reports/certification/${{ matrix.backend }}-mean.json
-          make test-perf-certify CERT_BACKEND=${{ matrix.backend }} \
-            CERT_SCALE=melbourne CERT_TRIALS=1 CERT_SLUG=pop_walkability \
-            CERT_OUTPUT=reports/certification/${{ matrix.backend }}-weighted.json
-
-      - name: Whole indicator pipeline correctness and reuse smoke
-        run: |
-          exec 9>/tmp/ghsci-indicator-cert.lock && flock 9
-          python -m pytest -q tests/perf/test_indicator_pipeline.py \
-            --benchmark-json=reports/certification/pipeline-${{ matrix.backend }}.json
-
-      - name: Upload certification reports
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: indicator-certification-${{ matrix.backend }}
-          path: reports/certification/*.json
-          if-no-files-found: warn
-          retention-days: 14
 
   # Ships main to the hpc4ai server from the self-hosted runner ON that box, as
   # the deploy user. No actions/checkout: deploy.sh fetches into its own bare

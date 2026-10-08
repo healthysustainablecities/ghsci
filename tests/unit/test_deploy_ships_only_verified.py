@@ -125,3 +125,19 @@ def test_only_ops_status_may_write_issues() -> None:
         if "issues: write" in workflow.read_text()
     )
     assert writers == ["ops-status.yml"]
+
+
+def test_indicator_certification_runs_when_its_execution_path_changes() -> None:
+    """Path-filtered, not removed: a PR that changes the indicators, the worker,
+    storage or this harness must still be certified at city scale before merge."""
+    body = (_WORKFLOWS / "indicator-cert.yml").read_text()
+    for path in (
+        "src/ghsci/indicators/**",
+        "src/ghsci/orchestration/**",
+        "src/ghsci/storage/**",
+        "src/ghsci_server/**",
+        "tests/perf/**",
+        "uv.lock",
+    ):
+        assert f'"{path}"' in body, path
+    assert "indicator-cert" not in _job("ci.yml", "python")
