@@ -22,7 +22,6 @@ from ghsci.storage.sqlite.repositories.user_usage import (
 )
 from ghsci.storage.sqlite.repositories.workflow import (
     SqlitePhaseOutputRepository,
-    SqliteWorkflowEventRepository,
     SqliteWorkflowRepository,
 )
 
@@ -36,6 +35,5 @@ __all__ = [
     "SqliteProjectDeletionRepository",
     "SqliteProjectLayersManifestRepository",
     "SqliteUserStorageUsageRepository",
-    "SqliteWorkflowEventRepository",
     "SqliteWorkflowRepository",
 ]

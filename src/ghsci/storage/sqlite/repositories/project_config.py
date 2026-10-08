@@ -636,8 +636,8 @@ class SqliteProjectConfigRepository:
             "DELETE FROM workflow_phase_invalidations WHERE project_id = ?",
             "DELETE FROM project_phase_state WHERE project_id = ?",
             "DELETE FROM phase_outputs WHERE project_id = ?",
-            # Cascades phase_runs, task_runs, task_dependencies, task_attempts
-            # and workflow_events.
+            # Cascades phase_runs, task_runs, task_dependencies and
+            # task_attempts.
             "DELETE FROM workflow_runs WHERE project_id = ?",
             "DELETE FROM incidents WHERE project_id = ?",
             "DELETE FROM cache_project_sources WHERE project_id = ?",

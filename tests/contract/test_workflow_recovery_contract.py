@@ -63,7 +63,6 @@ def started() -> list[str]:
 def engine(plane: SqliteControlPlane, started: list[str]) -> WorkflowExecutionEngine:
     return WorkflowExecutionEngine(
         workflows=plane.workflow,
-        events=plane.workflow_event,
         registry=build_default_registry(
             data_preparation=_impl(), indicator_computation=_impl()
         ),

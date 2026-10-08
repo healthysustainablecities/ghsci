@@ -27,7 +27,6 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any
 from uuid import uuid4
 
 from ghsci.retrying import RetryPolicy, retry_transient
@@ -37,7 +36,6 @@ from ghsci.storage.interfaces.workflow import (
     TERMINAL_WORKFLOW_STATUSES,
     PhaseOutputRepository,
     PhaseRunRow,
-    WorkflowEventRepository,
     WorkflowRepository,
     WorkflowRunRow,
     WorkflowStatus,
@@ -131,7 +129,6 @@ class WorkflowExecutionEngine:
         self,
         *,
         workflows: WorkflowRepository,
-        events: WorkflowEventRepository,
         registry: PhaseRegistry,
         launch: PhaseLauncherFn,
         boot_id: str,
@@ -142,15 +139,14 @@ class WorkflowExecutionEngine:
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         self._workflows = workflows
-        self._events = events
         self._registry = registry
         self._launch = launch
         self._admit = admit if admit is not None else _always_admit
         self._admit_reason = admit_reason
         self._deferrals_reported: set[tuple[str, str]] = set()
         """(phase id, reason) already announced this boot. A deferred phase is
-        retried on every sweep, and an unbounded event per retry would bury the
-        log it exists to make legible."""
+        retried on every sweep, and an unbounded warning per retry would bury
+        the log it exists to make legible."""
         self._publish = publish
         self._boot_id = boot_id
         self._outputs = outputs
@@ -253,7 +249,6 @@ class WorkflowExecutionEngine:
                         f"no executor could be started after {attempts - 1} relaunches"
                     ),
                 )
-                self._event(workflow.id, "phase_failed", phase_run_id=phase.id)
                 self._advance_claimed(workflow.id)
                 return False
             self._launched_phase_ids.add(phase.id)
@@ -271,7 +266,6 @@ class WorkflowExecutionEngine:
                     now=self._now(),
                     error=f"relaunch failed: {type(exc).__name__}: {exc}",
                 )
-                self._event(workflow.id, "phase_failed", phase_run_id=phase.id)
                 self._advance_claimed(workflow.id)
                 return False
             return True
@@ -428,16 +422,13 @@ class WorkflowExecutionEngine:
                 )
             ):
                 continue
-            if self._outputs.invalidate_current(
+            self._outputs.invalidate_current(
                 workflow.project_id,
                 workflow.scenario_key,
                 phase.phase_key,
                 now=self._now(),
                 reason="partial_apply",
-            ):
-                self._event(
-                    workflow.id, "partial_apply_invalidated", phase_run_id=phase.id
-                )
+            )
 
     def _restore_temporary_invalidations(self, workflow: WorkflowRunRow) -> None:
         # Optional only to keep the pure engine usable by narrow unit tests and
@@ -445,14 +436,7 @@ class WorkflowExecutionEngine:
         # always injects the repository.
         if self._outputs is None:
             return
-        restored = self._outputs.restore_workflow_invalidations(
-            workflow.id, now=self._now()
-        )
-        if restored:
-            self._event(
-                workflow.id,
-                "serving_outputs_restored",
-            )
+        self._outputs.restore_workflow_invalidations(workflow.id, now=self._now())
 
     def _publish_succeeded(
         self, workflow: WorkflowRunRow, phases: list[PhaseRunRow]
@@ -601,9 +585,9 @@ class WorkflowExecutionEngine:
     def capacity_block_reason(self) -> str | None:
         """Why a phase cannot start right now, or ``None`` if one could.
 
-        Recomputed rather than replayed from the last ``phase_deferred``
-        event: the event records why a phase was refused when the sweep last
-        ran, and a client showing "waiting" needs to know whether that is
+        Recomputed rather than read back from the last ``phase_deferred``
+        warning: the warning records why a phase was refused when the sweep
+        last ran, and a client showing "waiting" needs to know whether that is
         still true. A phase deferred at 99% disk and a phase deferred because
         another apply is running are the same row in the timeline, and only
         the first is the user's to fix.
@@ -615,10 +599,10 @@ class WorkflowExecutionEngine:
     def _report_deferral(self, workflow: WorkflowRunRow, phase: PhaseRunRow) -> None:
         """Announce a capacity deferral once per (phase, reason) per boot.
 
-        Both durable and logged: the event is what a client polling or
-        streaming the workflow can show, and the warning is what someone
-        reading the server log sees. Never fatal — a phase that could not
-        describe why it is waiting is still a phase that is waiting.
+        The warning is what someone reading the server log sees; a client
+        polling the workflow asks :meth:`capacity_block_reason` instead. Never
+        fatal — a phase that could not describe why it is waiting is still a
+        phase that is waiting.
         """
         reason = self._resolve_admit_reason()
         key = (phase.id, reason)
@@ -631,12 +615,6 @@ class WorkflowExecutionEngine:
             workflow.id,
             reason,
             extra={"event": "phase_deferred", "component": "workflow_engine"},
-        )
-        self._event(
-            workflow.id,
-            "phase_deferred",
-            payload={"phase_key": phase.phase_key, "reason": reason},
-            phase_run_id=phase.id,
         )
 
     def _start(self, workflow: WorkflowRunRow, phase: PhaseRunRow) -> None:
@@ -657,7 +635,6 @@ class WorkflowExecutionEngine:
                 now=self._now(),
                 error=definition.unavailable_reason,
             )
-            self._event(workflow.id, "phase_skipped", phase_run_id=phase.id)
             self._advance_claimed(workflow.id)
             return
 
@@ -672,7 +649,7 @@ class WorkflowExecutionEngine:
             #
             # SAY SO. This used to return with nothing but a debug line, and a
             # workflow parked here is indistinguishable from a hung one: no
-            # event, no status change, no error. A box whose free disk sat just
+            # warning, no status change, no error. A box whose free disk sat just
             # under one worker's scratch budget refused every promotion for
             # hours and reported nothing (measured: 39.9 GB free against a
             # 40 GB budget => capacity 0).
@@ -690,9 +667,7 @@ class WorkflowExecutionEngine:
                 expected="pending",
                 started_at=self._now(),
             )
-            self._event(workflow.id, "workflow_started")
 
-        self._event(workflow.id, "phase_ready", phase_run_id=phase.id)
         self._launched_phase_ids.add(phase.id)
         try:
             self._launch(LaunchRequest(workflow=workflow, phase=phase))
@@ -706,7 +681,6 @@ class WorkflowExecutionEngine:
                 now=self._now(),
                 error=f"launch failed: {type(exc).__name__}: {exc}",
             )
-            self._event(workflow.id, "phase_failed", phase_run_id=phase.id)
             self._advance_claimed(workflow.id)
 
     def _finish(
@@ -718,42 +692,13 @@ class WorkflowExecutionEngine:
     ) -> None:
         # Compare-and-set on the status we read, so a workflow cancelled
         # between that read and this write is not silently marked succeeded.
-        moved = self._workflows.set_workflow_status(
+        self._workflows.set_workflow_status(
             workflow.id,
             status=status,
             expected=workflow.status,
             error=error,
             completed_at=self._now(),
         )
-        if moved:
-            self._event(workflow.id, f"workflow_{status}")
-
-    def _event(
-        self,
-        workflow_run_id: str,
-        event_type: str,
-        payload: dict[str, Any] | None = None,
-        **refs: Any,
-    ) -> None:
-        """Append a durable event. Never fatal.
-
-        The event log is the source of truth for SSE, but a workflow that
-        advanced correctly and failed to describe itself is still a workflow
-        that advanced correctly.
-        """
-
-        try:
-            self._events.append(
-                workflow_run_id,
-                event_type=event_type,
-                payload=payload or {},
-                now=self._now(),
-                **refs,
-            )
-        except Exception:
-            _log.debug(
-                "event %s failed for %s", event_type, workflow_run_id, exc_info=True
-            )
 
 
 __all__ = ["LaunchRequest", "PhaseLauncherFn", "WorkflowExecutionEngine"]

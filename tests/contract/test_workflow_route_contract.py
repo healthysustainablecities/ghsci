@@ -97,7 +97,6 @@ def _app(tmp_path: Path, started: list[str], duck: Any) -> Iterator[FastAPI]:
     instance.state.analysis_state = _AnalysisState()
     instance.state.workflow_engine = WorkflowExecutionEngine(
         workflows=plane.workflow,
-        events=plane.workflow_event,
         registry=registry,
         launch=lambda request: started.append(request.phase.phase_key),
         boot_id="boot-1",

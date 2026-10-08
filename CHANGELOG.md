@@ -10,6 +10,11 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
+- The server no longer keeps a per-run event log. It recorded every step of every
+  run for a live progress stream that was never built, and nothing read it: progress
+  has always come from the run's own status. Existing databases drop the log the
+  first time the upgraded server starts. Nothing changes on screen.
+
 - A run refused for a setting now links to the settings page that fixes it, in plain
   words and without Run again: the study area (a missing or unreadable file, a place
   without its boundary, no streets inside it) to Region; the population raster

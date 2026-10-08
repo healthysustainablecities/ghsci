@@ -349,6 +349,17 @@ scenario participates, and current-output lookups.
 
 ### D16 — Event sequences are monotonic, not gapless
 
+> **Amended 2026-10-08.** The durable event log is removed: control-plane
+> migration `0008_drop_workflow_events.sql` drops `workflow_events` and the
+> `next_event_sequence` allocator. D16 and D17 designed it for an SSE stream to
+> replay, and that stream was never served; progress is polled from the
+> workflow, phase and task rows instead (`12_ORCHESTRATION.md`, "Progress
+> reporting"), so the engine and the publisher appended events that nothing
+> read. The event half of D18's retention and of D19's step 4, the "events"
+> in D12's second commit, and the audit remark under Consequences describe
+> the removed log. A capacity deferral now leaves only its structured
+> `phase_deferred` warning in the server log.
+
 Sequences are allocated transactionally from the parent workflow:
 
 ```sql
@@ -363,6 +374,9 @@ every committed event after a cursor is retrievable · no committed event is
 omitted from replay · duplicate delivery is acceptable.
 
 ### D17 — SQLite events are the source of truth; the bus carries wake-ups
+
+> **Amended 2026-10-08.** Superseded with D16: the event log is removed (see
+> D16's note).
 
 The in-memory bus (`orchestration/events.py:110`) drops events on a 256-deep queue
 overflow (`:157-167`). It therefore carries **notifications only**; every payload

@@ -339,33 +339,6 @@ def test_a_current_output_cannot_be_deleted(con: Any, project: str) -> None:
         con.execute("DELETE FROM phase_outputs WHERE id = ?", (output,))
 
 
-# --- Events ----------------------------------------------------------
-
-
-def test_event_sequence_is_unique_per_workflow(con: Any, project: str) -> None:
-    """Gaps are legal; duplicates are not. A repeated sequence would make a
-    replay cursor either skip or re-deliver a whole page."""
-    workflow = _workflow(con, project)
-    insert = (
-        "INSERT INTO workflow_events (workflow_run_id, sequence, event_type, "
-        "payload_json, created_at) VALUES (?, 1, ?, '{}', ?)"
-    )
-    con.execute(insert, (workflow, "workflow_started", NOW))
-    with pytest.raises(sqlite3.IntegrityError):
-        con.execute(insert, (workflow, "phase_started", NOW))
-
-
-def test_sequence_allocation_is_monotonic(con: Any, project: str) -> None:
-    workflow = _workflow(con, project)
-    allocate = (
-        "UPDATE workflow_runs SET next_event_sequence = next_event_sequence + 1 "
-        "WHERE id = ? RETURNING next_event_sequence"
-    )
-    issued = [con.execute(allocate, (workflow,)).fetchone()[0] for _ in range(3)]
-    assert issued == sorted(issued)
-    assert len(set(issued)) == 3
-
-
 # --- Deletion --------------------------------------------------------
 
 
@@ -382,11 +355,6 @@ def test_deleting_a_project_cascades_the_whole_workflow_tree(
         "'starting')",
         (str(uuid4()), task),
     )
-    con.execute(
-        "INSERT INTO workflow_events (workflow_run_id, sequence, event_type, "
-        "payload_json, created_at) VALUES (?, 1, 'workflow_started', '{}', ?)",
-        (workflow, NOW),
-    )
 
     with atomic(con):
         con.execute("DELETE FROM projects WHERE id = ?", (project,))
@@ -396,7 +364,6 @@ def test_deleting_a_project_cascades_the_whole_workflow_tree(
         "phase_runs",
         "task_runs",
         "task_attempts",
-        "workflow_events",
     ):
         assert con.execute(f"SELECT count(*) FROM {table}").fetchone()[0] == 0, table
     assert con.execute("PRAGMA foreign_key_check").fetchall() == []

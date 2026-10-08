@@ -65,7 +65,6 @@ def test_it_carries_the_workflow_repositories(manager: StorageManager) -> None:
 
     assert plane.workflow is not None
     assert plane.phase_output is not None
-    assert plane.workflow_event is not None
 
 
 def test_it_deliberately_has_no_run_or_task_repository(

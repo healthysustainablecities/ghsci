@@ -1078,7 +1078,6 @@ def build_app(
     publisher = PhasePublisher(
         workflows=control_plane.workflow,
         outputs=control_plane.phase_output,
-        events=control_plane.workflow_event,
         registry=registry,
         unit_of_work=control_plane.unit_of_work,
         # The marker lives in the project's own database, because that is where
@@ -1202,7 +1201,6 @@ def build_app(
 
     app.state.workflow_engine = WorkflowExecutionEngine(
         workflows=control_plane.workflow,
-        events=control_plane.workflow_event,
         registry=registry,
         launch=_recording_launch_failures(
             make_launcher(

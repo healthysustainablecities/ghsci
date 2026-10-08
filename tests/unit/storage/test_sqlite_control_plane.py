@@ -12,6 +12,7 @@ order stops matching chronological order, a rollback that reports success.
 
 from __future__ import annotations
 
+import shutil
 import sqlite3
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
@@ -29,8 +30,12 @@ from ghsci.storage.sqlite._serde import (
     to_timestamp_text,
     to_uuid_text,
 )
-from ghsci.storage.sqlite.backend import SqliteControlPlane
-from ghsci.storage.sqlite.connection import open_in_memory
+from ghsci.storage.sqlite.backend import CONTROL_MIGRATIONS, SqliteControlPlane
+from ghsci.storage.sqlite.connection import (
+    close_connection,
+    open_connection,
+    open_in_memory,
+)
 from ghsci.storage.sqlite.migrations import MigrationRunner, split_statements
 from ghsci.storage.sqlite.transaction import atomic, execute
 
@@ -89,7 +94,6 @@ def test_bootstrap_declares_every_table(tmp_path: Path) -> None:
             "project_phase_state",
             "workflow_phase_invalidations",
             "user_storage_usage",
-            "workflow_events",
             # 0003 — filesystem cache metadata + coordination
             "cache_sources",
             "cache_project_sources",
@@ -136,6 +140,59 @@ def test_workflow_schema_uses_only_canonical_source_update_policy(
         assert "recompute_policy" in columns
         assert "force" not in columns
         assert "force_refresh" not in columns
+    finally:
+        plane.close()
+
+
+def test_upgrading_drops_the_workflow_event_log_and_keeps_the_workflows(
+    tmp_path: Path,
+) -> None:
+    """0008 on a database that already holds events.
+
+    The log and its sequence allocator go; the workflow they described stays,
+    with no dangling reference left behind.
+    """
+    before = tmp_path / "before_0008"
+    before.mkdir()
+    for sql in sorted(CONTROL_MIGRATIONS.glob("*.sql")):
+        if sql.name < "0008":
+            shutil.copy(sql, before / sql.name)
+    now = to_timestamp_text(datetime(2026, 8, 1, 12, 0, tzinfo=UTC))
+    project, workflow = str(uuid4()), str(uuid4())
+    con = open_connection(tmp_path / "global.sqlite")
+    MigrationRunner(con).apply_directory(before)
+    with atomic(con):
+        con.execute(
+            "INSERT INTO projects (id, codename, name, created_at) "
+            "VALUES (?, 'lp', 'LP', ?)",
+            (project, now),
+        )
+        con.execute(
+            "INSERT INTO workflow_runs (id, project_id, scenario_key, scope, "
+            "target_phase, status, workflow_definition_json, "
+            "workflow_definition_hash, created_by, code_version, created_at) "
+            "VALUES (?, ?, '', 'required', 'indicator_computation', 'succeeded', "
+            "'{}', 'h', 'tester', 'v1', ?)",
+            (workflow, project, now),
+        )
+        con.execute(
+            "INSERT INTO workflow_events (workflow_run_id, sequence, event_type, "
+            "payload_json, created_at) VALUES (?, 1, 'workflow_started', '{}', ?)",
+            (workflow, now),
+        )
+    close_connection(con)
+
+    plane = SqliteControlPlane(tmp_path / "global.sqlite")
+    try:
+        assert "workflow_events" not in _tables(plane)
+        columns = {
+            row[1] for row in plane._con.execute("PRAGMA table_info(workflow_runs)")
+        }
+        assert "next_event_sequence" not in columns
+        stored = plane.workflow.get_workflow(workflow)
+        assert stored is not None
+        assert stored.status == "succeeded"
+        assert plane.integrity_check() == []
     finally:
         plane.close()
 

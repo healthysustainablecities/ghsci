@@ -287,7 +287,6 @@ def test_a_created_workflow_is_immediately_advanceable(
     started: list[str] = []
     engine = WorkflowExecutionEngine(
         workflows=plane.workflow,
-        events=plane.workflow_event,
         registry=registry,
         launch=lambda request: started.append(request.phase.phase_key),
         boot_id="boot-1",

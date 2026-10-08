@@ -86,7 +86,6 @@ def launcher() -> _Launcher:
 def engine(plane: SqliteControlPlane, launcher: _Launcher) -> WorkflowExecutionEngine:
     return WorkflowExecutionEngine(
         workflows=plane.workflow,
-        events=plane.workflow_event,
         registry=build_default_registry(
             data_preparation=_impl(), indicator_computation=_impl()
         ),
@@ -286,7 +285,6 @@ def test_an_unavailable_phase_is_passed_over_not_failed(
     registry = build_default_registry(data_preparation=_impl())
     engine = WorkflowExecutionEngine(
         workflows=plane.workflow,
-        events=plane.workflow_event,
         registry=registry,
         launch=launcher,
         boot_id="boot-1",
@@ -364,7 +362,6 @@ def test_the_claim_is_released_even_when_advancing_raises(
 
     engine = WorkflowExecutionEngine(
         workflows=plane.workflow,
-        events=plane.workflow_event,
         registry=build_default_registry(
             data_preparation=_impl(), indicator_computation=_impl()
         ),
@@ -450,23 +447,27 @@ def test_cancelling_becomes_cancelled_once_nothing_is_running(
     assert launcher.started == [], "cancellation must not start another phase"
 
 
-# --- Events -----------------------------------------------------------
+# --- Durable state ----------------------------------------------------
 
 
-def test_advancing_records_durable_events(
+def test_advancing_records_the_start_on_the_rows(
     plane: SqliteControlPlane,
     engine: WorkflowExecutionEngine,
     project: str,
 ) -> None:
-    """SSE reads these, so they have to exist before anyone subscribes."""
+    """A polling client reads these rows, so starting must land on them."""
     workflow = _workflow(plane, project)
-    _plan(plane, workflow.id, (DATA,))
+    [phase] = _plan(plane, workflow.id, (DATA,))
 
     engine.advance(workflow.id)
 
-    types = [e.event_type for e in plane.workflow_event.read_after(workflow.id)]
-    assert "workflow_started" in types
-    assert "phase_ready" in types
+    started = plane.workflow.get_workflow(workflow.id)
+    assert started is not None
+    assert started.status == "running"
+    assert started.started_at == NOW
+    ready = plane.workflow.get_phase(phase.id)
+    assert ready is not None
+    assert ready.status == "ready"
 
 
 class _Publisher:
@@ -502,7 +503,6 @@ def publishing_engine(
 ) -> WorkflowExecutionEngine:
     return WorkflowExecutionEngine(
         workflows=plane.workflow,
-        events=plane.workflow_event,
         registry=build_default_registry(
             data_preparation=_impl(), indicator_computation=_impl()
         ),
