@@ -74,6 +74,7 @@ def _drain_harness(
     # process signal.
     (stub_dir / "pgrep").write_text(
         "#!/usr/bin/env bash\n"
+        f'printf "%s\\n" "$*" >> "{tmp_path}/pgrep.args"\n'
         + (f"printf '%s\\n' {worker_pids}\n" if worker_pids else "exit 1\n")
     )
     # `ps -o pid=,ppid=,etime=,args= -p <pid>`: the last argument is the pid.
@@ -94,6 +95,7 @@ die() {{ echo "FAIL: $*" >&2; exit 1; }}
 API="http://127.0.0.1:8000"
 MARKER="{tmp_path}/marker"
 DRAIN_TIMEOUT_S=20
+SERVICE_USER=ghsci
 {drain}
 """
     proc = subprocess.run(
@@ -276,3 +278,60 @@ def test_a_reparented_worker_is_called_out_as_an_orphan(tmp_path: Path) -> None:
     assert "rc=1" in out, out
     assert "pid=9001 ppid=1" in out, out
     assert "ORPHAN" in out
+
+
+@pytest.mark.skipif(shutil.which("bash") is None, reason="bash required")
+def test_the_drain_counts_only_the_service_users_workers(tmp_path: Path) -> None:
+    """CI runs on the production host, and its tests spawn the same worker
+    module. Counted, those processes held a production deploy until it timed
+    out. Only the API's own user's workers are in-flight production work."""
+
+    _drain_harness(
+        tmp_path, admission_response='{"blocked":true,"shared_lease_count":0}'
+    )
+
+    calls = (tmp_path / "pgrep.args").read_text().splitlines()
+    assert calls, "the drain never consulted the process table"
+    assert all(call.startswith("-u ghsci -f ") for call in calls), calls
+
+
+@pytest.mark.skipif(shutil.which("bash") is None, reason="bash required")
+def test_a_non_integer_drain_timeout_is_refused_before_anything_runs(
+    tmp_path: Path,
+) -> None:
+    """The timeout reaches bash arithmetic, which evaluates a variable's VALUE as
+    an expression: `a[$(cmd)]` runs cmd. It must be rejected before the lock,
+    the marker or anything else is touched."""
+
+    pwned = tmp_path / "pwned"
+    proc = subprocess.run(
+        ["bash", str(_SWITCH), "some-release"],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        env={
+            **os.environ,
+            "GHSCI_APP_DIR": str(tmp_path),
+            "GHSCI_DRAIN_TIMEOUT_S": f"a[$(touch {pwned})]",
+        },
+    )
+
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert "must be a whole number of seconds" in proc.stderr
+    assert not pwned.exists(), "the timeout value was executed"
+    assert not (tmp_path / ".deploy.lock").exists(), "it ran past the guard"
+
+
+def test_every_curl_in_switch_has_a_time_limit() -> None:
+    """`--retry` does not bound a connection that is accepted and never answered.
+    A wedged API — often the very reason for a deploy — would hang the switch
+    forever, holding the deploy lock with the watchdog stopped."""
+
+    calls = [
+        line
+        for line in _SWITCH.read_text().splitlines()
+        if "curl " in line and not line.lstrip().startswith("#")
+    ]
+    assert calls
+    missing = [line for line in calls if " -m " not in line]
+    assert not missing, missing

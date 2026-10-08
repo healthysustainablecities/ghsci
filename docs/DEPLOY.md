@@ -490,11 +490,29 @@ everyone looked at instead.
 
 ### Rollback
 
+**Automatic.** A switch that fails after the API is stopped puts the release
+that was serving back by itself:
+- it flips `current` back;
+- it reinstalls that release's unit files and nginx config;
+- it restarts the API and health-checks it;
+- it still exits non-zero, so the deploy reports the failure.
+
+A failed health, readiness, `code_version`, frontend or nginx-reload check
+triggers it.
+
+A new `ghsci-app.conf` is installed and checked with `nginx -t` **before**
+anything stops. A rejected config is put back immediately and the deploy fails
+with the old release still serving. A config that passes is reloaded only after
+the new release has passed every check. `/opt/ghsci/deploy` is refreshed only
+after a successful switch, because root's watchdog runs those files.
+
+**Manual**, to go back to the previous release on purpose:
+
 ```bash
 deploy/switch.sh --rollback     # flip current back, restart, health-check
 ```
 
-Application only. It never restores or overwrites a database, and it is **safe
+Both are application only. It never restores or overwrites a database, and it is **safe
 only while every migration in the candidate is purely additive**: migrations apply
 forward on startup and `MigrationRunner` refuses on checksum mismatch, but nothing
 reverses them. **A migration that rebuilds or drops a table makes symlink rollback
