@@ -218,6 +218,10 @@ def test_street_network_config_maps_to_network_params(
             },
         ),
         metric_crs=CRSReference(id="EPSG:25830"),
+        # The default method builds legacy GHSCI's network with the OSMnx builder
+        # whatever the project asks for (tests/unit/test_legacy_fold_plumbing.py);
+        # this test is about the knobs of the other methods.
+        methodology="legacy_v0",
         street_network=StreetNetworkConfig(
             simplify=True,
             retain_all=True,

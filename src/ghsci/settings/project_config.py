@@ -116,8 +116,10 @@ class ProjectConfig(BaseModel):
     """Science-methodology version for every derived layer and indicator.
     ``legacy_v4_16`` (default) reproduces legacy GHSCI (global-indicators 4.16)
     rule by rule, starting from ``legacy_v0``; so far the region's population
-    counts border cells whole, its density is a whole number, and its
-    acquisition buffer has 8 segments per quarter circle, all as in legacy.
+    counts border cells whole, its density is a whole number, its acquisition
+    buffer has 8 segments per quarter circle, and its street network is built
+    the way legacy built it (a directed OSMnx read folded into one edge per
+    street, with short dead ends dropped), all as in legacy.
     ``legacy_v0`` reproduces ghsci's pre-review pipeline exactly (the default
     until 2026-10) and is frozen by parity fixtures. ``v1`` switches on the
     reviewed corrections (symmetric charged connectors with a snap cap, offset

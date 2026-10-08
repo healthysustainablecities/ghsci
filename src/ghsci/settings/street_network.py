@@ -44,7 +44,13 @@ NetworkBuilderBackend = Literal["legacy_osmnx_xml", "columnar_v1"]
 
 
 class StreetNetworkConfig(BaseModel):
-    """How the routable street network is built from OSM (Layer B intent)."""
+    """How the routable street network is built from OSM (Layer B intent).
+
+    Under ``methodology: legacy_v4_16`` the network is built the way legacy GHSCI
+    built it, whatever ``builder_backend`` says: with the OSMnx builder, so
+    ``profile`` and ``simplify`` have to stay at their defaults
+    (``ghsci_pedestrian``, true) and ``connection_threshold`` unset, or the run is
+    refused."""
 
     model_config = ConfigDict(extra="forbid", use_attribute_docstrings=True)
 
@@ -92,7 +98,8 @@ class StreetNetworkConfig(BaseModel):
     )
     """Street-network construction implementation. ``columnar_v1`` is the
     certified, graph-free default. ``legacy_osmnx_xml`` remains the explicit
-    rollback implementation."""
+    rollback implementation, and the only one that builds legacy GHSCI's folded
+    network: ``methodology: legacy_v4_16`` uses it whatever is set here."""
 
     fallback_to_legacy_on_compatibility_error: bool = Field(
         default=False, json_schema_extra={"x-ui": {"advanced": True}}

@@ -99,8 +99,8 @@ spill bytes.
 
 ## The legacy fold (`legacy_fold`)
 
-A methodology whose `network_construction` is `legacy_directed_fold` (`legacy_v4_16`,
-once its rule is flipped) asks for the network legacy GHSCI builds
+A methodology whose `network_construction` is `legacy_directed_fold` (`legacy_v4_16`)
+asks for the network legacy GHSCI builds
 (`_03_create_network_resources.py`). Correcting ghsci's own build cannot give it:
 legacy reads the network as a directed OSMnx graph and folds it into an undirected
 one with networkx's `to_undirected`, which keeps one edge per street in the

@@ -985,11 +985,11 @@
     },
     "StreetNetworkConfig": {
       "additionalProperties": false,
-      "description": "How the routable street network is built from OSM (Layer B intent).",
+      "description": "How the routable street network is built from OSM (Layer B intent).\n\nUnder ``methodology: legacy_v4_16`` the network is built the way legacy GHSCI\nbuilt it, whatever ``builder_backend`` says: with the OSMnx builder, so\n``profile`` and ``simplify`` have to stay at their defaults\n(``ghsci_pedestrian``, true) and ``connection_threshold`` unset, or the run is\nrefused.",
       "properties": {
         "builder_backend": {
           "default": "columnar_v1",
-          "description": "Street-network construction implementation. ``columnar_v1`` is the\ncertified, graph-free default. ``legacy_osmnx_xml`` remains the explicit\nrollback implementation.",
+          "description": "Street-network construction implementation. ``columnar_v1`` is the\ncertified, graph-free default. ``legacy_osmnx_xml`` remains the explicit\nrollback implementation, and the only one that builds legacy GHSCI's folded\nnetwork: ``methodology: legacy_v4_16`` uses it whatever is set here.",
           "enum": [
             "legacy_osmnx_xml",
             "columnar_v1"
@@ -1214,7 +1214,7 @@
     },
     "methodology": {
       "default": "legacy_v4_16",
-      "description": "Science-methodology version for every derived layer and indicator.\n``legacy_v4_16`` (default) reproduces legacy GHSCI (global-indicators 4.16)\nrule by rule, starting from ``legacy_v0``; so far the region's population\ncounts border cells whole, its density is a whole number, and its\nacquisition buffer has 8 segments per quarter circle, all as in legacy.\n``legacy_v0`` reproduces ghsci's pre-review pipeline exactly (the default\nuntil 2026-10) and is frozen by parity fixtures. ``v1`` switches on the\nreviewed corrections (symmetric charged connectors with a snap cap, offset\nunit scaling, small-component retention, edge-intersection AOI truncation,\njunction dedup, GTFS service-coverage gating, entrance-first open-space\naccess, all-origins grid support). Changing it mints NEW indicator result\nsets \u2014 every version but ``legacy_v0`` is stamped into ``parameters_json``\n\u2014 so the versions' results coexist and old ones are superseded, never\nmutated.\nResolved to per-behavior switches in ``ghsci.indicators.methodology``.",
+      "description": "Science-methodology version for every derived layer and indicator.\n``legacy_v4_16`` (default) reproduces legacy GHSCI (global-indicators 4.16)\nrule by rule, starting from ``legacy_v0``; so far the region's population\ncounts border cells whole, its density is a whole number, its acquisition\nbuffer has 8 segments per quarter circle, and its street network is built\nthe way legacy built it (a directed OSMnx read folded into one edge per\nstreet, with short dead ends dropped), all as in legacy.\n``legacy_v0`` reproduces ghsci's pre-review pipeline exactly (the default\nuntil 2026-10) and is frozen by parity fixtures. ``v1`` switches on the\nreviewed corrections (symmetric charged connectors with a snap cap, offset\nunit scaling, small-component retention, edge-intersection AOI truncation,\njunction dedup, GTFS service-coverage gating, entrance-first open-space\naccess, all-origins grid support). Changing it mints NEW indicator result\nsets \u2014 every version but ``legacy_v0`` is stamped into ``parameters_json``\n\u2014 so the versions' results coexist and old ones are superseded, never\nmutated.\nResolved to per-behavior switches in ``ghsci.indicators.methodology``.",
       "enum": [
         "legacy_v0",
         "v1",
