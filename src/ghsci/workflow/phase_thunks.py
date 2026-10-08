@@ -45,6 +45,12 @@ class NoSchedulableWorkError(RuntimeError):
     look current against data that was never produced.
     """
 
+    def __init__(self, message: str, *, error_code: str | None = None) -> None:
+        super().__init__(message)
+        # The incident's subtype (``diagnostics``): it tells the failure screen
+        # which setting to send the user to.
+        self.context = {"error_code": error_code} if error_code else {}
+
 
 class PhaseAlreadyFailedError(RuntimeError):
     """A required task of this phase is durably, terminally failed.
@@ -105,7 +111,8 @@ def indicator_thunks(
             args = resolve_indicator_run_args(config, project_backend)
         if not args.indicator_slugs:
             raise NoSchedulableWorkError(
-                f"no indicators are schedulable for project {project_id}"
+                f"no indicators are schedulable for project {project_id}",
+                error_code="no_schedulable_indicators",
             )
         tiles_generation = _tiles_data_generation(workflows, phase_outputs, workflow)
 

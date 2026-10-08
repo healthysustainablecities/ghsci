@@ -126,6 +126,32 @@ def test_indicators_before_any_ingest_are_refused(
     assert "data_preparation" in repr(problem), problem
 
 
+def test_nothing_to_compute_leaves_an_incident_naming_the_indicators(
+    workflow_client: TestClient, tmp_path: Path, stub_apply_chain: Any
+) -> None:
+    """Every indicator turned off: the phase is refused at launch, and the
+    failure screen sends the user to Settings > Indicators on this subtype."""
+    from ghsci.indicators import indicator_registry
+
+    pid = str(uuid4())
+    _ingest(
+        workflow_client,
+        pid,
+        tmp_path,
+        indicators={"disabled": [s.slug for s in indicator_registry.all_specs()]},
+    )
+
+    state = run_workflow(workflow_client, pid, **_INDICATORS)
+
+    assert state["status"] == "failed", state
+    phase = phase_of(state, "indicator_computation")
+    diagnostics = workflow_client.get(f"/api/v1/runs/{phase['id']}/diagnostics")
+    assert diagnostics.status_code == 200, diagnostics.text
+    root = diagnostics.json()["root_incident"]
+    assert root is not None
+    assert root["error_subtype"] == "no_schedulable_indicators"
+
+
 def test_an_unknown_project_is_404(workflow_client: TestClient) -> None:
     status, problem = start_workflow(workflow_client, str(uuid4()), **_INDICATORS)
 

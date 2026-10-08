@@ -72,11 +72,13 @@ function show(steps: FailedStep[], root: Incident | null = null) {
 	});
 }
 
-// Each subtype with the code it arrives with: a loader's expectation failure, and
-// a map projection refused inside a loader (a plain error).
+// Each subtype with the code it arrives with: a loader's expectation failure, a
+// map projection refused inside a loader, an indicator phase with nothing to run
+// (both plain errors).
 test.each([
 	['legacy_fold_too_large', 'expectation_failure', 'Choose another grid', 'aggregation'],
-	['metric_crs_invalid', 'unknown_error', 'Edit map projection', 'region']
+	['metric_crs_invalid', 'unknown_error', 'Edit map projection', 'region'],
+	['no_schedulable_indicators', 'unknown_error', 'Edit indicators', 'indicators']
 ])('%s (%s) sends the user to %s', async (subtype, code, label, section) => {
 	await show([step(subtype, code)]);
 
