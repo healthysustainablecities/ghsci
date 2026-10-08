@@ -260,7 +260,7 @@ user). Install the scoped sudoers entry:
 sudo visudo -cf deploy/sudoers/ghsci-deploy && sudo install -m 0440 -o root -g root deploy/sudoers/ghsci-deploy /etc/sudoers.d/ghsci-deploy
 ```
 
-### The CI runners — three of them, deliberately unprivileged
+### The CI runners — four of them, deliberately unprivileged
 
 GitHub-hosted minutes are not funded (see
 [ADR 0010](adr/0010-self-hosted-ci-compute.md)), so CI runs on our own hardware
@@ -285,41 +285,51 @@ for `sudo` fails on the password prompt and reads as a red check on every
 branch, which is exactly what happened to the frontend and deploy-config checks
 until they were rewritten this way.
 
-**Three runners, not one.** CI's jobs run in parallel; a single runner ran them
-one after another, behind whatever else was queued, and that was most of a
-30-minute CI. Each runner gets its own name and directory, all as the one
+**Four runners, not one.** CI's jobs run in parallel; a single runner ran them
+one after another, behind whatever else was queued: about 24 minutes of jobs per
+pull request, and hours of queue in a burst. Each runner gets its own name and directory, all as the one
 unprivileged user, and `install-ci-runner.sh` puts each in `ci.slice`:
 `CPUWeight=20` against production's 100, first in line for the OOM killer, and
 temp files on its own volume. The slice is also memory- and task-capped, all
-runners together: `MemoryHigh=24G`, `MemoryMax=32G`, `TasksMax=8192` by default.
+runners together: `MemoryHigh=32G`, `MemoryMax=40G`, `TasksMax=8192` by default.
 Override them with `GHSCI_CI_MEMORY_HIGH`, `GHSCI_CI_MEMORY_MAX` and
 `GHSCI_CI_TASKS_MAX` when installing. Re-running the installer rewrites
 `/etc/systemd/system/ci.slice`; follow it with `systemctl daemon-reload`.
 Deprioritising alone was not enough: the OOM killer chooses only once the box is
 already out of memory. A CI runner that fills a disk takes production down with
-it, so the directories go on the big volume, not the root disk:
+it, so the directories go on the big volume, not the root disk: the runners, and
+the HOME their jobs see (`GHSCI_CI_HOME`), where npm's, pip's and Playwright's
+caches live. Each job also caps pytest-xdist at `GHSCI_CI_TEST_WORKERS` (8 by
+default), so four jobs share the 16 cores instead of starting 16 workers each:
 
 ```bash
 df -h / /mnt/work      # want real headroom, not a few GB
 sudo install -d -m 0750 -o ghsci-ci -g ghsci-ci /mnt/work/ghsci-ci   # once the user exists
-for n in 1 2 3; do     # one fresh token per runner; each expires in an hour
+for n in 1 2 3 4; do   # one fresh token per runner; each expires in an hour
   sudo GHSCI_CI_RUNNER_NAME=ghsci-ci-$n GHSCI_CI_RUNNER_DIR=/mnt/work/ghsci-ci/runner-$n \
+    GHSCI_CI_HOME=/mnt/work/ghsci-ci/home \
     deploy/install-ci-runner.sh "$(gh api -X POST repos/healthysustainablecities/ghsci/actions/runners/registration-token --jq .token)"
 done
 ```
+
+The installer copies `~/.pgpass` from the user's passwd home into `GHSCI_CI_HOME`
+the first time, so the Postgres legs keep working.
 
 The script refuses to install CI as the `ghsci` deploy user or onto an account
 that has sudo. (`gh` is only for minting the token: mint it on a workstation and
 paste it if the box has no `gh`.)
 
-Moving from the original single runner (`ghsci-ci` in `/opt/actions-runner-ci`):
-retire it first, but keep its directory — it is `ghsci-ci`'s HOME, with the
-`~/.pgpass` below.
+Moving from the original single runner (`ghsci-ci` in `/opt/actions-runner-ci`,
+which is also `ghsci-ci`'s passwd home, on the root disk): install the four
+above first — they pick up the queue while it finishes its job — then retire it
+once it is idle and move the passwd home to the big volume, so nothing of CI's
+is left on the root disk:
 
 ```bash
 cd /opt/actions-runner-ci && sudo ./svc.sh stop && sudo ./svc.sh uninstall
 sudo -u ghsci-ci ./config.sh remove --token "$(gh api -X POST repos/healthysustainablecities/ghsci/actions/runners/remove-token --jq .token)"
-sudo rm -rf /opt/actions-runner-ci/_work
+sudo usermod -d /mnt/work/ghsci-ci/home ghsci-ci   # .pgpass is already there
+cd / && sudo rm -rf /opt/actions-runner-ci
 ```
 
 CI's Postgres legs — Tier 3's contract tests in the python job, and the
@@ -366,8 +376,13 @@ gh variable set GHSCI_CI_POSTGRES_DSN --repo healthysustainablecities/ghsci \
 Unset, the Postgres legs skip. Contract tests bootstrap uniquely-named schemas
 per test and drop their own, so parallel runners do not collide; the
 certification's fixture schema has a fixed name, so its steps take a host-wide
-lock. Three python jobs at once can open 3 × 16 xdist workers' worth of
-connections — check `SHOW max_connections` has room. A Melbourne certification
+lock. Four python jobs at once open 4 × 8 xdist workers' worth of connections
+(one job measured 13 at 16 workers), so cap the role well below
+`max_connections` (100), leaving production's share untouched:
+
+```sql
+ALTER ROLE ghsci_ci CONNECTION LIMIT 48;
+``` A Melbourne certification
 writes real data, so check `df -h` first.
 
 CI uses the **host's own Node**, not a downloaded one. Install it system-wide so

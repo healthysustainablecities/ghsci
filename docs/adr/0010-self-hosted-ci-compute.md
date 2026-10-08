@@ -204,3 +204,21 @@ when a change means to move it, with `make test-perf-certify-compare`
 
 **Node.** CI uses the host's Node instead of `actions/setup-node`: CI runs on the
 machine that builds the release, so it now tests the binary that ships.
+
+## Amendment — 2026-10-08: four runners, and what the box actually had
+
+**Correction.** The 2026-10-05 paragraph above described the runners as installed. They were
+not: on 2026-10-08 the box still had the original single runner, `ghsci-ci` in
+`/opt/actions-runner-ci`, in `system.slice` at production's CPU weight, with no memory cap
+and its temp files, caches and home on the root disk (95% full). No `ci.slice` existed.
+
+**Now.** Four runners, `ghsci-ci-1..4`, all as the unprivileged `ghsci-ci` user, in
+`/mnt/work/ghsci-ci/runner-N`. Each runs in `ci.slice` (`CPUWeight=20`, `MemoryHigh=32G`,
+`MemoryMax=40G`, `TasksMax=8192`, all runners together; the box has 90 GB, Postgres holds
+about 14), with `OOMScoreAdjust=500`, its own `TMPDIR`, `HOME=/mnt/work/ghsci-ci/home` (npm,
+pip and Playwright caches off the root disk) and `PYTEST_XDIST_AUTO_NUM_WORKERS=8`.
+CI's Postgres role is capped at 48 connections out of 100.
+
+**What the slice does not cover.** CI's queries run in Postgres's own service, at
+production's priority. The connection cap bounds them; the cut-over measured production's
+response time with four jobs running (DEPLOY.md, "The CI runners").

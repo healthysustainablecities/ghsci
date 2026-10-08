@@ -4,7 +4,13 @@
 # register several — each with its own name and directory, all as the same user:
 #
 #     sudo GHSCI_CI_RUNNER_NAME=ghsci-ci-2 GHSCI_CI_RUNNER_DIR=/mnt/work/ghsci-ci/runner-2 \
-#       deploy/install-ci-runner.sh <registration-token>
+#       GHSCI_CI_HOME=/mnt/work/ghsci-ci/home deploy/install-ci-runner.sh <registration-token>
+#
+# GHSCI_CI_HOME is the HOME the runner's jobs see: npm's, pip's and Playwright's
+# caches live under it, so it belongs on the big volume with the runners, not in
+# the user's passwd home on the root disk. Unset, jobs keep the passwd home.
+# GHSCI_CI_TEST_WORKERS (default 8) caps pytest-xdist's `-n auto` per job, so
+# several runners share the cores instead of each starting one worker per core.
 #
 # Mint the token (expires in an hour) with:
 #     gh api -X POST repos/healthysustainablecities/ghsci/actions/runners/registration-token --jq .token
@@ -27,6 +33,8 @@ RUNNER_SHA256="70920811a4f8ad4328818682bca5c6469c1c942fab52448868071d0063816613"
 RUNNER_USER="${GHSCI_CI_RUNNER_USER:-ghsci-ci}"
 RUNNER_DIR="${GHSCI_CI_RUNNER_DIR:-/opt/actions-runner-ci}"
 RUNNER_NAME="${GHSCI_CI_RUNNER_NAME:-ghsci-ci}"
+CI_HOME="${GHSCI_CI_HOME:-}"
+TEST_WORKERS="${GHSCI_CI_TEST_WORKERS:-8}"
 REPO_URL="https://github.com/healthysustainablecities/ghsci"
 LABELS="self-hosted,ghsci-ci"
 DEPLOY_USER="ghsci"
@@ -123,15 +131,28 @@ say "5/5 installing the service in ci.slice, then starting it"
 # out of memory, and by then production has been starved too. Over MemoryHigh
 # CI is throttled and reclaimed; at MemoryMax its own jobs are killed, inside the
 # slice. TasksMax stops a runaway fork from exhausting the host's PIDs.
-# Defaults sized for the 64 GB box; override when the host or its load changes.
+# Defaults sized for the 90 GB box (Postgres holds about 14 GB of it); override
+# when the host or its load changes.
 SVC="$(cat "$RUNNER_DIR/.service")"   # written by svc.sh install
 printf '[Slice]\nCPUWeight=20\nMemoryHigh=%s\nMemoryMax=%s\nTasksMax=%s\n' \
-  "${GHSCI_CI_MEMORY_HIGH:-24G}" "${GHSCI_CI_MEMORY_MAX:-32G}" "${GHSCI_CI_TASKS_MAX:-8192}" \
+  "${GHSCI_CI_MEMORY_HIGH:-32G}" "${GHSCI_CI_MEMORY_MAX:-40G}" "${GHSCI_CI_TASKS_MAX:-8192}" \
   > /etc/systemd/system/ci.slice
 install -d -m 0700 -o "$RUNNER_USER" -g "$RUNNER_USER" "$RUNNER_DIR/_tmp"
+if [ -n "$CI_HOME" ]; then
+  install -d -m 0750 -o "$RUNNER_USER" -g "$RUNNER_USER" "$CI_HOME"
+  # CI's Postgres password lives in ~/.pgpass (DEPLOY.md), and the jobs read the
+  # one under the HOME they run with: carry it over from the passwd home once.
+  PASSWD_HOME="$(getent passwd "$RUNNER_USER" | cut -d: -f6)"
+  if [ ! -f "$CI_HOME/.pgpass" ] && [ -f "$PASSWD_HOME/.pgpass" ]; then
+    install -m 0600 -o "$RUNNER_USER" -g "$RUNNER_USER" "$PASSWD_HOME/.pgpass" "$CI_HOME/.pgpass"
+  fi
+fi
 install -d "/etc/systemd/system/$SVC.d"
-printf '[Service]\nSlice=ci.slice\nOOMScoreAdjust=500\nEnvironment=TMPDIR=%s/_tmp\n' \
-  "$RUNNER_DIR" > "/etc/systemd/system/$SVC.d/ci.conf"
+{
+  printf '[Service]\nSlice=ci.slice\nOOMScoreAdjust=500\nEnvironment=TMPDIR=%s/_tmp\n' "$RUNNER_DIR"
+  printf 'Environment=PYTEST_XDIST_AUTO_NUM_WORKERS=%s\n' "$TEST_WORKERS"
+  if [ -n "$CI_HOME" ]; then printf 'Environment=HOME=%s\n' "$CI_HOME"; fi
+} > "/etc/systemd/system/$SVC.d/ci.conf"
 systemctl daemon-reload
 ( cd "$RUNNER_DIR" && ./svc.sh start )
 
