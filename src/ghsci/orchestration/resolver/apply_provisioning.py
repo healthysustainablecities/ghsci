@@ -251,8 +251,9 @@ def provision_apply(
         geometry_family="point",
     ).id
 
-    # Layer A walkability benchmark: required input for the
-    # sp_walkability_index → pop_walkability chain.
+    # Layer A walkability benchmark: the 25-city reference that
+    # all_cities_walkability requires (and sp_walkability_index reads under
+    # ``reference="benchmark"``).
     from ghsci.indicators.builtins.walkability_benchmark import (
         bootstrap_walkability_benchmark,
     )

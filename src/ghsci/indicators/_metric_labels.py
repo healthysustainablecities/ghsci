@@ -181,6 +181,12 @@ METRIC_LABELS: dict[str, MetricLabel] = {
         unit_label="relative score",
         topic="walkability",
     ),
+    "all_cities_walkability": MetricLabel(
+        label="Walkability relative to 25 cities",
+        summary="Density, street connectivity and daily living combined. 0 is the average of 25 cities worldwide.",
+        unit_label="relative score",
+        topic="walkability",
+    ),
     # ── Density and street connectivity ───────────────────────────────────────
     "neighbourhood_population_density": MetricLabel(
         label="Neighbourhood population density",

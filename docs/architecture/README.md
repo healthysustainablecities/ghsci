@@ -116,5 +116,5 @@ flowchart TD
 - Indicator metadata and dependencies sync into project spatial catalogs.
 - Scenario / intervention behavior is implemented in v1: data model (`catalog.scenario`, `curated.scenario_delta`), repository overlay, worker propagation, fingerprint participation, and a per-indicator comparison endpoint all ship. Scenario UX polish (authoring forms, multi-scenario aggregate reports, materialization-on-apply) lands in Phase 9. Kernels are scenario-blind by contract.
 - Population raster is the first canonical vertical slice.
-- v1 indicator catalog: **49 slugs, one unified set, no `__legacy` twins** (legacy↔modern method is a per-slug parameter, defaulted to the published methodology) ([`11_INDICATOR_CATALOG.md`](11_INDICATOR_CATALOG.md)).
+- v1 indicator catalog: **50 slugs, one unified set, no `__legacy` twins** (legacy↔modern method is a per-slug parameter, defaulted to the published methodology) ([`11_INDICATOR_CATALOG.md`](11_INDICATOR_CATALOG.md)).
 - No backward compatibility with the legacy `/api/v1/jobs/*` API or the legacy schemas; the legacy paths and migrations are deleted in their owning milestones (no parallel-run window).

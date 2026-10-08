@@ -91,8 +91,9 @@ def test_family_5_registers_five_city_aggregations() -> None:
 
 
 def test_total_v1_indicator_count_after_4d() -> None:
-    """Nine direct grid scores replace nine sample-to-grid access rollups."""
-    assert len(_all_specs()) == 42
+    """Nine direct grid scores replace nine sample-to-grid access rollups;
+    legacy-parity step S5.1 adds the grid ``all_cities_walkability``."""
+    assert len(_all_specs()) == 43
 
 
 # ---- Phase 2 grid/city promotions ----------------------------------

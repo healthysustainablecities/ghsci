@@ -1,4 +1,4 @@
-"""Family 3 — composite sample-point scores (3 indicators).
+"""Family 3 — composite walkability scores (3 sample-point indicators, 1 grid).
 
 Per ``docs/architecture/11_INDICATOR_CATALOG.md`` Family 3 each
 indicator reads upstream ``IndicatorResultInput`` rows (no
@@ -13,6 +13,9 @@ and combines them via the kernel pattern that matches its formula:
 - 3.3 ``sp_walkability_index`` — published default ``within_city`` z-score sum
   (vs this city's own mean/sd); ``benchmark`` (vs the bundled 25-city
   reference) is opt-in.
+- 3.4 ``all_cities_walkability`` — grid cell: the z-score sum of the three
+  grid-cell neighbourhood means against the bundled 25-city reference, legacy
+  GHSCI's "walkability relative to 25 cities".
 """
 
 from __future__ import annotations
@@ -228,7 +231,67 @@ def sp_walkability_index(
     )
 
 
+# ---- 3.4: all_cities_walkability (grid; z-score sum vs the 25 cities) --
+
+# Component name (a key of the benchmark observation) -> input alias, in
+# legacy's summation order (indicators.yml ``report.walkability.ghscic_reference``).
+_ALL_CITIES_COMPONENTS = {
+    "pop_density": "pop_density",
+    "intersection_density": "intersection_density",
+    "daily_living": "daily_living",
+}
+
+
+@indicator(
+    slug="all_cities_walkability",
+    name="Grid-cell walkability relative to 25 cities",
+    description=(
+        "Legacy GHSCI's walkability relative to 25 cities internationally (the "
+        "spatial report's walkability map): per grid cell, the sum of the z-scores "
+        "of local_nh_population_density, local_nh_intersection_density and "
+        "local_daily_living against the bundled 25-city mean and sd. A cell "
+        "missing any of the three has no value."
+    ),
+    category="walkability",
+    version="1",
+    computation_kind="composite",
+    result_grain="grid_cell",
+    value_type="numeric",
+    unit="index",
+    aggregation_method="weighted_mean",
+    inputs={
+        "pop_density": IndicatorResultInput(
+            dependency_indicator_slug="local_nh_population_density",
+            projection="values",
+        ),
+        "intersection_density": IndicatorResultInput(
+            dependency_indicator_slug="local_nh_intersection_density",
+            projection="values",
+        ),
+        "daily_living": IndicatorResultInput(
+            dependency_indicator_slug="local_daily_living",
+            projection="values",
+        ),
+        "benchmark": ObservationInput(
+            attribute_key="walkability_z_reference",
+            feature_type_slug="benchmark",
+        ),
+    },
+)
+def all_cities_walkability(
+    _ctx: IndicatorContext,
+    inputs: dict[str, Any],
+    _params: Any,
+) -> IndicatorResultBatch:
+    return z_score_sum_against_benchmark(
+        {alias: inputs[alias] for alias in _ALL_CITIES_COMPONENTS.values()},
+        benchmark_obs=inputs["benchmark"],
+        component_aliases=_ALL_CITIES_COMPONENTS,
+    )
+
+
 __all__ = [
+    "all_cities_walkability",
     "sp_access_pt_any_score",
     "sp_daily_living_score",
     "sp_walkability_index",

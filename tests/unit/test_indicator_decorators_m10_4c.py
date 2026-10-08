@@ -120,9 +120,10 @@ def test_family_3_registers_three_composites() -> None:
 
 
 def test_total_v1_indicator_count_after_accessibility_producers() -> None:
-    """Nine direct grid scores replace nine sample-to-grid access rollups."""
+    """Nine direct grid scores replace nine sample-to-grid access rollups;
+    legacy-parity step S5.1 adds the grid ``all_cities_walkability``."""
     slugs = _all_slugs()
-    assert len(slugs) == 42
+    assert len(slugs) == 43
 
 
 # ---- kernel-shape sanity (no worker plumbing) -----------------------
