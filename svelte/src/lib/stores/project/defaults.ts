@@ -20,13 +20,6 @@ export const SAVE_DEBOUNCE_MS = 1000;
  *  (ProjectConfig.aggregation). */
 export const legacyGrid = (): AggregationCfg => ({ method: 'legacy_grid' });
 
-/** Legacy GHSCI's grid, counting what the backend resolves to it: a draft with
- *  no grid section (the backend default), and raster pixels resampled by hand
- *  (`resample_m`, the parity route that came before `legacy_grid`). */
-export const isLegacyGrid = (agg: AggregationCfg | null | undefined): boolean =>
-	(agg?.method ?? 'legacy_grid') === 'legacy_grid' ||
-	(agg?.method === 'raster_pixels' && agg.resample_m != null);
-
 // Single source for the Threshold seed literals (not copy-pasted across editors).
 /** A disabled filter threshold (off; keeps everything) — matches the backend
  *  `Threshold()` default. */
@@ -156,4 +149,22 @@ export function defaultProjectDraft(): ProjectDraftConfig {
 		street_network: defaultStreetNetwork(),
 		...defaultAccessPipeline()
 	};
+}
+
+/** Every analysis option back to its default, on every settings page: the defaults
+ *  reproduce legacy GHSCI 4.16's results. What describes the study stays: name,
+ *  description, year, country, study area (its buffer goes back to the default),
+ *  map projection, data sources and destination files. */
+export function restoreDefaultSettings(cfg: ProjectDraftConfig): void {
+	const fresh = defaultProjectDraft();
+	cfg.methodology = 'legacy_v4_16';
+	cfg.aggregation = legacyGrid();
+	cfg.street_network = fresh.street_network;
+	cfg.sample_points = fresh.sample_points;
+	cfg.indicators = fresh.indicators;
+	// Defaults that live in the backend: an absent key is the default.
+	delete cfg.region.buffer_m;
+	delete cfg.population;
+	delete cfg.open_space;
+	delete cfg.access_scores;
 }

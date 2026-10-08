@@ -218,9 +218,11 @@ deduplicated. `legacy_v0` keeps the documented behaviour above bit-for-bit.
 Under `methodology: legacy_v4_16` the resolver asks for the network legacy GHSCI
 builds (`legacy_fold`, §5.3): a directed OSMnx read folded into one edge per street,
 with dead ends shorter than half the sample-point interval dropped. It uses the OSMnx
-builder whatever `builder_backend` says, and refuses the run when `profile` is not
-`ghsci_pedestrian`, `simplify` is `false` or `connection_threshold` is set. The loader
-refuses a region of more than 1.5 million selected nodes (`legacy_fold_too_large`).
+builder whatever `builder_backend` says. Legacy's own network is the fold with the
+default street network settings; the fold takes the project's `profile`, `simplify` and
+`connection_threshold` too, so a project that changes them computes a different network.
+The loader refuses a region of more than 1.5 million selected nodes
+(`legacy_fold_too_large`).
 
 The concrete mode-specific edge rules live in the declarative profile registry
 `ghsci.loaders.builtins.network_profiles.NETWORK_PROFILES`. Network construction
@@ -658,7 +660,7 @@ configure `street_network`, not this model directly.
 | `apply_osmnx_simplify` | `bool` | `True` | Run `osmnx.simplify_graph` before projection, collapsing degree-2 chain nodes into edge geometry — the standard routable graph. |
 | `builder_backend` | `Literal["legacy_osmnx_xml","columnar_v1"]` | `"columnar_v1"` | Explicit construction backend selector. `methodology: legacy_v4_16` uses `legacy_osmnx_xml` whatever is set here (see `legacy_fold`). |
 | `fallback_to_legacy_on_compatibility_error` | `bool` | `False` | Narrow opt-in fallback for classified columnar compatibility failures only. |
-| `legacy_fold` | `LegacyFoldSpec \| None` | `None` | Resolver-owned, set by a methodology whose `network_construction` is `legacy_directed_fold` (`legacy_v4_16`): build the network the way legacy GHSCI does, a directed OSMnx read folded into an undirected graph (one edge per street, stored in the direction networkx visited it) and short dead ends dropped (`dangle_prune_m`, half the sample-point interval in legacy). Requires `builder_backend="legacy_osmnx_xml"`, `profile="ghsci_pedestrian"`, `apply_osmnx_simplify=True` and no `connection_threshold`. Left out of the dump while unset. |
+| `legacy_fold` | `LegacyFoldSpec \| None` | `None` | Resolver-owned, set by a methodology whose `network_construction` is `legacy_directed_fold` (`legacy_v4_16`): build the network the way legacy GHSCI does, a directed OSMnx read folded into an undirected graph (one edge per street, stored in the direction networkx visited it) and short dead ends dropped (`dangle_prune_m`, half the sample-point interval in legacy). Requires `builder_backend="legacy_osmnx_xml"`; takes any `profile`, `apply_osmnx_simplify` and `connection_threshold` (legacy's network is the fold with the defaults). Left out of the dump while unset. |
 
 ### 5.4 `OsmLoaderParams`
 

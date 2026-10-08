@@ -35,7 +35,6 @@ from ghsci.loaders.builtins.network import (
 from ghsci.loaders.builtins.network_profiles import resolve_profile
 from ghsci.orchestration import resolve_apply_args
 from ghsci.settings import SamplePointsConfig, StreetNetworkConfig
-from ghsci.storage.errors import UnresolvableConfigError
 from ghsci.storage.ids import ProjectId
 from ghsci.testing import (
     make_osm_source,
@@ -48,6 +47,11 @@ FEATURE_TYPE_ID = "00000000-0000-0000-0000-0000000000a1"
 TARGET_CRS = "EPSG:32633"
 _FOLD = {"dangle_prune_m": 15.0, "version": "legacy-fold-v1"}
 _RESOLVER_LOGGER = "ghsci.orchestration.resolver.apply_resolution"
+_PARAM_FOR = {
+    "profile": "profile",
+    "simplify": "apply_osmnx_simplify",
+    "threshold": "connection_threshold",
+}
 
 
 def _params(**overrides: Any) -> NetworkLoaderParams:
@@ -106,23 +110,6 @@ def test_the_fold_with_nothing_else_set_is_valid() -> None:
             "builder_backend='legacy_osmnx_xml'",
             id="columnar-builder",
         ),
-        pytest.param(
-            {"profile": "walking"}, "profile='ghsci_pedestrian'", id="walking"
-        ),
-        pytest.param(
-            {"profile": "cycling"}, "profile='ghsci_pedestrian'", id="cycling"
-        ),
-        pytest.param(
-            {"profile": "driving"}, "profile='ghsci_pedestrian'", id="driving"
-        ),
-        pytest.param(
-            {"apply_osmnx_simplify": False},
-            "apply_osmnx_simplify=True",
-            id="no-simplify",
-        ),
-        pytest.param(
-            {"connection_threshold": 5}, "connection_threshold=None", id="threshold"
-        ),
         # The last three are refused by validators older than the fold; they pin how
         # the fold combines with them, not the fold's own validator.
         pytest.param(
@@ -140,7 +127,7 @@ def test_the_fold_with_nothing_else_set_is_valid() -> None:
         ),
     ],
 )
-def test_the_fold_refuses_what_legacy_did_not_build(
+def test_the_fold_refuses_what_cannot_fold(
     overrides: dict[str, Any], message: str
 ) -> None:
     with pytest.raises(ValidationError, match=message):
@@ -148,15 +135,22 @@ def test_the_fold_refuses_what_legacy_did_not_build(
 
 
 @pytest.mark.unit
-def test_the_fold_names_every_conflict_at_once() -> None:
-    with pytest.raises(ValidationError) as caught:
-        _params(
-            builder_backend="columnar_v1", profile="walking", connection_threshold=3
-        )
-    text = str(caught.value)
-    assert "builder_backend" in text
-    assert "profile" in text
-    assert "connection_threshold" in text
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        pytest.param({"profile": "walking"}, id="walking"),
+        pytest.param({"profile": "cycling"}, id="cycling"),
+        pytest.param({"profile": "driving"}, id="driving"),
+        pytest.param({"apply_osmnx_simplify": False}, id="no-simplify"),
+        pytest.param({"connection_threshold": 5}, id="threshold"),
+    ],
+)
+def test_the_fold_takes_any_street_network_setting(overrides: dict[str, Any]) -> None:
+    # Legacy's network is the fold with the defaults; other settings build another
+    # network because the project asked for one.
+    params = _params(**overrides)
+    assert params.legacy_fold == LegacyFoldSpec(dangle_prune_m=15.0)
+    assert params.model_dump(include=set(overrides)) == overrides
 
 
 # ---------------------------------------------------------------------------
@@ -331,15 +325,21 @@ def test_the_default_builder_and_a_matching_force_say_nothing(
         pytest.param(StreetNetworkConfig(profile="walking"), "profile", id="profile"),
         pytest.param(StreetNetworkConfig(simplify=False), "simplify", id="simplify"),
         pytest.param(
-            StreetNetworkConfig(connection_threshold=5),
-            "connection_threshold",
-            id="threshold",
+            StreetNetworkConfig(connection_threshold=5), "threshold", id="threshold"
         ),
     ],
 )
-def test_settings_the_fold_cannot_honour_are_refused_in_the_projects_terms(
+def test_the_projects_street_network_settings_reach_the_fold(
     project_backend: Any, street_network: StreetNetworkConfig, named: str
 ) -> None:
-    with pytest.raises(UnresolvableConfigError, match=named) as caught:
-        _network_params(project_backend, street_network=street_network)
-    assert "legacy_v4_16" in str(caught.value)
+    network = _network_params(project_backend, street_network=street_network)
+    assert network["legacy_fold"] == _FOLD
+    assert network["builder_backend"] == LEGACY_FOLD_BACKEND
+    expected = {
+        "profile": street_network.profile,
+        "simplify": street_network.simplify,
+        "threshold": street_network.connection_threshold,
+    }[named]
+    assert network[_PARAM_FOR[named]] == expected
+    # The loader takes what the resolver hands over.
+    NetworkLoaderParams.model_validate(network)

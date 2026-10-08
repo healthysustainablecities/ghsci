@@ -43,9 +43,9 @@ export {
 	defaultProjectDraft,
 	defaultStreetNetwork,
 	disabledThreshold,
-	isLegacyGrid,
 	legacyGrid,
 	projectCodenameFrom,
+	restoreDefaultSettings,
 	SAVE_DEBOUNCE_MS
 } from './project/defaults';
 

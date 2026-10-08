@@ -141,22 +141,15 @@ class NetworkLoaderParams(BaseModel):
     def _legacy_fold_shape(self) -> Self:
         if self.legacy_fold is None:
             return self
-        # The fold replays legacy GHSCI's own build, which has a fixed shape. Anything
-        # else would be a different network under a legacy name.
-        needs: list[str] = []
+        # Only the OSMnx builder can fold. The fold takes any travel mode,
+        # simplification and component threshold: legacy GHSCI's own network is the
+        # fold with the defaults (``ghsci_pedestrian``, the only profile that mirrors
+        # legacy's tag filter; simplified; no threshold), and other settings build a
+        # different network because the project asked for one.
         if self.builder_backend != LEGACY_FOLD_BACKEND:
-            needs.append(f"builder_backend={LEGACY_FOLD_BACKEND!r}")
-        if self.profile != "ghsci_pedestrian":
-            # The only profile that mirrors legacy's tag filter (its foot=no
-            # exclusion is why legacy's later foot/bicycle drop removes nothing).
-            needs.append("profile='ghsci_pedestrian'")
-        if not self.apply_osmnx_simplify:
-            needs.append("apply_osmnx_simplify=True")
-        if self.connection_threshold is not None:
-            # Legacy applies it only when it iterates the region's polygons.
-            needs.append("connection_threshold=None")
-        if needs:
-            raise ValueError("legacy_fold requires " + ", ".join(needs))
+            raise ValueError(
+                f"legacy_fold requires builder_backend={LEGACY_FOLD_BACKEND!r}"
+            )
         return self
 
     @model_validator(mode="after")

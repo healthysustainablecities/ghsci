@@ -4,13 +4,11 @@
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
 	import ChoiceGroup, { type Choice } from '#lib/components/settings/ChoiceGroup.svelte';
-	import { tick } from 'svelte';
 	import { formatNumber, numberOrNull } from '#lib/utils.js';
 	import { settingsHref } from '#lib/nav/paths.js';
 	import {
 		projectStore,
 		disabledThreshold,
-		isLegacyGrid,
 		legacyGrid,
 		type ProjectDraftConfig
 	} from '#lib/stores/project.svelte.js';
@@ -109,34 +107,14 @@
 	// switch resolved to a frozen MethodologyPolicy; each method's results are kept
 	// apart): legacy GHSCI's grid runs legacy GHSCI 4.16, whose figures need that
 	// grid, and leaving it runs the GHSCI method. A project on the reviewed method
-	// keeps it on every grid: it is offered nowhere else, so no grid click drops it,
-	// and on legacy GHSCI's grid the warning below offers the switch instead.
+	// keeps it on every grid: it is offered nowhere else.
 	type Version = NonNullable<ProjectDraftConfig['methodology']>;
-	const METHOD_NAME: Record<Version, string> = {
-		legacy_v4_16: "legacy GHSCI 4.16's method",
-		legacy_v0: 'the GHSCI method',
-		v1: 'the reviewed method'
-	};
 	const method = $derived<Version>(projectStore.config.methodology ?? 'legacy_v4_16');
-	function methodFor(legacy: boolean, current: Version): Version {
-		if (legacy) return 'legacy_v4_16';
-		return current === 'legacy_v4_16' ? 'legacy_v0' : current;
-	}
 	function chooseGrid(grid: Method) {
 		if (!agg) return;
 		agg.method = grid;
-		if (method !== 'v1')
-			projectStore.config.methodology = methodFor(grid === 'legacy_grid', method);
-	}
-	// A draft saved while the method was its own setting can pair them differently.
-	// Never realign it behind the user's back (that recalculates every result):
-	// say what the run will use, and offer the grid's own method.
-	const gridMethod = $derived(methodFor(isLegacyGrid(agg), method));
-	// The action removes its own button: hand focus to the text that replaces it.
-	async function useGridMethod() {
-		projectStore.config.methodology = gridMethod;
-		await tick();
-		document.getElementById(`${uid}-method`)?.focus();
+		if (method === 'v1') return;
+		projectStore.config.methodology = grid === 'legacy_grid' ? 'legacy_v4_16' : 'legacy_v0';
 	}
 
 	// Plain raster pixels exist only to reproduce published GHSCI v0 results, so
@@ -182,9 +160,6 @@
 				]
 			: [])
 	]);
-
-	// The warning names the selected grid by the label the user sees.
-	const gridLabel = $derived(METHODS.find((c) => c.value === agg?.method)?.label ?? 'This grid');
 
 	function resolutionLabel(cellSizeM: number): string {
 		const base = cellSizeM >= 1000 ? `${cellSizeM / 1000} km` : `${cellSizeM} m`;
@@ -234,38 +209,26 @@
 			/>
 		</div>
 
-		<!-- What the selected grid's method does: the method is no setting of its own. -->
-		{#if gridMethod !== method}
-			<InlineMessage
-				variant="warning"
-				title="The next run uses {METHOD_NAME[method]}"
-				description="{gridLabel} normally uses {METHOD_NAME[
-					gridMethod
-				]}; this project keeps its method until you switch. Switching recalculates every result."
-				actionLabel="Use {METHOD_NAME[gridMethod]}"
-				onAction={useGridMethod}
-			/>
-		{:else}
-			<p id="{uid}-method" tabindex="-1" class="text-muted-foreground text-sm">
-				{#if method === 'legacy_v4_16'}
-					Legacy GHSCI 4.16's method counts your study area's population as legacy GHSCI does: every
-					grid cell that touches the area counts in full, and the density is a whole number. It also
-					draws the buffer around the area with the corner shape legacy GHSCI used, and builds the
-					street network as legacy GHSCI did, which decides where the walking sample points sit
-					along each street and drops very short dead-end streets. Street intersections are then
-					counted on that network, as legacy GHSCI counts them. A very large region is refused for
-					now: choose another grid for it.
-				{:else if method === 'legacy_v0'}
-					This grid uses the GHSCI method: exact population counts (a grid cell cut by the edge of
-					your study area counts only the people living inside it), and GHSCI's own street network
-					and intersections. Population figures differ slightly from legacy GHSCI's (about 1% in Las
-					Palmas), and so do the results built on the street network.
-				{:else}
-					This project uses the reviewed method: the GHSCI method with the corrections from its 2026
-					review. Its figures differ from published GHSCI results.
-				{/if}
-			</p>
-		{/if}
+		<!-- What the project's method does: the method is no setting of its own. -->
+		<p class="text-muted-foreground text-sm">
+			{#if method === 'legacy_v4_16'}
+				Legacy GHSCI 4.16's method counts your study area's population as legacy GHSCI does: every
+				grid cell that touches the area counts in full, and the density is a whole number. It also
+				draws the buffer around the area with the corner shape legacy GHSCI used, and builds the
+				street network as legacy GHSCI did, which decides where the walking sample points sit along
+				each street and drops very short dead-end streets. Street intersections are then counted on
+				that network, as legacy GHSCI counts them. A very large region is refused for now: choose
+				another grid for it.
+			{:else if method === 'legacy_v0'}
+				This project uses the GHSCI method: exact population counts (a grid cell cut by the edge of
+				your study area counts only the people living inside it), and GHSCI's own street network and
+				intersections. Population figures differ slightly from legacy GHSCI's (about 1% in Las
+				Palmas), and so do the results built on the street network.
+			{:else}
+				This project uses the reviewed method: the GHSCI method with the corrections from its 2026
+				review. Its figures differ from published GHSCI results.
+			{/if}
+		</p>
 
 		<!-- Only the selected grid's own settings: nothing here applies to the others. -->
 		{#if agg.method === 'canonical' && gridItems.length}

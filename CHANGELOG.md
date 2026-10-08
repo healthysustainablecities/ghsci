@@ -10,6 +10,15 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
+- Every setting can be changed, and Settings › General › Restore default settings puts
+  them all back: with the defaults, results reproduce legacy GHSCI 4.16's. It resets the
+  grid, the acquisition buffer, the street network, population, open space and indicator
+  settings, and keeps the project's name, study area, map projection and data sources.
+  Legacy GHSCI's grid no longer refuses a run whose street network settings differ from
+  the defaults (another travel mode, "Simplify graph" off, a connection threshold): it
+  builds the street network legacy GHSCI's way with those settings. Every project's data
+  preparation reruns once after this deploy, since the network loader's code changed.
+
 - A run refused because its region is too large for legacy GHSCI 4.16's street
   network build now says so in plain words and links to Settings › Aggregation, where
   a grid other than legacy GHSCI's switches the project to the GHSCI method. It used
@@ -18,19 +27,18 @@ Add the line on the day the build ships, not later.
 
 - Settings: the analysis method is no longer a setting of its own. The grid chosen under
   Aggregation carries it: legacy GHSCI's grid runs legacy GHSCI 4.16's method, any other
-  grid the GHSCI method (a project on the reviewed method keeps it on every grid). The map projection
-  moved from General to Region. A project whose method and grid were paired otherwise is
-  told so on the Aggregation page and keeps its method until you choose the grid's own.
+  grid the GHSCI method (a project on the reviewed method keeps it on every grid). The
+  map projection moved from General to Region. A project whose method and grid were
+  paired otherwise keeps its method until a grid is chosen.
 
 - New projects now use legacy GHSCI 4.16's method and its 100 m population grid by
   default, so their population figures match legacy GHSCI's: on legacy's Las Palmas
   example, every grid cell's population and the city's population and density come out
-  equal. Settings › General shows the analysis method, with "GHSCI method" (exact
-  population counts on the Standard grid) one choice away; choosing a method moves the
-  grid with it. The same page now sets the map projection; legacy GHSCI uses each
-  study's own (EPSG:5635 for Las Palmas). Existing projects keep their method, grid and
-  rounding. The built-in Las Palmas example switches to the new defaults and rebuilds
-  its data once.
+  equal. The GHSCI method (exact population counts) is one choice away: any grid other
+  than legacy GHSCI's under Settings › Aggregation. Settings › Region sets the map
+  projection; legacy GHSCI uses each study's own (EPSG:5635 for Las Palmas). Existing
+  projects keep their method, grid and rounding. The built-in Las Palmas example
+  switches to the new defaults and rebuilds its data once.
 
 - `GHSCI_PERSIST_SAMPLE_GRAIN=1` keeps the sample-point results again. Since
   early September, when runs started cleaning up their own history, those rows
@@ -79,7 +87,8 @@ Add the line on the day the build ships, not later.
   points. As in legacy, two streets of different OSM ways that meet on the same pair
   of nodes become one edge (50 pairs in Las Palmas). This build holds the whole
   network in memory and is refused for a region of more than 1.5 million network
-  nodes, so a new project over such a region has to choose the GHSCI method for now.
+  nodes, so a new project over such a region has to choose another grid, which runs
+  the GHSCI method, for now.
   Its fourth rule: a street node counts as an intersection when at least two streets
   are left at it on that network, as legacy counts them (the count OSMnx stored was
   made before the dead ends were dropped and the network was cut to the collection
@@ -87,8 +96,8 @@ Add the line on the day the build ships, not later.
   grid cell the same count (10,831 of 10,831); the intersection density around a
   sample point, and the walkability index built on it, move accordingly, mostly near
   the edge of the collection area.
-  The version is chosen in Settings › General. Existing projects are unchanged; a
-  project on it rebuilds its street network on its next run.
+  The grid chosen in Settings › Aggregation decides the version. Existing projects are
+  unchanged; a project on it rebuilds its street network on its next run.
 
 - Legacy GHSCI's population grid can be built inside ghsci. Under
   `aggregation: {method: raster_pixels, resample_m: 100}` the population raster is

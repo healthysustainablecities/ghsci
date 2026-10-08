@@ -292,7 +292,11 @@ def test_a_sorted_pbf_passes_the_order_check(tmp_path: Path) -> None:
 
 
 def _params(
-    dangle: float | None = 15.0, *, crs: str = _CRS, retain_all: bool = False
+    dangle: float | None = 15.0,
+    *,
+    crs: str = _CRS,
+    retain_all: bool = False,
+    **settings: Any,
 ) -> NetworkLoaderParams:
     return NetworkLoaderParams(
         feature_type_id=str(uuid4()),
@@ -300,6 +304,7 @@ def _params(
         builder_backend=LEGACY_FOLD_BACKEND,
         retain_all=retain_all,
         legacy_fold={"dangle_prune_m": dangle},
+        **settings,
     )
 
 
@@ -310,6 +315,7 @@ def _fold(
     *,
     dangle: float | None = 15.0,
     retain_all: bool = False,
+    **settings: Any,
 ) -> tuple[nx.MultiDiGraph, dict[str, int], pd.DataFrame, pd.DataFrame]:
     pbf = tmp_path / "net.osm.pbf"
     _write_pbf(pbf, nodes=nodes, ways=ways)
@@ -317,7 +323,7 @@ def _fold(
     graph, _ = NetworkLoader()._build_graph(
         pbf_path=pbf,
         region_polygon=_REGION,
-        params=_params(dangle, retain_all=retain_all),
+        params=_params(dangle, retain_all=retain_all, **settings),
         target_crs=_CRS,
         work_dir=tmp_path / "work",
         fold_report=report,
@@ -452,6 +458,64 @@ def test_short_stubs_go_after_simplification_and_longer_ones_stay(
     kept = {tuple(sorted((int(r.u), int(r.v)))) for r in edges_flat.itertuples()}
     assert kept == {(1, 2), (2, 3), (2, 5), (2, 7)}
     assert edges_flat.length.min() > 15.0
+
+
+def _spurs() -> tuple[list[tuple[int, float, float]], list[Any]]:
+    """The network of the test above: a street, two dead ends and a two-way spur."""
+    deg = 1e-5
+    nodes = [
+        (1, 0.1000, 0.1000),
+        (2, 0.1010, 0.1000),
+        (3, 0.1020, 0.1000),
+        (4, 0.1010, 0.1000 + 10 * deg),
+        (5, 0.1010, 0.1000 - 18 * deg),
+        (6, 0.1010 + 9 * deg, 0.1000),
+        (7, 0.1010 + 18 * deg, 0.1000),
+    ]
+    ways = [
+        (10, [1, 2, 3], {"highway": "residential"}),
+        (11, [2, 4], {"highway": "residential"}),
+        (12, [2, 5], {"highway": "residential"}),
+        (13, [2, 6, 7], {"highway": "residential"}),
+    ]
+    return nodes, ways
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "settings",
+    [
+        pytest.param({"profile": "walking"}, id="walking"),
+        pytest.param({"profile": "cycling"}, id="cycling"),
+        pytest.param({"profile": "driving"}, id="driving"),
+        pytest.param({"connection_threshold": 2}, id="threshold"),
+    ],
+)
+def test_the_fold_builds_with_the_projects_own_street_network_settings(
+    tmp_path: Path, settings: dict[str, Any]
+) -> None:
+    """Legacy's network is the fold with the default settings; a project that changes
+    them still gets the fold, of the network it asked for."""
+    _, report, _, edges_flat = _fold(tmp_path, *_spurs(), **settings)
+    assert report["streets_folded"] == len(edges_flat) + report["edges_pruned"]
+    kept = {tuple(sorted((int(r.u), int(r.v)))) for r in edges_flat.itertuples()}
+    assert kept == {(1, 2), (2, 3), (2, 5), (2, 7)}
+
+
+@pytest.mark.unit
+def test_an_unsimplified_fold_keeps_the_chain_nodes_and_prunes_what_is_then_short(
+    tmp_path: Path,
+) -> None:
+    """Without simplification the spur stays two 10 m edges, so its far end is a short
+    dead end the prune drops: a different network, as asked."""
+    _, report, nodes_flat, edges_flat = _fold(
+        tmp_path, *_spurs(), apply_osmnx_simplify=False
+    )
+    assert 6 in set(nodes_flat.osmid)
+    assert {4, 7}.isdisjoint(set(nodes_flat.osmid))
+    assert report["edges_pruned"] == 2
+    kept = {tuple(sorted((int(r.u), int(r.v)))) for r in edges_flat.itertuples()}
+    assert kept == {(1, 2), (2, 3), (2, 5), (2, 6)}
 
 
 @pytest.mark.unit
