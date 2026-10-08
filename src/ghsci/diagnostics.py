@@ -190,6 +190,12 @@ class FailureEnvelopeFactory:
             carried = getattr(exc, "context", None)
             if isinstance(carried, dict) and isinstance(carried.get("error_code"), str):
                 return str(carried["error_code"])
+            # ponytail: the map-projection checks (``roi._geometry``, the resolver)
+            # raise plain errors named after the setting, matched by prefix here. A
+            # typed code in loader code re-keys every ingestion once
+            # (``loader_code_version``): add it when that code changes anyway.
+            if str(exc).startswith("metric_crs "):
+                return "metric_crs_invalid"
             from ghsci.storage.duckdb.connection import fatal_subtype  # noqa: PLC0415
 
             return fatal_subtype(exc)

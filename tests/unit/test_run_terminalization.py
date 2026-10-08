@@ -140,6 +140,30 @@ def test_the_worker_timestamp_is_preserved_not_replaced(
     assert seen[0]["completed_at"] == NOW
 
 
+def test_a_subprocess_failure_whose_incident_cannot_be_written_still_ends_failed() -> (
+    None
+):
+    """The worker's run-scoped incident is written before the terminal state.
+
+    Without the retry, an incident write that fails leaves the run running
+    until startup reconciliation.
+    """
+
+    class _NoIncidents(_Backend):
+        def complete_run_with_incident(self, run_id: Any, **kwargs: Any) -> None:
+            raise RuntimeError("incident store unavailable")
+
+    backend = _NoIncidents()
+    status = worker_runner.apply_event(
+        _run_complete(failure=_envelope()),
+        backend=backend,  # type: ignore[arg-type]
+        bus=None,
+    )
+
+    assert status == "failed"
+    assert [c["status"] for c in backend.run.completed] == ["failed"]
+
+
 def test_a_failure_envelope_takes_the_incident_atomic_write() -> None:
     """The incident and the terminal run state commit together.
 

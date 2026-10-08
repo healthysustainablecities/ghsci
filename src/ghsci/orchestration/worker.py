@@ -441,6 +441,19 @@ def main() -> int:
     except Exception as exc:  # noqa: BLE001 - final worker crash guard
         error = f"worker crashed: {type(exc).__name__}: {exc}"
         traceback.print_exc()
+        # The run-scoped incident. Nothing here has a task to file it under (a
+        # configuration the resolver refuses, a project that will not open), and
+        # without it the failure screen can only say the run did not complete.
+        try:
+            from ghsci.diagnostics import FailureEnvelopeFactory
+            from ghsci.redaction import Redactor
+
+            failure = FailureEnvelopeFactory(
+                redactor=Redactor(job.data_dir or job.scratch_dir),
+                runtime_manifest=dict,
+            ).from_exception(exc, component="worker", operation="prepare")
+        except Exception:  # noqa: BLE001 - the run must still reach a terminal state
+            failure = None
         try:
             _emit(LogEvent(level="error", message=error, pid=os.getpid()))
             _emit(
@@ -449,6 +462,7 @@ def main() -> int:
                     status="failed",
                     completed_at=datetime.now(UTC),
                     error=error,
+                    failure=failure,
                 )
             )
         except Exception:  # noqa: BLE001 - parent still has the EOF fallback

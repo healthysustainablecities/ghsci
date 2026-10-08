@@ -101,3 +101,28 @@ def test_spawn_worker_crash_marks_run_failed(tmp_path: Path, monkeypatch: Any) -
         # not stranded running — so the API never blocks subsequent applies.
         assert handle.terminal_status == "failed"
         assert backend.run.get(run.id).status == "failed"
+
+
+@pytest.mark.integration
+def test_a_worker_that_fails_before_dispatch_leaves_a_run_incident(
+    tmp_path: Path,
+) -> None:
+    """The REAL worker, given a configuration it cannot even read.
+
+    Nothing has a task yet when preparation fails (the resolver refusing the
+    configuration fails the same way), so only a run-scoped incident can tell
+    the failure screen why; the crash guard used to report the run failed
+    without one.
+    """
+    with duckdb_backend(tmp_path / "api") as backend:
+        pid = ProjectId(uuid4())
+        run = _open_run(backend, pid)
+
+        handle = spawn_worker(_job(run.id, pid, tmp_path), backend=backend, bus=None)
+        assert handle.wait(timeout=60), "worker did not reach terminal in time"
+        assert backend.run.get(run.id).status == "failed"
+        incident = backend.incident.root_for_run(str(run.id))
+        assert incident is not None, "the worker's crash guard recorded no incident"
+        assert incident.task_id is None
+        assert incident.component == "worker"
+        assert incident.technical_summary

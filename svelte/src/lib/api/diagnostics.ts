@@ -130,6 +130,18 @@ export function failurePresentation(step: FailedStep): FailurePresentation {
 		};
 	}
 
+	if (step.error_subtype === 'metric_crs_invalid') {
+		return {
+			title: 'The map projection does not fit this study area',
+			message:
+				"The map projection set under Region cannot measure this study area in metres: it is in degrees or feet, or made for another part of the world. Choose a projection made for your area, or leave it empty to use your area's UTM zone, then run the analysis again.",
+			action: 'settings',
+			showRetry: false,
+			showRebuild: false,
+			settings: { section: 'region', label: 'Edit map projection' }
+		};
+	}
+
 	if (step.error_code === 'unresolvable_config') {
 		return {
 			title: 'Configuration incomplete',
@@ -178,6 +190,25 @@ export function failurePresentation(step: FailedStep): FailurePresentation {
 		action: 'retry',
 		showRetry: true,
 		showRebuild: false
+	};
+}
+
+/** A run that failed before any of its steps ran (a configuration refused at
+ *  launch, a worker that failed while preparing) has a run-scoped incident and
+ *  no failed step: that incident is the run's one shared cause. */
+export function runScopedStep(incident: Incident): FailedStep {
+	return {
+		task_id: incident.id,
+		node_ref: incident.component,
+		incident_id: incident.id,
+		error_code: incident.error_code,
+		error_subtype: incident.error_subtype,
+		severity: incident.severity,
+		retryable: incident.retryable,
+		database_invalidated: incident.database_invalidated,
+		user_message: incident.user_message,
+		technical_summary: incident.technical_summary,
+		from_run_root: true
 	};
 }
 

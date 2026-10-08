@@ -1,26 +1,32 @@
-// Which setting a failed run sends the user to. The backend names a loader's own
-// failure in `error_subtype` (the code is `expectation_failure` for all of them),
-// and the screen routes on that, never on the message text.
+// Which setting a failed run sends the user to. The backend names the cause in
+// `error_subtype` (a loader's own code, a configuration the resolver refused, a map
+// projection that does not fit), and the screen routes on that, never on the
+// message text.
 import { page } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
 import { expect, test, vi } from 'vitest';
-import type { FailedStep } from '#lib/api/diagnostics.js';
+import type { FailedStep, Incident } from '#lib/api/diagnostics.js';
 
-const mocks = vi.hoisted(() => ({ steps: [] as FailedStep[] }));
+const mocks = vi.hoisted(() => ({
+	steps: [] as FailedStep[],
+	root: null as Incident | null
+}));
 
 vi.mock('#lib/api/diagnostics.js', async (importOriginal) => ({
 	...(await importOriginal<typeof import('#lib/api/diagnostics.js')>()),
-	runDiagnosticsQuery: () => ({ data: { failed_steps: mocks.steps, root_incident: null } })
+	runDiagnosticsQuery: () => ({
+		data: { failed_steps: mocks.steps, root_incident: mocks.root }
+	})
 }));
 
 import RunFailureImplementation from './RunFailureImplementation.svelte';
 
-function step(error_subtype: string | null): FailedStep {
+function step(error_subtype: string | null, error_code = 'expectation_failure'): FailedStep {
 	return {
 		task_id: 't1',
 		node_ref: 'loader.network.execute',
 		incident_id: 'i1',
-		error_code: 'expectation_failure',
+		error_code,
 		error_subtype,
 		severity: 'error',
 		retryable: false,
@@ -32,26 +38,94 @@ function step(error_subtype: string | null): FailedStep {
 	};
 }
 
-function show(error_subtype: string | null) {
-	mocks.steps = [step(error_subtype)];
+function incident(error_subtype: string | null, overrides: Partial<Incident> = {}): Incident {
+	return {
+		id: 'i2',
+		project_id: 'p1',
+		run_id: 'r1',
+		task_id: null,
+		occurred_at: '2026-10-08T12:00:00Z',
+		severity: 'error',
+		error_code: 'unresolvable_config',
+		error_subtype,
+		component: 'worker',
+		operation: 'prepare',
+		user_message:
+			'The build configuration is incomplete or inconsistent. Edit the project settings and try again.',
+		technical_summary: 'UnresolvableConfigError: metric_crs must be a projected (metric) CRS',
+		retryable: false,
+		database_invalidated: false,
+		code_version: 'test',
+		runtime_versions: {},
+		diagnostic_context: {},
+		log_artifact_uri: null,
+		created_at: '2026-10-08T12:00:00Z',
+		...overrides
+	};
+}
+
+function show(steps: FailedStep[], root: Incident | null = null) {
+	mocks.steps = steps;
+	mocks.root = root;
 	return render(RunFailureImplementation, {
 		props: { projectId: 'p1', runId: 'r1', onRetry: () => {}, onRebuild: () => {} }
 	});
 }
 
-test('a region too large for the legacy build sends the user to Aggregation', async () => {
-	await show('legacy_fold_too_large');
+// Each subtype with the code it arrives with: a loader's expectation failure, and
+// a map projection refused inside a loader (a plain error).
+test.each([
+	['legacy_fold_too_large', 'expectation_failure', 'Choose another grid', 'aggregation'],
+	['metric_crs_invalid', 'unknown_error', 'Edit map projection', 'region']
+])('%s (%s) sends the user to %s', async (subtype, code, label, section) => {
+	await show([step(subtype, code)]);
 
 	await expect
-		.element(page.getByRole('link', { name: 'Choose another grid' }))
-		.toHaveAttribute('href', '/projects/p1/settings/aggregation');
-	await expect.element(page.getByText(/choose a grid other than legacy GHSCI's/)).toBeVisible();
+		.element(page.getByRole('link', { name: label }))
+		.toHaveAttribute('href', `/projects/p1/settings/${section}`);
 	// The same run fails the same way: Retry would only repeat it.
 	await expect.element(page.getByRole('button', { name: 'Run again' })).not.toBeInTheDocument();
 });
 
+test('the legacy build limit is explained in plain words', async () => {
+	await show([step('legacy_fold_too_large')]);
+
+	await expect.element(page.getByText(/choose a grid other than legacy GHSCI's/)).toBeVisible();
+});
+
+test('a run refused before any step ran is explained by its run incident', async () => {
+	// No step failed: the configuration was refused at launch.
+	await show([], incident('metric_crs_invalid'));
+
+	await expect
+		.element(page.getByText('The map projection does not fit this study area'))
+		.toBeVisible();
+	await expect
+		.element(page.getByRole('link', { name: 'Edit map projection' }))
+		.toHaveAttribute('href', '/projects/p1/settings/region');
+});
+
+test('a failed step outranks the run incident', async () => {
+	await show([step('legacy_fold_too_large')], incident('metric_crs_invalid'));
+
+	await expect.element(page.getByRole('link', { name: 'Choose another grid' })).toBeVisible();
+	await expect
+		.element(page.getByRole('link', { name: 'Edit map projection' }))
+		.not.toBeInTheDocument();
+});
+
+test('storage lost before any step ran offers a rebuild, not a retry', async () => {
+	await show(
+		[],
+		incident(null, { error_code: 'db_invalidated', severity: 'fatal', database_invalidated: true })
+	);
+
+	await expect.element(page.getByRole('button', { name: 'Rebuild project data' })).toBeVisible();
+	await expect.element(page.getByRole('button', { name: 'Run again' })).not.toBeInTheDocument();
+});
+
 test('any other data check still opens General', async () => {
-	await show('value_out_of_range');
+	await show([step('value_out_of_range')]);
 
 	await expect
 		.element(page.getByRole('link', { name: 'Edit configuration' }))

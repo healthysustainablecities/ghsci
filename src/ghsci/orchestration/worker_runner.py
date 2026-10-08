@@ -161,6 +161,10 @@ def apply_event(
             failure=event.failure,
             incident_backend=backend,
             completed_at=event.completed_at,
+            # A run-scoped incident is written before the terminal state: if that
+            # write fails, the run must still end ``failed`` rather than stay
+            # running until startup reconciliation.
+            retry_as_failed=event.failure is not None,
         )
     if isinstance(event, LogEvent):
         _log.log(

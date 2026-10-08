@@ -15,6 +15,7 @@
 	import {
 		failurePresentation,
 		runDiagnosticsQuery,
+		runScopedStep,
 		technicalDetails,
 		type FailedStep
 	} from '#lib/api/diagnostics.js';
@@ -43,8 +44,11 @@
 
 	// Not polled — a run with diagnostics is terminal.
 	const diagnostics = runDiagnosticsQuery(() => runId);
-	const failedSteps = $derived(diagnostics.data?.failed_steps ?? []);
 	const rootIncident = $derived(diagnostics.data?.root_incident ?? null);
+	const failedSteps = $derived.by(() => {
+		const steps = diagnostics.data?.failed_steps ?? [];
+		return steps.length === 0 && rootIncident ? [runScopedStep(rootIncident)] : steps;
+	});
 	const summaryFailure = $derived(fallbackError ?? 'The last run did not complete.');
 	// When one shared cause took down every step (a worker crash, a storage fatal),
 	// show it ONCE rather than repeating the same paragraph per step.

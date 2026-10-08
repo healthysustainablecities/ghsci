@@ -10,6 +10,12 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
+- A run refused for its map projection (in degrees or feet, or made for another part
+  of the world) now says so and links to Settings › Region. A run refused before any
+  step ran (its configuration checked at launch, or by the worker while preparing)
+  used to record no incident at all, so the failure screen said only "The last run
+  did not complete." and linked to General; it now keeps one, and the screen shows it.
+
 - Every setting can be changed, and Settings › General › Restore default settings puts
   them all back: with the defaults, results reproduce legacy GHSCI 4.16's. It resets the
   grid, the acquisition buffer, the street network, population, open space and indicator

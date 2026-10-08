@@ -25,6 +25,7 @@ from ghsci.storage.errors import (
     DatabaseInvalidatedError,
     DbLockedError,
     ExpectationSuiteFailed,
+    UnresolvableConfigError,
 )
 
 _FatalException = connection.duckdb.FatalException
@@ -145,6 +146,39 @@ def test_a_loader_code_carried_by_an_expectation_failure_is_the_subtype(
 
     assert envelope.error_code == "expectation_failure"
     assert envelope.error_subtype == "legacy_fold_too_large"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("exc", "code"),
+    [
+        pytest.param(
+            ValueError(
+                "metric_crs EPSG:5635 (Spain - Canary Islands) does not cover this "
+                "region (centroid lon=12.496°, lat=41.903°)"
+            ),
+            "unknown_error",
+            id="loader-coverage",
+        ),
+        pytest.param(
+            UnresolvableConfigError(
+                "metric_crs must be a projected (metric) CRS — Got 'EPSG:4326'"
+            ),
+            "unresolvable_config",
+            id="resolver-geographic",
+        ),
+    ],
+)
+def test_a_map_projection_failure_is_named_whoever_raised_it(
+    tmp_path: Path, exc: Exception, code: str
+) -> None:
+    """The failure screen sends both to Region."""
+    envelope = _factory(tmp_path).from_exception(
+        exc, component="loader.region", operation="execute"
+    )
+
+    assert envelope.error_code == code
+    assert envelope.error_subtype == "metric_crs_invalid"
 
 
 @pytest.mark.unit
