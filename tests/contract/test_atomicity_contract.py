@@ -399,52 +399,6 @@ def test_indicator_catalog_resyncs_after_results_recorded(
     assert got.version == "v2"
 
 
-@pytest.mark.contract
-def test_report_catalog_resyncs_after_runs_recorded(
-    project_backend: Any,
-) -> None:
-    """Re-syncing the report catalog after a report_run references a
-    definition must succeed (same DuckDB FK restriction as
-    indicator_catalog)."""
-    from ghsci.storage.interfaces.report import ReportDefinitionRow
-
-    backend = project_backend
-    backend.report_catalog.sync(
-        [
-            ReportDefinitionRow(
-                slug="policy",
-                name="Policy",
-                output_kind="pdf",
-                languages_supported=["en"],
-                synced_at=datetime.now(UTC),
-            )
-        ]
-    )
-    backend.report_run.open_report_run(
-        report_slug="policy",
-        task_run_id=TaskId(uuid4()),
-        config_snapshot_id=ConfigSnapshotId(uuid4()),
-        language="en",
-        parameters_json={},
-    )
-
-    # Re-sync with a renamed definition. Must succeed.
-    backend.report_catalog.sync(
-        [
-            ReportDefinitionRow(
-                slug="policy",
-                name="Policy (renamed)",
-                output_kind="pdf",
-                languages_supported=["en", "es"],
-                synced_at=datetime.now(UTC),
-            )
-        ]
-    )
-    got = backend.report_catalog.get("policy")
-    assert got.name == "Policy (renamed)"
-    assert got.languages_supported == ["en", "es"]
-
-
 # ---- Closure cross-product correctness ------------------------------
 
 

@@ -67,7 +67,6 @@ from ghsci.storage.interfaces.ingestion_quarantine import QuarantineRow
 from ghsci.storage.interfaces.ingestion_run import IngestionRunRow
 from ghsci.storage.interfaces.observation import ObservationRow
 from ghsci.storage.interfaces.phase_output_marker import PhaseOutputMarker
-from ghsci.storage.interfaces.report import ReportDefinitionRow, ReportRunRow
 from ghsci.storage.interfaces.run import RunRow
 from ghsci.storage.interfaces.scenario import Scenario, ScenarioDelta
 from ghsci.storage.interfaces.source_catalog import DataSourceRow
@@ -453,46 +452,6 @@ def indicator_result_row(
     )
 
 
-def report_definition_row(
-    d: Row, *, json_of: JsonOf, aware: Aware
-) -> ReportDefinitionRow:
-    return ReportDefinitionRow(
-        slug=d["slug"],
-        name=d["name"],
-        category=d["category"],
-        output_kind=d["output_kind"],
-        languages_supported=json_of(d["languages_supported"], []),
-        inputs_json=json_of(d["inputs_json"], {}),
-        parameters_json=json_of(d["parameters_json"], {}),
-        metadata_json=json_of(d["metadata_json"], {}),
-        synced_at=aware(d["synced_at"]),
-    )
-
-
-def report_run_row(d: Row, *, json_of: JsonOf, aware: Aware) -> ReportRunRow:
-    return ReportRunRow(
-        id=ReportRunId(d["id"]),
-        report_slug=d["report_slug"],
-        task_run_id=TaskRunId(d["task_run_id"]),
-        config_snapshot_id=ConfigSnapshotId(d["config_snapshot_id"]),
-        language=d["language"],
-        parameters_json=json_of(d["parameters_json"], {}),
-        sources_json=json_of(d["sources_json"], {}),
-        indicator_result_set_ids=[
-            IndicatorResultSetId(i) for i in json_of(d["indicator_result_set_ids"], [])
-        ],
-        output_asset_id=(
-            FileAssetId(d["output_asset_id"])
-            if d["output_asset_id"] is not None
-            else None
-        ),
-        status=d["status"],
-        error=d["error"],
-        started_at=aware(d["started_at"]),
-        completed_at=aware(d["completed_at"]),
-    )
-
-
 def scenario_row(d: Row, *, aware: Aware) -> Scenario:
     return Scenario(
         id=ScenarioId(d["id"]),
@@ -575,8 +534,6 @@ __all__ = [
     "phase_output_marker_row",
     "quarantine_row",
     "relationship_row",
-    "report_definition_row",
-    "report_run_row",
     "run_row",
     "scenario_delta_row",
     "scenario_row",

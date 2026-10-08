@@ -87,8 +87,6 @@ if TYPE_CHECKING:
         ObservationRepository,
         ProjectConfigRepository,
         ProjectLayersManifestRepository,
-        ReportCatalogRepository,
-        ReportRunRepository,
         ScenarioRepository,
         ServingRepository,
         SourceCatalogRepository,
@@ -129,8 +127,6 @@ _PROJECT_PORT_NAMES: tuple[str, ...] = (
     "observation",
     "indicator_catalog",
     "indicator_result",
-    "report_catalog",
-    "report_run",
     "serving",
     "scenario",
     "phase_output_marker",
@@ -222,10 +218,6 @@ class DuckdbProjectBackend:
         from ghsci.storage.duckdb.phase_output_marker import (
             DuckdbPhaseOutputMarkerRepository,
         )
-        from ghsci.storage.duckdb.report import (
-            DuckdbReportCatalogRepository,
-            DuckdbReportRunRepository,
-        )
         from ghsci.storage.duckdb.scenario import DuckdbScenarioRepository
         from ghsci.storage.duckdb.serving import DuckdbServingRepository
         from ghsci.storage.duckdb.source_catalog import DuckdbSourceCatalogRepository
@@ -270,10 +262,6 @@ class DuckdbProjectBackend:
         self.indicator_result: IndicatorResultRepository = (
             DuckdbIndicatorResultRepository(connection)
         )
-        self.report_catalog: ReportCatalogRepository = DuckdbReportCatalogRepository(
-            connection
-        )
-        self.report_run: ReportRunRepository = DuckdbReportRunRepository(connection)
         self.serving: ServingRepository = DuckdbServingRepository(
             connection, feature_repo=self.feature
         )

@@ -28,10 +28,6 @@ from ghsci.storage.interfaces.ingestion_quarantine import (
 from ghsci.storage.interfaces.ingestion_run import IngestionRunRepository
 from ghsci.storage.interfaces.observation import ObservationRepository
 from ghsci.storage.interfaces.phase_output_marker import PhaseOutputMarkerRepository
-from ghsci.storage.interfaces.report import (
-    ReportCatalogRepository,
-    ReportRunRepository,
-)
 from ghsci.storage.interfaces.scenario import ScenarioRepository
 from ghsci.storage.interfaces.serving import ServingRepository
 from ghsci.storage.interfaces.source_catalog import SourceCatalogRepository
@@ -63,10 +59,6 @@ from ghsci_server.storage_postgres.observation import (
 )
 from ghsci_server.storage_postgres.phase_output_marker import (
     PostgresPhaseOutputMarkerRepository,
-)
-from ghsci_server.storage_postgres.report import (
-    PostgresReportCatalogRepository,
-    PostgresReportRunRepository,
 )
 from ghsci_server.storage_postgres.scenario import PostgresScenarioRepository
 from ghsci_server.storage_postgres.serving import PostgresServingRepository
@@ -119,12 +111,6 @@ class PostgresProjectBackend:
         )
         self.serving: ServingRepository = PostgresServingRepository(
             connections, project_id, feature_repo=self.feature
-        )
-        self.report_catalog: ReportCatalogRepository = PostgresReportCatalogRepository(
-            connections
-        )
-        self.report_run: ReportRunRepository = PostgresReportRunRepository(
-            connections, project_id
         )
         self.ingestion_quarantine: IngestionQuarantineRepository = (
             PostgresIngestionQuarantineRepository(connections, project_id)

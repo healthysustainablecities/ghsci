@@ -72,8 +72,6 @@ The v1 inventory splits into two tiers (per [`02_DATABASE_ARCHITECTURE.md`](02_D
 - `ObservationRepository` — `curated.observation` long-format writes + scenario-aware reads.
 - `IndicatorCatalogRepository` — `curated.indicator_definition` / `_input` / `_dependency` (synced from the Python registry).
 - `IndicatorResultRepository` — `curated.indicator_result_set` + `curated.indicator_result`; owns the duplicate-run guard (composite key `(indicator_slug, input_fingerprint, scenario_id, network_mode)` — the result-set finders accept both nullable dimensions) and bulk-write atomicity.
-- `ReportCatalogRepository` — `curated.report_definition` (synced from the Python `@report` registry).
-- `ReportRunRepository` — `curated.report_run` lifecycle and lookups.
 - `ServingRepository` — read-only access over `serving.*` views.
 - `ScenarioRepository` — **active in v1**. Owns CRUD on `catalog.scenario` and append-only writes to `curated.scenario_delta`. See [`14_SCENARIO_ARCHITECTURE.md`](14_SCENARIO_ARCHITECTURE.md).
 

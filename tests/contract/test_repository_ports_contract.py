@@ -37,8 +37,6 @@ from ghsci.storage.interfaces import (
     IngestionRunRepository,
     ObservationRepository,
     ProjectConfigRepository,
-    ReportCatalogRepository,
-    ReportRunRepository,
     ScenarioRepository,
     ServingRepository,
     SourceCatalogRepository,
@@ -60,8 +58,6 @@ PROJECT_PORT_PROTOCOLS: dict[str, type] = {
     "observation": ObservationRepository,
     "indicator_catalog": IndicatorCatalogRepository,
     "indicator_result": IndicatorResultRepository,
-    "report_catalog": ReportCatalogRepository,
-    "report_run": ReportRunRepository,
     "serving": ServingRepository,
     "scenario": ScenarioRepository,
 }

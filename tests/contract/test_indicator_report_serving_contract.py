@@ -1,4 +1,4 @@
-"""Tier 3 — IndicatorCatalog / IndicatorResult / Report / Serving (slice 7).
+"""Tier 3 — IndicatorCatalog / IndicatorResult / Serving (slice 7).
 
 Parametrized over the registered storage backends. Architectural invariants:
 
@@ -9,7 +9,6 @@ Parametrized over the registered storage backends. Architectural invariants:
   the prior row is in ``running``/``succeeded``.
 * Opening a scenario-tagged result_set flags the scenario as
   referenced (locks ``add_delta`` against ``ScenarioImmutabilityError``).
-* Report catalog/runs round-trip on both backends.
 * Serving baseline + scenario reads work end-to-end.
 """
 
@@ -51,9 +50,6 @@ from ghsci.storage.interfaces.indicator_catalog import (
 from ghsci.storage.interfaces.indicator_result import (
     IndicatorResultBatch,
     IndicatorResultRow,
-)
-from ghsci.storage.interfaces.report import (
-    ReportDefinitionRow,
 )
 from ghsci.storage.interfaces.scenario import ScenarioDelta
 from tests._support.backends import ingestion_run, open_backend, open_project
@@ -734,25 +730,6 @@ def test_scenario_tagged_result_set_locks_scenario(project_backend: Any) -> None
         )
 
 
-# ---- Report ---------------------------------------------------------
-
-
-@pytest.mark.contract
-def test_report_catalog_round_trips(project_backend: Any) -> None:
-    defs = [
-        ReportDefinitionRow(
-            slug="policy",
-            name="Policy Report",
-            output_kind="pdf",
-            languages_supported=["en"],
-            synced_at=datetime.now(UTC),
-        )
-    ]
-    project_backend.report_catalog.sync(defs)
-    listed = project_backend.report_catalog.list_active()
-    assert [d.slug for d in listed] == ["policy"]
-
-
 @pytest.mark.contract
 def test_indicator_result_quality_flag_null_path(project_backend: Any) -> None:
     """``quality_flag='null'`` exempts the row from the value-column-
@@ -785,80 +762,6 @@ def test_indicator_result_quality_flag_null_path(project_backend: Any) -> None:
     assert len(rows) == 1
     assert rows[0].quality_flag == "null"
     assert rows[0].value_numeric is None
-
-
-@pytest.mark.contract
-def test_report_run_with_output_asset_id(project_backend: Any) -> None:
-    """complete_report_run accepts and round-trips output_asset_id."""
-    from ghsci.storage.ids import FileAssetId
-
-    project_backend.report_catalog.sync(
-        [
-            ReportDefinitionRow(
-                slug="policy",
-                name="Policy",
-                output_kind="pdf",
-                languages_supported=["en"],
-                synced_at=datetime.now(UTC),
-            )
-        ]
-    )
-    run = project_backend.report_run.open_report_run(
-        report_slug="policy",
-        task_run_id=TaskId(uuid4()),
-        config_snapshot_id=ConfigSnapshotId(uuid4()),
-        language="en",
-        parameters_json={},
-    )
-    # A REAL registered asset, not a fabricated uuid: output_asset_id
-    # carries a foreign key to catalog.file_asset on Postgres, and the
-    # future report worker stores the artifact before referencing it.
-    asset_id = FileAssetId(
-        project_backend.file_asset.register_file_asset(
-            source_id=None,
-            ingestion_run_id=None,
-            zone="standardized",
-            storage_uri="file:///tmp/policy-report.pdf",
-            format="pdf",
-        ).id
-    )
-    completed = project_backend.report_run.complete_report_run(
-        run.id,
-        status="succeeded",
-        completed_at=datetime.now(UTC),
-        output_asset_id=asset_id,
-    )
-    assert completed.output_asset_id == asset_id
-    assert project_backend.report_run.get(run.id).output_asset_id == asset_id
-
-
-@pytest.mark.contract
-def test_report_run_lifecycle(project_backend: Any) -> None:
-    project_backend.report_catalog.sync(
-        [
-            ReportDefinitionRow(
-                slug="policy",
-                name="Policy Report",
-                output_kind="pdf",
-                languages_supported=["en"],
-                synced_at=datetime.now(UTC),
-            )
-        ]
-    )
-    run = project_backend.report_run.open_report_run(
-        report_slug="policy",
-        task_run_id=TaskId(uuid4()),
-        config_snapshot_id=ConfigSnapshotId(uuid4()),
-        language="en",
-        parameters_json={},
-    )
-    assert run.status == "running"
-    completed = project_backend.report_run.complete_report_run(
-        run.id, status="succeeded", completed_at=datetime.now(UTC)
-    )
-    assert completed.status == "succeeded"
-    listed = project_backend.report_run.list_runs()
-    assert {r.id for r in listed} == {run.id}
 
 
 # ---- Serving --------------------------------------------------------

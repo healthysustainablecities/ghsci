@@ -158,8 +158,7 @@ class LoaderDefinitionError(StorageError):
 class CatalogSyncError(StorageError):
     """Catalog sync transaction failed.
 
-    Raised when ``IndicatorCatalogRepository.sync`` or
-    ``ReportCatalogRepository.sync`` cannot complete the
+    Raised when ``IndicatorCatalogRepository.sync`` cannot complete the
     ``definition`` / ``input`` / ``dependency`` writes atomically.
     """
 

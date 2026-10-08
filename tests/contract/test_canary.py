@@ -50,4 +50,3 @@ def test_all_per_project_ports_real(backend: Any) -> None:
         )
     # Smoke-test a couple to prove they actually run.
     assert project_backend.indicator_catalog.list_active() == []
-    assert project_backend.report_catalog.list_active() == []
