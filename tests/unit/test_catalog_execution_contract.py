@@ -213,13 +213,14 @@ def test_catalog_pushdown_coverage_does_not_erode() -> None:
     # density producers, the urban count) is a ``projection="points"``
     # PUSHDOWN — columns, not rows — so it left the spatial count for its own.
     assert counts == {
-        "rollup_pushdown": 17,
+        # +2: the regional walking-threshold shares (S5.3).
+        "rollup_pushdown": 19,
         "feature_spatial_pushdown": 32,
         "feature_points_pushdown": 16,
         "feature_rows_flat": 24,
         # +3: ``all_cities_walkability`` reads its three grid components as
-        # pushed-down value maps.
-        "result_values_pushdown": 19,
+        # pushed-down value maps; +2: the two walking-threshold flags read theirs.
+        "result_values_pushdown": 21,
         "feature_attribute_grouped": 2,
         # The two flat observations are the 25-city benchmark reference read by
         # ``sp_walkability_index`` and ``all_cities_walkability`` — one row on a
