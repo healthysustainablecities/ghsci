@@ -31,6 +31,7 @@ per-project config field for this).
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from importlib import resources
 from typing import Any
@@ -120,6 +121,54 @@ def load_bundled_benchmark() -> tuple[dict[str, dict[str, float]], str]:
     return components, precision
 
 
+@dataclass(frozen=True)
+class Percentiles:
+    """25-city p25 / p50 / p75 of one city-level access share (percent)."""
+
+    p25: float
+    p50: float
+    p75: float
+
+
+@dataclass(frozen=True)
+class Threshold:
+    """A neighbourhood threshold: ``value <relationship> criteria`` meets it."""
+
+    relationship: str
+    criteria: float
+
+
+@dataclass(frozen=True)
+class Reference25City:
+    """The 25-city comparison values printed in legacy's spatial report.
+
+    Verbatim legacy constants (see the bundled YAML for provenance);
+    ``access`` and ``thresholds`` are keyed by indicator slug.
+    """
+
+    access: dict[str, Percentiles]
+    thresholds: dict[str, Threshold]
+    walkability_median: float
+
+
+def load_25city_reference() -> Reference25City:
+    """Read the report reference values from the bundled YAML."""
+    package, name = _BUNDLED_PATH
+    text = resources.files(package).joinpath(name).read_text(encoding="utf-8")
+    raw = yaml.safe_load(text)
+    return Reference25City(
+        access={
+            slug: Percentiles(float(p["p25"]), float(p["p50"]), float(p["p75"]))
+            for slug, p in raw["access_reference"].items()
+        },
+        thresholds={
+            slug: Threshold(str(t["relationship"]), float(t["criteria"]))
+            for slug, t in raw["thresholds"].items()
+        },
+        walkability_median=float(raw["walkability_median"]),
+    )
+
+
 def bootstrap_walkability_benchmark(
     project_backend: Any,
     *,
@@ -183,11 +232,12 @@ def bootstrap_walkability_benchmark(
         upstream_version=upstream_version,
         preset_id=None,
         citation={
-            "title": "Liu et al. 2022 - Built environment and physical activity in 25 cities",
-            "attribution": "Liu S et al., Lancet Global Health",
+            "title": "Boeing et al. 2022 - Spatial indicators of urban design and "
+            "transport features for healthy and sustainable cities (25 cities)",
+            "attribution": "Boeing G, Higgs C, Liu S, et al., Lancet Global Health",
             "license": "CC-BY-4.0",
             "citations": [
-                "doi:10.1016/S2214-109X(22)00220-7",
+                "doi:10.1016/S2214-109X(22)00072-9",
             ],
         },
     )
@@ -259,6 +309,10 @@ def bootstrap_walkability_benchmark(
 
 __all__ = [
     "BenchmarkValidationError",
+    "Percentiles",
+    "Reference25City",
+    "Threshold",
     "bootstrap_walkability_benchmark",
+    "load_25city_reference",
     "load_bundled_benchmark",
 ]
