@@ -115,11 +115,13 @@ Add the line on the day the build ships, not later.
   Its fifth rule: the walking sample points are placed as legacy places them. One
   point where several streets meet instead of one per street, none on streets OSM
   tags `trunk` or `trunk_link` (a street with several tags, one of them `trunk`, keeps
-  its points), and each point's distances to its street's two end nodes in whole
-  metres. Las Palmas goes from 32,951 sample points to 26,901 against legacy's
-  26,743; every point but 163 of ours, and all but 5 of legacy's, are the same place
-  to 5 mm, and the difference is the open-space exclusion, still to come. Access
-  results move accordingly.
+  its points), each point's distances to its street's two end nodes in whole metres,
+  and, when the project keeps sample points out of open space, none inside any area
+  of open space, public or not (legacy also keeps them out of private gardens and
+  sports grounds, which ghsci's access indicators do not count as parks). Las Palmas
+  goes from 32,951 sample points to 26,744 against legacy's 26,743; the other nine
+  lie within 2 mm of the edge of an area of open space, where a point can fall on
+  either side. Access results move accordingly.
   The grid chosen in Settings › Aggregation decides the version. Existing projects are
   unchanged; a project on it rebuilds its street network on its next run.
 

@@ -741,7 +741,7 @@ the loader as shipped, against legacy's `urban_sample_points`
   edge) and the other 5,343 are copies of a point that stays;
 - every legacy origin but five has a ghsci origin within 5 mm, and the other way round for all
   but 163. The 163 (and the five) are the open-space difference, which this change does not
-  touch (parity plan SP-3, a later step): ghsci excludes origins inside public open space,
+  touch (parity plan SP-3, the next section): ghsci excludes origins inside public open space,
   legacy inside every area of open space. 151 of the 163 are inside a legacy area, the other 12
   lie within 1.4 mm of its boundary, where legacy's `ST_Intersects` and ghsci's reprojected
   polygon disagree by millimetres; the five legacy origins ghsci lacks lie within 5 mm of
@@ -767,3 +767,60 @@ ghsci measures from the start, which is also what shapely does, so those 76 diff
 rules. A comparison showing that trunk exclusion removes walkable streets in the cities this
 method is used for would argue for keeping those origins in a reviewed method (`v1`), never in
 `legacy_v4_16`.
+
+## Origins stay out of every area of open space, not only the public ones
+
+**What we do.** When a project keeps sample points out of open space
+(`sample_points.exclude_open_space`), the methodology field `origin_open_space_surface` says
+which open space. `"public"` (`legacy_v0`, `v1`) is the public Areas of Open Space ghsci
+derives and stores, the same ones the access indicators use as destinations. `"all_areas"`
+(`legacy_v4_16`) is every Area of Open Space legacy builds (`_06`, the `open_space_areas`
+table): the union of the polygons in its four cluster branches, public or not. Legacy's
+`_07` deletes every origin that intersects any of them. The public derivation clusters only
+the polygons that can carry public area; the branch left out is the one for polygons that
+are not public and not inside a public space (private gardens, sports grounds and the like),
+3,608 of Las Palmas's 5,347 open-space polygons. `all_areas_of_open_space` runs the same
+inclusion, exclusion, morphology and public-containment steps and keeps every polygon in any
+of the four branches (a transcription of legacy's SQL, pinned for all 32 flag combinations).
+
+The surface is built by the sample point loader from the OSM data (the loader now also lists
+`osm` as an upstream), in the network's CRS, not read from the stored open-space features.
+Those are stored in EPSG:4326, and a round trip through it moves a polygon corner by about a
+millimetre. A street node that is also a vertex of a park, which is how many origins meet a
+park, is on the polygon only if the polygon is projected the way the node was. Building the
+surface takes 0.9 s in Las Palmas.
+
+**Why.** Legacy keeps origins out of all of its areas of open space, and the public ones are
+only 2.08 km2 of the 3.63 km2 it has in Las Palmas. With the public surface ghsci had 163
+origins legacy does not (151 inside a non-public area, 12 on the edge of one).
+
+**The alternative.** Exclude public open space only, as before. It is the surface the access
+indicators treat as parks, and it keeps one meaning for "open space" in ghsci. But a street
+through a private garden or a sports ground is a street legacy has no origins on, and the
+difference is 160 of Las Palmas's 26,744 origins (0.6 %), each of them a point that is counted
+in the neighbourhood density, the walkability index and the access shares.
+
+**Evidence.** Las Palmas 2025 under `legacy_v4_16`, the whole workflow through the resolver
+and the loader as shipped, against legacy's tables (`harness/s1_8_origins.py` and
+`harness/s1_8_gate.sh`, report `log/S1.8/pr7`):
+- the surface ghsci builds equals legacy's `open_space_areas` inside the study region: 3,267,817
+  m2 each, no area in one and not the other (in the buffer around it ghsci has 6,743 m2 more,
+  where no origin is placed);
+- 26,901 origins before, 26,744 after, 26,743 in legacy. The 160 that go are all inside a legacy
+  area of open space; three come back that the old surface's 4326 round trip had wrongly kept
+  out, each with a legacy origin at the same place;
+- nine origins differ from legacy, all on the edge of an area of open space: five of ours are
+  inside a legacy area by 0.2 to 1.4 mm, four of legacy's are within 4e-10 m of the outside of
+  ours. The two projections of the OSM polygons (legacy's through PostGIS with PROJ 7.2.1,
+  ours through pyproj) differ by about a millimetre here; I did not trace why, and a point
+  that sits on a polygon's edge can fall on either side of it, so this is the floor of the
+  method as built;
+- the origin rules of the previous section hold unchanged: the (node, metres) pairs equal
+  legacy's on all 19,081 origins that are not at a node or on a loop, the coincident node
+  on all 7,483 at a node; `legacy_v0` and `v1` network artifacts are byte for byte what they
+  were, with the same results.
+
+**What would change our mind.** Dropping legacy parity would remove the reason for the rule.
+A comparison showing that excluding origins from non-public open space removes residential
+streets in the cities this method is used for would argue for the public surface in a reviewed
+method (`v1`), never in `legacy_v4_16`.

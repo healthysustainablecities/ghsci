@@ -218,8 +218,9 @@
 				street network as legacy GHSCI did, which decides where the walking sample points sit along
 				each street and drops very short dead-end streets. Street intersections are then counted on
 				that network, as legacy GHSCI counts them, and the walking sample points follow its rules:
-				none on trunk roads, one where several streets meet, and distances in whole metres. A very
-				large region is refused for now: choose another grid for it.
+				none on trunk roads or inside parks and gardens, one where several streets meet, and
+				distances in whole metres. A very large region is refused for now: choose another grid for
+				it.
 			{:else if method === 'legacy_v0'}
 				This project uses the GHSCI method: exact population counts (a grid cell cut by the edge of
 				your study area counts only the people living inside it), and GHSCI's own street network and

@@ -100,8 +100,10 @@ class SamplePointsConfig(BaseModel):
     exclude_open_space: bool = False
     """When ``True``, drop sample points inside areas of open space (points on
     paths *through* parks are not residential origins). Legacy GHSCI v0 parity
-    (``_07``'s ``DELETE … USING open_space_areas``), evaluated against v2's
-    public open-space features; opt-in like the other legacy filters."""
+    (``_07``'s ``DELETE … USING open_space_areas``); opt-in like the other legacy
+    filters. Which open space it means is the methodology's: the public areas
+    ghsci derives, or, under ``legacy_v4_16``, every area of open space as legacy
+    builds them (not-public ones too)."""
 
     origin_pop_threshold: Threshold = Field(
         default=Threshold(),
