@@ -771,7 +771,7 @@ This sequence is part of `20_MIGRATION_STRATEGY.md` Phase 7. Phase 11 is a final
 
 | Item | v1 posture | v2 |
 |---|---|---|
-| Distributed execution | In-process only. | Swap `in_process.py` for `celery.py` / `dagster.py` / equivalent behind the `Orchestrator` port. |
+| Distributed execution | In-process only. | Swap the in-process `Orchestrator` (`orchestration/orchestrator.py`) for Celery / Dagster / equivalent. |
 | Concurrent applies per project | One at a time per `(project_id, scenario_id)`. | Allow concurrent applies for distinct scenarios. |
 | Loader DAG and indicator DAG interleaving | Loader DAG runs to completion before any indicator task starts. | Allow streaming: an indicator task can start as soon as its specific upstream tasks complete, even if other unrelated loaders are still running. |
 | Cron / scheduled applies | Not supported (applies are user-triggered). | Add a scheduler service or rely on a swap to Prefect/Dagster. |

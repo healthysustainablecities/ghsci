@@ -75,7 +75,8 @@ GET    /api/v1/projects/{project_id}/region
 GET    /api/v1/projects/{project_id}/snapshots        # (+ /{snapshot_id})
 GET    /api/v1/projects/{project_id}/runs
 GET    /api/v1/projects/{project_id}/assets           # raw-data inventory (Data page)
-POST   /api/v1/projects/{project_id}/data-preparation/run            # ingest-only → {run_id}
+POST   /api/v1/projects/{project_id}/workflow-runs    # the one analysis command → 202
+GET    /api/v1/projects/{project_id}/workflow-state   # per-phase progress poll
 GET    /api/v1/config/schema                          # ProjectConfig JSON Schema (drives SJSF forms)
 POST   /api/v1/config/validate
 POST   /api/v1/config/annotate
@@ -85,7 +86,6 @@ GET    /api/v1/templates/{template_id}                # one template + inspectab
 POST   /api/v1/templates/{template_id}/instantiate    # AUTHENTICATED → a private project
 # Indicators (ingest/indicator split) + results
 GET    /api/v1/projects/{project_id}/indicators       # per-project indicator listing
-POST   /api/v1/projects/{project_id}/indicators/run   # indicator_computation run → 202
 GET    /api/v1/projects/{project_id}/indicator-results/{result_set_id}/values
 GET    /api/v1/projects/{project_id}/indicator-results/{result_set_id}/export
 # Map layers + tiles (project-scoped)
@@ -121,8 +121,8 @@ GET    /api/v1/catalog/metrics                        # indicator catalog as met
 Verbs as actions on resources (not RPC), `POST` always:
 
 ```text
-POST /api/v1/projects/{project_id}/data-preparation/run
-POST /api/v1/runs/{run_id}/cancel
+POST /api/v1/projects/{project_id}/workflow-runs
+POST /api/v1/workflow-runs/{workflow_run_id}/cancel
 ```
 
 **Sub-resources** for things genuinely nested (`/runs/{id}/tasks`). **Top-level resources** for things globally addressable (`/runs/{id}`, `/scenarios/{id}` — there is exactly one run with a given id across all projects).
@@ -290,7 +290,7 @@ Repository-port reads should expose an `etag` / `last_modified` property so the 
 
 Per IETF `draft-ietf-httpapi-idempotency-key-header` (the Stripe pattern, now in IETF standards-track):
 
-Clients retrying a non-idempotent write (`POST /data-preparation/run`, `POST /cancel`, `POST /scenarios`) **must** include an `Idempotency-Key` header (UUIDv4 or v7). The server stores the header value keyed to the resulting resource for **24 hours** and returns the same response on retry, even if the original request is still in flight.
+Clients retrying a non-idempotent write (`POST /workflow-runs`, `POST /cancel`, `POST /scenarios`) **must** include an `Idempotency-Key` header (UUIDv4 or v7). The server stores the header value keyed to the resulting resource for **24 hours** and returns the same response on retry, even if the original request is still in flight.
 
 **Conflict semantics:**
 
@@ -301,7 +301,7 @@ Clients retrying a non-idempotent write (`POST /data-preparation/run`, `POST /ca
 **Generation rules:**
 
 - Clients SHOULD use UUIDv7 (sortable; encodes generation timestamp).
-- Server-side cache key is the SHA-256 of `(method + path + idempotency_key)` so the same key for `POST /data-preparation/run` and `POST /cancel` doesn't collide.
+- Server-side cache key is the SHA-256 of `(method + path + idempotency_key)` so the same key for `POST /workflow-runs` and `POST /cancel` doesn't collide.
 
 **Cache expiry semantics:**
 
@@ -504,7 +504,7 @@ Server-side request handling timeouts (uvicorn / proxy):
 | Catalog reads (`/indicators`, `/loaders`, etc.) | 5 s |
 | Run / task state reads | 10 s |
 | File-asset downloads (streamed) | 5 minutes |
-| `POST /data-preparation/run`, `POST /reports/{slug}` (returns 202 quickly; long work runs async) | 30 s for the synchronous handler |
+| `POST /workflow-runs`, `POST /reports/{slug}` (returns 202 quickly; long work runs async) | 30 s for the synchronous handler |
 | `POST /scenarios` (validation can be heavy) | 30 s |
 | SSE streams | Unlimited (heartbeat keeps connection alive) |
 
@@ -520,7 +520,7 @@ Every state-changing request (`POST`, `PUT`, `DELETE`, plus `GET` on `/file-asse
   "request_id": "01HXY3M0K7E9V0F2CDS8N0XK3R",
   "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
   "method": "POST",
-  "path": "/api/v1/projects/<id>/data-preparation/run",
+  "path": "/api/v1/projects/<id>/workflow-runs",
   "status": 202,
   "actor": "<created_by attribution>",
   "remote_addr": "...",
@@ -543,7 +543,7 @@ The audit log is the human-readable counterpart to OpenLineage events; OpenLinea
 
 ### Trace propagation through to OpenLineage
 
-When a request triggers downstream work (a `POST /data-preparation/run` that spawns a run that spawns tasks), the W3C `traceparent` from the original HTTP request **propagates as the parent trace ID** for every OpenLineage event the run emits. The orchestrator stores `traceparent` on the `runs.trace_context` column (added in `migrations/v1/0001`) and emits OpenLineage events with the same trace ID; observability tools see one trace from API request → run → tasks → per-step records.
+When a request triggers downstream work (a `POST /workflow-runs` that spawns a run that spawns tasks), the W3C `traceparent` from the original HTTP request **propagates as the parent trace ID** for every OpenLineage event the run emits. The orchestrator stores `traceparent` on the `runs.trace_context` column (added in `migrations/v1/0001`) and emits OpenLineage events with the same trace ID; observability tools see one trace from API request → run → tasks → per-step records.
 
 For requests that do not arrive with a `traceparent`, the API generates one and stamps it on every emitted event.
 

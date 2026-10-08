@@ -820,7 +820,7 @@ Saving and applying config are related but distinct.
 
 - Validates a **complete** `ProjectConfig` and upserts project identity. (Distinct from the draft path; the web UI autosaves via the draft path.)
 
-**Starting data preparation** (`POST …/data-preparation/run`):
+**Starting data preparation** (`POST …/workflow-runs`):
 
 - Validates the config as complete, then creates an immutable config snapshot.
 - Compares desired sources against catalog state.

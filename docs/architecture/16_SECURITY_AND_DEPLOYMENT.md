@@ -71,7 +71,7 @@ What a v1 GHSCI deployment looks like:
 - Interactive API docs (`/docs`, `/redoc`) are **off** in any reachable deployment (`server.enable_docs=false`). Swagger UI's "Try it out" issues real mutating requests from the visitor's browser.
 - Optional: an OpenLineage HTTP collector if lineage events are shipped externally; v1 default is the file emitter.
 
-No Redis. No RabbitMQ. No Postgres. No scheduler daemon. No external identity provider. No Kubernetes. No object storage.
+No Redis. No RabbitMQ. No scheduler daemon. Postgres is optional (`GHSCI_STORAGE__BACKEND=postgres`, the production backend); the default is DuckDB files. No external identity provider. No Kubernetes. No object storage.
 
 This is the **install-and-run-on-a-laptop** target. Aligned with the academic and small-team audience.
 
