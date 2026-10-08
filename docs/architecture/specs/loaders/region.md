@@ -15,6 +15,7 @@ parameters_fields:
     bounds,
     buffer_crs,
     buffer_m,
+    buffer_quad_segs,
     feature_type_id,
     file,
     geojson,
@@ -90,6 +91,7 @@ described here but are not yet on the model or in the front matter.
 | `feature_type_id` | `str` | — | always | Implemented | The pre-registered `feature_type.id` for `region`, stamped on the feature row. |
 | `buffer_m` | `float` | `1600.0` | optional | Implemented | Edge-effect-mitigation buffer (metres) for **data acquisition** (default `1600`, the legacy `study_buffer`; `0` disables). The resolver sets this from `ProjectConfig.region.buffer_m`. `0` emits only the analysis `project_region`. When `> 0`, `derive` also emits a second `project_region_buffered` feature — the analysis region buffered by this distance in `buffer_crs` — which acquisition loaders (network / POIs / open-space / sample-points) select via their `region_record_ref`. The analysis region (population grid, indicators, area, reporting) stays unbuffered. |
 | `buffer_crs` | `str \| None` | `None` | optional | Implemented | Metric CRS the buffer is computed in (the resolver passes the project's `metric_crs`). `None` auto-picks the UTM zone from the region centroid. |
+| `buffer_quad_segs` | `int` | `16` | optional | Implemented | Segments per quarter circle of the buffer's rounded corners (`>= 1`). 16 is shapely's default. The `legacy_v4_16` methodology has the resolver pass 8, which is how PostGIS's `ST_Buffer` (legacy GHSCI's) draws them. Left out of the dump while it is the default. |
 | `place` | `ghsci.roi.PlaceSpec \| None` | `None` | `kind="place"` | Implemented | The geocoding request: a `query` place-name string, optional `country_code` (ISO 3166-1 alpha-2 bias), `which_result` (1-based disambiguation index, osmnx convention — **ignored when a pin is present**, since `/lookup` returns one row), and `osm_type` + `osm_id` (pin an exact OSM boundary for reproducible re-resolution — both or neither). The web picker always resolves through the pin, so a region it saves never depends on ranking. |
 | `wkt` | `ghsci.roi.WKTSpec \| None` | `None` | `kind="wkt"` | Implemented | Inline WKT geometry (`wkt`) with optional source `crs` (default `EPSG:4326`); resolved and reprojected to EPSG:4326. |
 | `geojson` | `ghsci.roi.GeoJSONSpec \| None` | `None` | `kind="geojson"` | Implemented | Inline GeoJSON geometry, Feature, or FeatureCollection. GeoJSON is interpreted as EPSG:4326 per RFC 7946. |
@@ -160,7 +162,11 @@ Every resolved ROI is validated to final EPSG:4326 lon/lat bounds within
    `buffer_crs`. The two features coexist because current-row uniqueness is on
    `(feature_type_id, source_id, source_record_ref)`. This is the
    edge-effect-mitigation buffer: acquisition loaders select the buffered
-   region; the analysis region stays unbuffered.
+   region; the analysis region stays unbuffered. The buffer's rounded corners
+   have `buffer_quad_segs` segments per quarter circle: 16 by default (shapely's),
+   8 under the `legacy_v4_16` methodology, as legacy GHSCI's PostGIS `ST_Buffer`
+   draws them. The parameter is left out of the dump while it is the default, and
+   the feature records it (`buffer_quad_segs`) only when it is not.
 5. Return a `CuratedWriteBatch` with one feature (no buffer) or two
    (buffer configured).
 
@@ -334,8 +340,9 @@ contract: a missing file raises rather than collapsing the idempotency key to
 params-only.
 
 Every kind also folds `buffer_m` + `buffer_crs` into the hashed
-material, so changing the buffer invalidates the prior ingestion (the buffered
-feature it emits changes) rather than silently reusing a stale run.
+material (and `buffer_quad_segs` when it is not the default 16), so changing the
+buffer invalidates the prior ingestion (the buffered feature it emits changes)
+rather than silently reusing a stale run.
 
 `external_file_reports` (optional runner hook) reports the `kind="file"`
 polygon file (format = its suffix) for the raw-zone `catalog.file_asset`

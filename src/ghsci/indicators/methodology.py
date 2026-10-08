@@ -121,6 +121,43 @@ class MethodologyPolicy:
     rounded half to even, as legacy GHSCI stores "Population per sqkm" in an
     integer column (``_04``). Legacy parity only: the rounding is a storage
     artefact, not a measurement."""
+    network_construction: Literal["bidirectional", "legacy_directed_fold"]
+    """How the street network is built from OSM.
+
+    ``"bidirectional"`` is ghsci's own build: every street is stored as two
+    directed edges. ``"legacy_directed_fold"`` replays legacy GHSCI's (``_03``):
+    build the directed graph (one-ways and roundabouts respected), then fold it
+    with networkx's ``to_undirected()`` into one edge per street. The fold keeps
+    the attributes of the last direction it visits and so fixes the direction an
+    edge is stored in; sample points start at the edge's first vertex, so that
+    direction decides where they sit. It also merges opposite one-way streets
+    that share a key (30 in Las Palmas). Legacy parity only.
+
+    No reader yet: the construction lands with the street-network parity step."""
+    network_dangle_prune_fraction: float | None
+    """Drop dead-end edges shorter than this fraction of the sample-point
+    interval, in one pass over the folded network (legacy ``_03``:
+    ``prune_short_dangles``, half the interval, 15 m at the default 30 m).
+    ``None`` = no pruning. Only meaningful with ``network_construction``
+    ``"legacy_directed_fold"``.
+
+    No reader yet: it lands with the street-network parity step."""
+    intersection_candidates: Literal["stored_street_count", "recounted_degree"]
+    """Which network nodes can become intersection points (before the 12 m
+    consolidation). ``"stored_street_count"`` keeps nodes whose stored OSMnx
+    ``street_count`` is above 1. ``"recounted_degree"`` recounts each node's
+    undirected degree on the folded, pruned network and keeps degree 2 and up,
+    as legacy's ``_03`` does; the stored count was made on the directed graph
+    before the fold and the pruning. Legacy parity only.
+
+    No reader yet: it lands with the intersection parity step."""
+    region_buffer_quad_segs: int
+    """Segments per quarter circle of the rounded corners of the buffer drawn
+    around the study region, from which the network, the destinations and the
+    grid cells are acquired. ghsci draws 16 (shapely's default); PostGIS's
+    ``ST_Buffer``, which legacy GHSCI used (``_01``), draws 8. The two polygons
+    differ by 0.12 % of their area in Las Palmas, and the 16-segment one reaches
+    network nodes at its edge that legacy never had. Legacy parity only."""
 
 
 _POLICIES: dict[str, MethodologyPolicy] = {
@@ -139,6 +176,10 @@ _POLICIES: dict[str, MethodologyPolicy] = {
         open_space_network_gate_m=30.0,
         population_border_cells="share",
         population_density_integer=False,
+        network_construction="bidirectional",
+        network_dangle_prune_fraction=None,
+        intersection_candidates="stored_street_count",
+        region_buffer_quad_segs=16,
     ),
     "v1": MethodologyPolicy(
         version="v1",
@@ -170,10 +211,16 @@ _POLICIES: dict[str, MethodologyPolicy] = {
         open_space_network_gate_m=30.0,
         population_border_cells="share",
         population_density_integer=False,
+        network_construction="bidirectional",
+        network_dangle_prune_fraction=None,
+        intersection_candidates="stored_street_count",
+        region_buffer_quad_segs=16,
     ),
     # Legacy GHSCI 4.16, built from legacy_v0 one measured rule at a time (see the
     # module docstring). Aligned so far: the region's population counts border
-    # cells whole, and its density is a whole number.
+    # cells whole, its density is a whole number, and the study region's buffer is
+    # drawn with PostGIS's 8 segments per quarter circle. The three network fields
+    # still hold legacy_v0's values: their readers have not landed.
     "legacy_v4_16": MethodologyPolicy(
         version="legacy_v4_16",
         connector_charging=False,
@@ -189,6 +236,10 @@ _POLICIES: dict[str, MethodologyPolicy] = {
         open_space_network_gate_m=30.0,
         population_border_cells="whole",
         population_density_integer=True,
+        network_construction="bidirectional",
+        network_dangle_prune_fraction=None,
+        intersection_candidates="stored_street_count",
+        region_buffer_quad_segs=8,
     ),
 }
 

@@ -29,7 +29,7 @@ import logging
 from typing import Any
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ghsci._hashing import canonical_digest
 from ghsci.geocoding import GeocodingService
@@ -50,7 +50,11 @@ from ghsci.roi import (
     require_valid_lonlat_bbox,
     resolve_roi,
 )
-from ghsci.roi._geometry import LEGACY_STUDY_BUFFER_M, buffer_polygon
+from ghsci.roi._geometry import (
+    DEFAULT_BUFFER_QUAD_SEGS,
+    LEGACY_STUDY_BUFFER_M,
+    buffer_polygon,
+)
 from ghsci.storage.ids import FeatureTypeId
 from ghsci.storage.interfaces.feature import FeatureWrite
 
@@ -169,6 +173,18 @@ class RegionLoaderParams(BaseModel):
     """Metric CRS the buffer is computed in (the resolver passes the project's
     ``metric_crs``). ``None`` → an auto-picked UTM zone."""
 
+    buffer_quad_segs: int = Field(
+        default=DEFAULT_BUFFER_QUAD_SEGS,
+        ge=1,
+        # Left out of every dump while it is the default, so the stored parameters and
+        # the fingerprint (both inputs of the ingestion key) of every project that does
+        # not set it stay byte-identical.
+        exclude_if=lambda value: value == DEFAULT_BUFFER_QUAD_SEGS,
+    )
+    """Segments per quarter circle of the buffer's rounded corners. The default (16)
+    is shapely's; PostGIS draws 8, so ``legacy_v4_16`` has the resolver pass 8 to cut
+    the same region legacy GHSCI did."""
+
     @model_validator(mode="after")
     def _consistent_kind(self) -> RegionLoaderParams:
         # Pydantic v2 wraps validator exceptions as ValidationError; ValueError
@@ -266,6 +282,10 @@ class RegionLoader:
             "buffer_m": params.get("buffer_m", LEGACY_STUDY_BUFFER_M),
             "buffer_crs": params.get("buffer_crs"),
         }
+        # Only when set: the default must not move any existing project's fingerprint.
+        quad_segs = params.get("buffer_quad_segs", DEFAULT_BUFFER_QUAD_SEGS)
+        if quad_segs != DEFAULT_BUFFER_QUAD_SEGS:
+            material["buffer_quad_segs"] = quad_segs
 
         file_spec = params.get("file")
         file_path = (
@@ -409,10 +429,15 @@ class RegionLoader:
             }
             if params.buffer_crs is not None:
                 buffered_attrs["buffer_crs"] = params.buffer_crs
+            if params.buffer_quad_segs != DEFAULT_BUFFER_QUAD_SEGS:
+                buffered_attrs["buffer_quad_segs"] = params.buffer_quad_segs
             features.append(
                 _region_feature(
                     buffer_polygon(
-                        roi.geometry, params.buffer_m, crs=params.buffer_crs
+                        roi.geometry,
+                        params.buffer_m,
+                        crs=params.buffer_crs,
+                        quad_segs=params.buffer_quad_segs,
                     ),
                     REGION_BUFFERED_SOURCE_RECORD_REF,
                     buffered_attrs,

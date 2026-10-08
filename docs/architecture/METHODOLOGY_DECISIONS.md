@@ -454,3 +454,55 @@ total by the region's exact area, so its density is inflated by the same excess.
 **What would change our mind.** Nothing would make whole-cell counting the analysis
 default: it reports people who do not live in the region. It stays available, under
 `legacy_v4_16`, for comparisons with published legacy figures.
+
+## The acquisition buffer is drawn with 16 segments per quarter circle
+
+**What we do.** `RegionLoader` buffers the analysis region by `buffer_m` (1,600 m by
+default) to get the area that data is collected from, and draws the buffer's rounded
+corners with 16 segments per quarter circle, shapely's default. The methodology version
+`legacy_v4_16` draws them with 8: the policy field `region_buffer_quad_segs` is 16 in
+`legacy_v0` and `v1`, 8 in `legacy_v4_16`. The resolver hands the loader
+`buffer_quad_segs: 8` only then, so no other project's loader parameters or fingerprint
+move. (Like any edit to loader code, this one changes the loader code identity that
+every ingestion key includes, so each project's loaders re-ingest once after the
+deploy.)
+
+**Why.** Both drawings approximate the same circle of radius 1,600 m with straight
+segments. 16 segments stay within 1.9 m of it and 8 within 7.7 m, so 16 is the closer
+drawing and the better default. No result is meant to depend on the difference: the
+margin only has to reach far enough that the region's edge is not cut off, and the
+analysis region itself is not buffered. In Las Palmas one result of 572,673 moved, by a
+tie-break (below).
+
+**The alternative.** Draw 8 for the study-region buffer, as PostGIS's `ST_Buffer` does
+by default and as legacy GHSCI did (`_01_create_study_region.py:202`). It is the only
+way to collect the same features as legacy at the margin, which is why `legacy_v4_16`
+keeps it. Legacy's other buffers, such as the 500 m guard OSMnx draws around the network
+polygon, use 16, as ghsci's do.
+
+**Evidence.** Las Palmas 2025 under `legacy_v4_16`, the same project run on the code
+before and after the change (`harness/s1_3b_pr1_buffer.py` in the parity workspace):
+- the buffered region. Legacy's polygon has 195 vertices and 105,684,951 m². ghsci's
+  16-segment polygon has 292 vertices, 125,078 m² more (0.12 %), and lies 10.8 m from
+  it (Hausdorff). The 8-segment polygon has 195 vertices and lies 2.76 mm from it, the
+  floor of two PROJ round trips;
+- an 8-segment shapely buffer equals PostGIS's `ST_Buffer` (PostGIS 3.5.2, in legacy's
+  own container) to a micrometre on a two-part region;
+- the 16-segment polygon reached five network nodes and ten grid cells that legacy never
+  had, all beyond the study area. With 8 segments the grid cells equal legacy's 10,831
+  exactly (by raster row and column), the analysis region is bit-identical, and the
+  region's population (379,235) and density (10,192) are unchanged;
+- of the 572,673 stored results the two runs share, 563,522 are bit-identical and 9,151
+  are not. 9,138 are distances that differ by at most 5e-13 m: a destination on a
+  two-way street can snap to either of the street's two mirrored edge rows, and
+  `STRtree.nearest` picks by the tree built from every edge, including the ten rows the
+  change removed (786 of 2,768 points of interest pick the other row), so the offsets
+  round differently. Twelve population-weighted means differ by 5e-15 relative, as two
+  runs of the same code do. One differs materially: a sample point's distance to the
+  nearest OSM public-transport stop (32.04 m, then 31.05 m; legacy 32). The stop is
+  1.46 m from a node where six edge rows meet, and the pick fell on a row of another
+  street. The corner shape does not cause these ties; the way a destination snaps to the
+  network does, and the parity plan tracks it.
+
+**What would change our mind.** Dropping legacy parity would remove the reason for the
+rule; the default of 16 stays either way.

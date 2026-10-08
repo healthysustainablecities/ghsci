@@ -87,8 +87,10 @@
 		<div class="space-y-2 rounded-lg border p-3 text-sm">
 			<p>
 				So far it counts your study area's population as legacy GHSCI did: every grid cell that
-				touches the area counts in full, and the density is a whole number. Legacy's other rules are
-				being added one at a time.
+				touches the area counts in full, and the density is a whole number. It also draws the
+				acquisition buffer around the area with the corner shape legacy GHSCI used, which decides
+				which streets at the very edge are collected. Legacy's other rules are being added one at a
+				time.
 			</p>
 			<p id="{uid}-steps" class="font-medium">To match legacy figures, also:</p>
 			<ul aria-labelledby="{uid}-steps" class="space-y-1.5">
