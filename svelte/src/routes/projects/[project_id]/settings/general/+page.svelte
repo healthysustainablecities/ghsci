@@ -1,11 +1,14 @@
 <script lang="ts">
+	import { toast } from 'svelte-sonner';
 	import { catalogEnumsQuery } from '#lib/api/queries.js';
 	import ConfigSection from '#lib/components/config/ConfigSection.svelte';
 	import { CountryCodeCombobox, type CountryOption } from '#lib/components/country/index.js';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { ConfirmDialog } from '#lib/components/ui/confirm-dialog/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
 	import { Textarea } from '#lib/components/ui/textarea/index.js';
-	import { projectStore } from '#lib/stores/project.svelte.js';
+	import { projectStore, restoreDefaultSettings } from '#lib/stores/project.svelte.js';
 
 	const enumsQuery = catalogEnumsQuery();
 	let countryCode = $state(projectStore.config.country?.code ?? '');
@@ -33,6 +36,12 @@
 			countryCode = storeCode;
 		}
 	});
+
+	let restoreOpen = $state(false);
+	function restoreDefaults() {
+		restoreDefaultSettings(projectStore.config);
+		toast.success('Default settings restored.');
+	}
 
 	$effect(() => {
 		const code = normalizeCountryCode(countryCode);
@@ -126,5 +135,25 @@
 				</p>
 			</div>
 		</div>
+
+		<div class="bg-card text-card-foreground space-y-3 rounded-xl border p-6 shadow-sm">
+			<p class="text-sm font-semibold tracking-wide">Default settings</p>
+			<p class="text-muted-foreground text-sm">
+				Puts every analysis option back to its default, on every settings page. With the defaults,
+				your results reproduce legacy GHSCI 4.16's. Your project's name, study area, map projection
+				and data sources stay as they are.
+			</p>
+			<Button variant="outline" size="sm" onclick={() => (restoreOpen = true)}>
+				Restore default settings
+			</Button>
+		</div>
 	</div>
 </ConfigSection>
+
+<ConfirmDialog
+	bind:open={restoreOpen}
+	title="Restore default settings?"
+	description="Every analysis option goes back to its default: the grid, the acquisition buffer, the street network, population, open space and indicator settings. Your next run recalculates every result."
+	confirmLabel="Restore defaults"
+	onconfirm={restoreDefaults}
+/>

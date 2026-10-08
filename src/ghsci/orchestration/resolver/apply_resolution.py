@@ -369,25 +369,12 @@ def _legacy_fold_params(
     """The network loader's ``legacy_fold`` parameter for a methodology that builds
     the street network the way legacy GHSCI does.
 
-    Settings the fold cannot honour are refused here, in the project's own terms,
-    instead of surfacing later as a loader validation error."""
+    The fold takes the project's own street network settings: legacy's network is
+    the fold with the defaults, and a project that changes the travel mode, the
+    simplification or the component threshold computes a different network, as it
+    asked."""
     from ghsci.loaders.builtins.network import LegacyFoldSpec
 
-    sn = project_config.street_network
-    conflicts: list[str] = []
-    if sn.profile != "ghsci_pedestrian":
-        conflicts.append(
-            f"street_network.profile={sn.profile!r} (it needs the default)"
-        )
-    if not sn.simplify:
-        conflicts.append("street_network.simplify=false (it needs true)")
-    if sn.connection_threshold is not None:
-        conflicts.append("street_network.connection_threshold (it needs none)")
-    if conflicts:
-        raise UnresolvableConfigError(
-            f"methodology {policy.version!r} builds the street network the way legacy "
-            f"GHSCI does, which does not combine with: {'; '.join(conflicts)}."
-        )
     fraction = policy.network_dangle_prune_fraction
     return LegacyFoldSpec(
         dangle_prune_m=(

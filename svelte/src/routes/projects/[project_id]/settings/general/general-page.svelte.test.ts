@@ -20,7 +20,11 @@ vi.mock('#lib/api/queries.js', () => ({
 }));
 
 import GeneralSettingsPage from './+page.svelte';
-import { projectStore } from '#lib/stores/project.svelte.js';
+import {
+	defaultProjectDraft,
+	defaultStreetNetwork,
+	projectStore
+} from '#lib/stores/project.svelte.js';
 
 beforeEach(() => {
 	projectStore.id = 'project-1';
@@ -43,4 +47,49 @@ test('general settings does not expose the internal codename', async () => {
 	expect(screen.getByText('Italy', { exact: true }).query()).toBeNull();
 	await expect.element(screen.getByText(/codename/i)).not.toBeInTheDocument();
 	await expect.element(screen.getByText('it_turin_mobility_2026_prj')).not.toBeInTheDocument();
+});
+
+test('Restore default settings puts every option back and keeps what describes the study', async () => {
+	const cfg = projectStore.config;
+	const region = { kind: 'bounds' as const, bbox: [-15.47, 28.06, -15.33, 28.18], buffer_m: 500 };
+	Object.assign(cfg, {
+		description: 'Las Palmas, 2025',
+		metric_crs: { id: 'EPSG:5635' },
+		region,
+		methodology: 'legacy_v0',
+		aggregation: { method: 'metric_regular', grid_size_m: 250 },
+		street_network: { ...defaultStreetNetwork(), profile: 'cycling', simplify: false },
+		sample_points: { interval_m: 50, clip_to_grid_cells: true },
+		indicators: { overrides: { walkability: { enabled: false } }, disabled: ['walkability'] },
+		population: { round_value: true },
+		open_space: { threshold: { enabled: true, value: 5 } },
+		access_scores: { scoring: 'soft_threshold' }
+	});
+	const sources = structuredClone($state.snapshot(cfg.sources));
+	const screen = await render(GeneralSettingsPage);
+
+	await screen.getByRole('button', { name: 'Restore default settings' }).click();
+	await screen.getByRole('button', { name: 'Restore defaults' }).click();
+
+	await vi.waitFor(() => expect(projectStore.config.methodology).toBe('legacy_v4_16'));
+	const fresh = defaultProjectDraft();
+	expect(projectStore.config).toMatchObject({
+		aggregation: { method: 'legacy_grid' },
+		street_network: fresh.street_network,
+		sample_points: fresh.sample_points,
+		indicators: fresh.indicators
+	});
+	for (const key of ['population', 'open_space', 'access_scores'] as const) {
+		expect(projectStore.config).not.toHaveProperty(key);
+	}
+	expect(projectStore.config.region).toEqual({ kind: 'bounds', bbox: region.bbox });
+	// What describes the study stays.
+	expect(projectStore.config).toMatchObject({
+		name: 'Turin Mobility',
+		description: 'Las Palmas, 2025',
+		target_year: 2026,
+		country: { code: 'IT' },
+		metric_crs: { id: 'EPSG:5635' },
+		sources
+	});
 });
