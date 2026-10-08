@@ -412,6 +412,66 @@ allowlist as needed.
 names, `GET /api/v1/catalog/enums`, and a `404 application/problem+json` for an
 unknown `/api` path under `Accept: */*`.)*
 
+## Pull deploy (ADR 0013) — setup and cutover
+
+The box deploys itself. CI's `promote` job fast-forwards the `production` branch
+to each commit that passed on `main`. `ghsci-deploy.timer` runs
+`deploy/deploy.sh` as root every minute. It fetches `main` and `production` with
+a **read-only deploy key** and ships `production` when that commit is on `main`
+and ahead of what is live ([ADR 0013](adr/0013-pull-deploy-promoted-ref.md)).
+Nothing on GitHub can reach the box.
+
+**One-time setup** (as root on the box):
+
+```bash
+sudo install -d -m 0700 /etc/ghsci-deploy /var/lib/ghsci-deploy
+sudo ssh-keygen -t ed25519 -N '' -C ghsci-deploy -f /etc/ghsci-deploy/deploy_key
+sudo cat /etc/ghsci-deploy/deploy_key.pub
+# Add it in the web UI: repository Settings → Deploy keys → Add deploy key,
+# title "ghsci-deploy-pull", "Allow write access" UNTICKED. Not with
+# `gh repo deploy-key add`: GitHub ties a key added by the CLI to that CLI
+# token, and revoking or re-issuing the token deletes the key — deploys would
+# stop silently.
+# Pin GitHub's published host keys rather than trusting on first use.
+curl -fsS https://api.github.com/meta | python3 -c 'import json,sys; [print("github.com", k) for k in json.load(sys.stdin)["ssh_keys"]]' \
+  | sudo tee /etc/ghsci-deploy/known_hosts >/dev/null
+sudo git clone --bare \
+  -c core.sshCommand="ssh -i /etc/ghsci-deploy/deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/etc/ghsci-deploy/known_hosts" \
+  git@github.com:healthysustainablecities/ghsci.git /var/lib/ghsci-deploy/source.git
+```
+
+Every deploy installs the release's unit files, so `ghsci-deploy.service` and
+`.timer` arrive with the first deploy of this change. They are installed but not
+enabled.
+
+**Cutover**, reversible at every step:
+
+```bash
+sudo /opt/ghsci/deploy/deploy.sh --dry-run        # prints live, target and the decision
+gh variable set GHSCI_DEPLOY_MODE --body pull --repo healthysustainablecities/ghsci   # turns off ci.yml's deploy job
+sudo systemctl enable --now ghsci-deploy.timer
+journalctl -fu ghsci-deploy                       # merge a trivial PR and watch it ship
+```
+
+Back out: `sudo systemctl disable --now ghsci-deploy.timer`, then
+`gh variable delete GHSCI_DEPLOY_MODE`. The runner path deploys again from the
+next merge.
+
+**Operating it:**
+
+| What | Command (root) |
+|---|---|
+| What would it do? | `deploy/deploy.sh --dry-run` |
+| Deploy, or roll back to, a commit on `main` | `deploy/deploy.sh <sha> [--drain-timeout 7200]`. It reuses an existing release, and it **pauses the timer**. |
+| Resume automatic deploys | `systemctl enable --now ghsci-deploy.timer` |
+| Pause them | `systemctl disable --now ghsci-deploy.timer` |
+| Logs | `journalctl -u ghsci-deploy -u ghsci-api` |
+
+A commit that failed to build or switch is not retried every minute; the next
+promoted commit is deployed instead. `/var/lib/ghsci-deploy/state` holds the
+last `<sha> <phase>`. A killed deploy is retried once, and its admission marker
+and stopped watchdog are repaired on the next run.
+
 ## Immutable releases
 
 A deploy no longer mutates the live tree. `deploy/release.sh` builds a complete,

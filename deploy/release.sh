@@ -41,7 +41,19 @@ if [ "${GHSCI_DEPLOY_LOCK_HELD:-}" != "1" ]; then
 fi
 
 SRC_REPO="${GHSCI_SOURCE_REPO:-$APP_DIR/source.git}"
-COMMIT="$(git -C "$SRC_REPO" rev-parse "$REF")"
+# Pull deploys (deploy.sh as root) hand over the candidate as a `git archive`
+# tarball and run this as the unprivileged service user, which has no access to
+# root's git mirror. Then <git-ref> must already be the full commit id.
+SOURCE_TARBALL="${GHSCI_SOURCE_TARBALL:-}"
+if [ -n "$SOURCE_TARBALL" ]; then
+  case "$REF" in
+    *[!0-9a-f]* | "") echo "with GHSCI_SOURCE_TARBALL the ref must be a full commit id, got '$REF'" >&2; exit 1 ;;
+  esac
+  [ "${#REF}" -eq 40 ] || { echo "with GHSCI_SOURCE_TARBALL the ref must be a full commit id, got '$REF'" >&2; exit 1; }
+  COMMIT="$REF"
+else
+  COMMIT="$(git -C "$SRC_REPO" rev-parse "$REF")"
+fi
 ID="${2:-$(date -u +%Y%m%dT%H%M%SZ)-${COMMIT:0:8}}"
 R="$APP_DIR/releases/$ID"
 
@@ -80,12 +92,17 @@ say() { echo "==> $*"; }
 die() { echo "FAIL: $*" >&2; exit 1; }
 
 say "1/11 materialising source at $COMMIT"
-git -C "$SRC_REPO" worktree add --detach "$R/source" "$COMMIT" >/dev/null
-git -C "$SRC_REPO" worktree prune >/dev/null 2>&1 || true
-# The worktree leaves a .git FILE pointing back into the shared repo. Remove it:
-# a release must not be able to resolve its version from a mutable repo that has
-# moved on — release.env is the single authority (step 6).
-rm -rf "$R/source/.git"
+if [ -n "$SOURCE_TARBALL" ]; then
+  mkdir -p "$R/source"
+  tar -x -f "$SOURCE_TARBALL" -C "$R/source"
+else
+  git -C "$SRC_REPO" worktree add --detach "$R/source" "$COMMIT" >/dev/null
+  git -C "$SRC_REPO" worktree prune >/dev/null 2>&1 || true
+  # The worktree leaves a .git FILE pointing back into the shared repo. Remove
+  # it: a release must not be able to resolve its version from a mutable repo
+  # that has moved on — release.env is the single authority (step 6).
+  rm -rf "$R/source/.git"
+fi
 
 say "2/11 creating venv and installing hash-locked dependencies"
 # NOT bare `python3`: on Ubuntu that is whatever the distro ships (3.10 on the

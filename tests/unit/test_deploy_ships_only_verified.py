@@ -86,3 +86,23 @@ def test_deploy_sh_refuses_anything_ci_did_not_verify_before_building() -> None:
     check = script.index('if [ "$COMMIT" != "$VERIFIED" ]; then')
     assert '[ -n "$VERIFIED" ] || {' in script[:check]
     assert check < script.index('"$BUILDER/deploy/release.sh"')
+
+
+def test_promote_moves_production_only_forward_after_every_gate() -> None:
+    """The pull deploy (ADR 0013) ships whatever `production` points at, so the
+    one job that moves it must wait for every check, run only for main, and
+    fast-forward only: a forced or unguarded push would let a re-run of an old
+    run roll production back."""
+    job = _job("ci.yml", "promote")
+    assert "needs: [python, frontend, deploy-config]" in job
+    assert "github.ref == 'refs/heads/main'" in job
+    assert "git merge-base --is-ancestor FETCH_HEAD" in job
+    assert 'git push origin "$GITHUB_SHA:refs/heads/production"' in job
+    assert "--force" not in job and '"+$GITHUB_SHA' not in job
+    assert "contents: write" in job
+
+
+def test_only_promote_can_write_to_the_repository() -> None:
+    body = (_WORKFLOWS / "ci.yml").read_text()
+    assert body.count("contents: write") == 1
+    assert "contents: write" in _job("ci.yml", "promote")

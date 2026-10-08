@@ -1,0 +1,17 @@
+[Unit]
+Description=GHSCI pull deploy — converge on the promoted production commit (ADR 0013)
+Documentation=file:///opt/ghsci/deploy/deploy.sh
+After=network-online.target
+Wants=network-online.target
+# Nothing to converge from until root's mirror is set up (docs/DEPLOY.md).
+ConditionPathExists=/var/lib/ghsci-deploy/source.git
+
+[Service]
+Type=oneshot
+# Root, deliberately, and alone: it installs unit files and nginx config and
+# flips the release. Builds inside it run as the service user (runuser), and
+# its only credential is a read-only deploy key on its own mirror — nothing on
+# GitHub can reach it.
+ExecStart=/opt/ghsci/deploy/deploy.sh
+# A build plus a drain that waits out in-flight work.
+TimeoutStartSec=2h
