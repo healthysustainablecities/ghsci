@@ -113,7 +113,7 @@ class WalkabilityParams(BaseModel):
     ``reference`` selects the z-score reference: ``"within_city"`` (the
     **published GHSCI / legacy v0 method**, the default — z vs THIS city's own
     sample-point mean/sd; no benchmark observation read) or ``"benchmark"`` (z
-    vs the bundled 25-city Liu et al. benchmark observation, enabling cross-city
+    vs the bundled 25-city Boeing et al. benchmark observation, enabling cross-city
     comparison — opt-in).
     """
 

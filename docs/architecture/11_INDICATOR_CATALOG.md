@@ -6,7 +6,7 @@ This document explains the **methodology** behind the v1 indicators — what eac
 
 The contributor surface (decorator signature, typed input DSL, kernel contract, anti-patterns) is in [`08_INDICATOR_AUTHORING.md`](08_INDICATOR_AUTHORING.md). The runtime model is in [`10_INDICATOR_EXECUTION.md`](10_INDICATOR_EXECUTION.md). The data model the inputs reference is in [`06_CANONICAL_DATA_MODEL.md`](06_CANONICAL_DATA_MODEL.md).
 
-The catalog is the v1 reference set carried over from the legacy GHSCI methodology (per Liu et al., the 25-city Lancet Global Health series).
+The catalog is the v1 reference set carried over from the legacy GHSCI methodology, as used in the 25-city study of the Lancet Global Health series (Boeing et al., *Using open data and open-source software to develop spatial indicators of urban design and transport features for achieving healthy and sustainable cities*, *Lancet Global Health* 2022, DOI `10.1016/S2214-109X(22)00072-9`).
 
 ## One unified set, method as parameter
 
@@ -80,7 +80,7 @@ The producer is read via `IndicatorResultInput(projection="values_with_nulls")` 
 |---|---|
 | `sp_access_pt_any_score` | element-wise skipna `max` of the OSM and GTFS PT scores (whichever source scores higher; falls back to OSM-only when GTFS is absent — hence the optional `gtfs` input) |
 | `sp_daily_living_score` | `DailyLivingParams.formula`: **default `sum`** of the three binary components (range 0–3, published); opt-in `weighted_mean` of four components incl. public open space (equal 0.25 weights, configurable) |
-| `sp_walkability_index` | sum of z-scores. `WalkabilityParams.reference`: **default `within_city`** (z vs this city's own mean/sd, published); opt-in `benchmark` (z vs the bundled 25-city Liu et al. reference, Layer A) |
+| `sp_walkability_index` | sum of z-scores. `WalkabilityParams.reference`: **default `within_city`** (z vs this city's own mean/sd, published); opt-in `benchmark` (z vs the bundled 25-city Boeing et al. reference, Layer A) |
 
 Under the default `reference="within_city"` the walkability kernel needs no benchmark — it z-scores against this city's own sample-point mean/sd. The optional `benchmark` input is read only under `reference="benchmark"`: the `benchmark` feature_type is a synthetic single-feature row created at app init from the bundled `data_source` row with `integration_role='reference_benchmark'`, carrying mean/sd per component as observations.
 

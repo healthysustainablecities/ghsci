@@ -173,7 +173,7 @@ def sp_daily_living_score(
         "Sum of z-scores of three components (pop_density + "
         "intersection_density + daily_living). Published default "
         "``within_city``: z vs THIS city's own sample-point mean/sd. "
-        "``benchmark`` (opt-in): z vs the bundled 25-city Liu et al. (Lancet "
+        "``benchmark`` (opt-in): z vs the bundled 25-city Boeing et al. (Lancet "
         "Global Health 2022) reference, read as observations on a singleton "
         "'benchmark' feature."
     ),

@@ -157,13 +157,13 @@ expected city-walkability number for the synthetic test region
 
 ### Slice 10.5 — Reference benchmark (z-score reference data)
 
-**Scope.** Bundle the 25-city Liu et al. mean/sd reference data so
+**Scope.** Bundle the 25-city mean/sd reference data so
 `walkability_index` (indicator 3.3) has its z-score reference.
 
 - New `data_source` row at app init with
   `integration_role="reference_benchmark"`,
-  `provider="ghsci_25city"`, citation citing Liu et al.
-  *Lancet Global Health* 2022.
+  `provider="ghsci_25city"`, citation citing Boeing et al.
+  *Lancet Global Health* 2022, DOI `10.1016/S2214-109X(22)00072-9`.
 - Synthetic `feature_type="benchmark"` with one feature row,
   carrying observations:
   - `walkability_z_reference_pop_density_mean`
@@ -172,11 +172,9 @@ expected city-walkability number for the synthetic test region
   - `walkability_z_reference_intersection_density_sd`
   - `walkability_z_reference_daily_living_mean`
   - `walkability_z_reference_daily_living_sd`
-- Values from the published 25-city paper (cited in the bundled
-  YAML).
-- Operator override per-project via `ProjectConfig.benchmark_overrides`
-  for studies that want a different reference (e.g., regional vs
-  global comparison).
+- Values copied verbatim from legacy GHSCI's `indicators.yml`
+  (`report.walkability.ghscic_reference`), the 25-city analysis of
+  21 June 2021 (provenance in the bundled YAML).
 
 Files:
 - `src/ghsci/loaders/data/walkability_benchmark_25city.yaml`

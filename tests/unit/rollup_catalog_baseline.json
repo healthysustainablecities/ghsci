@@ -1594,7 +1594,7 @@
       "applies_to": [],
       "category": "walkability",
       "computation_kind": "composite",
-      "description": "Sum of z-scores of three components (pop_density + intersection_density + daily_living). Published default ``within_city``: z vs THIS city's own sample-point mean/sd. ``benchmark`` (opt-in): z vs the bundled 25-city Liu et al. (Lancet Global Health 2022) reference, read as observations on a singleton 'benchmark' feature.",
+      "description": "Sum of z-scores of three components (pop_density + intersection_density + daily_living). Published default ``within_city``: z vs THIS city's own sample-point mean/sd. ``benchmark`` (opt-in): z vs the bundled 25-city Boeing et al. (Lancet Global Health 2022) reference, read as observations on a singleton 'benchmark' feature.",
       "materializations_json": {
         "kinds": []
       },
@@ -1602,7 +1602,7 @@
       "name": "Sample-point walkability index (z-score sum)",
       "parameters_json": {
         "additionalProperties": false,
-        "description": "Walkability z-score-sum parameters (Family 3.3).\n\n``component_aliases`` is the explicit boundary between catalog\ncomponent names (matching the keys inside the benchmark\nobservation's ``value_json`` \u2014 e.g. \"pop_density\") and the\nper-decorator input aliases (carrying the kernel's\nIndicatorResultInput rows). The kernel reads benchmark stats\nby component name and reads values from\n``input_rows_by_alias[component_aliases[component]]``.\n\nDefaults match the legacy GHSCI v0 walkability index components:\n``pop_density``, ``intersection_density``, ``daily_living``;\neach maps to its same-named decorator alias.\n\n``reference`` selects the z-score reference: ``\"within_city\"`` (the\n**published GHSCI / legacy v0 method**, the default \u2014 z vs THIS city's own\nsample-point mean/sd; no benchmark observation read) or ``\"benchmark\"`` (z\nvs the bundled 25-city Liu et al. benchmark observation, enabling cross-city\ncomparison \u2014 opt-in).",
+        "description": "Walkability z-score-sum parameters (Family 3.3).\n\n``component_aliases`` is the explicit boundary between catalog\ncomponent names (matching the keys inside the benchmark\nobservation's ``value_json`` \u2014 e.g. \"pop_density\") and the\nper-decorator input aliases (carrying the kernel's\nIndicatorResultInput rows). The kernel reads benchmark stats\nby component name and reads values from\n``input_rows_by_alias[component_aliases[component]]``.\n\nDefaults match the legacy GHSCI v0 walkability index components:\n``pop_density``, ``intersection_density``, ``daily_living``;\neach maps to its same-named decorator alias.\n\n``reference`` selects the z-score reference: ``\"within_city\"`` (the\n**published GHSCI / legacy v0 method**, the default \u2014 z vs THIS city's own\nsample-point mean/sd; no benchmark observation read) or ``\"benchmark\"`` (z\nvs the bundled 25-city Boeing et al. benchmark observation, enabling cross-city\ncomparison \u2014 opt-in).",
         "properties": {
           "component_aliases": {
             "additionalProperties": {
