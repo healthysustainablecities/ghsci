@@ -191,3 +191,16 @@ on the big volume (`deploy/install-ci-runner.sh`). Timing judgements left the PR
 path for that reason — a ratio measured beside two other runners measures them —
 and the PR timing gate had in any case never run on the self-hosted runner.
 Indicator timing is nightly's; PRs keep the machine-independent correctness half.
+
+## Amendment — 2026-10-08: no automatic timing gate; CI uses the host's Node
+
+**Timing.** The nightly indicator-timing gate is removed. It compared wall time
+with the previous night on this shared box and failed at 2.26× on contention
+alone, the noise the 2026-10-05 amendment already predicted for PRs. Every
+other red in nightly was then ignored along with it. Correctness at city scale
+stays certified on every PR (`indicator-cert`). Timing is measured deliberately,
+when a change means to move it, with `make test-perf-certify-compare`
+(docs/architecture/BENCHMARKS.md).
+
+**Node.** CI uses the host's Node instead of `actions/setup-node`: CI runs on the
+machine that builds the release, so it now tests the binary that ships.

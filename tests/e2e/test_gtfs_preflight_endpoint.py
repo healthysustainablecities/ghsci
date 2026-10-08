@@ -343,11 +343,12 @@ def test_verified_discovery_allows_country_mismatch_when_preflight_proves_aoi_se
 def test_verified_discovery_fetches_candidates_concurrently(
     client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Six slow candidates finish in about one candidate's time, in input order.
+    """All six candidates are fetched at the same time, and come back in input order.
 
-    The wall-clock assertion is the point: serially this is 6 x 0.3s, and the
-    bound is set well under that (and well over one round) so it fails on a
-    regression to a serial loop without flaking on a loaded machine.
+    Proven with a rendezvous, not a stopwatch: every stubbed download waits at a
+    barrier until all six are in flight, so a serial (or narrower) pool can never
+    get past it. The old wall-clock bound (6 x 0.3s in under 1s) failed on the
+    shared CI host whenever the machine was busy, while the code was correct.
     """
     feed = tmp_path / "feed.zip"
     _write_feed(feed, stop_lat=45.07, stop_lon=7.68)
@@ -370,25 +371,19 @@ def test_verified_discovery_fetches_candidates_concurrently(
         ],
     )
 
-    concurrent = 0
-    peak = 0
-    guard = threading.Lock()
+    # The timeout only bounds a deadlock; it is not a performance budget.
+    all_in_flight = threading.Barrier(len(ids), timeout=30)
+    serialised: list[str] = []
 
-    def slow_fetch(spec: GtfsFetchSpec, *args: object, **kwargs: object) -> Path:
-        nonlocal concurrent, peak
-        with guard:
-            concurrent += 1
-            peak = max(peak, concurrent)
+    def rendezvous_fetch(spec: GtfsFetchSpec, *args: object, **kwargs: object) -> Path:
         try:
-            time.sleep(0.3)
-            return feed
-        finally:
-            with guard:
-                concurrent -= 1
+            all_in_flight.wait()
+        except threading.BrokenBarrierError:
+            serialised.append(spec.feed_id)
+        return feed
 
-    monkeypatch.setattr(_gtfs_fetch, "fetch_feed", slow_fetch)
+    monkeypatch.setattr(_gtfs_fetch, "fetch_feed", rendezvous_fetch)
 
-    started = time.perf_counter()
     resp = client.post(
         "/api/v1/gtfs/discover-verified",
         json={
@@ -398,12 +393,12 @@ def test_verified_discovery_fetches_candidates_concurrently(
             "country_code": "IT",
         },
     )
-    elapsed = time.perf_counter() - started
 
     assert resp.status_code == 200, resp.text
     body = resp.json()
-    assert peak > 1, f"downloads never overlapped (peak concurrency {peak})"
-    assert elapsed < 1.0, f"6 x 0.3s downloads took {elapsed:.2f}s — still serial?"
+    assert not serialised, (
+        f"downloads did not all run at once — {sorted(serialised)} gave up waiting"
+    )
     # Every feed is identical, so the sort is a no-op and input order survives.
     assert [f["id"] for f in body["feeds"]] == ids
 
