@@ -236,16 +236,6 @@ def _edge_traversal(edge_index: _EdgeIndex, i: int) -> tuple[bool, bool]:
     return True, True
 
 
-def _unit_scale(routing_length: float, planar_length: float) -> float:
-    """``routing_length / planar_length`` with the degenerate cases pinned to
-    1.0: a zero/missing routing length (loop or synthetic edge) or a zero
-    planar length has no meaningful ratio, and 1.0 keeps that edge's offsets
-    in their planar metric rather than blowing them up or zeroing them."""
-    if routing_length > 0.0 and planar_length > 0.0:
-        return routing_length / planar_length
-    return 1.0
-
-
 def _build_edge_index_tables(
     tables: Any,
     nid_to_idx: dict[Any, int],

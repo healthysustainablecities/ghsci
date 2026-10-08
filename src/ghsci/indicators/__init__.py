@@ -31,10 +31,6 @@ from ghsci.indicators.idl import (
     ObservationInput,
     ParameterInput,
 )
-from ghsci.indicators.materialization import (
-    IndicatorMaterializationKey,
-    IndicatorMaterializationKind,
-)
 from ghsci.indicators.registry import IndicatorRegistry, indicator_registry
 from ghsci.indicators.worker import IndicatorWorker, IndicatorWorkerError
 
@@ -43,8 +39,6 @@ __all__ = [
     "FeatureInput",
     "IndicatorContext",
     "IndicatorDefinitionError",
-    "IndicatorMaterializationKey",
-    "IndicatorMaterializationKind",
     "IndicatorRegistry",
     "IndicatorResultInput",
     "IndicatorResultRow",

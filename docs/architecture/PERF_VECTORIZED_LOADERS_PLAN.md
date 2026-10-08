@@ -104,7 +104,9 @@ row-major order — vectorized as `argmax` over the offending mask per stripe,
 stripes already walk top-to-bottom, so determinism is preserved and tested.
 
 **D8 — raster-native population as a consumer API, not a loader rewrite.**
-New `ghsci/spatial/population_surface.py`: `PopulationSurface(cog_path)` with
+*Not adopted; removed:* no consumer ever adopted it (see P6), so the module and
+its gates were deleted in the 2026-10 dead-code sweep. The original sketch:
+`ghsci/spatial/population_surface.py`: `PopulationSurface(cog_path)` with
 `values_at(points_4326) -> ndarray` and
 `regional_total(region_4326, fractional=True) -> float` (the bench
 `proto_raster_native` hardened: window-batched reads for huge AOIs, exact
@@ -171,7 +173,7 @@ that never opted in.
 stage-1 and stage-2 runs of the same project; RSS gate (< 4 GB Melbourne-scale
 synthetic); e2e suite green.
 
-**P6 — raster-native population consumers (D8). [DONE]**
+**P6 — raster-native population consumers (D8). [DONE; module removed 2026-10, never adopted]**
 *Deviation from the original D8 sketch:* the sample-point loader was NOT
 rewired to stamp ``cell_population`` from the COG — after P5 the stamp costs
 one dict lookup per point, so rewiring adds a second population source (and a

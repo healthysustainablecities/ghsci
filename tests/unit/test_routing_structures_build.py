@@ -20,10 +20,19 @@ from ghsci.indicators.builtins._accessibility_core import (
     _build_edge_index_tables,
     _build_rx_network_tables,
     _EdgeIndex,
-    _unit_scale,
 )
 
 pytestmark = pytest.mark.unit
+
+
+def _unit_scale(routing_length: float, planar_length: float) -> float:
+    """``routing_length / planar_length`` with the degenerate cases pinned to
+    1.0: a zero/missing routing length (loop or synthetic edge) or a zero
+    planar length has no meaningful ratio, and 1.0 keeps that edge's offsets
+    in their planar metric rather than blowing them up or zeroing them."""
+    if routing_length > 0.0 and planar_length > 0.0:
+        return routing_length / planar_length
+    return 1.0
 
 
 def _rx_tables_loop(

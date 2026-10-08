@@ -20,7 +20,6 @@ from ghsci.indicators.builtins._accessibility_core import (
     _batch_nearest_distance,
     _EdgeIndex,
     _snap_points_to_edges,
-    _unit_scale,
     connect_points_to_network,
     distance_from_network_location,
 )
@@ -46,12 +45,6 @@ def _toy_index() -> _EdgeIndex:
         lengths=[10.0],
         scales=[1.1],
     )
-
-
-def test_unit_scale_pins_degenerate_ratios_to_one() -> None:
-    assert _unit_scale(11.0, 10.0) == pytest.approx(1.1)
-    assert _unit_scale(0.0, 10.0) == 1.0
-    assert _unit_scale(11.0, 0.0) == 1.0
 
 
 def test_destination_snap_v0_is_unchanged_and_v1_is_symmetric_and_scaled() -> None:

@@ -65,7 +65,7 @@ Five invariants, binding on every future PR:
 
 3. **Rasters stay file- and object-store-based in both editions. PostGIS raster is
    not adopted.** Rasters are already handled outside the database — `rasterio` +
-   `exactextract`, zonal statistics in `spatial/population_surface.py` — and the
+   `exactextract` zonal statistics in the raster loaders — and the
    cloud design keeps them as artifacts in object storage. In-database rasters
    would bloat the database, complicate backup, lose to `exactextract` on the one
    operation performed, and — decisively — create a capability the individual
