@@ -64,7 +64,6 @@ The v1 inventory splits into two tiers (per [`02_DATABASE_ARCHITECTURE.md`](02_D
 - `DatasetPresetRepository` — read-only over `catalog.dataset_preset` (the Layer A reference catalog of selectable preset templates per [`04_CONFIGURATION_MANAGEMENT.md`](04_CONFIGURATION_MANAGEMENT.md)).
 - `SourceCatalogRepository` — `catalog.data_source` (registered sources, with structured metadata that reports read directly).
 - `IngestionRunRepository` — `catalog.ingestion_run` lifecycle.
-- `IngestionQuarantineRepository` — `catalog.ingestion_quarantine` reads (replays from quarantine; surfaces per-run quarantine summaries to the API). Writes to quarantine happen inside `IngestionRunRepository.complete_ingestion_run` so they share a transaction with the run state update.
 - `FileAssetRepository` — `catalog.file_asset` (Raw, Standardized, materialization, report assets).
 - `FeatureTypeRepository` — `curated.feature_type` registry (idempotent on `type_slug`). Owned separately from `FeatureRepository` because the type registry is upserted at loader-startup time, distinct from feature-row writes.
 - `FeatureRepository` — `curated.feature` writes + scenario-aware reads.
@@ -131,7 +130,6 @@ Examples:
 - `list_current_observations(*, attribute_key, feature_type_slug, scenario_id=None, limit=None, cursor=None)` — paginated, scenario-aware reads of current observations.
 - `IndicatorCatalogRepository.sync(manifest)` — atomic upsert of `indicator_definition` / `_input` / `_dependency` rows; idempotent on `manifest_hash`.
 - `write_indicator_results(...)`
-- `list_quarantine_records(*, ingestion_run_id, error_code=None, limit=None, cursor=None)` — paginated reads from `catalog.ingestion_quarantine` for the API's `/runs/{run_id}/quarantine` endpoint.
 
 ## Storage manager
 

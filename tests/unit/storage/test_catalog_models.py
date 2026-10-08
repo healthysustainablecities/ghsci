@@ -15,7 +15,6 @@ from ghsci.storage.ids import (
     FileAssetId,
     IngestionRunId,
     ProjectId,
-    QuarantineRowId,
     RunId,
 )
 from ghsci.storage.interfaces import (
@@ -23,8 +22,6 @@ from ghsci.storage.interfaces import (
     DataSourceRow,
     FileAssetRow,
     IngestionRunRow,
-    QuarantineRow,
-    QuarantineSummary,
 )
 
 
@@ -69,17 +66,6 @@ def _ingestion_run_row() -> IngestionRunRow:
     )
 
 
-def _quarantine_row() -> QuarantineRow:
-    return QuarantineRow(
-        id=QuarantineRowId(uuid4()),
-        ingestion_run_id=IngestionRunId(uuid4()),
-        record_kind="feature",
-        error_code="geometry_invalid",
-        error_detail="self-intersecting polygon",
-        created_at=_NOW,
-    )
-
-
 def _file_asset_row() -> FileAssetRow:
     return FileAssetRow(
         id=FileAssetId(uuid4()),
@@ -100,7 +86,6 @@ def _file_asset_row() -> FileAssetRow:
     [
         (_data_source_row, DataSourceRow),
         (_ingestion_run_row, IngestionRunRow),
-        (_quarantine_row, QuarantineRow),
         (_file_asset_row, FileAssetRow),
     ],
 )
@@ -108,17 +93,6 @@ def test_catalog_row_json_round_trip(factory: Any, cls: type[BaseModel]) -> None
     row = factory()
     rebuilt = _round_trip(row, cls)
     assert rebuilt == row
-
-
-@pytest.mark.unit
-@pytest.mark.unit
-def test_quarantine_summary_round_trip() -> None:
-    summary = QuarantineSummary(
-        ingestion_run_id=IngestionRunId(uuid4()),
-        total_records=42,
-        by_error_code={"geometry_invalid": 30, "crs_mismatch": 12},
-    )
-    assert _round_trip(summary, QuarantineSummary) == summary
 
 
 @pytest.mark.unit
@@ -135,14 +109,6 @@ def test_ingestion_run_status_is_closed_enum() -> None:
     payload["status"] = "ghosted"
     with pytest.raises(ValidationError, match="status"):
         IngestionRunRow.model_validate(payload)
-
-
-@pytest.mark.unit
-def test_quarantine_error_code_is_closed_enum() -> None:
-    payload = _quarantine_row().model_dump(mode="json")
-    payload["error_code"] = "definitely_not_a_real_code"
-    with pytest.raises(ValidationError, match="error_code"):
-        QuarantineRow.model_validate(payload)
 
 
 @pytest.mark.unit

@@ -56,13 +56,6 @@ from ghsci.storage.interfaces.indicator_result import (
     IndicatorResultSetRow,
     IndicatorRunStatus,
 )
-from ghsci.storage.interfaces.ingestion_quarantine import (
-    IngestionQuarantineRepository,
-    QuarantineErrorCode,
-    QuarantineRecordKind,
-    QuarantineRow,
-    QuarantineSummary,
-)
 from ghsci.storage.interfaces.ingestion_run import (
     IngestionRunRepository,
     IngestionRunRow,
@@ -145,7 +138,6 @@ __all__ = [
     "IndicatorResultSetRow",
     "IndicatorRunStatus",
     "IndicatorStatus",
-    "IngestionQuarantineRepository",
     "IngestionRunRepository",
     "IngestionRunRow",
     "IngestionStatus",
@@ -163,10 +155,6 @@ __all__ = [
     "ProjectLayersManifestRepository",
     "ProjectRecord",
     "QualityFlag",
-    "QuarantineErrorCode",
-    "QuarantineRecordKind",
-    "QuarantineRow",
-    "QuarantineSummary",
     "RawDirectedNetwork",
     "RelationshipKind",
     "RelationshipMetric",

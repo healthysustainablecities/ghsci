@@ -1032,15 +1032,9 @@ class LoaderRunner:
         ``ExpectationSuiteFailed`` with a context dict that surfaces
         the offending counts.
 
-        v1 ships suite-level checks only; per-record quarantine
-        routing is the loader's responsibility (the loader catches
-        bad-record errors, builds ``QuarantineWrite`` rows, and
-        calls the project backend's ``ingestion_quarantine``
-        repository directly inside its ``derive`` / ``to_curated``
-        method). Slice 7 adds the write surface; loader-side
-        per-record routing is layered in as each loader needs it
-        (slice 5's ``RasterGridLoader`` skip-on-unknown-cell-ref is the
-        first candidate).
+        v1 ships suite-level checks only; per-record quarantine routing
+        is not built (the ``catalog.ingestion_quarantine`` table exists,
+        nothing writes it).
         """
         # Empty output is reported for EVERY loader, before and independent of
         # the declared minimums. Several loaders declare

@@ -82,7 +82,6 @@ if TYPE_CHECKING:
         FileAssetRepository,
         IndicatorCatalogRepository,
         IndicatorResultRepository,
-        IngestionQuarantineRepository,
         IngestionRunRepository,
         ObservationRepository,
         ProjectConfigRepository,
@@ -119,7 +118,6 @@ def _resolve_project_path(deployment: DeploymentConfig, project_id: ProjectId) -
 _PROJECT_PORT_NAMES: tuple[str, ...] = (
     "source_catalog",
     "ingestion_run",
-    "ingestion_quarantine",
     "file_asset",
     "feature_type",
     "feature",
@@ -158,7 +156,7 @@ def _refuse_two_current_cells_per_key(con: Any) -> None:
 class DuckdbProjectBackend:
     """Per-project DuckDB handle.
 
-    All 15 per-project ports ship real DuckDB adapters as of M4 slice 7.
+    Every per-project port ships a real DuckDB adapter.
     Each port is wired explicitly so a Protocol drift between this
     surface and ``ghsci.storage.interfaces`` fails the contract tests.
     """
@@ -207,9 +205,6 @@ class DuckdbProjectBackend:
         from ghsci.storage.duckdb.indicator_result import (
             DuckdbIndicatorResultRepository,
         )
-        from ghsci.storage.duckdb.ingestion_quarantine import (
-            DuckdbIngestionQuarantineRepository,
-        )
         from ghsci.storage.duckdb.ingestion_run import DuckdbIngestionRunRepository
         from ghsci.storage.duckdb.loader_manifest import (
             DuckdbLoaderManifestRepository,
@@ -227,9 +222,6 @@ class DuckdbProjectBackend:
         )
         self.ingestion_run: IngestionRunRepository = DuckdbIngestionRunRepository(
             connection
-        )
-        self.ingestion_quarantine: IngestionQuarantineRepository = (
-            DuckdbIngestionQuarantineRepository(connection)
         )
         self.file_asset: FileAssetRepository = DuckdbFileAssetRepository(connection)
         self.feature_type: FeatureTypeRepository = DuckdbFeatureTypeRepository(

@@ -44,9 +44,6 @@ from ghsci.storage.interfaces.incident import (
 )
 from ghsci.storage.interfaces.indicator_catalog import IndicatorCatalogRepository
 from ghsci.storage.interfaces.indicator_result import IndicatorResultRepository
-from ghsci.storage.interfaces.ingestion_quarantine import (
-    IngestionQuarantineRepository,
-)
 from ghsci.storage.interfaces.ingestion_run import IngestionRunRepository
 from ghsci.storage.interfaces.observation import ObservationRepository
 from ghsci.storage.interfaces.phase_output_marker import (
@@ -76,7 +73,7 @@ from ghsci.storage.interfaces.task import (
 
 
 class ProjectBackend(Protocol):
-    """Per-project handle: the 15 curated/catalog/serving repository ports plus
+    """Per-project handle: the curated/catalog/serving repository ports plus
     the curated-write entrypoint (the Unit-of-Work boundary for one loader step).
 
     ``apply_curated_write_batch`` is the transactional write seam — features,
@@ -110,7 +107,6 @@ class ProjectBackend(Protocol):
 
     source_catalog: SourceCatalogRepository
     ingestion_run: IngestionRunRepository
-    ingestion_quarantine: IngestionQuarantineRepository
     file_asset: FileAssetRepository
     feature_type: FeatureTypeRepository
     feature: FeatureRepository

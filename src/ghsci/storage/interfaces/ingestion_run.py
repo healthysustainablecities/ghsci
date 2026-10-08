@@ -79,12 +79,7 @@ class IngestionRunRepository(Protocol):
         details_json: dict[str, Any] | None = None,
         error: str | None = None,
     ) -> IngestionRunRow:
-        """Atomically transition the row out of ``running``.
-
-        Quarantine writes happen inside the same transaction (per
-        the architecture doc) so a failed promote leaves the run
-        and quarantine rows mutually consistent.
-        """
+        """Atomically transition the row out of ``running``."""
 
     def get(self, run_id: IngestionRunId) -> IngestionRunRow:
         """Single-row fetch. Raises ``NotFoundError``."""

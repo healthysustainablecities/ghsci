@@ -2,20 +2,20 @@
 
 Exercises the DuckDB backend — the single v1 persistence implementation
 (``docs/adr/0001-eliminate-in-memory-storage-adapter.md``).
-The 16 v1 repository ports split into two tiers per
+The v1 repository ports split into two tiers per
 ``02_DATABASE_ARCHITECTURE.md``:
 
 - **Global tier** (1 port): ``project_config`` — projects +
   project_config_snapshot live in the global DB.
-- **Per-project tier** (15 ports): ``catalog.*`` / ``curated.*`` /
+- **Per-project tier**: ``catalog.*`` / ``curated.*`` /
   ``serving.*`` — one DB per project; the storage manager hands out
   a project-scoped handle.
 
 Every Protocol method has a **surface check** here: the backend
 exposes the method as a callable bound attribute. Behavioral tests
 live in port-specific contract files (e.g. ``test_scenario_contract``,
-``test_feature_observation_contract``). All 16 ports have real
-adapters as of M4 slice 7.
+``test_feature_observation_contract``). Every port has a real
+adapter.
 """
 
 from __future__ import annotations
@@ -33,7 +33,6 @@ from ghsci.storage.interfaces import (
     FileAssetRepository,
     IndicatorCatalogRepository,
     IndicatorResultRepository,
-    IngestionQuarantineRepository,
     IngestionRunRepository,
     ObservationRepository,
     ProjectConfigRepository,
@@ -50,7 +49,6 @@ GLOBAL_PORT_PROTOCOLS: dict[str, type] = {
 PROJECT_PORT_PROTOCOLS: dict[str, type] = {
     "source_catalog": SourceCatalogRepository,
     "ingestion_run": IngestionRunRepository,
-    "ingestion_quarantine": IngestionQuarantineRepository,
     "file_asset": FileAssetRepository,
     "feature_type": FeatureTypeRepository,
     "feature": FeatureRepository,

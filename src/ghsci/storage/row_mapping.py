@@ -40,7 +40,6 @@ from ghsci.storage.ids import (
     IngestionRunId,
     ObservationId,
     ProjectId,
-    QuarantineRowId,
     RelationshipId,
     ReportRunId,
     RunId,
@@ -63,7 +62,6 @@ from ghsci.storage.interfaces.indicator_result import (
     IndicatorResultRow,
     IndicatorResultSetRow,
 )
-from ghsci.storage.interfaces.ingestion_quarantine import QuarantineRow
 from ghsci.storage.interfaces.ingestion_run import IngestionRunRow
 from ghsci.storage.interfaces.observation import ObservationRow
 from ghsci.storage.interfaces.phase_output_marker import PhaseOutputMarker
@@ -211,21 +209,6 @@ def data_source_row(d: Row, *, json_of: JsonOf) -> DataSourceRow:
         storage_uri=d["storage_uri"],
         expected_update_frequency=d["expected_update_frequency"],
         notes_json=dict(json_of(d["notes_json"], {})),
-        created_at=d["created_at"],
-    )
-
-
-def quarantine_row(d: Row, *, json_of: JsonOf) -> QuarantineRow:
-    return QuarantineRow(
-        id=QuarantineRowId(d["id"]),
-        ingestion_run_id=IngestionRunId(d["ingestion_run_id"]),
-        record_kind=d["record_kind"],
-        target_feature_type_slug=d["target_feature_type_slug"],
-        target_attribute_key=d["target_attribute_key"],
-        payload_json=json_of(d["payload_json"], None),
-        error_code=d["error_code"],
-        error_detail=d["error_detail"],
-        expectation_id=d["expectation_id"],
         created_at=d["created_at"],
     )
 
@@ -532,7 +515,6 @@ __all__ = [
     "ingestion_run_row",
     "observation_row",
     "phase_output_marker_row",
-    "quarantine_row",
     "relationship_row",
     "run_row",
     "scenario_delta_row",
