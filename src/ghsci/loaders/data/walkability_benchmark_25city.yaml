@@ -1,47 +1,43 @@
-# Walkability z-score reference benchmark (Layer A bundled).
+# 25-city reference values (Layer A bundled).
 #
-# Used by ``sp_walkability_index`` (Family 3.3, M10.4c) to z-score
-# the three walkability components against a fixed reference. The
-# reference is the 25-city pooled mean and standard deviation
-# published in:
+# Every value in this file is copied verbatim from legacy GHSCI
+# (global-indicators main @ 08f9614e,
+# process/configuration/templates/indicators.yml, ``report:`` block).
+# Legacy carries them as hand-typed constants. They are kept here as
+# reference values and are never recomputed.
 #
-#   Liu S, et al. "Built environment and physical activity in 25
-#   cities." *Lancet Global Health* 2022, 10(7): e974–e985.
-#   https://doi.org/10.1016/S2214-109X(22)00220-7
+# - ``components``: the walkability z-score reference used by
+#   ``sp_walkability_index`` (Family 3.3, M10.4c). Legacy's comment
+#   dates them to the 25-city analysis of 21 June 2021, published in
+#   the Lancet Global Health series on urban design, transport and
+#   health.
+# - ``access_reference``, ``thresholds``, ``walkability_median``: the
+#   comparison values printed in legacy's spatial report (access-profile
+#   chart, threshold maps, walkability above the 25-city median). Legacy
+#   gives no per-value source; the report cites the two studies below.
 #
-# Provider:    ghsci_25city
-# License:     CC-BY-4.0 (Lancet Open Access; underlying data
-#              licensed per the source-by-source attribution table
-#              in the paper's supplementary material)
-# Citation:    Liu et al. 2022 (DOI above)
+#   Boeing G, Higgs C, Liu S, et al. Using open data and open-source
+#   software to develop spatial indicators of urban design and transport
+#   features for achieving healthy and sustainable cities. Lancet Glob
+#   Health 2022;10(6):e907-e918. doi:10.1016/S2214-109X(22)00072-9
 #
-# These values are the v1 baseline. Operators may override per
-# project via ``ProjectConfig.benchmark_overrides`` (e.g. for
-# regional-pool comparisons or city-vs-city normalization).
-#
-# IMPORTANT: the means/sds below approximate the published 25-city
-# distributions. Replace with exact values from the paper's
-# supplementary table when refreshing this file. Until the
-# refresh, the structure + magnitudes are accurate enough for
-# the indicator to compute non-degenerate z-scores; the precision
-# of individual indicator values depends on this fidelity.
+#   Cerin E, Sallis JF, Salvo D, et al. Determining thresholds for
+#   spatial urban design and transport features that support walking to
+#   create healthy and sustainable cities: findings from the IPEN Adult
+#   study. Lancet Glob Health 2022;10(6):e895-e906.
+#   doi:10.1016/S2214-109X(22)00068-7
 
 provider: ghsci_25city
 license: CC-BY-4.0
 citation: >-
-  Liu S et al. (2022). Built environment and physical activity in
-  25 cities. Lancet Global Health 10(7): e974-e985.
-  doi:10.1016/S2214-109X(22)00220-7
+  Boeing G, Higgs C, Liu S, et al. (2022). Using open data and
+  open-source software to develop spatial indicators of urban design
+  and transport features for achieving healthy and sustainable cities.
+  Lancet Global Health 10(6): e907-e918.
+  doi:10.1016/S2214-109X(22)00072-9
 
-# Machine-readable precision marker. These values were sourced
-# directly from the legacy GHSCI v0 reference configuration
-# (process/configuration/templates/indicators.yml under
-# `report.walkability.ghscic_reference`), which carries the
-# 25-city analysis dated 21 June 2021 used by the Lancet Global
-# Health series on Urban Design, Transport and Health (Liu et al.
-# 2022). Operators may override per project via
-# ProjectConfig.benchmark_overrides for regional pools or
-# alternative reference sets.
+# Machine-readable precision marker for ``components``: the values are
+# legacy's own (indicators.yml:186-189), not approximations.
 precision: exact
 
 components:
@@ -60,3 +56,26 @@ components:
     # and sd from the 25-city analysis).
     mean: 1.028
     sd: 0.915
+
+# 25-city p25 / p50 / p75 of the population share with access within
+# 500 m, per city-level indicator (indicators.yml:134-170,
+# ``ghscic_reference``). Units: percent (0-100).
+access_reference:
+  pop_pct_access_500m_fresh_food_market_score: {p25: 19.66, p50: 35.18, p75: 50.65}
+  pop_pct_access_500m_convenience_score: {p25: 28.66, p50: 40.09, p75: 48.15}
+  pop_pct_access_500m_public_open_space_any_score: {p25: 59.22, p50: 84.94, p75: 90.07}
+  pop_pct_access_500m_public_open_space_large_score: {p25: 24.60, p50: 46.75, p75: 62.81}
+  pop_pct_access_500m_pt_any_score: {p25: 63.15, p50: 86.45, p75: 91.40}
+  pop_pct_access_500m_pt_gtfs_freq_20_score: {p25: 38.71, p50: 56.71, p75: 76.16}
+
+# Neighbourhood thresholds for an 80% probability of any walking for
+# transport (indicators.yml:171-183; Cerin et al. 2022). Keyed by the
+# grid indicator they apply to. Legacy also sets ``scale: log``, which
+# its plotting code never uses, so it is not carried.
+thresholds:
+  local_nh_population_density: {relationship: ">=", criteria: 5700}
+  local_nh_intersection_density: {relationship: ">=", criteria: 100}
+
+# 25-city median of the all-cities walkability z-score sum
+# (indicators.yml:185, ``ghscic_walkability_reference``).
+walkability_median: -0.447735

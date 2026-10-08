@@ -75,7 +75,7 @@ def test_bundled_yaml_carries_three_components_with_mean_and_sd() -> None:
         assert isinstance(stats["sd"], float)
         assert stats["sd"] > 0  # required by the kernel
     # Bundled values are sourced from the legacy GHSCI v0 25-city
-    # reference (Liu et al. 2022); marked 'exact' so downstream
+    # reference (indicators.yml:186-189); marked 'exact' so downstream
     # consumers can distinguish them from caller overrides.
     assert precision == "exact"
 
