@@ -104,7 +104,7 @@ class PostgresProjectBackend:
             PostgresIndicatorResultRepository(connections, project_id)
         )
         self.serving: ServingRepository = PostgresServingRepository(
-            connections, project_id, feature_repo=self.feature
+            connections, project_id
         )
 
     @property

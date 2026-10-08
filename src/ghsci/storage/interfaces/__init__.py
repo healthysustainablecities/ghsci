@@ -95,8 +95,6 @@ from ghsci.storage.interfaces.scenario import (
 )
 from ghsci.storage.interfaces.serving import (
     ServingComparisonRow,
-    ServingFeatureRow,
-    ServingIndicatorResultRow,
     ServingRepository,
 )
 from ghsci.storage.interfaces.source_catalog import (
@@ -166,8 +164,6 @@ __all__ = [
     "ScenarioDelta",
     "ScenarioRepository",
     "ServingComparisonRow",
-    "ServingFeatureRow",
-    "ServingIndicatorResultRow",
     "ServingRepository",
     "SnapshotSource",
     "SourceCatalogRepository",

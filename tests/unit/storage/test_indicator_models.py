@@ -27,8 +27,6 @@ from ghsci.storage.interfaces import (
     Scenario,
     ScenarioDelta,
     ServingComparisonRow,
-    ServingFeatureRow,
-    ServingIndicatorResultRow,
 )
 from ghsci.storage.interfaces.scenario import SCENARIO_CHAIN_MAX_DEPTH
 
@@ -172,19 +170,6 @@ def test_catalog_manifest_round_trip() -> None:
 
 @pytest.mark.unit
 def test_serving_rows_round_trip() -> None:
-    feature = ServingFeatureRow(
-        feature_id=FeatureId(uuid4()),
-        type_slug="grid_cell",
-        geometry_wkb_hex="0103000000",
-    )
-    result = ServingIndicatorResultRow(
-        feature_id=FeatureId(uuid4()),
-        indicator_slug="population_per_sqkm",
-        result_set_id=IndicatorResultSetId(uuid4()),
-        network_mode="walking",
-        value_numeric=1.0,
-        computed_at=_NOW,
-    )
     compare = ServingComparisonRow(
         feature_id=FeatureId(uuid4()),
         indicator_slug="population_per_sqkm",
@@ -193,8 +178,6 @@ def test_serving_rows_round_trip() -> None:
         delta_numeric=0.5,
         scenario_id=ScenarioId(uuid4()),
     )
-    assert _round_trip(feature, ServingFeatureRow) == feature
-    assert _round_trip(result, ServingIndicatorResultRow) == result
     assert _round_trip(compare, ServingComparisonRow) == compare
 
 
