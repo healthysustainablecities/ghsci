@@ -130,6 +130,18 @@ export function failurePresentation(step: FailedStep): FailurePresentation {
 		};
 	}
 
+	if (step.error_subtype === 'no_schedulable_indicators') {
+		return {
+			title: 'No indicator can be computed',
+			message:
+				'No indicator is set to be computed, or the ones that are need data this project does not have (public transport, for instance). Under Indicators, choose at least one indicator to compute, then run the analysis again.',
+			action: 'settings',
+			showRetry: false,
+			showRebuild: false,
+			settings: { section: 'indicators', label: 'Edit indicators' }
+		};
+	}
+
 	if (step.error_subtype === 'metric_crs_invalid') {
 		return {
 			title: 'The map projection does not fit this study area',

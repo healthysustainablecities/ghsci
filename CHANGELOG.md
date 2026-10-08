@@ -10,6 +10,11 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
+- An indicator run with nothing to compute (every indicator turned off, or the ones
+  left need data the project does not have) now says so and links to Settings ›
+  Indicators. It used to show "An unexpected error stopped the build." and offer Run
+  again, which fails the same way.
+
 - A run refused for its map projection (in degrees or feet, or made for another part
   of the world) now says so and links to Settings › Region. A run refused before any
   step ran (its configuration checked at launch, or by the worker while preparing)
