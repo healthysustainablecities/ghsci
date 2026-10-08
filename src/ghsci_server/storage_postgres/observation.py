@@ -21,10 +21,6 @@ from typing import Any
 import pyarrow as pa
 from psycopg.types.json import Jsonb
 
-from ghsci.storage._fk import (
-    inactive_feature_ids_error,
-    unknown_feature_ids_error,
-)
 from ghsci.storage.ids import (
     FeatureId,
     ProjectId,
@@ -44,7 +40,13 @@ from ghsci.storage.scenario_overlay import (
 from ghsci_server.storage_postgres._connection import PostgresConnections
 from ghsci_server.storage_postgres._parquet_stream import stream_query_to_parquet
 from ghsci_server.storage_postgres._partitions import analyze_project_partition
-from ghsci_server.storage_postgres._rows import aware_identity, dict_cursor, json_or
+from ghsci_server.storage_postgres._rows import (
+    aware_identity,
+    dict_cursor,
+    feature_types_for_ids,
+    json_or,
+    validate_feature_ids_current,
+)
 from ghsci_server.storage_postgres.input_generation import (
     bump_generations,
     feature_term,
@@ -107,8 +109,11 @@ class PostgresObservationRepository:
         now = datetime.now(UTC)
 
         with self._connections.connection() as conn, conn.transaction():
-            self._validate_features_current(conn, {str(w.feature_id) for w in writes})
-            types = self._feature_types(conn, {str(w.feature_id) for w in writes})
+            feature_ids = {str(w.feature_id) for w in writes}
+            validate_feature_ids_current(
+                conn, self._project_id, feature_ids, entity="observation"
+            )
+            types = feature_types_for_ids(conn, self._project_id, feature_ids)
 
             # An identical current observation is kept, as in the columnar
             # apply: re-issuing it only re-stamped the run that last derived it.
@@ -378,36 +383,6 @@ class PostgresObservationRepository:
         if observation is None or feature is None:
             return None
         return f"generations:observation={observation};feature={feature}"
-
-    def _validate_features_current(self, conn: Any, ids: set[str]) -> None:
-        """Every referenced feature must exist AND be current.
-
-        The foreign key covers existence; it says nothing about currency, and
-        currency is the half that matters — an observation written against a
-        feature an orphaning re-apply just retired would be invisible to every
-        read. So the check stays, and it is the same two typed errors the
-        baseline raises.
-        """
-        if not ids:
-            return
-        rows = conn.execute(
-            "SELECT id, is_current FROM feature WHERE project_id = %s AND id = ANY(%s)",
-            (self._project_id, sorted(ids)),
-        ).fetchall()
-        found = {str(r[0]) for r in rows}
-        missing = ids - found
-        if missing:
-            raise unknown_feature_ids_error("observation", missing)
-        inactive = {str(fid) for fid, is_current in rows if not is_current}
-        if inactive:
-            raise inactive_feature_ids_error("observation", inactive)
-
-    def _feature_types(self, conn: Any, ids: set[str]) -> dict[str, str]:
-        rows = conn.execute(
-            "SELECT id, type_slug FROM feature WHERE project_id = %s AND id = ANY(%s)",
-            (self._project_id, sorted(ids)),
-        ).fetchall()
-        return {str(r[0]): r[1] for r in rows}
 
     def _insert(
         self,

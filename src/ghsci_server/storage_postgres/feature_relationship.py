@@ -21,10 +21,6 @@ from typing import Any
 from psycopg.types.json import Jsonb
 
 from ghsci.storage._closure_read import assert_acyclic_containment
-from ghsci.storage._fk import (
-    inactive_feature_ids_error,
-    unknown_feature_ids_error,
-)
 from ghsci.storage._relationship_validation import reject_self_loop, validate_kind
 from ghsci.storage.ids import (
     FeatureId,
@@ -42,7 +38,13 @@ from ghsci.storage.interfaces.scenario import ScenarioRepository
 from ghsci.storage.row_mapping import relationship_row
 from ghsci.storage.scenario_overlay import apply_relationship_overlay
 from ghsci_server.storage_postgres._connection import PostgresConnections
-from ghsci_server.storage_postgres._rows import aware_identity, dict_cursor, json_or
+from ghsci_server.storage_postgres._rows import (
+    aware_identity,
+    dict_cursor,
+    feature_types_for_ids,
+    json_or,
+    validate_feature_ids_current,
+)
 from ghsci_server.storage_postgres.input_generation import (
     bump_generations,
     feature_term,
@@ -130,9 +132,11 @@ class PostgresFeatureRelationshipRepository:
             endpoints = {str(w.parent_feature_id) for w in writes} | {
                 str(w.child_feature_id) for w in writes
             }
-            self._validate_features_current(conn, endpoints)
-            child_types = self._feature_types(
-                conn, {str(w.child_feature_id) for w in writes}
+            validate_feature_ids_current(
+                conn, self._project_id, endpoints, entity="feature_relationship"
+            )
+            child_types = feature_types_for_ids(
+                conn, self._project_id, {str(w.child_feature_id) for w in writes}
             )
 
             # An edge already current exactly as written is kept, as in the
@@ -566,31 +570,6 @@ class PostgresFeatureRelationshipRepository:
             (self._project_id, kind),
         ).fetchall()
         return {str(child): str(parent) for child, parent in rows}
-
-    def _validate_features_current(self, conn: Any, ids: set[str]) -> None:
-        """Both endpoints must exist AND be current. The foreign keys cover
-        existence; currency is the half they cannot express, and an edge to a
-        just-retired feature is invisible to every read."""
-        if not ids:
-            return
-        rows = conn.execute(
-            "SELECT id, is_current FROM feature WHERE project_id = %s AND id = ANY(%s)",
-            (self._project_id, sorted(ids)),
-        ).fetchall()
-        found = {str(r[0]) for r in rows}
-        missing = ids - found
-        if missing:
-            raise unknown_feature_ids_error("feature_relationship", missing)
-        inactive = {str(fid) for fid, is_current in rows if not is_current}
-        if inactive:
-            raise inactive_feature_ids_error("feature_relationship", inactive)
-
-    def _feature_types(self, conn: Any, ids: set[str]) -> dict[str, str]:
-        rows = conn.execute(
-            "SELECT id, type_slug FROM feature WHERE project_id = %s AND id = ANY(%s)",
-            (self._project_id, sorted(ids)),
-        ).fetchall()
-        return {str(r[0]): r[1] for r in rows}
 
     # -- internals: read ---------------------------------------------
 
