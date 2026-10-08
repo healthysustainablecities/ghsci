@@ -145,3 +145,15 @@ def test_legacy_v4_16_is_legacy_v0_plus_the_rules_aligned_so_far() -> None:
         assert policy.intersection_candidates == "stored_street_count"
     assert resolve_methodology("legacy_v0").region_buffer_quad_segs == 16
     assert resolve_methodology("v1").region_buffer_quad_segs == 16
+
+
+def test_no_policy_row_prunes_or_recounts_without_the_fold() -> None:
+    """Dead ends are dropped from the folded graph and the intersection recount reads
+    its degrees, so neither means anything on ghsci's own bidirectional build."""
+    for version in ("legacy_v0", "v1", "legacy_v4_16"):
+        policy = resolve_methodology(version)
+        folded = policy.network_construction == "legacy_directed_fold"
+        if policy.network_dangle_prune_fraction is not None:
+            assert folded, version
+        if policy.intersection_candidates == "recounted_degree":
+            assert folded, version

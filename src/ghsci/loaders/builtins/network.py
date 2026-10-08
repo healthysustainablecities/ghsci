@@ -27,7 +27,14 @@ from uuid import UUID
 import networkx as nx
 import shapely
 import shapely.wkb
-from pydantic import BaseModel, ConfigDict, PositiveInt, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    PositiveFloat,
+    PositiveInt,
+    model_validator,
+)
 
 from ghsci.domain import NetworkProfile
 from ghsci.loaders import _artifact_cache as ac
@@ -69,6 +76,27 @@ _COLUMNAR_COMPATIBILITY_FAILURES = frozenset(
     {"columnar_backend_unavailable", "columnar_simplifier_unavailable"}
 )
 
+LEGACY_FOLD_VERSION: Literal["legacy-fold-v1"] = "legacy-fold-v1"
+#: The only backend that can build the legacy fold, because the fold is OSMnx's and
+#: networkx's own code. A columnar port certified against it would change this line.
+LEGACY_FOLD_BACKEND: NetworkBuilderBackend = "legacy_osmnx_xml"
+
+
+class LegacyFoldSpec(BaseModel):
+    """Build the network the way legacy GHSCI does (``_03``): read the OSM data as a
+    directed graph, fold it into an undirected one with networkx's ``to_undirected``,
+    and drop short dead-end edges. The fold keeps one edge per street in the direction
+    networkx visited it, and sample points start at an edge's first vertex, so that
+    direction decides where they sit. Resolver-owned from the methodology."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    version: Literal["legacy-fold-v1"] = LEGACY_FOLD_VERSION
+    dangle_prune_m: PositiveFloat | None = None
+    """Drop an edge shorter than this when one of its ends has no other edge, once
+    over the folded graph (legacy: half the sample-point interval). ``None`` = keep
+    every edge."""
+
 
 class NetworkLoaderParams(BaseModel):
     """Validated, reader-independent input for ``NetworkLoader``."""
@@ -92,6 +120,37 @@ class NetworkLoaderParams(BaseModel):
     apply_osmnx_simplify: bool = True
     builder_backend: NetworkBuilderBackend = "columnar_v1"
     fallback_to_legacy_on_compatibility_error: bool = False
+    legacy_fold: LegacyFoldSpec | None = Field(
+        default=None,
+        # Left out of every dump while unset, so the stored parameters, the ingestion
+        # key's parameter term and the artifact cache key of every project that does
+        # not use the fold stay byte-identical.
+        exclude_if=lambda value: value is None,
+    )
+    """Build the legacy fold instead of ghsci's own bidirectional network. Resolver-
+    owned from ``MethodologyPolicy.network_construction``."""
+
+    @model_validator(mode="after")
+    def _legacy_fold_shape(self) -> Self:
+        if self.legacy_fold is None:
+            return self
+        # The fold replays legacy GHSCI's own build, which has a fixed shape. Anything
+        # else would be a different network under a legacy name.
+        needs: list[str] = []
+        if self.builder_backend != LEGACY_FOLD_BACKEND:
+            needs.append(f"builder_backend={LEGACY_FOLD_BACKEND!r}")
+        if self.profile != "ghsci_pedestrian":
+            # The only profile that mirrors legacy's tag filter (its foot=no
+            # exclusion is why legacy's later foot/bicycle drop removes nothing).
+            needs.append("profile='ghsci_pedestrian'")
+        if not self.apply_osmnx_simplify:
+            needs.append("apply_osmnx_simplify=True")
+        if self.connection_threshold is not None:
+            # Legacy applies it only when it iterates the region's polygons.
+            needs.append("connection_threshold=None")
+        if needs:
+            raise ValueError("legacy_fold requires " + ", ".join(needs))
+        return self
 
     @model_validator(mode="after")
     def _fallback_requires_columnar(self) -> Self:
@@ -242,6 +301,17 @@ def _network_artifact_key(
             else None
         ),
     }
+    if params.legacy_fold is not None:
+        # Only when set, so no other network's key moves. The fold is networkx's own
+        # code, and which edge keeps its attributes where two streets merge (and so
+        # which way it is stored) follows its node and set iteration order: the
+        # network is a function of the networkx version and, for colliding ids, of
+        # the interpreter's set layout.
+        manifest["legacy_fold"] = {
+            **params.legacy_fold.model_dump(mode="json"),
+            "networkx_version": _installed_version("networkx"),
+            "python": f"{sys.version_info.major}.{sys.version_info.minor}",
+        }
     return ac.fingerprint("prepared_street_network_v1", manifest), manifest
 
 
@@ -475,6 +545,12 @@ class NetworkLoader:
         from ghsci.storage.errors import ExpectationSuiteFailed
 
         params = NetworkLoaderParams.model_validate(ctx.params)
+        if params.legacy_fold is not None:
+            raise NotImplementedError(
+                "NetworkLoader: legacy_fold is accepted as a parameter but not built "
+                "yet; building the ordinary network under it would be a quiet "
+                "substitution."
+            )
         profile = resolve_profile(params.profile)
         feature_type_id = FeatureTypeId(UUID(params.feature_type_id))
 
@@ -795,6 +871,11 @@ class NetworkLoader:
                 "fallback_to_legacy_on_compatibility_error": (
                     params.fallback_to_legacy_on_compatibility_error
                 ),
+                **(
+                    {"legacy_fold": params.legacy_fold.model_dump(mode="json")}
+                    if params.legacy_fold is not None
+                    else {}
+                ),
             },
             valid_from=ctx.started_at,
         )
@@ -917,8 +998,11 @@ class NetworkLoader:
 
 
 __all__ = [
+    "LEGACY_FOLD_BACKEND",
+    "LEGACY_FOLD_VERSION",
     "NETWORK_BUILDER_VERSION",
     "NETWORK_LOADER_VERSION",
+    "LegacyFoldSpec",
     "NetworkBuilderBackend",
     "NetworkExpectations",
     "NetworkLoader",

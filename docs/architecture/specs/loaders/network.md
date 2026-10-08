@@ -10,7 +10,7 @@ produces_feature_types: [network]
 produces_relationship_kinds: []
 produces_observation_keys: []
 parameters_model: NetworkLoaderParams
-parameters_fields: [apply_osmnx_simplify, builder_backend, component_min_nodes, connection_threshold, edge_intersection_truncation, fallback_to_legacy_on_compatibility_error, feature_type_id, profile, region_record_ref, retain_all, target_crs]
+parameters_fields: [apply_osmnx_simplify, builder_backend, component_min_nodes, connection_threshold, edge_intersection_truncation, fallback_to_legacy_on_compatibility_error, feature_type_id, legacy_fold, profile, region_record_ref, retain_all, target_crs]
 expectation_set: NetworkExpectations
 expectation_fields: [expected_min_edges, expected_min_features, expected_min_nodes, expected_min_observations, expected_min_relationships]
 ---
@@ -89,6 +89,7 @@ is absent, malformed, or insufficient.
 | `apply_osmnx_simplify` | `bool` | `true` | Apply OSMnx topological simplification. |
 | `builder_backend` | `legacy_osmnx_xml \| columnar_v1` | `columnar_v1` | Explicit construction backend. |
 | `fallback_to_legacy_on_compatibility_error` | `bool` | `false` | Retry legacy only for classified missing-runtime compatibility failures. |
+| `legacy_fold` | `LegacyFoldSpec \| null` | `null` | Build the network the way legacy GHSCI does: a directed OSMnx read folded into an undirected graph, then short dead ends dropped (`dangle_prune_m`). Resolver-owned from the methodology; requires `builder_backend=legacy_osmnx_xml`, `profile=ghsci_pedestrian`, `apply_osmnx_simplify=true` and no `connection_threshold`. Left out of the dump while unset. |
 
 Source freshness belongs to the OSM PBF source, not to graph construction.
 Fallback is never permitted for corrupt/incomplete data, empty topology,
