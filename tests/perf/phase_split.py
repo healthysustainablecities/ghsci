@@ -85,11 +85,6 @@ _DEFAULT_PROBES: tuple[tuple[str, str], ...] = (
         "DuckdbObservationRepository.list_current_observations",
     ),
     (
-        "  observation reads",
-        "ghsci.storage.duckdb.observation:"
-        "DuckdbObservationRepository.list_current_observation_lineage",
-    ),
-    (
         "  relationship reads",
         "ghsci.storage.duckdb.feature_relationship:"
         "DuckdbFeatureRelationshipRepository.list_relationship_lineage_by_kind",

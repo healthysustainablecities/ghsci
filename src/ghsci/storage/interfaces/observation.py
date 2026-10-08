@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Literal, NamedTuple, Protocol
+from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, model_validator
 
@@ -26,18 +26,6 @@ ValueType = Literal[
 QualityFlag = Literal[
     "null", "ok", "low_coverage", "imputed", "interpolated", "suspect"
 ]
-
-
-class ObservationLineage(NamedTuple):
-    """Just the two fields the indicator fingerprint hashes off an observation.
-
-    Field names match ``ObservationRow`` so this structurally satisfies the
-    fingerprint's ``HasLineage`` Protocol — same hash, without validating the
-    columns it never reads.
-    """
-
-    id: ObservationId
-    ingestion_run_id: IngestionRunId
 
 
 class ObservationRow(BaseModel):
@@ -139,19 +127,6 @@ class ObservationRepository(Protocol):
         materialize ``ObservationRow`` objects to answer it.
         """
 
-    def list_current_observation_lineage(
-        self,
-        *,
-        attribute_key: str,
-        feature_type_slug: str,
-    ) -> list[ObservationLineage]:
-        """``list_current_observations`` narrowed to the two fingerprint fields.
-
-        Same currency predicate and therefore the same row set — only the
-        projection differs. Baseline only (no ``scenario_id``): the sole caller
-        is the weighted-mean pushdown, itself gated on the baseline path.
-        """
-
     def list_current_observations(
         self,
         *,
@@ -192,14 +167,6 @@ class ObservationRepository(Protocol):
         reachable destination arrives as ``None`` and is scored 0 (rather than
         dropped).
         """
-
-    def list_for_feature(
-        self,
-        feature_id: FeatureId,
-        *,
-        scenario_id: ScenarioId | None = None,
-    ) -> list[ObservationRow]:
-        """All current observations attached to one feature."""
 
     def digest_current_observations(
         self, *, attribute_key: str, feature_type_slug: str

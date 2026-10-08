@@ -208,14 +208,12 @@ def apply_observation_overlay(
     baseline: list[ObservationRow],
     scenarios: ScenarioRepository,
     scenario_id: ScenarioId,
-    feature_id: FeatureId | None = None,
     attribute_key: str | None = None,
 ) -> list[ObservationRow]:
     """Apply scenario deltas to a baseline list of observation rows.
 
-    ``feature_id`` / ``attribute_key`` filter the deltas to the same
-    slice the baseline query already filtered (so ``list_for_feature``
-    only sees deltas for that feature).
+    ``attribute_key`` filters the deltas to the same slice the baseline
+    query already filtered.
     """
     chain = _resolved_chain_root_to_leaf(scenarios, scenario_id)
 
@@ -229,8 +227,6 @@ def apply_observation_overlay(
             target_fid = delta.target_feature_id
             target_attr = delta.target_attribute_key
             if target_fid is None or target_attr is None:
-                continue
-            if feature_id is not None and target_fid != feature_id:
                 continue
             if attribute_key is not None and target_attr != attribute_key:
                 continue
@@ -252,11 +248,6 @@ def apply_observation_overlay(
 # rows (containment metric is always None). ``relationship_add``
 # synthesizes a new ``RelationshipRow`` from the delta payload;
 # ``relationship_remove`` filters baseline rows by tuple match.
-#
-# For closure (descendants/ancestors), we recompute over the *effective*
-# edge set in Python (BFS) rather than walking the baseline closure
-# table — the closure table is tagged with ``scenario_id IS NULL``
-# rows only; scenario-touched closure is always derived on read.
 
 _RelKey = tuple[FeatureId, FeatureId, RelationshipKind, RelationshipMetric | None]
 

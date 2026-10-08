@@ -32,7 +32,6 @@ from ghsci.storage.ids import (
     new_row_id,
 )
 from ghsci.storage.interfaces.observation import (
-    ObservationLineage,
     ObservationRow,
     ObservationWrite,
 )
@@ -241,17 +240,6 @@ class PostgresObservationRepository:
             ).fetchone()
         return bool(row and row[0])
 
-    def list_current_observation_lineage(
-        self, *, attribute_key: str, feature_type_slug: str
-    ) -> list[ObservationLineage]:
-        with self._connections.connection() as conn:
-            rows = conn.execute(
-                f"SELECT o.id, o.ingestion_run_id {_CURRENT_JOIN} "
-                "ORDER BY o.created_at, o.id",
-                (self._project_id, attribute_key, feature_type_slug),
-            ).fetchall()
-        return [ObservationLineage(id=r[0], ingestion_run_id=r[1]) for r in rows]
-
     def list_current_observations(
         self,
         *,
@@ -331,26 +319,6 @@ class PostgresObservationRepository:
             FeatureId(r[0]): (float(r[1]) if r[1] is not None else None)
             for r in rows_raw
         }
-
-    def list_for_feature(
-        self, feature_id: FeatureId, *, scenario_id: ScenarioId | None = None
-    ) -> list[ObservationRow]:
-        with self._connections.connection() as conn, dict_cursor(conn) as cur:
-            cur.execute(
-                f"SELECT {_COLUMNS} FROM observation o {_LINEAGE_JOIN} "
-                "WHERE o.project_id = %s AND o.feature_id = %s AND o.is_current",
-                (self._project_id, feature_id),
-            )
-            rows = [_row(r) for r in cur.fetchall()]
-        if scenario_id is not None:
-            assert self._scenarios is not None, "scenario repo not bound"
-            rows = apply_observation_overlay(
-                baseline=rows,
-                scenarios=self._scenarios,
-                scenario_id=scenario_id,
-                feature_id=feature_id,
-            )
-        return sorted(rows, key=lambda r: r.attribute_key)
 
     # -- digests -----------------------------------------------------
 

@@ -249,7 +249,7 @@ def test_observation_bulk_upsert_rolls_back_on_value_constraint(
         backend.observation.bulk_upsert_current_observations([bad])
 
     # Original observation must still be current.
-    listed = backend.observation.list_for_feature(feat.id)
+    listed = backend.observation.list_current_observations(feature_type_slug="cell")
     assert {r.id for r in listed} == {orig.id}
     assert listed[0].value_numeric == 10.0
 

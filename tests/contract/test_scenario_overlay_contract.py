@@ -30,6 +30,7 @@ from ghsci.storage.ids import (
     FeatureTypeId,
     IngestionRunId,
     ScenarioDeltaId,
+    ScenarioId,
 )
 from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.storage.interfaces.observation import ObservationWrite
@@ -106,6 +107,18 @@ def _obs(
         value_type="numeric",
         value_numeric=value,
         valid_from=datetime.now(UTC),
+    )
+
+
+def _population(backend: Any, sid: ScenarioId | None = None) -> list[Any]:
+    """Current ``population_total`` observations of the seeded grid cells, under
+    ``sid`` or the baseline."""
+    return list(
+        backend.observation.list_current_observations(
+            attribute_key="population_total",
+            feature_type_slug="grid_cell",
+            scenario_id=sid,
+        )
     )
 
 
@@ -201,11 +214,11 @@ def test_observation_override_supersedes(project_backend: Any) -> None:
             created_at=datetime.now(UTC),
         ),
     )
-    listed = project_backend.observation.list_for_feature(feat.id, scenario_id=sid)
-    assert len(listed) == 1
-    assert listed[0].value_numeric == 999.0
+    [overridden] = _population(project_backend, sid)
+    assert overridden.feature_id == feat.id
+    assert overridden.value_numeric == 999.0
     # Baseline read unchanged.
-    [base_check] = project_backend.observation.list_for_feature(feat.id)
+    [base_check] = _population(project_backend)
     assert base_check.id == base_obs.id
     assert base_check.value_numeric == 10.0
 
@@ -233,9 +246,9 @@ def test_observation_remove_filters_in_scenario(project_backend: Any) -> None:
             created_at=datetime.now(UTC),
         ),
     )
-    assert project_backend.observation.list_for_feature(feat.id, scenario_id=sid) == []
+    assert _population(project_backend, sid) == []
     # Baseline still present.
-    assert project_backend.observation.list_for_feature(feat.id) != []
+    assert _population(project_backend) != []
 
 
 @pytest.mark.contract
@@ -285,9 +298,7 @@ def test_chain_leaf_supersedes_ancestor(project_backend: Any) -> None:
         ),
     )
 
-    [obs] = project_backend.observation.list_for_feature(feat.id, scenario_id=leaf)
+    [obs] = _population(project_backend, leaf)
     assert obs.value_numeric == 200.0
-    [parent_obs] = project_backend.observation.list_for_feature(
-        feat.id, scenario_id=parent
-    )
+    [parent_obs] = _population(project_backend, parent)
     assert parent_obs.value_numeric == 50.0

@@ -42,7 +42,6 @@ from ghsci.storage.ids import (
     new_row_id,
 )
 from ghsci.storage.interfaces.observation import (
-    ObservationLineage,
     ObservationRow,
     ObservationWrite,
 )
@@ -279,38 +278,6 @@ class DuckdbObservationRepository:
         ).fetchone()
         return bool(row and row[0])
 
-    def list_current_observation_lineage(
-        self,
-        *,
-        attribute_key: str,
-        feature_type_slug: str,
-    ) -> list[ObservationLineage]:
-        """``list_current_observations`` narrowed to the fingerprint's
-        ``(id, ingestion_run_id)``.
-
-        The weighted-mean pushdown reads the weight observations purely so their
-        lineage lands in the fingerprint (a population re-ingest must invalidate
-        the cached result); the kernel gets the aggregated dict and never sees
-        them. Building full ``ObservationRow``s for that means a Pydantic
-        validation and a ``json.loads`` per row — ~4.9k rows per regional rollup.
-
-        Same currency predicate as the full read, so the hashed set is identical.
-        Baseline only, matching the pushdown's own ``scenario_id is None`` gate.
-        """
-        sql = (
-            "SELECT o.id, o.ingestion_run_id FROM curated.observation o "
-            "JOIN curated.feature f ON f.id = o.feature_id "
-            "WHERE o.is_current = TRUE AND f.is_current = TRUE "
-            "AND o.attribute_key = ? AND f.type_slug = ? "
-            "ORDER BY o.created_at, o.id"
-        )
-        return [
-            ObservationLineage(id=r[0], ingestion_run_id=r[1])
-            for r in self._con.execute(
-                sql, [attribute_key, feature_type_slug]
-            ).fetchall()
-        ]
-
     def digest_current_observations(
         self, *, attribute_key: str, feature_type_slug: str
     ) -> str:
@@ -483,31 +450,6 @@ class DuckdbObservationRepository:
             FeatureId(r[0]): (float(r[1]) if r[1] is not None else None)
             for r in raw_rows
         }
-
-    def list_for_feature(
-        self,
-        feature_id: FeatureId,
-        *,
-        scenario_id: ScenarioId | None = None,
-    ) -> list[ObservationRow]:
-        baseline_dicts = fetch_all_dicts(
-            self._con.execute(
-                f"SELECT {_COLUMNS} FROM curated.observation o "
-                f"{_LINEAGE_JOIN} "
-                "WHERE o.feature_id = ? AND o.is_current = TRUE",
-                [str(feature_id)],
-            )
-        )
-        rows = [_row_from_dict(d) for d in baseline_dicts]
-        if scenario_id is not None:
-            assert self._scenarios is not None, "scenario repo not bound"
-            rows = apply_observation_overlay(
-                baseline=rows,
-                scenarios=self._scenarios,
-                scenario_id=scenario_id,
-                feature_id=feature_id,
-            )
-        return sorted(rows, key=lambda r: r.attribute_key)
 
     def export_current_observations_parquet(self, *, output_path: Path) -> None:
         """See the port. One COPY, no Python rows."""
