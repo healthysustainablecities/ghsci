@@ -458,7 +458,7 @@ under `legacy_v4_16`, for comparisons with published legacy figures.
 *Revisited 2026-10-08.* `legacy_v4_16` is now the project default (see "The default
 method is legacy GHSCI 4.16" below), so a new project counts border cells whole. The
 reasoning above is unchanged: counting by share is the exact count, and it is one choice
-away (Settings › General › Analysis method › GHSCI method, `legacy_v0`). Existing
+away (Settings › Aggregation: any grid but legacy GHSCI's runs `legacy_v0`). Existing
 projects keep the method they had.
 
 ## The acquisition buffer is drawn with 16 segments per quarter circle
@@ -526,9 +526,11 @@ otherwise:
   local UTM zone when unset), each storing whole people. The resolver hands the
   loader `raster_pixels` with `resample_m: 100` and `round_value: true`.
 
-Settings › General shows the method, with "GHSCI method" (`legacy_v0`) one choice away.
-Choosing a method moves the grid with it: the legacy method onto legacy's grid, the GHSCI
-method from legacy's grid onto the Standard grid. The same page sets the map projection.
+The grid carries the method, under Settings › Aggregation: legacy GHSCI's grid runs
+`legacy_v4_16`, any other grid the GHSCI method (`legacy_v0`), so the exact count is one
+choice away; a project on `v1` keeps it on any grid but legacy GHSCI's. The map projection
+is set under Settings › Region. (Until 2026-10-08 the method was its own choice under
+Settings › General and moved the grid with it; one choice now does both.)
 Existing projects keep what they ran on: storage migrations `global/0003` and Postgres
 `0018` write `legacy_v0` and the Standard grid into every draft that relied on the old
 defaults. The built-in Las Palmas example follows the new
@@ -592,7 +594,8 @@ The build holds the whole graph in memory, 6 KB per selected node (Las Palmas, 6
 nodes; an 11 km square of Turin, 134,183), and is refused above 1.5 million selected nodes.
 The largest regions cannot run under `legacy_v4_16` until a columnar port certified
 against this build exists. Since `legacy_v4_16` is the default method, a new project over
-such a region has to choose the GHSCI method (Settings › General) until then.
+such a region has to choose another grid than legacy GHSCI's (Settings › Aggregation),
+which runs the GHSCI method, until then.
 
 **Why.** The direction an edge is stored in decides where its sample points sit: they
 start at the edge's first vertex and repeat every 30 m. Legacy keeps one edge per street,

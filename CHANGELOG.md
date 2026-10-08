@@ -10,6 +10,12 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
+- Settings: the analysis method is no longer a setting of its own. The grid chosen under
+  Aggregation carries it: legacy GHSCI's grid runs legacy GHSCI 4.16's method, any other
+  grid the GHSCI method (a project on the reviewed method keeps it). The map projection
+  moved from General to Region. A project whose method and grid were paired otherwise is
+  told so on the Aggregation page and keeps its method until you choose the grid's own.
+
 - New projects now use legacy GHSCI 4.16's method and its 100 m population grid by
   default, so their population figures match legacy GHSCI's: on legacy's Las Palmas
   example, every grid cell's population and the city's population and density come out

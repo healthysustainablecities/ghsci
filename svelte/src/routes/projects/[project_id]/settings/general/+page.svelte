@@ -2,7 +2,6 @@
 	import { catalogEnumsQuery } from '#lib/api/queries.js';
 	import ConfigSection from '#lib/components/config/ConfigSection.svelte';
 	import { CountryCodeCombobox, type CountryOption } from '#lib/components/country/index.js';
-	import MethodologyEditor from '#lib/components/methodology/MethodologyEditor.svelte';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
 	import { Textarea } from '#lib/components/ui/textarea/index.js';
@@ -126,10 +125,6 @@
 					Optional summary detailing the analytical target or bounds of this study region.
 				</p>
 			</div>
-		</div>
-
-		<div class="bg-card text-card-foreground rounded-xl border p-6 shadow-sm">
-			<MethodologyEditor />
 		</div>
 	</div>
 </ConfigSection>

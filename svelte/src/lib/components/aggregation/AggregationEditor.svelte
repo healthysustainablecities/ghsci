@@ -4,9 +4,16 @@
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
 	import ChoiceGroup, { type Choice } from '#lib/components/settings/ChoiceGroup.svelte';
+	import { tick } from 'svelte';
 	import { formatNumber, numberOrNull } from '#lib/utils.js';
 	import { settingsHref } from '#lib/nav/paths.js';
-	import { projectStore, disabledThreshold, legacyGrid } from '#lib/stores/project.svelte.js';
+	import {
+		projectStore,
+		disabledThreshold,
+		isLegacyGrid,
+		legacyGrid,
+		type ProjectDraftConfig
+	} from '#lib/stores/project.svelte.js';
 	import {
 		catalogGridsQuery,
 		regionGridEstimateQuery,
@@ -98,6 +105,38 @@
 	);
 	const estimate = regionGridEstimateQuery(() => estimateInput);
 
+	// The grid also decides the method (backend: project_config.methodology, one
+	// switch resolved to a frozen MethodologyPolicy; each method's results are kept
+	// apart): legacy GHSCI's grid runs legacy GHSCI 4.16, whose figures need that
+	// grid, and leaving it runs the GHSCI method. A project on the reviewed method
+	// keeps it on any other grid.
+	type Version = NonNullable<ProjectDraftConfig['methodology']>;
+	const METHOD_NAME: Record<Version, string> = {
+		legacy_v4_16: "legacy GHSCI 4.16's method",
+		legacy_v0: 'the GHSCI method',
+		v1: 'the reviewed method'
+	};
+	const method = $derived<Version>(projectStore.config.methodology ?? 'legacy_v4_16');
+	function methodFor(legacy: boolean, current: Version): Version {
+		if (legacy) return 'legacy_v4_16';
+		return current === 'legacy_v4_16' ? 'legacy_v0' : current;
+	}
+	function chooseGrid(grid: Method) {
+		if (!agg) return;
+		agg.method = grid;
+		projectStore.config.methodology = methodFor(grid === 'legacy_grid', method);
+	}
+	// A draft saved while the method was its own setting can pair them differently.
+	// Never realign it behind the user's back (that recalculates every result):
+	// say what the run will use, and offer the grid's own method.
+	const gridMethod = $derived(methodFor(isLegacyGrid(agg), method));
+	// The action removes its own button: hand focus to the text that replaces it.
+	async function useGridMethod() {
+		projectStore.config.methodology = gridMethod;
+		await tick();
+		document.getElementById(`${uid}-method`)?.focus();
+	}
+
 	// Plain raster pixels exist only to reproduce published GHSCI v0 results, so
 	// they are offered under that method — and never hidden from a draft that
 	// already uses them (the group would show nothing selected).
@@ -112,7 +151,7 @@
 			badge: 'Default',
 			badgeVariant: 'ok',
 			description:
-				"100 m squares in your project's map projection, filled with the people of the population raster as legacy GHSCI does. Reproduces legacy GHSCI's population figures."
+				"100 m squares in your project's map projection, with legacy GHSCI 4.16's method: your population figures, your street network and its intersections come out as legacy GHSCI computes them."
 		},
 		{
 			value: 'canonical',
@@ -177,17 +216,50 @@
 			<div class="space-y-1">
 				<p id="{uid}-type" class="text-sm font-semibold tracking-wide">Grid type</p>
 				<p id="{uid}-type-hint" class="text-muted-foreground text-sm">
-					You can change this later. Your next run recalculates the results on the new grid.
+					You can change this later. Your next run recalculates every result with the new grid and
+					its method.
 				</p>
 			</div>
 			<ChoiceGroup
 				value={agg.method ?? 'legacy_grid'}
-				onValueChange={(v) => (agg.method = v)}
+				onValueChange={chooseGrid}
 				choices={METHODS}
 				labelledby="{uid}-type"
 				describedby="{uid}-type-hint"
 			/>
 		</div>
+
+		<!-- What the selected grid's method does: the method is no setting of its own. -->
+		{#if gridMethod !== method}
+			<InlineMessage
+				variant="warning"
+				title="This project uses {METHOD_NAME[method]}, not this grid's"
+				description="Projects set up before the grid chose the method can pair them differently. This grid uses {METHOD_NAME[
+					gridMethod
+				]}."
+				actionLabel="Use {METHOD_NAME[gridMethod]}"
+				onAction={useGridMethod}
+			/>
+		{:else}
+			<p id="{uid}-method" tabindex="-1" class="text-muted-foreground text-sm">
+				{#if method === 'legacy_v4_16'}
+					Legacy GHSCI 4.16's method counts your study area's population as legacy GHSCI does: every
+					grid cell that touches the area counts in full, and the density is a whole number. It also
+					draws the buffer around the area with the corner shape legacy GHSCI used, and builds the
+					street network as legacy GHSCI did, which decides where the walking sample points sit
+					along each street and drops very short dead-end streets. Street intersections are then
+					counted on that network, as legacy GHSCI counts them. A very large region is refused for
+					now.
+				{:else if method === 'legacy_v0'}
+					This grid uses the GHSCI method, with exact population counts: a grid cell cut by the edge
+					of your study area counts only the people living inside it. Population figures differ
+					slightly from legacy GHSCI's (about 1% in Las Palmas).
+				{:else}
+					This project uses the reviewed method: the GHSCI method with the corrections from its 2026
+					review. Its figures differ from published GHSCI results.
+				{/if}
+			</p>
+		{/if}
 
 		<!-- Only the selected grid's own settings: nothing here applies to the others. -->
 		{#if agg.method === 'canonical' && gridItems.length}
@@ -217,7 +289,7 @@
 					class="w-32"
 					value={agg.grid_size_m ?? ''}
 					aria-invalid={sizeError ? 'true' : undefined}
-					aria-describedby={sizeError ? '{uid}-size-error {uid}-size-help' : '{uid}-size-help'}
+					aria-describedby={sizeError ? `${uid}-size-error ${uid}-size-help` : `${uid}-size-help`}
 					oninput={(e) => onSizeInput(e.currentTarget.value)}
 					onblur={(e) => onSizeBlur(e.currentTarget)}
 				/>
@@ -234,8 +306,8 @@
 		{:else if agg.method === 'legacy_grid'}
 			<p class="text-muted-foreground text-sm">
 				The squares follow your project's map projection, set under
-				<a class="underline underline-offset-2" href={settingsHref(projectStore.id, 'general')}
-					>General</a
+				<a class="underline underline-offset-2" href={settingsHref(projectStore.id, 'region')}
+					>Region</a
 				>.
 			</p>
 		{/if}

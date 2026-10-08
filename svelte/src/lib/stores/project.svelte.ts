@@ -46,8 +46,7 @@ export {
 	isLegacyGrid,
 	legacyGrid,
 	projectCodenameFrom,
-	SAVE_DEBOUNCE_MS,
-	standardGrid
+	SAVE_DEBOUNCE_MS
 } from './project/defaults';
 
 import type { ProjectOpenResult } from './project/types';
