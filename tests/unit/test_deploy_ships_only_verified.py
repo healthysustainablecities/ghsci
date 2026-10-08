@@ -94,3 +94,14 @@ def test_deploy_sh_refuses_anything_ci_did_not_verify_before_building() -> None:
     check = script.index('if [ "$COMMIT" != "$VERIFIED" ]; then')
     assert '[ -n "$VERIFIED" ] || {' in script[:check]
     assert check < script.index('"$BUILDER/deploy/release.sh"')
+
+
+def test_only_ops_status_may_write_issues() -> None:
+    """Alerting lives in one place (ops-status.yml); no build or deploy workflow
+    needs, or gets, the right to write issues."""
+    writers = sorted(
+        workflow.name
+        for workflow in _WORKFLOWS.glob("*.yml")
+        if "issues: write" in workflow.read_text()
+    )
+    assert writers == ["ops-status.yml"]
