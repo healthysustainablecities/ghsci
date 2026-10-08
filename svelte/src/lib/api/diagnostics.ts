@@ -142,6 +142,18 @@ export function failurePresentation(step: FailedStep): FailurePresentation {
 		};
 	}
 
+	if (step.error_subtype === 'directed_network_profile') {
+		return {
+			title: 'Indicators need a walking street network',
+			message:
+				'Cycling and driving networks keep one-way streets, which the indicator routing cannot follow yet, so they can be prepared but not used for indicators. Under Street network, set the travel mode to GHSCI pedestrian or Walking, then run the analysis again.',
+			action: 'settings',
+			showRetry: false,
+			showRebuild: false,
+			settings: { section: 'network', label: 'Edit street network' }
+		};
+	}
+
 	if (step.error_subtype === 'metric_crs_invalid') {
 		return {
 			title: 'The map projection does not fit this study area',

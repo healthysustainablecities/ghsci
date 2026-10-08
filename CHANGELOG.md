@@ -10,6 +10,11 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
+- An indicator run refused because the street network's travel mode is cycling or
+  driving (their one-way streets cannot be routed yet) now says so and links to
+  Settings › Street network. It used to show "An unexpected error stopped the build."
+  and offer Run again, which fails the same way.
+
 - An indicator run with nothing to compute (every indicator turned off, or the ones
   left need data the project does not have) now says so and links to Settings ›
   Indicators. It used to show "An unexpected error stopped the build." and offer Run

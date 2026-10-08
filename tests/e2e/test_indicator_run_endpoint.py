@@ -152,6 +152,36 @@ def test_nothing_to_compute_leaves_an_incident_naming_the_indicators(
     assert root["error_subtype"] == "no_schedulable_indicators"
 
 
+def test_a_directed_profile_leaves_an_incident_naming_the_street_network(
+    workflow_client: TestClient, tmp_path: Path, stub_apply_chain: Any
+) -> None:
+    """Cycling and driving networks can be prepared but not used for indicators:
+    the phase is refused at launch, and the failure screen sends the user to
+    Settings > Street network on this subtype."""
+    pid = str(uuid4())
+    seed_draft(
+        workflow_client,
+        pid,
+        workflow_config(
+            tmp_path,
+            name="Mini",
+            codename="mini",
+            street_network=StreetNetworkConfig(profile="cycling"),
+        ),
+    )
+    assert run_workflow(workflow_client, pid, **_DATA_PREP)["status"] == "succeeded"
+
+    state = run_workflow(workflow_client, pid, **_INDICATORS)
+
+    assert state["status"] == "failed", state
+    phase = phase_of(state, "indicator_computation")
+    diagnostics = workflow_client.get(f"/api/v1/runs/{phase['id']}/diagnostics")
+    assert diagnostics.status_code == 200, diagnostics.text
+    root = diagnostics.json()["root_incident"]
+    assert root is not None
+    assert root["error_subtype"] == "directed_network_profile"
+
+
 def test_an_unknown_project_is_404(workflow_client: TestClient) -> None:
     status, problem = start_workflow(workflow_client, str(uuid4()), **_INDICATORS)
 
