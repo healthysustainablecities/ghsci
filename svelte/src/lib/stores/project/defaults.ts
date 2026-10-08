@@ -20,16 +20,12 @@ export const SAVE_DEBOUNCE_MS = 1000;
  *  (ProjectConfig.aggregation). */
 export const legacyGrid = (): AggregationCfg => ({ method: 'legacy_grid' });
 
-/** The Standard grid: the canonical 100 m lattice, shared by every project. */
-export const standardGrid = (): AggregationCfg => ({
-	method: 'canonical',
-	active_grid_name: 'g1_mollweide_100m'
-});
-
-/** Legacy GHSCI's grid, counting a draft with no grid section (the backend
- *  default) as the grid it resolves to. */
+/** Legacy GHSCI's grid, counting what the backend resolves to it: a draft with
+ *  no grid section (the backend default), and raster pixels resampled by hand
+ *  (`resample_m`, the parity route that came before `legacy_grid`). */
 export const isLegacyGrid = (agg: AggregationCfg | null | undefined): boolean =>
-	(agg?.method ?? 'legacy_grid') === 'legacy_grid';
+	(agg?.method ?? 'legacy_grid') === 'legacy_grid' ||
+	(agg?.method === 'raster_pixels' && agg.resample_m != null);
 
 // Single source for the Threshold seed literals (not copy-pasted across editors).
 /** A disabled filter threshold (off; keeps everything) — matches the backend

@@ -33,6 +33,9 @@ const SECTION_GUIDES: Record<string, Omit<SettingsGuide, 'href'>> = {
 	country: { slug: 'general', label: 'General', hint: 'Set the project country code.' },
 	target_year: { slug: 'general', label: 'General', hint: 'Set the analysis target year.' },
 	region: { slug: 'region', label: 'Region', hint: 'Define the study area.' },
+	metric_crs: { slug: 'region', label: 'Region', hint: 'Set the map projection.' },
+	// No setting of its own: the grid carries the method.
+	methodology: { slug: 'aggregation', label: 'Aggregation', hint: 'Choose the grid.' },
 	aggregation: {
 		slug: 'aggregation',
 		label: 'Aggregation',

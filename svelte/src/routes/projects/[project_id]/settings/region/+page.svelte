@@ -14,6 +14,7 @@
 	import { queryKeys } from '#lib/api/queryKeys.js';
 	import { problemMessage } from '#lib/api/submit.js';
 	import ConfigSection from '#lib/components/config/ConfigSection.svelte';
+	import MapProjectionField from '#lib/components/region/MapProjectionField.svelte';
 	import RegionEditor from '#lib/components/region/RegionEditor.svelte';
 	import RegionFacts from '#lib/components/region/RegionFacts.svelte';
 	import RegionMap from '#lib/components/region/RegionMap.svelte';
@@ -370,6 +371,8 @@
 				bind:searchValue
 				onregion={(region) => void applyRegion(region)}
 			/>
+
+			<MapProjectionField />
 
 			<div class="flex flex-wrap items-center gap-3">
 				<StatusPill variant={status.variant} label={status.label} />

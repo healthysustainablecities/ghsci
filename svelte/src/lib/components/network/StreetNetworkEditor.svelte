@@ -259,8 +259,7 @@
 
 	<p class="text-xs text-muted-foreground">
 		The graph is projected into your study area's UTM zone, or into the map projection set under
-		<a class="underline underline-offset-2" href={settingsHref(projectStore.id, 'general')}
-			>General</a
+		<a class="underline underline-offset-2" href={settingsHref(projectStore.id, 'region')}>Region</a
 		>.
 	</p>
 </div>

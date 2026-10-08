@@ -216,5 +216,7 @@ describe('project readiness', () => {
 		expect(settingsGuideForConfigPath('/sources/osm/params').href).toBe('settings/osm');
 		expect(settingsGuideForConfigPath('/sources/gtfs/0/params').href).toBe('settings/gtfs');
 		expect(settingsGuideForConfigPath('/region/bbox').href).toBe('settings/region');
+		expect(settingsGuideForConfigPath('/metric_crs').href).toBe('settings/region');
+		expect(settingsGuideForConfigPath('/methodology').href).toBe('settings/aggregation');
 	});
 });
