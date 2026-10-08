@@ -109,7 +109,8 @@
 	// switch resolved to a frozen MethodologyPolicy; each method's results are kept
 	// apart): legacy GHSCI's grid runs legacy GHSCI 4.16, whose figures need that
 	// grid, and leaving it runs the GHSCI method. A project on the reviewed method
-	// keeps it on any other grid.
+	// keeps it on every grid: it is offered nowhere else, so no grid click drops it,
+	// and on legacy GHSCI's grid the warning below offers the switch instead.
 	type Version = NonNullable<ProjectDraftConfig['methodology']>;
 	const METHOD_NAME: Record<Version, string> = {
 		legacy_v4_16: "legacy GHSCI 4.16's method",
@@ -124,7 +125,8 @@
 	function chooseGrid(grid: Method) {
 		if (!agg) return;
 		agg.method = grid;
-		projectStore.config.methodology = methodFor(grid === 'legacy_grid', method);
+		if (method !== 'v1')
+			projectStore.config.methodology = methodFor(grid === 'legacy_grid', method);
 	}
 	// A draft saved while the method was its own setting can pair them differently.
 	// Never realign it behind the user's back (that recalculates every result):
@@ -157,7 +159,7 @@
 			value: 'canonical',
 			label: 'Standard grid',
 			description:
-				'Square cells on one shared grid for the whole world, so every project uses the same cells. Best for comparing cities and years.'
+				'Square cells on one shared grid for the whole world, so every project uses the same cells. Best for comparing cities and years. Uses the GHSCI method, with exact population counts.'
 		},
 		{
 			value: 'metric_regular',
@@ -165,7 +167,7 @@
 			badge: 'Advanced',
 			badgeVariant: 'outline',
 			description:
-				'Square cells of a size you choose. Use it if you need a different cell size, or if you upload your own population raster that is not GHS-POP. Its cells are specific to this project.'
+				'Square cells of a size you choose. Use it if you need a different cell size, or if you upload your own population raster that is not GHS-POP. Its cells are specific to this project. Uses the GHSCI method, with exact population counts.'
 		},
 		...(showPixels
 			? [
@@ -180,6 +182,9 @@
 				]
 			: [])
 	]);
+
+	// The warning names the selected grid by the label the user sees.
+	const gridLabel = $derived(METHODS.find((c) => c.value === agg?.method)?.label ?? 'This grid');
 
 	function resolutionLabel(cellSizeM: number): string {
 		const base = cellSizeM >= 1000 ? `${cellSizeM / 1000} km` : `${cellSizeM} m`;
@@ -233,10 +238,10 @@
 		{#if gridMethod !== method}
 			<InlineMessage
 				variant="warning"
-				title="This project uses {METHOD_NAME[method]}, not this grid's"
-				description="Projects set up before the grid chose the method can pair them differently. This grid uses {METHOD_NAME[
+				title="The next run uses {METHOD_NAME[method]}"
+				description="{gridLabel} normally uses {METHOD_NAME[
 					gridMethod
-				]}."
+				]}; this project keeps its method until you switch. Switching recalculates every result."
 				actionLabel="Use {METHOD_NAME[gridMethod]}"
 				onAction={useGridMethod}
 			/>
@@ -249,11 +254,12 @@
 					street network as legacy GHSCI did, which decides where the walking sample points sit
 					along each street and drops very short dead-end streets. Street intersections are then
 					counted on that network, as legacy GHSCI counts them. A very large region is refused for
-					now.
+					now: choose another grid for it.
 				{:else if method === 'legacy_v0'}
-					This grid uses the GHSCI method, with exact population counts: a grid cell cut by the edge
-					of your study area counts only the people living inside it. Population figures differ
-					slightly from legacy GHSCI's (about 1% in Las Palmas).
+					This grid uses the GHSCI method: exact population counts (a grid cell cut by the edge of
+					your study area counts only the people living inside it), and GHSCI's own street network
+					and intersections. Population figures differ slightly from legacy GHSCI's (about 1% in Las
+					Palmas), and so do the results built on the street network.
 				{:else}
 					This project uses the reviewed method: the GHSCI method with the corrections from its 2026
 					review. Its figures differ from published GHSCI results.

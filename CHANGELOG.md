@@ -18,7 +18,7 @@ Add the line on the day the build ships, not later.
 
 - Settings: the analysis method is no longer a setting of its own. The grid chosen under
   Aggregation carries it: legacy GHSCI's grid runs legacy GHSCI 4.16's method, any other
-  grid the GHSCI method (a project on the reviewed method keeps it). The map projection
+  grid the GHSCI method (a project on the reviewed method keeps it on every grid). The map projection
   moved from General to Region. A project whose method and grid were paired otherwise is
   told so on the Aggregation page and keeps its method until you choose the grid's own.
 

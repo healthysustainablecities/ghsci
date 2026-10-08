@@ -528,9 +528,9 @@ otherwise:
 
 The grid carries the method, under Settings › Aggregation: legacy GHSCI's grid runs
 `legacy_v4_16`, any other grid the GHSCI method (`legacy_v0`), so the exact count is one
-choice away; a project on `v1` keeps it on any grid but legacy GHSCI's. The map projection
-is set under Settings › Region. (Until 2026-10-08 the method was its own choice under
-Settings › General and moved the grid with it; one choice now does both.)
+choice away; a project on `v1` keeps it on every grid until the user switches. The map
+projection is set under Settings › Region. (Until 2026-10-08 the method was its own
+choice under Settings › General and moved the grid with it; one choice now does both.)
 Existing projects keep what they ran on: storage migrations `global/0003` and Postgres
 `0018` write `legacy_v0` and the Standard grid into every draft that relied on the old
 defaults. The built-in Las Palmas example follows the new

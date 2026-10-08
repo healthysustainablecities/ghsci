@@ -344,6 +344,26 @@ test('an emptied cell size is mid-edit, not an error', async () => {
 
 // ---- the grid carries the method ------------------------------------------------
 
+/** No word only a methodologist or a GIS person would know, in whatever is shown. */
+function expectPlainWords(container: HTMLElement) {
+	const text = container.textContent ?? '';
+	for (const jargon of [
+		'lattice',
+		'CRS',
+		'policy',
+		'border_cells',
+		'quad_segs',
+		'segments',
+		'OSMnx',
+		'networkx',
+		'fold',
+		'legacy_v',
+		'methodology'
+	]) {
+		expect(text).not.toContain(jargon);
+	}
+}
+
 test("the grid carries the method: legacy GHSCI's grid ⇄ the GHSCI method", async () => {
 	const screen = await mount();
 	await screen.getByRole('radio', { name: 'Standard grid' }).click();
@@ -357,17 +377,38 @@ test("the grid carries the method: legacy GHSCI's grid ⇄ the GHSCI method", as
 	await vi.waitFor(() => expect(projectStore.config.methodology).toBe('legacy_v4_16'));
 });
 
-test("a project on the reviewed method keeps it on any grid but legacy GHSCI's", async () => {
+test('every other grid says it uses the GHSCI method', async () => {
+	const screen = await mount();
+	for (const name of ['Standard grid', 'Custom grid Advanced']) {
+		await expect
+			.element(screen.getByRole('radio', { name }))
+			.toHaveAccessibleDescription(/Uses the GHSCI method, with exact population counts\.$/);
+	}
+});
+
+test('a project on the reviewed method keeps it whatever grid is clicked', async () => {
+	// It is offered nowhere else, so no grid click may drop it.
 	projectStore.config.methodology = 'v1';
 	projectStore.config.aggregation = { method: 'canonical', active_grid_name: 'g1_mollweide_100m' };
 	const screen = await mount();
 	await expect.element(screen.getByText(/This project uses the reviewed method/)).toBeVisible();
+	expectPlainWords(screen.container);
 
 	await screen.getByRole('radio', { name: 'Custom grid Advanced' }).click();
 	await vi.waitFor(() => expect(projectStore.config.aggregation?.method).toBe('metric_regular'));
 	expect(projectStore.config.methodology).toBe('v1');
 
+	// Onto legacy GHSCI's grid and back: still the reviewed method.
 	await screen.getByRole('radio', { name: LEGACY_GRID }).click();
+	await expect.element(screen.getByText('The next run uses the reviewed method')).toBeVisible();
+	expect(projectStore.config.methodology).toBe('v1');
+	await screen.getByRole('radio', { name: 'Standard grid' }).click();
+	await vi.waitFor(() => expect(projectStore.config.aggregation?.method).toBe('canonical'));
+	expect(projectStore.config.methodology).toBe('v1');
+
+	// Only the warning's own action leaves it.
+	await screen.getByRole('radio', { name: LEGACY_GRID }).click();
+	await screen.getByRole('button', { name: "Use legacy GHSCI 4.16's method" }).click();
 	await vi.waitFor(() => expect(projectStore.config.methodology).toBe('legacy_v4_16'));
 });
 
@@ -376,26 +417,18 @@ test('the selected grid says what its method does, in plain words', async () => 
 	await expect
 		.element(screen.getByText(/Legacy GHSCI 4\.16's method counts your study area's population/))
 		.toMatchTextContent(
-			/touches the area counts in full.*builds the street network as legacy GHSCI did.*intersections are then counted/s
+			/touches the area counts in full.*builds the street network as legacy GHSCI did.*intersections are then counted.*refused for now: choose another grid for it\./s
 		);
-	const text = screen.container.textContent ?? '';
-	for (const jargon of [
-		'policy',
-		'border_cells',
-		'quad_segs',
-		'segments',
-		'OSMnx',
-		'networkx',
-		'fold'
-	]) {
-		expect(text).not.toContain(jargon);
-	}
+	expectPlainWords(screen.container);
 
 	await screen.getByRole('radio', { name: 'Standard grid' }).click();
 	await expect
-		.element(screen.getByText(/This grid uses the GHSCI method, with exact population counts/))
-		.toMatchTextContent(/counts only the people living inside it/);
+		.element(screen.getByText(/This grid uses the GHSCI method: exact population counts/))
+		.toMatchTextContent(
+			/counts only the people living inside it.*GHSCI's own street network and intersections.*and so do the results built on the street network\./s
+		);
 	expect(screen.getByText(/counts in full/).query()).toBeNull();
+	expectPlainWords(screen.container);
 });
 
 test('a draft whose method does not match its grid is told so, and realigned only on request', async () => {
@@ -404,25 +437,51 @@ test('a draft whose method does not match its grid is told so, and realigned onl
 	projectStore.config.aggregation = { method: 'canonical', active_grid_name: 'g1_mollweide_100m' };
 	const screen = await mount();
 	await expect
-		.element(screen.getByText("This project uses legacy GHSCI 4.16's method, not this grid's"))
+		.element(screen.getByText("The next run uses legacy GHSCI 4.16's method"))
 		.toBeVisible();
+	await expect
+		.element(screen.getByText(/^Standard grid normally uses the GHSCI method;/))
+		.toMatchTextContent(
+			/keeps its method until you switch\. Switching recalculates every result\./
+		);
+	expectPlainWords(screen.container);
 	expect(projectStore.config.methodology).toBe('legacy_v4_16');
 
 	await screen.getByRole('button', { name: 'Use the GHSCI method' }).click();
 	await vi.waitFor(() => expect(projectStore.config.methodology).toBe('legacy_v0'));
-	expect(screen.getByText(/not this grid's/).query()).toBeNull();
+	expect(screen.getByText(/The next run uses/).query()).toBeNull();
 	expect(projectStore.config.aggregation?.method).toBe('canonical');
 	// The button is gone: focus lands on the text that replaced it, not on <body>.
 	const note = screen.getByText(/This grid uses the GHSCI method/).element();
 	await vi.waitFor(() => expect(document.activeElement).toBe(note));
 });
 
+test('a draft that never chose a method is not given one by opening the page', async () => {
+	// What storage migration global/0002 left behind: a custom grid and no method,
+	// which the backend runs under its default, legacy GHSCI 4.16.
+	projectStore.config.aggregation = { method: 'metric_regular' };
+	const screen = await mount();
+	await expect
+		.element(screen.getByText("The next run uses legacy GHSCI 4.16's method"))
+		.toBeVisible();
+	await vi.waitFor(() => expect(projectStore.config.aggregation?.grid_size_m).toBe(100));
+	expect(projectStore.config.methodology).toBeUndefined();
+});
+
 test("the GHSCI method on legacy GHSCI's grid is told so too", async () => {
 	projectStore.config.methodology = 'legacy_v0';
 	projectStore.config.aggregation = { method: 'legacy_grid' };
 	const screen = await mount();
+	await expect.element(screen.getByText('The next run uses the GHSCI method')).toBeVisible();
+	await expect
+		.element(screen.getByText(/^Legacy GHSCI's grid normally uses legacy GHSCI 4\.16's method;/))
+		.toBeVisible();
+	// Plain pixels are a GHSCI-method grid: offered while the project is on it.
+	await expect.element(screen.getByRole('radio', { name: 'Raster pixels Legacy' })).toBeVisible();
+
 	await screen.getByRole('button', { name: "Use legacy GHSCI 4.16's method" }).click();
 	await vi.waitFor(() => expect(projectStore.config.methodology).toBe('legacy_v4_16'));
+	expect(screen.getByRole('radio', { name: /Raster pixels/ }).query()).toBeNull();
 });
 
 test("raster pixels resampled to legacy GHSCI's grid count as that grid", async () => {
@@ -431,6 +490,6 @@ test("raster pixels resampled to legacy GHSCI's grid count as that grid", async 
 	projectStore.config.aggregation = { method: 'raster_pixels', resample_m: 100 };
 	const screen = await mount();
 	await expect.element(screen.getByText(/counts in full/)).toBeVisible();
-	expect(screen.getByText(/not this grid's/).query()).toBeNull();
+	expect(screen.getByText(/The next run uses/).query()).toBeNull();
 	expect(projectStore.config.methodology).toBe('legacy_v4_16');
 });
