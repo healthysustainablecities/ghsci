@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { PALETTES, DEFAULT_PALETTE_ID, paletteRamp, CHOROPLETH_RAMP } from './palettes';
+import { PALETTES, paletteRamp, CHOROPLETH_RAMP } from './palettes';
 import { DEFAULT_PREFS } from './paint';
 
 describe('choropleth palettes', () => {
@@ -13,11 +13,7 @@ describe('choropleth palettes', () => {
 	});
 
 	it('the default palette is one of the offered palettes', () => {
-		expect(PALETTES.some((p) => p.id === DEFAULT_PALETTE_ID)).toBe(true);
-	});
-
-	it('the prefs default palette agrees with DEFAULT_PALETTE_ID', () => {
-		expect(DEFAULT_PREFS.palette).toBe(DEFAULT_PALETTE_ID);
+		expect(PALETTES.some((p) => p.id === DEFAULT_PREFS.palette)).toBe(true);
 	});
 
 	it('paletteRamp falls back to the built-in Blues ramp for unknown/missing ids', () => {

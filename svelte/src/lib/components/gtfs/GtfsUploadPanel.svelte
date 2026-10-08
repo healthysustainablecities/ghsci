@@ -6,7 +6,6 @@
 	let {
 		accept = '.zip',
 		maxSizeBytes,
-		disabled = false,
 		hasServiceDate,
 		uploading = false,
 		error = null,
@@ -15,7 +14,6 @@
 	}: {
 		accept?: string;
 		maxSizeBytes?: number;
-		disabled?: boolean;
 		hasServiceDate: boolean;
 		uploading?: boolean;
 		error?: string | null;
@@ -29,7 +27,7 @@
 	<FileDropzone
 		{accept}
 		{maxSizeBytes}
-		disabled={disabled || uploading}
+		disabled={uploading}
 		hint={hasServiceDate
 			? 'Drop a GTFS .zip feed (or click to choose)'
 			: 'Choose a representative date first, then add a GTFS .zip feed'}

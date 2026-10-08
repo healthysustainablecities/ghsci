@@ -6,6 +6,7 @@
 	import { Textarea } from '#lib/components/ui/textarea/index.js';
 	import { FileUploadField } from '#lib/components/ui/file-dropzone/index.js';
 	import type { RegionInput } from '#lib/api/queries.js';
+	import { DEFAULT_REGION_BUFFER_M } from '#lib/stores/project/defaults.js';
 	import * as m from '#lib/paraglide/messages.js';
 
 	let {
@@ -100,7 +101,7 @@
 		onregion({
 			kind: 'bounds',
 			bbox: [minLon as number, minLat as number, maxLon as number, maxLat as number],
-			buffer_m: region?.buffer_m ?? 1600
+			buffer_m: region?.buffer_m ?? DEFAULT_REGION_BUFFER_M
 		});
 	}
 
@@ -111,7 +112,7 @@
 			pasteError = m.region_paste_empty();
 			return;
 		}
-		const buffer = { buffer_m: region?.buffer_m ?? 1600 };
+		const buffer = { buffer_m: region?.buffer_m ?? DEFAULT_REGION_BUFFER_M };
 		if (looksLikeGeoJson) {
 			try {
 				onregion({ kind: 'geojson', geojson: JSON.parse(text), ...buffer });
@@ -182,7 +183,7 @@
 									path,
 									original_filename: filename,
 									size_bytes: sizeBytes,
-									buffer_m: region?.buffer_m ?? 1600
+									buffer_m: region?.buffer_m ?? DEFAULT_REGION_BUFFER_M
 								});
 								// The `{#key filePath}` below re-creates FileDropzone's file input —
 								// the element that had focus — so focus would land on <body>, out of

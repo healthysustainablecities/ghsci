@@ -3,11 +3,12 @@
 	import { PenLine, Square, X } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import type { RegionInput } from '#lib/api/queries.js';
+	import { DEFAULT_REGION_BUFFER_M } from '#lib/stores/project/defaults.js';
 	import * as m from '#lib/paraglide/messages.js';
 
 	let {
 		map,
-		bufferM = 1600,
+		bufferM = DEFAULT_REGION_BUFFER_M,
 		ondrawn
 	}: {
 		map?: MlMap;

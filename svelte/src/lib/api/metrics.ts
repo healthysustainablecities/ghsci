@@ -18,7 +18,6 @@ import type { components } from '#lib/api/schema.js';
 import { queryKeys } from '#lib/api/queryKeys.js';
 import { unwrap } from '#lib/api/submit.js';
 
-export type PublishedGrain = components['schemas']['PublishedGrain'];
 export type PublishedMetric = components['schemas']['PublishedMetric'];
 
 /** The portal metric catalog. Contents change only on app release, but the client

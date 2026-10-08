@@ -1,4 +1,5 @@
 import type { RegionInput } from '#lib/api/queries.js';
+import * as m from '#lib/paraglide/messages.js';
 
 /** A region is complete enough to *preview* once it has the minimum its kind
  *  needs — so a fresh (empty) project doesn't auto-fire a failing preview.
@@ -16,4 +17,19 @@ export function regionPreviewable(r: RegionInput | null | undefined): boolean {
 	if (r.kind === 'geojson') return !!r.geojson;
 	if (r.kind === 'file') return !!r.path;
 	return false;
+}
+
+const KIND_LABELS: Record<string, () => string> = {
+	place: m.region_facts_kind_place,
+	file: m.region_facts_kind_file,
+	bounds: m.region_facts_kind_bounds,
+	wkt: m.region_facts_kind_wkt,
+	geojson: m.region_facts_kind_geojson
+};
+
+/** A region kind's display name. Falls back to the raw discriminator rather than
+ *  an empty string: a kind added to the backend union before this map catches up
+ *  should still say something. */
+export function regionKindLabel(kind: string): string {
+	return KIND_LABELS[kind]?.() ?? kind;
 }

@@ -27,26 +27,20 @@ export type {
 	GtfsMetadata,
 	GtfsSource,
 	IndicatorsCfg,
-	NetworkProfile,
-	PedestrianSampleModel,
 	OsmExtractSource,
 	OsmMetadata,
 	OsmSource,
 	ProjectCreateInput,
 	ProjectDraftConfig,
-	ProjectOpenResult,
 	StreetNetwork
 } from './project/types';
 export { OSM_METADATA } from './project/types';
 export {
 	DEFAULT_INTERSECTION_TOLERANCE_M,
-	defaultProjectDraft,
 	defaultStreetNetwork,
 	disabledThreshold,
 	legacyGrid,
-	projectCodenameFrom,
-	restoreDefaultSettings,
-	SAVE_DEBOUNCE_MS
+	restoreDefaultSettings
 } from './project/defaults';
 
 import type { ProjectOpenResult } from './project/types';

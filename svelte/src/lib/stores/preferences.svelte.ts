@@ -89,16 +89,6 @@ export class PreferencesStore {
 		this.persist();
 	}
 
-	/** Clear ONE override key for a layer; drop the layer entry if it becomes empty
-	 *  (so the layer falls fully back to its catalog defaults). */
-	clearLayerStyle(typeSlug: string, key: keyof LayerStyleOverride): void {
-		const entry = this.prefs.layers[typeSlug];
-		if (!entry) return;
-		delete entry[key];
-		if (Object.keys(entry).length === 0) delete this.prefs.layers[typeSlug];
-		this.persist();
-	}
-
 	/** Revert a single layer to its catalog defaults. */
 	resetLayer(typeSlug: string): void {
 		delete this.prefs.layers[typeSlug];

@@ -17,10 +17,6 @@ class WorkflowActivity {
 		return this.running ? activePhase(this.state?.phases ?? []) : null;
 	}
 
-	get phaseKey(): string | null {
-		return this.phase?.phase_key ?? null;
-	}
-
 	clear(): void {
 		this.state = null;
 	}

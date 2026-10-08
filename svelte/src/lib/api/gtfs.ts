@@ -3,40 +3,16 @@
 // Preflight and verified discovery are fully typed by the generated schema
 // (requests AND responses are backend Pydantic models) — the old hand-written
 // mirrors and the `RawPost` cast are gone; drift now fails `npm run check`
-// instead of shipping. The one remaining local pair (`GtfsFeedCandidate`,
-// `GtfsFeedsResponse`) types `GET /api/v1/catalog/gtfs-feeds`, whose backend
-// returns a raw etagged `Response` the OpenAPI document cannot type yet.
+// instead of shipping.
 import { api } from '#lib/api/client.js';
 import type { components } from './schema';
 import { unwrap } from '#lib/api/submit.js';
 
 export type GtfsProvider = 'mobilitydatabase' | 'transitland';
 
-export interface GtfsFeedCandidate {
-	id: string;
-	provider: GtfsProvider;
-	name: string;
-	operator?: string | null;
-	location?: string | null;
-	// number[] (not a 4-tuple): matches the generated JSON-schema shape so the
-	// verified candidates (generated types) stay assignable to this base.
-	bbox?: number[] | null;
-	license?: string | null;
-	download_url?: string | null;
-	match_quality?: 'verified' | 'weak_metadata' | 'rejected' | null;
-	rejection_reason?: string | null;
-}
-
-export interface GtfsFeedsResponse {
-	provider: GtfsProvider;
-	feeds: GtfsFeedCandidate[];
-}
-
 // Aliases over the generated schema — a server field change reaches every
 // consumer through `npm run check` (the drift `inviteTable.ts` documents).
 export type GtfsPreflightResponse = components['schemas']['GtfsPreflightResult'];
-export type GtfsPreflightStatus = GtfsPreflightResponse['status'];
-export type GtfsPreflightSummary = components['schemas']['GtfsPreflightSummary'];
 
 // The time-of-day band the headway is measured within: a named TCQSM bucket, or
 // an explicit band for anything TCQSM does not name. Aliased from the GENERATED
@@ -164,7 +140,6 @@ export function timeWindowIsValid(value: unknown): boolean {
 export type GtfsPreflightRequest = components['schemas']['GtfsPreflightBody'];
 export type GtfsVerifiedDiscoveryRequest = components['schemas']['GtfsVerifiedDiscoveryBody'];
 export type GtfsVerifiedCandidate = components['schemas']['GtfsVerifiedCandidate'];
-export type GtfsRejectedCandidate = components['schemas']['GtfsRejectedCandidate'];
 export type GtfsVerifiedDiscoveryResponse = components['schemas']['GtfsVerifiedDiscoveryResponse'];
 
 export async function preflightGtfs(body: GtfsPreflightRequest): Promise<GtfsPreflightResponse> {

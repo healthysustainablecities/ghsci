@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { getProjectReadiness, settingsGuideForConfigPath } from './readiness';
+import {
+	getProjectReadiness,
+	settingsGuideForConfigPath,
+	type ProjectReadiness
+} from './readiness';
 import type { ProjectDraftConfig } from '#lib/stores/project.svelte.js';
 
 function baseConfig(): ProjectDraftConfig {
@@ -30,6 +34,10 @@ function baseConfig(): ProjectDraftConfig {
 			}
 		}
 	};
+}
+
+function warnings(readiness: ProjectReadiness) {
+	return readiness.sections.filter((section) => section.status === 'warning');
 }
 
 describe('project readiness', () => {
@@ -97,7 +105,7 @@ describe('project readiness', () => {
 
 	it('keeps empty GTFS optional but warns for incomplete configured feeds', () => {
 		const config = baseConfig();
-		expect(getProjectReadiness(config).warnings).toHaveLength(0);
+		expect(warnings(getProjectReadiness(config))).toHaveLength(0);
 
 		config.sources.gtfs = [
 			{
@@ -114,8 +122,8 @@ describe('project readiness', () => {
 		];
 		const readiness = getProjectReadiness(config);
 		expect(readiness.missingRequired.map((section) => section.slug)).toEqual(['region']);
-		expect(readiness.warnings.map((section) => section.slug)).toEqual(['gtfs']);
-		expect(readiness.warnings[0]).toMatchObject({
+		expect(warnings(readiness).map((section) => section.slug)).toEqual(['gtfs']);
+		expect(warnings(readiness)[0]).toMatchObject({
 			guidanceTitle: 'Public transport needs attention'
 		});
 	});
@@ -143,7 +151,7 @@ describe('project readiness', () => {
 			}
 		];
 		const readiness = getProjectReadiness(config);
-		expect(readiness.warnings.map((section) => section.slug)).not.toContain('gtfs');
+		expect(warnings(readiness).map((section) => section.slug)).not.toContain('gtfs');
 	});
 
 	it('does not flag a feed that omits time_window — the backend defaults it', () => {
@@ -164,7 +172,7 @@ describe('project readiness', () => {
 			}
 		];
 		const readiness = getProjectReadiness(config);
-		expect(readiness.warnings.map((section) => section.slug)).not.toContain('gtfs');
+		expect(warnings(readiness).map((section) => section.slug)).not.toContain('gtfs');
 	});
 
 	it('an uploaded-raster population source with no file attached is not ready', () => {

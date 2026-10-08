@@ -18,8 +18,3 @@ export const settingsSections: SettingsSection[] = [
 	{ slug: 'config', label: 'Config (YAML)' },
 	{ slug: 'maintenance', label: 'Maintenance' }
 ];
-
-// The URL shape now lives in `lib/nav/paths.ts` (routes are project-scoped, so a
-// section path needs the project id). Re-exported here so existing importers of
-// `settingsHref` keep one import site.
-export { settingsHref } from '#lib/nav/paths.js';

@@ -16,7 +16,6 @@ import type { components } from '#lib/api/schema.js';
 // (which attribute it's a choropleth on); CLASSIFICATION is owned by the frontend
 // (`#lib/choropleth/index.js`), computed client-side from the per-feature values.
 export type LayerManifestEntry = components['schemas']['LayerManifestEntry'];
-export type LastRun = components['schemas']['LastRun'];
 
 /** The Explore layer manifest: which layers exist, how to fetch + style each.
  *  Short stale time; invalidate `['layers', projectId]` after an apply. */

@@ -55,18 +55,6 @@ describe('PreferencesStore', () => {
 		expect(new PreferencesStore().prefs.palette).toBe('turbo');
 	});
 
-	it('clearLayerStyle removes one key and drops the entry when empty', () => {
-		store = new PreferencesStore();
-		store.setLayerStyle('poi', { color: '#ff0000', size: 8 });
-
-		store.clearLayerStyle('poi', 'color');
-		expect(plain(store.prefs.layers.poi)).toEqual({ size: 8 });
-
-		store.clearLayerStyle('poi', 'size');
-		expect(store.prefs.layers.poi).toBeUndefined();
-		expect(stored().layers).toEqual({});
-	});
-
 	it('resetLayer reverts one layer, reset() reverts everything', () => {
 		store = new PreferencesStore();
 		store.setLayerStyle('region', { size: 5 });

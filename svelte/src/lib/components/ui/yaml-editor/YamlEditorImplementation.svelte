@@ -18,12 +18,10 @@
 	let {
 		value = '',
 		schema = undefined,
-		readonly = false,
 		onchange
 	}: {
 		value?: string;
 		schema?: object;
-		readonly?: boolean;
 		onchange?: (result: YamlResult & { text: string }) => void;
 	} = $props();
 
@@ -85,8 +83,6 @@
 			lintGutter(),
 			yamlParseLinter,
 			EditorView.lineWrapping,
-			EditorView.editable.of(!readonly),
-			EditorState.readOnly.of(readonly),
 			EditorView.updateListener.of((u) => {
 				if (u.docChanged) emit(u.state.doc.toString());
 			})

@@ -12,6 +12,7 @@
 		legacyGrid,
 		type ProjectDraftConfig
 	} from '#lib/stores/project.svelte.js';
+	import { DEFAULT_CANONICAL_GRID, DEFAULT_FISHNET_SIZE_M } from '#lib/stores/project/defaults.js';
 	import {
 		catalogGridsQuery,
 		regionGridEstimateQuery,
@@ -38,10 +39,10 @@
 		if (!cfg.aggregation?.method) cfg.aggregation = legacyGrid();
 		const agg = cfg.aggregation;
 		if (agg.method === 'metric_regular' && agg.grid_size_m == null) {
-			agg.grid_size_m = 100;
+			agg.grid_size_m = DEFAULT_FISHNET_SIZE_M;
 		}
 		if (agg.method === 'canonical' && !agg.active_grid_name) {
-			agg.active_grid_name = 'g1_mollweide_100m';
+			agg.active_grid_name = DEFAULT_CANONICAL_GRID;
 		}
 		// REMOVE the other variants' keys, never null them: the draft is saved verbatim
 		// and the backend union is strict (extra="forbid"), so `active_grid_name: null`
@@ -237,7 +238,7 @@
 			<SelectField
 				label="Cell size"
 				labelClass="text-sm font-semibold tracking-wide"
-				value={agg.active_grid_name ?? 'g1_mollweide_100m'}
+				value={agg.active_grid_name ?? DEFAULT_CANONICAL_GRID}
 				onvalue={(name: string) => (agg.active_grid_name = name)}
 				options={gridItems.map((g) => ({ value: g.name, label: resolutionLabel(g.cell_size_m) }))}
 			>

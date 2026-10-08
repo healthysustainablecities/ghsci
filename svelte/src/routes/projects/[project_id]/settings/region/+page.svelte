@@ -4,6 +4,11 @@
 	import { toast } from 'svelte-sonner';
 	import { legacyGrid, projectStore } from '#lib/stores/project.svelte.js';
 	import {
+		DEFAULT_CANONICAL_GRID,
+		DEFAULT_FISHNET_SIZE_M,
+		DEFAULT_REGION_BUFFER_M
+	} from '#lib/stores/project/defaults.js';
+	import {
 		catalogGridsQuery,
 		regionGridEstimateQuery,
 		regionPreviewQuery,
@@ -22,7 +27,7 @@
 	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
 	import { StatusPill } from '#lib/components/ui/status-pill/index.js';
 	import { formatNumber } from '#lib/utils.js';
-	import { regionPreviewable as previewable } from '#lib/region/previewable.js';
+	import { regionKindLabel, regionPreviewable as previewable } from '#lib/region/previewable.js';
 	import { gridEstimateInput, type GridLattice } from '#lib/region/gridEstimate.js';
 	import { settingsHref } from '#lib/nav/paths.js';
 	import { regionComplete } from '#lib/settings/readiness.js';
@@ -84,16 +89,6 @@
 		);
 	}
 
-	// The kinds `describe()` cannot name from their own contents. Without these the
-	// toast and the Restore line read "Previously: wkt".
-	const KIND_LABELS: Record<string, () => string> = {
-		place: m.region_facts_kind_place,
-		file: m.region_facts_kind_file,
-		bounds: m.region_facts_kind_bounds,
-		wkt: m.region_facts_kind_wkt,
-		geojson: m.region_facts_kind_geojson
-	};
-
 	function describe(region: RegionInput): string {
 		if (region.kind === 'place' && region.query) return region.query;
 		if (region.kind === 'file') {
@@ -102,7 +97,9 @@
 		if (region.kind === 'bounds' && region.bbox) {
 			return region.bbox.map((n) => formatNumber(n, { maximumFractionDigits: 3 })).join(', ');
 		}
-		return KIND_LABELS[region.kind]?.() ?? region.kind;
+		// The kinds named by their type alone. Without this the toast and the
+		// Restore line read "Previously: wkt".
+		return regionKindLabel(region.kind);
 	}
 
 	/** Same region, field for field. Key order differs between a region this page
@@ -138,7 +135,7 @@
 					country_code: region.country_code ?? null,
 					osm_type: region.osm_type ?? null,
 					osm_id: region.osm_id ?? null,
-					buffer_m: region.buffer_m ?? 1600
+					buffer_m: region.buffer_m ?? DEFAULT_REGION_BUFFER_M
 				});
 				if (!stillCurrent()) return;
 				// A pinned request goes to the geocoder's /lookup path, which answers
@@ -160,7 +157,7 @@
 					...(resolvedCountry ? { country_code: resolvedCountry } : {}),
 					osm_type: (resolved.osm_type ?? undefined) as 'node' | 'way' | 'relation' | undefined,
 					osm_id: resolved.osm_id ?? undefined,
-					buffer_m: region.buffer_m ?? 1600
+					buffer_m: region.buffer_m ?? DEFAULT_REGION_BUFFER_M
 				};
 				// The resolve response IS a region summary computed at this buffer, so
 				// seeding it here is the difference between one round trip per pick and
@@ -264,8 +261,8 @@
 	const aggregation = $derived(projectStore.config.aggregation ?? null);
 	const effectiveAggregation = $derived({
 		method: (aggregation ?? legacyGrid()).method,
-		grid_size_m: aggregation?.grid_size_m ?? 100,
-		active_grid_name: aggregation?.active_grid_name ?? 'g1_mollweide_100m'
+		grid_size_m: aggregation?.grid_size_m ?? DEFAULT_FISHNET_SIZE_M,
+		active_grid_name: aggregation?.active_grid_name ?? DEFAULT_CANONICAL_GRID
 	});
 	const selectedLattice = $derived(
 		lattices.find((g) => g.name === effectiveAggregation.active_grid_name) ?? null
@@ -352,7 +349,7 @@
 					{bufferGeometry}
 					{bbox}
 					{loading}
-					bufferM={savedRegion?.buffer_m ?? 1600}
+					bufferM={savedRegion?.buffer_m ?? DEFAULT_REGION_BUFFER_M}
 					ondrawn={(region) => void applyRegion(region)}
 				/>
 			{:else}

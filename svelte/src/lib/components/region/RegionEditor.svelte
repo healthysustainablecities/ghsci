@@ -5,6 +5,7 @@
 	import PlaceSearch, { type PlaceCandidate } from './PlaceSearch.svelte';
 	import RegionMethods from './RegionMethods.svelte';
 	import type { RegionInput } from '#lib/api/queries.js';
+	import { DEFAULT_REGION_BUFFER_M } from '#lib/stores/project/defaults.js';
 	import { regionPreviewable } from '#lib/region/previewable.js';
 	import { formatNumber } from '#lib/utils.js';
 	import * as m from '#lib/paraglide/messages.js';
@@ -41,7 +42,7 @@
 	// One-way from the store plus a commit callback: a mirror would have to be
 	// re-seeded on every external change, which is the bug the old editor's
 	// `untrack` guard existed to paper over.
-	const bufferM = $derived(region?.buffer_m ?? 1600);
+	const bufferM = $derived(region?.buffer_m ?? DEFAULT_REGION_BUFFER_M);
 
 	// bits-ui fires `onValueCommit` on every arrow-key press, not only on pointer
 	// release, so a held key would be one apply — one POST, one toast, one

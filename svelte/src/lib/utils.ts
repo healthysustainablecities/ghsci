@@ -153,8 +153,9 @@ export function numberOrNull(value: string): number | null {
 
 /** Rank `key` by its position in a declarative display order; unknown keys sort
  *  last (stable). The one presentation-ordering primitive — shared by the
- *  indicator families (`FAMILY_ORDER`) and the ingest checklist (`STEP_ORDER`)
- *  so both order the same way and differ only in *what* they declare. */
+ *  indicator families (`FAMILY_ORDER`) and the data page's asset roles
+ *  (`ROLE_ORDER`) so both order the same way and differ only in *what* they
+ *  declare. */
 export function rankIn(order: readonly string[], key: string): number {
 	const i = order.indexOf(key);
 	return i === -1 ? order.length : i;

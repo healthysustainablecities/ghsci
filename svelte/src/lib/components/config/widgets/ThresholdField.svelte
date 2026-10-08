@@ -2,6 +2,7 @@
 	import type { ComponentProps } from '@sjsf/form';
 
 	import ThresholdControl from '#lib/components/settings/ThresholdControl.svelte';
+	import { disabledThreshold } from '#lib/stores/project/defaults.js';
 	import type { ThresholdCfg } from '#lib/stores/project/types.js';
 
 	// Custom OBJECT field for a `Threshold` value-object: render the app's existing
@@ -11,11 +12,7 @@
 	// (and thus the draft autosave) reliably fires, where nested in-place mutation might not.
 	let { value = $bindable(), config, uiOption }: ComponentProps['objectField'] = $props();
 
-	const seed = (value as ThresholdCfg | undefined) ?? {
-		enabled: false,
-		value: null,
-		on_missing: 'keep'
-	};
+	const seed = (value as ThresholdCfg | undefined) ?? disabledThreshold();
 	let local = $state<ThresholdCfg>({ ...seed });
 	$effect(() => {
 		value = $state.snapshot(local) as unknown as typeof value;

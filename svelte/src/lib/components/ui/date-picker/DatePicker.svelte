@@ -15,14 +15,12 @@
 		id,
 		value = $bindable(''),
 		onValueChange,
-		disabled = false,
 		'aria-invalid': ariaInvalid = false,
 		class: className
 	}: {
 		id?: string;
 		value?: string;
 		onValueChange?: (value: string) => void;
-		disabled?: boolean;
 		'aria-invalid'?: boolean | 'true' | 'false';
 		class?: string;
 	} = $props();
@@ -134,7 +132,6 @@
 			type="text"
 			value={text}
 			placeholder={PLACEHOLDER}
-			{disabled}
 			aria-invalid={ariaInvalid}
 			class="pr-9"
 			oninput={(e) => handleTextInput(e.currentTarget.value)}
@@ -142,7 +139,6 @@
 		/>
 		<Popover.Trigger
 			aria-label="Choose date"
-			{disabled}
 			class={cn(
 				buttonVariants({ variant: 'ghost', size: 'icon-sm' }),
 				'text-muted-foreground hover:text-foreground absolute top-0.5 right-0.5'

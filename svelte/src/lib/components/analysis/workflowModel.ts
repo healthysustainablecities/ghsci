@@ -14,7 +14,6 @@ type TimelineInput = {
 };
 
 export type AnalysisWorkflowView = {
-	planned: WorkflowPhaseView[];
 	timeline: WorkflowPhaseView[];
 	currentStepLabel: string | null;
 };
@@ -122,7 +121,6 @@ export function buildAnalysisWorkflowView(input: TimelineInput): AnalysisWorkflo
 	];
 	const current = activePhase(input.workflow?.phases ?? []);
 	return {
-		planned,
 		timeline,
 		currentStepLabel: planned.find((step) => step.key === current?.phase_key)?.label ?? null
 	};

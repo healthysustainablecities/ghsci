@@ -14,7 +14,6 @@
 		value = $bindable(''),
 		countries = [],
 		placeholder = 'Select country',
-		disabled = false,
 		required = false,
 		onchange,
 		class: className
@@ -23,7 +22,6 @@
 		value?: string;
 		countries?: CountryOption[];
 		placeholder?: string;
-		disabled?: boolean;
 		required?: boolean;
 		onchange?: (code: string) => void;
 		class?: string;
@@ -72,7 +70,6 @@
 <Popover.Root bind:open>
 	<Popover.Trigger
 		{id}
-		{disabled}
 		aria-required={required}
 		aria-label="Country code"
 		data-slot="country-code-combobox"

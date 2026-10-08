@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import type { ArtifactStatus, ProjectWorkspaceManifest, WorkspaceAction } from './workspace';
+import type { ArtifactStatus, ProjectWorkspaceManifest } from './workspace';
 
 describe('workspace API generated contract', () => {
 	it('keeps artifact state and permitted actions as closed vocabularies', () => {
 		const status: ArtifactStatus = 'available';
-		const action: WorkspaceAction = 'run_workflow';
+		const action: ProjectWorkspaceManifest['actions'][number] = 'run_workflow';
 		const manifest = {
 			schema_version: 1,
 			project_id: 'p1',

@@ -2,6 +2,7 @@
 	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
 	import AdvancedSection from '#lib/components/settings/AdvancedSection.svelte';
 	import { formatNumber } from '#lib/utils.js';
+	import { regionKindLabel } from '#lib/region/previewable.js';
 	import * as m from '#lib/paraglide/messages.js';
 
 	export type RegionSummaryLike = {
@@ -58,16 +59,7 @@
 	// number is not the point — the magnitude is.
 	const area = (n: number) => (n > 0 && n < 0.1 ? m.region_facts_area_tiny() : `${fmt(n, 1)} km²`);
 
-	const KIND_LABELS: Record<string, () => string> = {
-		place: m.region_facts_kind_place,
-		file: m.region_facts_kind_file,
-		bounds: m.region_facts_kind_bounds,
-		wkt: m.region_facts_kind_wkt,
-		geojson: m.region_facts_kind_geojson
-	};
-	// Falls back to the raw discriminator rather than an empty cell: a kind added
-	// to the backend union before this map catches up should still say something.
-	const kindLabel = $derived(KIND_LABELS[summary.kind]?.() ?? summary.kind);
+	const kindLabel = $derived(regionKindLabel(summary.kind));
 </script>
 
 <div class="space-y-3">
