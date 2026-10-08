@@ -520,11 +520,12 @@ class ServerSettings(BaseModel):
     ``/docs/oauth2-redirect``).
 
     These are not a reference page: Swagger UI's "Try it out" issues real
-    requests, including mutating ones, from the visitor's browser. v1 ships no
-    authentication (``16_SECURITY_AND_DEPLOYMENT.md``), so on any reachable host
-    that is a ready-made console handed to whoever finds it. It grants no access
-    the open API does not already give — but there is no reason to publish the
-    control panel too.
+    requests, including mutating ones, from the visitor's browser. With
+    ``auth.mode=disabled`` (the default) there is no authentication
+    (``16_SECURITY_AND_DEPLOYMENT.md``), so on any reachable host that is a
+    ready-made console handed to whoever finds it. It grants no access the open
+    API does not already give — but there is no reason to publish the control
+    panel too.
 
     True by default because a workstation is where they earn their keep; set
     False wherever the host is reachable. ``/openapi.json`` is unaffected — the
@@ -817,7 +818,7 @@ class AuthSettings(BaseModel):
     Named for minting rather than delivery because it also fires in the default
     ``manual`` mode, where nothing is sent — claiming it bounds outbound mail
     while it fires with the mail system off would be a lie about a control.
-    Bounding minting is worth wanting on its own: ``require_recent_mfa`` bounds
+    Bounding minting is worth wanting on its own: ``require_recent_admin`` bounds
     *who* can invite, not *how often*, and 5/hour x N addresses is otherwise
     unbounded outbound mail from one stolen admin session, which is how a
     self-hosted relay gets blocklisted.

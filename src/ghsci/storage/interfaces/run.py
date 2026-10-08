@@ -2,7 +2,7 @@
 
 Owns the global-tier ``runs`` table per
 ``docs/architecture/12_ORCHESTRATION.md`` "Run model". One row per
-``POST /api/v1/projects/{id}/data-preparation/run`` invocation; status aggregates
+orchestrated run (a workflow-run phase, ``POST /api/v1/projects/{id}/workflow-runs``); status aggregates
 from child task statuses.
 
 Surfaces ``open_run`` (creates a ``pending`` row), ``mark_run_running`` /
