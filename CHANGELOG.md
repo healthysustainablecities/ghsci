@@ -10,6 +10,16 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
+- A run refused for a setting now links to the settings page that fixes it, in plain
+  words and without Run again: the study area (a missing or unreadable file, a place
+  without its boundary, no streets inside it) to Region; the population raster
+  (missing, not covering the study area, unusable with the chosen grid) to
+  Population; the OpenStreetMap extract (not covering the area, incomplete, unsorted)
+  to OSM Data; a public transport feed or its representative service date to Public
+  transport; indicator settings naming indicators the project cannot compute to
+  Indicators; a project name that no longer matches to General; custom data sources
+  to Config. They used to show a generic message and link to General.
+
 - An indicator run refused because the street network's travel mode is cycling or
   driving (their one-way streets cannot be routed yet) now says so and links to
   Settings › Street network. It used to show "An unexpected error stopped the build."

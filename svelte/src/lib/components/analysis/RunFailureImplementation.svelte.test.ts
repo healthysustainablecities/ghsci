@@ -73,13 +73,21 @@ function show(steps: FailedStep[], root: Incident | null = null) {
 }
 
 // Each subtype with the code it arrives with: a loader's expectation failure, a
-// map projection refused inside a loader, an indicator phase with nothing to run,
-// an indicator run refused for a cycling or driving network (all plain errors).
+// plain error (refused inside a loader or the indicator planner), or a
+// configuration the resolver refused.
 test.each([
 	['legacy_fold_too_large', 'expectation_failure', 'Choose another grid', 'aggregation'],
 	['metric_crs_invalid', 'unknown_error', 'Edit map projection', 'region'],
 	['no_schedulable_indicators', 'unknown_error', 'Edit indicators', 'indicators'],
-	['directed_network_profile', 'unknown_error', 'Edit street network', 'network']
+	['directed_network_profile', 'unknown_error', 'Edit street network', 'network'],
+	['osm_source_coverage_insufficient', 'expectation_failure', 'Edit OSM data', 'osm'],
+	['osm_network_graph_empty', 'expectation_failure', 'Edit study area', 'region'],
+	['region_source_invalid', 'unresolvable_config', 'Edit study area', 'region'],
+	['population_source_invalid', 'unresolvable_config', 'Edit population', 'population'],
+	['gtfs_service_day_invalid', 'unresolvable_config', 'Edit public transport', 'gtfs'],
+	['indicator_settings_invalid', 'unresolvable_config', 'Edit indicators', 'indicators'],
+	['project_identity_changed', 'unresolvable_config', 'Edit project name', 'general'],
+	['custom_data_unsupported', 'unresolvable_config', 'Edit configuration', 'config']
 ])('%s (%s) sends the user to %s', async (subtype, code, label, section) => {
 	await show([step(subtype, code)]);
 
@@ -125,6 +133,16 @@ test('storage lost before any step ran offers a rebuild, not a retry', async () 
 
 	await expect.element(page.getByRole('button', { name: 'Rebuild project data' })).toBeVisible();
 	await expect.element(page.getByRole('button', { name: 'Run again' })).not.toBeInTheDocument();
+});
+
+test('a subtype the screen does not know opens General', async () => {
+	// Not an inherited property either: the table is looked up by own key.
+	await show([step('toString', 'unresolvable_config')]);
+
+	await expect.element(page.getByText('Configuration incomplete')).toBeVisible();
+	await expect
+		.element(page.getByRole('link', { name: 'Edit configuration' }))
+		.toHaveAttribute('href', '/projects/p1/settings/general');
 });
 
 test('any other data check still opens General', async () => {

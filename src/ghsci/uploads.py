@@ -24,6 +24,24 @@ from ghsci.storage.errors import UnresolvableConfigError
 # both read, so accepted formats can never disagree.
 SINGLE_FILE_VECTOR_EXTENSIONS = frozenset({".fgb", ".geojson", ".gpkg", ".json"})
 
+# The settings section that supplies each source's file, by its field label. A
+# refusal carries it as its error code, and the failure screen links there.
+_SOURCE_ERROR_CODES = (
+    ("region.", "region_source_invalid"),
+    ("sources.population.", "population_source_invalid"),
+    ("sources.osm.", "osm_source_invalid"),
+    ("sources.gtfs[", "gtfs_source_invalid"),
+)
+
+
+def source_error_context(field_label: str) -> dict[str, str]:
+    """The ``context`` naming the source behind ``field_label`` (empty when
+    the label names none)."""
+    for prefix, code in _SOURCE_ERROR_CODES:
+        if field_label.startswith(prefix):
+            return {"error_code": code}
+    return {}
+
 
 def ensure_single_file_vector_upload(path: Any, *, field_label: str) -> None:
     """Production uploads mode supports single-file vector datasets only."""
@@ -33,7 +51,8 @@ def ensure_single_file_vector_upload(path: Any, *, field_label: str) -> None:
         raise UnresolvableConfigError(
             f"{field_label} uses {suffix or 'no'} extension; production uploads "
             f"mode accepts single-file vector formats only ({allowed}). Convert "
-            "Shapefile/sidecar datasets to GeoPackage before upload."
+            "Shapefile/sidecar datasets to GeoPackage before upload.",
+            context=source_error_context(field_label),
         )
 
 
@@ -142,6 +161,32 @@ def stage_source_file(
     max_size_bytes: int | None,
     field_label: str = "sources.population.params.source_path",
     extra_allowed_paths: Any = (),
+) -> tuple[str, str]:
+    """:func:`_stage_source_file`, its refusals named by the source behind
+    ``field_label`` (:func:`source_error_context`)."""
+    try:
+        return _stage_source_file(
+            source_path,
+            uploads_dir=uploads_dir,
+            staging_dir=staging_dir,
+            max_size_bytes=max_size_bytes,
+            field_label=field_label,
+            extra_allowed_paths=extra_allowed_paths,
+        )
+    except UnresolvableConfigError as exc:
+        for key, value in source_error_context(field_label).items():
+            exc.context.setdefault(key, value)
+        raise
+
+
+def _stage_source_file(
+    source_path: Any,
+    *,
+    uploads_dir: Any,
+    staging_dir: Any,
+    max_size_bytes: int | None,
+    field_label: str,
+    extra_allowed_paths: Any,
 ) -> tuple[str, str]:
     """Validate ``source_path`` AND stage a copy into the API-
     controlled ``staging_dir``. Returns the staged copy's path so
@@ -423,6 +468,7 @@ __all__ = [
     "iter_config_paths",
     "rewrite_legacy_upload_paths",
     "sha256_file",
+    "source_error_context",
     "stage_source_file",
     "user_uploads_root",
 ]

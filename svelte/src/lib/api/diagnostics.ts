@@ -46,9 +46,124 @@ export type FailurePresentation = {
 	action: FailureAction;
 	showRetry: boolean;
 	showRebuild: boolean;
-	/** The settings section that fixes it, when it is not General. */
+	/** The settings section that fixes it; unset is General's "Edit configuration". */
 	settings?: { section: string; label: string };
 };
+
+/** A refusal the user fixes in one settings section. */
+type SettingsFailure = { title: string; message: string; section: string; label: string };
+
+const OSM_EXTRACT: SettingsFailure = {
+	title: 'The OpenStreetMap data cannot be used for this study area',
+	message:
+		'The OpenStreetMap extract does not cover the whole study area, or the file is missing, incomplete or not sorted. Under OSM Data, choose an extract that covers your study area, or let GHSCI download one, then run the analysis again.',
+	section: 'osm',
+	label: 'Edit OSM data'
+};
+
+const NO_STREETS: SettingsFailure = {
+	title: 'No streets found in the study area',
+	message:
+		'OpenStreetMap has no streets for the chosen travel mode inside the study area. Check the study area under Region and the travel mode under Street network, then run the analysis again.',
+	section: 'region',
+	label: 'Edit study area'
+};
+
+/** Keyed by `error_subtype`, the code the backend names the cause with. None of
+ *  these offers Retry: the same configuration fails the same way. */
+const SETTINGS_FAILURES: Record<string, SettingsFailure> = {
+	// Legacy GHSCI 4.16's method folds the whole street network in memory and
+	// refuses a region over its node limit; the method follows the grid.
+	legacy_fold_too_large: {
+		title: "This area is too large for legacy GHSCI 4.16's method",
+		message:
+			"Legacy GHSCI 4.16's method cannot yet build the street network of an area this large. Under Aggregation, choose a grid other than legacy GHSCI's: it uses the GHSCI method, which handles large areas. Then run the analysis again.",
+		section: 'aggregation',
+		label: 'Choose another grid'
+	},
+	metric_crs_invalid: {
+		title: 'The map projection does not fit this study area',
+		message:
+			"The map projection set under Region cannot measure this study area in metres: it is in degrees or feet, or made for another part of the world. Choose a projection made for your area, or leave it empty to use your area's UTM zone, then run the analysis again.",
+		section: 'region',
+		label: 'Edit map projection'
+	},
+	region_source_invalid: {
+		title: 'The study area cannot be used',
+		message:
+			'The study area could not be read: its file is missing, too large or in an unsupported format, or the place was chosen without its OpenStreetMap boundary. Under Region, set the study area again, then run the analysis again.',
+		section: 'region',
+		label: 'Edit study area'
+	},
+	osm_network_filter_empty: NO_STREETS,
+	osm_network_graph_empty: NO_STREETS,
+	population_source_invalid: {
+		title: 'The population data cannot be used',
+		message:
+			'This project has no population data yet, or its population raster does not cover the study area or cannot be used with the chosen grid. Under Population, upload a raster that covers your study area or choose a dataset to download, then run the analysis again.',
+		section: 'population',
+		label: 'Edit population'
+	},
+	osm_source_invalid: OSM_EXTRACT,
+	osm_source_coverage_insufficient: OSM_EXTRACT,
+	osm_source_coverage_unknown: OSM_EXTRACT,
+	osm_source_unsorted: OSM_EXTRACT,
+	osm_pbf_unsorted: OSM_EXTRACT,
+	osm_incomplete_way_references: OSM_EXTRACT,
+	directed_network_profile: {
+		title: 'Indicators need a walking street network',
+		message:
+			'Cycling and driving networks keep one-way streets, which the indicator routing cannot follow yet, so they can be prepared but not used for indicators. Under Street network, set the travel mode to GHSCI pedestrian or Walking, then run the analysis again.',
+		section: 'network',
+		label: 'Edit street network'
+	},
+	gtfs_source_invalid: {
+		title: 'A public transport feed cannot be used',
+		message:
+			'A public transport feed is missing, too large or not a GTFS .zip file. Under Public transport, upload it again or choose a feed to download, then run the analysis again.',
+		section: 'gtfs',
+		label: 'Edit public transport'
+	},
+	gtfs_service_day_invalid: {
+		title: 'Public transport needs one representative service date',
+		message:
+			'Public transport is missing its representative service date, or its feeds name different ones. Choose one representative service date under Public transport, then run the analysis again.',
+		section: 'gtfs',
+		label: 'Edit public transport'
+	},
+	no_schedulable_indicators: {
+		title: 'No indicator can be computed',
+		message:
+			'No indicator is set to be computed, or the ones that are need data this project does not have (public transport, for instance). Under Indicators, choose at least one indicator to compute, then run the analysis again.',
+		section: 'indicators',
+		label: 'Edit indicators'
+	},
+	indicator_settings_invalid: {
+		title: 'Some indicator settings cannot be used',
+		message:
+			'The indicator settings name indicators this project cannot compute, or give them settings they do not take. Under Indicators, review your choices, then run the analysis again.',
+		section: 'indicators',
+		label: 'Edit indicators'
+	},
+	project_identity_changed: {
+		title: "This project's name no longer matches",
+		message:
+			"This project's name or code name changed after its data was first prepared, and both stay fixed once a project exists. Put the original name back under General, or create a new project.",
+		section: 'general',
+		label: 'Edit project name'
+	},
+	custom_data_unsupported: {
+		title: 'Custom data cannot be used yet',
+		message:
+			"Custom data sources cannot be used in a run yet. Remove them from the project's configuration, then run the analysis again.",
+		section: 'config',
+		label: 'Edit configuration'
+	}
+};
+
+function settingsFailure(subtype: string | null): SettingsFailure | null {
+	return subtype && Object.hasOwn(SETTINGS_FAILURES, subtype) ? SETTINGS_FAILURES[subtype] : null;
+}
 
 /** Codes where only an operator can help, and a user retry is actively unwise. */
 const OPERATOR_ONLY = new Set([
@@ -115,54 +230,15 @@ export function failurePresentation(step: FailedStep): FailurePresentation {
 		};
 	}
 
-	// Legacy GHSCI 4.16's method folds the whole street network in memory, and a
-	// region over its node limit is refused: the same run fails the same way, so
-	// no Retry. The method follows the grid, so another grid is the way out.
-	if (step.error_subtype === 'legacy_fold_too_large') {
+	const fix = settingsFailure(step.error_subtype);
+	if (fix) {
 		return {
-			title: "This area is too large for legacy GHSCI 4.16's method",
-			message:
-				"Legacy GHSCI 4.16's method cannot yet build the street network of an area this large. Under Aggregation, choose a grid other than legacy GHSCI's: it uses the GHSCI method, which handles large areas. Then run the analysis again.",
+			title: fix.title,
+			message: fix.message,
 			action: 'settings',
 			showRetry: false,
 			showRebuild: false,
-			settings: { section: 'aggregation', label: 'Choose another grid' }
-		};
-	}
-
-	if (step.error_subtype === 'no_schedulable_indicators') {
-		return {
-			title: 'No indicator can be computed',
-			message:
-				'No indicator is set to be computed, or the ones that are need data this project does not have (public transport, for instance). Under Indicators, choose at least one indicator to compute, then run the analysis again.',
-			action: 'settings',
-			showRetry: false,
-			showRebuild: false,
-			settings: { section: 'indicators', label: 'Edit indicators' }
-		};
-	}
-
-	if (step.error_subtype === 'directed_network_profile') {
-		return {
-			title: 'Indicators need a walking street network',
-			message:
-				'Cycling and driving networks keep one-way streets, which the indicator routing cannot follow yet, so they can be prepared but not used for indicators. Under Street network, set the travel mode to GHSCI pedestrian or Walking, then run the analysis again.',
-			action: 'settings',
-			showRetry: false,
-			showRebuild: false,
-			settings: { section: 'network', label: 'Edit street network' }
-		};
-	}
-
-	if (step.error_subtype === 'metric_crs_invalid') {
-		return {
-			title: 'The map projection does not fit this study area',
-			message:
-				"The map projection set under Region cannot measure this study area in metres: it is in degrees or feet, or made for another part of the world. Choose a projection made for your area, or leave it empty to use your area's UTM zone, then run the analysis again.",
-			action: 'settings',
-			showRetry: false,
-			showRebuild: false,
-			settings: { section: 'region', label: 'Edit map projection' }
+			settings: { section: fix.section, label: fix.label }
 		};
 	}
 

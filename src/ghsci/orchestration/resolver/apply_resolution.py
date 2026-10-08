@@ -583,6 +583,7 @@ def _shape_osm_chain(
         raise UnresolvableConfigError(
             "GTFS first source entry must declare "
             "'representative_date' (YYYYMMDD) in params",
+            context={"error_code": "gtfs_service_day_invalid"},
         )
     # v1 applies one apply-window per region across every feed. Require explicit
     # agreement on entries 2..N (a missing key is treated as disagreement).
@@ -595,6 +596,7 @@ def _shape_osm_chain(
                 "#1). Omitting the key or using a different date is "
                 "rejected — v1 enforces one apply window across all "
                 "feeds.",
+                context={"error_code": "gtfs_service_day_invalid"},
             )
 
     gtfs_params: dict[str, Any] = {
@@ -641,6 +643,7 @@ def _shape_osm_chain(
                     f"declared {first_value!r}. v1 applies one window "
                     "across every feed — repeat the value on each "
                     "entry, or remove it from all entries.",
+                    context={"error_code": "gtfs_service_day_invalid"},
                 )
     params_by_role["gtfs"] = gtfs_params
     loader_classes.append(GtfsLoader)

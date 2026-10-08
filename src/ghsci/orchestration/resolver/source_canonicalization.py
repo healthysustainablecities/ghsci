@@ -25,7 +25,11 @@ from ghsci.loaders.builtins._population_dataset_registry import (
 from ghsci.settings.project_config import ProjectConfig
 from ghsci.settings.region import RegionFromBounds
 from ghsci.storage.errors import UnresolvableConfigError
-from ghsci.uploads import ensure_single_file_vector_upload, stage_source_file
+from ghsci.uploads import (
+    ensure_single_file_vector_upload,
+    source_error_context,
+    stage_source_file,
+)
 
 
 def _resolved_locator(value: Any, *, field_label: str) -> Any:
@@ -37,7 +41,9 @@ def _resolved_locator(value: Any, *, field_label: str) -> Any:
     try:
         return resolve_source_locator(value)
     except ValueError as exc:
-        raise UnresolvableConfigError(f"{field_label}: {exc}") from exc
+        raise UnresolvableConfigError(
+            f"{field_label}: {exc}", context=source_error_context(field_label)
+        ) from exc
 
 
 # RegionFromFile carries provenance/UI fields (the human filename + size) that
@@ -139,6 +145,7 @@ def _canonical_gtfs_source_params(
             raise UnresolvableConfigError(
                 "GTFS source entries must declare 'source_path' (an uploaded "
                 ".zip) or 'fetch' (a service-selected feed) in params",
+                context=source_error_context("sources.gtfs["),
             )
         # A fetch entry carries no local path — GtfsLoader.resolve_runtime_params
         # downloads it at apply. Only uploaded paths go through the sandbox.
@@ -222,7 +229,8 @@ def validate_static_apply_config(
     ):
         raise UnresolvableConfigError(
             "v1 apply supports region: kind in {bounds, file, place, wkt, geojson}; "
-            f"got kind={project_config.region.kind!r}."
+            f"got kind={project_config.region.kind!r}.",
+            context=source_error_context("region."),
         )
 
     # (The slice-1 "walking only" gate is lifted: the travel-mode dimension now
@@ -265,7 +273,8 @@ def validate_static_apply_config(
         raise UnresolvableConfigError(
             "v1 apply requires region.kind='place' to pin osm_type and osm_id "
             "for reproducible boundary resolution. Use ROI/place lookup for "
-            "exploration, then save the resolved OSM identity in project config."
+            "exploration, then save the resolved OSM identity in project config.",
+            context=source_error_context("region."),
         )
     # custom_data sources have no loader wired into the apply chain yet.
     # Reject loudly instead of validating + snapshotting them and then
@@ -275,7 +284,8 @@ def validate_static_apply_config(
         raise UnresolvableConfigError(
             "custom_data sources are not yet supported at apply — remove "
             "them from sources.custom_data or wait for a release that wires "
-            "them into the loader chain."
+            "them into the loader chain.",
+            context={"error_code": "custom_data_unsupported"},
         )
 
     # Resolve the population SourceSelection so a preset's ``default_params``
@@ -321,7 +331,8 @@ def validate_static_apply_config(
             "GeoTIFF in the Population section, choose a dataset to auto-"
             "download (GHSL / WorldPop), or set "
             "sources.population.params.source_path to a server-side raster, "
-            "before applying."
+            "before applying.",
+            context=source_error_context("sources.population."),
         )
     # WorldPop country is resolved at loader runtime from the resolved region
     # feature when no explicit project.country override is present.
@@ -408,22 +419,27 @@ def validate_static_apply_config(
                 "canonical population allocation requires sources.population.params."
                 "dataset_id (built-in presets provide it automatically; for any "
                 "other raster declare 'custom:<sha256>', or set "
-                "aggregation.method='metric_regular' for a custom fishnet)"
+                "aggregation.method='metric_regular' for a custom fishnet)",
+                context=source_error_context("sources.population."),
             )
         try:
             certification = get_population_dataset(dataset_id)
         except KeyError as exc:
-            raise UnresolvableConfigError(str(exc.args[0])) from None
+            raise UnresolvableConfigError(
+                str(exc.args[0]), context=source_error_context("sources.population.")
+            ) from None
         if semantics != "count" or certification.value_semantics != "count":
             raise UnresolvableConfigError(
-                "canonical Phase 2 supports value_semantics='count' only"
+                "canonical Phase 2 supports value_semantics='count' only",
+                context=source_error_context("sources.population."),
             )
         if certification.certification_kind == "operator_declared":
             declared_digest = dataset_id.removeprefix("custom:")
             if pop_sha256 is not None and declared_digest != pop_sha256:
                 raise UnresolvableConfigError(
                     "custom population dataset_id digest does not match the staged "
-                    f"source bytes: declared {declared_digest}, computed {pop_sha256}"
+                    f"source bytes: declared {declared_digest}, computed {pop_sha256}",
+                    context=source_error_context("sources.population."),
                 )
 
     # GTFS feeds: merge preset defaults, require source_path, and stage each

@@ -79,12 +79,18 @@ _DEFAULT_USER_MESSAGE = "An unexpected error stopped the build."
 
 # ponytail: settings refusals raised as plain errors where a typed code would
 # change a code identity, matched by message prefix: the map-projection checks
-# (``roi._geometry``, a loader dependency, and the resolver) and the indicator
-# planner's directed-profile check (``indicators.planner``, in the indicators'
+# (``roi._geometry``, a loader dependency, and the resolver), the population
+# raster's coverage checks (the raster grid loader), the indicator planner's
+# directed-profile check and the indicator settings checks
+# (``indicators.planner`` and ``indicators.config``, in the indicators'
 # shared-core hash). Give them a code when that code changes anyway.
 _MESSAGE_SUBTYPES = (
     ("metric_crs ", "metric_crs_invalid"),
+    ("RasterGridLoader: region bounds ", "population_source_invalid"),
+    ("RasterGridLoader: grid cell ", "population_source_invalid"),
     ("indicator run rejected: street_network.profile=", "directed_network_profile"),
+    ("indicators.disabled references", "indicator_settings_invalid"),
+    ("indicators.overrides", "indicator_settings_invalid"),
 )
 
 
@@ -200,6 +206,11 @@ class FailureEnvelopeFactory:
             carried = getattr(exc, "context", None)
             if isinstance(carried, dict) and isinstance(carried.get("error_code"), str):
                 return str(carried["error_code"])
+            # The network and OSM extraction errors name themselves, and reach
+            # here unwrapped when raised outside the loaders' expectation checks.
+            own = getattr(exc, "error_code", None)
+            if isinstance(own, str):
+                return own
             text = str(exc)
             for prefix, subtype in _MESSAGE_SUBTYPES:
                 if text.startswith(prefix):
