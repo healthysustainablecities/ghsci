@@ -39,7 +39,6 @@ from ghsci.storage.interfaces.feature_type import FeatureTypeRepository
 from ghsci.storage.interfaces.file_asset import FileAssetRepository
 from ghsci.storage.interfaces.incident import (
     FailureEnvelope,
-    IncidentRecord,
     IncidentRepository,
 )
 from ghsci.storage.interfaces.indicator_catalog import IndicatorCatalogRepository
@@ -213,30 +212,13 @@ class OrchestrationProgressBackend(Protocol):
         ...
 
 
-class ProjectIncidentRecorder(Protocol):
-    """Records a failure that never got as far as creating a run.
-
-    Separate from ``OrchestrationProgressBackend`` because the worker's global
-    stand-in **cannot** implement it — it has no global database to write to —
-    and a single combined protocol would therefore fail strict typing for it.
-    """
-
-    def record_project_incident(
-        self, project_id: ProjectId, *, failure: FailureEnvelope, code_version: str
-    ) -> IncidentRecord:
-        """``code_version`` is explicit here: with no run row there is nothing to
-        read it from."""
-        ...
-
-
-class GlobalBackend(OrchestrationProgressBackend, ProjectIncidentRecorder, Protocol):
+class GlobalBackend(OrchestrationProgressBackend, Protocol):
     """Global orchestration handle: the 5 global ports plus project lifecycle
     and the atomic apply-open boundary.
 
-    Composes the two narrower failure-persistence protocols rather than
-    redeclaring their methods: the full backend genuinely has both capabilities,
-    while the orchestrator and the worker's stand-in each depend on only the
-    slice they can actually satisfy.
+    Extends the narrower failure-persistence protocol rather than redeclaring
+    its methods: the orchestrator and the worker's stand-in depend on only that
+    slice, which is all they can satisfy.
 
     ``close_project_backend`` releases a cached per-project handle so the apply
     subprocess can open the project DB exclusively (DuckDB is

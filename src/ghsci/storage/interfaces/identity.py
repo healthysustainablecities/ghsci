@@ -489,13 +489,6 @@ class IdentityRepository(Protocol):
         the last-admin guard's denominator."""
         ...
 
-    def delete_user(self, user_id: AuthUserId) -> None:
-        """Delete the row; sessions, OAuth links, TOTP and recovery codes go
-        with it (``ON DELETE CASCADE``). The owns-projects refusal happens in
-        the admin service — projects live in another store. Raises
-        ``UnknownUserError``; ``LastActiveAdminError`` for the last admin."""
-        ...
-
     # -- invites ---------------------------------------------------------
 
     def create_invite(

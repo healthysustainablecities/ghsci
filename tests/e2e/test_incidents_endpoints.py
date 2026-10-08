@@ -20,7 +20,7 @@ from fastapi.testclient import TestClient
 
 from ghsci.api import create_app
 from ghsci.storage.ids import ProjectId, RunId, TaskId
-from ghsci.storage.interfaces.incident import FailureEnvelope
+from ghsci.storage.interfaces.incident import FailureEnvelope, IncidentWrite
 from ghsci.storage.interfaces.task import TaskWrite
 from ghsci.testing import make_project_config
 from tests._support.duckdb_backend import duckdb_backend
@@ -298,10 +298,12 @@ def test_project_incident_with_no_run_is_listed(tmp_path: Path) -> None:
     with duckdb_backend(tmp_path) as backend:
         pid = ProjectId(uuid4())
         backend.project_config.save_intent(pid, make_project_config())
-        record = backend.record_project_incident(
-            pid,
-            failure=_envelope(error_code="db_invalidated", component="indicators"),
-            code_version="test-sha",
+        record = backend.incident.record(
+            IncidentWrite.from_envelope(
+                _envelope(error_code="db_invalidated", component="indicators"),
+                project_id=str(pid),
+                code_version="test-sha",
+            )
         )
         client = TestClient(create_app(backend))
 
@@ -333,8 +335,12 @@ def test_keyset_paging_neither_duplicates_nor_skips(tmp_path: Path) -> None:
             base + timedelta(seconds=3),
         ]
         records = [
-            backend.record_project_incident(
-                pid, failure=_envelope(occurred_at=at), code_version="test-sha"
+            backend.incident.record(
+                IncidentWrite.from_envelope(
+                    _envelope(occurred_at=at),
+                    project_id=str(pid),
+                    code_version="test-sha",
+                )
             )
             for at in stamps
         ]

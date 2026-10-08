@@ -6,9 +6,9 @@ isolated.
 
 Ports covered:
     * DatasetPresetRepository — read-only over the in-process registry.
-    * SourceCatalogRepository — register_or_get_source / get / list /
-      update_provenance with (slot_name, upstream_version) uniqueness.
-    * FileAssetRepository — register / get / list_by_run; idempotent on
+    * SourceCatalogRepository — register_or_get_source / get / list with
+      (slot_name, upstream_version) uniqueness.
+    * FileAssetRepository — register / get / list_assets; idempotent on
       ``storage_uri``.
     * FeatureTypeRepository — upsert / get_by_slug / list; idempotent
       on ``type_slug``.
@@ -17,7 +17,6 @@ Ports covered:
 from __future__ import annotations
 
 from collections.abc import Iterator
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -134,48 +133,12 @@ def test_source_get_unknown_raises(project_backend: Any) -> None:
 
 
 @pytest.mark.contract
-def test_source_update_provenance(project_backend: Any) -> None:
-    row = _register(project_backend.source_catalog)
-    updated = project_backend.source_catalog.update_provenance(
-        row.id,
-        retrieved_at=datetime.now(UTC),
-        storage_uri="file:///tmp/pop.tif",
-    )
-    assert updated.retrieved_at is not None
-    assert updated.storage_uri == "file:///tmp/pop.tif"
-
-
-@pytest.mark.contract
 def test_source_list_returns_all(project_backend: Any) -> None:
     _register(project_backend.source_catalog, slot_name="gtfs.0")
     _register(project_backend.source_catalog, slot_name="gtfs.1")
     rows = project_backend.source_catalog.list()
     slot_names = {r.slot_name for r in rows}
     assert {"gtfs.0", "gtfs.1"} <= slot_names
-
-
-def _ingestion_run(project_backend: Any) -> Any:
-    """An ingestion run to hang assets off, created through the port."""
-    source = project_backend.source_catalog.register_or_get_source(
-        slot_name=f"assets-{uuid4().hex[:8]}",
-        provider="test",
-        storage_type="vector",
-        integration_role="custom",
-        loader="test_loader",
-        upstream_version="v1",
-        citation={"title": "T", "attribution": "A", "license": "L"},
-    )
-    return project_backend.ingestion_run.start_ingestion_run(
-        source_id=source.id,
-        orchestrator="test",
-        phase_run_id=uuid4(),
-        transformation_step="standardize",
-        code_version="ghsci/0.1.0",
-        idempotency_key=f"key-{uuid4().hex[:8]}",
-        source_content_sha256=None,
-        parameters_json={},
-        config_snapshot_id=project_backend.contract_snapshot_id,
-    ).id
 
 
 # ---- FileAssetRepository ----
@@ -216,40 +179,6 @@ def test_file_asset_register_idempotent_on_uri(project_backend: Any) -> None:
 def test_file_asset_get_unknown_raises(project_backend: Any) -> None:
     with pytest.raises(NotFoundError):
         project_backend.file_asset.get(FileAssetId(uuid4()))
-
-
-@pytest.mark.contract
-def test_file_asset_list_by_run(project_backend: Any) -> None:
-    # A REAL ingestion run, not a bare uuid. The bare uuid worked on DuckDB
-    # because nothing enforced the reference; the Postgres schema makes
-    # file_asset.ingestion_run_id a foreign key, so an asset attached to a run
-    # that does not exist is refused — and it was only ever unreachable from
-    # list_by_run's own caller, which starts from a run it just created.
-    run_id = _ingestion_run(project_backend)
-    a = project_backend.file_asset.register_file_asset(
-        source_id=None,
-        ingestion_run_id=run_id,
-        zone="raw",
-        storage_uri="file:///tmp/raw1.tif",
-        format="tif",
-    )
-    b = project_backend.file_asset.register_file_asset(
-        source_id=None,
-        ingestion_run_id=run_id,
-        zone="standardized",
-        storage_uri="file:///tmp/std1.cog",
-        format="cog",
-    )
-    project_backend.file_asset.register_file_asset(
-        source_id=None,
-        ingestion_run_id=_ingestion_run(project_backend),  # different run
-        zone="raw",
-        storage_uri="file:///tmp/other.tif",
-        format="tif",
-    )
-    listed = project_backend.file_asset.list_by_run(run_id)
-    ids = {r.id for r in listed}
-    assert ids == {a.id, b.id}
 
 
 @pytest.mark.contract

@@ -86,7 +86,7 @@ def _seed_applied_project(backend: object, cfg: ProjectConfig) -> ProjectId:
 def _record_build(backend: object, pid: ProjectId, cfg: ProjectConfig) -> None:
     """One *succeeded* apply run whose snapshot is ``cfg`` — i.e. materialized
     data built from ``cfg``. ``reset_project`` deletes runs, so it doubles as
-    the wipe tripwire: ``latest_succeeded`` is None once the data is gone."""
+    the wipe tripwire: ``_has_build`` is False once the data is gone."""
     snap = backend.project_config.create_snapshot(  # type: ignore[attr-defined]
         pid, cfg, source="api", code_version="t"
     )
@@ -102,6 +102,12 @@ def _record_build(backend: object, pid: ProjectId, cfg: ProjectConfig) -> None:
     backend.run.complete_run(  # type: ignore[attr-defined]
         run.id, status="succeeded", completed_at=datetime.now(UTC)
     )
+
+
+def _has_build(backend: object, pid: ProjectId) -> bool:
+    """Whether a data-preparation run that produced data survives."""
+    runs = backend.run.list_for_project(pid, kind="data_preparation")  # type: ignore[attr-defined]
+    return any(r.status in ("succeeded", "partial_success") for r in runs)
 
 
 def _publish_build(
@@ -199,10 +205,7 @@ def test_reconcile_seeds_example_when_absent(tmp_path: Path) -> None:
         assert hash_project_config(ProjectConfig.model_validate(draft))[1] == (
             _example_hash()
         )
-        assert (
-            backend.run.latest_succeeded(projects[0].id, kind="data_preparation")
-            is None
-        )
+        assert not _has_build(backend, projects[0].id)
 
 
 def test_reconcile_leaves_current_example_untouched(tmp_path: Path) -> None:
@@ -212,12 +215,12 @@ def test_reconcile_leaves_current_example_untouched(tmp_path: Path) -> None:
         reconcile_builtin_examples(backend)
 
         # Data was built from the current config → NOT wiped; no duplicate row.
-        assert backend.run.latest_succeeded(pid, kind="data_preparation") is not None
+        assert _has_build(backend, pid)
         assert len(backend.project_config.list_projects()) == 1
 
         # Idempotent: a second pass is a no-op on the steady state.
         reconcile_builtin_examples(backend)
-        assert backend.run.latest_succeeded(pid, kind="data_preparation") is not None
+        assert _has_build(backend, pid)
         assert len(backend.project_config.list_projects()) == 1
 
 
@@ -226,13 +229,13 @@ def test_reconcile_resets_data_when_config_drifted(tmp_path: Path) -> None:
     # Provenance comes from the workflow publication chain, so the drift is a
     # published data-preparation output whose workflow pins the OLD snapshot.
     # The legacy run row stays as the wipe tripwire — ``reset_project``
-    # deletes runs, so ``latest_succeeded`` observes it.
+    # deletes runs, so ``_has_build`` observes it.
     old = las_palmas_template().model_copy(update={"target_year": 2020})
     assert hash_project_config(old)[1] != _example_hash()
 
     with duckdb_backend(tmp_path) as backend:
         pid = _seed_applied_project(backend, old)
-        assert backend.run.latest_succeeded(pid, kind="data_preparation") is not None
+        assert _has_build(backend, pid)
         plane = SqliteControlPlane(tmp_path / "control.sqlite")
         try:
             _publish_build(plane, backend, pid, old)
@@ -241,7 +244,7 @@ def test_reconcile_resets_data_when_config_drifted(tmp_path: Path) -> None:
             plane.close()
 
         # Stale data (built from the old snapshot) is wiped — reset deletes runs.
-        assert backend.run.latest_succeeded(pid, kind="data_preparation") is None
+        assert not _has_build(backend, pid)
         # And the draft is healed to the current frozen config.
         draft = backend.project_config.get_draft(pid)
         assert draft is not None
@@ -327,9 +330,7 @@ def test_reconcile_never_resets_a_users_data(tmp_path: Path) -> None:
         finally:
             plane.close()
 
-        assert (
-            backend.run.latest_succeeded(mine.id, kind="data_preparation") is not None
-        )
+        assert _has_build(backend, mine.id)
         draft = backend.project_config.get_draft(mine.id)
         assert draft is not None
         assert draft["target_year"] == 2020

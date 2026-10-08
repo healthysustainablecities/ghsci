@@ -325,7 +325,7 @@ def test_the_factory_reset_purges_every_isolation_record(
     _map(plane, first, ALICE)
     _map(plane, second, BOB)
 
-    plane.isolation.purge_all_isolation_records()
+    plane.purge_global_state()
 
     assert plane.isolation.legacy_mappings_for_project(first, ALICE) == []
     assert plane.isolation.legacy_mappings_for_project(second, BOB) == []

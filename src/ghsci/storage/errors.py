@@ -35,19 +35,6 @@ class StorageError(Exception):
         super().__init__(message)
         self.context: dict[str, Any] = context or {}
 
-    def to_problem_dict(self) -> dict[str, Any]:
-        """Render to the RFC 9457 problem-detail extension fields.
-
-        The HTTP middleware adds ``type``, ``title``, ``status``,
-        ``detail``, ``request_id``, and ``trace_id`` around this
-        payload; this method returns only the storage-owned subset.
-        """
-
-        body: dict[str, Any] = {"code": self.code, "status": self.status}
-        if self.context:
-            body["context"] = self.context
-        return body
-
 
 # --- 400 Bad Request -------------------------------------------------
 

@@ -1,4 +1,4 @@
-"""SQLite-backed ``UserStorageUsageRepository`` over the control plane.
+"""SQLite-backed per-account storage-usage cache over the control plane.
 
 Follows the house pattern: `_serde` for canonical encodings, ``transaction``
 helpers for scopes, row→DTO conversion at the bottom.
@@ -53,10 +53,6 @@ class SqliteUserStorageUsageRepository:
                         to_timestamp_text(row.measured_at),
                     ),
                 )
-
-    def purge_all(self) -> None:
-        with atomic(self._con):
-            execute(self._con, "DELETE FROM user_storage_usage")
 
 
 def _to_usage(row: sqlite3.Row) -> UserStorageUsage:

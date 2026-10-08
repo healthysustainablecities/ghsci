@@ -96,17 +96,5 @@ class PostgresPhaseOutputMarkerRepository:
             row = cur.fetchone()
         return None if row is None else _marker(row)
 
-    def list_markers_for_workflow(
-        self, workflow_run_id: str
-    ) -> list[PhaseOutputMarker]:
-        with self._connections.connection() as conn, dict_cursor(conn) as cur:
-            cur.execute(
-                f"SELECT {_COLUMNS} FROM phase_output_marker "
-                "WHERE project_id = %s AND workflow_run_id = %s "
-                "ORDER BY committed_at",
-                (self._project_id, workflow_run_id),
-            )
-            return [_marker(r) for r in cur.fetchall()]
-
 
 __all__ = ["PostgresPhaseOutputMarkerRepository"]

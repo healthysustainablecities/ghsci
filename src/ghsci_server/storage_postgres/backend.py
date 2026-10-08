@@ -37,7 +37,6 @@ from ghsci.storage.ids import (
 from ghsci.storage.interfaces.backend import ProjectBackend
 from ghsci.storage.interfaces.incident import (
     FailureEnvelope,
-    IncidentRecord,
     IncidentWrite,
 )
 from ghsci.storage.interfaces.incident import IncidentRepository as _IncidentRepo
@@ -279,21 +278,6 @@ class PostgresBackend:
             return self.run.complete_run(
                 run_id, status=status, completed_at=completed_at, error=error
             )
-
-    def record_project_incident(
-        self,
-        project_id: ProjectId,
-        *,
-        failure: FailureEnvelope,
-        code_version: str,
-    ) -> IncidentRecord:
-        """A failure that never got as far as opening a run row, so
-        `code_version` is passed rather than read back from one."""
-        return self.incident.record(
-            IncidentWrite.from_envelope(
-                failure, project_id=str(project_id), code_version=code_version
-            )
-        )
 
     # -- project lifecycle --------------------------------------------
 

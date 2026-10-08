@@ -63,9 +63,6 @@ class FileAssetRepository(Protocol):
     def get(self, asset_id: FileAssetId) -> FileAssetRow:
         """Single-row fetch. Raises ``NotFoundError``."""
 
-    def list_by_run(self, ingestion_run_id: IngestionRunId) -> list[FileAssetRow]:
-        """All assets produced by one ingestion run."""
-
     def list_assets(self, *, zone: FileAssetZone | None = None) -> list[FileAssetRow]:
         """All assets in the project, newest-first. ``zone`` filters to one
         medallion zone (``zone="raw"`` = the raw-data inventory)."""

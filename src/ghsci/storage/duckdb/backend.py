@@ -53,7 +53,6 @@ from ghsci.storage.ids import (
 )
 from ghsci.storage.interfaces.incident import (
     FailureEnvelope,
-    IncidentRecord,
     IncidentWrite,
 )
 from ghsci.storage.interfaces.project_config import (
@@ -504,27 +503,6 @@ class DuckdbBackend:
             return self.run.complete_run(
                 run_id, status=status, completed_at=completed_at, error=error
             )
-
-    def record_project_incident(
-        self,
-        project_id: ProjectId,
-        *,
-        failure: FailureEnvelope,
-        code_version: str,
-    ) -> IncidentRecord:
-        """A failure that never got as far as creating a run.
-
-        The indicator route resolves schedulability BEFORE opening a run row —
-        an empty set is a client-visible 422, not a failed run — so a genuine
-        failure there (project-open, catalog sync, resolution) has nothing to
-        attach to. ``code_version`` is explicit because there is no run row to
-        read it from.
-        """
-        return self.incident.record(
-            IncidentWrite.from_envelope(
-                failure, project_id=str(project_id), code_version=code_version
-            )
-        )
 
     def unit_of_work(self) -> AbstractContextManager[None]:
         """Application-level Unit of Work over the global DB (delegates to the

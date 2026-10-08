@@ -132,14 +132,13 @@ def test_duplicate_email_is_a_typed_error(repo: IdentityRepository) -> None:
         _user(repo, "a@x.it")
 
 
-def test_last_admin_guard_on_demote_disable_delete(
+def test_last_admin_guard_on_demote_disable(
     repo: IdentityRepository,
 ) -> None:
     admin = _user(repo, "admin@x.it", role="admin")
     for attempt in (
         lambda: repo.set_role(admin, "member"),
         lambda: repo.set_status(admin, "disabled"),
-        lambda: repo.delete_user(admin),
     ):
         with pytest.raises(LastActiveAdminError):
             attempt()
@@ -518,7 +517,9 @@ def test_concurrent_access_requests_have_one_capacity_winner(tmp_path: Path) -> 
     assert sorted(outcomes) == ["full", "stored"]
 
 
-def test_delete_user_cascades_credentials(repo: IdentityRepository) -> None:
+def test_finalized_deletion_cascades_credentials(repo: IdentityRepository) -> None:
+    """Finalizing an account deletion deletes the identity row; its sessions,
+    TOTP and recovery codes go with it (``ON DELETE CASCADE``)."""
     admin = _user(repo, "root@x.it", role="admin")
     member = _user(repo, "m@x.it")
     assert admin  # keeps the guard satisfied while deleting the member
@@ -538,7 +539,19 @@ def test_delete_user_cascades_credentials(repo: IdentityRepository) -> None:
         user_id=member, secret_ciphertext=b"ct", key_version="v1", created_at=_T0
     )
     repo.replace_recovery_codes(member, [("r1", "ch1")], created_at=_T0)
-    repo.delete_user(member)
+    operation = repo.freeze_user_for_deletion(
+        UserDeletionOperation(
+            id=str(uuid.uuid4()),
+            target_user_id=member,
+            target_email_hint="m@x.it",
+            created_at=_T0,
+            updated_at=_T0,
+        ),
+        [],
+        at=_T0,
+    )
+    assert repo.claim_user_deletion(token="t", boot_id="b", now=_T0) is not None
+    assert repo.finalize_user_deletion(operation.id, token="t", at=_T0) is True
     assert repo.resolve_session("H" * 64) is None
     assert repo.get_totp_credential(member) is None
     with pytest.raises(UnknownUserError):

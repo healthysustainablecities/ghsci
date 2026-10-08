@@ -166,29 +166,6 @@ def test_a_missing_run_raises_not_found(backend: Any) -> None:
         backend.run.get(RunId(uuid4()))
 
 
-def test_latest_succeeded_accepts_partial_success_and_filters_by_kind(
-    backend: Any,
-) -> None:
-    """`partial_success` still writes region and grid before a later failure, so
-    it counts as "produced data" — the read the Explore manifest uses to decide
-    freshness."""
-    pid, sid = _project(backend)
-    assert backend.run.latest_succeeded(pid) is None
-
-    failed = _open_run(backend, pid, sid)
-    backend.run.complete_run(failed.id, status="failed", completed_at=_T0)
-    assert backend.run.latest_succeeded(pid) is None
-
-    partial = _open_run(backend, pid, sid)
-    backend.run.complete_run(partial.id, status="partial_success", completed_at=_T0)
-    assert backend.run.latest_succeeded(pid).id == partial.id
-
-    indicators = _open_run(backend, pid, sid, kind="indicator_computation")
-    backend.run.complete_run(indicators.id, status="succeeded", completed_at=_T0)
-    assert backend.run.latest_succeeded(pid).id == indicators.id
-    assert backend.run.latest_succeeded(pid, kind="data_preparation").id == partial.id
-
-
 def test_reconcile_orphaned_sweeps_the_dead_and_is_idempotent(backend: Any) -> None:
     """Since 0005 this sweeps on EVIDENCE, not on restart: a run whose
     launcher's advisory lock nobody holds. This process holds its own lock for

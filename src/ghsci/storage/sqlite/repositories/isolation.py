@@ -111,13 +111,6 @@ class SqliteIsolationRepository:
                     (dst_owner_id, resolved, project_id, canonical),
                 )
 
-    def purge_all_isolation_records(self) -> int:
-        with atomic(self._con):
-            removed = execute(self._con, "DELETE FROM legacy_upload_mapping")
-            # Assets cascade from the operations.
-            removed += execute(self._con, "DELETE FROM ownership_transfer_operation")
-            return removed
-
     # --- transfer ledger ----------------------------------------------
 
     def start_transfer(self, operation: TransferOperation) -> TransferOperation:

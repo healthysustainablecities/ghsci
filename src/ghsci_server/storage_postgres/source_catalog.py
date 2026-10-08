@@ -6,7 +6,6 @@ from datetime import UTC, datetime
 from typing import Any
 
 from psycopg.types.json import Jsonb
-from pydantic import HttpUrl
 
 from ghsci.storage.errors import NotFoundError, PreconditionFailedError
 from ghsci.storage.ids import DataSourceId, ProjectId, new_row_id
@@ -25,14 +24,6 @@ _COLUMNS = (
     "coverage_temporal_from, coverage_temporal_to, coverage_spatial, "
     "upstream_version, last_known_upstream_version, retrieved_at, "
     "source_url, storage_uri, expected_update_frequency, notes_json, created_at"
-)
-
-_PROVENANCE_COLUMNS = (
-    "upstream_version",
-    "last_known_upstream_version",
-    "retrieved_at",
-    "source_url",
-    "storage_uri",
 )
 
 
@@ -151,44 +142,6 @@ class PostgresSourceCatalogRepository:
                 (self._project_id,),
             )
             return [_row(r) for r in cur.fetchall()]
-
-    def update_provenance(
-        self,
-        source_id: DataSourceId,
-        *,
-        upstream_version: str | None = None,
-        last_known_upstream_version: str | None = None,
-        retrieved_at: datetime | None = None,
-        source_url: HttpUrl | None = None,
-        storage_uri: str | None = None,
-    ) -> DataSourceRow:
-        supplied = {
-            "upstream_version": upstream_version,
-            "last_known_upstream_version": last_known_upstream_version,
-            "retrieved_at": retrieved_at,
-            "source_url": None if source_url is None else str(source_url),
-            "storage_uri": storage_uri,
-        }
-        # COALESCE over every provenance column, so "leave what is there unless
-        # the caller passed something" is the statement rather than a Python
-        # loop assembling a SET clause. One statement either way; this one also
-        # cannot read a row that changed between the existence check and the
-        # UPDATE, which is what the baseline's separate SELECT allows.
-        assignments = ", ".join(f"{c} = COALESCE(%s, {c})" for c in _PROVENANCE_COLUMNS)
-        with self._connections.connection() as conn, dict_cursor(conn) as cur:
-            cur.execute(
-                f"UPDATE data_source SET {assignments} "
-                f"WHERE project_id = %s AND id = %s RETURNING {_COLUMNS}",
-                (
-                    *(supplied[c] for c in _PROVENANCE_COLUMNS),
-                    self._project_id,
-                    source_id,
-                ),
-            )
-            row = cur.fetchone()
-        if row is None:
-            raise NotFoundError(str(source_id))
-        return _row(row)
 
 
 __all__ = ["PostgresSourceCatalogRepository"]

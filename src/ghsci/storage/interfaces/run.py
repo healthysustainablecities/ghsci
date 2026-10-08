@@ -123,18 +123,6 @@ class RunRepository(RunProgressWriter, Protocol):
         """Newest-first. ``kind`` filters to one run kind (``None`` = all)."""
         ...
 
-    def latest_succeeded(
-        self, project_id: ProjectId, *, kind: RunKind | None = None
-    ) -> RunRow | None:
-        """The newest run that produced data — status ``succeeded`` or
-        ``partial_success`` (a partial still writes region/grid before a
-        later failure). ``None`` when the project has no such run. Its
-        ``config_snapshot_id`` identifies the config that built the live
-        data, which the Explore manifest uses to decide freshness.
-        ``kind`` filters to one run kind (``kind="data_preparation"`` = the newest
-        successful **ingest**, ignoring indicator/report runs)."""
-        ...
-
     def reconcile_orphaned(self) -> int:
         """Flip every ``pending``/``running`` run to ``failed`` with
         ``error='orphaned'``. Called on app startup to clean up

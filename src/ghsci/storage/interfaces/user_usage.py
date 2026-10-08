@@ -10,7 +10,6 @@ this table; a background sweep writes it.
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -32,37 +31,3 @@ class UserStorageUsage(BaseModel):
     artifacts_bytes: int = Field(ge=0)
     #: When the walk ran. The console never renders a byte count without it.
     measured_at: datetime
-
-
-class UserStorageUsageRepository(Protocol):
-    """The cache the administration console reads and the sweep writes."""
-
-    def list_all(self) -> dict[str, UserStorageUsage]:
-        """Every measured account, keyed by user id.
-
-        Whole-table: the console merges this against the user list in memory,
-        the same way it merges project counts.
-        """
-        ...
-
-    def replace_all(self, rows: list[UserStorageUsage]) -> None:
-        """Swap the entire table, atomically.
-
-        Replace rather than upsert so rows for deleted accounts self-heal —
-        nothing else in the system has to remember this cache exists, and
-        account deletion needs no hook into it.
-
-        Atomic because a half-written table would be indistinguishable from a
-        real measurement: every figure carries a timestamp, and a partial sweep
-        would stamp fresh times on stale numbers.
-        """
-        ...
-
-    def purge_all(self) -> None:
-        """Forget every measurement.
-
-        Called by the ONLINE factory reset, which keeps the control plane as a
-        file and purges its tables by hand. Without it the console would report
-        a confident footprint for data that was deleted seconds earlier.
-        """
-        ...
