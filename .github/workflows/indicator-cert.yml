@@ -33,6 +33,7 @@ on:
       - "src/ghsci/migrations/**"
       - "src/ghsci/settings/**"
       - "src/ghsci/performance.py"
+      - "src/ghsci/loaders/columnar.py"
       - "src/ghsci_server/**"
       - "tests/perf/**"
       - "pyproject.toml"
@@ -98,6 +99,11 @@ jobs:
           exec 9>/tmp/ghsci-indicator-cert.lock && flock 9
           python -m pytest -q tests/perf/test_indicator_pipeline.py \
             --benchmark-json=reports/certification/pipeline-${{ matrix.backend }}.json
+
+      # The curated write path must stay linear on a re-run (London's grid write
+      # went quadratic twice). Each matrix cell takes its own backend.
+      - name: Write-path scaling contract
+        run: make test-scaling PYTEST_ARGS="-k ${{ matrix.backend }}"
 
       - name: Upload certification reports
         if: always()

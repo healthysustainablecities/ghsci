@@ -17,6 +17,7 @@ from typing import Any
 from uuid import uuid4
 
 import numpy as np
+import pytest
 import shapely
 
 from ghsci.loaders.columnar import (
@@ -29,6 +30,12 @@ from tests._support.backends import ingestion_run, open_backend, open_project
 from tests.contract.test_sample_point_loader_contract import (
     _seed_sample_point_feature_type_and_source,
 )
+
+# Seeding 300,000 rows per backend took ~4 minutes of every push's contract tier
+# (243 s on Postgres alone) to guard a defect only a change to the write path can
+# reintroduce. It runs where that can happen: indicator-cert.yml, path-filtered
+# to the execution path (`make test-scaling`).
+pytestmark = pytest.mark.scaling
 
 _POINTS_PER_CELL = 4
 _WKB = bytes(shapely.to_wkb(shapely.Point(0, 0), hex=False))
