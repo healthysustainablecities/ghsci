@@ -62,7 +62,7 @@ from ghsci_server.storage_postgres.task import PostgresTaskRepository
 #: ``ON DELETE CASCADE``: migration 0002 left that decision open because "a
 #: wrong cascade deletes data silently", and a list a reviewer can read is the
 #: answer to that. The cost of an explicit list is that it can fall behind the
-#: schema, so it does not rely on being maintained — a contract test seeds a
+#: schema, so it does not rely on being maintained — an integration test seeds a
 #: row in every table carrying ``project_id`` and asserts the delete leaves
 #: none, which fails the moment a table is added without being added here.
 _PROJECT_TABLES_CHILD_FIRST: tuple[str, ...] = (
@@ -209,7 +209,7 @@ class PostgresBackend(IncidentCompletionMixin):
         deletes data silently"). Explicit means every table is named in code
         where a reviewer can see it, and a table added later without being
         added here fails loudly on its foreign key instead of quietly leaking
-        or quietly cascading. `test_project_delete_removes_every_project_row`
+        or quietly cascading. `test_delete_project_removes_every_project_row`
         holds that line by seeding a row in every one of them.
 
         One transaction, where the baseline needs two: it splits because

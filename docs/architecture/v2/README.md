@@ -185,7 +185,7 @@ insert (check-then-act TOCTOU → double-enqueue). Enforce it at the DB with a *
 `CREATE UNIQUE INDEX one_active_run_per_project ON runs (project_id, COALESCE(scenario_id,'<base>')) WHERE
 status IN ('pending','running')` — keyed on **`(project_id, scenario_id)`** (not `project_id` alone, which would
 forbid concurrent scenarios), with the `COALESCE` sentinel so two base-project applies can't co-exist;
-`pending`/`running` are the non-terminal statuses (complement of `TERMINAL_RUN_STATUSES`; see §11-C). The
+`pending`/`running` are the non-terminal statuses (complement of `succeeded`/`partial_success`/`failed`/`cancelled`; see §11-C). The
 existing app-level guard — `find_in_flight(project_id, scenario_id)` +
 `open_run_if_none_in_flight` (`storage/duckdb/run.py`, ported to Postgres) — stays as the **fast-path** 409
 (common case, no constraint hit), but the index is the source of truth: a unique-violation maps to 409. No
@@ -760,7 +760,7 @@ docstrings. Until this exists, "run the suite against Postgres" is not runnable.
 **C. One-active-run index — correct key + literal predicate (corrects §5.1/§5.7).** The real guard keys on
 `(project_id, scenario_id)` — a `project_id`-only index would forbid two *scenarios* of one project running
 concurrently (which is permitted). Non-terminal statuses are exactly `pending`, `running` (there is **no
-`queued`**); `run.py TERMINAL_RUN_STATUSES = {succeeded, partial_success, failed, cancelled}` is the
+`queued`**); the terminal statuses `{succeeded, partial_success, failed, cancelled}` are the
 complement. DDL:
 `CREATE UNIQUE INDEX one_active_run_per_project ON runs (project_id, COALESCE(scenario_id,'<base>')) WHERE
 status IN ('pending','running')` — the `COALESCE`-to-sentinel stops two base-project applies co-existing.

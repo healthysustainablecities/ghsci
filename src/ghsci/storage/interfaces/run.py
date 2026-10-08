@@ -46,13 +46,6 @@ RunStatus = Literal[
     "cancelled",
 ]
 
-TERMINAL_RUN_STATUSES: frozenset[RunStatus] = frozenset(
-    {"succeeded", "partial_success", "failed", "cancelled"}
-)
-"""The run statuses that are terminal (no further transitions) — the single source
-for "is this run done": the API (status polling, cancel
-already-terminal short-circuit) and the frontend's ``RUN_TERMINAL`` mirror it."""
-
 
 class RunRow(BaseModel):
     """One row from ``runs``."""
