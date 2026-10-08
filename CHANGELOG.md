@@ -122,6 +122,11 @@ Add the line on the day the build ships, not later.
   goes from 32,951 sample points to 26,744 against legacy's 26,743; the other nine
   lie within 2 mm of the edge of an area of open space, where a point can fall on
   either side. Access results move accordingly.
+  Its sixth rule: a destination (a point of interest, a transit stop, an open-space entry
+  point) can attach to a street that starts and ends at one node, a loop such as a
+  cul-de-sac circle, as in legacy; the other versions pass such a street by and use the
+  next nearest. In Las Palmas 30 of the 9,921 open-space entry points sit nearest a loop.
+  Every other snap already matches legacy's, in the street and in whole metres.
   The grid chosen in Settings › Aggregation decides the version. Existing projects are
   unchanged; a project on it rebuilds its street network on its next run.
 

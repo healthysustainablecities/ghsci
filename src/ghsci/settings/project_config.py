@@ -124,7 +124,8 @@ class ProjectConfig(BaseModel):
     are placed as legacy places them (one where several streets meet, none on
     trunk roads, distances to the end nodes as legacy stores them, and, when
     sample points are kept out of open space, out of every area of open space
-    legacy builds, public or not), all as in legacy.
+    legacy builds, public or not), and destinations can attach to a street that
+    starts and ends at one node, all as in legacy.
     ``legacy_v0`` reproduces ghsci's pre-review pipeline exactly (the default
     until 2026-10) and is frozen by parity fixtures. ``v1`` switches on the
     reviewed corrections (symmetric charged connectors with a snap cap, offset
