@@ -10,7 +10,9 @@ name: CI
 #     frontend       svelte check, lint, vitest, deterministic journeys, build checks
 #     deploy-config  shell scripts, nginx config, systemd units, sudoers
 # - PRs also:        indicator certification (correctness, both editions)
-# - main, then:      deploy (on the deploy runner, once all three pass)
+# - main, then:      promote (fast-forwards `production`, which the box pulls and
+#                    deploys itself — ADR 0013), and, until that cutover is
+#                    complete, deploy (on the deploy runner, once all three pass)
 # - Nightly:         Tier 4 + 5 — see nightly.yml. Indicator timing is measured
 #                    deliberately, not nightly: docs/architecture/BENCHMARKS.md.
 #
@@ -474,10 +476,14 @@ jobs:
   # commit this run tested; when main has moved on it ships nothing, and the
   # newer commit's own run deploys — so a re-run of an old run never rolls
   # production back.
+  #
+  # Being replaced by the pull deploy (ADR 0013, `promote` below): once the box's
+  # timer is set up, the repository variable GHSCI_DEPLOY_MODE=pull turns this
+  # job off, and deleting the variable turns it back on.
   deploy:
     name: Deploy to hpc4ai
     needs: [python, frontend, deploy-config]
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.GHSCI_DEPLOY_MODE != 'pull'
     # Matches the labels set at `./config.sh --labels ghsci,hpc4ai`.
     runs-on: [self-hosted, ghsci]
     # One deploy at a time, and an in-flight one always finishes: a newer one
@@ -494,3 +500,39 @@ jobs:
           # keeps switch.sh's own 900 s default.
           GHSCI_DRAIN_TIMEOUT_S: ${{ inputs.drain_timeout_s || '900' }}
         run: /opt/ghsci/deploy/deploy.sh
+
+  # Promotes the commit this run verified: fast-forwards the `production` branch
+  # to it, and that is all. The box pulls `production` and deploys it itself
+  # (deploy/deploy.sh, ghsci-deploy.timer, ADR 0013): nothing in this workflow
+  # can reach the box, so no workflow on any branch can either.
+  #
+  # Fast-forward only, never forced: a re-run of an old run finds production
+  # already past its commit and leaves it alone, so it can never roll production
+  # back. Pushes made with GITHUB_TOKEN start no workflow runs, and ci.yml runs
+  # on main only anyway.
+  promote:
+    name: Promote to production
+    needs: [python, frontend, deploy-config]
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ${{ fromJSON(vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The ancestry check below needs history; the push needs the token.
+          fetch-depth: 0
+          persist-credentials: true
+
+      - name: Fast-forward production to this commit
+        run: |
+          set -euo pipefail
+          if git fetch --quiet origin production 2>/dev/null; then
+            if ! git merge-base --is-ancestor FETCH_HEAD "$GITHUB_SHA"; then
+              echo "production is at $(git rev-parse --short FETCH_HEAD), not behind $GITHUB_SHA: leaving it"
+              exit 0
+            fi
+          fi
+          git push origin "$GITHUB_SHA:refs/heads/production"
+          echo "production -> $GITHUB_SHA"

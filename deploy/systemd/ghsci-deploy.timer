@@ -1,0 +1,11 @@
+[Unit]
+Description=Run the GHSCI pull deploy every minute
+
+[Timer]
+# OnCalendar rather than OnUnitInactiveSec: it fires whether or not the last
+# run failed. A run still in progress is not started twice (oneshot).
+OnCalendar=minutely
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target
