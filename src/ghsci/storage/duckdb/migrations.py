@@ -30,6 +30,7 @@ from ghsci.storage._migrations import (
     MigrationChecksumMismatch,
     MigrationError,
     discover_migrations,
+    pending_migrations,
 )
 from ghsci.storage.duckdb.transactions import atomic
 
@@ -90,22 +91,7 @@ class MigrationRunner:
 
     def apply_migrations(self, migrations: list[Migration]) -> list[Migration]:
         applied = self.applied()
-        newly_applied: list[Migration] = []
-
-        # Validate all known checksums before executing anything. Otherwise an
-        # early new migration could commit before drift in a later file is
-        # discovered.
-        for migration in migrations:
-            if migration.id in applied and applied[migration.id] != migration.checksum:
-                raise MigrationChecksumMismatch(
-                    migration_id=migration.id,
-                    applied_checksum=applied[migration.id],
-                    file_checksum=migration.checksum,
-                )
-
-        pending = [migration for migration in migrations if migration.id not in applied]
-        if not pending:
-            return []
+        pending = pending_migrations(migrations, applied)
 
         # A pristine database is bootstrap, not an upgrade. Apply the complete
         # schema atomically so a late failure cannot leave a half-built DB.
@@ -113,14 +99,11 @@ class MigrationRunner:
             with atomic(self._con):
                 for migration in pending:
                     self._apply_one(migration)
-                    newly_applied.append(migration)
-            return newly_applied
+            return pending
 
         for migration in pending:
             self._apply_one(migration)
-            newly_applied.append(migration)
-
-        return newly_applied
+        return pending
 
     def _apply_one(self, migration: Migration) -> None:
         """Apply one body and ledger row in the caller's transaction."""

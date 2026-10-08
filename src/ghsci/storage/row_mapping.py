@@ -40,7 +40,6 @@ from ghsci.storage.ids import (
     IngestionRunId,
     ObservationId,
     ProjectId,
-    QuarantineRowId,
     RelationshipId,
     ReportRunId,
     RunId,
@@ -57,17 +56,14 @@ from ghsci.storage.interfaces.incident import IncidentRecord
 from ghsci.storage.interfaces.indicator_catalog import (
     IndicatorDefinitionRow,
     IndicatorDependencyRow,
-    IndicatorInputRow,
 )
 from ghsci.storage.interfaces.indicator_result import (
     IndicatorResultRow,
     IndicatorResultSetRow,
 )
-from ghsci.storage.interfaces.ingestion_quarantine import QuarantineRow
 from ghsci.storage.interfaces.ingestion_run import IngestionRunRow
 from ghsci.storage.interfaces.observation import ObservationRow
 from ghsci.storage.interfaces.phase_output_marker import PhaseOutputMarker
-from ghsci.storage.interfaces.report import ReportDefinitionRow, ReportRunRow
 from ghsci.storage.interfaces.run import RunRow
 from ghsci.storage.interfaces.scenario import Scenario, ScenarioDelta
 from ghsci.storage.interfaces.source_catalog import DataSourceRow
@@ -212,21 +208,6 @@ def data_source_row(d: Row, *, json_of: JsonOf) -> DataSourceRow:
         storage_uri=d["storage_uri"],
         expected_update_frequency=d["expected_update_frequency"],
         notes_json=dict(json_of(d["notes_json"], {})),
-        created_at=d["created_at"],
-    )
-
-
-def quarantine_row(d: Row, *, json_of: JsonOf) -> QuarantineRow:
-    return QuarantineRow(
-        id=QuarantineRowId(d["id"]),
-        ingestion_run_id=IngestionRunId(d["ingestion_run_id"]),
-        record_kind=d["record_kind"],
-        target_feature_type_slug=d["target_feature_type_slug"],
-        target_attribute_key=d["target_attribute_key"],
-        payload_json=json_of(d["payload_json"], None),
-        error_code=d["error_code"],
-        error_detail=d["error_detail"],
-        expectation_id=d["expectation_id"],
         created_at=d["created_at"],
     )
 
@@ -379,33 +360,6 @@ def indicator_definition_row(
     )
 
 
-def indicator_input_row(d: Row, *, json_of: JsonOf) -> IndicatorInputRow:
-    return IndicatorInputRow(
-        indicator_slug=d["indicator_slug"],
-        input_alias=d["input_alias"],
-        input_kind=d["input_kind"],
-        required=d["required"],
-        feature_type_slug=d["feature_type_slug"],
-        observation_attribute_key=d["observation_attribute_key"],
-        feature_attribute_key=d["feature_attribute_key"],
-        dependency_indicator_slug=d["dependency_indicator_slug"],
-        asset_role=d["asset_role"],
-        cardinality=d["cardinality"],
-        filters_json=json_of(d["filters_json"], {}),
-        metadata_json=json_of(d["metadata_json"], {}),
-    )
-
-
-def indicator_dependency_row(d: Row, *, json_of: JsonOf) -> IndicatorDependencyRow:
-    return IndicatorDependencyRow(
-        indicator_slug=d["indicator_slug"],
-        depends_on_slug=d["depends_on_slug"],
-        dependency_role=d["dependency_role"],
-        weight=d["weight"],
-        metadata_json=json_of(d["metadata_json"], {}),
-    )
-
-
 def indicator_result_set_row(
     d: Row, *, json_of: JsonOf, aware: Aware
 ) -> IndicatorResultSetRow:
@@ -450,46 +404,6 @@ def indicator_result_row(
         status=d["status"],
         lineage_json=json_of(d["lineage_json"], {}),
         computed_at=aware(d["computed_at"]),
-    )
-
-
-def report_definition_row(
-    d: Row, *, json_of: JsonOf, aware: Aware
-) -> ReportDefinitionRow:
-    return ReportDefinitionRow(
-        slug=d["slug"],
-        name=d["name"],
-        category=d["category"],
-        output_kind=d["output_kind"],
-        languages_supported=json_of(d["languages_supported"], []),
-        inputs_json=json_of(d["inputs_json"], {}),
-        parameters_json=json_of(d["parameters_json"], {}),
-        metadata_json=json_of(d["metadata_json"], {}),
-        synced_at=aware(d["synced_at"]),
-    )
-
-
-def report_run_row(d: Row, *, json_of: JsonOf, aware: Aware) -> ReportRunRow:
-    return ReportRunRow(
-        id=ReportRunId(d["id"]),
-        report_slug=d["report_slug"],
-        task_run_id=TaskRunId(d["task_run_id"]),
-        config_snapshot_id=ConfigSnapshotId(d["config_snapshot_id"]),
-        language=d["language"],
-        parameters_json=json_of(d["parameters_json"], {}),
-        sources_json=json_of(d["sources_json"], {}),
-        indicator_result_set_ids=[
-            IndicatorResultSetId(i) for i in json_of(d["indicator_result_set_ids"], [])
-        ],
-        output_asset_id=(
-            FileAssetId(d["output_asset_id"])
-            if d["output_asset_id"] is not None
-            else None
-        ),
-        status=d["status"],
-        error=d["error"],
-        started_at=aware(d["started_at"]),
-        completed_at=aware(d["completed_at"]),
     )
 
 
@@ -566,17 +480,12 @@ __all__ = [
     "file_asset_row",
     "incident_record",
     "indicator_definition_row",
-    "indicator_dependency_row",
-    "indicator_input_row",
     "indicator_result_row",
     "indicator_result_set_row",
     "ingestion_run_row",
     "observation_row",
     "phase_output_marker_row",
-    "quarantine_row",
     "relationship_row",
-    "report_definition_row",
-    "report_run_row",
     "run_row",
     "scenario_delta_row",
     "scenario_row",

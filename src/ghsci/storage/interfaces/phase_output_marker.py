@@ -61,11 +61,5 @@ class PhaseOutputMarkerRepository(Protocol):
         """
         ...
 
-    def list_markers_for_workflow(
-        self, workflow_run_id: str
-    ) -> list[PhaseOutputMarker]:
-        """Every marker this workflow committed, oldest first."""
-        ...
-
 
 __all__ = ["PhaseOutputMarker", "PhaseOutputMarkerRepository"]

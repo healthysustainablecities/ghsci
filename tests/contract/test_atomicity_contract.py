@@ -177,6 +177,17 @@ def _obs(
     )
 
 
+def _children(backend: Any, parent: FeatureId) -> set[FeatureId]:
+    """Current baseline containment children of ``parent``."""
+    return {
+        r.child_feature_id
+        for r in backend.feature_relationship.list_relationships_by_kind(
+            relationship_kind="spatial_containment", child_type_slug=""
+        )
+        if r.parent_feature_id == parent
+    }
+
+
 # ---- Feature: bad WKB rolls back ------------------------------------
 
 
@@ -238,7 +249,7 @@ def test_observation_bulk_upsert_rolls_back_on_value_constraint(
         backend.observation.bulk_upsert_current_observations([bad])
 
     # Original observation must still be current.
-    listed = backend.observation.list_for_feature(feat.id)
+    listed = backend.observation.list_current_observations(feature_type_slug="cell")
     assert {r.id for r in listed} == {orig.id}
     assert listed[0].value_numeric == 10.0
 
@@ -290,16 +301,10 @@ def test_relationship_write_rolls_back_closure_on_cycle_in_batch(
 
     # The (X, Y) edge inserted in item 0 must have rolled back along
     # with the cycle attempt — it should not appear as a child of X.
-    children = backend.feature_relationship.list_children_of(
-        x.id, relationship_kind="spatial_containment"
-    )
-    assert children == []
+    assert _children(backend, x.id) == set()
 
     # Baseline A→B is unchanged.
-    base_children = backend.feature_relationship.list_children_of(
-        a.id, relationship_kind="spatial_containment"
-    )
-    assert {c.child_feature_id for c in base_children} == {b.id}
+    assert _children(backend, a.id) == {b.id}
 
 
 # ---- IndicatorResult: unknown feature_id rejected -------------------
@@ -399,52 +404,6 @@ def test_indicator_catalog_resyncs_after_results_recorded(
     assert got.version == "v2"
 
 
-@pytest.mark.contract
-def test_report_catalog_resyncs_after_runs_recorded(
-    project_backend: Any,
-) -> None:
-    """Re-syncing the report catalog after a report_run references a
-    definition must succeed (same DuckDB FK restriction as
-    indicator_catalog)."""
-    from ghsci.storage.interfaces.report import ReportDefinitionRow
-
-    backend = project_backend
-    backend.report_catalog.sync(
-        [
-            ReportDefinitionRow(
-                slug="policy",
-                name="Policy",
-                output_kind="pdf",
-                languages_supported=["en"],
-                synced_at=datetime.now(UTC),
-            )
-        ]
-    )
-    backend.report_run.open_report_run(
-        report_slug="policy",
-        task_run_id=TaskId(uuid4()),
-        config_snapshot_id=ConfigSnapshotId(uuid4()),
-        language="en",
-        parameters_json={},
-    )
-
-    # Re-sync with a renamed definition. Must succeed.
-    backend.report_catalog.sync(
-        [
-            ReportDefinitionRow(
-                slug="policy",
-                name="Policy (renamed)",
-                output_kind="pdf",
-                languages_supported=["en", "es"],
-                synced_at=datetime.now(UTC),
-            )
-        ]
-    )
-    got = backend.report_catalog.get("policy")
-    assert got.name == "Policy (renamed)"
-    assert got.languages_supported == ["en", "es"]
-
-
 # ---- Closure cross-product correctness ------------------------------
 
 
@@ -502,10 +461,10 @@ def test_closure_cross_product_retires_on_edge_removal(
     )
 
     # Sanity: A reaches D.
-    desc = backend.feature_relationship.list_descendants_of(
+    desc = backend.feature_relationship.list_descendant_ids_of(
         a.id, relationship_kind="spatial_containment"
     )
-    assert d.id in {r.child_feature_id for r in desc}
+    assert d.id in desc
 
     # Now retire B→C by re-parenting C under a fresh feature so the
     # B→C relationship is superseded. The simplest trigger: re-issue
@@ -529,18 +488,18 @@ def test_closure_cross_product_retires_on_edge_removal(
     # retired — A still reaches D through the new A→C→D path, but
     # that's a *new* closure row; the old (A, D) row whose path went
     # through B→C must no longer be current.
-    desc_after = backend.feature_relationship.list_descendants_of(
+    desc_after = backend.feature_relationship.list_descendant_ids_of(
         a.id, relationship_kind="spatial_containment"
     )
     # A's descendants should still include {b, c, d} but via the
     # new A→C→D chain — not via the stale B→C bridge.
-    assert {r.child_feature_id for r in desc_after} == {b.id, c.id, d.id}
+    assert desc_after == {b.id, c.id, d.id}
 
     # B's descendants should no longer include C or D — B→C was retired.
-    b_desc = backend.feature_relationship.list_descendants_of(
+    b_desc = backend.feature_relationship.list_descendant_ids_of(
         b.id, relationship_kind="spatial_containment"
     )
-    assert {r.child_feature_id for r in b_desc} == set()
+    assert b_desc == set()
 
 
 # ---- IndicatorResult: unknown feature_id rejected -------------------
@@ -678,10 +637,7 @@ def test_relationship_rejects_unknown_feature_id(
         backend.feature_relationship.bulk_upsert_current_relationships([bad])
 
     # No relationship landed.
-    children = backend.feature_relationship.list_children_of(
-        feat.id, relationship_kind="spatial_containment"
-    )
-    assert children == []
+    assert _children(backend, feat.id) == set()
 
 
 @pytest.mark.contract

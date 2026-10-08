@@ -10,10 +10,10 @@ Every such loader streams SHA-256 over the file bytes with the same guard +
 loop. This module is the single home for that logic so it is not copied per
 loader. Three entry points:
 
-- ``stream_file_into`` — the core chunked-read loop, for loaders that keep
-  bespoke validation/error messages (e.g. ``RasterGridLoader``'s "multi-tile"
-  rejection) and only need to share the streaming. Also reused by
-  ``OsmLoader`` for both its sha256 fingerprint and its MD5 sidecar check.
+- ``stream_file_into`` — the core chunked-read loop, for digests that span
+  several files or are not SHA-256 (``NetworkLoader``'s two-file artifact
+  checksum, ``OsmLoader``'s MD5 sidecar check). A single file's SHA-256 is
+  ``ghsci._hashing.sha256_file``.
 - ``sha256_files`` — full validate-then-hash over one or more paths, for
   loaders with no bespoke message requirements (Region).
 - ``sha256_files_or_constant`` — ``sha256_files`` when optional operator

@@ -1042,7 +1042,7 @@ class NetworkLoader:
                 from pyrosm.graph_simplify import simplify_graph as _simplify_graph
             except ImportError as exc:
                 raise NetworkExtractionError(
-                    "The columnar network backend requires pyrosm 0.13.0.",
+                    "The columnar network backend requires pyrosm 0.13 or newer.",
                     error_code="columnar_simplifier_unavailable",
                     context={"network_builder_backend": "columnar_v1"},
                 ) from exc

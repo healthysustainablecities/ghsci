@@ -17,7 +17,6 @@ import duckdb
 
 from ghsci.storage.duckdb._shared import (
     aware,
-    fetch_all_dicts,
     fetch_one_dict,
     json_field,
 )
@@ -88,18 +87,6 @@ class DuckdbPhaseOutputMarkerRepository:
             )
         )
         return None if row is None else _to_marker(row)
-
-    def list_markers_for_workflow(
-        self, workflow_run_id: str
-    ) -> list[PhaseOutputMarker]:
-        rows = fetch_all_dicts(
-            self._con.execute(
-                f"SELECT {_COLUMNS} FROM catalog.phase_output_marker "
-                "WHERE workflow_run_id = ? ORDER BY committed_at",
-                [workflow_run_id],
-            )
-        )
-        return [_to_marker(r) for r in rows]
 
 
 def _to_marker(row: dict[str, Any]) -> PhaseOutputMarker:

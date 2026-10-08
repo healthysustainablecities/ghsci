@@ -27,6 +27,7 @@ from ghsci.storage.interfaces.backend import (
     OrchestrationProgressBackend,
 )
 from ghsci.storage.project_lease import ProjectDbHandoff
+from ghsci.storage.sqlite.backend import default_control_db_path
 from ghsci.uploads import user_uploads_root
 
 _log = logging.getLogger("ghsci.launch.run_launcher")
@@ -129,7 +130,7 @@ def resolve_paths(
         # under it (``cache.dir/osm`` etc.). ``cache.enabled=False`` disables
         # caching globally; loaders fall back to recompute when this is unused.
         cache_root=deployment.cache.dir,
-        cache_catalog_path=data_dir / "global.sqlite",
+        cache_catalog_path=default_control_db_path(deployment),
         scratch_root=data_dir / "scratch",
         artifact_root=data_dir / "artifacts" / str(project_id),
         data_root=data_dir,

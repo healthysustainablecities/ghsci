@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+import pyarrow.parquet as pq
 import pytest
 
 from ghsci.loaders.types import CuratedWriteBatch
@@ -535,7 +536,9 @@ def test_bulk_upsert_observations_retires_prior_current(
     )
     assert first.id != second.id
 
-    listed = project_backend.observation.list_for_feature(feat.id)
+    listed = project_backend.observation.list_current_observations(
+        feature_type_slug="grid_cell"
+    )
     assert {r.id for r in listed} == {second.id}
     assert listed[0].value_numeric == 2.0
 
@@ -564,7 +567,9 @@ def test_distinct_attributes_independent_currents(project_backend: Any) -> None:
             ),
         ]
     )
-    listed = project_backend.observation.list_for_feature(feat.id)
+    listed = project_backend.observation.list_current_observations(
+        feature_type_slug="grid_cell"
+    )
     keys = {r.attribute_key for r in listed}
     assert keys == {"population_total", "density"}
 
@@ -745,7 +750,7 @@ def test_indicator_read_excludes_observations_on_retired_features(
 
 @pytest.mark.contract
 def test_apply_batch_remaps_observations_to_replaced_feature(
-    project_backend: Any,
+    project_backend: Any, tmp_path: Path
 ) -> None:
     """Batch-level identity map: observations follow replacement feature ids.
 
@@ -808,7 +813,12 @@ def test_apply_batch_remaps_observations_to_replaced_feature(
         attribute_key="population_total", feature_type_slug="grid_cell"
     )
     assert values == {current_feature.id: 2.0}
-    assert project_backend.observation.list_for_feature(provisional) == []
+    # Nothing stays current on the retired feature. The export does not gate on
+    # feature currency (list_current_observations does), so it would show one.
+    out = tmp_path / "observations.parquet"
+    project_backend.observation.export_current_observations_parquet(output_path=out)
+    exported = pq.read_table(out, columns=["feature_id"]).column(0).to_pylist()
+    assert str(provisional) not in exported
 
 
 @pytest.mark.contract
@@ -860,12 +870,14 @@ def test_apply_batch_remaps_relationship_endpoints_to_replaced_features(
     assert current_parent.id != parent_provisional
     assert current_child.id != child_provisional
 
-    rel = project_backend.feature_relationship.list_parent_of(
-        current_child.id, relationship_kind="spatial_containment"
-    )
-    assert rel is not None
+    [rel] = [
+        r
+        for r in project_backend.feature_relationship.list_relationships_by_kind(
+            relationship_kind="spatial_containment", child_type_slug=""
+        )
+        if r.child_feature_id == current_child.id
+    ]
     assert rel.parent_feature_id == current_parent.id
-    assert rel.child_feature_id == current_child.id
 
 
 @pytest.mark.contract
@@ -903,8 +915,6 @@ def test_observation_scenario_baseline_passthrough(
         name="empty",
         config_snapshot_id=ConfigSnapshotId(uuid4()),
     )
-    listed = project_backend.observation.list_for_feature(feat.id, scenario_id=sid)
-    assert {r.feature_id for r in listed} == {feat.id}
     rows = project_backend.observation.list_current_observations(
         attribute_key="population_total",
         feature_type_slug="grid_cell",

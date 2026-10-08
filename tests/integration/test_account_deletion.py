@@ -257,8 +257,8 @@ def test_a_login_racing_the_freeze_cannot_issue_a_session(
 def test_the_last_active_administrator_is_refused_with_nothing_destroyed(
     service: AccountDeletionService, backend: DuckdbBackend, auth: AuthStore
 ) -> None:
-    """`set_status`'s guard fires NOW. `delete_user`'s fires far too late to be
-    a safe refusal."""
+    """`set_status`'s guard fires NOW, at freeze. Finalization would be far too
+    late to be a safe refusal."""
 
     boss = _user(auth, "boss@example.org", role="admin")
     project_id = _project(backend, str(boss))

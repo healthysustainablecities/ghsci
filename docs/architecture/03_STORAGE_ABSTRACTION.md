@@ -64,7 +64,6 @@ The v1 inventory splits into two tiers (per [`02_DATABASE_ARCHITECTURE.md`](02_D
 - `DatasetPresetRepository` — read-only over `catalog.dataset_preset` (the Layer A reference catalog of selectable preset templates per [`04_CONFIGURATION_MANAGEMENT.md`](04_CONFIGURATION_MANAGEMENT.md)).
 - `SourceCatalogRepository` — `catalog.data_source` (registered sources, with structured metadata that reports read directly).
 - `IngestionRunRepository` — `catalog.ingestion_run` lifecycle.
-- `IngestionQuarantineRepository` — `catalog.ingestion_quarantine` reads (replays from quarantine; surfaces per-run quarantine summaries to the API). Writes to quarantine happen inside `IngestionRunRepository.complete_ingestion_run` so they share a transaction with the run state update.
 - `FileAssetRepository` — `catalog.file_asset` (Raw, Standardized, materialization, report assets).
 - `FeatureTypeRepository` — `curated.feature_type` registry (idempotent on `type_slug`). Owned separately from `FeatureRepository` because the type registry is upserted at loader-startup time, distinct from feature-row writes.
 - `FeatureRepository` — `curated.feature` writes + scenario-aware reads.
@@ -72,8 +71,6 @@ The v1 inventory splits into two tiers (per [`02_DATABASE_ARCHITECTURE.md`](02_D
 - `ObservationRepository` — `curated.observation` long-format writes + scenario-aware reads.
 - `IndicatorCatalogRepository` — `curated.indicator_definition` / `_input` / `_dependency` (synced from the Python registry).
 - `IndicatorResultRepository` — `curated.indicator_result_set` + `curated.indicator_result`; owns the duplicate-run guard (composite key `(indicator_slug, input_fingerprint, scenario_id, network_mode)` — the result-set finders accept both nullable dimensions) and bulk-write atomicity.
-- `ReportCatalogRepository` — `curated.report_definition` (synced from the Python `@report` registry).
-- `ReportRunRepository` — `curated.report_run` lifecycle and lookups.
 - `ServingRepository` — read-only access over `serving.*` views.
 - `ScenarioRepository` — **active in v1**. Owns CRUD on `catalog.scenario` and append-only writes to `curated.scenario_delta`. See [`14_SCENARIO_ARCHITECTURE.md`](14_SCENARIO_ARCHITECTURE.md).
 
@@ -124,16 +121,11 @@ Examples:
 - `bulk_insert_features(...)`
 - `bulk_upsert_current_observations(...)`
 - `bulk_upsert_current_relationships(...)` — atomic insert of base rows + retire-current; cycles rejected by walking the base edges (transitive closure is recomputed on read, not materialized)
-- `list_children_of(parent_feature_id, *, relationship_kind, child_type_slug=None, scenario_id=None)` — single-level direct children
-- `list_parent_of(child_feature_id, *, relationship_kind, scenario_id=None)` — direct parent (for one-parent kinds)
 - `list_relationships_by_kind(*, relationship_kind, child_type_slug, scenario_id=None)` — all current rows of a kind
-- `list_descendants_of(ancestor_feature_id, *, relationship_kind, max_depth=None, descendant_type_slug=None, scenario_id=None)` — transitive descendants, recomputed on read; `max_depth=None` means unbounded
-- `list_ancestors_of(descendant_feature_id, *, relationship_kind, max_depth=None, scenario_id=None)` — transitive ancestors, recomputed on read
-- `list_proximate(*, source_feature_id, relationship_kind, relationship_metric, max_distance_m, target_type_slug=None, scenario_id=None)` — proximity reads with distance filter
+- `list_descendant_ids_of(ancestor_feature_id, *, relationship_kind, descendant_type_slug=None, max_depth=None)` — transitive descendant ids (baseline), recomputed on read; `max_depth=None` means unbounded
 - `list_current_observations(*, attribute_key, feature_type_slug, scenario_id=None, limit=None, cursor=None)` — paginated, scenario-aware reads of current observations.
 - `IndicatorCatalogRepository.sync(manifest)` — atomic upsert of `indicator_definition` / `_input` / `_dependency` rows; idempotent on `manifest_hash`.
 - `write_indicator_results(...)`
-- `list_quarantine_records(*, ingestion_run_id, error_code=None, limit=None, cursor=None)` — paginated reads from `catalog.ingestion_quarantine` for the API's `/runs/{run_id}/quarantine` endpoint.
 
 ## Storage manager
 

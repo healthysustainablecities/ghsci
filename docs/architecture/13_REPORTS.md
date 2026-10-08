@@ -1,6 +1,6 @@
 # Reports and Outputs
 
-**Status: target design — not yet implemented (M12).** The `@report` decorator, the report registry, the renderers (`src/ghsci/reports/`), and report catalog-sync described below are **not built**. What exists today is scaffolding only: the `ReportRepository` storage interface (`src/ghsci/storage/interfaces/report.py`) and the `report_run` migration (`0008_reports.sql`). There is no `/reports` HTTP route. This document is the design those will follow; treat the code references below as the intended layout, not current files.
+**Status: target design — not yet implemented (M12).** The `@report` decorator, the report registry, the renderers (`src/ghsci/reports/`), and report catalog-sync described below are **not built**. What exists today is the empty `report_definition` / `report_run` tables (migration `0008_reports.sql`); there is no storage port for them yet. There is no `/reports` HTTP route. This document is the design those will follow; treat the code references below as the intended layout, not current files.
 
 > **There is no rendering dependency installed.** `matplotlib` was declared ahead
 > of this milestone and has been removed: nothing imported it, and it carried

@@ -223,6 +223,36 @@ def _empty_ir_container(input_obj: IndicatorResultInput) -> Any:
     return []
 
 
+def consumed_weight_aliases(spec: IndicatorSpec) -> set[str]:
+    """Aliases the worker must not resolve as standalone inputs.
+
+    Slice 3: when an IndicatorResultInput declares
+    aggregation='weighted_mean' + weight_input=<alias>, the sibling
+    ObservationInput is consumed BY the weighted-mean aggregation (the SQL
+    pushdown's JOIN when scenario_id is None, or the Python-side
+    aggregation under a scenario). Either way the worker must not resolve
+    it as a standalone input — it would do redundant work and land a result
+    the kernel doesn't expect. The skip is unconditional (the kernel never
+    reads the weight alias). The reuse key skips the same aliases (they
+    contribute through the owning input), so both read this one rule.
+    """
+    skip: set[str] = set()
+    for input_obj in spec.inputs.values():
+        if (
+            isinstance(input_obj, IndicatorResultInput)
+            and input_obj.aggregation == "weighted_mean"
+        ):
+            if input_obj.weight_input is not None:
+                skip.add(input_obj.weight_input)
+            # The coverage multiplier is consumed by the aggregation too (a column
+            # in the pushdown, a dict in the Python path), so the kernel must not
+            # be handed it either. Its lineage rides on the owning input's
+            # ``weight_multipliers`` sidecar instead — see ``_ResolvedInput``.
+            if input_obj.weight_multiplier_input is not None:
+                skip.add(input_obj.weight_multiplier_input)
+    return skip
+
+
 class InputResolver:
     """Resolve declared inputs through repository ports. Stateless across calls
     except for the optional run-scoped read cache; the worker owns one per run.
@@ -291,28 +321,7 @@ class InputResolver:
         silently mix data epochs).
         """
         unavailable = unavailable_upstreams or set()
-        # Slice 3: when an IndicatorResultInput declares
-        # aggregation='weighted_mean' + weight_input=<alias>, the sibling
-        # ObservationInput is consumed BY the weighted-mean aggregation (the SQL
-        # pushdown's JOIN when scenario_id is None, or the Python-side
-        # aggregation under a scenario). Either way the worker must not resolve
-        # it as a standalone input — it would do redundant work and land a result
-        # the kernel doesn't expect. The skip is unconditional (the kernel never
-        # reads the weight alias).
-        weight_alias_skip: set[str] = set()
-        for input_obj in spec.inputs.values():
-            if (
-                isinstance(input_obj, IndicatorResultInput)
-                and input_obj.aggregation == "weighted_mean"
-            ):
-                if input_obj.weight_input is not None:
-                    weight_alias_skip.add(input_obj.weight_input)
-                # The coverage multiplier is consumed by the aggregation too (a column
-                # in the pushdown, a dict in the Python path), so the kernel must not
-                # be handed it either. Its lineage rides on the owning input's
-                # ``weight_multipliers`` sidecar instead — see ``_ResolvedInput``.
-                if input_obj.weight_multiplier_input is not None:
-                    weight_alias_skip.add(input_obj.weight_multiplier_input)
+        weight_alias_skip = consumed_weight_aliases(spec)
 
         out: dict[str, _ResolvedInput] = {}
         for alias, input_obj in spec.inputs.items():
@@ -1471,4 +1480,4 @@ class InputResolver:
         )
 
 
-__all__ = ["InputResolver", "_ResolvedInput"]
+__all__ = ["InputResolver", "_ResolvedInput", "consumed_weight_aliases"]

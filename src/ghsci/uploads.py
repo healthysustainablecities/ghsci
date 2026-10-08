@@ -141,18 +141,6 @@ def rewrite_legacy_upload_paths(config: Any, aliases: Any) -> int:
     return changed
 
 
-def sha256_file(path: Any) -> str:
-    """Streaming digest — upload payloads are routinely larger than memory."""
-
-    import hashlib
-
-    digest = hashlib.sha256()
-    with Path(path).open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
 def stage_source_file(
     source_path: Any,
     *,
@@ -467,7 +455,6 @@ __all__ = [
     "ensure_single_file_vector_upload",
     "iter_config_paths",
     "rewrite_legacy_upload_paths",
-    "sha256_file",
     "source_error_context",
     "stage_source_file",
     "user_uploads_root",

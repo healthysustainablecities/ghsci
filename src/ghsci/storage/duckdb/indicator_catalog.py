@@ -32,7 +32,6 @@ import duckdb
 
 from ghsci.storage.duckdb._shared import aware as _aware
 from ghsci.storage.duckdb._shared import (
-    fetch_all_dicts,
     fetch_one_dict,
     json_field,
     placeholders,
@@ -42,14 +41,10 @@ from ghsci.storage.errors import NotFoundError
 from ghsci.storage.interfaces.indicator_catalog import (
     CatalogManifest,
     IndicatorDefinitionRow,
-    IndicatorDependencyRow,
-    IndicatorInputRow,
 )
 from ghsci.storage.row_mapping import (
     detect_dependency_cycle,
     indicator_definition_row,
-    indicator_dependency_row,
-    indicator_input_row,
 )
 
 _DEF_COLUMNS = (
@@ -69,14 +64,6 @@ _DEP_COLUMNS = "indicator_slug, depends_on_slug, dependency_role, weight, metada
 
 def _def_from_dict(d: dict[str, Any]) -> IndicatorDefinitionRow:
     return indicator_definition_row(d, json_of=json_field, aware=_aware)
-
-
-def _input_from_dict(d: dict[str, Any]) -> IndicatorInputRow:
-    return indicator_input_row(d, json_of=json_field)
-
-
-def _dep_from_dict(d: dict[str, Any]) -> IndicatorDependencyRow:
-    return indicator_dependency_row(d, json_of=json_field)
 
 
 _SYNC_TABLE_DDL = """
@@ -210,15 +197,6 @@ class DuckdbIndicatorCatalogRepository:
                 [manifest.manifest_hash, now],
             )
 
-    def list_active(self) -> list[IndicatorDefinitionRow]:
-        rows = fetch_all_dicts(
-            self._con.execute(
-                f"SELECT {_DEF_COLUMNS} FROM curated.indicator_definition "
-                "WHERE status = 'active' ORDER BY slug"
-            )
-        )
-        return [_def_from_dict(r) for r in rows]
-
     def get(self, slug: str) -> IndicatorDefinitionRow:
         row = fetch_one_dict(
             self._con.execute(
@@ -230,26 +208,6 @@ class DuckdbIndicatorCatalogRepository:
         if row is None:
             raise NotFoundError(slug)
         return _def_from_dict(row)
-
-    def list_inputs(self, slug: str) -> list[IndicatorInputRow]:
-        rows = fetch_all_dicts(
-            self._con.execute(
-                f"SELECT {_INPUT_COLUMNS} FROM curated.indicator_input "
-                "WHERE indicator_slug = ? ORDER BY input_alias",
-                [slug],
-            )
-        )
-        return [_input_from_dict(r) for r in rows]
-
-    def list_dependencies(self, slug: str) -> list[IndicatorDependencyRow]:
-        rows = fetch_all_dicts(
-            self._con.execute(
-                f"SELECT {_DEP_COLUMNS} FROM curated.indicator_dependency "
-                "WHERE indicator_slug = ? ORDER BY depends_on_slug",
-                [slug],
-            )
-        )
-        return [_dep_from_dict(r) for r in rows]
 
 
 __all__ = ["DuckdbIndicatorCatalogRepository"]

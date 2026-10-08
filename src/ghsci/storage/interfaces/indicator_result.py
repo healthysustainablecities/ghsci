@@ -19,7 +19,11 @@ from ghsci.storage.ids import (
     ScenarioId,
     TaskRunId,
 )
-from ghsci.storage.interfaces.observation import QualityFlag, ValueType
+from ghsci.storage.interfaces.observation import (
+    QualityFlag,
+    ValueType,
+    check_one_value,
+)
 
 IndicatorRunStatus = Literal["running", "succeeded", "failed", "stale", "cancelled"]
 
@@ -90,18 +94,9 @@ class IndicatorResultRow(BaseModel):
 
     @model_validator(mode="after")
     def _exactly_one_value(self) -> IndicatorResultRow:
-        populated = [
-            v
-            for v in (self.value_numeric, self.value_text, self.value_json)
-            if v is not None
-        ]
-        if self.quality_flag == "null":
-            return self
-        if len(populated) != 1:
-            raise ValueError(
-                "exactly one of value_numeric / value_text / value_json must "
-                "be populated (quality_flag='null' encodes the no-value case)"
-            )
+        check_one_value(
+            (self.value_numeric, self.value_text, self.value_json), self.quality_flag
+        )
         return self
 
 

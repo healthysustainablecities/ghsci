@@ -44,7 +44,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict
 
-from ghsci._hashing import tagged_digest
+from ghsci._hashing import sha256_file, tagged_digest
 from ghsci.domain import SourceUpdateMode
 from ghsci.indicators._abort import raise_if_aborted
 from ghsci.loaders._fingerprint import stream_file_into
@@ -59,7 +59,6 @@ from ghsci.loaders.builtins.osm_assets import (
     PreparedOsmAsset,
     PreparedOsmManifest,
     PreparedOsmStrategy,
-    sha256_file,
     validate_prepared_osm_asset,
 )
 from ghsci.loaders.builtins.osm_network_extract import (
@@ -944,9 +943,7 @@ class OsmLoader:
                 raise FileNotFoundError(
                     f"OsmLoader.resolve_source: source_path {path!s} does not exist"
                 )
-            digest = hashlib.sha256()
-            stream_file_into(digest, path)
-            content_sha256 = digest.hexdigest()
+            content_sha256 = sha256_file(path)
             return ResolvedSource(
                 source_key=tagged_digest("osm_local", str(path.resolve())),
                 provider="operator",
@@ -1087,7 +1084,6 @@ class OsmLoader:
         Falls back to per-run scratch when no ``cache_dir`` is plumbed.
         """
         from ghsci.loaders import _artifact_cache as ac
-        from ghsci.loaders._fingerprint import stream_file_into
 
         assert params.aoi_bbox is not None  # noqa: S101 — runtime-checked above
         resolved = ctx.resolved_source
@@ -1111,9 +1107,7 @@ class OsmLoader:
         # local hash vs a re-download, correct on both hit and miss.
         cached_sha256 = (cached.member_sha256 or {}).get(file_name)
         if cached_sha256 is None:
-            digest = hashlib.sha256()
-            stream_file_into(digest, landing_pbf)
-            cached_sha256 = digest.hexdigest()
+            cached_sha256 = sha256_file(landing_pbf)
 
         return RawAsset(
             path=landing_pbf,

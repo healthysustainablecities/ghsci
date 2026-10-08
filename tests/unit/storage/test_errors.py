@@ -57,25 +57,6 @@ def test_class_carries_stable_code_and_status(
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("cls,code,status", _CASES)
-def test_problem_dict_renders_extension_fields(
-    cls: type[StorageError], code: str, status: int
-) -> None:
-    err = cls("boom", context={"hint": "look here"})
-    payload = err.to_problem_dict()
-    assert payload["code"] == code
-    assert payload["status"] == status
-    assert payload["context"] == {"hint": "look here"}
-
-
-@pytest.mark.unit
-def test_problem_dict_omits_empty_context() -> None:
-    err = DuplicateRunError("boom")
-    payload = err.to_problem_dict()
-    assert "context" not in payload
-
-
-@pytest.mark.unit
 def test_subclasses_are_storage_error_subclasses() -> None:
     """Central FastAPI handler registers against StorageError and relies
     on isinstance dispatch to catch every typed subclass."""

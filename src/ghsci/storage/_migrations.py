@@ -124,10 +124,31 @@ def discover_migrations(directory: Path) -> list[Migration]:
     return items
 
 
+def pending_migrations(
+    migrations: list[Migration], applied: dict[str, str]
+) -> list[Migration]:
+    """The migrations not yet in ``applied`` (``{id: checksum}``), in order.
+
+    Every already-applied checksum is validated before anything is returned, so
+    an early new migration cannot commit before drift in a later file is
+    discovered. Raises ``MigrationChecksumMismatch``.
+    """
+
+    for migration in migrations:
+        if migration.id in applied and applied[migration.id] != migration.checksum:
+            raise MigrationChecksumMismatch(
+                migration_id=migration.id,
+                applied_checksum=applied[migration.id],
+                file_checksum=migration.checksum,
+            )
+    return [migration for migration in migrations if migration.id not in applied]
+
+
 __all__ = [
     "Migration",
     "MigrationChecksumMismatch",
     "MigrationError",
     "checksum",
     "discover_migrations",
+    "pending_migrations",
 ]

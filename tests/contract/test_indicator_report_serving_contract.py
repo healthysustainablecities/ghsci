@@ -1,4 +1,4 @@
-"""Tier 3 — IndicatorCatalog / IndicatorResult / Report / Serving (slice 7).
+"""Tier 3 — IndicatorCatalog / IndicatorResult / Serving (slice 7).
 
 Parametrized over the registered storage backends. Architectural invariants:
 
@@ -9,8 +9,7 @@ Parametrized over the registered storage backends. Architectural invariants:
   the prior row is in ``running``/``succeeded``.
 * Opening a scenario-tagged result_set flags the scenario as
   referenced (locks ``add_delta`` against ``ScenarioImmutabilityError``).
-* Report catalog/runs round-trip on both backends.
-* Serving baseline + scenario reads work end-to-end.
+* Serving baseline-vs-scenario comparison reads work end-to-end.
 """
 
 from __future__ import annotations
@@ -21,6 +20,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+import pyarrow.parquet as pq
 import pytest
 
 from ghsci.storage.errors import (
@@ -51,9 +51,6 @@ from ghsci.storage.interfaces.indicator_catalog import (
 from ghsci.storage.interfaces.indicator_result import (
     IndicatorResultBatch,
     IndicatorResultRow,
-)
-from ghsci.storage.interfaces.report import (
-    ReportDefinitionRow,
 )
 from ghsci.storage.interfaces.scenario import ScenarioDelta
 from tests._support.backends import ingestion_run, open_backend, open_project
@@ -103,9 +100,8 @@ def _manifest(
 def test_indicator_sync_round_trips(project_backend: Any) -> None:
     m = _manifest(defs=[_def("pop_per_sqkm"), _def("walkability")])
     project_backend.indicator_catalog.sync(m)
-    listed = project_backend.indicator_catalog.list_active()
-    assert {d.slug for d in listed} == {"pop_per_sqkm", "walkability"}
-    assert project_backend.indicator_catalog.get("pop_per_sqkm").slug == "pop_per_sqkm"
+    for slug in ("pop_per_sqkm", "walkability"):
+        assert project_backend.indicator_catalog.get(slug).slug == slug
 
 
 @pytest.mark.contract
@@ -113,7 +109,7 @@ def test_indicator_sync_idempotent_on_hash(project_backend: Any) -> None:
     m = _manifest(defs=[_def("pop_per_sqkm")], h="same")
     project_backend.indicator_catalog.sync(m)
     project_backend.indicator_catalog.sync(m)  # no-op
-    assert len(project_backend.indicator_catalog.list_active()) == 1
+    assert project_backend.indicator_catalog.get("pop_per_sqkm").slug == "pop_per_sqkm"
 
 
 @pytest.mark.contract
@@ -125,22 +121,6 @@ def test_indicator_dependency_cycle_rejected(project_backend: Any) -> None:
     m = _manifest(defs=[_def("a"), _def("b")], deps=deps)
     with pytest.raises(CycleDetectedError):
         project_backend.indicator_catalog.sync(m)
-
-
-@pytest.mark.contract
-def test_indicator_inputs_and_dependencies_listed(project_backend: Any) -> None:
-    inputs = [
-        IndicatorInputRow(
-            indicator_slug="pop_per_sqkm",
-            input_alias="pop",
-            input_kind="observation",
-            observation_attribute_key="population_total",
-        )
-    ]
-    m = _manifest(defs=[_def("pop_per_sqkm")], inputs=inputs)
-    project_backend.indicator_catalog.sync(m)
-    got = project_backend.indicator_catalog.list_inputs("pop_per_sqkm")
-    assert [i.input_alias for i in got] == ["pop"]
 
 
 # ---- IndicatorResult ------------------------------------------------
@@ -734,25 +714,6 @@ def test_scenario_tagged_result_set_locks_scenario(project_backend: Any) -> None
         )
 
 
-# ---- Report ---------------------------------------------------------
-
-
-@pytest.mark.contract
-def test_report_catalog_round_trips(project_backend: Any) -> None:
-    defs = [
-        ReportDefinitionRow(
-            slug="policy",
-            name="Policy Report",
-            output_kind="pdf",
-            languages_supported=["en"],
-            synced_at=datetime.now(UTC),
-        )
-    ]
-    project_backend.report_catalog.sync(defs)
-    listed = project_backend.report_catalog.list_active()
-    assert [d.slug for d in listed] == ["policy"]
-
-
 @pytest.mark.contract
 def test_indicator_result_quality_flag_null_path(project_backend: Any) -> None:
     """``quality_flag='null'`` exempts the row from the value-column-
@@ -787,225 +748,7 @@ def test_indicator_result_quality_flag_null_path(project_backend: Any) -> None:
     assert rows[0].value_numeric is None
 
 
-@pytest.mark.contract
-def test_report_run_with_output_asset_id(project_backend: Any) -> None:
-    """complete_report_run accepts and round-trips output_asset_id."""
-    from ghsci.storage.ids import FileAssetId
-
-    project_backend.report_catalog.sync(
-        [
-            ReportDefinitionRow(
-                slug="policy",
-                name="Policy",
-                output_kind="pdf",
-                languages_supported=["en"],
-                synced_at=datetime.now(UTC),
-            )
-        ]
-    )
-    run = project_backend.report_run.open_report_run(
-        report_slug="policy",
-        task_run_id=TaskId(uuid4()),
-        config_snapshot_id=ConfigSnapshotId(uuid4()),
-        language="en",
-        parameters_json={},
-    )
-    # A REAL registered asset, not a fabricated uuid: output_asset_id
-    # carries a foreign key to catalog.file_asset on Postgres, and the
-    # future report worker stores the artifact before referencing it.
-    asset_id = FileAssetId(
-        project_backend.file_asset.register_file_asset(
-            source_id=None,
-            ingestion_run_id=None,
-            zone="standardized",
-            storage_uri="file:///tmp/policy-report.pdf",
-            format="pdf",
-        ).id
-    )
-    completed = project_backend.report_run.complete_report_run(
-        run.id,
-        status="succeeded",
-        completed_at=datetime.now(UTC),
-        output_asset_id=asset_id,
-    )
-    assert completed.output_asset_id == asset_id
-    assert project_backend.report_run.get(run.id).output_asset_id == asset_id
-
-
-@pytest.mark.contract
-def test_report_run_lifecycle(project_backend: Any) -> None:
-    project_backend.report_catalog.sync(
-        [
-            ReportDefinitionRow(
-                slug="policy",
-                name="Policy Report",
-                output_kind="pdf",
-                languages_supported=["en"],
-                synced_at=datetime.now(UTC),
-            )
-        ]
-    )
-    run = project_backend.report_run.open_report_run(
-        report_slug="policy",
-        task_run_id=TaskId(uuid4()),
-        config_snapshot_id=ConfigSnapshotId(uuid4()),
-        language="en",
-        parameters_json={},
-    )
-    assert run.status == "running"
-    completed = project_backend.report_run.complete_report_run(
-        run.id, status="succeeded", completed_at=datetime.now(UTC)
-    )
-    assert completed.status == "succeeded"
-    listed = project_backend.report_run.list_runs()
-    assert {r.id for r in listed} == {run.id}
-
-
 # ---- Serving --------------------------------------------------------
-
-
-@pytest.mark.contract
-def test_serving_features_baseline(project_backend: Any) -> None:
-    _seed_feature(project_backend)
-    rows = project_backend.serving.list_features()
-    assert len(rows) == 1
-    assert rows[0].type_slug == "grid_cell"
-
-
-@pytest.mark.contract
-def test_serving_indicator_results_baseline(project_backend: Any) -> None:
-    _seed_indicator(project_backend)
-    feat_id, _, _, _ = _seed_feature(project_backend)
-    rs = project_backend.indicator_result.open_result_set(
-        indicator_slug="pop_per_sqkm",
-        task_run_id=TaskId(uuid4()),
-        scenario_id=None,
-        network_mode="walking",
-        config_snapshot_id=ConfigSnapshotId(uuid4()),
-        parameters_hash="h",
-        parameters_json={},
-        input_fingerprint="fp-srv",
-        code_version="test",
-    )
-    project_backend.indicator_result.write_indicator_results(
-        rs.id,
-        [
-            IndicatorResultRow(
-                result_set_id=rs.id,
-                feature_id=feat_id,
-                value_type="numeric",
-                value_numeric=10.0,
-                computed_at=datetime.now(UTC),
-            )
-        ],
-    )
-    project_backend.indicator_result.complete_result_set(
-        rs.id, status="succeeded", completed_at=datetime.now(UTC)
-    )
-    _publish(project_backend, rs, mode="walking")
-    rows = project_backend.serving.list_current_indicator_results(
-        indicator_slug="pop_per_sqkm", network_mode="walking"
-    )
-    assert {r.feature_id for r in rows} == {feat_id}
-    assert rows[0].value_numeric == 10.0
-    assert rows[0].network_mode == "walking"
-
-
-@pytest.mark.contract
-def test_serving_indicator_results_pagination(project_backend: Any) -> None:
-    """Cursor + limit interaction (regression for slice-7 review bug:
-    LIMIT was applied before cursor slice, short-paging silently)."""
-    _seed_indicator(project_backend)
-    feat_id, _, _, _ = _seed_feature(project_backend)
-    rs = project_backend.indicator_result.open_result_set(
-        indicator_slug="pop_per_sqkm",
-        task_run_id=TaskId(uuid4()),
-        scenario_id=None,
-        network_mode="walking",
-        config_snapshot_id=ConfigSnapshotId(uuid4()),
-        parameters_hash="h",
-        parameters_json={},
-        input_fingerprint="fp-pag",
-        code_version="test",
-    )
-    project_backend.indicator_result.write_indicator_results(
-        rs.id,
-        [
-            IndicatorResultRow(
-                result_set_id=rs.id,
-                feature_id=feat_id,
-                value_type="numeric",
-                value_numeric=10.0,
-                computed_at=datetime.now(UTC),
-            )
-        ],
-    )
-    project_backend.indicator_result.complete_result_set(
-        rs.id, status="succeeded", completed_at=datetime.now(UTC)
-    )
-    _publish(project_backend, rs, mode="walking")
-
-    # limit=10 alone returns the row.
-    rows = project_backend.serving.list_current_indicator_results(
-        indicator_slug="pop_per_sqkm", network_mode="walking", limit=10
-    )
-    assert len(rows) == 1
-
-    # cursor past the only row returns empty.
-    rows = project_backend.serving.list_current_indicator_results(
-        indicator_slug="pop_per_sqkm", network_mode="walking", cursor=str(feat_id)
-    )
-    assert rows == []
-
-
-@pytest.mark.contract
-def test_serving_indicator_results_are_filtered_by_network_mode(
-    project_backend: Any,
-) -> None:
-    _seed_indicator(project_backend)
-    feat_id, _, _, _ = _seed_feature(project_backend)
-    repo = project_backend.indicator_result
-
-    for mode, value in (("walking", 10.0), ("cycling", 20.0)):
-        rs = repo.open_result_set(
-            indicator_slug="pop_per_sqkm",
-            task_run_id=TaskId(uuid4()),
-            scenario_id=None,
-            network_mode=mode,
-            config_snapshot_id=ConfigSnapshotId(uuid4()),
-            parameters_hash="h",
-            parameters_json={},
-            input_fingerprint="fp-mode",
-            code_version="test",
-        )
-        repo.write_indicator_results(
-            rs.id,
-            [
-                IndicatorResultRow(
-                    result_set_id=rs.id,
-                    feature_id=feat_id,
-                    value_type="numeric",
-                    value_numeric=value,
-                    computed_at=datetime.now(UTC),
-                )
-            ],
-        )
-        repo.complete_result_set(
-            rs.id, status="succeeded", completed_at=datetime.now(UTC)
-        )
-        _publish(project_backend, rs, mode=mode)
-
-    walking = project_backend.serving.list_current_indicator_results(
-        indicator_slug="pop_per_sqkm", network_mode="walking"
-    )
-    cycling = project_backend.serving.list_current_indicator_results(
-        indicator_slug="pop_per_sqkm", network_mode="cycling"
-    )
-
-    assert [r.value_numeric for r in walking] == [10.0]
-    assert [r.network_mode for r in walking] == ["walking"]
-    assert [r.value_numeric for r in cycling] == [20.0]
-    assert [r.network_mode for r in cycling] == ["cycling"]
 
 
 @pytest.mark.contract
@@ -1186,7 +929,7 @@ _ = (IndicatorResultSetId,)
 
 @pytest.mark.contract
 def test_serving_results_dedup_to_latest_succeeded_set(
-    project_backend: Any,
+    project_backend: Any, tmp_path: Path
 ) -> None:
     """A re-apply creates a SECOND succeeded result_set for the same
     (indicator_slug, scenario_id). The serving read must return at most one
@@ -1257,18 +1000,24 @@ def test_serving_results_dedup_to_latest_succeeded_set(
     )
     _publish(project_backend, rs2, mode="walking")
 
-    rows = project_backend.serving.list_current_indicator_results(
-        indicator_slug="pop_per_sqkm", network_mode="walking"
-    )
+    # The export reads the serving view, as the tile builder does.
+    out = tmp_path / "results.parquet"
+    project_backend.indicator_result.export_current_results_parquet(output_path=out)
+    rows = pq.read_table(out).to_pylist()
     # Exactly one row (no duplicate feature_id), and the newer value wins.
-    assert len(rows) == 1
-    assert rows[0].feature_id == feat_id
-    assert rows[0].value_numeric == 2.0
-    assert rows[0].result_set_id == rs2.id
+    assert rows == [
+        {
+            "feature_id": str(feat_id),
+            "indicator_slug": "pop_per_sqkm",
+            "network_mode": "walking",
+            "result_set_id": str(rs2.id),
+            "value_numeric": 2.0,
+        }
+    ]
 
 
 @pytest.mark.contract
-def test_delete_all_indicator_results(project_backend: Any) -> None:
+def test_delete_all_indicator_results(project_backend: Any, tmp_path: Path) -> None:
     """``delete_all`` removes every result set + its rows, returns the set count,
     and leaves features intact. Parity across both adapters."""
     _seed_indicator(project_backend)
@@ -1310,12 +1059,9 @@ def test_delete_all_indicator_results(project_backend: Any) -> None:
         )
         is None
     )
-    assert (
-        project_backend.serving.list_current_indicator_results(
-            indicator_slug="pop_per_sqkm", network_mode="walking"
-        )
-        == []
-    )
+    out = tmp_path / "results.parquet"
+    repo.export_current_results_parquet(output_path=out)
+    assert pq.read_table(out).num_rows == 0
     assert len(project_backend.feature.list_current_features()) == 1
     # Idempotent: a second call is a no-op.
     assert repo.delete_all() == 0

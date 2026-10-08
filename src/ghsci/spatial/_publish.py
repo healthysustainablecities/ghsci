@@ -8,18 +8,8 @@ rather than a plausible-looking artifact.
 
 from __future__ import annotations
 
-import hashlib
 import os
 from pathlib import Path
-
-
-def sha256_of(path: Path) -> str:
-    """Streaming digest — artifacts are far too large to read whole."""
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def durable_replace(source: Path, destination: Path) -> None:
@@ -39,4 +29,4 @@ def durable_replace(source: Path, destination: Path) -> None:
         os.close(directory_fd)
 
 
-__all__ = ["durable_replace", "sha256_of"]
+__all__ = ["durable_replace"]

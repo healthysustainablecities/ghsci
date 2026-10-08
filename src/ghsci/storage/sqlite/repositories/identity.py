@@ -277,21 +277,10 @@ class SqliteIdentityRepository:
         )
         return int(row["n"]) if row is not None else 0
 
-    def delete_user(self, user_id: AuthUserId) -> None:
-        with atomic(self._con):
-            self._guard_last_active_admin(user_id)
-            deleted = execute(
-                self._con,
-                "DELETE FROM auth_user WHERE id = ?",
-                (to_uuid_text(user_id),),
-            )
-            if deleted == 0:
-                raise UnknownUserError(str(user_id))
-
     def _guard_last_active_admin(self, user_id: AuthUserId) -> None:
         """Inside a transaction: raise if ``user_id`` is the ONLY active admin.
 
-        Called before demote/disable/delete — a no-op when the target is not
+        Called before demote/disable — a no-op when the target is not
         an active admin, so member operations never pay the count."""
 
         row = fetch_one(
@@ -767,9 +756,9 @@ class SqliteIdentityRepository:
         ``account_recovery`` invite is a credential that would mint a fresh
         admin account at this address halfway through its own deletion.
 
-        ``set_status`` is used rather than ``delete_user`` because its
-        last-active-admin guard fires NOW, with zero resources destroyed —
-        ``delete_user`` checks far too late to be a safe refusal.
+        ``set_status`` runs first because its last-active-admin guard fires
+        NOW, with zero resources destroyed — the identity row itself is only
+        deleted at finalization, far too late to be a safe refusal.
         """
 
         with atomic(self._con):

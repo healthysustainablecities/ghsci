@@ -152,22 +152,6 @@ class AuthStore:
         finally:
             self._pool.put(con)
 
-    def integrity_check(self) -> list[str]:
-        """SQLite's own consistency checks; empty list means healthy."""
-
-        with self.repository() as repo:
-            con = repo._con  # noqa: SLF001 - the store owns its repositories
-            problems: list[str] = [
-                f"foreign_key_check: {tuple(row)}"
-                for row in con.execute("PRAGMA foreign_key_check").fetchall()
-            ]
-            problems += [
-                f"integrity_check: {row[0]}"
-                for row in con.execute("PRAGMA integrity_check").fetchall()
-                if row[0] != "ok"
-            ]
-            return problems
-
     def close(self) -> None:
         """Drain and close every pooled connection (lifespan shutdown)."""
 

@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-import hashlib
 from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, NonNegativeInt, model_validator
 
-from ghsci.loaders._fingerprint import stream_file_into
+from ghsci._hashing import sha256_file
 
 PREPARED_OSM_METADATA_KEY = "prepared_osm"
 PREPARED_OSM_PBF_NAME = "prepared.osm.pbf"
@@ -120,13 +119,6 @@ def validate_prepared_osm_asset(
             )
 
 
-def sha256_file(path: Path) -> str:
-    """Stream ``path`` into SHA-256 without materializing it in memory."""
-    digest = hashlib.sha256()
-    stream_file_into(digest, path)
-    return digest.hexdigest()
-
-
 def bounds_contain(
     outer: tuple[float, float, float, float],
     inner: tuple[float, float, float, float],
@@ -153,6 +145,5 @@ __all__ = [
     "PreparedOsmManifest",
     "PreparedOsmStrategy",
     "bounds_contain",
-    "sha256_file",
     "validate_prepared_osm_asset",
 ]

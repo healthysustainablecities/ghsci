@@ -61,7 +61,7 @@ def _alloc(block, *, policy="error", overlap=1.0, shape=None, nodata=-200.0):
 def test_fully_valid_block_sums_exactly() -> None:
     got = _alloc([[1.0, 2.0], [3.0, 4.5]])
     assert got.value == 10.5
-    assert got.fully_valid and got.valid_pixels == 4
+    assert got.valid_pixels == 4
     assert got.nodata_pixels == got.outside_pixels == 0
 
 
@@ -278,5 +278,5 @@ def test_expected_shape_comes_from_the_congruence_block_size() -> None:
         analysis_overlap=1.0,
         record_ref=G1_MOLLWEIDE_100M.record_ref(0, 0),
     )
-    assert got.total_pixels == 25
+    assert got.valid_pixels + got.nodata_pixels + got.outside_pixels == 25
     assert got.value is not None and got.value >= 0.0

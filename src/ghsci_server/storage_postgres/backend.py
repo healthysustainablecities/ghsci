@@ -20,26 +20,13 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import AbstractContextManager, contextmanager
-from datetime import datetime
 
 from psycopg import sql
 
-from ghsci.performance import TaskPerformanceMetrics
 from ghsci.settings.deployment import DeploymentConfig
-from ghsci.storage.ids import (
-    IndicatorResultSetId,
-    IngestionRunId,
-    ProjectId,
-    ReportRunId,
-    RunId,
-    TaskId,
-)
+from ghsci.storage._incident_completion import IncidentCompletionMixin
+from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces.backend import ProjectBackend
-from ghsci.storage.interfaces.incident import (
-    FailureEnvelope,
-    IncidentRecord,
-    IncidentWrite,
-)
 from ghsci.storage.interfaces.incident import IncidentRepository as _IncidentRepo
 from ghsci.storage.interfaces.project_config import (
     ProjectConfigRepository,
@@ -49,8 +36,8 @@ from ghsci.storage.interfaces.project_config import (
 from ghsci.storage.interfaces.project_layers_manifest import (
     ProjectLayersManifestRepository,
 )
-from ghsci.storage.interfaces.run import RunRepository, RunRow, RunStatus
-from ghsci.storage.interfaces.task import TaskRepository, TaskRow, TaskStatus
+from ghsci.storage.interfaces.run import RunRepository
+from ghsci.storage.interfaces.task import TaskRepository
 from ghsci.storage.project_lifecycle import ProjectLifecycle
 from ghsci_server.storage_postgres._connection import PostgresConnections
 from ghsci_server.storage_postgres._partitions import (
@@ -75,7 +62,7 @@ from ghsci_server.storage_postgres.task import PostgresTaskRepository
 #: ``ON DELETE CASCADE``: migration 0002 left that decision open because "a
 #: wrong cascade deletes data silently", and a list a reviewer can read is the
 #: answer to that. The cost of an explicit list is that it can fall behind the
-#: schema, so it does not rely on being maintained — a contract test seeds a
+#: schema, so it does not rely on being maintained — an integration test seeds a
 #: row in every table carrying ``project_id`` and asserts the delete leaves
 #: none, which fails the moment a table is added without being added here.
 _PROJECT_TABLES_CHILD_FIRST: tuple[str, ...] = (
@@ -112,7 +99,7 @@ _PROJECT_TABLES_CHILD_FIRST: tuple[str, ...] = (
 _IDENTITY_TABLES = frozenset({"project_config_snapshot", "incidents"})
 
 
-class PostgresBackend:
+class PostgresBackend(IncidentCompletionMixin):
     """Global handle over one Postgres deployment.
 
     `schema` names the deployment, not a project — ADR 0008 D1. It exists as a
@@ -210,91 +197,6 @@ class PostgresBackend:
         """
         return self._connections.unit_of_work()
 
-    # -- failure persistence ------------------------------------------
-
-    def complete_task_with_incident(
-        self,
-        task_id: TaskId,
-        *,
-        failure: FailureEnvelope,
-        status: TaskStatus,
-        completed_at: datetime,
-        ingestion_run_id: IngestionRunId | None = None,
-        indicator_result_set_id: IndicatorResultSetId | None = None,
-        report_run_id: ReportRunId | None = None,
-        error: str | None = None,
-        performance_json: TaskPerformanceMetrics | None = None,
-    ) -> TaskRow:
-        """Incident + terminal task state, in ONE transaction.
-
-        Same composition and the same reason as the baseline: two separate
-        calls would let a crash between them leave a `failed` task nobody can
-        explain, or an incident whose task still looks in flight. Associations
-        and `code_version` are read from the durable rows rather than taken
-        from the envelope — one field, one source of truth.
-        """
-        task = self.task.get(task_id)
-        run = self.run.get(task.run_id)
-        with self.unit_of_work():
-            self.incident.record(
-                IncidentWrite.from_envelope(
-                    failure,
-                    project_id=str(run.project_id),
-                    code_version=run.code_version,
-                    run_id=str(task.run_id),
-                    task_id=str(task_id),
-                )
-            )
-            return self.task.complete_task(
-                task_id,
-                status=status,
-                completed_at=completed_at,
-                ingestion_run_id=ingestion_run_id,
-                indicator_result_set_id=indicator_result_set_id,
-                report_run_id=report_run_id,
-                error=error,
-                performance_json=performance_json,
-            )
-
-    def complete_run_with_incident(
-        self,
-        run_id: RunId,
-        *,
-        failure: FailureEnvelope,
-        status: RunStatus,
-        completed_at: datetime,
-        error: str,
-    ) -> RunRow:
-        """Run-scoped equivalent, for a failure with no task to attach to."""
-        run = self.run.get(run_id)
-        with self.unit_of_work():
-            self.incident.record(
-                IncidentWrite.from_envelope(
-                    failure,
-                    project_id=str(run.project_id),
-                    code_version=run.code_version,
-                    run_id=str(run_id),
-                )
-            )
-            return self.run.complete_run(
-                run_id, status=status, completed_at=completed_at, error=error
-            )
-
-    def record_project_incident(
-        self,
-        project_id: ProjectId,
-        *,
-        failure: FailureEnvelope,
-        code_version: str,
-    ) -> IncidentRecord:
-        """A failure that never got as far as opening a run row, so
-        `code_version` is passed rather than read back from one."""
-        return self.incident.record(
-            IncidentWrite.from_envelope(
-                failure, project_id=str(project_id), code_version=code_version
-            )
-        )
-
     # -- project lifecycle --------------------------------------------
 
     def delete_project(self, project_id: ProjectId) -> None:
@@ -307,7 +209,7 @@ class PostgresBackend:
         deletes data silently"). Explicit means every table is named in code
         where a reviewer can see it, and a table added later without being
         added here fails loudly on its foreign key instead of quietly leaking
-        or quietly cascading. `test_project_delete_removes_every_project_row`
+        or quietly cascading. `test_delete_project_removes_every_project_row`
         holds that line by seeding a row in every one of them.
 
         One transaction, where the baseline needs two: it splits because

@@ -26,7 +26,7 @@ from ghsci.auth.activation import SENTINEL_CONTENT
 from ghsci.auth.backup import backup, restore
 from ghsci.settings import DeploymentConfig
 from ghsci.storage.ids import AuthUserId
-from ghsci.storage.interfaces.identity import META_ACTIVATION
+from ghsci.storage.interfaces.identity import META_ACTIVATION, UserDeletionOperation
 from ghsci.storage.sqlite.auth_store import AuthStore, default_auth_db_path
 from ghsci.storage.sqlite.backend import SqliteControlPlane, default_control_db_path
 
@@ -144,7 +144,19 @@ def test_restore_brings_back_a_deleted_user(
     try:
         with store.repository() as repo:
             for user in repo.list_users():
-                repo.delete_user(user.id)
+                # The production path: freeze, claim, finalize.
+                operation = repo.freeze_user_for_deletion(
+                    UserDeletionOperation(
+                        id=str(uuid.uuid4()),
+                        target_user_id=user.id,
+                        created_at=NOW,
+                        updated_at=NOW,
+                    ),
+                    [],
+                    at=NOW,
+                )
+                assert repo.claim_user_deletion(token="t", boot_id="b", now=NOW)
+                assert repo.finalize_user_deletion(operation.id, token="t", at=NOW)
     finally:
         store.close()
     assert _emails(deployment) == set()

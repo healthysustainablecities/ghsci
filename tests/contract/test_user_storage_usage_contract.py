@@ -1,4 +1,4 @@
-"""Tier 3 — the ``UserStorageUsageRepository`` contract.
+"""Tier 3 — the per-account storage-usage cache contract.
 
 The cache the administration console reads and the background sweep writes.
 What is pinned here is what makes it safe to be invisible to the rest of the
@@ -74,13 +74,13 @@ def test_replace_all_drops_rows_the_new_sweep_did_not_produce(
     assert set(plane.user_usage.list_all()) == {"u1"}
 
 
-def test_purge_all_forgets_everything(plane: SqliteControlPlane) -> None:
-    """Called by the ONLINE factory reset, which keeps the control plane as a
-    file and purges its tables by hand. Without it the console would report a
+def test_factory_reset_forgets_every_measurement(plane: SqliteControlPlane) -> None:
+    """The ONLINE factory reset keeps the control plane as a file and purges its
+    tables by hand. Without this table among them the console would report a
     confident footprint for data deleted seconds earlier."""
 
     plane.user_usage.replace_all([_row("u1"), _row("u2")])
-    plane.user_usage.purge_all()
+    plane.purge_global_state()
 
     assert plane.user_usage.list_all() == {}
 

@@ -21,6 +21,18 @@ _COLUMNS = (
 )
 
 
+#: A run whose launcher is provably gone: no live session holds its advisory
+#: lock. Shared with the task sweep, which reaches tasks through their run (see
+#: ``PostgresRunRepository.reconcile_orphaned``).
+ORPHANED_LAUNCHER = (
+    "(launcher_lock_key IS NULL OR NOT EXISTS ("
+    "  SELECT 1 FROM pg_locks l WHERE l.locktype = 'advisory' "
+    "  AND l.granted AND l.objsubid = 1 "
+    "  AND l.classid = ((launcher_lock_key >> 32) & x'FFFFFFFF'::bigint)::oid "
+    "  AND l.objid = (launcher_lock_key & x'FFFFFFFF'::bigint)::oid))"
+)
+
+
 def _row(d: dict[str, Any]) -> RunRow:
     return run_row(d, json_of=json_or)
 
@@ -118,21 +130,6 @@ class PostgresRunRepository:
             )
             return [_row(r) for r in cur.fetchall()]
 
-    def latest_succeeded(
-        self, project_id: ProjectId, *, kind: RunKind | None = None
-    ) -> RunRow | None:
-        clause = "AND kind = %s " if kind is not None else ""
-        params: list[Any] = [project_id, *([kind] if kind is not None else [])]
-        with self._connections.connection() as conn, dict_cursor(conn) as cur:
-            cur.execute(
-                f"SELECT {_COLUMNS} FROM runs WHERE project_id = %s "
-                "AND status IN ('succeeded', 'partial_success') "
-                f"{clause}ORDER BY created_at DESC LIMIT 1",
-                params,
-            )
-            row = cur.fetchone()
-        return _row(row) if row is not None else None
-
     def reconcile_orphaned(self) -> int:
         """Fail the non-terminal runs whose launcher is provably gone.
 
@@ -155,11 +152,7 @@ class PostgresRunRepository:
             cur = conn.execute(
                 "UPDATE runs SET status = 'failed', completed_at = %s, "
                 "error = 'orphaned' WHERE status IN ('pending', 'running') "
-                "AND (launcher_lock_key IS NULL OR NOT EXISTS ("
-                "  SELECT 1 FROM pg_locks l WHERE l.locktype = 'advisory' "
-                "  AND l.granted AND l.objsubid = 1 "
-                "  AND l.classid = ((launcher_lock_key >> 32) & x'FFFFFFFF'::bigint)::oid "
-                "  AND l.objid = (launcher_lock_key & x'FFFFFFFF'::bigint)::oid))",
+                f"AND {ORPHANED_LAUNCHER}",
                 (datetime.now(UTC),),
             )
             return cur.rowcount
@@ -170,19 +163,6 @@ class PostgresRunRepository:
 
     # -- internals ---------------------------------------------------
 
-    def _update(
-        self, assignments: str, params: tuple[Any, ...], run_id: RunId
-    ) -> RunRow:
-        with self._connections.connection() as conn, dict_cursor(conn) as cur:
-            cur.execute(
-                f"UPDATE runs SET {assignments} WHERE id = %s RETURNING {_COLUMNS}",
-                (*params, run_id),
-            )
-            row = cur.fetchone()
-        if row is None:
-            raise NotFoundError(f"run {run_id} not found")
-        return _row(row)
-
     def _guarded_transition(
         self,
         assignments: str,
@@ -192,7 +172,7 @@ class PostgresRunRepository:
         allowed_from: tuple[str, ...],
         idempotent_status: str,
     ) -> RunRow:
-        """`_update` with the state machine in the WHERE clause.
+        """An UPDATE ... RETURNING with the state machine in the WHERE clause.
 
         Zero rows means the run is absent (NotFound), already at
         `idempotent_status` (return it unchanged — a retry), or settled at

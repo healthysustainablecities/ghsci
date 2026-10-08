@@ -7,7 +7,6 @@ remains owned by ``RegionLoader``.
 
 from __future__ import annotations
 
-import hashlib
 import shutil
 import tempfile
 from pathlib import Path
@@ -18,7 +17,7 @@ import shapely.wkb
 from pydantic import BaseModel, ConfigDict, Field
 from pyproj import Geod
 
-from ghsci._hashing import canonical_digest
+from ghsci._hashing import canonical_digest, sha256_file
 from ghsci.api.errors import GeocoderUnavailableError, RegionResolutionError
 from ghsci.bundled_data import resolve_source_locator
 from ghsci.caching import get_cache
@@ -28,7 +27,6 @@ from ghsci.geocoding import (
     GeocodingService,
     GeocodingUnavailable,
 )
-from ghsci.loaders._fingerprint import stream_file_into
 from ghsci.roi import (
     ROI,
     BoundsSpec,
@@ -255,14 +253,6 @@ def _geometry_geojson(
     return mapped
 
 
-def _sha256_file(path: Path) -> str:
-    # Shared chunked-read loop (byte-identical to the prior inline loop — the
-    # read-buffer size doesn't affect the digest).
-    digest = hashlib.sha256()
-    stream_file_into(digest, path)
-    return digest.hexdigest()
-
-
 def _geospatial_read_errors() -> tuple[type[BaseException], ...]:
     errors: list[type[BaseException]] = []
     if _PyogrioDataSourceError is not None:
@@ -357,7 +347,7 @@ def _file_spec_for_preview(
         source_path = Path(path)
         if not source_path.exists():
             raise RegionResolutionError(f"region.path {path!r} does not exist")
-        content_sha256 = _sha256_file(source_path)
+        content_sha256 = sha256_file(source_path)
         return (
             FileSpec(
                 path=path,

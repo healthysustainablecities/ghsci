@@ -6,9 +6,9 @@ than re-implemented per adapter, where they were once byte-for-byte duplicated.
 These are pure functions over a :class:`RelationshipWrite` — no storage access
 — so they live outside any adapter.
 
-Cycle detection is intentionally **not** here: it reads backend-specific state
-(a SQL closure query in the duckdb adapter; the scenario overlay walks edges in
-Python) and stays at the call site as ``_reject_cycle``.
+Cycle detection is intentionally **not** here: it needs each adapter's current
+containment edges, so each write path reads them itself and walks them with the
+shared ``_closure_read.assert_acyclic_containment``.
 """
 
 from __future__ import annotations

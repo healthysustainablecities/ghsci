@@ -16,7 +16,7 @@ with an explicit reason that points back to this document.
 | 1 | Multi-step external loader (raw_fetch → standardize_to_cog → to_curated) | **passing** | `GhsPopLoader` in `src/ghsci/loaders/builtins/population.py` against a CSV-backed source format; loader contract verified by `tests/integration/test_ghs_pop_loader.py` |
 | 2 | Pure derivation loader (upstream_loaders chain) | **passing** | `RegionLoader` (no upstreams) + `GridLoader` (`upstream_loaders=["region"]`); chained in `tests/integration/test_grid_loader.py` |
 | 3 | CuratedWriteBatch with relationships (atomic features + containment) | **passing** | `apply_curated_write_batch` on both backends; `test_atomicity_contract.py::test_apply_curated_write_batch_atomic_across_lists` |
-| 4 | Validation gate behavior (per-record quarantine; suite-level abort) | **passing (suite-level)**, **deferred (per-record)** | Suite-level: `LoaderRunner._evaluate_expectations` raises `ExpectationSuiteFailed`; tests in `test_validation_gate.py`. Per-record quarantine routing: writes happen via `IngestionQuarantineRepository.record_quarantine_rows`; loader-side per-record routing wired as each loader needs it (M7 — when `OsmLoader`'s expectations include per-record geometry-validity checks). |
+| 4 | Validation gate behavior (per-record quarantine; suite-level abort) | **passing (suite-level)**, **deferred (per-record)** | Suite-level: `LoaderRunner._evaluate_expectations` raises `ExpectationSuiteFailed`; tests in `test_validation_gate.py`. Per-record quarantine routing: not built — the `catalog.ingestion_quarantine` table exists, but no port or loader writes it. |
 
 ## Canonical data model claims
 

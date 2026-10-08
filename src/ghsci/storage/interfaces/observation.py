@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Literal, NamedTuple, Protocol
+from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, model_validator
 
@@ -28,16 +28,14 @@ QualityFlag = Literal[
 ]
 
 
-class ObservationLineage(NamedTuple):
-    """Just the two fields the indicator fingerprint hashes off an observation.
-
-    Field names match ``ObservationRow`` so this structurally satisfies the
-    fingerprint's ``HasLineage`` Protocol — same hash, without validating the
-    columns it never reads.
-    """
-
-    id: ObservationId
-    ingestion_run_id: IngestionRunId
+def check_one_value(values: tuple[object, ...], quality_flag: str) -> None:
+    """Exactly one of the value columns is populated — or none, when the row is
+    explicitly flagged ``quality_flag='null'`` (the encoding of "no value")."""
+    if quality_flag != "null" and sum(v is not None for v in values) != 1:
+        raise ValueError(
+            "exactly one of value_numeric / value_text / value_json must "
+            "be populated (quality_flag='null' encodes the no-value case)"
+        )
 
 
 class ObservationRow(BaseModel):
@@ -65,20 +63,9 @@ class ObservationRow(BaseModel):
 
     @model_validator(mode="after")
     def _exactly_one_value(self) -> ObservationRow:
-        populated = [
-            v
-            for v in (self.value_numeric, self.value_text, self.value_json)
-            if v is not None
-        ]
-        # quality_flag='null' encodes "no value" so empty is allowed only
-        # when the row is explicitly flagged.
-        if self.quality_flag == "null":
-            return self
-        if len(populated) != 1:
-            raise ValueError(
-                "exactly one of value_numeric / value_text / value_json must "
-                "be populated (quality_flag='null' encodes the no-value case)"
-            )
+        check_one_value(
+            (self.value_numeric, self.value_text, self.value_json), self.quality_flag
+        )
         return self
 
 
@@ -139,19 +126,6 @@ class ObservationRepository(Protocol):
         materialize ``ObservationRow`` objects to answer it.
         """
 
-    def list_current_observation_lineage(
-        self,
-        *,
-        attribute_key: str,
-        feature_type_slug: str,
-    ) -> list[ObservationLineage]:
-        """``list_current_observations`` narrowed to the two fingerprint fields.
-
-        Same currency predicate and therefore the same row set — only the
-        projection differs. Baseline only (no ``scenario_id``): the sole caller
-        is the weighted-mean pushdown, itself gated on the baseline path.
-        """
-
     def list_current_observations(
         self,
         *,
@@ -192,14 +166,6 @@ class ObservationRepository(Protocol):
         reachable destination arrives as ``None`` and is scored 0 (rather than
         dropped).
         """
-
-    def list_for_feature(
-        self,
-        feature_id: FeatureId,
-        *,
-        scenario_id: ScenarioId | None = None,
-    ) -> list[ObservationRow]:
-        """All current observations attached to one feature."""
 
     def digest_current_observations(
         self, *, attribute_key: str, feature_type_slug: str
@@ -248,4 +214,5 @@ __all__ = [
     "ObservationWrite",
     "QualityFlag",
     "ValueType",
+    "check_one_value",
 ]

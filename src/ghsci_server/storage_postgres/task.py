@@ -22,6 +22,7 @@ from ghsci.storage.interfaces.task import TaskRow, TaskStatus, TaskWrite
 from ghsci.storage.row_mapping import task_row
 from ghsci_server.storage_postgres._connection import PostgresConnections
 from ghsci_server.storage_postgres._rows import dict_cursor, json_or
+from ghsci_server.storage_postgres.run import ORPHANED_LAUNCHER
 
 _COLUMNS = (
     "id, run_id, kind, node_ref, depends_on_task_ids, status, "
@@ -193,20 +194,15 @@ class PostgresTaskRepository:
 
         Tasks carry no launcher key of their own — they are reached through
         their run, so the scoping lives once, in the runs table, and this
-        query follows it. The predicate is the run repository's, verbatim;
-        see `PostgresRunRepository.reconcile_orphaned` for why evidence
-        replaces the baseline's every-row sweep.
+        query follows it with the run repository's predicate; see
+        `PostgresRunRepository.reconcile_orphaned` for why evidence replaces
+        the baseline's every-row sweep.
         """
         with self._connections.connection() as conn:
             cur = conn.execute(
                 "UPDATE tasks SET status = 'failed', completed_at = %s, "
                 "error = 'orphaned' WHERE status IN ('pending', 'ready', 'running') "
-                "AND run_id IN (SELECT id FROM runs WHERE "
-                "launcher_lock_key IS NULL OR NOT EXISTS ("
-                "  SELECT 1 FROM pg_locks l WHERE l.locktype = 'advisory' "
-                "  AND l.granted AND l.objsubid = 1 "
-                "  AND l.classid = ((launcher_lock_key >> 32) & x'FFFFFFFF'::bigint)::oid "
-                "  AND l.objid = (launcher_lock_key & x'FFFFFFFF'::bigint)::oid))",
+                f"AND run_id IN (SELECT id FROM runs WHERE {ORPHANED_LAUNCHER})",
                 (datetime.now(UTC),),
             )
             return cur.rowcount

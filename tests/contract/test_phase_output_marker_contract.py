@@ -78,25 +78,10 @@ def test_committing_twice_keeps_the_first_marker(repo: Any) -> None:
     second = repo.commit_marker(_marker(phase_run_id=phase_run_id))
 
     assert second.phase_output_id == first.phase_output_id
-    assert len(repo.list_markers_for_workflow(first.workflow_run_id)) == 1
+    stored = repo.get_marker(phase_run_id)
+    assert stored is not None and stored.phase_output_id == first.phase_output_id
 
 
 def test_no_marker_means_publication_never_started(repo: Any) -> None:
     """The reconciler's other branch: nothing to finish, resume the frontier."""
     assert repo.get_marker(str(uuid4())) is None
-
-
-def test_markers_are_listed_per_workflow(repo: Any) -> None:
-    workflow = str(uuid4())
-    repo.commit_marker(_marker(workflow_run_id=workflow, phase_key="data_preparation"))
-    repo.commit_marker(
-        _marker(workflow_run_id=workflow, phase_key="indicator_computation")
-    )
-    repo.commit_marker(_marker())  # a different workflow
-
-    keys = {m.phase_key for m in repo.list_markers_for_workflow(workflow)}
-    assert keys == {"data_preparation", "indicator_computation"}
-
-
-def test_a_project_starts_with_no_markers(repo: Any) -> None:
-    assert repo.list_markers_for_workflow(str(uuid4())) == []

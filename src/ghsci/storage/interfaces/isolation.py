@@ -104,11 +104,6 @@ class IsolationRepository(Protocol):
         transfer (§6.5), keyed by canonical path."""
         ...
 
-    def purge_all_isolation_records(self) -> int:
-        """Logical purge for the ONLINE factory reset, which retains the
-        control-plane FILE (the offline reset drops it wholesale)."""
-        ...
-
     # -- transfer ledger (§6.5) -----------------------------------------
 
     def start_transfer(self, operation: TransferOperation) -> TransferOperation:

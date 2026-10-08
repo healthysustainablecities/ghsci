@@ -12,7 +12,12 @@ from uuid import UUID
 
 import pytest
 
-from ghsci._hashing import canonical_blob, canonical_digest, canonical_json
+from ghsci._hashing import (
+    canonical_blob,
+    canonical_digest,
+    canonical_json,
+    sha256_file,
+)
 
 
 @pytest.mark.unit
@@ -48,3 +53,14 @@ def test_canonical_is_order_independent_and_idempotent() -> None:
     b = {"y": {"n": 2, "m": 1}, "x": [1, 2]}
     assert canonical_digest(a) == canonical_digest(b)
     assert canonical_digest(a) == canonical_digest(a)
+
+
+@pytest.mark.unit
+def test_sha256_file_matches_whole_bytes_digest_across_chunks(tmp_path: Path) -> None:
+    # Larger than any read buffer the streaming loop uses, and not a multiple
+    # of one, so the digest spans several chunks plus a short tail.
+    payload = bytes(range(256)) * 12_289
+    path = tmp_path / "blob.bin"
+    path.write_bytes(payload)
+    assert sha256_file(path) == hashlib.sha256(payload).hexdigest()
+    assert sha256_file(str(path)) == hashlib.sha256(payload).hexdigest()

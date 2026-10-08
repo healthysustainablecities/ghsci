@@ -98,18 +98,6 @@ class SourceCatalogRepository(Protocol):
     def list(self) -> list[DataSourceRow]:
         """All sources registered in the project."""
 
-    def update_provenance(
-        self,
-        source_id: DataSourceId,
-        *,
-        upstream_version: str | None = None,
-        last_known_upstream_version: str | None = None,
-        retrieved_at: datetime | None = None,
-        source_url: HttpUrl | None = None,
-        storage_uri: str | None = None,
-    ) -> DataSourceRow:
-        """Patch the fetch-time provenance columns after a successful run."""
-
 
 __all__ = [
     "DataSourceRow",

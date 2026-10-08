@@ -1,4 +1,4 @@
-"""Tier 2 — JSON round-trip + invariants for indicator/report/scenario/serving."""
+"""Tier 2 — JSON round-trip + invariants for indicator/scenario/serving."""
 
 from __future__ import annotations
 
@@ -11,10 +11,8 @@ from pydantic import BaseModel, ValidationError
 from ghsci.storage.ids import (
     ConfigSnapshotId,
     FeatureId,
-    FileAssetId,
     IndicatorResultSetId,
     ProjectId,
-    ReportRunId,
     ScenarioDeltaId,
     ScenarioId,
     TaskId,
@@ -26,13 +24,9 @@ from ghsci.storage.interfaces import (
     IndicatorInputRow,
     IndicatorResultRow,
     IndicatorResultSetRow,
-    ReportDefinitionRow,
-    ReportRunRow,
     Scenario,
     ScenarioDelta,
     ServingComparisonRow,
-    ServingFeatureRow,
-    ServingIndicatorResultRow,
 )
 from ghsci.storage.interfaces.scenario import SCENARIO_CHAIN_MAX_DEPTH
 
@@ -128,31 +122,6 @@ def _result_row(**overrides: object) -> IndicatorResultRow:
     return IndicatorResultRow(**base)  # type: ignore[arg-type]
 
 
-def _report_def() -> ReportDefinitionRow:
-    return ReportDefinitionRow(
-        slug="policy_report",
-        name="Policy review report",
-        category="policy",
-        output_kind="pdf",
-        languages_supported=["en", "es"],
-        synced_at=_NOW,
-    )
-
-
-def _report_run() -> ReportRunRow:
-    return ReportRunRow(
-        id=ReportRunId(uuid4()),
-        report_slug="policy_report",
-        task_run_id=TaskId(uuid4()),
-        config_snapshot_id=ConfigSnapshotId(uuid4()),
-        language="en",
-        output_asset_id=FileAssetId(uuid4()),
-        status="succeeded",
-        started_at=_NOW,
-        completed_at=_NOW,
-    )
-
-
 @pytest.mark.unit
 @pytest.mark.parametrize(
     "factory,cls",
@@ -163,8 +132,6 @@ def _report_run() -> ReportRunRow:
         (_indicator_input, IndicatorInputRow),
         (_indicator_dep, IndicatorDependencyRow),
         (_result_set, IndicatorResultSetRow),
-        (_report_def, ReportDefinitionRow),
-        (_report_run, ReportRunRow),
     ],
 )
 def test_round_trip(factory, cls) -> None:  # type: ignore[no-untyped-def]
@@ -203,19 +170,6 @@ def test_catalog_manifest_round_trip() -> None:
 
 @pytest.mark.unit
 def test_serving_rows_round_trip() -> None:
-    feature = ServingFeatureRow(
-        feature_id=FeatureId(uuid4()),
-        type_slug="grid_cell",
-        geometry_wkb_hex="0103000000",
-    )
-    result = ServingIndicatorResultRow(
-        feature_id=FeatureId(uuid4()),
-        indicator_slug="population_per_sqkm",
-        result_set_id=IndicatorResultSetId(uuid4()),
-        network_mode="walking",
-        value_numeric=1.0,
-        computed_at=_NOW,
-    )
     compare = ServingComparisonRow(
         feature_id=FeatureId(uuid4()),
         indicator_slug="population_per_sqkm",
@@ -224,8 +178,6 @@ def test_serving_rows_round_trip() -> None:
         delta_numeric=0.5,
         scenario_id=ScenarioId(uuid4()),
     )
-    assert _round_trip(feature, ServingFeatureRow) == feature
-    assert _round_trip(result, ServingIndicatorResultRow) == result
     assert _round_trip(compare, ServingComparisonRow) == compare
 
 
@@ -241,14 +193,6 @@ def test_indicator_run_status_is_closed_enum() -> None:
     payload["status"] = "ghosted"
     with pytest.raises(ValidationError, match="status"):
         IndicatorResultSetRow.model_validate(payload)
-
-
-@pytest.mark.unit
-def test_output_kind_is_closed_enum() -> None:
-    payload = _report_def().model_dump(mode="json")
-    payload["output_kind"] = "epub"
-    with pytest.raises(ValidationError, match="output_kind"):
-        ReportDefinitionRow.model_validate(payload)
 
 
 @pytest.mark.unit

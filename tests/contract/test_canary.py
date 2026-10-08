@@ -49,5 +49,10 @@ def test_all_per_project_ports_real(backend: Any) -> None:
             f"(got {type(port).__name__})"
         )
     # Smoke-test a couple to prove they actually run.
-    assert project_backend.indicator_catalog.list_active() == []
-    assert project_backend.report_catalog.list_active() == []
+    assert project_backend.feature.list_current_features() == []
+    assert (
+        project_backend.indicator_result.find_current_succeeded_result_set(
+            indicator_slug="none", scenario_id=None, network_mode=None
+        )
+        is None
+    )

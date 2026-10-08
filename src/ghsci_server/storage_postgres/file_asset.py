@@ -101,13 +101,6 @@ class PostgresFileAssetRepository:
             raise NotFoundError(str(asset_id))
         return row
 
-    def list_by_run(self, ingestion_run_id: IngestionRunId) -> list[FileAssetRow]:
-        return self._all(
-            f"SELECT {_COLUMNS} FROM file_asset "
-            "WHERE project_id = %s AND ingestion_run_id = %s ORDER BY created_at",
-            (self._project_id, ingestion_run_id),
-        )
-
     def list_assets(self, *, zone: FileAssetZone | None = None) -> list[FileAssetRow]:
         clause = "AND zone = %s " if zone is not None else ""
         params: list[Any] = [self._project_id, *([zone] if zone is not None else [])]

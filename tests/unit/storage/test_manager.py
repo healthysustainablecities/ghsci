@@ -61,7 +61,7 @@ def test_open_project_backend_returns_project_scoped_handle(tmp_path: Path) -> N
 
 @pytest.mark.unit
 def test_open_project_backend_exposes_per_project_ports(tmp_path: Path) -> None:
-    """The 15 per-project ports must all be reachable on the project handle."""
+    """Every per-project port must be reachable on the project handle."""
     manager = _manager(tmp_path)
     global_backend = manager.open_global_backend()
     try:

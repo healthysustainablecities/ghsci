@@ -26,7 +26,6 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
-from ghsci.storage._closure_read import Direction, bfs_closure
 from ghsci.storage.ids import (
     DataSourceId,
     FeatureId,
@@ -209,14 +208,12 @@ def apply_observation_overlay(
     baseline: list[ObservationRow],
     scenarios: ScenarioRepository,
     scenario_id: ScenarioId,
-    feature_id: FeatureId | None = None,
     attribute_key: str | None = None,
 ) -> list[ObservationRow]:
     """Apply scenario deltas to a baseline list of observation rows.
 
-    ``feature_id`` / ``attribute_key`` filter the deltas to the same
-    slice the baseline query already filtered (so ``list_for_feature``
-    only sees deltas for that feature).
+    ``attribute_key`` filters the deltas to the same slice the baseline
+    query already filtered.
     """
     chain = _resolved_chain_root_to_leaf(scenarios, scenario_id)
 
@@ -230,8 +227,6 @@ def apply_observation_overlay(
             target_fid = delta.target_feature_id
             target_attr = delta.target_attribute_key
             if target_fid is None or target_attr is None:
-                continue
-            if feature_id is not None and target_fid != feature_id:
                 continue
             if attribute_key is not None and target_attr != attribute_key:
                 continue
@@ -253,11 +248,6 @@ def apply_observation_overlay(
 # rows (containment metric is always None). ``relationship_add``
 # synthesizes a new ``RelationshipRow`` from the delta payload;
 # ``relationship_remove`` filters baseline rows by tuple match.
-#
-# For closure (descendants/ancestors), we recompute over the *effective*
-# edge set in Python (BFS) rather than walking the baseline closure
-# table — the closure table is tagged with ``scenario_id IS NULL``
-# rows only; scenario-touched closure is always derived on read.
 
 _RelKey = tuple[FeatureId, FeatureId, RelationshipKind, RelationshipMetric | None]
 
@@ -381,46 +371,11 @@ def apply_relationship_overlay(
     return out
 
 
-def compute_scenario_closure(
-    *,
-    baseline: list[RelationshipRow],
-    scenarios: ScenarioRepository,
-    scenario_id: ScenarioId,
-    relationship_kind: RelationshipKind,
-    source_feature_id: FeatureId,
-    direction: Direction,
-    max_depth: int | None = None,
-) -> list[RelationshipRow]:
-    """Transitive closure under a scenario chain: apply the relationship
-    overlay, then recompute on the effective edge set via the shared BFS.
-
-    Returns one synthesized ``RelationshipRow`` per (source, reachable) pair;
-    ``max_depth`` caps the walk inclusively. A cycle introduced by the overlay
-    raises ``CycleDetectedError``.
-    """
-    effective = apply_relationship_overlay(
-        baseline=baseline,
-        scenarios=scenarios,
-        scenario_id=scenario_id,
-        relationship_kind=relationship_kind,
-    )
-    return bfs_closure(
-        effective,
-        source=source_feature_id,
-        direction=direction,
-        relationship_kind=relationship_kind,
-        scenario_id=scenario_id,
-        max_depth=max_depth,
-        cycle_message="scenario relationship overlay closes a cycle",
-    )
-
-
 __all__ = [
     "apply_feature_get_overlay",
     "apply_feature_overlay",
     "apply_observation_overlay",
     "apply_relationship_overlay",
-    "compute_scenario_closure",
 ]
 
 

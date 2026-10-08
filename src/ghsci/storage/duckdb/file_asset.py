@@ -98,16 +98,6 @@ class DuckdbFileAssetRepository:
             raise NotFoundError(str(asset_id))
         return _row_from_dict(row)
 
-    def list_by_run(self, ingestion_run_id: IngestionRunId) -> list[FileAssetRow]:
-        rows = fetch_all_dicts(
-            self._con.execute(
-                f"SELECT {_COLUMNS} FROM catalog.file_asset "
-                "WHERE ingestion_run_id = ? ORDER BY created_at",
-                [str(ingestion_run_id)],
-            )
-        )
-        return [_row_from_dict(d) for d in rows]
-
     def list_assets(self, *, zone: FileAssetZone | None = None) -> list[FileAssetRow]:
         zone_clause = "WHERE zone = ? " if zone is not None else ""
         params = [zone] if zone is not None else []

@@ -131,22 +131,6 @@ class DuckdbRunRepository:
         )
         return [_row_from_dict(r) for r in rows]
 
-    def latest_succeeded(
-        self, project_id: ProjectId, *, kind: RunKind | None = None
-    ) -> RunRow | None:
-        kind_clause = "AND kind = ? " if kind is not None else ""
-        params: list[Any] = [project_id, *([kind] if kind is not None else [])]
-        row = fetch_one_dict(
-            self._con.execute(
-                f"SELECT {_COLUMNS} FROM runs WHERE project_id = ? "
-                "AND status IN ('succeeded', 'partial_success') "
-                f"{kind_clause}"
-                "ORDER BY created_at DESC LIMIT 1",
-                params,
-            )
-        )
-        return _row_from_dict(row) if row else None
-
     def reconcile_orphaned(self) -> int:
         cur = self._con.execute(
             "UPDATE runs SET status = 'failed', completed_at = ?, "

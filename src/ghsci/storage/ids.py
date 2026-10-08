@@ -27,7 +27,6 @@ TaskRunId = NewType("TaskRunId", UUID)
 DataSourceId = NewType("DataSourceId", UUID)
 IngestionRunId = NewType("IngestionRunId", UUID)
 FileAssetId = NewType("FileAssetId", UUID)
-QuarantineRowId = NewType("QuarantineRowId", UUID)
 
 FeatureTypeId = NewType("FeatureTypeId", UUID)
 FeatureId = NewType("FeatureId", UUID)
@@ -60,7 +59,6 @@ __all__ = [
     "PhaseRunId",
     "ObservationId",
     "ProjectId",
-    "QuarantineRowId",
     "RelationshipId",
     "ReportRunId",
     "TaskRunId",

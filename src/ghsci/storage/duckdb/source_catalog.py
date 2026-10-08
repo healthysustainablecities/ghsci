@@ -7,7 +7,6 @@ from datetime import UTC, datetime
 from typing import Any
 
 import duckdb
-from pydantic import HttpUrl
 
 from ghsci.storage.duckdb._shared import (
     fetch_all_dicts,
@@ -136,45 +135,6 @@ class DuckdbSourceCatalogRepository:
             )
         )
         return [_row_from_dict(r) for r in rows]
-
-    def update_provenance(
-        self,
-        source_id: DataSourceId,
-        *,
-        upstream_version: str | None = None,
-        last_known_upstream_version: str | None = None,
-        retrieved_at: datetime | None = None,
-        source_url: HttpUrl | None = None,
-        storage_uri: str | None = None,
-    ) -> DataSourceRow:
-        existing = self._con.execute(
-            "SELECT 1 FROM catalog.data_source WHERE id = ?",
-            [str(source_id)],
-        ).fetchone()
-        if existing is None:
-            raise NotFoundError(str(source_id))
-
-        updates: list[tuple[str, Any]] = []
-        if upstream_version is not None:
-            updates.append(("upstream_version", upstream_version))
-        if last_known_upstream_version is not None:
-            updates.append(("last_known_upstream_version", last_known_upstream_version))
-        if retrieved_at is not None:
-            updates.append(("retrieved_at", retrieved_at))
-        if source_url is not None:
-            updates.append(("source_url", str(source_url)))
-        if storage_uri is not None:
-            updates.append(("storage_uri", storage_uri))
-
-        if updates:
-            set_clause = ", ".join(f"{c} = ?" for c, _ in updates)
-            params = [v for _, v in updates] + [str(source_id)]
-            self._con.execute(
-                f"UPDATE catalog.data_source SET {set_clause} WHERE id = ?",
-                params,
-            )
-
-        return self.get(source_id)
 
 
 __all__ = ["DuckdbSourceCatalogRepository"]

@@ -175,26 +175,19 @@ def _resolve_schedulable_indicator_slugs(
         _feature_presence[feature_type_slug] = present
         return present
 
-    def _feature_input_ok(inp: FeatureInput) -> bool:
+    def _feature_input_ok(inp: FeatureInput | FeatureAttributeInput) -> bool:
+        """Feasible exactly when its feature type is.
+
+        A ``FeatureAttributeInput``'s attribute itself is not probed: an attribute
+        like ``analysis_region_overlap_fraction`` is stamped on *every* cell the
+        loader emits, so "grid_cell features exist" and "they carry the fraction"
+        are the same fact. If they somehow are not, the aggregation's own guard
+        raises with a precise message — far better than the planner silently
+        dropping the indicator from the run and leaving the operator to wonder why
+        the city has no population density."""
         # An optional input (``required=False``) never blocks scheduling — its
         # feature type may legitimately be absent (e.g. a no-GTFS project has no
         # ``pt_stop`` features); the kernel handles the empty set.
-        if not inp.required:
-            return True
-        return inp.feature_type_slug in produced_feature_types or (
-            _features_present_in_prior_state(inp.feature_type_slug)
-        )
-
-    def _feature_attribute_input_ok(inp: FeatureAttributeInput) -> bool:
-        """Feasible exactly when its feature type is.
-
-        The attribute itself is not probed: an attribute like
-        ``analysis_region_overlap_fraction`` is stamped on *every* cell the loader
-        emits, so "grid_cell features exist" and "they carry the fraction" are the
-        same fact. If they somehow are not, the aggregation's own guard raises with a
-        precise message — far better than the planner silently dropping the indicator
-        from the run and leaving the operator to wonder why the city has no
-        population density."""
         if not inp.required:
             return True
         return inp.feature_type_slug in produced_feature_types or (
@@ -266,10 +259,8 @@ def _resolve_schedulable_indicator_slugs(
         spec = specs_by_slug[slug]
         ok = True
         for alias, inp in spec.inputs.items():
-            if isinstance(inp, FeatureInput):
+            if isinstance(inp, FeatureInput | FeatureAttributeInput):
                 ok = _feature_input_ok(inp)
-            elif isinstance(inp, FeatureAttributeInput):
-                ok = _feature_attribute_input_ok(inp)
             elif isinstance(inp, ObservationInput):
                 ok = _observation_input_ok(inp)
             elif isinstance(inp, IndicatorResultInput):

@@ -6,7 +6,6 @@ on the filesystem and are published only after a complete staged build.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import random
@@ -20,6 +19,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from ghsci._hashing import sha256_file
 from ghsci.domain import CacheAccessOutcome
 from ghsci.indicators._abort import raise_if_aborted
 from ghsci.storage.interfaces.cache_catalog import (
@@ -48,14 +48,6 @@ class VerifiedArtifact:
     members: tuple[CacheArtifactMember, ...]
     outcome: CacheAccessOutcome
     verified_at: datetime | None
-
-
-def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def _fsync(path: Path) -> None:
@@ -343,7 +335,7 @@ class ArtifactCache:
                     return False, False
             except OSError:
                 return False, False
-            if full_verify and _sha256(path) != member.content_sha256:
+            if full_verify and sha256_file(path) != member.content_sha256:
                 return False, False
         return True, full_verify
 
@@ -408,7 +400,7 @@ class ArtifactCache:
                         or not isinstance(expected_size, int)
                         or not path.is_file()
                         or path.stat().st_size != expected_size
-                        or _sha256(path) != expected_sha
+                        or sha256_file(path) != expected_sha
                     ):
                         intact = False
                         break
@@ -496,7 +488,7 @@ class ArtifactCache:
             member_records = tuple(
                 CacheArtifactMember(
                     member_name=name,
-                    content_sha256=_sha256(staging / name),
+                    content_sha256=sha256_file(staging / name),
                     size_bytes=(staging / name).stat().st_size,
                 )
                 for name in sorted(members)

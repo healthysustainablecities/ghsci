@@ -1,9 +1,7 @@
-"""Tier 3 — ``RunRepository.latest_succeeded`` contract (both backends).
+"""Tier 3 — ``RunRepository`` contract (both backends): kind filtering and the
+terminal-state guards.
 
-``latest_succeeded`` identifies the run that produced the live data (newest
-``succeeded``/``partial_success``); the Explore manifest uses its snapshot's
-``config_hash`` to decide map freshness. Parametrized over the registered storage backends
-per the M2 architecture rule.
+Parametrized over the registered storage backends per the M2 architecture rule.
 """
 
 from __future__ import annotations
@@ -62,61 +60,6 @@ def _run(
     return backend.run.complete_run(
         row.id, status=status, completed_at=datetime.now(UTC), error=None
     )
-
-
-@pytest.mark.contract
-def test_latest_succeeded_none_when_no_succeeded_run(backend: Any) -> None:
-    pid, snap = _seed_project(backend)
-    assert backend.run.latest_succeeded(pid) is None
-    # A failed run + an in-flight run still yield None.
-    _run(backend, pid, snap.id, "failed")
-    _run(backend, pid, snap.id, "pending")
-    assert backend.run.latest_succeeded(pid) is None
-
-
-@pytest.mark.contract
-def test_latest_succeeded_ignores_failed_and_in_flight(backend: Any) -> None:
-    pid, snap = _seed_project(backend)
-    good = _run(backend, pid, snap.id, "succeeded")
-    _run(backend, pid, snap.id, "failed")
-    _run(backend, pid, snap.id, "running")
-    latest = backend.run.latest_succeeded(pid)
-    assert latest is not None
-    assert latest.id == good.id
-
-
-@pytest.mark.contract
-def test_latest_succeeded_counts_partial_and_returns_newest(backend: Any) -> None:
-    pid, snap = _seed_project(backend)
-    _run(backend, pid, snap.id, "succeeded")
-    newest = _run(backend, pid, snap.id, "partial_success")
-    latest = backend.run.latest_succeeded(pid)
-    assert latest is not None
-    assert latest.id == newest.id
-
-
-@pytest.mark.contract
-def test_latest_succeeded_kind_filter(backend: Any) -> None:
-    """``kind="data_preparation"`` must ignore newer succeeded runs of other kinds —
-    the Explore freshness check reads the newest **ingest**, so a later
-    indicator_computation success must not shadow it."""
-    pid, snap = _seed_project(backend)
-    ingest = _run(backend, pid, snap.id, "succeeded")
-    newer_indicator = _run(
-        backend, pid, snap.id, "succeeded", kind="indicator_computation"
-    )
-
-    unfiltered = backend.run.latest_succeeded(pid)
-    assert unfiltered is not None
-    assert unfiltered.id == newer_indicator.id
-
-    filtered = backend.run.latest_succeeded(pid, kind="data_preparation")
-    assert filtered is not None
-    assert filtered.id == ingest.id
-
-    only_indicator = backend.run.latest_succeeded(pid, kind="indicator_computation")
-    assert only_indicator is not None
-    assert only_indicator.id == newer_indicator.id
 
 
 @pytest.mark.contract

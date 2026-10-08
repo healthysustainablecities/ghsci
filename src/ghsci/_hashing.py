@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from pathlib import Path
 from typing import Any
 
 
@@ -53,4 +54,17 @@ def tagged_digest(tag: str, *parts: Any) -> str:
     return canonical_digest((tag, *parts))
 
 
-__all__ = ["canonical_blob", "canonical_digest", "canonical_json", "tagged_digest"]
+def sha256_file(path: str | Path) -> str:
+    """SHA-256 hex digest of a file's bytes, streamed — the single helper for
+    files (uploads, rasters, PBFs, artifacts) that may not fit in memory."""
+    with open(path, "rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+__all__ = [
+    "canonical_blob",
+    "canonical_digest",
+    "canonical_json",
+    "sha256_file",
+    "tagged_digest",
+]

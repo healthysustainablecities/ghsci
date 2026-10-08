@@ -235,7 +235,8 @@ def preflight_gtfs_feed(request: GtfsPreflightRequest) -> GtfsPreflightResult:
             "No trips remain for the representative date after route/agency filters."
         )
 
-    stop_times = _fill_time_fallbacks(stop_times)
+    # The loader applies the same fill via ``_fill_arrival_departure_fallback``.
+    stop_times = fill_arrival_departure(stop_times)
     missing_both_times = _blank(stop_times.get("departure_time")) & _blank(
         stop_times.get("arrival_time")
     )
@@ -503,13 +504,6 @@ def _known_service_ids(tables: dict[str, pd.DataFrame]) -> set[str]:
     if "calendar_dates.txt" in tables:
         ids.update(tables["calendar_dates.txt"]["service_id"].astype(str))
     return ids
-
-
-def _fill_time_fallbacks(stop_times: pd.DataFrame) -> pd.DataFrame:
-    """Arrival/departure fallback. Delegates to the shared
-    ``fill_arrival_departure`` (the loader applies the same fill via
-    ``_fill_arrival_departure_fallback``)."""
-    return fill_arrival_departure(stop_times)
 
 
 def _usable_stops(stops: pd.DataFrame) -> pd.DataFrame:

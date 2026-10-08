@@ -34,6 +34,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from ghsci._hashing import sha256_file
 from ghsci.auth.audit import audit
 from ghsci.storage.errors import PreconditionFailedError
 from ghsci.storage.ids import new_row_id
@@ -43,7 +44,7 @@ from ghsci.storage.interfaces.isolation import (
     TransferOperation,
     TransferState,
 )
-from ghsci.uploads import iter_config_paths, sha256_file, user_uploads_root
+from ghsci.uploads import iter_config_paths, user_uploads_root
 
 
 class TransferRefused(RuntimeError):

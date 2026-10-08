@@ -1,10 +1,9 @@
-"""The narrow lineage reads must stay byte-equivalent to the full-row reads.
+"""The narrow lineage read must stay byte-equivalent to the full-row read.
 
-``_input_resolver``'s aggregation-pushdown path fetches relationships and weight
-observations *only* to feed the indicator fingerprint (and, for relationships,
-the child->parent grouping map). It uses ``list_relationship_lineage_by_kind`` /
-``list_current_observation_lineage``, which project a handful of columns instead
-of validating a full Pydantic row per record.
+``_input_resolver``'s aggregation-pushdown path fetches relationships *only* to
+feed the indicator fingerprint and the child->parent grouping map. It uses
+``list_relationship_lineage_by_kind``, which projects a handful of columns
+instead of validating a full Pydantic row per record.
 
 That is only safe while the projection yields exactly the same rows as the wide
 read. If the two ever diverge — a predicate edited on one and not the other — the
@@ -22,10 +21,7 @@ from uuid import uuid4
 import pytest
 
 from ghsci.indicators import indicator_registry
-from ghsci.indicators._input_fingerprint import (
-    _relationship_lineage_tuple,
-    _row_lineage_tuple,
-)
+from ghsci.indicators._input_fingerprint import _relationship_lineage_tuple
 from ghsci.storage.ids import ConfigSnapshotId
 from ghsci.testing.synthetic import seed_synthetic_city
 from tests._support.backends import open_backend, open_project
@@ -69,23 +65,3 @@ def test_relationship_lineage_projection_matches_wide_read(
         ) == sorted(
             (str(r.parent_feature_id), str(r.child_feature_id)) for r in narrow
         ), f"endpoint pairs diverged for child_type_slug={child_type_slug!r}"
-
-
-@pytest.mark.contract
-def test_observation_lineage_projection_matches_wide_read(
-    seeded_backend: Any,
-) -> None:
-    pb = seeded_backend
-    wide = pb.observation.list_current_observations(
-        attribute_key="population_total",
-        feature_type_slug="grid_cell",
-        scenario_id=None,
-    )
-    narrow = pb.observation.list_current_observation_lineage(
-        attribute_key="population_total",
-        feature_type_slug="grid_cell",
-    )
-    assert wide, "fixture produced no observations; the check would be vacuous"
-    assert sorted(_row_lineage_tuple(r) for r in wide) == sorted(
-        _row_lineage_tuple(r) for r in narrow
-    )
