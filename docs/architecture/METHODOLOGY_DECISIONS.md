@@ -638,3 +638,59 @@ resolver and the loader as shipped, against legacy's tables from its own referen
 **What would change our mind.** Dropping legacy parity would remove the reason for the
 rule. A measurement showing that the dead-end prune or the merged streets move a published
 indicator materially would argue for correcting them in `v1`, never in `legacy_v4_16`.
+
+## An intersection is a node with at least two streets left on the network
+
+**What we do.** Intersection density and count use consolidated intersection points: a
+buffer of `intersection_count_tolerance_m` (12 m) is drawn round every candidate node,
+touching buffers are dissolved, and each dissolved polygon's centroid is one intersection
+(OSMnx's `consolidate_intersections`, as legacy GHSCI uses it). A candidate is a node that
+is not a dead end, and which nodes are dead ends depends on how their streets are counted.
+The policy field `intersection_candidates` is `"stored_street_count"` in `legacy_v0` and
+`v1`: the street count OSMnx stored when it read the network, on the 500 m guarded graph,
+before the cut to the region and before any fold or prune. In `legacy_v4_16` it is
+`"recounted_degree"`: the streets left at the node on the network ghsci keeps (an edge
+counts at each of its ends, a self-loop twice), keeping nodes with two or more. That is the
+count legacy recomputes before it consolidates (`_03`, `load_intersections`). The radius, the
+dissolve and the counting of points per cell do not change. The recount counts one row per
+street, so it belongs to the folded network: a policy test refuses it without
+`network_construction: legacy_directed_fold`. The resolver hands the loader nothing for
+this, and the memo keys of the other versions do not change.
+
+**Why.** Legacy's comment gives the reason: OSMnx sets the count when it retrieves the
+graph, before the graph is made undirected, short dead ends are pruned and the pedestrian
+subgraph is taken, so by then it is stale and dead ends would be miscounted. Legacy
+recalculates it, so ghsci must too to find the same intersections.
+
+**The alternative.** Keep the stored count. It is the better description of a junction at
+the cut of the collection area: the stored count includes streets that lie beyond the cut, so
+a real junction there stays a junction, where the recount takes it for a dead end when the
+cut leaves it one street. Those nodes lie 1.6 km from the study area at most, and matter only
+through the neighbourhood densities of sample points near the edge. It also keeps one rule for
+every method. But it finds intersections legacy does not, and misses some it does.
+
+**Evidence.** Las Palmas 2025 under `legacy_v4_16`, the whole workflow through the resolver and
+the loader as shipped, against legacy's tables (`harness/s1_4_intersections.py` and
+`harness/s1_4_gate.sh` in the parity workspace):
+- 5,591 intersection points and legacy's 5,591, each within 1.0e-8 m of one of the other's;
+- per 100 m cell, the points each cell contains (`ST_Contains`, as `_04`) equal legacy's
+  `intersection_count` on all 10,831 cells;
+- the stored regional `intersection_count` (4,343) equals the legacy points inside the
+  unbuffered study region;
+- against the same project before the change, only the intersection density around sample
+  points and the walkability indices built on it moved (36,135 of 565,652 shared results,
+  mostly near the edge of the collection area); `legacy_v0` and `v1` are byte for byte what
+  they were (network artifacts) with the same results;
+- on the same folded network the stored count gives 5,607 points, 30 of them with no legacy
+  point within a micrometre and 14 legacy points with no ghsci point; the recount closes
+  both to zero.
+
+Not part of this rule: legacy's regional figure (4,415, density 118.6 per km²) sums the
+per-cell counts of every cell that touches the study region, so it includes points outside
+it; ghsci counts the points inside the region, as `intersection_count` documents. That is a
+difference in how a region is counted, not in which nodes are intersections.
+
+**What would change our mind.** Dropping legacy parity would remove the reason for the rule.
+A measurement showing that the recount's loss of junctions at the cut moves a published
+indicator materially would argue for the stored count in a reviewed method (`v1`), never in
+`legacy_v4_16`.

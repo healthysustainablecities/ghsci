@@ -977,6 +977,43 @@ def _build_distance(dest: _DestSpec) -> tuple[dict[str, Any], KernelBody]:
 # ---------------------------------------------------------------------
 
 
+#: The methodology's default rule for which nodes can become intersections.
+_STORED_STREET_COUNT = "stored_street_count"
+
+
+def _intersection_rule(ctx: Any) -> str:
+    """The methodology's rule for which nodes count as intersections, from an
+    indicator context (the default when the context carries no methodology)."""
+    return getattr(
+        getattr(ctx, "methodology", None),
+        "intersection_candidates",
+        _STORED_STREET_COUNT,
+    )
+
+
+def _candidate_degrees(graph: Any, rule: str) -> Any:
+    """The street count that decides which nodes can become intersections, one
+    value per row of ``graph.nodes``.
+
+    ``stored_street_count``: the OSMnx count the network loader stored, made on the
+    directed graph before any fold or prune. ``recounted_degree``: legacy GHSCI
+    recounts after the fold and the dead-end prune (``_03``, on a graph that holds
+    one arc per street, where OSMnx's ``count_streets_per_node`` is each node's
+    degree), because the stored count is stale there. Here that is the number of
+    edge-table rows that end at the node, a self-loop counting twice, as in
+    legacy's."""
+    nodes = graph.nodes
+    if rule == _STORED_STREET_COUNT:
+        return nodes["street_count"]
+    if rule != "recounted_degree":
+        raise ValueError(f"unknown intersection_candidates rule {rule!r}")
+    import numpy as np
+    import pandas as pd
+
+    ends = np.concatenate([graph.edges["u"].to_numpy(), graph.edges["v"].to_numpy()])
+    return nodes["osmid"].map(pd.Series(ends).value_counts()).fillna(0).astype(int)
+
+
 def _intersection_points(
     *,
     rx_graph: Any,
@@ -984,6 +1021,7 @@ def _intersection_points(
     intersection_count_tolerance_m: float | None,
     graph: Any,
     shared_artifacts: RunScopedArtifactCache | None = None,
+    intersection_candidates: str = _STORED_STREET_COUNT,
 ) -> Any:
     """Intersection locations as an ``(n, 2)`` float array in the graph CRS.
 
@@ -999,18 +1037,20 @@ def _intersection_points(
     Opt-in (``intersection_count_tolerance_m is None``): the coordinates of
     every graph node with degree ≥ 3 (Higgs et al. 2019 flag).
 
-    Pure function of ``(rx_graph, kdtree, tol, graph)``; shared by the density
+    ``intersection_candidates`` is the methodology's rule for which nodes count
+    (:func:`_candidate_degrees`); a graph that is not a table artifact keeps the
+    stored count whatever the rule says.
+
+    Pure function of ``(rx_graph, kdtree, tol, graph, rule)``; shared by the density
     producer (``_build_density_node_attrs``) and the ``intersection_count`` /
     ``intersections_per_sqkm`` region covariates so all three match the
     published reference."""
     import numpy as np
 
     if graph is not None and hasattr(graph, "nodes") and hasattr(graph, "target_crs"):
+        degree = _candidate_degrees(graph, intersection_candidates)
         if intersection_count_tolerance_m is None:
-            eligible = graph.nodes.loc[
-                graph.nodes["street_count"] >= 3,
-                ["x", "y"],
-            ]
+            eligible = graph.nodes.loc[degree >= 3, ["x", "y"]]
             if len(eligible) > 0 or rx_graph is None:
                 return eligible.to_numpy(dtype=np.float64, copy=True).reshape(-1, 2)
             # Pre-network_v1 compatibility artifacts have no persisted
@@ -1022,10 +1062,18 @@ def _intersection_points(
             artifact_identity = str(getattr(graph, "artifact_sha256", "")) or (
                 f"nodes:{id(graph.nodes)}"
             )
-            key = (artifact_identity, tolerance)
+            # A rule other than the default joins the key; the default keeps the
+            # key it always had.
+            key = (artifact_identity, tolerance) + (
+                ()
+                if intersection_candidates == _STORED_STREET_COUNT
+                else (intersection_candidates,)
+            )
 
             def compute() -> Any:
-                result = _consolidate_table_intersections(graph.nodes, tolerance)
+                result = _consolidate_table_intersections(
+                    graph.nodes, tolerance, degree
+                )
                 # Shared arrays are read-only so a consumer cannot corrupt a later
                 # sibling's spatial counts through the memo.
                 result.setflags(write=False)
@@ -1059,7 +1107,9 @@ def _intersection_points(
     return np.array(degree_ge3, dtype=np.float64).reshape(-1, 2)
 
 
-def _consolidate_table_intersections(nodes: Any, tolerance_m: float) -> Any:
+def _consolidate_table_intersections(
+    nodes: Any, tolerance_m: float, degree: Any = None
+) -> Any:
     """Consolidate eligible table-native nodes without one global overlay.
 
     OSMnx's published consolidation semantics are retained exactly: buffer
@@ -1074,13 +1124,18 @@ def _consolidate_table_intersections(nodes: Any, tolerance_m: float) -> Any:
     equivalent to the global union while bounding every overlay working set.
     The polygon union remains necessary for the exact legacy centroid (the
     arithmetic mean is not equivalent for overlapping buffers).
+
+    ``degree`` is each node's street count (default: the stored ``street_count``);
+    nodes with one street or none are dead ends and are left out.
     """
     import numpy as np
     from scipy.sparse import coo_matrix
     from scipy.sparse.csgraph import connected_components
     from scipy.spatial import cKDTree
 
-    eligible = nodes.loc[nodes["street_count"] > 1, ["x", "y"]]
+    if degree is None:
+        degree = nodes["street_count"]
+    eligible = nodes.loc[degree > 1, ["x", "y"]]
     coordinates = eligible.to_numpy(dtype=np.float64, copy=False)
     size = len(coordinates)
     if size == 0:
@@ -1208,6 +1263,7 @@ def _build_density_node_attrs(
     intersection_count_tolerance_m: float | None,
     graph: Any,
     shared_artifacts: RunScopedArtifactCache | None = None,
+    intersection_candidates: str = _STORED_STREET_COUNT,
 ) -> tuple[
     dict[int, list[Any]],
     dict[Any, float],
@@ -1235,6 +1291,7 @@ def _build_density_node_attrs(
         intersection_count_tolerance_m=intersection_count_tolerance_m,
         graph=graph,
         shared_artifacts=shared_artifacts,
+        intersection_candidates=intersection_candidates,
     )
 
     cell_pop_per_sqkm: dict[Any, float] = {}
@@ -1325,6 +1382,7 @@ def _density_per_sample(
     cell_pop: dict[Any, float],
     params: DensityProducerParams,
     shared_artifacts: RunScopedArtifactCache | None = None,
+    intersection_candidates: str = _STORED_STREET_COUNT,
 ) -> _DensityPerSample:
     """``{sample_point_id: (pop_density, intersection_density)}`` — both metrics
     in a single pass, memoized (thread-safely) so the two density producers share
@@ -1338,6 +1396,7 @@ def _density_per_sample(
             cell_pop=cell_pop,
             params=params,
             shared_artifacts=shared_artifacts,
+            intersection_candidates=intersection_candidates,
         )
 
     if shared_artifacts is None:
@@ -1355,6 +1414,10 @@ def _density_per_sample(
         params.density_buffer_m,
         repr(params.intersection_count_tolerance_m),
         params.sample_point_snap,
+    ) + (
+        ()
+        if intersection_candidates == _STORED_STREET_COUNT
+        else (intersection_candidates,)
     )
     return shared_artifacts.get_or_compute("density_per_sample", key, compute)
 
@@ -1437,6 +1500,7 @@ def _compute_density_per_sample(
     cell_pop: dict[Any, float],
     params: DensityProducerParams,
     shared_artifacts: RunScopedArtifactCache | None = None,
+    intersection_candidates: str = _STORED_STREET_COUNT,
 ) -> _DensityPerSample:
     """Cold-cache body of :func:`_density_per_sample`."""
     (
@@ -1453,6 +1517,7 @@ def _compute_density_per_sample(
         intersection_count_tolerance_m=params.intersection_count_tolerance_m,
         graph=ctx.network,
         shared_artifacts=shared_artifacts,
+        intersection_candidates=intersection_candidates,
     )
 
     buffer_m = params.density_buffer_m
@@ -1560,6 +1625,7 @@ def _density_kernel(
         cell_pop=inputs["pop"],
         params=params,
         shared_artifacts=shared_artifacts,
+        intersection_candidates=_intersection_rule(kernel_ctx),
     )
     idx = 0 if attribute_kind == "population" else 1
     values = [both[idx] for both in per_sample.values()]

@@ -27,7 +27,7 @@
 			badge: 'Default',
 			badgeVariant: 'ok',
 			description:
-				"The method of the GHSCI software (global-indicators 4.16). Your population grid, your study area's population and density, and your street network come out as legacy GHSCI computes them. Its other rules are being added one at a time."
+				"The method of the GHSCI software (global-indicators 4.16). Your population grid, your study area's population and density, and your street network and its intersections come out as legacy GHSCI computes them. Its other rules are being added one at a time."
 		},
 		{
 			value: 'legacy_v0',
@@ -119,7 +119,8 @@
 					the area counts in full, and the density is a whole number. It also draws the buffer
 					around the area with the corner shape legacy GHSCI used, and builds the street network as
 					legacy GHSCI did, which decides where the walking sample points sit along each street and
-					drops very short dead-end streets. A very large region is refused for now.
+					drops very short dead-end streets. Street intersections are then counted on that network,
+					as legacy GHSCI counts them. A very large region is refused for now.
 				</p>
 				<p class="flex items-start gap-2">
 					{#if onLegacyGrid}

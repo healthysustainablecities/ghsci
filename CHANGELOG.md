@@ -68,6 +68,13 @@ Add the line on the day the build ships, not later.
   of nodes become one edge (50 pairs in Las Palmas). This build holds the whole
   network in memory and is refused for a region of more than 1.5 million network
   nodes, so a new project over such a region has to choose the GHSCI method for now.
+  Its fourth rule: a street node counts as an intersection when at least two streets
+  are left at it on that network, as legacy counts them (the count OSMnx stored was
+  made before the dead ends were dropped and the network was cut to the collection
+  area). Las Palmas gives legacy's 5,591 intersections in the same places, and every
+  grid cell the same count (10,831 of 10,831); the intersection density around a
+  sample point, and the walkability index built on it, move accordingly, mostly near
+  the edge of the collection area.
   The version is chosen in Settings › General. Existing projects are unchanged; a
   project on it rebuilds its street network on its next run.
 

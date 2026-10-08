@@ -67,6 +67,7 @@ from ghsci.indicators.builtins._accessibility_config import (
 from ghsci.indicators.builtins._accessibility_core import _reproject
 from ghsci.indicators.builtins.accessibility import (
     _intersection_points,
+    _intersection_rule,
     _routing_structures,
 )
 from ghsci.indicators.decorator import indicator
@@ -257,6 +258,7 @@ def _count_region_intersections(
     inputs: dict[str, Any],
     tolerance_m: float | None,
     shared_artifacts: RunScopedArtifactCache | None = None,
+    intersection_candidates: str = "stored_street_count",
 ) -> tuple[Any, int, float] | None:
     """``(region_feature, intersection_count_inside_region, area_km2)`` or None.
 
@@ -303,6 +305,7 @@ def _count_region_intersections(
         intersection_count_tolerance_m=tolerance_m,
         graph=network,
         shared_artifacts=shared_artifacts,
+        intersection_candidates=intersection_candidates,
     )
     region_metric = _reproject(
         polygon4326, src_crs=_CURATED_CRS, dst_crs=network.target_crs
@@ -344,6 +347,7 @@ def compute_intersection_count(
         inputs,
         params.intersection_count_tolerance_m,
         None if ctx is None else ctx.shared_artifacts,
+        _intersection_rule(ctx),
     )
     if result is None:
         return
@@ -388,6 +392,7 @@ def compute_intersections_per_sqkm(
         inputs,
         params.intersection_count_tolerance_m,
         None if ctx is None else ctx.shared_artifacts,
+        _intersection_rule(ctx),
     )
     if result is None:
         return
