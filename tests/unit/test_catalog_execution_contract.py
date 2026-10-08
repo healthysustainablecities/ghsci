@@ -217,13 +217,16 @@ def test_catalog_pushdown_coverage_does_not_erode() -> None:
         "feature_spatial_pushdown": 32,
         "feature_points_pushdown": 16,
         "feature_rows_flat": 24,
-        "result_values_pushdown": 16,
+        # +3: ``all_cities_walkability`` reads its three grid components as
+        # pushed-down value maps.
+        "result_values_pushdown": 19,
         "feature_attribute_grouped": 2,
-        # The one remaining flat observation is ``sp_walkability_index``'s
-        # benchmark reference — a handful of rows on a singleton feature, where
-        # the projection would buy nothing. ``population_per_sqkm`` moved from
-        # here to the pushdown below (38,545 ObservationRow objects on Turin).
-        "observation_rows_flat": 1,
+        # The two flat observations are the 25-city benchmark reference read by
+        # ``sp_walkability_index`` and ``all_cities_walkability`` — one row on a
+        # singleton feature, where the projection would buy nothing.
+        # ``population_per_sqkm`` moved from here to the pushdown below (38,545
+        # ObservationRow objects on Turin).
+        "observation_rows_flat": 2,
         # Includes ``pop_per_sqkm`` and ``region_population``: their grouped
         # overlap attribute is the containment set, so the population is
         # looked up by cell and needs no grouping of its own.

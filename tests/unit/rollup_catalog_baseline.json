@@ -1,5 +1,25 @@
 {
   "defs": {
+    "all_cities_walkability": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "walkability",
+      "computation_kind": "composite",
+      "description": "Legacy GHSCI's walkability relative to 25 cities internationally (the spatial report's walkability map): per grid cell, the sum of the z-scores of local_nh_population_density, local_nh_intersection_density and local_daily_living against the bundled 25-city mean and sd. A cell missing any of the three has no value.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Grid-cell walkability relative to 25 cities",
+      "parameters_json": {},
+      "result_grain": "grid_cell",
+      "status": "active",
+      "unit": "index",
+      "valid_max": null,
+      "valid_min": null,
+      "value_type": "numeric",
+      "version": "1"
+    },
     "grid_sample_point_count": {
       "aggregation_method": "sum",
       "applies_to": [],
@@ -1634,6 +1654,26 @@
     }
   },
   "deps": {
+    "all_cities_walkability": [
+      {
+        "dependency_role": "daily_living",
+        "depends_on_slug": "local_daily_living",
+        "metadata_json": {},
+        "weight": null
+      },
+      {
+        "dependency_role": "intersection_density",
+        "depends_on_slug": "local_nh_intersection_density",
+        "metadata_json": {},
+        "weight": null
+      },
+      {
+        "dependency_role": "pop_density",
+        "depends_on_slug": "local_nh_population_density",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
     "local_daily_living": [
       {
         "dependency_role": "sp_scores",
@@ -1886,6 +1926,56 @@
     ]
   },
   "inputs": {
+    "all_cities_walkability": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "benchmark",
+        "filters_json": {},
+        "input_alias": "benchmark",
+        "input_kind": "observation",
+        "metadata_json": {},
+        "observation_attribute_key": "walkability_z_reference",
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "local_daily_living",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "daily_living",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "local_nh_intersection_density",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "intersection_density",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "local_nh_population_density",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "pop_density",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
     "grid_sample_point_count": [
       {
         "asset_role": null,
