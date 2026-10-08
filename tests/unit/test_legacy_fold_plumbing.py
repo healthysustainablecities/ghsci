@@ -4,10 +4,10 @@ Legacy folds a directed OSMnx read into an undirected graph and drops short dead
 ends (``_03``). ``legacy_fold`` on the network loader's parameters is the request;
 the methodology policy (``network_construction``, ``network_dangle_prune_fraction``)
 is the source; the resolver turns one into the other and picks the only builder that
-can do it. No shipped policy row asks for it yet, so these tests drive the resolver
-with a test-only row. Everything is inert for a project that does not ask: its
-parameter dump, cache key and resolver output are pinned by
-``test_network_identity_pins.py``.
+can do it. ``legacy_v4_16`` is the shipped row that asks for it, so most of these
+tests drive the resolver with it as shipped; the one that needs no prune length
+patches a copy. Everything is inert for a project that does not ask: its parameter
+dump, cache key and resolver output are pinned by ``test_network_identity_pins.py``.
 """
 
 from __future__ import annotations
@@ -215,21 +215,6 @@ def project_backend(tmp_path: Path) -> Iterator[Any]:
         yield db.open_project_backend(ProjectId(uuid4()))
 
 
-@pytest.fixture
-def folding_policy(monkeypatch: pytest.MonkeyPatch) -> None:
-    """``legacy_v4_16`` as it will read once its network rule is flipped."""
-    shipped = methodology._POLICIES["legacy_v4_16"]
-    monkeypatch.setitem(
-        methodology._POLICIES,
-        "legacy_v4_16",
-        dataclasses.replace(
-            shipped,
-            network_construction="legacy_directed_fold",
-            network_dangle_prune_fraction=0.5,
-        ),
-    )
-
-
 def _network_params(
     backend: Any,
     *,
@@ -256,7 +241,6 @@ def _network_params(
 
 
 @pytest.mark.unit
-@pytest.mark.usefixtures("folding_policy")
 def test_a_folding_methodology_asks_for_the_fold_and_the_osmnx_builder(
     project_backend: Any,
 ) -> None:
@@ -270,7 +254,6 @@ def test_a_folding_methodology_asks_for_the_fold_and_the_osmnx_builder(
 
 
 @pytest.mark.unit
-@pytest.mark.usefixtures("folding_policy")
 def test_the_prune_length_is_the_policy_fraction_of_the_sample_interval(
     project_backend: Any,
 ) -> None:
@@ -288,13 +271,12 @@ def test_no_prune_fraction_is_a_fold_without_pruning(
     monkeypatch.setitem(
         methodology._POLICIES,
         "legacy_v4_16",
-        dataclasses.replace(shipped, network_construction="legacy_directed_fold"),
+        dataclasses.replace(shipped, network_dangle_prune_fraction=None),
     )
     assert _network_params(project_backend)["legacy_fold"]["dangle_prune_m"] is None
 
 
 @pytest.mark.unit
-@pytest.mark.usefixtures("folding_policy")
 def test_a_columnar_fallback_the_project_asked_for_is_dropped_with_the_builder(
     project_backend: Any,
 ) -> None:
@@ -309,7 +291,6 @@ def test_a_columnar_fallback_the_project_asked_for_is_dropped_with_the_builder(
 
 
 @pytest.mark.unit
-@pytest.mark.usefixtures("folding_policy")
 def test_a_deployment_forcing_the_columnar_builder_loses_to_the_methodology(
     project_backend: Any, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -326,7 +307,6 @@ def test_a_deployment_forcing_the_columnar_builder_loses_to_the_methodology(
 
 
 @pytest.mark.unit
-@pytest.mark.usefixtures("folding_policy")
 @pytest.mark.parametrize("forced", [None, "columnar_v1", "legacy_osmnx_xml"])
 def test_the_default_builder_and_a_matching_force_say_nothing(
     project_backend: Any, caplog: pytest.LogCaptureFixture, forced: str | None
@@ -345,7 +325,6 @@ def test_the_default_builder_and_a_matching_force_say_nothing(
 
 
 @pytest.mark.unit
-@pytest.mark.usefixtures("folding_policy")
 @pytest.mark.parametrize(
     ("street_network", "named"),
     [

@@ -54,10 +54,23 @@ test('each method says what it is for, in plain words', async () => {
 		'border_cells',
 		'byte-parity',
 		'quad_segs',
-		'segments'
+		'segments',
+		'OSMnx',
+		'networkx',
+		'fold'
 	]) {
 		expect(text).not.toContain(jargon);
 	}
+});
+
+test('the default method says it builds the street network as legacy GHSCI did', async () => {
+	const screen = await render(MethodologyEditor);
+	await expect
+		.element(screen.getByText(/It counts your study area's population/))
+		.toMatchTextContent(/builds the street network as legacy GHSCI did/);
+	await expect
+		.element(screen.getByRole('radio', { name: LEGACY }))
+		.toHaveAccessibleDescription(/your street network come out as legacy GHSCI computes them/);
 });
 
 test('the default draft is already on the grid legacy figures need, with a link', async () => {

@@ -390,9 +390,14 @@ _RESOLVED_ROWS: dict[str, dict[str, dict[str, Any]]] = {
         "region": _REGION_PARAMS,
         "sample_points": {**_SAMPLE_PARAMS, "dedup_coincident": True},
     },
-    # Updated by the step that aligns a rule; no other row may change.
+    # Updated by the step that aligns a rule; no other row may change. The folded
+    # network asks for the OSMnx builder, and only then carries ``legacy_fold``.
     "legacy_v4_16": {
-        "network": _NETWORK_PARAMS,
+        "network": {
+            **_NETWORK_PARAMS,
+            "builder_backend": "legacy_osmnx_xml",
+            "legacy_fold": {"dangle_prune_m": 15.0, "version": "legacy-fold-v1"},
+        },
         "region": _REGION_PARAMS,
         "sample_points": _SAMPLE_PARAMS,
     },

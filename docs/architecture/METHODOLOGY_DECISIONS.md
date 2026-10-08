@@ -567,3 +567,74 @@ study projection EPSG:5635 (the GHS-POP tile uploaded, and GHS-POP downloaded by
 **What would change our mind.** A project mix that needs comparability across cities and
 years, or exact counts, more than continuity with legacy figures; or a reviewed method
 (`v1`) validated against the legacy series, which would become the default in its turn.
+
+## The street network keeps one edge per street, in the direction legacy GHSCI stored it
+
+**What we do.** The network loader builds the walkable network with a graph-free
+columnar builder and stores every street as two directed edges, one for each way, with
+the geometry mirrored. The methodology version `legacy_v4_16` builds it the way legacy
+GHSCI did (`_03_create_network_resources.py`) instead: OSMnx reads the streets as a
+directed graph that respects one-way streets and roundabouts, networkx's
+`to_undirected()` folds it into one edge per street, and one pass drops the dead-end
+edges shorter than half the sample-point interval (15 m at the default 30 m). Two policy
+fields carry it: `network_construction` is `"bidirectional"` in `legacy_v0` and `v1` and
+`"legacy_directed_fold"` in `legacy_v4_16`, and `network_dangle_prune_fraction` is `None`
+and 0.5. The resolver turns them into one parameter of the network loader, `legacy_fold`,
+and picks the OSMnx builder, the only one that can do it; it hands over nothing for the
+other versions, so no other project's loader parameters or fingerprint move. The build
+reads the PBF ghsci already holds: nothing is downloaded from Overpass. (Like any edit to
+loader code, this one changes the loader code identity that every ingestion key includes,
+so each project's loaders re-ingest once after the deploy.) The intersection rule is the
+next step: under `legacy_v4_16` the intersection candidates still come from the stored
+street count.
+
+The build holds the whole graph in memory, 6 KB per selected node (Las Palmas, 67,866
+nodes; an 11 km square of Turin, 134,183), and is refused above 1.5 million selected nodes.
+The largest regions cannot run under `legacy_v4_16` until a columnar port certified
+against this build exists. Since `legacy_v4_16` is the default method, a new project over
+such a region has to choose the GHSCI method (Settings › General) until then.
+
+**Why.** The direction an edge is stored in decides where its sample points sit: they
+start at the edge's first vertex and repeat every 30 m. Legacy keeps one edge per street,
+in the direction networkx visited it last. That is a by-product of `to_undirected()`, not a
+rule anyone chose: of the two arcs of a two-way street between nodes a < b it keeps the one
+that runs from b, so the street is stored as (a, b) with that geometry. No rule applied to
+the data reproduces it, only the same library calls on the same data do. On Las Palmas legacy's direction applied to ghsci's
+own geometry reproduces 99.73 % of legacy's origins, ghsci's own rule 44.6 %.
+
+**The alternative.** Keep the bidirectional build and correct the fold. OSMnx's own
+`ox.convert.to_undirected` merges the two arcs of a two-way street by an explicit rule and
+keeps parallel edges that differ in geometry, so it is the better network for analysis:
+legacy's fold keeps one of two different streets that join the same pair of intersections
+and loses the other (50 pairs in Las Palmas), and legacy's prune removes 410 of the 17,775
+streets (2.3 %), dead ends shorter than 15 m. But a corrected fold stores its edges in
+another direction, so its sample points sit elsewhere and legacy's figures cannot be
+reproduced from it. A corrected fold stays a candidate for the reviewed method (`v1`),
+not for `legacy_v4_16`, whose reason to exist is legacy's own numbers.
+
+**Evidence.** Las Palmas 2025 under `legacy_v4_16`, the whole workflow through the
+resolver and the loader as shipped, against legacy's tables from its own reference run
+(`harness/s1_3b_network.py` and `harness/s1_3b_pr4_gate.sh` in the parity workspace):
+- nodes: 11,979 and 11,979, the same ids and the same `street_count` on every node,
+  coordinates within 7.1e-9 m;
+- edges: 17,365 and 17,365, the same `(u, v, key)` with the ends in legacy's order,
+  lengths within 1.1e-13 m, geometry vertex by vertex within 6.5e-9 m and running the
+  same way, and the way kind equal as a set on every edge (436 edges carry several kinds,
+  in both);
+- origins: each of legacy's 26,743 sample points, found by edge and distance along it and
+  walked from the first vertex of ghsci's edge, lands on legacy's point (worst 9.9e-9 m);
+- the fold: 27,644 arcs read, 17,775 streets after the fold, 410 dead ends dropped,
+  17,365 edges left;
+- under `legacy_v0` and `v1` the network artifacts are byte for byte what they were
+  before, the same results are stored, and those that are not bit-identical (11 of
+  572,693 and of 479,442) differ by less than 2.3e-15 relative, as any two runs of the
+  same code do;
+- what the change moves in `legacy_v4_16` itself: the network goes from 35,420 edges and
+  12,333 nodes to 17,365 and 11,979, sample points from 33,422 to 32,951 (-1.4 %), and the
+  region-level results by at most 1.4 % (walkability 1.0575 to 1.0468, the intersection
+  count 4,331 to 4,343). Legacy's own sample-point set (26,743) is not matched yet: its
+  origin rules (duplicate points, trunk roads, open-space exclusion) are a separate step.
+
+**What would change our mind.** Dropping legacy parity would remove the reason for the
+rule. A measurement showing that the dead-end prune or the merged streets move a published
+indicator materially would argue for correcting them in `v1`, never in `legacy_v4_16`.

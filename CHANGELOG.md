@@ -57,8 +57,19 @@ Add the line on the day the build ships, not later.
   shape, 8 segments to a quarter circle where the other versions draw 16, so
   Las Palmas collects the same 10,831 grid cells as legacy instead of 10,841.
   The extra ten lie beyond the study area, and its population and density do not
-  change. The version is chosen in Settings › General. Existing projects are
-  unchanged.
+  change. Its third rule: the street network is built the way legacy builds it.
+  Legacy reads the streets with their one-way directions, folds them into one edge
+  per street and drops dead ends shorter than half the sample-point interval (15 m
+  at the default 30 m); the direction a street is stored in then decides where its
+  sample points sit, since they start at the edge's first end. Las Palmas gives
+  legacy's 11,979 nodes and 17,365 edges, each with legacy's ends, direction and
+  street type, and all 26,743 of legacy's sample-point origins land on legacy's
+  points. As in legacy, two streets of different OSM ways that meet on the same pair
+  of nodes become one edge (50 pairs in Las Palmas). This build holds the whole
+  network in memory and is refused for a region of more than 1.5 million network
+  nodes, so a new project over such a region has to choose the GHSCI method for now.
+  The version is chosen in Settings › General. Existing projects are unchanged; a
+  project on it rebuilds its street network on its next run.
 
 - Legacy GHSCI's population grid can be built inside ghsci. Under
   `aggregation: {method: raster_pixels, resample_m: 100}` the population raster is

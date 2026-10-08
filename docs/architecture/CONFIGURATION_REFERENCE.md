@@ -88,7 +88,7 @@ The user-facing project definition. Everything the analyst chooses lives here.
 | `name` | `str` (min 1) | required | Human-readable project name shown in UI and reports. |
 | `codename` | `str` | required | Lowercase machine slug; validated against `^[a-z][a-z0-9-]*[a-z0-9]$\|^[a-z]$`. Must start with a letter, contain only `[a-z0-9-]`, end with letter or digit. Used in file paths (`data/projects/<codename>/project.duckdb`), URL routes (`/projects/<codename>`), and as the partition key in the global DB. **Immutable after first apply.** |
 | `description` | `str \| None` | `None` | Optional long-form narrative. Surfaces in reports' methodology section. |
-| `methodology` | `Literal["legacy_v0","v1","legacy_v4_16"]` | `"legacy_v4_16"` | Science version for every derived layer and indicator. `legacy_v4_16` (the default since 2026-10; Settings › General › Analysis method) reproduces legacy GHSCI (global-indicators 4.16) rule by rule, starting from `legacy_v0` (so far: the region's population counts border cells whole, `population_border_cells`, and its density is a whole number, `population_density_integer`; and the buffer around the study region is drawn with PostGIS's 8 segments per quarter circle instead of 16, `region_buffer_quad_segs`); `legacy_v0` ("GHSCI method") reproduces the pre-review pipeline exactly (the default before; frozen by the sweep baseline); `v1` enables the reviewed corrections — symmetric charged connectors with a 500 m snap cap, offset unit scaling, small-component retention (`component_min_nodes=20`), edge-intersection AOI truncation, junction dedup, GTFS service-coverage gating, entrance-first open-space access, all-origins grid support. Every version but `legacy_v0` is stamped into result-set `parameters_json`, so changing it mints new result sets and supersedes old ones. Drafts saved before the default moved keep `legacy_v0` (storage migration `global/0003`, Postgres `0018`). Resolved to per-behavior switches in `ghsci.indicators.methodology`. |
+| `methodology` | `Literal["legacy_v0","v1","legacy_v4_16"]` | `"legacy_v4_16"` | Science version for every derived layer and indicator. `legacy_v4_16` (the default since 2026-10; Settings › General › Analysis method) reproduces legacy GHSCI (global-indicators 4.16) rule by rule, starting from `legacy_v0` (so far: the region's population counts border cells whole, `population_border_cells`, and its density is a whole number, `population_density_integer`; the buffer around the study region is drawn with PostGIS's 8 segments per quarter circle instead of 16, `region_buffer_quad_segs`; and the street network is built the way legacy built it, a directed OSMnx read folded into one edge per street with dead ends shorter than half the sample-point interval dropped, `network_construction` and `network_dangle_prune_fraction`); `legacy_v0` ("GHSCI method") reproduces the pre-review pipeline exactly (the default before; frozen by the sweep baseline); `v1` enables the reviewed corrections — symmetric charged connectors with a 500 m snap cap, offset unit scaling, small-component retention (`component_min_nodes=20`), edge-intersection AOI truncation, junction dedup, GTFS service-coverage gating, entrance-first open-space access, all-origins grid support. Every version but `legacy_v0` is stamped into result-set `parameters_json`, so changing it mints new result sets and supersedes old ones. Drafts saved before the default moved keep `legacy_v0` (storage migration `global/0003`, Postgres `0018`). Resolved to per-behavior switches in `ghsci.indicators.methodology`. |
 | `region` | `RegionDefinition` | required | Discriminated union — see §2.2. Defines the analysis polygon. |
 | `metric_crs` | `CRSReference \| None` | `None` | Operator-declared **projected (metric)** CRS the project measures in (§2.3; Settings › General › Map projection). Legacy GHSCI's 100 m population grid is built in it (`aggregation.resample_m`), and it is the street network's `target_crs` (graph projection + consolidation tolerances in metres) and the region-buffer CRS — so apply **rejects a geographic CRS** (e.g. EPSG:4326) via `pyproj.CRS(...).is_projected`. `None`: the local UTM zone, picked from the study area. Legacy GHSCI names one per study region (EPSG:5635 for Las Palmas). Areas stay geodesic (`pyproj.Geod` on EPSG:4326), and it is **not** used to interpret source files. |
 | `default_source_crs` | `CRSReference \| None` | `None` | Optional fallback CRS for source files that carry no embedded CRS metadata. Explicit source-level CRS wins, and embedded file metadata wins over both. This is not a project CRS. |
@@ -195,14 +195,14 @@ Author/contact metadata for reports.
 How the routable street network is built from OSM. A typed, first-class section
 (`extra="forbid"`) — these are settings *in* the process, not "overrides".
 Omitting it = published GHSCI pedestrian defaults. The resolver maps
-this into `NetworkLoaderParams` (§5.4), supplying identity + `target_crs` itself.
+this into `NetworkLoaderParams` (§5.3), supplying identity + `target_crs` itself.
 
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `profile` | `Literal["ghsci_pedestrian","walking","cycling","driving"]` | `"ghsci_pedestrian"` | Versioned travel-mode profile used to select OSM ways and set directionality. Changing it invalidates prepared data and downstream results. |
 | `pedestrian_sample_model` | `Literal["network","grid"]` | `"network"` | Spatial support for pedestrian walkability metrics. Generic accessibility always derives origins from all analysis-grid cells. |
 | `simplify` | `bool` | `True` | Run `osmnx.simplify_graph` (collapse degree-2 chain nodes into edge geometry) — the standard routable graph. `False` for raw shape-vertex topology. |
-| `builder_backend` | `Literal["legacy_osmnx_xml","columnar_v1"]` | `"columnar_v1"` | Construction backend. The certified graph-free builder is the default; legacy remains an explicit rollback. |
+| `builder_backend` | `Literal["legacy_osmnx_xml","columnar_v1"]` | `"columnar_v1"` | Construction backend. The certified graph-free builder is the default; legacy remains an explicit rollback. `methodology: legacy_v4_16` builds legacy GHSCI's folded network, which only the legacy (OSMnx) builder can do, and uses it whatever is set here. |
 | `fallback_to_legacy_on_compatibility_error` | `bool` | `False` | If explicitly enabled, retry legacy only when the columnar runtime/dependency is unavailable. Scientific, source, projection, and resource failures never fall back. |
 | `retain_all` | `bool` | `False` | `False` keeps only the largest weakly-connected component; `True` keeps every island. |
 | `connection_threshold` | `PositiveInt \| None` | `None` | Drop weakly-connected components below this node count. |
@@ -214,6 +214,13 @@ the second largest-only pass; `connection_threshold` still applies afterwards),
 AOI truncation keeps edges whose geometry intersects the region with their
 outside endpoints as boundary nodes, and coincident junction sample points are
 deduplicated. `legacy_v0` keeps the documented behaviour above bit-for-bit.
+
+Under `methodology: legacy_v4_16` the resolver asks for the network legacy GHSCI
+builds (`legacy_fold`, §5.3): a directed OSMnx read folded into one edge per street,
+with dead ends shorter than half the sample-point interval dropped. It uses the OSMnx
+builder whatever `builder_backend` says, and refuses the run when `profile` is not
+`ghsci_pedestrian`, `simplify` is `false` or `connection_threshold` is set. The loader
+refuses a region of more than 1.5 million selected nodes (`legacy_fold_too_large`).
 
 The concrete mode-specific edge rules live in the declarative profile registry
 `ghsci.loaders.builtins.network_profiles.NETWORK_PROFILES`. Network construction
@@ -649,9 +656,9 @@ configure `street_network`, not this model directly.
 | `edge_intersection_truncation` | `bool` | `False` | Methodology v1 (resolver-owned): AOI truncation keeps edges whose geometry intersects the region, with boundary nodes, instead of both-endpoints-inside. Requires `builder_backend="columnar_v1"`. |
 | `target_crs` | `str \| None` | `None` (normally resolver-set) | Metric CRS for the graph; inferred from the region when omitted. |
 | `apply_osmnx_simplify` | `bool` | `True` | Run `osmnx.simplify_graph` before projection, collapsing degree-2 chain nodes into edge geometry — the standard routable graph. |
-| `builder_backend` | `Literal["legacy_osmnx_xml","columnar_v1"]` | `"columnar_v1"` | Explicit construction backend selector. |
+| `builder_backend` | `Literal["legacy_osmnx_xml","columnar_v1"]` | `"columnar_v1"` | Explicit construction backend selector. `methodology: legacy_v4_16` uses `legacy_osmnx_xml` whatever is set here (see `legacy_fold`). |
 | `fallback_to_legacy_on_compatibility_error` | `bool` | `False` | Narrow opt-in fallback for classified columnar compatibility failures only. |
-| `legacy_fold` | `LegacyFoldSpec \| None` | `None` | Resolver-owned, set by a methodology whose `network_construction` is `legacy_directed_fold` (no shipped version yet; `legacy_v4_16` once its rule is flipped): build the network the way legacy GHSCI does, a directed OSMnx read folded into an undirected graph (one edge per street, stored in the direction networkx visited it) and short dead ends dropped (`dangle_prune_m`, half the sample-point interval in legacy). Requires `builder_backend="legacy_osmnx_xml"`, `profile="ghsci_pedestrian"`, `apply_osmnx_simplify=True` and no `connection_threshold`. Left out of the dump while unset. |
+| `legacy_fold` | `LegacyFoldSpec \| None` | `None` | Resolver-owned, set by a methodology whose `network_construction` is `legacy_directed_fold` (`legacy_v4_16`): build the network the way legacy GHSCI does, a directed OSMnx read folded into an undirected graph (one edge per street, stored in the direction networkx visited it) and short dead ends dropped (`dangle_prune_m`, half the sample-point interval in legacy). Requires `builder_backend="legacy_osmnx_xml"`, `profile="ghsci_pedestrian"`, `apply_osmnx_simplify=True` and no `connection_threshold`. Left out of the dump while unset. |
 
 ### 5.4 `OsmLoaderParams`
 
