@@ -19,15 +19,14 @@ import sys
 import threading
 from collections.abc import Iterator
 from contextlib import AbstractContextManager, contextmanager
-from datetime import datetime
 from importlib import resources
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
 import duckdb
 
-from ghsci.performance import TaskPerformanceMetrics
 from ghsci.settings.deployment import DeploymentConfig
+from ghsci.storage._incident_completion import IncidentCompletionMixin
 from ghsci.storage.duckdb.connection import (
     open_connection,
     open_project_connection,
@@ -43,18 +42,7 @@ from ghsci.storage.duckdb.run import DuckdbRunRepository
 from ghsci.storage.duckdb.task import DuckdbTaskRepository
 from ghsci.storage.duckdb.threadsafe import ThreadSafeConnection
 from ghsci.storage.errors import NotFoundError, PreconditionFailedError
-from ghsci.storage.ids import (
-    IndicatorResultSetId,
-    IngestionRunId,
-    ProjectId,
-    ReportRunId,
-    RunId,
-    TaskId,
-)
-from ghsci.storage.interfaces.incident import (
-    FailureEnvelope,
-    IncidentWrite,
-)
+from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces.project_config import (
     ProjectInUseError,
     UnknownProjectError,
@@ -93,8 +81,8 @@ if TYPE_CHECKING:
     from ghsci.storage.interfaces.phase_output_marker import (
         PhaseOutputMarkerRepository,
     )
-    from ghsci.storage.interfaces.run import RunRepository, RunRow, RunStatus
-    from ghsci.storage.interfaces.task import TaskRepository, TaskRow, TaskStatus
+    from ghsci.storage.interfaces.run import RunRepository
+    from ghsci.storage.interfaces.task import TaskRepository
 
 # Migrations ship as package data (per pyproject's
 # tool.setuptools.package-data). Resolve via importlib.resources so the
@@ -315,7 +303,7 @@ class DuckdbProjectBackend:
                 lease.release()
 
 
-class DuckdbBackend:
+class DuckdbBackend(IncidentCompletionMixin):
     """Global-tier DuckDB handle.
 
     Owns the global DuckDB file + a per-project handle cache. M2
@@ -429,80 +417,6 @@ class DuckdbBackend:
         # go — which is precisely what makes the handover to an apply worker safe.
         backend.close()
         return True
-
-    def complete_task_with_incident(
-        self,
-        task_id: TaskId,
-        *,
-        failure: FailureEnvelope,
-        status: TaskStatus,
-        completed_at: datetime,
-        ingestion_run_id: IngestionRunId | None = None,
-        indicator_result_set_id: IndicatorResultSetId | None = None,
-        report_run_id: ReportRunId | None = None,
-        error: str | None = None,
-        performance_json: TaskPerformanceMetrics | None = None,
-    ) -> TaskRow:
-        """Incident + terminal task state, in ONE transaction.
-
-        Composing these as two calls would let a crash between them leave a
-        ``failed`` task nobody can explain, or an incident whose run still looks
-        in flight — precisely the partial state this port exists to prevent.
-
-        Associations and ``code_version`` are read from the durable rows rather
-        than taken from the envelope, which deliberately carries neither: one
-        field, one source of truth.
-        """
-        task = self.task.get(task_id)
-        run = self.run.get(task.run_id)
-        with self.unit_of_work():
-            self.incident.record(
-                IncidentWrite.from_envelope(
-                    failure,
-                    project_id=str(run.project_id),
-                    code_version=run.code_version,
-                    run_id=str(task.run_id),
-                    task_id=str(task_id),
-                )
-            )
-            return self.task.complete_task(
-                task_id,
-                status=status,
-                completed_at=completed_at,
-                ingestion_run_id=ingestion_run_id,
-                indicator_result_set_id=indicator_result_set_id,
-                report_run_id=report_run_id,
-                error=error,
-                performance_json=performance_json,
-            )
-
-    def complete_run_with_incident(
-        self,
-        run_id: RunId,
-        *,
-        failure: FailureEnvelope,
-        status: RunStatus,
-        completed_at: datetime,
-        error: str,
-    ) -> RunRow:
-        """Run-scoped equivalent, for failures with no task to attach to.
-
-        An abnormal worker exit fails SEVERAL tasks at once, so no single one
-        owns the crash; preparation and spawn failures have no task at all.
-        """
-        run = self.run.get(run_id)
-        with self.unit_of_work():
-            self.incident.record(
-                IncidentWrite.from_envelope(
-                    failure,
-                    project_id=str(run.project_id),
-                    code_version=run.code_version,
-                    run_id=str(run_id),
-                )
-            )
-            return self.run.complete_run(
-                run_id, status=status, completed_at=completed_at, error=error
-            )
 
     def unit_of_work(self) -> AbstractContextManager[None]:
         """Application-level Unit of Work over the global DB (delegates to the
