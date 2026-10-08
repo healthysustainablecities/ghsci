@@ -2630,7 +2630,7 @@ wheels = [
 
 [[package]]
 name = "quackosm"
-version = "0.18.1"
+version = "0.18.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "anyascii" },
@@ -2650,9 +2650,9 @@ dependencies = [
     { name = "tqdm" },
     { name = "typeguard" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/55/a8/0164d61b2656fbc4030224b67b4a17c55c3649f0d68685f00f9865b44cd9/quackosm-0.18.1.tar.gz", hash = "sha256:d82dfae34e94f368398750246c1dd320f48e76b6c6e379f8e334958c06633958", size = 2270283, upload-time = "2026-07-23T12:01:09.605Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/cb/72/b24c83f10d4ca10ca432dc1c0e83dd31cafa2a97340e06d226d2cfab3009/quackosm-0.18.2.tar.gz", hash = "sha256:e8fa8dfdb9fc699cd8014dd9d5765fdc3796f79918cdad514cd3ce83bbf46377", size = 2272557, upload-time = "2026-09-18T16:19:02.236Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/c7/22/27c43f610221bb01a83b6ce302016ad23be0e49736978999277cace30570/quackosm-0.18.1-py3-none-any.whl", hash = "sha256:2d064562a5ec74a647e8e213eab705d778e164e717f8a0e4f925b78ad203f553", size = 110179, upload-time = "2026-07-23T12:01:08.105Z" },
+    { url = "https://files.pythonhosted.org/packages/68/c8/a0355d43abee91c13d8296d03f8506dc82da7c6aec8c24632a11619a0fd2/quackosm-0.18.2-py3-none-any.whl", hash = "sha256:ed8efd2e0367acb486b28dfb7e9af9cdbf5dccf1fa7674136084befd196ba20c", size = 111351, upload-time = "2026-09-18T16:19:00.568Z" },
 ]
 
 [[package]]
