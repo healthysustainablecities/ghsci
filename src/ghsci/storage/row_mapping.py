@@ -56,7 +56,6 @@ from ghsci.storage.interfaces.incident import IncidentRecord
 from ghsci.storage.interfaces.indicator_catalog import (
     IndicatorDefinitionRow,
     IndicatorDependencyRow,
-    IndicatorInputRow,
 )
 from ghsci.storage.interfaces.indicator_result import (
     IndicatorResultRow,
@@ -361,33 +360,6 @@ def indicator_definition_row(
     )
 
 
-def indicator_input_row(d: Row, *, json_of: JsonOf) -> IndicatorInputRow:
-    return IndicatorInputRow(
-        indicator_slug=d["indicator_slug"],
-        input_alias=d["input_alias"],
-        input_kind=d["input_kind"],
-        required=d["required"],
-        feature_type_slug=d["feature_type_slug"],
-        observation_attribute_key=d["observation_attribute_key"],
-        feature_attribute_key=d["feature_attribute_key"],
-        dependency_indicator_slug=d["dependency_indicator_slug"],
-        asset_role=d["asset_role"],
-        cardinality=d["cardinality"],
-        filters_json=json_of(d["filters_json"], {}),
-        metadata_json=json_of(d["metadata_json"], {}),
-    )
-
-
-def indicator_dependency_row(d: Row, *, json_of: JsonOf) -> IndicatorDependencyRow:
-    return IndicatorDependencyRow(
-        indicator_slug=d["indicator_slug"],
-        depends_on_slug=d["depends_on_slug"],
-        dependency_role=d["dependency_role"],
-        weight=d["weight"],
-        metadata_json=json_of(d["metadata_json"], {}),
-    )
-
-
 def indicator_result_set_row(
     d: Row, *, json_of: JsonOf, aware: Aware
 ) -> IndicatorResultSetRow:
@@ -508,8 +480,6 @@ __all__ = [
     "file_asset_row",
     "incident_record",
     "indicator_definition_row",
-    "indicator_dependency_row",
-    "indicator_input_row",
     "indicator_result_row",
     "indicator_result_set_row",
     "ingestion_run_row",

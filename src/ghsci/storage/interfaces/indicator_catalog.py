@@ -115,17 +115,8 @@ class IndicatorCatalogRepository(Protocol):
         ``CatalogSyncError`` and rolls back.
         """
 
-    def list_active(self) -> list[IndicatorDefinitionRow]:
-        """All ``status='active'`` indicators (slug-ordered)."""
-
     def get(self, slug: str) -> IndicatorDefinitionRow:
         """Single-indicator detail. Raises ``NotFoundError``."""
-
-    def list_inputs(self, slug: str) -> list[IndicatorInputRow]:
-        """All declared inputs for ``slug``."""
-
-    def list_dependencies(self, slug: str) -> list[IndicatorDependencyRow]:
-        """Direct dependencies (``depends_on_slug`` rows)."""
 
 
 __all__ = [

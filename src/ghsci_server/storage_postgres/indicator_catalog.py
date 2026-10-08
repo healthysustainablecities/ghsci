@@ -27,8 +27,6 @@ from ghsci.storage.interfaces.indicator_catalog import (
 from ghsci.storage.row_mapping import (
     detect_dependency_cycle,
     indicator_definition_row,
-    indicator_dependency_row,
-    indicator_input_row,
 )
 from ghsci_server.storage_postgres._connection import PostgresConnections
 from ghsci_server.storage_postgres._rows import aware_identity, dict_cursor, json_or
@@ -54,14 +52,6 @@ _DEF_UPDATES = ", ".join(
 
 def _definition(d: dict[str, Any]) -> IndicatorDefinitionRow:
     return indicator_definition_row(d, json_of=json_or, aware=aware_identity)
-
-
-def _input(d: dict[str, Any]) -> IndicatorInputRow:
-    return indicator_input_row(d, json_of=json_or)
-
-
-def _dependency(d: dict[str, Any]) -> IndicatorDependencyRow:
-    return indicator_dependency_row(d, json_of=json_or)
 
 
 class PostgresIndicatorCatalogRepository:
@@ -112,14 +102,6 @@ class PostgresIndicatorCatalogRepository:
                 (manifest.manifest_hash, now),
             )
 
-    def list_active(self) -> list[IndicatorDefinitionRow]:
-        with self._connections.connection() as conn, dict_cursor(conn) as cur:
-            cur.execute(
-                f"SELECT {_DEF_COLUMNS} FROM indicator_definition "
-                "WHERE status = 'active' ORDER BY slug"
-            )
-            return [_definition(r) for r in cur.fetchall()]
-
     def get(self, slug: str) -> IndicatorDefinitionRow:
         with self._connections.connection() as conn, dict_cursor(conn) as cur:
             cur.execute(
@@ -130,24 +112,6 @@ class PostgresIndicatorCatalogRepository:
         if row is None:
             raise NotFoundError(slug)
         return _definition(row)
-
-    def list_inputs(self, slug: str) -> list[IndicatorInputRow]:
-        with self._connections.connection() as conn, dict_cursor(conn) as cur:
-            cur.execute(
-                f"SELECT {_INPUT_COLUMNS} FROM indicator_input "
-                "WHERE indicator_slug = %s ORDER BY input_alias",
-                (slug,),
-            )
-            return [_input(r) for r in cur.fetchall()]
-
-    def list_dependencies(self, slug: str) -> list[IndicatorDependencyRow]:
-        with self._connections.connection() as conn, dict_cursor(conn) as cur:
-            cur.execute(
-                f"SELECT {_DEP_COLUMNS} FROM indicator_dependency "
-                "WHERE indicator_slug = %s ORDER BY depends_on_slug",
-                (slug,),
-            )
-            return [_dependency(r) for r in cur.fetchall()]
 
     # -- internals ---------------------------------------------------
 

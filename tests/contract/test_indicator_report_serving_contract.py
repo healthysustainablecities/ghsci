@@ -100,9 +100,8 @@ def _manifest(
 def test_indicator_sync_round_trips(project_backend: Any) -> None:
     m = _manifest(defs=[_def("pop_per_sqkm"), _def("walkability")])
     project_backend.indicator_catalog.sync(m)
-    listed = project_backend.indicator_catalog.list_active()
-    assert {d.slug for d in listed} == {"pop_per_sqkm", "walkability"}
-    assert project_backend.indicator_catalog.get("pop_per_sqkm").slug == "pop_per_sqkm"
+    for slug in ("pop_per_sqkm", "walkability"):
+        assert project_backend.indicator_catalog.get(slug).slug == slug
 
 
 @pytest.mark.contract
@@ -110,7 +109,7 @@ def test_indicator_sync_idempotent_on_hash(project_backend: Any) -> None:
     m = _manifest(defs=[_def("pop_per_sqkm")], h="same")
     project_backend.indicator_catalog.sync(m)
     project_backend.indicator_catalog.sync(m)  # no-op
-    assert len(project_backend.indicator_catalog.list_active()) == 1
+    assert project_backend.indicator_catalog.get("pop_per_sqkm").slug == "pop_per_sqkm"
 
 
 @pytest.mark.contract
@@ -122,22 +121,6 @@ def test_indicator_dependency_cycle_rejected(project_backend: Any) -> None:
     m = _manifest(defs=[_def("a"), _def("b")], deps=deps)
     with pytest.raises(CycleDetectedError):
         project_backend.indicator_catalog.sync(m)
-
-
-@pytest.mark.contract
-def test_indicator_inputs_and_dependencies_listed(project_backend: Any) -> None:
-    inputs = [
-        IndicatorInputRow(
-            indicator_slug="pop_per_sqkm",
-            input_alias="pop",
-            input_kind="observation",
-            observation_attribute_key="population_total",
-        )
-    ]
-    m = _manifest(defs=[_def("pop_per_sqkm")], inputs=inputs)
-    project_backend.indicator_catalog.sync(m)
-    got = project_backend.indicator_catalog.list_inputs("pop_per_sqkm")
-    assert [i.input_alias for i in got] == ["pop"]
 
 
 # ---- IndicatorResult ------------------------------------------------
