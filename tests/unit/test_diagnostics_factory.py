@@ -182,6 +182,24 @@ def test_a_map_projection_failure_is_named_whoever_raised_it(
 
 
 @pytest.mark.unit
+def test_an_indicator_run_refused_for_a_directed_profile_is_named(
+    tmp_path: Path,
+) -> None:
+    """The failure screen sends it to Street network."""
+    envelope = _factory(tmp_path).from_exception(
+        ValueError(
+            "indicator run rejected: street_network.profile='cycling' is a "
+            "DIRECTED profile and the accessibility engine routes undirected"
+        ),
+        component="workflow",
+        operation="launch:indicator_computation",
+    )
+
+    assert envelope.error_code == "unknown_error"
+    assert envelope.error_subtype == "directed_network_profile"
+
+
+@pytest.mark.unit
 def test_technical_summary_is_redacted(tmp_path: Path) -> None:
     envelope = _factory(tmp_path).from_exception(
         ValueError(

@@ -77,6 +77,16 @@ _USER_MESSAGES = {
 
 _DEFAULT_USER_MESSAGE = "An unexpected error stopped the build."
 
+# ponytail: settings refusals raised as plain errors where a typed code would
+# change a code identity, matched by message prefix: the map-projection checks
+# (``roi._geometry``, a loader dependency, and the resolver) and the indicator
+# planner's directed-profile check (``indicators.planner``, in the indicators'
+# shared-core hash). Give them a code when that code changes anyway.
+_MESSAGE_SUBTYPES = (
+    ("metric_crs ", "metric_crs_invalid"),
+    ("indicator run rejected: street_network.profile=", "directed_network_profile"),
+)
+
 
 class FailureEnvelopeFactory:
     """Turns a caught exception into a persistable, servable failure record."""
@@ -190,12 +200,10 @@ class FailureEnvelopeFactory:
             carried = getattr(exc, "context", None)
             if isinstance(carried, dict) and isinstance(carried.get("error_code"), str):
                 return str(carried["error_code"])
-            # ponytail: the map-projection checks (``roi._geometry``, the resolver)
-            # raise plain errors named after the setting, matched by prefix here. A
-            # typed code in loader code re-keys every ingestion once
-            # (``loader_code_version``): add it when that code changes anyway.
-            if str(exc).startswith("metric_crs "):
-                return "metric_crs_invalid"
+            text = str(exc)
+            for prefix, subtype in _MESSAGE_SUBTYPES:
+                if text.startswith(prefix):
+                    return subtype
             from ghsci.storage.duckdb.connection import fatal_subtype  # noqa: PLC0415
 
             return fatal_subtype(exc)
