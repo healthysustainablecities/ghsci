@@ -802,68 +802,6 @@ def test_changed_input_invalidation_cannot_be_restored(
     assert current is not None and current.stale_since is not None
 
 
-# --- Events (ADR D16, D17) --------------------------------------------
-
-
-def test_events_are_readable_after_a_cursor(
-    plane: SqliteControlPlane, project: str
-) -> None:
-    workflow = _workflow(plane, project)
-    for name in ("workflow_created", "phase_started", "phase_completed"):
-        plane.workflow_event.append(
-            workflow.id, event_type=name, payload={"n": name}, now=NOW
-        )
-
-    after_first = plane.workflow_event.read_after(workflow.id, cursor=1)
-    assert [e.event_type for e in after_first] == ["phase_started", "phase_completed"]
-    assert after_first[0].payload_json == {"n": "phase_started"}
-
-
-def test_sequences_are_monotonic_within_a_workflow(
-    plane: SqliteControlPlane, project: str
-) -> None:
-    workflow = _workflow(plane, project)
-    issued = [
-        plane.workflow_event.append(
-            workflow.id, event_type="tick", payload={}, now=NOW
-        ).sequence
-        for _ in range(4)
-    ]
-    assert issued == sorted(issued)
-    assert len(set(issued)) == 4
-
-
-def test_the_high_water_mark_reflects_committed_events_only(
-    plane: SqliteControlPlane, project: str
-) -> None:
-    """Not ``next_event_sequence - 1``.
-
-    Allocation burns numbers a rolled back transaction never commits, so the
-    allocator runs ahead of what a reader can retrieve. A snapshot labelled with
-    the allocator's value would tell a client to wait for an event that will
-    never arrive.
-    """
-    workflow = _workflow(plane, project)
-    assert plane.workflow_event.high_water_mark(workflow.id) == 0
-    plane.workflow_event.append(
-        workflow.id, event_type="workflow_created", payload={}, now=NOW
-    )
-    assert plane.workflow_event.high_water_mark(workflow.id) == 1
-
-
-def test_events_are_scoped_to_their_workflow(
-    plane: SqliteControlPlane, project: str
-) -> None:
-    first = _workflow(plane, project)
-    plane.workflow.set_workflow_status(first.id, status="succeeded")
-    second = _workflow(plane, project)
-
-    plane.workflow_event.append(first.id, event_type="a", payload={}, now=NOW)
-    plane.workflow_event.append(second.id, event_type="b", payload={}, now=NOW)
-
-    assert [e.event_type for e in plane.workflow_event.read_after(second.id)] == ["b"]
-
-
 # --- Phase lifecycle --------------------------------------------------
 
 

@@ -5,7 +5,7 @@ transaction, so publishing a phase output is two commits with a recoverable gap
 between them (ADR 0003 D12):
 
     1. commit a marker in the project database;
-    2. commit phase_outputs + project_phase_state + invalidation + events in one
+    2. commit phase_outputs + project_phase_state + invalidation in one
        control-plane transaction.
 
 The ordering is fixed and asymmetric. The project database holds the canonical
@@ -42,7 +42,6 @@ from ghsci.storage.interfaces.workflow import (
     PhaseOutputRepository,
     PhaseOutputRow,
     PhaseRunRow,
-    WorkflowEventRepository,
     WorkflowRepository,
 )
 from ghsci.workflow.registry import PhaseRegistry
@@ -95,7 +94,6 @@ class PhasePublisher:
         *,
         workflows: WorkflowRepository,
         outputs: PhaseOutputRepository,
-        events: WorkflowEventRepository,
         registry: PhaseRegistry,
         markers_for: MarkerRepositoryFor,
         unit_of_work: Callable[[], Any] | None = None,
@@ -103,7 +101,6 @@ class PhasePublisher:
     ) -> None:
         self._workflows = workflows
         self._outputs = outputs
-        self._events = events
         self._registry = registry
         self._markers_for = markers_for
         self._unit_of_work = unit_of_work
@@ -270,7 +267,7 @@ class PhasePublisher:
         marker: PhaseOutputMarker,
         project_id: str,
     ) -> PhaseOutputRow:
-        """The second commit: output, pointer, invalidation, events, all at once.
+        """The second commit: output, pointer and invalidation, all at once.
 
         Every recovery-sensitive value comes from the project marker. Passing
         a second copy from live code would allow the normal and recovery paths
@@ -306,24 +303,6 @@ class PhasePublisher:
                 now=now,
             )
             self._workflows.set_publication_status(phase.id, status="published")
-        # Best-effort, outside the transaction, exactly like the engine's own
-        # events. The publication row IS the durable record; the event only
-        # announces it, and an append failure inside the transaction would
-        # roll back a completed publication and strand the phase at
-        # marker_committed forever. Sequence gaps are legal (ADR D16).
-        try:
-            self._events.append(
-                phase.workflow_run_id,
-                event_type="output_published",
-                payload={"phase_key": phase.phase_key},
-                now=now,
-                phase_run_id=phase.id,
-            )
-        except Exception:
-            _log.exception(
-                "publishing phase %s succeeded but its event did not append",
-                phase.id,
-            )
         return output
 
 

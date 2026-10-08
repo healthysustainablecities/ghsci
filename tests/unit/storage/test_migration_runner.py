@@ -150,6 +150,12 @@ _REVIEWED_EXEMPTIONS = frozenset(
         # stored draft changes meaning. Reviewed 2026-10-08 (Rossano). The
         # Postgres half is storage_postgres migration 0018.
         "global/0003_pin_implicit_draft_defaults.sql",
+        # Drops `workflow_events` and its allocator `workflow_runs.
+        # next_event_sequence`: a log written for an SSE stream that was never
+        # served, read by no code path, whose rows restate status changes the
+        # workflow/phase/task rows already hold. Decided 2026-10-08 (Rossano).
+        # Control plane only: Postgres never had the table.
+        "control_sqlite/0008_drop_workflow_events.sql",
     }
 )
 

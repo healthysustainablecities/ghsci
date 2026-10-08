@@ -27,7 +27,6 @@ from ghsci.storage.sqlite.repositories import (
     SqliteProjectDeletionRepository,
     SqliteProjectLayersManifestRepository,
     SqliteUserStorageUsageRepository,
-    SqliteWorkflowEventRepository,
     SqliteWorkflowRepository,
 )
 from ghsci.storage.sqlite.transaction import atomic
@@ -76,7 +75,6 @@ class SqliteControlPlane:
         self.project_deletion = SqliteProjectDeletionRepository(self._con)
         self.workflow = SqliteWorkflowRepository(self._con)
         self.phase_output = SqlitePhaseOutputRepository(self._con)
-        self.workflow_event = SqliteWorkflowEventRepository(self._con)
         self.user_usage = SqliteUserStorageUsageRepository(self._con)
 
     @classmethod
@@ -133,8 +131,8 @@ class SqliteControlPlane:
                 "workflow_phase_invalidations",
                 "project_phase_state",
                 "phase_outputs",
-                # Cascades phase/task rows, dependencies, attempts,
-                # performance rows, and workflow events.
+                # Cascades phase/task rows, dependencies, attempts and
+                # performance rows.
                 "workflow_runs",
                 "incidents",
                 "cache_project_sources",

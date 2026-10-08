@@ -109,7 +109,7 @@ takes ~15 minutes.
 
 So the sequence moved server-side, onto a **SQLite control plane** separate from
 the DuckDB tiers (`workflow_runs`, `phase_runs`, `task_runs`, `task_dependencies`,
-`task_attempts`, `phase_outputs`, `project_phase_state`, `workflow_events` —
+`task_attempts`, `phase_outputs`, `project_phase_state` —
 `migrations/v1/control_sqlite/`). SQLite rather than DuckDB because this is
 small, transactional, many-small-writes control state, which is the workload
 DuckDB is worst at and SQLite is built for.

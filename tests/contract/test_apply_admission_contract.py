@@ -12,6 +12,7 @@ a fake repository would agree with whatever the engine believed about the rows.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -87,7 +88,6 @@ def engine(
 ) -> WorkflowExecutionEngine:
     return WorkflowExecutionEngine(
         workflows=plane.workflow,
-        events=plane.workflow_event,
         registry=build_default_registry(
             data_preparation=_impl(), indicator_computation=_impl()
         ),
@@ -206,7 +206,6 @@ def test_no_cap_configured_admits_everything(plane: SqliteControlPlane) -> None:
     started: list[str] = []
     engine = WorkflowExecutionEngine(
         workflows=plane.workflow,
-        events=plane.workflow_event,
         registry=build_default_registry(
             data_preparation=_impl(), indicator_computation=_impl()
         ),
@@ -220,17 +219,19 @@ def test_no_cap_configured_admits_everything(plane: SqliteControlPlane) -> None:
     assert len(started) == 6
 
 
-def _deferrals(plane: SqliteControlPlane, workflow_id: str) -> list[dict[str, object]]:
-    events = plane.workflow_event.read_after(workflow_id, cursor=0)
+def _deferrals(caplog: pytest.LogCaptureFixture) -> list[str]:
     return [
-        dict(event.payload_json)
-        for event in events
-        if event.event_type == "phase_deferred"
+        record.getMessage()
+        for record in caplog.records
+        if getattr(record, "event", None) == "phase_deferred"
     ]
 
 
 def test_a_queued_phase_says_why_it_is_waiting(
-    plane: SqliteControlPlane, capacity: _Capacity, launcher: _Launcher
+    plane: SqliteControlPlane,
+    capacity: _Capacity,
+    launcher: _Launcher,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """A deferral leaves no status change by design — so it must leave a
     MESSAGE, or a workflow parked on capacity is indistinguishable from a hung
@@ -238,12 +239,11 @@ def test_a_queued_phase_says_why_it_is_waiting(
 
     This is not hypothetical: a box whose free disk sat just below one worker's
     scratch budget (39.9 GB against 40 GB) computed capacity 0 and refused
-    every promotion for hours, emitting nothing but a debug line — no event, no
+    every promotion for hours, emitting nothing but a debug line — no warning, no
     status change, no error, and a driver polling the run forever.
     """
     engine = WorkflowExecutionEngine(
         workflows=plane.workflow,
-        events=plane.workflow_event,
         registry=build_default_registry(
             data_preparation=_impl(), indicator_computation=_impl()
         ),
@@ -257,24 +257,27 @@ def test_a_queued_phase_says_why_it_is_waiting(
     capacity.live = capacity.limit
     workflow_id, phase_id = _workflow_with_phase(plane)
 
-    engine.advance(workflow_id)
+    with caplog.at_level(logging.WARNING, logger="ghsci.workflow.engine"):
+        engine.advance(workflow_id)
 
-    [deferral] = _deferrals(plane, workflow_id)
-    assert "39.9 GB free" in str(deferral["reason"])
-    assert deferral["phase_key"] == DATA
+    [deferral] = _deferrals(caplog)
+    assert "39.9 GB free" in deferral
+    assert DATA in deferral
     # The message is the ONLY new trace: the phase must still be untouched,
     # or it lands in the "durably ready with no executor" state this avoids.
     assert plane.workflow.get_phase(phase_id).status == "pending"
 
 
 def test_waiting_is_announced_once_not_once_per_sweep(
-    plane: SqliteControlPlane, capacity: _Capacity, launcher: _Launcher
+    plane: SqliteControlPlane,
+    capacity: _Capacity,
+    launcher: _Launcher,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """The reconciliation sweep retries every couple of seconds. One event per
-    retry would bury the log the message exists to make legible."""
+    """The reconciliation sweep retries every couple of seconds. One warning
+    per retry would bury the log the message exists to make legible."""
     engine = WorkflowExecutionEngine(
         workflows=plane.workflow,
-        events=plane.workflow_event,
         registry=build_default_registry(
             data_preparation=_impl(), indicator_computation=_impl()
         ),
@@ -288,14 +291,18 @@ def test_waiting_is_announced_once_not_once_per_sweep(
     capacity.live = capacity.limit
     workflow_id, _ = _workflow_with_phase(plane)
 
-    for _ in range(5):
-        engine.advance(workflow_id)
+    with caplog.at_level(logging.WARNING, logger="ghsci.workflow.engine"):
+        for _ in range(5):
+            engine.advance(workflow_id)
 
-    assert len(_deferrals(plane, workflow_id)) == 1
+    assert len(_deferrals(caplog)) == 1
 
 
 def test_a_reason_provider_that_raises_still_leaves_a_message(
-    plane: SqliteControlPlane, capacity: _Capacity, launcher: _Launcher
+    plane: SqliteControlPlane,
+    capacity: _Capacity,
+    launcher: _Launcher,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Composing the reason reads psutil and the filesystem. If that fails, the
     deferral must still be visible — the message is a diagnostic, and a
@@ -306,7 +313,6 @@ def test_a_reason_provider_that_raises_still_leaves_a_message(
 
     engine = WorkflowExecutionEngine(
         workflows=plane.workflow,
-        events=plane.workflow_event,
         registry=build_default_registry(
             data_preparation=_impl(), indicator_computation=_impl()
         ),
@@ -320,10 +326,11 @@ def test_a_reason_provider_that_raises_still_leaves_a_message(
     capacity.live = capacity.limit
     workflow_id, phase_id = _workflow_with_phase(plane)
 
-    engine.advance(workflow_id)
+    with caplog.at_level(logging.WARNING, logger="ghsci.workflow.engine"):
+        engine.advance(workflow_id)
 
-    [deferral] = _deferrals(plane, workflow_id)
-    assert "reason unavailable" in str(deferral["reason"])
+    [deferral] = _deferrals(caplog)
+    assert "reason unavailable" in deferral
     assert plane.workflow.get_phase(phase_id).status == "pending"
 
 
@@ -335,7 +342,6 @@ def _engine_with(
 ) -> WorkflowExecutionEngine:
     return WorkflowExecutionEngine(
         workflows=plane.workflow,
-        events=plane.workflow_event,
         registry=build_default_registry(
             data_preparation=_impl(), indicator_computation=_impl()
         ),
@@ -362,11 +368,11 @@ def test_capacity_block_reason_is_none_while_a_worker_would_fit(
 def test_capacity_block_reason_reports_the_live_condition(
     plane: SqliteControlPlane, capacity: _Capacity, launcher: _Launcher
 ) -> None:
-    """The same sentence the deferral event and the server log carry.
+    """The same sentence the deferral warning in the server log carries.
 
-    Recomputed rather than replayed from the last event: the event says why a
-    phase was refused when the sweep last ran, and a user looking at a spinner
-    needs to know whether it is still true.
+    Recomputed rather than read back from the last warning: the warning says
+    why a phase was refused when the sweep last ran, and a user looking at a
+    spinner needs to know whether it is still true.
     """
     engine = _engine_with(
         plane,

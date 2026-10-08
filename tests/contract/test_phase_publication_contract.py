@@ -73,7 +73,6 @@ def publisher(plane: SqliteControlPlane, markers: Any) -> PhasePublisher:
     return PhasePublisher(
         workflows=plane.workflow,
         outputs=plane.phase_output,
-        events=plane.workflow_event,
         registry=build_default_registry(
             data_preparation=_impl(), indicator_computation=_impl()
         ),
@@ -214,22 +213,6 @@ def test_publishing_invalidates_descendants_from_the_registry(
     assert downstream is not None
     assert downstream.stale_since is not None
     assert downstream.invalidated_by_output_id == upstream.id
-
-
-def test_publishing_records_an_event(
-    plane: SqliteControlPlane, publisher: PhasePublisher, project: str
-) -> None:
-    workflow = _workflow(plane, project)
-    publisher.publish(
-        _phase(plane, workflow.id, DATA),
-        project_id=project,
-        scenario_id=None,
-        scenario_key="",
-        input_fingerprint="fp-1",
-    )
-
-    types = [e.event_type for e in plane.workflow_event.read_after(workflow.id)]
-    assert "output_published" in types
 
 
 # --- Crash boundaries -------------------------------------------------
@@ -438,7 +421,6 @@ def test_one_unreconcilable_project_does_not_abort_the_sweep(
     publisher = PhasePublisher(
         workflows=plane.workflow,
         outputs=plane.phase_output,
-        events=plane.workflow_event,
         registry=build_default_registry(
             data_preparation=_impl(), indicator_computation=_impl()
         ),
@@ -481,7 +463,6 @@ def test_a_publication_that_lands_mid_sweep_is_not_reset(
     publisher = PhasePublisher(
         workflows=plane.workflow,
         outputs=plane.phase_output,
-        events=plane.workflow_event,
         registry=build_default_registry(
             data_preparation=_impl(), indicator_computation=_impl()
         ),
@@ -510,7 +491,6 @@ def test_a_repeatedly_failing_publication_is_abandoned_as_failed(
     publisher = PhasePublisher(
         workflows=plane.workflow,
         outputs=plane.phase_output,
-        events=plane.workflow_event,
         registry=build_default_registry(
             data_preparation=_impl(), indicator_computation=_impl()
         ),
@@ -530,45 +510,6 @@ def test_a_repeatedly_failing_publication_is_abandoned_as_failed(
     assert plane.workflow.list_unresolved_publications() == [], (
         "an abandoned publication leaves the sweep"
     )
-
-
-def test_an_event_append_failure_does_not_lose_the_publication(
-    plane: SqliteControlPlane, markers: Any, project: str
-) -> None:
-    """The publication row is the durable record; the event only announces it.
-
-    An append failure inside the commit would roll back a completed
-    publication and strand the phase at marker_committed forever — a cosmetic
-    failure converted into a lost output."""
-
-    class _ExplodingEvents:
-        def append(self, *args: Any, **kwargs: Any) -> None:
-            raise RuntimeError("event table constraint")
-
-    publisher = PhasePublisher(
-        workflows=plane.workflow,
-        outputs=plane.phase_output,
-        events=_ExplodingEvents(),  # type: ignore[arg-type]
-        registry=build_default_registry(
-            data_preparation=_impl(), indicator_computation=_impl()
-        ),
-        markers_for=markers,
-        now=lambda: NOW,
-    )
-    phase = _phase(plane, _workflow(plane, project).id, DATA)
-
-    output = publisher.publish(
-        phase,
-        project_id=project,
-        scenario_id=None,
-        scenario_key="",
-        input_fingerprint="fp-1",
-    )
-
-    assert plane.phase_output.get_output(output.id) is not None
-    stored = plane.workflow.get_phase(phase.id)
-    assert stored is not None
-    assert stored.publication_status == "published"
 
 
 # --- A busy database is not a failed publication ----------------------
@@ -598,7 +539,6 @@ def test_a_locked_project_database_does_not_burn_the_durable_attempt_budget(
     publisher = PhasePublisher(
         workflows=plane.workflow,
         outputs=plane.phase_output,
-        events=plane.workflow_event,
         registry=build_default_registry(
             data_preparation=_impl(), indicator_computation=_impl()
         ),
@@ -633,7 +573,6 @@ def test_a_deterministic_failure_still_counts_against_the_budget(
     publisher = PhasePublisher(
         workflows=plane.workflow,
         outputs=plane.phase_output,
-        events=plane.workflow_event,
         registry=build_default_registry(
             data_preparation=_impl(), indicator_computation=_impl()
         ),

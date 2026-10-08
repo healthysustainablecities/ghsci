@@ -3,7 +3,7 @@
 Four execution levels plus output state, deliberately kept apart:
 
     WorkflowRun -> PhaseRun -> TaskRun -> TaskAttempt
-    PhaseOutput / ProjectPhaseState / WorkflowEvent
+    PhaseOutput / ProjectPhaseState
 
 A phase run that succeeded stays succeeded forever. Whether its output is still
 *current* is a different question, answered by ``ProjectPhaseState``, and
@@ -219,18 +219,6 @@ class ProjectPhaseStateRow(BaseModel):
     invalidated_by_output_id: str | None = None
     invalidation_reason: str | None = None
     updated_at: datetime
-
-
-class WorkflowEventRow(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    workflow_run_id: str
-    sequence: int = Field(ge=1)
-    phase_run_id: str | None = None
-    task_run_id: str | None = None
-    event_type: str
-    payload_json: dict[str, Any] = Field(default_factory=dict)
-    created_at: datetime
 
 
 class DuplicateIdempotencyKeyError(RuntimeError):
@@ -603,42 +591,6 @@ class PhaseOutputRepository(Protocol):
     def get_output(self, output_id: str) -> PhaseOutputRow | None: ...
 
 
-class WorkflowEventRepository(Protocol):
-    """Durable events — the source of truth for SSE.
-
-    The in-memory bus drops on overflow, so it carries wake-ups only and every
-    payload is read from here.
-    """
-
-    def append(
-        self,
-        workflow_run_id: str,
-        *,
-        event_type: str,
-        payload: dict[str, Any],
-        now: datetime,
-        phase_run_id: str | None = None,
-        task_run_id: str | None = None,
-    ) -> WorkflowEventRow:
-        """Allocate the next sequence and append, in one transaction."""
-        ...
-
-    def read_after(
-        self, workflow_run_id: str, *, cursor: int = 0, limit: int = 500
-    ) -> list[WorkflowEventRow]:
-        """Committed events with ``sequence > cursor``, in order."""
-        ...
-
-    def high_water_mark(self, workflow_run_id: str) -> int:
-        """The highest committed sequence, or 0.
-
-        Not ``next_event_sequence - 1``: allocation burns numbers that a rolled
-        back transaction never commits, so the allocator runs ahead of what a
-        reader can actually retrieve.
-        """
-        ...
-
-
 __all__ = [
     "TERMINAL_PHASE_STATUSES",
     "TERMINAL_TASK_STATUSES",
@@ -656,8 +608,6 @@ __all__ = [
     "TaskAttemptRow",
     "TaskRunRow",
     "TaskStatus",
-    "WorkflowEventRepository",
-    "WorkflowEventRow",
     "WorkflowRepository",
     "WorkflowRunRow",
     "WorkflowScope",

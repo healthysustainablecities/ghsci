@@ -30,7 +30,6 @@ from ghsci.storage.interfaces.workflow import (
     TaskAttemptRow,
     TaskRunRow,
     TaskStatus,
-    WorkflowEventRow,
     WorkflowRunRow,
     WorkflowStatus,
 )
@@ -1052,92 +1051,6 @@ class SqlitePhaseOutputRepository:
         return None if row is None else _to_output(row)
 
 
-class SqliteWorkflowEventRepository:
-    """Durable events. The in-memory bus carries wake-ups; this carries truth."""
-
-    def __init__(self, connection: sqlite3.Connection) -> None:
-        self._con = connection
-
-    def append(
-        self,
-        workflow_run_id: str,
-        *,
-        event_type: str,
-        payload: dict[str, Any],
-        now: datetime,
-        phase_run_id: str | None = None,
-        task_run_id: str | None = None,
-    ) -> WorkflowEventRow:
-        with atomic(self._con):
-            row = fetch_one(
-                self._con,
-                "UPDATE workflow_runs SET next_event_sequence = "
-                "next_event_sequence + 1 WHERE id = ? RETURNING next_event_sequence",
-                (to_uuid_text(workflow_run_id),),
-            )
-            if row is None:
-                raise LookupError(f"unknown workflow {workflow_run_id}")
-            # The allocator returns the value AFTER the increment, so the
-            # sequence actually used is one less. Gaps are legal (ADR D16) — a
-            # rolled back transaction burns a number and nothing repairs it.
-            sequence = int(row["next_event_sequence"]) - 1
-            self._con.execute(
-                "INSERT INTO workflow_events (workflow_run_id, sequence, "
-                "phase_run_id, task_run_id, event_type, payload_json, created_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (
-                    to_uuid_text(workflow_run_id),
-                    sequence,
-                    to_uuid_text(phase_run_id),
-                    to_uuid_text(task_run_id),
-                    event_type,
-                    to_json_text(payload),
-                    to_timestamp_text(now),
-                ),
-            )
-            return WorkflowEventRow(
-                workflow_run_id=str(to_uuid_text(workflow_run_id)),
-                sequence=sequence,
-                phase_run_id=to_uuid_text(phase_run_id),
-                task_run_id=to_uuid_text(task_run_id),
-                event_type=event_type,
-                payload_json=payload,
-                created_at=now,
-            )
-
-    def read_after(
-        self, workflow_run_id: str, *, cursor: int = 0, limit: int = 500
-    ) -> list[WorkflowEventRow]:
-        rows = fetch_all(
-            self._con,
-            "SELECT workflow_run_id, sequence, phase_run_id, task_run_id, "
-            "event_type, payload_json, created_at FROM workflow_events "
-            "WHERE workflow_run_id = ? AND sequence > ? ORDER BY sequence LIMIT ?",
-            (to_uuid_text(workflow_run_id), cursor, limit),
-        )
-        return [
-            WorkflowEventRow(
-                workflow_run_id=r["workflow_run_id"],
-                sequence=int(r["sequence"]),
-                phase_run_id=r["phase_run_id"],
-                task_run_id=r["task_run_id"],
-                event_type=r["event_type"],
-                payload_json=from_json_text(r["payload_json"]) or {},
-                created_at=require_timestamp(r["created_at"], column="created_at"),
-            )
-            for r in rows
-        ]
-
-    def high_water_mark(self, workflow_run_id: str) -> int:
-        row = fetch_one(
-            self._con,
-            "SELECT COALESCE(MAX(sequence), 0) AS s FROM workflow_events "
-            "WHERE workflow_run_id = ?",
-            (to_uuid_text(workflow_run_id),),
-        )
-        return int(row["s"]) if row is not None else 0
-
-
 # --- Row mapping -----------------------------------------------------
 
 
@@ -1278,7 +1191,6 @@ def new_id() -> str:
 
 __all__ = [
     "SqlitePhaseOutputRepository",
-    "SqliteWorkflowEventRepository",
     "SqliteWorkflowRepository",
     "new_id",
 ]
