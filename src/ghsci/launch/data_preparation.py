@@ -125,7 +125,8 @@ def prepare_data_preparation_inputs(
                 f"codename={existing_project.codename!r} "
                 f"name={existing_project.name!r}; v1 treats these as immutable "
                 "post-creation. Reapply with the existing values or create a "
-                "new project."
+                "new project.",
+                context={"error_code": "project_identity_changed"},
             )
     except UnknownProjectError:
         # Brand-new project — the caller's open path will insert it.

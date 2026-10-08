@@ -1066,8 +1066,9 @@ def test_gtfs_rejects_divergent_representative_date_across_feeds(
             _gtfs_entry(feed_b, "20240601"),  # divergent
         ],
     )
-    with pytest.raises(UnresolvableConfigError, match="representative_date"):
+    with pytest.raises(UnresolvableConfigError, match="representative_date") as caught:
         resolve_apply_args(cfg, pb)
+    assert caught.value.context["error_code"] == "gtfs_service_day_invalid"
 
 
 @pytest.mark.integration
@@ -1141,8 +1142,9 @@ def test_gtfs_rejects_entry_with_omitted_representative_date(
             ),
         ],
     )
-    with pytest.raises(UnresolvableConfigError, match="representative_date"):
+    with pytest.raises(UnresolvableConfigError, match="representative_date") as caught:
         resolve_apply_args(cfg, pb)
+    assert caught.value.context["error_code"] == "gtfs_service_day_invalid"
 
 
 @pytest.mark.integration
@@ -1235,8 +1237,9 @@ def test_gtfs_rejects_a_divergent_apply_window_knob_across_feeds(
             _gtfs(feed_b, "weekday_pm_peak"),  # divergent
         ],
     )
-    with pytest.raises(UnresolvableConfigError, match="time_window"):
+    with pytest.raises(UnresolvableConfigError, match="time_window") as caught:
         resolve_apply_args(cfg, pb)
+    assert caught.value.context["error_code"] == "gtfs_service_day_invalid"
 
 
 # ---- Region buffer (edge-effect mitigation) ----------------------

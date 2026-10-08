@@ -275,3 +275,54 @@ def test_incident_ids_are_unique_per_failure(tmp_path: Path) -> None:
     second = factory.from_exception(ValueError("b"), component="c", operation="o")
 
     assert first.incident_id != second.incident_id
+
+
+@pytest.mark.unit
+def test_a_population_raster_that_misses_the_study_area_is_named(
+    tmp_path: Path,
+) -> None:
+    """The failure screen sends it to Population."""
+    envelope = _factory(tmp_path).from_exception(
+        ValueError(
+            "RasterGridLoader: region bounds (0.0, 0.0, 1.0, 1.0) don't intersect "
+            "raster 'pop.tif'."
+        ),
+        component="loader.population",
+        operation="execute",
+    )
+
+    assert envelope.error_subtype == "population_source_invalid"
+
+
+@pytest.mark.unit
+def test_an_extraction_error_raised_unwrapped_names_itself(tmp_path: Path) -> None:
+    """The network and OSM extraction errors carry their own code."""
+    from ghsci.loaders.builtins.osm_network_extract import NetworkExtractionError
+
+    envelope = _factory(tmp_path).from_exception(
+        NetworkExtractionError(
+            "OSM PBF coverage does not contain the network acquisition area",
+            error_code="osm_source_coverage_insufficient",
+        ),
+        component="loader.osm",
+        operation="execute",
+    )
+
+    assert envelope.error_subtype == "osm_source_coverage_insufficient"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "message",
+    [
+        "indicators.disabled references unknown slug(s) ['walkability_x']",
+        "indicators.overrides['walkability'] is invalid: bad value",
+    ],
+)
+def test_an_indicator_settings_refusal_is_named(tmp_path: Path, message: str) -> None:
+    """The failure screen sends it to Indicators."""
+    envelope = _factory(tmp_path).from_exception(
+        UnresolvableConfigError(message), component="workflow", operation="launch"
+    )
+
+    assert envelope.error_subtype == "indicator_settings_invalid"

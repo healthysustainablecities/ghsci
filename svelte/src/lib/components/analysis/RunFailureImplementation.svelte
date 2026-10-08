@@ -75,35 +75,12 @@
 		return stepLabel(roleFromNodeRef(step.node_ref));
 	}
 
-	function isMissingGtfsDate(error: string | null | undefined): boolean {
-		return !!error && /GTFS.+representative_date|representative service date/i.test(error);
-	}
-
-	// The one message-level special case worth keeping: a missing GTFS
-	// representative date is common, self-inflicted and precisely fixable, and the
-	// raw error does not say where to fix it.
-	function friendlyFailure(error: string): string {
-		if (isMissingGtfsDate(error)) {
-			return 'Public transport is missing a representative service date. Choose a typical service day in Public transport settings, then run the analysis again.';
-		}
-		return error;
-	}
-
 	function stepMessage(step: FailedStep): string {
-		return friendlyFailure(
-			failurePresentation(step).message || step.technical_summary || 'This step failed.'
-		);
+		return failurePresentation(step).message || step.technical_summary || 'This step failed.';
 	}
-
-	const firstFailureError = $derived(
-		primary ? primary.technical_summary || primary.user_message : summaryFailure
-	);
 
 	const settingsLink = $derived(
-		primaryPresentation?.settings ??
-			(isMissingGtfsDate(firstFailureError)
-				? { section: 'gtfs', label: 'Edit public transport' }
-				: { section: 'general', label: 'Edit configuration' })
+		primaryPresentation?.settings ?? { section: 'general', label: 'Edit configuration' }
 	);
 </script>
 
@@ -129,7 +106,7 @@
 			{/each}
 		</ul>
 	{:else}
-		<p class="text-muted-foreground max-w-md text-xs">{friendlyFailure(summaryFailure)}</p>
+		<p class="text-muted-foreground max-w-md text-xs">{summaryFailure}</p>
 	{/if}
 
 	<div class="flex items-center gap-3">

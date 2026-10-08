@@ -192,8 +192,10 @@ def test_missing_population_source_path_raises_actionable_error() -> None:
         population=make_population_source(params={}),  # no source_path yet
         osm=make_osm_source(),
     )
-    with pytest.raises(UnresolvableConfigError, match="population raster"):
+    with pytest.raises(UnresolvableConfigError, match="population raster") as caught:
         validate_static_apply_config(config)
+    # The failure screen links the refusal to its settings section.
+    assert caught.value.context["error_code"] == "population_source_invalid"
 
 
 @pytest.mark.unit
@@ -240,8 +242,10 @@ def test_place_region_apply_requires_osm_pin(tmp_path: Path) -> None:
     cfg = _config(pop, None).model_copy(
         update={"region": RegionFromPlace(query="Las Palmas", country_code="ES")}
     )
-    with pytest.raises(UnresolvableConfigError, match="osm_type and osm_id"):
+    with pytest.raises(UnresolvableConfigError, match="osm_type and osm_id") as caught:
         validate_static_apply_config(cfg)
+    # The failure screen links the refusal to its settings section.
+    assert caught.value.context["error_code"] == "region_source_invalid"
 
 
 @pytest.mark.unit
@@ -315,8 +319,10 @@ def test_uploads_dir_rejects_osm_source_path_outside_sandbox(tmp_path: Path) -> 
     osm_outside.write_bytes(b"outside")
 
     cfg = _config(pop, osm_outside)
-    with pytest.raises(UnresolvableConfigError, match="outside"):
+    with pytest.raises(UnresolvableConfigError, match="outside") as caught:
         validate_static_apply_config(cfg, uploads_dir=uploads, staging_dir=staging)
+    # The failure screen links the refusal to its settings section.
+    assert caught.value.context["error_code"] == "osm_source_invalid"
 
 
 @pytest.mark.unit
@@ -406,8 +412,10 @@ def test_uploads_dir_rejects_region_path_outside_sandbox(tmp_path: Path) -> None
     ).to_file(region, driver="GPKG")
     cfg = _config(pop, None).model_copy(update={"region": RegionFromFile(path=region)})
 
-    with pytest.raises(UnresolvableConfigError, match="outside"):
+    with pytest.raises(UnresolvableConfigError, match="outside") as caught:
         validate_static_apply_config(cfg, uploads_dir=uploads, staging_dir=staging)
+    # The failure screen links the refusal to its settings section.
+    assert caught.value.context["error_code"] == "region_source_invalid"
 
 
 @pytest.mark.unit
@@ -422,8 +430,12 @@ def test_uploads_dir_rejects_region_shapefile_upload(tmp_path: Path) -> None:
     region.write_bytes(b"not actually read because extension is rejected")
     cfg = _config(pop, None).model_copy(update={"region": RegionFromFile(path=region)})
 
-    with pytest.raises(UnresolvableConfigError, match="single-file vector formats"):
+    with pytest.raises(
+        UnresolvableConfigError, match="single-file vector formats"
+    ) as caught:
         validate_static_apply_config(cfg, uploads_dir=uploads, staging_dir=staging)
+    # The failure screen links the refusal to its settings section.
+    assert caught.value.context["error_code"] == "region_source_invalid"
 
 
 @pytest.mark.unit
@@ -470,8 +482,10 @@ def test_non_empty_custom_data_rejected_at_apply(tmp_path: Path) -> None:
         ],
     )
     cfg = make_project_config(sources=sources)
-    with pytest.raises(UnresolvableConfigError, match="custom_data"):
+    with pytest.raises(UnresolvableConfigError, match="custom_data") as caught:
         validate_static_apply_config(cfg)
+    # The failure screen links the refusal to its settings section.
+    assert caught.value.context["error_code"] == "custom_data_unsupported"
 
 
 @pytest.mark.unit
@@ -497,8 +511,10 @@ def test_gtfs_entry_missing_source_path_rejected(tmp_path: Path) -> None:
         ),
         gtfs=[bad_gtfs],
     )
-    with pytest.raises(UnresolvableConfigError, match="source_path"):
+    with pytest.raises(UnresolvableConfigError, match="source_path") as caught:
         validate_static_apply_config(cfg)
+    # The failure screen links the refusal to its settings section.
+    assert caught.value.context["error_code"] == "gtfs_source_invalid"
 
 
 @pytest.mark.unit
@@ -583,8 +599,10 @@ def test_uploads_dir_rejects_gtfs_source_path_outside_sandbox(tmp_path: Path) ->
         ),
         gtfs=[_gtfs_source(feed_outside)],
     )
-    with pytest.raises(UnresolvableConfigError, match="outside"):
+    with pytest.raises(UnresolvableConfigError, match="outside") as caught:
         validate_static_apply_config(cfg, uploads_dir=uploads, staging_dir=staging)
+    # The failure screen links the refusal to its settings section.
+    assert caught.value.context["error_code"] == "gtfs_source_invalid"
 
 
 @pytest.mark.unit
@@ -616,3 +634,28 @@ def test_bundled_example_stages_local_inputs_and_preserves_auto_osm_mode(
     # Region + population tile + GTFS feed; OSM is downloaded during the run.
     assert len(result.staged_paths) == 3
     assert result.content_sha256 is not None
+
+
+@pytest.mark.unit
+def test_a_project_whose_name_no_longer_matches_is_refused_naming_general() -> None:
+    """Data preparation refuses a configuration whose name or codename differs
+    from the stored project's; the failure screen links that to General."""
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    from ghsci.launch.data_preparation import prepare_data_preparation_inputs
+    from ghsci.storage.ids import ProjectId
+
+    config = make_project_config(name="Renamed", codename="renamed")
+    stored = SimpleNamespace(
+        get_project=lambda _pid: SimpleNamespace(codename="original", name="Original")
+    )
+    paths = SimpleNamespace(
+        uploads_dir=None, uploads_max_size_bytes=None, staging_dir=None
+    )
+
+    with pytest.raises(UnresolvableConfigError, match="immutable") as caught:
+        prepare_data_preparation_inputs(
+            config=config, paths=paths, repo=stored, project_pid=ProjectId(uuid4())
+        )
+    assert caught.value.context["error_code"] == "project_identity_changed"
