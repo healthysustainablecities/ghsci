@@ -127,13 +127,16 @@ class MethodologyPolicy:
     ``"bidirectional"`` is ghsci's own build: every street is stored as two
     directed edges. ``"legacy_directed_fold"`` replays legacy GHSCI's (``_03``):
     build the directed graph (one-ways and roundabouts respected), then fold it
-    with networkx's ``to_undirected()`` into one edge per street. The fold keeps
-    the attributes of the last direction it visits and so fixes the direction an
-    edge is stored in; sample points start at the edge's first vertex, so that
-    direction decides where they sit. It also merges opposite one-way streets
-    that share a key (30 in Las Palmas). Legacy parity only.
+    with networkx's ``to_undirected()`` into one edge per street. Where two arcs
+    land on one key the arc visited last wins, attribute by attribute, which fixes
+    the direction a street's geometry is stored in; sample points start at an
+    edge's first vertex, so that direction decides where they sit. The fold also
+    merges arcs of different ways that land on one key, typically the two
+    carriageways of a divided road drawn as opposite one-way streets (50 pairs in
+    Las Palmas). Legacy parity only.
 
-    No reader yet: the construction lands with the street-network parity step."""
+    Read by the resolver, which asks the network loader for the fold
+    (``NetworkLoaderParams.legacy_fold``); no shipped version sets it yet."""
     network_dangle_prune_fraction: float | None
     """Drop dead-end edges shorter than this fraction of the sample-point
     interval, in one pass over the folded network (legacy ``_03``:
@@ -141,7 +144,8 @@ class MethodologyPolicy:
     ``None`` = no pruning. Only meaningful with ``network_construction``
     ``"legacy_directed_fold"``.
 
-    No reader yet: it lands with the street-network parity step."""
+    Read by the resolver, which multiplies it by the sample interval for the
+    loader's ``legacy_fold``; no shipped version sets it yet."""
     intersection_candidates: Literal["stored_street_count", "recounted_degree"]
     """Which network nodes can become intersection points (before the 12 m
     consolidation). ``"stored_street_count"`` keeps nodes whose stored OSMnx
@@ -219,8 +223,9 @@ _POLICIES: dict[str, MethodologyPolicy] = {
     # Legacy GHSCI 4.16, built from legacy_v0 one measured rule at a time (see the
     # module docstring). Aligned so far: the region's population counts border
     # cells whole, its density is a whole number, and the study region's buffer is
-    # drawn with PostGIS's 8 segments per quarter circle. The three network fields
-    # still hold legacy_v0's values: their readers have not landed.
+    # drawn with PostGIS's 8 segments per quarter circle. The two network-build fields
+    # have readers now (the resolver and the network loader) but still hold
+    # legacy_v0's values; the intersection field has no reader yet.
     "legacy_v4_16": MethodologyPolicy(
         version="legacy_v4_16",
         connector_charging=False,

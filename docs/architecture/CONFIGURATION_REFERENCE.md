@@ -651,6 +651,7 @@ configure `street_network`, not this model directly.
 | `apply_osmnx_simplify` | `bool` | `True` | Run `osmnx.simplify_graph` before projection, collapsing degree-2 chain nodes into edge geometry — the standard routable graph. |
 | `builder_backend` | `Literal["legacy_osmnx_xml","columnar_v1"]` | `"columnar_v1"` | Explicit construction backend selector. |
 | `fallback_to_legacy_on_compatibility_error` | `bool` | `False` | Narrow opt-in fallback for classified columnar compatibility failures only. |
+| `legacy_fold` | `LegacyFoldSpec \| None` | `None` | Resolver-owned, set by a methodology whose `network_construction` is `legacy_directed_fold` (no shipped version yet; `legacy_v4_16` once its rule is flipped): build the network the way legacy GHSCI does, a directed OSMnx read folded into an undirected graph (one edge per street, stored in the direction networkx visited it) and short dead ends dropped (`dangle_prune_m`, half the sample-point interval in legacy). Requires `builder_backend="legacy_osmnx_xml"`, `profile="ghsci_pedestrian"`, `apply_osmnx_simplify=True` and no `connection_threshold`. Left out of the dump while unset. |
 
 ### 5.4 `OsmLoaderParams`
 

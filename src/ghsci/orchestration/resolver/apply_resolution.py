@@ -14,6 +14,7 @@ slugs. Indicator computation is a separate ``indicator_computation`` run resolve
 
 from __future__ import annotations
 
+import logging
 from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, ConfigDict
@@ -41,6 +42,8 @@ from ghsci.storage.interfaces.backend import ProjectBackend
 
 if TYPE_CHECKING:
     from ghsci.indicators.methodology import MethodologyPolicy
+
+_LOG = logging.getLogger(__name__)
 
 # Apply-window GTFS knobs taken from the FIRST entry's params (v1 uses one
 # GtfsLoader invocation across every feed); a divergent value on entries 2..N
@@ -348,6 +351,41 @@ def _shape_apply_args(
     )
 
 
+def _legacy_fold_params(
+    project_config: ProjectConfig, policy: MethodologyPolicy
+) -> dict[str, Any]:
+    """The network loader's ``legacy_fold`` parameter for a methodology that builds
+    the street network the way legacy GHSCI does.
+
+    Settings the fold cannot honour are refused here, in the project's own terms,
+    instead of surfacing later as a loader validation error."""
+    from ghsci.loaders.builtins.network import LegacyFoldSpec
+
+    sn = project_config.street_network
+    conflicts: list[str] = []
+    if sn.profile != "ghsci_pedestrian":
+        conflicts.append(
+            f"street_network.profile={sn.profile!r} (it needs the default)"
+        )
+    if not sn.simplify:
+        conflicts.append("street_network.simplify=false (it needs true)")
+    if sn.connection_threshold is not None:
+        conflicts.append("street_network.connection_threshold (it needs none)")
+    if conflicts:
+        raise UnresolvableConfigError(
+            f"methodology {policy.version!r} builds the street network the way legacy "
+            f"GHSCI does, which does not combine with: {'; '.join(conflicts)}."
+        )
+    fraction = policy.network_dangle_prune_fraction
+    return LegacyFoldSpec(
+        dangle_prune_m=(
+            None
+            if fraction is None
+            else fraction * project_config.sample_points.interval_m
+        )
+    ).model_dump(mode="json")
+
+
 def _region_file_spec_from_config(project_config: ProjectConfig) -> dict[str, Any]:
     # Thin indirection so the canonicalization helper stays the single
     # derivation point even on the (test-only) path where no canonical region
@@ -382,7 +420,7 @@ def _shape_osm_chain(
     OSM is mandatory, so this always runs; only the GTFS sub-block is
     conditional (on ``static_config.canonical_gtfs_params``).
     """
-    from ghsci.loaders.builtins.network import NetworkLoader
+    from ghsci.loaders.builtins.network import LEGACY_FOLD_BACKEND, NetworkLoader
     from ghsci.loaders.builtins.open_space import OpenSpaceLoader
     from ghsci.loaders.builtins.osm import OsmLoader
     from ghsci.loaders.builtins.poi import PoiLoader
@@ -412,6 +450,29 @@ def _shape_osm_chain(
     # ``metric_crs`` — no baked-in EPSG:3857). The network always consumes the
     # fingerprinted raw PBF produced by OsmLoader.
     sn = project_config.street_network
+    backend = network_builder_backend or sn.builder_backend
+    fallback = sn.fallback_to_legacy_on_compatibility_error
+    legacy_fold: dict[str, Any] | None = None
+    if policy.network_construction == "legacy_directed_fold":
+        legacy_fold = _legacy_fold_params(project_config, policy)
+        if backend != LEGACY_FOLD_BACKEND:
+            # The default builder is columnar, so a methodology that needs OSMnx's own
+            # graph code cannot wait for the user to ask for it: the methodology
+            # wins. Say so when a deployment-wide force (not the project's setting)
+            # is what it overrides. The callers pass the project's own builder when
+            # nothing forces one, so a force equal to it cannot be told apart here
+            # and loses silently too.
+            if network_builder_backend not in (None, sn.builder_backend):
+                _LOG.warning(
+                    "methodology %s builds the street network with %s; the "
+                    "deployment's forced %s builder is not used for this project",
+                    policy.version,
+                    LEGACY_FOLD_BACKEND,
+                    network_builder_backend,
+                )
+            backend = LEGACY_FOLD_BACKEND
+        # Meaningful only with the columnar builder.
+        fallback = False
     # ``policy`` (the project's science version) decides the loader-side shape
     # policies (component retention, AOI truncation, junction dedup).
     # Resolver-owned keys, spread after the typed sections so they always win.
@@ -432,10 +493,11 @@ def _shape_osm_chain(
         # A deployment rollout override is resolved at execution time. It is
         # present in the ordinary loader params, so manifests/cache identity
         # remain truthful and a rollback cannot reuse candidate artifacts.
-        "builder_backend": network_builder_backend or sn.builder_backend,
-        "fallback_to_legacy_on_compatibility_error": (
-            sn.fallback_to_legacy_on_compatibility_error
-        ),
+        "builder_backend": backend,
+        "fallback_to_legacy_on_compatibility_error": fallback,
+        # Only under a methodology that builds the network the legacy way, so every
+        # other project's network params stay as they were.
+        **({"legacy_fold": legacy_fold} if legacy_fold is not None else {}),
     }
 
     # ---- Accessibility chain (SamplePoint/Poi/OpenSpace) ----------
