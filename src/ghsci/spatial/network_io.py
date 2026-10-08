@@ -97,9 +97,25 @@ def _assert_finite_geometry(gdf: Any, label: str) -> None:
         )
 
 
-def write_network_parquet(graph: Any, nodes_path: Path, edges_path: Path) -> None:
+def highway_text(value: Any) -> str | None:
+    """A way's ``highway`` as one string: the value itself, or, where OSMnx
+    simplification merged ways of different kinds, the sorted distinct values joined
+    by ``|``. OSMnx lists them in set order, which follows the hash seed, so the
+    stored text is the only form that is the same on every run. OSM values never
+    contain ``|``, so a single kind is the text without one."""
+    if value is None or (isinstance(value, float) and math.isnan(value)):
+        return None
+    if isinstance(value, list | tuple | set | frozenset):
+        return "|".join(sorted({str(item) for item in value}))
+    return str(value)
+
+
+def write_network_parquet(
+    graph: Any, nodes_path: Path, edges_path: Path, *, highway: bool = False
+) -> tuple[Any, Any]:
     """Write ``graph`` as two GeoParquet files: ``nodes_path`` (osmid, x, y,
-    [street_count], Point) and ``edges_path`` (u, v, key, [length], geometry).
+    [street_count], Point) and ``edges_path`` (u, v, key, [length], geometry,
+    [highway]). Returns the two frames as written.
 
     Trimmed to the columns the consumers need to rebuild the routing graph +
     interpolate sample points + run ``consolidate_intersections`` (other osmnx
@@ -107,6 +123,10 @@ def write_network_parquet(graph: Any, nodes_path: Path, edges_path: Path) -> Non
     the parquet clean). Rows are sorted so the bytes are deterministic for a
     fixed graph (stable content-address). The single writer shared by
     NetworkLoader and test fixtures.
+
+    ``highway`` adds the way kind as a column (:func:`highway_text`): legacy GHSCI
+    keeps trunk roads out of the origins by it, and only the legacy fold artifact
+    carries it, so every other artifact keeps its bytes.
     """
     import osmnx as ox
 
@@ -122,7 +142,17 @@ def write_network_parquet(graph: Any, nodes_path: Path, edges_path: Path) -> Non
     edge_cols = ["u", "v", "key", "geometry"]
     if "length" in edges_gdf.columns:
         edge_cols.insert(3, "length")
-    edges_flat = edges_gdf.reset_index()[edge_cols].sort_values(["u", "v", "key"])
+    edges_all = edges_gdf.reset_index()
+    if highway:
+        edges_all["highway"] = (
+            edges_all["highway"].map(highway_text)
+            if "highway" in edges_all.columns
+            else None
+        )
+        edge_cols.append("highway")
+    edges_flat = edges_all[edge_cols].sort_values(["u", "v", "key"])
+    # The writes below copy again, and these still hold every way tag.
+    del nodes_gdf, edges_gdf, edges_all
 
     # Validate the exact geometry about to be persisted — catches a wrong metric_crs
     # AND the edge-reprojection heuristic's metres-as-degrees overflow (which corrupts
@@ -132,6 +162,7 @@ def write_network_parquet(graph: Any, nodes_path: Path, edges_path: Path) -> Non
 
     _write_geoparquet(nodes_flat, nodes_path)
     _write_geoparquet(edges_flat, edges_path)
+    return nodes_flat, edges_flat
 
 
 def write_network_tables_parquet(

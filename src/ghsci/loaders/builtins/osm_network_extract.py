@@ -134,19 +134,38 @@ class _WaySelector(osmium.SimpleHandler):
 
 
 class _SelectedXmlWriter(osmium.SimpleHandler):
-    def __init__(self, destination: Path, selector: _WaySelector) -> None:
+    def __init__(
+        self, destination: Path, selector: _WaySelector, *, require_sorted: bool = False
+    ) -> None:
         super().__init__()
         self.selector = selector
         self.writer = osmium.SimpleWriter(str(destination), overwrite=True)
         self.missing_node_ids = set(selector.node_ids)
+        self.require_sorted = require_sorted
+        self.out_of_order: list[str] = []
+        self._last_id: dict[str, int] = {}
+
+    def _in_order(self, kind: str, element_id: int) -> None:
+        """Note a written element that breaks the type-then-id order (a few examples
+        are kept, to say where)."""
+        previous = self._last_id.get(kind)
+        self._last_id[kind] = element_id
+        after_a_way = kind == "node" and "way" in self._last_id
+        if (previous is not None and element_id <= previous) or after_a_way:
+            if len(self.out_of_order) < 5:
+                self.out_of_order.append(f"{kind} {element_id}")
 
     def node(self, node: Any) -> None:
         if node.id in self.selector.node_ids:
+            if self.require_sorted:
+                self._in_order("node", node.id)
             self.writer.add_node(node)
             self.missing_node_ids.discard(node.id)
 
     def way(self, way: Any) -> None:
         if way.id in self.selector.way_ids:
+            if self.require_sorted:
+                self._in_order("way", way.id)
             self.writer.add_way(way)
 
     def close(self) -> None:
@@ -167,8 +186,15 @@ def extract_network_xml(
     profile: NetworkProfileSpec,
     work_dir: Path,
     source_metadata: PbfMetadata | None = None,
+    require_sorted: bool = False,
 ) -> tuple[Path, NetworkExtractionManifest]:
-    """Create complete, profile-filtered XML suitable for ``graph_from_xml``."""
+    """Create complete, profile-filtered XML suitable for ``graph_from_xml``.
+
+    ``require_sorted`` refuses a PBF whose selected elements are not in type-then-id
+    order. Legacy GHSCI built its graph from an Overpass response, which is in that
+    order, and the direction the fold stores each street in follows the order the
+    elements are read in; the XML keeps the PBF's order, so the PBF has to keep it too.
+    """
 
     metadata = source_metadata or read_pbf_metadata(source_pbf)
     validate_pbf_coverage(metadata, required_bounds)
@@ -198,13 +224,20 @@ def extract_network_xml(
     selector.seeded_node_ids.clear()
 
     xml_path = work_dir / "network.osm"
-    writer = _SelectedXmlWriter(xml_path, selector)
+    writer = _SelectedXmlWriter(xml_path, selector, require_sorted=require_sorted)
     selected_node_count = len(selector.node_ids)
     try:
         writer.apply_file(str(source_pbf), locations=False)
     finally:
         writer.close()
 
+    if writer.out_of_order:
+        raise NetworkExtractionError(
+            "The OSM PBF is not ordered by type then id, which the legacy network "
+            f"build needs; first out of order: {writer.out_of_order!r}.",
+            error_code="osm_pbf_unsorted",
+            context={"first_out_of_order": writer.out_of_order},
+        )
     if writer.missing_node_ids:
         sample = sorted(writer.missing_node_ids)[:20]
         raise NetworkExtractionError(
