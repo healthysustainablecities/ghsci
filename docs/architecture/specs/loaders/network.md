@@ -97,6 +97,67 @@ projection/parity failure, or resource exhaustion. Manifests record requested an
 used backends, fallback status, scientific identity, per-stage timings, RSS, and
 spill bytes.
 
+## The legacy fold (`legacy_fold`)
+
+A methodology whose `network_construction` is `legacy_directed_fold` (`legacy_v4_16`,
+once its rule is flipped) asks for the network legacy GHSCI builds
+(`_03_create_network_resources.py`). Correcting ghsci's own build cannot give it:
+legacy reads the network as a directed OSMnx graph and folds it into an undirected
+one with networkx's `to_undirected`, which keeps one edge per street in the
+direction networkx last visited it, and sample points start at an edge's first
+vertex, so that direction decides where they sit. The fold is therefore replayed,
+not approximated, by `_build_osmnx_graph` with `legacy_fold` set:
+
+1. the prepared PBF is extracted to XML as for the ordinary OSMnx build, and refused
+   unless its selected elements are in type-then-id order (`osm_pbf_unsorted`): the
+   fold's directions and keys follow the order elements are read in, as legacy's
+   did on an Overpass response;
+2. `graph_from_xml` reads it directed, keeping only the way kind and the direction
+   tags (`highway`, `junction`, `oneway`), and the ordinary truncate, component,
+   simplify, truncate, component and street-count steps follow;
+3. `graph.to_undirected()`: opposite arcs on one key become one edge. networkx
+   updates the attribute dict of the arc visited first with that of the arc visited
+   last, so where both carry an attribute the last one wins, geometry and its
+   direction included. `merged_distinct_ways` counts the pairs that came from
+   different OSM ways: two streets become one edge, with attributes of mixed origin;
+4. `prune_short_dangles(dangle_prune_m)`: one pass that drops edges shorter than the
+   threshold (half the sample interval in legacy) with a degree-1 end, judged on the
+   degrees before the pass, then the isolated nodes (a transcription of `_03:231-256`,
+   tested against legacy's own function on random graphs);
+5. `project_graph` returns one arc per street, written with a `highway` column (the
+   sorted distinct way kinds joined by `|`; OSMnx's own list order follows the hash
+   seed) and identified by `semantic_legacy_network_sha256`, a hash of the written
+   tables that follows keys, the direction of every geometry and the way kind.
+
+The artifact is read as symmetric (`profile_bidirectional` stays true): consumers
+fold edges into unordered pairs and walk each edge from its geometry's first vertex.
+
+Nothing is downloaded: this is OSMnx's graph code on the PBF ghsci already holds.
+`meta.json` and the sentinel carry a `legacy_fold` block: the request (`version`,
+`dangle_prune_m`), counts of what the build did (`arcs_read`, `merged_distinct_ways`,
+`streets_folded`, `edges_pruned`, `nodes_pruned`) and `single_overpass_request`. It has
+no timings, so an identical network reads as an identical sentinel. Legacy fetched a
+region from Overpass in one request only when its 500 m guard polygon was within
+OSMnx's `max_query_area_size` (2,500 km2 of projected area, or of the convex hull for a
+multi-part polygon); otherwise it merged several responses in an order a PBF cannot
+reproduce, so `single_overpass_request` is false, a warning is logged, and the
+directions and keys may differ from legacy's. A prune that leaves no street fails the
+build with `osm_network_graph_empty`.
+
+The fold builds the whole graph with OSMnx and networkx, so it is refused above
+1,500,000 selected nodes (`legacy_fold_too_large`; the process grew by 6.0 KB per
+selected node on Las Palmas 2025, 67,866 nodes, and on an 11 km square of Turin cut from
+Geofabrik's 559 MB Nord-Ovest extract, 134,183 nodes, which is about 9 GB at the limit).
+A columnar port certified bit-equal against this build is the way to metro scale.
+
+Las Palmas 2025, from the PBF ghsci held: 27,644 arcs, 17,775 streets after the fold
+(50 pairs of different ways merged), 410 dead ends dropped, 17,365 edges and 11,979
+nodes. Against legacy's tables the node ids, street counts, `(u, v, key)` with the ends
+in legacy's order, geometry direction and vertices, lengths, `highway` and all 26,743
+origins (walked from the first vertex) agree, within 1e-8 m for coordinates. That
+comparison is the parity workspace's `harness/s1_3b_network.py`; the unit tests pin the
+semantics on small networks and a golden master on the bundled 2023 extract.
+
 ## Extraction correctness and performance
 
 The legacy `osm_network_extract.py` path uses three streaming passes over the

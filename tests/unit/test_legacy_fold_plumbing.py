@@ -29,7 +29,6 @@ from ghsci.indicators import methodology
 from ghsci.loaders.builtins.network import (
     LEGACY_FOLD_BACKEND,
     LegacyFoldSpec,
-    NetworkLoader,
     NetworkLoaderParams,
     _network_artifact_key,
 )
@@ -203,20 +202,6 @@ def test_each_prune_length_and_the_unpruned_fold_are_different_networks() -> Non
         for length in (None, 15.0, 20.0)
     }
     assert len(keys) == 3
-
-
-# ---------------------------------------------------------------------------
-# The loader does not build it yet
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.unit
-def test_the_loader_refuses_the_fold_until_it_can_build_it(tmp_path: Path) -> None:
-    from tests.unit.test_region_loader_unit import _make_ctx
-
-    ctx = _make_ctx(_params().model_dump(mode="json"), tmp_path)
-    with pytest.raises(NotImplementedError, match="legacy_fold"):
-        NetworkLoader().derive(ctx, upstreams={})
 
 
 # ---------------------------------------------------------------------------

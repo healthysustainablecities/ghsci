@@ -1144,6 +1144,62 @@ def test_derive_stores_endpoint_offsets(
     assert attrs["n1_distance"] + attrs["n2_distance"] == pytest.approx(100.0)
 
 
+def _reversed_geometry_graph() -> nx.MultiDiGraph:
+    """One 100 m street stored as the legacy fold stores a two-way street: the row is
+    (1, 2), but its geometry runs from node 2 to node 1, because networkx keeps the
+    attributes of the arc it visited last."""
+    g = nx.MultiDiGraph()
+    g.graph["crs"] = "EPSG:3857"
+    g.add_node(1, x=0, y=0)
+    g.add_node(2, x=100, y=0)
+    g.add_edge(1, 2, key=0, length=100.0, geometry=sg.LineString([(100, 0), (0, 0)]))
+    return g
+
+
+@pytest.mark.unit
+def test_derive_walks_an_edge_from_the_start_of_its_geometry(tmp_path: Path) -> None:
+    """Sample points sit at 0, 30, 60, 90 m from the FIRST VERTEX of the edge's
+    geometry, whatever order its ends are stored in, and each carries the right
+    distance to both end nodes. Legacy's origins are placed this way, and the legacy
+    fold's edges are stored with their geometry running either way."""
+    ctx = LoaderContext(
+        project_id=ProjectId(uuid4()),
+        source_id=DataSourceId(uuid4()),
+        ingestion_run_id=IngestionRunId(uuid4()),
+        config_snapshot_id=ConfigSnapshotId(uuid4()),
+        scenario_id=None,
+        raw_dir=tmp_path / "raw",
+        standardized_dir=tmp_path / "std",
+        work_dir=tmp_path / "work",
+        params=SamplePointLoaderParams(
+            feature_type_id=str(uuid4()), interval_m=30.0, grid_crs="EPSG:3857"
+        ).model_dump(),
+        started_at=datetime.now(UTC),
+    )
+    batch = SamplePointLoader().derive(
+        ctx,
+        {
+            "region": _make_region_upstream(),
+            "network": _make_network_upstream(_reversed_geometry_graph(), tmp_path),
+            "raster_grid": _make_grid_upstream(num_cells=4),
+        },
+    )
+    points = [
+        (shapely.wkb.loads(bytes.fromhex(f.geometry_wkb_hex)), f.attributes_json)
+        for f in batch.features
+    ]
+    assert sorted(round(p.x) for p, _ in points) == [10, 40, 70, 100]
+    for point, attrs in points:
+        by_node = {
+            attrs["n1"]: attrs["n1_distance"],
+            attrs["n2"]: attrs["n2_distance"],
+        }
+        assert by_node == {
+            "1": pytest.approx(point.x),
+            "2": pytest.approx(100.0 - point.x),
+        }
+
+
 def _star_graph() -> nx.MultiDiGraph:
     """Node 1 at the origin with three 60 m edges fanning out — so three edges
     share the same START node and each emits a coincident d=0 point at (0,0)."""
