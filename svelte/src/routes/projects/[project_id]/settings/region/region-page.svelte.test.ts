@@ -499,3 +499,14 @@ test('a failed ceiling check says so rather than reading as an all-clear', async
 
 	await expect.element(screen.getByText(/cell count not checked/i)).toBeInTheDocument();
 });
+
+test('the map projection is set here, before any study area exists', async () => {
+	// General no longer has it: this page is the only form that sets metric_crs.
+	routePost();
+	projectStore.config.metric_crs = { id: 'EPSG:5635' };
+	const screen = await mount();
+	await expect
+		.element(screen.getByRole('textbox', { name: 'Map projection' }))
+		.toHaveValue('EPSG:5635');
+	projectStore.config.metric_crs = null;
+});
