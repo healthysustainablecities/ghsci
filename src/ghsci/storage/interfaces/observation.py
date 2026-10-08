@@ -28,6 +28,16 @@ QualityFlag = Literal[
 ]
 
 
+def check_one_value(values: tuple[object, ...], quality_flag: str) -> None:
+    """Exactly one of the value columns is populated — or none, when the row is
+    explicitly flagged ``quality_flag='null'`` (the encoding of "no value")."""
+    if quality_flag != "null" and sum(v is not None for v in values) != 1:
+        raise ValueError(
+            "exactly one of value_numeric / value_text / value_json must "
+            "be populated (quality_flag='null' encodes the no-value case)"
+        )
+
+
 class ObservationRow(BaseModel):
     """One row from ``curated.observation``."""
 
@@ -53,20 +63,9 @@ class ObservationRow(BaseModel):
 
     @model_validator(mode="after")
     def _exactly_one_value(self) -> ObservationRow:
-        populated = [
-            v
-            for v in (self.value_numeric, self.value_text, self.value_json)
-            if v is not None
-        ]
-        # quality_flag='null' encodes "no value" so empty is allowed only
-        # when the row is explicitly flagged.
-        if self.quality_flag == "null":
-            return self
-        if len(populated) != 1:
-            raise ValueError(
-                "exactly one of value_numeric / value_text / value_json must "
-                "be populated (quality_flag='null' encodes the no-value case)"
-            )
+        check_one_value(
+            (self.value_numeric, self.value_text, self.value_json), self.quality_flag
+        )
         return self
 
 
@@ -215,4 +214,5 @@ __all__ = [
     "ObservationWrite",
     "QualityFlag",
     "ValueType",
+    "check_one_value",
 ]
