@@ -67,10 +67,14 @@ test('the default method says it builds the street network as legacy GHSCI did',
 	const screen = await render(MethodologyEditor);
 	await expect
 		.element(screen.getByText(/It counts your study area's population/))
-		.toMatchTextContent(/builds the street network as legacy GHSCI did/);
+		.toMatchTextContent(
+			/builds the street network as legacy GHSCI did.*intersections are then counted/s
+		);
 	await expect
 		.element(screen.getByRole('radio', { name: LEGACY }))
-		.toHaveAccessibleDescription(/your street network come out as legacy GHSCI computes them/);
+		.toHaveAccessibleDescription(
+			/your street network and its intersections come out as legacy GHSCI computes them/
+		);
 });
 
 test('the default draft is already on the grid legacy figures need, with a link', async () => {

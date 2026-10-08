@@ -135,17 +135,15 @@ def test_legacy_v4_16_is_legacy_v0_plus_the_rules_aligned_so_far() -> None:
         "population_density_integer": True,
         "network_construction": "legacy_directed_fold",
         "network_dangle_prune_fraction": 0.5,
+        "intersection_candidates": "recounted_degree",
         "region_buffer_quad_segs": 8,
     }
     assert resolve_methodology("v1").population_border_cells == "share"
-    # ghsci's own street-network build in every other version, and the intersection
-    # rule is not aligned yet: the step that gives it a reader flips legacy_v4_16's.
+    # ghsci's own street-network build and intersection rule in every other version.
     for version in ("legacy_v0", "v1"):
         policy = resolve_methodology(version)
         assert policy.network_construction == "bidirectional"
         assert policy.network_dangle_prune_fraction is None
-    for version in ("legacy_v0", "v1", "legacy_v4_16"):
-        policy = resolve_methodology(version)
         assert policy.intersection_candidates == "stored_street_count"
     assert resolve_methodology("legacy_v0").region_buffer_quad_segs == 16
     assert resolve_methodology("v1").region_buffer_quad_segs == 16

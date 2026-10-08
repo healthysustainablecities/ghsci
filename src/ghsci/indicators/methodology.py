@@ -154,7 +154,8 @@ class MethodologyPolicy:
     as legacy's ``_03`` does; the stored count was made on the directed graph
     before the fold and the pruning. Legacy parity only.
 
-    No reader yet: it lands with the intersection parity step."""
+    Read by the intersection density producer and the region intersection
+    covariates (``accessibility._candidate_degrees``); ``legacy_v4_16`` sets it."""
     region_buffer_quad_segs: int
     """Segments per quarter circle of the rounded corners of the buffer drawn
     around the study region, from which the network, the destinations and the
@@ -225,8 +226,8 @@ _POLICIES: dict[str, MethodologyPolicy] = {
     # cells whole, its density is a whole number, the study region's buffer is
     # drawn with PostGIS's 8 segments per quarter circle, and the street network is
     # built the way legacy built it (a directed read folded into one edge per
-    # street, dead ends under half the sample interval dropped). The intersection
-    # field has no reader yet.
+    # street, dead ends under half the sample interval dropped), and an
+    # intersection is a node with at least two streets left after that.
     "legacy_v4_16": MethodologyPolicy(
         version="legacy_v4_16",
         connector_charging=False,
@@ -244,7 +245,7 @@ _POLICIES: dict[str, MethodologyPolicy] = {
         population_density_integer=True,
         network_construction="legacy_directed_fold",
         network_dangle_prune_fraction=0.5,
-        intersection_candidates="stored_street_count",
+        intersection_candidates="recounted_degree",
         region_buffer_quad_segs=8,
     ),
 }

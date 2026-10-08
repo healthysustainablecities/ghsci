@@ -81,8 +81,8 @@ CONFIG_YAML_COMMENTS: dict[str, str] = {
         "/ cycling / driving."
     ),
     "street_network.intersection_count_tolerance_m": (
-        "Merge intersections within this distance in m before counting "
-        "(12 = published); null = degree>=3."
+        "Merge radius in m: nodes within 2x this count as one (12 = published); "
+        "null = degree>=3."
     ),
     # --- Methodology --------------------------------------------------------
     "methodology": (

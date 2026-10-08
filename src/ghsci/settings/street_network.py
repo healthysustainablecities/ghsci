@@ -134,9 +134,11 @@ class StreetNetworkConfig(BaseModel):
     intersection_count_tolerance_m: PositiveFloat | None = Field(
         default=12.0, json_schema_extra={"x-ui": {"advanced": True}}
     )
-    """Consolidation tolerance (metres) for intersection *counting* — merge
-    street-intersection nodes within this distance into one intersection
-    before the density / covariate indicators count them (published GHSCI
-    methodology: 12 m). Never modifies the routing graph. ``None`` disables
-    consolidation: every node where ≥ 3 street edges meet counts. Per-slug
-    ``indicators.overrides`` still wins over this value."""
+    """Consolidation tolerance (metres) for intersection *counting*. A buffer of
+    this radius is drawn round every junction node and touching buffers merge, so
+    nodes up to twice this distance apart (24 m at the published 12 m) become one
+    intersection, counted at the merged cluster's centroid, before the density /
+    covariate indicators count them (published GHSCI methodology: 12 m). Never
+    modifies the routing graph. ``None`` disables consolidation: every node where
+    ≥ 3 street edges meet counts. Per-slug ``indicators.overrides`` still wins
+    over this value."""
