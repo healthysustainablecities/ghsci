@@ -7,6 +7,8 @@
 	// A single reusable confirmation dialog (shadcn-style over bits-ui's
 	// AlertDialog). `open` is two-way bound (the bits-ui-idiomatic controlled
 	// pattern) so the parent toggles it and Cancel/Escape/overlay close it back.
+	// Confirming closes it too: bits-ui's AlertDialog.Action is a plain button
+	// that leaves the dialog open.
 	//
 	// `requireText` opts into a type-to-confirm guard for high-stakes actions
 	// (e.g. factory reset): the confirm button stays disabled until the user
@@ -62,7 +64,10 @@
 			<AlertDialog.Action
 				class={cn(buttonVariants({ variant: destructive ? 'destructive' : 'default', size: 'sm' }))}
 				disabled={confirmDisabled}
-				onclick={onconfirm}
+				onclick={() => {
+					open = false;
+					onconfirm();
+				}}
 			>
 				{confirmLabel}
 			</AlertDialog.Action>
