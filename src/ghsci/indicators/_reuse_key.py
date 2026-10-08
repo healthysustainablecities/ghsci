@@ -35,6 +35,7 @@ from typing import Any
 
 from ghsci._hashing import canonical_digest
 from ghsci.indicators import _input_fingerprint
+from ghsci.indicators._input_resolver import consumed_weight_aliases
 from ghsci.indicators.decorator import IndicatorSpec
 from ghsci.indicators.idl import (
     FeatureAttributeInput,
@@ -160,18 +161,9 @@ def _compute(
             "parents": feature_digest(parent_type_slug),
         }
 
-    # Mirror the resolver's weight-alias skip: those aliases are consumed BY
-    # the owning weighted_mean input and contribute through it.
-    weight_alias_skip: set[str] = set()
-    for input_obj in spec.inputs.values():
-        if (
-            isinstance(input_obj, IndicatorResultInput)
-            and input_obj.aggregation == "weighted_mean"
-        ):
-            if input_obj.weight_input is not None:
-                weight_alias_skip.add(input_obj.weight_input)
-            if input_obj.weight_multiplier_input is not None:
-                weight_alias_skip.add(input_obj.weight_multiplier_input)
+    # The resolver's weight-alias skip: those aliases are consumed BY the
+    # owning weighted_mean input and contribute through it.
+    weight_alias_skip = consumed_weight_aliases(spec)
 
     inputs_payload: dict[str, Any] = {}
     for alias, input_obj in spec.inputs.items():
