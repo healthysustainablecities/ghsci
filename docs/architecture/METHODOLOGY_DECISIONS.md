@@ -824,3 +824,51 @@ and the loader as shipped, against legacy's tables (`harness/s1_8_origins.py` an
 A comparison showing that excluding origins from non-public open space removes residential
 streets in the cities this method is used for would argue for the public surface in a reviewed
 method (`v1`), never in `legacy_v4_16`.
+
+## A destination can snap onto a street that starts and ends at one node
+
+**What we do.** Each destination (a point of interest, a transit stop, an open-space entry
+point) is attached to the network by its nearest street: the street's two end nodes become the
+places the walk starts, with the distance along the street to each. Under `legacy_v4_16`
+the street index that does this includes streets that start and end at the same node (a
+cul-de-sac circle, a loop road); the methodology field is `snap_to_self_loops`. `legacy_v0` and
+`v1` leave them out, as before. A snap onto a loop has both ends at the same node, so the
+destination is as far from it as the shorter way round the loop (the search takes the smaller of
+the two distances at a node). The same index gates open-space entry points ("within 30 m of a
+street"), so a boundary point near only a loop now passes, as in legacy.
+
+**Why.** Legacy snaps over every edge in its table, loops included (`ghsci.py`
+`add_nearest_node_associations`: `ORDER BY e.geom <-> point LIMIT 1`), and gates entry points
+against every edge (`_06`: `ST_DWithin(n.geom, l.geom, 30)`). ghsci's index dropped loops
+(`tails != heads`), so a destination whose nearest street is a loop was snapped to the next one,
+by a connector that is longer and a distance that can differ by tens of metres.
+
+**What was not the problem.** Ties. Several of the plan's destination snap worries (DST-1)
+were about which of two equally near edges the snap picks. On the folded network there is one
+row per street, so the mirrored pairs behind the earlier flips are gone; the 40 snaps in Las Palmas
+that pick another edge than legacy do so at an exact tie at a node shared by both edges, and
+those give the same distance to every node (the far end of either edge is always reachable
+through the near one, so its seed is never the minimum). Nothing needs a tie-break rule.
+
+**The alternative.** Keep leaving loops out. A loop is a place nothing connects through, and
+"nearest street" arguably should mean a street someone can walk to and on. But a person at a
+cul-de-sac circle walks on it, and legacy counts it.
+
+**Evidence.** Las Palmas 2025 under `legacy_v4_16`, ghsci's snap (`_snap_points_to_edges`) on
+the index the access indicators build, over the network the workflow stored, applied to legacy's
+own destination points and compared with its snap tables (`harness/s1_9_snaps.py` and
+`harness/s1_9_gate.sh`, report `log/S1.9/pr8`):
+- the index has all of the network's 17,365 edges (17,301 without loops; 64 are loops);
+- of 12,689 snaps (2,768 destinations, 7,935 and 1,986 open-space entry points) none is on
+  another edge than legacy's, but 40 exact ties at a shared node (harmless, above) and 30 snaps
+  onto a loop, all in the entry points;
+- on every one of the 12,619 snaps onto a non-loop edge the walk to each end node equals legacy's
+  whole metres;
+- on the 30 loop snaps legacy's distance is the way round from the start or from the end of the
+  line (its node and edge tables differ by a few nanometres, as for origins on loops, so it
+  picks one of the two by noise); ghsci's is the shorter of the two;
+- against the same project before the change only indicators that read the destination snaps
+  moved (public transport and open space distances and access scores, and the rollups built on
+  them); `legacy_v0` and `v1` are byte for byte what they were, with the same results.
+
+**What would change our mind.** Dropping legacy parity would remove the reason for the rule.

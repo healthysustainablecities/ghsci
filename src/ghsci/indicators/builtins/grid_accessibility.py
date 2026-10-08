@@ -309,7 +309,12 @@ def _prepare_grid_routing(
     if sentinel is None:
         return None
     network = load_network_tables_from_feature(sentinel, ctx.shared_artifacts)
-    routing = shared_network_routing(sentinel, network, ctx.shared_artifacts)
+    routing = shared_network_routing(
+        sentinel,
+        network,
+        ctx.shared_artifacts,
+        self_loops=bool(getattr(ctx.methodology, "snap_to_self_loops", False)),
+    )
     if routing is None:
         return None
 

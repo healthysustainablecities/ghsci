@@ -237,8 +237,13 @@ def shared_network_routing(
     sentinel: Any,
     network: Any,
     shared_artifacts: RunScopedArtifactCache | None = None,
+    *,
+    self_loops: bool = False,
 ) -> SharedNetworkRouting | None:
-    """Build the immutable routing substrate once per network artifact."""
+    """Build the immutable routing substrate once per network artifact.
+
+    ``self_loops`` puts streets that start and end at one node into the edge index
+    (the methodology's ``snap_to_self_loops``)."""
 
     from ghsci.spatial.network_io import (
         network_profile_is_bidirectional,
@@ -260,7 +265,10 @@ def shared_network_routing(
             kdtree=kdtree,
             nid_to_idx=FrozenDict(nid_to_idx),
             edge_index=_build_edge_index_tables(
-                network, nid_to_idx, bidirectional=bidirectional
+                network,
+                nid_to_idx,
+                bidirectional=bidirectional,
+                self_loops=self_loops,
             ),
             net_crs=_network_crs(network),
         )
@@ -270,7 +278,7 @@ def shared_network_routing(
     artifact_sha = str(sentinel.attributes_json.get("artifact_sha256", ""))
     return shared_artifacts.get_or_compute(
         "network_routing",
-        (artifact_sha,),
+        (artifact_sha, "self_loops") if self_loops else (artifact_sha,),
         compute,
     )
 
@@ -293,7 +301,12 @@ def _shared_routing_prep(
     key because the prep is shared across sibling producers."""
 
     def compute() -> _SharedRoutingPrep | None:
-        routing = shared_network_routing(sentinel, network, shared_artifacts)
+        routing = shared_network_routing(
+            sentinel,
+            network,
+            shared_artifacts,
+            self_loops=bool(getattr(policy, "snap_to_self_loops", False)),
+        )
         if routing is None:
             return None
         if not len(sample_points):

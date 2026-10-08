@@ -207,6 +207,21 @@ class MethodologyPolicy:
 
     Read by the resolver, which hands it to the sample point loader as
     ``open_space_surface``; ``legacy_v4_16`` sets it to ``"all_areas"``."""
+    snap_to_self_loops: bool
+    """Whether the edge index that snaps destinations (and gates open-space entry
+    points within 30 m of a street) includes streets that start and end at one
+    node (loops, such as a cul-de-sac circle).
+
+    ghsci's index leaves them out, so a destination whose nearest street is a loop
+    snaps to the next nearest street instead. Legacy GHSCI's snap
+    (``ghsci.add_nearest_node_associations``: ``ORDER BY e.geom <-> point LIMIT 1``)
+    and its entry gate (``_06``: ``ST_DWithin(n.geom, l.geom, 30)``) run over every
+    edge, loops included. A snap onto a loop has both ends at the same node, so the
+    destination is as far from it as the shorter way round the loop. Legacy parity
+    only; in Las Palmas 30 of the 9,921 open-space entry points snap onto a loop.
+
+    Read by the routing preparation of the access indicators;
+    ``legacy_v4_16`` sets it."""
 
 
 _POLICIES: dict[str, MethodologyPolicy] = {
@@ -232,6 +247,7 @@ _POLICIES: dict[str, MethodologyPolicy] = {
         origin_excluded_highways=(),
         origin_integer_offsets=False,
         origin_open_space_surface="public",
+        snap_to_self_loops=False,
     ),
     "v1": MethodologyPolicy(
         version="v1",
@@ -270,6 +286,7 @@ _POLICIES: dict[str, MethodologyPolicy] = {
         origin_excluded_highways=(),
         origin_integer_offsets=False,
         origin_open_space_surface="public",
+        snap_to_self_loops=False,
     ),
     # Legacy GHSCI 4.16, built from legacy_v0 one measured rule at a time (see the
     # module docstring). Aligned so far: the region's population counts border
@@ -303,6 +320,7 @@ _POLICIES: dict[str, MethodologyPolicy] = {
         origin_excluded_highways=("trunk", "trunk_link"),
         origin_integer_offsets=True,
         origin_open_space_surface="all_areas",
+        snap_to_self_loops=True,
     ),
 }
 

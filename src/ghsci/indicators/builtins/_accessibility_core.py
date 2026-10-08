@@ -247,7 +247,11 @@ def _unit_scale(routing_length: float, planar_length: float) -> float:
 
 
 def _build_edge_index_tables(
-    tables: Any, nid_to_idx: dict[Any, int], *, bidirectional: bool = True
+    tables: Any,
+    nid_to_idx: dict[Any, int],
+    *,
+    bidirectional: bool = True,
+    self_loops: bool = False,
 ) -> _EdgeIndex:
     """Build the destination-snap STRtree directly from network tables.
 
@@ -256,7 +260,11 @@ def _build_edge_index_tables(
     travelled. Grouping is what makes a two-way street correct: it is two rows
     (u→v and v→u) whose geometries coincide, so a per-row index would let the
     STRtree pick either arc and then snap a destination as if only that arc's
-    direction existed. One entry with two flags cannot lose the other way."""
+    direction existed. One entry with two flags cannot lose the other way.
+
+    A street that starts and ends at one node (``u == v``) is left out unless
+    ``self_loops`` (the methodology's ``snap_to_self_loops``): it joins nothing, but a
+    destination can be nearest to it, and legacy snaps onto it."""
     import numpy as np
     import shapely
 
@@ -274,7 +282,11 @@ def _build_edge_index_tables(
     tails = _lookup_positions(nid_to_idx, edges["u"])
     heads = _lookup_positions(nid_to_idx, edges["v"])
     kept = np.flatnonzero(
-        (tails >= 0) & (heads >= 0) & (tails != heads) & (u_row >= 0) & (v_row >= 0)
+        (tails >= 0)
+        & (heads >= 0)
+        & ((tails != heads) | self_loops)
+        & (u_row >= 0)
+        & (v_row >= 0)
     )
     tails, heads = tails[kept], heads[kept]
     u_xy, v_xy = node_xy[u_row[kept]], node_xy[v_row[kept]]
