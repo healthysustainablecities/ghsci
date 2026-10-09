@@ -12,15 +12,16 @@ name: CI
 #     frontend-checks  svelte check, lint, vitest (browser mode)
 #     frontend-build   production build, deterministic journeys, build checks, bundle budgets
 #     deploy-config    shell scripts, nginx config, systemd units
+#     reports          the report PDFs against veraPDF (PDF/UA-1, PDF/A-2a)
 # - PRs that touch the indicator execution path also run indicator-cert.yml
 #                      (city-scale correctness, both editions)
 # - main, then:        promote (fast-forwards `production`, which the box pulls and
-#                      deploys itself — ADR 0013), once all five pass
+#                      deploys itself — ADR 0013), once all six pass
 # - Nightly:           Tier 4 + 5 — see nightly.yml. Indicator timing is measured
 #                      deliberately, not nightly: docs/architecture/BENCHMARKS.md.
 #
-# Python-only stack — no JVM step (per 05_DATA_PIPELINE.md "Multi-step
-# external loader: GtfsLoader" and 16_SECURITY_AND_DEPLOYMENT.md).
+# Nothing that ships runs on a JVM. The one JVM here is veraPDF's, in `reports`:
+# the reference PDF/UA and PDF/A validator, for which no Python one exists.
 
 on:
   push:
@@ -120,6 +121,68 @@ jobs:
 
       - name: Tier 3 contracts
         run: make test-contract PYTEST_ARGS="--durations=30"
+
+  # The report PDFs against veraPDF, the reference validator for the two
+  # standards they claim: PDF/UA-1 (accessible) and PDF/A-2a (archival). Java is
+  # the box's own, as Node is for the frontend; veraPDF is installed once per
+  # version into this runner's tool cache, checked against its hash. The
+  # installer's signature (veraPDF release key
+  # 13DD102B4DD69354D12DE5A83184863278B17FE7) was verified when the hash was set.
+  reports:
+    name: Reports — PDF/UA-1 and PDF/A-2a (veraPDF)
+    runs-on: ${{ fromJSON(vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
+    timeout-minutes: 15
+    env:
+      VERAPDF_VERSION: "1.30.3"
+      VERAPDF_SHA256: b512bf24945503a33fc10738ecffc1f2dccaaf8593a448e94ee9ac86a9559a59
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      # What ships, cold: see .github/actions/install-locked (#480).
+      - name: Install the locked dependencies (fresh venv, empty HOME)
+        uses: ./.github/actions/install-locked
+
+      - name: Use the host's Java
+        run: |
+          command -v java >/dev/null || {
+            echo "::error::no java on this runner's PATH — install a JRE system-wide on the box (docs/DEPLOY.md)"
+            exit 1
+          }
+          java -version 2>&1 | head -1
+
+      # izpack's unattended mode (-options) writes the CLI into a .partial
+      # directory, renamed when complete: a killed install is redone, never used.
+      - name: Install veraPDF
+        env:
+          DEST: ${{ runner.tool_cache }}/verapdf/${{ env.VERAPDF_VERSION }}
+        run: |
+          set -euo pipefail
+          if [ ! -x "$DEST/verapdf" ]; then
+            work=$(mktemp -d)
+            curl -sSfL --retry 3 -o "$work/installer.zip" \
+              "https://software.verapdf.org/releases/${VERAPDF_VERSION%.*}/verapdf-greenfield-$VERAPDF_VERSION-installer.zip"
+            echo "$VERAPDF_SHA256  $work/installer.zip" | sha256sum --check --quiet
+            python -m zipfile -e "$work/installer.zip" "$work"
+            printf 'INSTALL_PATH=%s\n' "$DEST.partial" > "$work/options"
+            rm -rf "$DEST.partial"
+            java -Djava.awt.headless=true \
+              -jar "$work/verapdf-greenfield-$VERAPDF_VERSION/verapdf-izpack-installer-$VERAPDF_VERSION.jar" \
+              -options "$work/options" < /dev/null > /dev/null
+            mv "$DEST.partial" "$DEST"
+            rm -rf "$work"
+          fi
+          "$DEST/verapdf" --version | head -1
+          echo "VERAPDF=$DEST/verapdf" >> "$GITHUB_ENV"
+
+      - name: Every shipped report language passes veraPDF
+        run: make test-reports PYTEST_ARGS="--durations=10"
 
   # The frontend is two jobs that run side by side: the checks need no build, and
   # the build-and-journeys half needs no lint. Each browser suite takes a free port
@@ -448,7 +511,7 @@ jobs:
   # on main only anyway.
   promote:
     name: Promote to production
-    needs: [python, contract, frontend-checks, frontend-build, deploy-config]
+    needs: [python, contract, frontend-checks, frontend-build, deploy-config, reports]
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ${{ fromJSON(vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
     timeout-minutes: 5

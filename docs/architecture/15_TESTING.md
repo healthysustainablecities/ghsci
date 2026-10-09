@@ -83,7 +83,7 @@ before merge.
 - Per loader: a small fixed set of "golden" Raw inputs (committed to the repo as test fixtures, or fetched once and content-pinned).
 - Loader runs end-to-end through standardize + to_curated; asserts - The Standardized contract is satisfied (Pydantic validation). - The expectation suite passes. - Curated row counts and key statistics match a recorded baseline.
 - Quarantine assertions where applicable (deliberately bad rows in the fixture should land in `ingestion_quarantine`, not be silently dropped).
-- **GTFS-specific:** the GTFS loader integration test exercises `gtfs-kit`'s built-in validation (structural + type + referential integrity) plus the loader's domain-specific Pydantic `GtfsExpectations` (calendar coverage, headway plausibility, mode-filter coverage, stops within region). **No JVM-based validator** — the MobilityData reference validator is Java and contradicts the Python-only deployment / testing posture; we accept that we don't get full GTFS-publisher spec conformance certification (which we don't need as a consumer of GTFS).
+- **GTFS-specific:** the GTFS loader integration test exercises `gtfs-kit`'s built-in validation (structural + type + referential integrity) plus the loader's domain-specific Pydantic `GtfsExpectations` (calendar coverage, headway plausibility, mode-filter coverage, stops within region). **No JVM-based validator** — the MobilityData reference validator is Java and contradicts the Python-only deployment posture (CI's one JVM is veraPDF for the report PDFs, below, because no Python PDF/UA validator exists); we accept that we don't get full GTFS-publisher spec conformance certification (which we don't need as a consumer of GTFS).
 
 **Conventions:**
 
@@ -150,6 +150,17 @@ Every test must be deterministic given fixed inputs. Sources of non-determinism 
 - CI writes JUnit timing data and reports the slowest tests. The every-commit critical-path
   target is under 10 minutes; a 10-minute job timeout is the deadlock guard, not a runtime
   allowance to consume routinely.
+
+### Report standards (`make test-reports`)
+
+The report PDFs claim PDF/UA-1 (accessible) and PDF/A-2a (archival). Typst
+refuses to write a file that breaks a rule it can check (an image without alt
+text, a glyph no font has), and Tier 2 checks the rest it can see: pages, text,
+tags, `/Lang`, byte determinism, no cut-off line. `tests/reports` renders the
+spatial report in every shipped language whose fonts ship and runs veraPDF, the
+reference validator, on each file for both standards; it fails, never skips,
+without veraPDF. CI's `reports` job runs it on every push, with the box's Java
+and a hash-pinned veraPDF, and `promote` waits for it.
 
 ### Fingerprint-determinism check
 

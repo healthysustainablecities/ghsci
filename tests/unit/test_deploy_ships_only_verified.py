@@ -13,6 +13,7 @@ import re
 from pathlib import Path
 
 import pytest
+import yaml
 
 pytestmark = pytest.mark.unit
 
@@ -99,11 +100,9 @@ def test_promote_moves_production_only_forward_after_every_gate() -> None:
     one job that moves it must wait for every check, run only for main, and
     fast-forward only: a forced or unguarded push would let a re-run of an old
     run roll production back."""
+    jobs = yaml.safe_load((_WORKFLOWS / "ci.yml").read_text())["jobs"]
+    assert set(jobs["promote"]["needs"]) == set(jobs) - {"promote"}
     job = _job("ci.yml", "promote")
-    assert (
-        "needs: [python, contract, frontend-checks, frontend-build, deploy-config]"
-        in job
-    )
     assert "github.ref == 'refs/heads/main'" in job
     assert "git merge-base --is-ancestor FETCH_HEAD" in job
     assert 'git push origin "$GITHUB_SHA:refs/heads/production"' in job

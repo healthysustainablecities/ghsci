@@ -94,8 +94,9 @@ def test_total_v1_indicator_count_after_4d() -> None:
     """Nine direct grid scores replace nine sample-to-grid access rollups;
     legacy-parity steps add the grid ``all_cities_walkability`` (S5.1) and the
     two walking-threshold flags (S5.3) and the above-the-25-city-median flag
-    (S5.2), each with its regional share."""
-    assert len(_all_specs()) == 49
+    (S5.2), each with its regional share; the sample-point distances and scores for
+    large open space and the two frequent-service stop sets are back (S2.6)."""
+    assert len(_all_specs()) == 55
 
 
 # ---- Phase 2 grid/city promotions ----------------------------------

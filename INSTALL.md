@@ -260,7 +260,7 @@ Full field-by-field reference:
 
 5. **The analysis runs.** Press **Run analysis** on Las Palmas. This is the real
    end-to-end check: it fetches the population grid and the OpenStreetMap
-   extract, builds the network, and computes all 56 indicators. On a recent
+   extract, builds the network, and computes all 62 indicators. On a recent
    laptop the example takes **a few minutes** from cold — roughly a minute and a
    half of data preparation, then a minute of indicators. A bigger region takes
    longer; up to 15 minutes is normal, not a hang.

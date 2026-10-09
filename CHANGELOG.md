@@ -214,6 +214,12 @@ Add the line on the day the build ships, not later.
   The grid chosen in Settings › Aggregation decides the version. Existing projects are
   unchanged; a project on it rebuilds its street network on its next run.
 
+- The distance and access score of every sample point to a large public open space (more than
+  1.5 ha) and to a stop with service every 30 or every 20 minutes are computed again, as in
+  legacy GHSCI; they were dropped in September because nothing used them, and the grid access
+  of the next parity step does. A project stores about a third more results; list the slugs in
+  `indicators.disabled` to skip them.
+
 - Legacy GHSCI's population grid can be built inside ghsci. Under
   `aggregation: {method: raster_pixels, resample_m: 100}` the population raster is
   clipped to the buffered region's bounds and resampled with GDAL's `sum` onto 100 m

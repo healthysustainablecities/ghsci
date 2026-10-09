@@ -271,7 +271,7 @@ can reach it.
 nothing in them may `sudo` or `apt-get`. Tools come from the job's own package
 channel (`pip install shellcheck-py`, `npx playwright install chromium` —
 never `--with-deps`) or from what the box already has (`nginx`,
-`systemd-analyze`), and anything that genuinely needs root is a
+`systemd-analyze`, `java` for the `reports` job's veraPDF), and anything that genuinely needs root is a
 one-time host step done by hand — Chromium's system libraries, for instance:
 `npx playwright install-deps chromium` as root, once. A workflow that reaches
 for `sudo` fails on the password prompt and reads as a red check on every

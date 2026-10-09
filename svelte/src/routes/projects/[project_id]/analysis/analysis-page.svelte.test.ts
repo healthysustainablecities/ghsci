@@ -528,6 +528,56 @@ test('a replacement compute keeps the published generation usable', async () => 
 	expect(goto).not.toHaveBeenCalled();
 });
 
+test('an indicator run keeps this run’s input layers and says how far it has got', async () => {
+	// Data preparation has published; the indicator phase is computing in a worker.
+	// The layers it published are current and stay drawn, and the rail stays up
+	// with the indicator count instead of vanishing until the whole set publishes.
+	analysisPanels.setRailOpen(true);
+	analysisPanels.setActivePanel('layers');
+	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
+		indicators: [],
+		resultsStatus: 'running',
+		mapLayersStatus: 'current',
+		workflow: {
+			workflow_run_id: 'w1',
+			status: 'running',
+			scope: 'required',
+			target_phase: 'indicator_computation',
+			phases: [
+				{
+					id: 'p-prep',
+					phase_key: 'data_preparation',
+					position: 100,
+					status: 'succeeded',
+					tasks_total: 9,
+					tasks_succeeded: 9,
+					warning_count: 0,
+					freshness: 'current'
+				},
+				{
+					id: 'p-ind',
+					phase_key: 'indicator_computation',
+					position: 200,
+					status: 'running',
+					tasks_total: 32,
+					tasks_succeeded: 14,
+					warning_count: 0,
+					freshness: 'stale'
+				}
+			]
+		}
+	});
+	const screen = await render(Harness, { client: new QueryClient() });
+
+	const rail = screen.getByRole('complementary', { name: 'Analysis panel' });
+	await expect.element(rail.getByText('Computing indicators')).toBeVisible();
+	await expect.element(rail.getByText('14 of 32')).toBeVisible();
+	await expect.element(rail.getByText('Results appear when all are computed.')).toBeVisible();
+	await expect
+		.element(rail.getByRole('progressbar', { name: 'Indicators computed' }))
+		.toHaveAttribute('aria-valuenow', '43.75');
+});
+
 test('a report generation in progress → the settled results view is untouched', async () => {
 	// `running` is not the test — the INDICATORS component is. Report generation is
 	// also a running phase, and gating on the coarse flag would blank a results view

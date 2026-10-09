@@ -1,0 +1,447 @@
+"""ReportContext + language -> the view model the Typst template draws.
+
+Every text on the spatial report's 12 pages, built the way legacy GHSCI builds
+it (``ghsci.py`` ``get_phrases`` :2980-3148, ``get_citations`` :3732-3782;
+``_utils.py`` ``_pdf_insert_*`` :2603-3243, ``format_template_context``
+:3314-3413), with the legacy defects the report register lists fixed:
+
+- R-01: a narrative field left out uses the catalogue's text in that language,
+  never another language's (legacy printed the English summary in es and ca);
+- R-03 / R-11: figure numbers in the report's own digits and separators;
+- R-04: a context heading whose text is empty is not printed;
+- R-08: no double full stop after an author list that ends in one;
+- R-13: the PDF's title is in the report's language;
+- R-15: the credits' year is the year the results were published.
+"""
+
+from __future__ import annotations
+
+from functools import cache
+from importlib import resources
+from typing import Any
+
+import yaml
+
+from ghsci.i18n import Catalogue
+from ghsci.reports.context import ReportContext, ReportPicture
+
+TEMPLATE = "spatial"
+
+# Legacy's study citations for the spatial report (ghsci.py :3732-3765), in
+# its order: the series site, the spatial indicators study, the thresholds
+# study, the software. References, so never translated.
+_SITE = "https://www.healthysustainablecities.org"
+_SPATIAL_CITATION = (
+    "Boeing G, Higgs C, Liu S, Giles-Corti B, Sallis JF, Cerin E, et al. Using open "
+    "data and open-source software to develop spatial indicators of urban design and "
+    "transport features for achieving healthy and sustainable cities. The Lancet "
+    "Global Health. 2022;10(6):e907-e18. https://doi.org/10.1016/S2214-109X(22)00072-9."
+)
+_THRESHOLDS_CITATION = (
+    "Cerin E, Sallis JF, Salvo D, Hinckson E, Conway TL, Owen N, et al. Determining "
+    "thresholds for spatial urban design and transport features that support walking "
+    "to create healthy and sustainable cities: findings from the IPEN Adult study. "
+    "The Lancet Global Health. 2022;10(6):e895-e906. "
+    "https://doi.org/10.1016/S2214-109X(22)00068-7 "
+)
+_SOFTWARE_CITATION = (
+    "Higgs C, Lowe M, Giles-Corti B, Boeing G, Delclòs-Alió X, Puig-Ribera A, et al. "
+    "Global Healthy and Sustainable City Indicators: Collaborative development of an "
+    "open science toolkit for calculating and reporting on urban indicators "
+    "internationally. Environment and Planning B: Urban Analytics and City Science. "
+    "2024;52(5):23998083241292102. https://doi.org/10.1177/23998083241292102."
+)
+_COLOUR_CITATION = (
+    "Crameri, F. (2018). Scientific colour-maps (3.0.4). Zenodo. "
+    "https://doi.org/10.5281/zenodo.1287763"
+)
+_SERIES_CITATION = (
+    "Higgs, C., Resendiz, E., Lowe, M., Salvo, D., Hinckson, E., Adlakha, D., Liu, S., "
+    "Boeing, G., Cerin, E., Schipperijn, J., Schifanella, R., Sallis, J., Heikinheimo, "
+    "V., Arundel, J., Vernez Moudon, A., Giles-Corti, B. (Eds.) (2023-). 1000 Cities "
+    "Challenge report series. Global Observatory of Healthy and Sustainable Cities."
+)
+_SERIES_DOI = "https://doi.org/10.6084/m9.figshare.c.8339173"
+_EDITOR_NAMES = "Carl Higgs, Eugen Resendiz, Melanie Lowe and Deborah Salvo"
+_EXAMPLE_SITE = "https://healthysustainablecities.github.io/global-indicators/"
+_OBSERVATORY = "Global Observatory of Healthy and Sustainable Cities"
+
+# The four context blocks of the introduction page, in legacy's order: the
+# heading's message key and the narrative field that replaces its blurb.
+_CONTEXT = (
+    ("city_context", "city_context"),
+    ("demographics_and_health_equity", "demographics_and_health_equity"),
+    ("environmental_disaster_context", "environmental_disaster_context"),
+    ("additional_context", "additional_context"),
+)
+# Legacy's layout element names for those blocks (the sheet's names).
+_CONTEXT_ELEMENT = {
+    "city_context": "City context",
+    "demographics_and_health_equity": "Demographics and health equity",
+    "environmental_disaster_context": "Environmental disaster context",
+    "additional_context": "Additional context",
+}
+
+# Elements moved for right-to-left languages (_utils.py RTL_ELEMENT_SHIFTS
+# :2193-2223), in mm.
+_RTL_SHIFTS: dict[str, dict[str, float]] = {
+    "Low": {"dx": -18},
+    "study region legend patch a": {"dx": 46},
+    "study region legend patch b": {"dx": 46},
+    "study region legend patch c": {"dx": 50},
+}
+
+_ASSETS = "assets/"
+
+#: Font stacks by script: the page font first, then fallbacks for text in
+#: another script (a Latin city name in a Persian report).
+FONT_STACKS: dict[str, list[str]] = {
+    "Latn": ["DejaVu Sans", "Vazirmatn"],
+    "Arab": ["Vazirmatn", "DejaVu Sans"],
+    "Hans": ["DejaVu Sans", "Noto Sans SC"],
+    "Hant": ["DejaVu Sans", "Noto Sans TC"],
+    "Jpan": ["DejaVu Sans", "Noto Sans JP"],
+}
+
+
+@cache
+def _keyed_elements() -> tuple[tuple[str, str], ...]:
+    """(element name, message key) for every layout element whose text is a
+    catalogue phrase (legacy ``format_pages`` :2347-2360)."""
+    text = (
+        resources.files(__package__)
+        .joinpath("templates", TEMPLATE, "layout.yaml")
+        .read_text("utf-8")
+    )
+    elements = yaml.safe_load(text)["elements"]
+    return tuple(dict.fromkeys((e["name"], e["key"]) for e in elements if "key" in e))
+
+
+def build_view(context: ReportContext, tag: str) -> dict[str, Any]:
+    """The template's view model for ``context`` in language ``tag``."""
+    cat = Catalogue(tag)
+    narrative = context.reporting.languages.get(tag)
+    ready = context.reporting.publication_ready
+    city = (
+        narrative.name if narrative and narrative.name else None
+    ) or context.city_name
+    country = (narrative.country if narrative and narrative.country else None) or (
+        cat.locale.territories.get(context.country_code or "", "")
+    )
+    year = cat.number(context.year, "0")
+    draft = cat.t("draft_only_header_warning")
+    title_line1 = cat.t("title_series_line1")
+    title_line2 = cat.t("spatial_indicators")
+    title_city = cat.t("title_city", city_name=city, country=country, year=year)
+    if not ready:
+        title_city = f"{title_city} ({draft})"
+    words = {"city_name": city, "country": country, "year": year}
+
+    # Phrase elements first; the computed texts below replace the ones legacy
+    # also computes.
+    texts: dict[str, str] = {
+        name: _try(cat, key, **words) for name, key in _keyed_elements()
+    }
+    texts |= {
+        "city_name": city,
+        "country": country,
+        "year": year,
+        "title_series_line1": title_line1,
+        "title_series_line2": title_line2,
+        "disclaimer": "" if ready else cat.t("disclaimer"),
+        "title_city": title_city,
+        "introduction": cat.t("spatial_intro", **words),
+        "citations": _citations(cat, context, words),
+        "study_region_context_caption": cat.t("study_region_context_caption", **words),
+        "summary_spatial": (
+            narrative.summary_spatial
+            if narrative and narrative.summary_spatial
+            else cat.t("summary_spatial")
+        ),
+        "citation_doi": _citation_doi(
+            cat, context, title_line1, title_city, title_line2, ready
+        ),
+    }
+    texts |= _context_blocks(cat, context, words)
+    texts |= _legend_texts(cat, context)
+    texts |= _stat_sentences(cat, context, words)
+    for percent in (0, 20, 40, 60, 80, 100):
+        texts[f"pct_{percent}"] = cat.percent(percent, 0)
+
+    images = _static_images(cat, context)
+    hidden: list[str] = []
+    for picture, element, alt_element, credit in (
+        (context.cover_image, "hero_image_1", "hero_alt_1", "Image 1 credit"),
+        (context.introduction_image, "hero_image_2", "hero_alt", "Image 2 credit"),
+    ):
+        if picture is None:
+            # legacy prints its request for a photograph in the empty space
+            texts[alt_element] = cat.t("hero_alt")
+            continue
+        images[element] = {"src": picture.file, "alt": _alt(picture, city)}
+        texts[credit] = picture.credit
+        hidden.append(alt_element)
+
+    shifts: dict[str, dict[str, float]] = {}
+    if len(title_line2) > 70:  # check_and_update_report_title_layout :2370-2384
+        shifts |= {"1:title_series_line1": {"dy": 8}, "1:disclaimer": {"dy": 8}}
+    if cat.direction == "rtl":
+        shifts |= _RTL_SHIFTS
+
+    return {
+        "lang": cat.locale.language,
+        "region": cat.locale.territory
+        if cat.locale.territory and len(cat.locale.territory) == 2
+        else None,
+        "dir": cat.direction,
+        "fonts": FONT_STACKS[_script(cat)],
+        "title": f"{title_line1}: {title_city} — {title_line2}",
+        "author": cat.t("title_author"),
+        "keywords": [],
+        # Legacy (fpdf2, WORD wrap) breaks lines only between words. Kept for
+        # Latin script; CJK wraps by character in legacy (its fonts sheet), and
+        # boxing words would break the bidirectional order of mixed RTL text.
+        "keep_words": _script(cat) == "Latn",
+        "texts": {name: text for name, text in texts.items() if text is not None},
+        "images": images,
+        "hidden": hidden,
+        "shifts": shifts,
+        "timestamp": int(context.created_at.timestamp()),
+    }
+
+
+def _script(cat: Catalogue) -> str:
+    from babel.core import get_global
+
+    if cat.locale.script:
+        return cat.locale.script if cat.locale.script in FONT_STACKS else "Latn"
+    likely = get_global("likely_subtags").get(cat.locale.language, "")
+    script = likely.split("_")[1] if likely.count("_") >= 1 else "Latn"
+    if cat.locale.language == "ja":
+        return "Jpan"
+    return script if script in FONT_STACKS else "Latn"
+
+
+def _alt(picture: ReportPicture, city: str) -> str:
+    return picture.description or picture.credit or city
+
+
+def _try(cat: Catalogue, key: str, **words: str) -> str:
+    """A message, or "" where it needs a value the report does not have
+    (legacy's ``format`` failing on, e.g., ``{policy_checklist_hazards}``)."""
+    try:
+        return cat.t(key, **words)
+    except KeyError:
+        return ""
+
+
+def _context_blocks(
+    cat: Catalogue, context: ReportContext, words: dict[str, str]
+) -> dict[str, str]:
+    """The introduction page's context headings and blurbs (:3314-3360)."""
+    narrative = context.reporting.languages.get(cat.tag)
+    out: dict[str, str] = {}
+    for key, field in _CONTEXT:
+        element = _CONTEXT_ELEMENT[key]
+        given = (getattr(narrative, field) if narrative else None) or ""
+        if not given.strip() and context.reporting.publication_ready:
+            out[element] = out[f"{element} blurb"] = ""
+            continue
+        blurb = given if given.strip() else _try(cat, f"{key}_blurb", **words)
+        out[f"{element} blurb"] = blurb
+        out[element] = cat.t(key, **words) if blurb else ""  # R-04
+    return out
+
+
+def _legend_texts(cat: Catalogue, context: ReportContext) -> dict[str, str]:
+    """The study-region map's legend (:2708-2764). With both boundary layers
+    the three patches; otherwise the study region's alone, in the first slot."""
+    if len(context.boundary_sources) == 2:
+        admin, urban = context.boundary_sources
+        return {
+            "study region legend patch text a": cat.t(
+                "study_region_legend_patch_text_a", source=admin
+            ),
+            "study region legend patch text b": cat.t(
+                "study_region_legend_patch_text_b", source=urban
+            ),
+            "study region legend patch text c": cat.t(
+                "study_region_legend_patch_text_c", source=cat.t("intersection")
+            ),
+        }
+    return {
+        "study region legend patch text a": cat.t(
+            "study_region_legend_patch_text_c",
+            source=context.citations.boundaries or context.city_name,
+        ),
+        "study region legend patch text b": "",
+        "study region legend patch text c": "",
+    }
+
+
+def _stat_sentences(
+    cat: Catalogue, context: ReportContext, words: dict[str, str]
+) -> dict[str, str]:
+    """The sentences that print a city-level share (:3416-3482, :2971-3049)."""
+    s = context.stats
+
+    def pct(value: float | None) -> str:
+        return cat.percent(value or 0.0)
+
+    density_units = cat.t("density_units")
+    pt_key = (
+        "percentage_of_population_with_access_to_public_transport_with_service_frequency_of_20_minutes_or_less"
+        if s.public_transport_frequent
+        else "percentage_of_population_with_access_to_public_transport"
+    )
+    return {
+        "walkability_above_median_pct": cat.t(
+            "walkability_above_median_pct",
+            percent=pct(s.walkability_above_median),
+            city_name=words["city_name"],
+        ),
+        "population_caption": cat.t(
+            "population_caption", population_name=context.population_name
+        ),
+        "Mean 1000 m neighbourhood population per km²": cat.t(
+            "optimal_range_mean_1000_m_neighbourhood_population_per_km",
+            percent=pct(s.population_density_meets),
+            n=cat.number(5700, "#,000"),
+            per_unit=density_units,
+            city_name=words["city_name"],
+        ),
+        "Mean 1000 m neighbourhood street intersections per km²": cat.t(
+            "optimal_range_mean_1000_m_neighbourhood_street_intersections_per_km",
+            percent=pct(s.intersection_density_meets),
+            n=cat.number(100, "#,000"),
+            per_unit=density_units,
+            city_name=words["city_name"],
+        ),
+        "pct_access_500m_pt_label": cat.t(
+            pt_key, percent=pct(s.public_transport), city_name=words["city_name"]
+        )
+        .replace("\n", " ")
+        .replace("  ", " "),
+        "pct_access_500m_public_open_space_large_score_label": cat.t(
+            "percentage_of_population_with_access_to_public_open_space_of_area_1_5_hectares_or_larger",
+            percent=pct(s.large_open_space),
+            city_name=words["city_name"],
+        )
+        .replace("\n", " ")
+        .replace("  ", " "),
+    }
+
+
+def _citations(cat: Catalogue, context: ReportContext, words: dict[str, str]) -> str:
+    """The credits page (:2612-2671 with ghsci.py :3744)."""
+    study = "\n\n".join(
+        [_SITE, _SPATIAL_CITATION, _THRESHOLDS_CITATION, _SOFTWARE_CITATION]
+    )
+    c = context.citations
+    block = (
+        f"{cat.t('citation_series')}: {study}\n\n"
+        f"{cat.t('citation_population')}: {c.population}\n\n"
+        f"{cat.t('citation_boundaries')}: {c.boundaries}\n\n"
+        f"{cat.t('citation_features')}: {c.osm}\n\n"
+        f"{cat.t('citation_colour')}: {_COLOUR_CITATION}"
+    )
+    authors = cat.t("authors", author_names=_author_names(cat, context))
+    translators = cat.messages.get("translation_names", "")
+    translation = cat.t("translation") if translators else ""
+    other = (
+        f"{cat.t('example_report_only')}:\n{_EXAMPLE_SITE}"
+        if context.reporting.example
+        else ""
+    )
+    observatory = f"{_OBSERVATORY} {cat.number(context.created_at.year, '0')}"
+    end = f"{cat.t('edited', editor_names=_EDITOR_NAMES)}\n\n{translation}\n\n{other}\n\n{observatory}"
+    text = f"{block}\n\n{authors}\n\n{end}"
+    return text.replace("\n\n\n\n", "\n\n").replace("\n\n\n\n", "\n\n")
+
+
+def _author_names(cat: Catalogue, context: ReportContext) -> str:
+    return ", ".join(context.authors) if context.authors else cat.t("author_names")
+
+
+def _citation_doi(
+    cat: Catalogue,
+    context: ReportContext,
+    title_line1: str,
+    title_city: str,
+    title_line2: str,
+    ready: bool,
+) -> str:
+    """The back page's citation (ghsci.py :3771-3782, :3123-3147)."""
+    authors = _author_names(cat, context).rstrip(".")  # R-08
+    doi = context.reporting.doi or _SERIES_DOI
+    city_part = title_city.removesuffix(f" ({cat.t('draft_only_header_warning')})")
+    translation = (
+        f" {cat.t('translation')}."
+        if cat.tag != "en" and cat.messages.get("translation_names")
+        else ""
+    )
+    text = (
+        f"{authors}. {cat.number(context.year, '0')}. {title_line1}: {city_part}"
+        f"—{title_line2} ({cat.t('language')}).{translation} In {_SERIES_CITATION} {doi}"
+    )
+    if context.reporting.example:
+        text += " (example report)"
+    if not ready:
+        text += f" ({cat.t('draft_only_header_warning')})."
+    return text
+
+
+def _static_images(cat: Catalogue, context: ReportContext) -> dict[str, dict[str, Any]]:
+    """The template's own pictures, keyed by element name or "page:name".
+    Decorative ones (alt None) are drawn as PDF artifacts; the others carry
+    alternative text in the report's language."""
+    images: dict[str, dict[str, Any]] = {
+        "cover_image": {
+            "src": _ASSETS + "cover-background-sage-base-box.svg",
+            "alt": None,
+        },
+        "cover_logo": {
+            "src": _ASSETS + "gohsc-colour-logo-transparent.svg",
+            "alt": _OBSERVATORY,
+        },
+        "25 global cities": {
+            "src": _ASSETS + "25-city-global-map.svg",
+            "alt": cat.t("25_city_study_header"),
+        },
+        "8:thresholds image": {
+            "src": _ASSETS + "illustrative-density-thresholds-population-no-text.svg",
+            "alt": cat.t("neighbourhood_population_density_per_km"),
+        },
+        "9:thresholds image": {
+            "src": _ASSETS
+            + "illustrative-density-thresholds-intersections-no-text.svg",
+            "alt": cat.t("neighbourhood_intersection_density_per_km"),
+        },
+        "cc": {"src": _ASSETS + "cc.svg", "alt": None},
+        "by": {"src": _ASSETS + "by.svg", "alt": None},
+        "nc": {"src": _ASSETS + "nc.svg", "alt": None},
+    }
+    if len(context.boundary_sources) == 2:
+        images |= {
+            "study region legend patch a": {
+                "src": _ASSETS + "study-region-legend-patches-administrative.svg",
+                "alt": None,
+            },
+            "study region legend patch b": {
+                "src": _ASSETS + "study-region-legend-patches-urban.svg",
+                "alt": None,
+            },
+            "study region legend patch c": {
+                "src": _ASSETS + "study-region-legend-patches-study-region.svg",
+                "alt": None,
+            },
+        }
+    else:
+        images["study region legend patch a"] = {
+            "src": _ASSETS + "study-region-legend-patches-study-region.svg",
+            "alt": None,
+        }
+    return images
+
+
+__all__ = ["FONT_STACKS", "TEMPLATE", "build_view"]
