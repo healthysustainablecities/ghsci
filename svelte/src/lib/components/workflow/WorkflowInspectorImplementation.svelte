@@ -198,9 +198,6 @@
 														<span>{downloadAmount(download)}</span>
 														{#if percent !== null}<span>{percent}%</span>{/if}
 													</span>
-													<span class="text-muted-foreground block"
-														>Downloaded once. Later runs reuse it.</span
-													>
 												</span>
 											{/if}
 											<!-- The raw error is for an operator, not the reader: the status
