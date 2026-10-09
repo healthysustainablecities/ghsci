@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
 	PHASES,
 	REASONS,
-	datasetName,
+	isDownloadStep,
+	loaderStepName,
 	freshnessLabel,
 	phaseActivity,
 	phaseName,
@@ -65,7 +66,7 @@ describe('labels', () => {
 	// output that is current is a property. Collapsing them is what produced
 	// "Ready" on one page and "Complete" on another for one enum member.
 	it('keeps a finished run distinct from a usable output', () => {
-		expect(runLabel('succeeded')).toBe('Complete');
+		expect(runLabel('succeeded')).toBe('Completed');
 		expect(freshnessLabel('current')).toBe('Up to date');
 	});
 
@@ -164,24 +165,27 @@ describe('reasons', () => {
 // The inspector printed the node_ref itself — `OpenStreetMap.osm.raw_fetch|
 // standardize_to_geoparquet` with its underscores swapped for spaces, truncated
 // at the panel edge. Provider and step chain are addressing; the role is the name.
-describe('datasetName reads the dataset out of a loader node_ref', () => {
-	it('names the dataset, dropping the provider and the step chain', () => {
-		expect(datasetName('OpenStreetMap.osm.raw_fetch|standardize_to_geoparquet')).toBe(
-			'OpenStreetMap extract'
+describe('loaderStepName names a data-preparation step', () => {
+	it('names the step a loader runs, dropping the provider and the step chain', () => {
+		expect(loaderStepName('OpenStreetMap.osm.raw_fetch|standardize_to_geoparquet')).toBe(
+			'Prepare study area'
 		);
-		expect(datasetName('derived.sample_points.derive')).toBe('Sample points');
-		expect(datasetName('derived.gtfs.derive')).toBe('Transit schedules');
+		expect(loaderStepName('derived.sample_points.derive')).toBe('Generate sample points');
+		expect(loaderStepName('derived.region.derive')).toBe('Load boundary');
 	});
 
-	it('names a source download apart from the loader that needs it', () => {
-		expect(datasetName('OpenStreetMap.osm.download')).toBe('OpenStreetMap extract download');
+	it('names a source download by the dataset it fetches', () => {
+		expect(loaderStepName('OpenStreetMap.osm.download')).toBe('OpenStreetMap');
+		expect(loaderStepName('derived.raster_grid.download')).toBe('Population');
+		expect(isDownloadStep('derived.raster_grid.download')).toBe(true);
+		expect(isDownloadStep('derived.raster_grid.derive')).toBe(false);
 	});
 
 	// A loader added after this table must still produce a readable row, and must
 	// not fall back to printing the provider or the steps.
 	it('falls back to the role in sentence case, never the whole ref', () => {
-		expect(datasetName('derived.air_quality.derive')).toBe('Air quality');
-		expect(datasetName('malformed')).toBe('Malformed');
+		expect(loaderStepName('derived.air_quality.derive')).toBe('Air quality');
+		expect(loaderStepName('malformed')).toBe('Malformed');
 	});
 });
 

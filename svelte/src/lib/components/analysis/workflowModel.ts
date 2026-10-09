@@ -1,8 +1,17 @@
 import type { AnalysisState } from '#lib/api/analysis.js';
+import type { components } from '#lib/api/schema.js';
 import type { WorkflowState } from '#lib/api/workflow.js';
-import type { WorkflowPhaseView } from '#lib/components/workflow/model.js';
+import type { TaskGroup, WorkflowPhaseView } from '#lib/components/workflow/model.js';
 import { activePhase } from '#lib/workflow/phase.js';
-import { datasetName, phaseName, sentenceCase } from '#lib/workflow/vocabulary.js';
+import {
+	LOADER_ORDER,
+	isDownloadStep,
+	loaderRole,
+	loaderStepName,
+	phaseName,
+	sentenceCase,
+	sourceName
+} from '#lib/workflow/vocabulary.js';
 
 type TimelineInput = {
 	workflow: WorkflowState | null;
@@ -30,7 +39,56 @@ function taskLabel(
 	indicatorNames: ReadonlyMap<string, string>
 ): string {
 	if (kind === 'indicator_compute') return indicatorNames.get(nodeRef) ?? sentenceCase(nodeRef);
-	return datasetName(nodeRef);
+	return loaderStepName(nodeRef);
+}
+
+type DetailTask = components['schemas']['TaskSummary'];
+
+/** Where a loader step sits: the boundary first (every download needs it), then
+ *  the source downloads, then the processing steps. */
+function loaderGroup(nodeRef: string): TaskGroup {
+	if (isDownloadStep(nodeRef)) return 'sources';
+	return loaderRole(nodeRef) === 'region' ? 'setup' : 'processing';
+}
+
+/** Run order, not node_ref order: the API sorts by key, which put the
+ *  boundary after the population grid. Unknown roles keep their place at the
+ *  end. */
+function loaderRank(nodeRef: string): number {
+	const rank = LOADER_ORDER.indexOf(loaderRole(nodeRef));
+	return rank === -1 ? LOADER_ORDER.length : rank;
+}
+
+function taskViews(tasks: ReadonlyArray<DetailTask>, indicatorNames: ReadonlyMap<string, string>) {
+	const loaders = tasks.every((task) => task.task_kind === 'loader_step');
+	// A processing step waits on its own source until that download is done.
+	const pendingSources = new Set(
+		tasks
+			.filter((task) => isDownloadStep(task.node_ref) && task.status !== 'succeeded')
+			.map((task) => loaderRole(task.node_ref))
+	);
+	const views = tasks.map((task) => {
+		const role = loaderRole(task.node_ref);
+		const group = loaders && tasks.length ? loaderGroup(task.node_ref) : undefined;
+		return {
+			key: task.task_key,
+			label: taskLabel(task.task_kind, task.node_ref, indicatorNames),
+			status: task.status,
+			kind: task.task_kind,
+			attempt: task.current_attempt_number,
+			startedAt: task.started_at,
+			completedAt: task.completed_at,
+			error: task.error,
+			download: task.download
+				? { bytesDone: task.download.bytes_done, bytesTotal: task.download.bytes_total ?? null }
+				: null,
+			bytesDownloaded: task.performance_json?.counters?.bytes_downloaded ?? null,
+			group,
+			waitingOn: group === 'processing' && pendingSources.has(role) ? sourceName(role) : null,
+			rank: loaders ? loaderRank(task.node_ref) : 0
+		};
+	});
+	return views.sort((a, b) => a.rank - b.rank).map(({ rank: _rank, ...view }) => view);
 }
 
 export function buildAnalysisWorkflowView(input: TimelineInput): AnalysisWorkflowView {
@@ -48,19 +106,7 @@ export function buildAnalysisWorkflowView(input: TimelineInput): AnalysisWorkflo
 		error: phase.error,
 		startedAt: phase.started_at,
 		completedAt: phase.completed_at,
-		tasks: (detailTasks.get(phase.phase_key) ?? []).map((task) => ({
-			key: task.task_key,
-			label: taskLabel(task.task_kind, task.node_ref, input.indicatorNames),
-			status: task.status,
-			kind: task.task_kind,
-			attempt: task.current_attempt_number,
-			startedAt: task.started_at,
-			completedAt: task.completed_at,
-			error: task.error,
-			download: task.download
-				? { bytesDone: task.download.bytes_done, bytesTotal: task.download.bytes_total ?? null }
-				: null
-		}))
+		tasks: taskViews(detailTasks.get(phase.phase_key) ?? [], input.indicatorNames)
 	}));
 	const byKey = new Map(planned.map((phase) => [phase.key, phase]));
 	const prepare = byKey.get('data_preparation') ?? {

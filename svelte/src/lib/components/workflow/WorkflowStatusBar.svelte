@@ -109,7 +109,7 @@
 						>
 							<span class="text-muted-foreground min-w-8 text-xs tabular-nums">
 								{#if phase.tasksTotal}
-									{phase.tasksSucceeded ?? 0}/{phase.tasksTotal}
+									{phase.tasksSucceeded ?? 0} of {phase.tasksTotal}
 								{:else}
 									Active
 								{/if}
@@ -132,7 +132,7 @@
 								 inspector rows use, so the two never disagree. Muted and
 								 responsive-hidden alongside the status word it trails.
 								 Hidden when the row is reporting that there is no output: a
-								 clock beside "Not available" times a build that is gone. -->
+								 clock beside "Unavailable" times a build that is gone. -->
 							<span
 								class="text-muted-foreground/70 hidden text-xs tabular-nums sm:inline"
 								title={runTimes(phase)}

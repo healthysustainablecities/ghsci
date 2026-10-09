@@ -38,7 +38,7 @@ export type WorkflowPhaseView = {
 	action?: WorkflowPhaseAction | null;
 };
 
-type WorkflowTaskView = {
+export type WorkflowTaskView = {
 	key: string;
 	label: string;
 	status: string;
@@ -48,7 +48,17 @@ type WorkflowTaskView = {
 	completedAt?: string | null;
 	error?: string | null;
 	download?: TaskDownloadView | null;
+	/** Bytes the step fetched, from its transfer counters once it ended. */
+	bytesDownloaded?: number | null;
+	/** Where a data-preparation step sits in the panel. */
+	group?: TaskGroup;
+	/** The source a queued step cannot start without, while it is not there. */
+	waitingOn?: string | null;
 };
+
+/** Data preparation reads as three blocks: the boundary every download needs,
+ *  the source downloads (all at once), then the processing steps. */
+export type TaskGroup = 'setup' | 'sources' | 'processing';
 
 /** How much of the source download a task waits on has arrived. `bytesTotal`
  *  is null when the server did not say how big the file is. */
@@ -76,13 +86,76 @@ export function downloadPercent(download: TaskDownloadView): number | null {
 	return Math.min(100, Math.floor((download.bytesDone / download.bytesTotal) * 100));
 }
 
-/** "120 of 385 MB", or "120 MB" when the size is unknown. Decimal megabytes,
+const megabytes = (bytes: number) => `${Math.round(bytes / 1_000_000)} MB`;
+
+/** "120 / 385 MB", or "120 MB" when the size is unknown. Decimal megabytes,
  *  the unit download sites quote. */
 export function downloadAmount(download: TaskDownloadView): string {
-	const mb = (bytes: number) => Math.round(bytes / 1_000_000);
 	return download.bytesTotal
-		? `${mb(download.bytesDone)} of ${mb(download.bytesTotal)} MB`
-		: `${mb(download.bytesDone)} MB`;
+		? `${Math.round(download.bytesDone / 1_000_000)} / ${megabytes(download.bytesTotal)}`
+		: megabytes(download.bytesDone);
+}
+
+export type TaskIcon =
+	| 'done'
+	| 'running'
+	| 'download'
+	| 'queued'
+	| 'waiting'
+	| 'cached'
+	| 'failed'
+	| 'skipped'
+	| 'cancelled';
+
+/** One row of the task list: an icon, the right-aligned status text, and the
+ *  percent for a download bar when one is arriving. */
+export function taskStatus(
+	task: {
+		status: string;
+		group?: TaskGroup;
+		waitingOn?: string | null;
+		download?: TaskDownloadView | null;
+		bytesDownloaded?: number | null;
+		attempt?: number;
+	} & Timed,
+	now: number
+): { icon: TaskIcon; text: string; percent?: number | null } {
+	const arriving = downloadInFlight(task);
+	if (arriving) {
+		const percent = downloadPercent(arriving);
+		const amount = downloadAmount(arriving);
+		return {
+			icon: 'download',
+			text: percent === null ? amount : `${amount} · ${percent}%`,
+			percent
+		};
+	}
+	const duration = runDuration(task, now);
+	const retry = (task.attempt ?? 0) > 1 ? ` · attempt ${task.attempt}` : '';
+	switch (task.status) {
+		case 'running':
+			return { icon: 'running', text: (duration ?? 'Running') + retry };
+		case 'pending':
+		case 'ready':
+			return task.waitingOn
+				? { icon: 'waiting', text: `Waiting on ${task.waitingOn}` }
+				: { icon: 'queued', text: 'Queued' };
+		case 'succeeded': {
+			if (task.group !== 'sources') return { icon: 'done', text: duration ?? 'Completed' };
+			// A download step that fetched nothing found its file already here.
+			const bytes = task.bytesDownloaded || task.download?.bytesTotal || task.download?.bytesDone;
+			if (!bytes) return { icon: 'cached', text: 'Cached' };
+			return { icon: 'done', text: [megabytes(bytes), duration].filter(Boolean).join(' · ') };
+		}
+		case 'failed':
+			return { icon: 'failed', text: ['Stopped', duration].filter(Boolean).join(' · ') };
+		case 'skipped':
+			return { icon: 'skipped', text: 'Skipped' };
+		case 'cancelled':
+			return { icon: 'cancelled', text: 'Cancelled' };
+		default:
+			return { icon: 'queued', text: task.status };
+	}
 }
 
 /** A phase row carries two independent facts — what its last execution did, and
@@ -124,7 +197,7 @@ const OUTPUTLESS = new Set(['unavailable', 'missing']);
  *  A duration answers "how long did this take?", which only means something if
  *  the thing it took that long to make still exists. A phase keeps the
  *  timestamps of whatever ran last even after its output is invalidated, so a
- *  row reading "Not available" would trail the runtime of a build that is no
+ *  row reading "Unavailable" would trail the runtime of a build that is no
  *  longer there — the two halves of the row contradicting each other.
  *
  *  Follows the same axis choice as {@link phaseState}: while a phase is
@@ -136,7 +209,7 @@ export function showsDuration(phase: { status: string; freshness?: string }): bo
 	return !phase.freshness || !OUTPUTLESS.has(phase.freshness);
 }
 
-/** Elapsed run time as `m:ss`, or `h:mm:ss` once it has been going an hour.
+/** Elapsed run time as `7s`, `4m 32s`, or `1h 4m` once it has been going an hour.
  *
  * These phases routinely run for tens of minutes, so the hour field is not
  * hypothetical. Sub-second precision is: the value re-renders once a second.
@@ -149,12 +222,11 @@ export function formatElapsed(startedAt: string | null | undefined, now: number)
 	if (Number.isNaN(start) || Number.isNaN(now)) return null;
 	const total = Math.floor((now - start) / 1000);
 	if (total < 0) return null;
-	const seconds = String(total % 60).padStart(2, '0');
+	const seconds = total % 60;
 	const minutes = Math.floor(total / 60) % 60;
 	const hours = Math.floor(total / 3600);
-	return hours
-		? `${hours}:${String(minutes).padStart(2, '0')}:${seconds}`
-		: `${minutes}:${seconds}`;
+	if (hours) return `${hours}h ${minutes}m`;
+	return minutes ? `${minutes}m ${seconds}s` : `${seconds}s`;
 }
 
 /** Anything the inspector times: a task, or the phase containing it. */
@@ -181,4 +253,25 @@ export function runTimes(run: Timed): string | undefined {
 	if (!started) return undefined;
 	const finished = clock(run.completedAt);
 	return finished ? `Started ${started} · Finished ${finished}` : `Started ${started}`;
+}
+
+const GROUP_TITLES: Record<TaskGroup, string> = {
+	setup: 'Setup',
+	sources: 'Sources',
+	processing: 'Processing'
+};
+
+/** The task list in its blocks, in block order. Tasks without a group (the
+ *  indicators) come back as one untitled block. */
+export function taskGroups(
+	tasks: ReadonlyArray<WorkflowTaskView>
+): { key: string; title: string | null; tasks: WorkflowTaskView[] }[] {
+	if (!tasks.some((task) => task.group)) return [{ key: 'all', title: null, tasks: [...tasks] }];
+	return (Object.keys(GROUP_TITLES) as TaskGroup[])
+		.map((group) => ({
+			key: group,
+			title: GROUP_TITLES[group],
+			tasks: tasks.filter((task) => task.group === group)
+		}))
+		.filter((block) => block.tasks.length);
 }

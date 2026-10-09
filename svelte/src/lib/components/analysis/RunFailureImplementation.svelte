@@ -21,7 +21,7 @@
 		technicalDetails,
 		type FailedStep
 	} from '#lib/api/diagnostics.js';
-	import { roleFromNodeRef, stepLabel } from '#lib/components/layers/pipelineSteps.js';
+	import { loaderStepName, sentenceCase } from '#lib/workflow/vocabulary.js';
 	import { settingsHref } from '#lib/nav/paths.js';
 	import { emailReportUrl } from '#lib/beta/report.js';
 
@@ -71,8 +71,12 @@
 	let rebuildOpen = $state(false);
 	let detailsOpen = $state(false);
 
+	// The step's name as the workflow panel prints it, so the card and the row
+	// it explains agree. An indicator task's node_ref is a bare slug.
 	function stepName(step: FailedStep): string {
-		return stepLabel(roleFromNodeRef(step.node_ref));
+		return step.node_ref.includes('.')
+			? loaderStepName(step.node_ref)
+			: sentenceCase(step.node_ref);
 	}
 
 	function stepMessage(step: FailedStep): string {
@@ -99,7 +103,7 @@
 			{#each shownSteps as f (f.task_id)}
 				<li class="text-xs">
 					{#if !sharedCause}
-						<span class="text-destructive font-medium capitalize">{stepName(f)}</span>
+						<span class="text-destructive font-medium">{stepName(f)}</span>
 					{/if}
 					<span class="text-muted-foreground block break-words">{stepMessage(f)}</span>
 				</li>

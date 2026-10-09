@@ -159,3 +159,13 @@ test('a failure worth repeating points at the run control instead of adding one'
 	await expect.element(page.getByText('Use Run again at the top to try again.')).toBeVisible();
 	await expect.element(page.getByRole('button', { name: 'Run again' })).not.toBeInTheDocument();
 });
+
+test('the card names a step the way the workflow panel does', async () => {
+	await show([
+		{ ...step('legacy_fold_too_large'), task_id: 't1', node_ref: 'derived.network.derive' },
+		{ ...step(null, 'unknown_error'), task_id: 't2', node_ref: 'OpenStreetMap.osm.download' }
+	]);
+
+	await expect.element(page.getByText('Build street network')).toBeVisible();
+	await expect.element(page.getByText('OpenStreetMap', { exact: true })).toBeVisible();
+});

@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 
 import {
 	downloadAmount,
+	taskGroups,
+	taskStatus,
 	downloadInFlight,
 	downloadPercent,
 	formatElapsed,
@@ -19,7 +21,7 @@ describe('phaseState picks one axis and labels from it', () => {
 		expect(phaseState({ status: 'succeeded', freshness: 'current' }).label).toBe('Up to date');
 		expect(phaseState({ status: 'not_started', freshness: 'missing' }).label).toBe('Not run');
 		expect(phaseState({ status: 'not_started', freshness: 'unavailable' }).label).toBe(
-			'Not available'
+			'Unavailable'
 		);
 	});
 
@@ -49,11 +51,11 @@ describe('formatElapsed', () => {
 	const started = '2026-08-04T10:00:00+00:00';
 	const at = (seconds: number) => Date.parse(started) + seconds * 1000;
 
-	it('pads seconds and drops the hour field until there is one', () => {
-		expect(formatElapsed(started, at(7))).toBe('0:07');
-		expect(formatElapsed(started, at(272))).toBe('4:32');
-		expect(formatElapsed(started, at(3600))).toBe('1:00:00');
-		expect(formatElapsed(started, at(3849))).toBe('1:04:09');
+	it('reads as seconds, then minutes and seconds, then hours and minutes', () => {
+		expect(formatElapsed(started, at(7))).toBe('7s');
+		expect(formatElapsed(started, at(272))).toBe('4m 32s');
+		expect(formatElapsed(started, at(3600))).toBe('1h 0m');
+		expect(formatElapsed(started, at(3849))).toBe('1h 4m');
 	});
 
 	// A UTC offset that got dropped would land here as a local-time reading — on
@@ -77,8 +79,8 @@ describe('run timing', () => {
 	const now = Date.parse('2026-08-04T10:03:20+00:00');
 
 	it('counts up while running and freezes at the completion instant', () => {
-		expect(runDuration({ startedAt }, now)).toBe('3:20');
-		expect(runDuration({ startedAt, completedAt }, now)).toBe('1:05');
+		expect(runDuration({ startedAt }, now)).toBe('3m 20s');
+		expect(runDuration({ startedAt, completedAt }, now)).toBe('1m 5s');
 	});
 
 	it('shows nothing for a run that never started, or an unusable end', () => {
@@ -125,7 +127,7 @@ describe('a task download', () => {
 	const half = { bytesDone: 120_400_000, bytesTotal: 384_857_630 };
 
 	it('reads as megabytes of the whole, and a whole percent', () => {
-		expect(downloadAmount(half)).toBe('120 of 385 MB');
+		expect(downloadAmount(half)).toBe('120 / 385 MB');
 		expect(downloadPercent(half)).toBe(31);
 	});
 
@@ -145,5 +147,87 @@ describe('a task download', () => {
 		expect(downloadInFlight({ status: 'running', download: done })).toBeNull();
 		expect(downloadInFlight({ status: 'failed', download: half })).toBeNull();
 		expect(downloadInFlight({ status: 'running' })).toBeNull();
+	});
+});
+
+describe('a task row', () => {
+	const now = Date.parse('2026-10-09T12:33:35+00:00');
+	const at = (iso: string) => `2026-10-09T${iso}+00:00`;
+
+	it('shows a download arriving as bytes and percent, with a bar', () => {
+		const row = taskStatus(
+			{
+				status: 'running',
+				group: 'sources',
+				startedAt: at('12:31:03'),
+				download: { bytesDone: 40_000_000, bytesTotal: 625_011_207 }
+			},
+			now
+		);
+		expect(row).toEqual({ icon: 'download', text: '40 / 625 MB · 6%', percent: 6 });
+	});
+
+	it('names the source a queued step waits on', () => {
+		expect(taskStatus({ status: 'pending', waitingOn: 'Population' }, now)).toEqual({
+			icon: 'waiting',
+			text: 'Waiting on Population'
+		});
+		expect(taskStatus({ status: 'pending' }, now)).toEqual({ icon: 'queued', text: 'Queued' });
+	});
+
+	it('keeps the size and the time of a finished download', () => {
+		const row = taskStatus(
+			{
+				status: 'succeeded',
+				group: 'sources',
+				startedAt: at('12:31:04'),
+				completedAt: at('12:32:44'),
+				bytesDownloaded: 625_011_207
+			},
+			now
+		);
+		expect(row).toEqual({ icon: 'done', text: '625 MB · 1m 40s' });
+	});
+
+	it('calls a download that fetched nothing cached', () => {
+		expect(taskStatus({ status: 'succeeded', group: 'sources' }, now)).toEqual({
+			icon: 'cached',
+			text: 'Cached'
+		});
+	});
+
+	it('gives a finished processing step its time', () => {
+		const row = taskStatus(
+			{
+				status: 'succeeded',
+				group: 'processing',
+				startedAt: at('12:33:09'),
+				completedAt: at('12:33:34')
+			},
+			now
+		);
+		expect(row).toEqual({ icon: 'done', text: '25s' });
+	});
+});
+
+describe('the data-preparation list', () => {
+	it('reads as setup, sources, then processing', () => {
+		const tasks = [
+			{ key: 'b', label: 'Prepare study area', status: 'pending', group: 'processing' as const },
+			{ key: 'a', label: 'OpenStreetMap', status: 'running', group: 'sources' as const },
+			{ key: 'c', label: 'Load boundary', status: 'succeeded', group: 'setup' as const }
+		];
+		expect(
+			taskGroups(tasks).map((block) => [block.title, block.tasks.map((t) => t.label)])
+		).toEqual([
+			['Setup', ['Load boundary']],
+			['Sources', ['OpenStreetMap']],
+			['Processing', ['Prepare study area']]
+		]);
+	});
+
+	it('keeps an ungrouped list (the indicators) as one untitled block', () => {
+		const tasks = [{ key: 'x', label: 'Population density', status: 'running' }];
+		expect(taskGroups(tasks)).toEqual([{ key: 'all', title: null, tasks }]);
 	});
 });
