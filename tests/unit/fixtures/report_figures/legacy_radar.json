@@ -1,0 +1,219 @@
+{
+ "source": "legacy GHSCI 08f9614e Region.access_profile, matplotlib 3.11.1, Las Palmas 2025; parity harness p7_legacy_figure_geometry.py",
+ "languages": {
+  "en": {
+   "labels": [
+    {
+     "text": "Food market\n(69.5%)",
+     "centre": [
+      144.586,
+      110.815
+     ]
+    },
+    {
+     "text": "Convenience\nstore\n(74.8%)",
+     "centre": [
+      37.037,
+      268.119
+     ]
+    },
+    {
+     "text": "Any public\nopen space\n(91.3%)",
+     "centre": [
+      113.72,
+      442.564
+     ]
+    },
+    {
+     "text": "Large public\nopen space\n(1.5 hectares; 53.2%)",
+     "centre": [
+      302.337,
+      469.678
+     ]
+    },
+    {
+     "text": "Public\ntransport\nstop\n(97.3%)",
+     "centre": [
+      425.054,
+      323.897
+     ]
+    },
+    {
+     "text": "Public\ntransport\nwith regular\nservice\n(89.4%)",
+     "centre": [
+      366.169,
+      142.667
+     ]
+    }
+   ],
+   "texts": [
+    {
+     "text": "0%",
+     "centre": [
+      232.441,
+      236.085
+     ]
+    },
+    {
+     "text": "50%",
+     "centre": [
+      232.441,
+      185.872
+     ]
+    },
+    {
+     "text": "100%",
+     "centre": [
+      232.441,
+      135.658
+     ]
+    },
+    {
+     "text": "% of\npopulation\nwith access\nwithin 500m\nto:",
+     "centre": [
+      232.441,
+      286.299
+     ]
+    }
+   ],
+   "dots": [
+    [
+     194.145,
+     209.806
+    ],
+    [
+     142.355,
+     277.918
+    ],
+    [
+     150.46,
+     394.206
+    ],
+    [
+     267.047,
+     377.091
+    ],
+    [
+     366.936,
+     312.552
+    ],
+    [
+     305.466,
+     207.865
+    ]
+   ],
+   "legend": {
+    "text": "Median and interquartile range for 25 cities internationally (Box 1)",
+    "top": 519.772,
+    "centre_x": 232.441
+   }
+  },
+  "es": {
+   "labels": [
+    {
+     "text": "Mercado de\nalimentos\n(69,5 %)",
+     "centre": [
+      144.586,
+      110.815
+     ]
+    },
+    {
+     "text": "Tienda de\nbarrio\n(74,8 %)",
+     "centre": [
+      37.037,
+      268.119
+     ]
+    },
+    {
+     "text": "Cualquier\nespacio\npúblico\nabierto\n(91,3 %)",
+     "centre": [
+      113.72,
+      442.564
+     ]
+    },
+    {
+     "text": "Espacio\npúblico\nabierto\ngrande\n(1,5 hectáreas; 53,2 %)",
+     "centre": [
+      302.337,
+      469.678
+     ]
+    },
+    {
+     "text": "Parada de\ntransporte\npúblico\n(97,3 %)",
+     "centre": [
+      425.054,
+      323.897
+     ]
+    },
+    {
+     "text": "Transporte\npúblico con\nservicio\nregular\n(89,4 %)",
+     "centre": [
+      366.169,
+      142.667
+     ]
+    }
+   ],
+   "texts": [
+    {
+     "text": "0%",
+     "centre": [
+      232.441,
+      236.085
+     ]
+    },
+    {
+     "text": "50%",
+     "centre": [
+      232.441,
+      185.872
+     ]
+    },
+    {
+     "text": "100%",
+     "centre": [
+      232.441,
+      135.658
+     ]
+    },
+    {
+     "text": "% de\npoblación con\nacceso a\nmenos de 500\nm a:",
+     "centre": [
+      232.441,
+      286.299
+     ]
+    }
+   ],
+   "dots": [
+    [
+     194.145,
+     209.806
+    ],
+    [
+     142.355,
+     277.918
+    ],
+    [
+     150.46,
+     394.206
+    ],
+    [
+     267.047,
+     377.091
+    ],
+    [
+     366.936,
+     312.552
+    ],
+    [
+     305.466,
+     207.865
+    ]
+   ],
+   "legend": {
+    "text": "Mediana y rango intercuartil de 25 ciudades a nivel internacional (Recuadro 1)",
+    "top": 519.772,
+    "centre_x": 232.441
+   }
+  }
+ }
+}

@@ -12,12 +12,13 @@ or, for the parity harness, from legacy GHSCI's own results.
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from ghsci.settings.reporting import ReportingConfig
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 _CONFIG = ConfigDict(extra="forbid", frozen=True)
 
@@ -59,6 +60,32 @@ class ReportStats(BaseModel):
     large_open_space: float | None = None
 
 
+AccessDestination = Literal[
+    "food_market",
+    "convenience_store",
+    "any_public_open_space",
+    "large_public_open_space",
+    "public_transport_stop",
+    "public_transport_with_regular_service",
+]
+
+
+class AccessBar(BaseModel):
+    """One bar of the access profile: the share of the population within
+    500 m of a destination, and the 25-city reference it is drawn against
+    (percent, 0-100)."""
+
+    model_config = _CONFIG
+
+    destination: AccessDestination
+    value: float | None
+    """None where the project has no value: drawn as no bar, labelled "not
+    evaluated"."""
+    p25: float
+    p50: float
+    p75: float
+
+
 class ReportContext(BaseModel):
     """Everything the spatial report prints, except its phrases."""
 
@@ -84,10 +111,16 @@ class ReportContext(BaseModel):
     """Legend names of the boundary layers drawn on the study-region map:
     none, or the administrative then the urban boundary."""
     stats: ReportStats = ReportStats()
+    access_profile: list[AccessBar] = Field(default_factory=list)
+    """The six bars of the access profile, in legacy's order (food market,
+    convenience store, any and large public open space, any and frequent
+    public transport); empty draws no profile."""
 
 
 __all__ = [
     "SCHEMA_VERSION",
+    "AccessBar",
+    "AccessDestination",
     "ReportCitations",
     "ReportContext",
     "ReportPicture",

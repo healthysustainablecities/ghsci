@@ -6,6 +6,9 @@ prints them (reference run of global-indicators 08f9614e).
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 import pytest
 
 from ghsci.reports.context import ReportPicture
@@ -136,3 +139,50 @@ def test_a_long_title_moves_the_lines_below_it(monkeypatch: pytest.MonkeyPatch) 
     shifts = build_view(las_palmas_context(), "en")["shifts"]
     assert shifts["1:title_series_line1"] == {"dy": 8}
     assert shifts["1:disclaimer"] == {"dy": 8}
+
+
+RADAR = json.loads(
+    (Path(__file__).parent / "fixtures/report_figures/legacy_radar.json").read_text()
+)["languages"]
+
+
+@pytest.mark.parametrize("tag", ["en", "es"])
+def test_radar_text_is_legacys(tag: str) -> None:
+    figure = build_view(las_palmas_context(), tag)["figures"]["access_profile"]
+    texts = [t["body"] for t in figure["texts"]]
+    legacy = RADAR[tag]
+    assert texts[:6] == [label["text"] for label in legacy["labels"]]
+    # legacy's centre caption ends in an empty line (a trailing "\n")
+    assert texts[-1] == legacy["texts"][-1]["text"].rstrip("\n")
+    assert figure["legend"]["body"] == legacy["legend"]["text"]
+
+
+def test_radar_axis_values_are_localised() -> None:
+    """R-03: legacy prints "0%", "50%", "100%" in every language."""
+    texts = [
+        t["body"]
+        for t in build_view(las_palmas_context(), "es")["figures"]["access_profile"][
+            "texts"
+        ]
+    ]
+    assert texts[6:9] == ["0\xa0%", "50\xa0%", "100\xa0%"]
+
+
+def test_a_missing_share_is_not_evaluated_without_a_number() -> None:
+    """R-20: legacy printed "(not evaluated)" over "(0.0%)"."""
+    context = las_palmas_context()
+    bars = [
+        *context.access_profile[:5],
+        context.access_profile[5].model_copy(update={"value": None}),
+    ]
+    texts = build_view(context.model_copy(update={"access_profile": bars}), "en")[
+        "figures"
+    ]["access_profile"]["texts"]
+    assert (
+        texts[5]["body"] == "Public\ntransport\nwith regular\nservice (not\nevaluated)"
+    )
+
+
+def test_no_access_profile_no_figure() -> None:
+    view = build_view(las_palmas_context(access_profile=[]), "en")
+    assert "access_profile" not in view["figures"]

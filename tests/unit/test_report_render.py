@@ -11,6 +11,7 @@ import io
 import json
 import time
 from pathlib import Path
+from typing import Any
 
 import pypdf
 import pytest
@@ -19,8 +20,9 @@ import typst
 from ghsci.i18n import SHIPPED
 from ghsci.reports import render as R
 from ghsci.reports.context import SCHEMA_VERSION, ReportContext
+from ghsci.reports.figures import report_files
 from ghsci.reports.view import build_view
-from tests._support.reports import DEPLOYMENT_FONTS, las_palmas_context
+from tests._support.reports import DEPLOYMENT_FONTS, las_palmas_context, render
 
 pytestmark = pytest.mark.unit
 
@@ -28,9 +30,7 @@ pytestmark = pytest.mark.unit
 @pytest.fixture(scope="module")
 def pdfs() -> dict[str, bytes]:
     context = las_palmas_context()
-    return {
-        tag: R.render_pdf(build_view(context, tag)) for tag in ("en", "es", "ca", "fa")
-    }
+    return {tag: render(context, tag) for tag in ("en", "es", "ca", "fa")}
 
 
 @pytest.mark.parametrize("tag", ["en", "es", "ca", "fa"])
@@ -45,7 +45,10 @@ def test_twelve_tagged_pages_in_the_reports_language(
     assert len(pdfs[tag]) < 5_000_000
 
 
-def _overflowing(view: dict[str, object]) -> list[str]:
+def _overflowing(view: dict[str, Any]) -> list[str]:
+    """Single-line text elements cut off (figures left out: they are drawn
+    from files this query does not have)."""
+    view = view | {"figures": {}}
     template = Path(R.__file__).with_name("templates") / "spatial"
     found = typst.query(
         str(template / "report.typ"),
@@ -75,18 +78,19 @@ def test_the_text_is_in_the_pdf(pdfs: dict[str, bytes]) -> None:
     page6 = " ".join(reader.pages[5].extract_text().split())
     assert "99.2% of the population in Las Palmas de Gran Canaria" in page6
     assert "Las Palmas de Gran Canaria" in reader.pages[0].extract_text()
+    page7 = " ".join(reader.pages[6].extract_text().split())
+    assert "Food market (69.5%)" in page7  # the access profile's labels are text
     fa = pypdf.PdfReader(io.BytesIO(pdfs["fa"])).pages[0].extract_text()
     assert set("۲۰۲۵") <= set(fa)  # order-free: extractors reorder RTL runs
 
 
 def test_the_same_view_gives_the_same_bytes(pdfs: dict[str, bytes]) -> None:
-    assert R.render_pdf(build_view(las_palmas_context(), "en")) == pdfs["en"]
+    assert render(las_palmas_context(), "en") == pdfs["en"]
 
 
 def test_a_render_is_fast() -> None:
-    view = build_view(las_palmas_context(), "es")
     started = time.perf_counter()
-    R.render_pdf(view)
+    render(las_palmas_context(), "es")
     assert time.perf_counter() - started < 5.0
 
 
@@ -98,9 +102,14 @@ def test_report_files_stay_inside_the_compile_root() -> None:
 
 def test_the_command_line_writes_the_pdf_atomically(tmp_path: Path) -> None:
     view_path = tmp_path / "view.json"
-    view_path.write_text(json.dumps(build_view(las_palmas_context(), "en")))
+    context = las_palmas_context()
+    view_path.write_text(json.dumps(build_view(context, "en")))
+    files = []
+    for relative, data in report_files(context).items():
+        (tmp_path / Path(relative).name).write_bytes(data)
+        files.append(f"{relative}={tmp_path / Path(relative).name}")
     out = tmp_path / "report.pdf"
-    assert R.main([str(view_path), str(out)]) == 0
+    assert R.main([str(view_path), str(out), *files]) == 0
     assert out.read_bytes().startswith(b"%PDF-")
     assert not list(tmp_path.glob("*.partial"))
 
@@ -125,4 +134,4 @@ def test_cjk_needs_the_deployments_fonts(tag: str) -> None:
     """Without the deployment's fonts Typst refuses the PDF rather than print
     empty boxes."""
     with pytest.raises(typst.TypstError, match="could not be displayed"):
-        R.render_pdf(build_view(las_palmas_context(), tag))
+        render(las_palmas_context(), tag)

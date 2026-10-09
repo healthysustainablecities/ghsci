@@ -28,6 +28,8 @@ from typing import Any
 import numpy as np
 import shapely
 
+from ghsci.reports.context import ReportContext
+
 #: matplotlib's default ``MaxNLocator`` steps (``MaxNLocator(nbins)``) and the
 #: ``AutoLocator`` steps a colour bar uses when given no locator.
 MAX_N_LOCATOR_STEPS = (1.0, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0, 6.0, 8.0, 10.0)
@@ -254,6 +256,104 @@ def map_svg(
     return "\n".join(parts) + "\n"
 
 
+#: Points per millimetre. Legacy sizes each figure at twice its millimetre
+#: size (``fpdf2_mm_scale``, ``_utils.py:789-794``) and fpdf2 stretches it into
+#: its page box; the report does the same with the figure's own coordinates.
+PT_PER_MM = 72 / 25.4
+
+#: The access-profile radar (legacy ``Region.access_profile``, ``ghsci.py``
+#: :3529-3729), in points with the origin top left: an 80 x 100 mm figure
+#: doubled; polar axes square in matplotlib's default subplot box (left 0.125,
+#: right 0.9, bottom 0.11, top 0.88) and centred in it; the radial axis runs
+#: from -50 (the centre) to 125 (the rim); 0 points up 0.6 pi from east.
+ACCESS_PROFILE_SVG = "figures/access-profile.svg"
+RADAR_WIDTH = 2 * 80 * PT_PER_MM
+RADAR_HEIGHT = 2 * 100 * PT_PER_MM
+RADAR_RADIUS = 0.775 * RADAR_WIDTH / 2
+RADAR_CENTRE = (0.5125 * RADAR_WIDTH, (1 - 0.495) * RADAR_HEIGHT)
+RADAR_ANGLES = tuple(
+    float(a) for a in np.linspace(0.15, 2 * np.pi - 0.05, 6, endpoint=False)
+)
+#: How far beyond the rim matplotlib centres a bar's label (its tick pad of
+#: 10 pt and the polar axis's own offset; measured on legacy's figure, P7).
+RADAR_LABEL_GAP = 20.5
+_RADAR_BAR_WIDTH = 0.52
+_RADAR_DOT_RADIUS = math.sqrt(60) / 2  # scatter s=60: a 7.75 pt wide marker
+_GREY12 = "#1f1f1f"
+
+
+def radar_point(theta: float, r: float) -> tuple[float, float]:
+    """Where value ``r`` of the radial axis lies on the spoke at ``theta``."""
+    distance = (r + 50) / 175 * RADAR_RADIUS
+    return _polar(theta, distance)
+
+
+def radar_label_anchor(theta: float) -> tuple[float, float]:
+    """The centre of the label of the bar at ``theta``."""
+    return _polar(theta, RADAR_RADIUS + RADAR_LABEL_GAP)
+
+
+def _polar(theta: float, distance: float) -> tuple[float, float]:
+    phi = theta + 0.6 * math.pi
+    cx, cy = RADAR_CENTRE
+    return (cx + distance * math.cos(phi), cy - distance * math.sin(phi))
+
+
+def access_profile_svg(bars: Sequence[tuple[float | None, float, float, float]]) -> str:
+    """The radar's shapes, text-free: grid circles at 0, 25, 50, 75 and 100;
+    one bar per ``(value, p25, p50, p75)`` from 0 to the value in its batlow
+    colour at 90% opacity (none for a missing value); the 25-city
+    interquartile range as a line and the median as a dot."""
+    if len(bars) != len(RADAR_ANGLES):
+        raise ValueError(f"the radar has {len(RADAR_ANGLES)} bars, not {len(bars)}")
+    cx, cy = RADAR_CENTRE
+    parts = [
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {_n(RADAR_WIDTH)} '
+        f'{_n(RADAR_HEIGHT)}" width="{_n(RADAR_WIDTH)}pt" height="{_n(RADAR_HEIGHT)}pt">'
+    ]
+    for r in (0, 25, 50, 75, 100):
+        parts.append(
+            f'<circle cx="{_n(cx)}" cy="{_n(cy)}" r="{_n((r + 50) / 175 * RADAR_RADIUS)}" '
+            'fill="none" stroke="#b0b0b0" stroke-width="0.8"/>'
+        )
+    for theta, (value, *_) in zip(RADAR_ANGLES, bars, strict=True):
+        if value is None or value <= 0:
+            continue
+        edge = np.linspace(
+            theta - _RADAR_BAR_WIDTH / 2, theta + _RADAR_BAR_WIDTH / 2, 101
+        )
+        ring = [radar_point(t, value) for t in edge] + [
+            radar_point(t, 0) for t in edge[::-1]
+        ]
+        parts.append(
+            f'<path fill="{batlow_hex(value, 0, 100)}" fill-opacity="0.9" '
+            f'd="{_path(shapely.Polygon(ring))}"/>'
+        )
+    for theta, (_, p25, p50, p75) in zip(RADAR_ANGLES, bars, strict=True):
+        (x1, y1), (x2, y2) = radar_point(theta, p25), radar_point(theta, p75)
+        parts.append(
+            f'<path fill="none" stroke="{_GREY12}" stroke-width="1.5" '
+            f'd="M{_n(x1)} {_n(y1)}L{_n(x2)} {_n(y2)}"/>'
+        )
+        x, y = radar_point(theta, p50)
+        parts.append(
+            f'<circle cx="{_n(x)}" cy="{_n(y)}" r="{_n(_RADAR_DOT_RADIUS)}" '
+            f'fill="{_GREY12}" stroke="{_GREY12}" stroke-width="1"/>'
+        )
+    parts.append("</svg>")
+    return "\n".join(parts) + "\n"
+
+
+def report_files(context: ReportContext) -> dict[str, bytes]:
+    """The report's figure files, the same in every language, by their path
+    in the compile root (``render_pdf(..., files=...)``)."""
+    files: dict[str, bytes] = {}
+    if context.access_profile:
+        bars = [(b.value, b.p25, b.p50, b.p75) for b in context.access_profile]
+        files[ACCESS_PROFILE_SVG] = access_profile_svg(bars).encode()
+    return files
+
+
 def _n(value: float) -> str:
     """A coordinate on the 0.1 grid, without a trailing ".0"."""
     text = f"{round(value / SVG_GRID) * SVG_GRID:.1f}"
@@ -278,9 +378,18 @@ def _path(geometry: Any) -> str:
 
 
 __all__ = [
+    "ACCESS_PROFILE_SVG",
     "AUTO_LOCATOR_STEPS",
     "MAX_N_LOCATOR_STEPS",
+    "PT_PER_MM",
+    "RADAR_ANGLES",
+    "RADAR_CENTRE",
+    "RADAR_HEIGHT",
+    "RADAR_LABEL_GAP",
+    "RADAR_RADIUS",
+    "RADAR_WIDTH",
     "SVG_GRID",
+    "access_profile_svg",
     "batlow",
     "batlow_hex",
     "colour_index",
@@ -288,6 +397,9 @@ __all__ = [
     "eng_mantissa",
     "map_svg",
     "max_n_locator",
+    "radar_label_anchor",
+    "radar_point",
+    "report_files",
     "scale_bar",
     "study_region_extent",
     "tick_space",

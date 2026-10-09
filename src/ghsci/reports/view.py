@@ -11,11 +11,15 @@ it (``ghsci.py`` ``get_phrases`` :2980-3148, ``get_citations`` :3732-3782;
 - R-04: a context heading whose text is empty is not printed;
 - R-08: no double full stop after an author list that ends in one;
 - R-13: the PDF's title is in the report's language;
-- R-15: the credits' year is the year the results were published.
+- R-15: the credits' year is the year the results were published;
+- R-20: a destination the project has no value for is labelled "not
+  evaluated" in the access profile without a "0.0%" beside it.
 """
 
 from __future__ import annotations
 
+import math
+import textwrap
 from functools import cache
 from importlib import resources
 from typing import Any
@@ -23,6 +27,7 @@ from typing import Any
 import yaml
 
 from ghsci.i18n import Catalogue
+from ghsci.reports import figures as F
 from ghsci.reports.context import ReportContext, ReportPicture
 
 TEMPLATE = "spatial"
@@ -94,7 +99,9 @@ _RTL_SHIFTS: dict[str, dict[str, float]] = {
 _ASSETS = "assets/"
 
 #: Font stacks by script: the page font first, then fallbacks for text in
-#: another script (a Latin city name in a Persian report).
+#: another script (a Latin city name in a Persian report). Page text is set
+#: in DejaVu Sans Condensed; figure text in regular DejaVu Sans, as legacy's
+#: matplotlib draws it (``report.typ`` picks the width).
 FONT_STACKS: dict[str, list[str]] = {
     "Latn": ["DejaVu Sans", "Vazirmatn"],
     "Arab": ["Vazirmatn", "DejaVu Sans"],
@@ -182,6 +189,10 @@ def build_view(context: ReportContext, tag: str) -> dict[str, Any]:
         texts[credit] = picture.credit
         hidden.append(alt_element)
 
+    figures: dict[str, Any] = {}
+    if context.access_profile:
+        figures["access_profile"] = _access_profile(cat, context, city)
+
     shifts: dict[str, dict[str, float]] = {}
     if len(title_line2) > 70:  # check_and_update_report_title_layout :2370-2384
         shifts |= {"1:title_series_line1": {"dy": 8}, "1:disclaimer": {"dy": 8}}
@@ -204,10 +215,78 @@ def build_view(context: ReportContext, tag: str) -> dict[str, Any]:
         "keep_words": _script(cat) == "Latn",
         "texts": {name: text for name, text in texts.items() if text is not None},
         "images": images,
+        "figures": figures,
         "hidden": hidden,
         "shifts": shifts,
         "timestamp": int(context.created_at.timestamp()),
     }
+
+
+def _access_profile(
+    cat: Catalogue, context: ReportContext, city: str
+) -> dict[str, Any]:
+    """The radar's text, placed on its figure (legacy ``Region.access_profile``,
+    ``ghsci.py`` :3529-3729): each bar's label wrapped at 12 characters with its
+    share, the axis values, the caption at the centre and the 25-city legend."""
+    texts = []
+    for theta, bar in zip(F.RADAR_ANGLES, context.access_profile, strict=True):
+        key: str = bar.destination
+        if bar.value is None and f"{key}_not_evaluated" in cat.messages:
+            key = f"{key}_not_evaluated"
+        label = "\n".join(textwrap.wrap(cat.t(key), 12, break_long_words=False))
+        if bar.destination == "large_public_open_space":
+            label += f"\n({cat.unit(1.5, 'area-hectare', 'long')})"
+        if bar.value is not None:  # R-20
+            share = cat.percent_pattern(bar.value)
+            label = (
+                f"{label[:-1]}; {share})"
+                if label.endswith(")")
+                else f"{label}\n({share})"
+            )
+        texts.append(_placed(label, F.radar_label_anchor(theta)))
+    for r in (0, 50, 100):  # localised; legacy hard-codes "0%" etc. (R-03)
+        texts.append(
+            _placed(cat.percent(r, 0), F.radar_point(-0.1 * math.pi, r), backdrop=True)
+        )
+    centre = cat.t("population_with_access_within_500m_to", city_name=city)
+    texts.append(
+        _placed(_rewrap(cat, centre, 13), F.radar_point(F.RADAR_ANGLES[0], -50))
+    )
+    cx, cy = F.RADAR_CENTRE
+    return {
+        "src": F.ACCESS_PROFILE_SVG,
+        "size": [F.RADAR_WIDTH, F.RADAR_HEIGHT],
+        "alt": cat.t("access_profile_text"),
+        "texts": texts,
+        # matplotlib's legend, upper centre at (0.5, -0.15) of the axes, 5 pt
+        # (its border pad) below that point
+        "legend": {
+            "body": _rewrap(cat, cat.t("25_city_comparison"), 80),
+            "x": cx,
+            "y": cy + 1.3 * F.RADAR_RADIUS + 5,
+            "size": 10,
+        },
+    }
+
+
+def _placed(
+    body: str, at: tuple[float, float], size: float = 10, backdrop: bool = False
+) -> dict[str, Any]:
+    """A figure text centred on ``at`` (figure points, origin top left)."""
+    return {"body": body, "x": at[0], "y": at[1], "size": size, "backdrop": backdrop}
+
+
+def _rewrap(cat: Catalogue, text: str, width: int) -> str:
+    """Legacy's ``mpl_text(..., wrap_width, rewrap=True)``: line breaks become
+    spaces and the text is wrapped again, never inside a word (nor at a hyphen
+    in a right-to-left language)."""
+    lines = textwrap.wrap(
+        text,
+        width,
+        break_long_words=False,
+        break_on_hyphens=cat.direction != "rtl",
+    )
+    return "\n".join(lines)
 
 
 def _script(cat: Catalogue) -> str:

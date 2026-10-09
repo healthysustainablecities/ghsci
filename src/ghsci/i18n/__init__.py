@@ -12,6 +12,7 @@ Babel's CLDR data, never by hand.
 
 from __future__ import annotations
 
+import copy
 import json
 import re
 from collections.abc import Mapping
@@ -21,7 +22,7 @@ from typing import Any, Literal
 
 from babel import Locale
 from babel.core import get_global
-from babel.numbers import format_decimal
+from babel.numbers import format_decimal, format_percent
 from babel.units import format_unit
 
 BASE_LOCALE = "en"
@@ -144,6 +145,21 @@ class Catalogue:
         )
         return self._digits(
             format_unit(text, "percent", length="short", locale=self.locale)
+        )
+
+    def percent_pattern(self, value_0_100: float) -> str:
+        """A 0-100 value with the locale's own percent pattern and one decimal,
+        as legacy's access-profile labels print it (``ghsci.py`` :3638-3650):
+        "69.5%", "69,5 %", "%69,5"."""
+        pattern = copy.copy(self.locale.percent_formats[None])
+        pattern.frac_prec = (1, 1)
+        return self._digits(
+            format_percent(
+                value_0_100 / 100,
+                format=pattern,
+                locale=self.locale,
+                numbering_system="default",
+            )
         )
 
     def unit(

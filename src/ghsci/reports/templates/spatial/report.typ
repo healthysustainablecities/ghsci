@@ -8,6 +8,7 @@
 // Input: sys.inputs.view, a JSON view model built by ghsci.reports.view:
 //   lang, region, dir, fonts, title, author, keywords, keep_words,
 //   texts {element name: string}, images {"page:name" or name: {src, alt}},
+//   figures {name: {src, size, alt, texts, legend}} (see figure-element),
 //   hidden [element names], shifts {"page:name" or "name": {dx, dy} in mm}.
 // Strings are inserted as text, never evaluated as markup.
 
@@ -16,13 +17,18 @@
 
 #set document(title: view.title, author: view.author, keywords: view.keywords)
 #set page(width: 210mm, height: 297mm, margin: 0pt)
+// Page text is DejaVu Sans Condensed, as in legacy; figure text sets 100%.
 #set text(
   font: view.fonts,
+  stretch: 87.5%,
   fallback: false,
   lang: view.lang,
   region: view.region,
   dir: if view.dir == "rtl" { rtl } else { ltr },
   hyphenate: false,
+  // fpdf2 has no hanging punctuation; Typst's also misplaces the space after
+  // a boxed word that ends in a comma in right-aligned text
+  overhang: false,
 )
 #set par(linebreaks: "simple", justify: false)
 
@@ -70,9 +76,10 @@
       place(top + left, dx: x, dy: y, pdf.artifact(rect(width: w, height: shown * h, fill: colour(e.bg))))
     }
     let content = if e.multiline { inner } else {
-      // first line only: everything below it is clipped away
-      block(width: w - 2mm, height: 0.5 * h + 0.3 * size + 0.35 * size, clip: true,
-        move(dy: 0.5 * h + 0.3 * size, inner))
+      // first line only: everything below it is clipped away; the clip
+      // starts an em above the box, so accents over capitals are kept
+      move(dy: -size, block(width: w - 2mm, height: size + 0.5 * h + 0.3 * size + 0.35 * size,
+        clip: true, move(dy: size + 0.5 * h + 0.3 * size, inner)))
     }
     let baseline = if e.multiline { 0.5 * h + 0.3 * size } else { 0pt }
     place(top + left, dx: x + 1mm, dy: y + baseline, if e.at("link", default: none) != none {
@@ -88,6 +95,57 @@
 } else { body }
 
 #let stroke-width(size) = if size == 0 { 0.1pt } else { size * 1mm }
+
+// Figure text, centred on its point as matplotlib's ha/va "center" does, lines
+// 1.2 em apart; a backdrop is matplotlib's white box at 40% (pad 0.15 em).
+#let anchored(t) = context {
+  let lines = box(align(center, text(size: t.size * 1pt, par(leading: 0.2em, t.body))))
+  let body = if t.backdrop {
+    box(fill: white.transparentize(60%), inset: 0.15pt * t.size, lines)
+  } else { lines }
+  let m = measure(body)
+  place(top + left, dx: t.x * 1pt - m.width / 2, dy: t.y * 1pt - m.height / 2, body)
+}
+
+// matplotlib's legend for the 25-city reference: a framed row, the marker (a
+// line with the median dot) then the text, hung from its top centre.
+#let legend(l) = context {
+  let body = box(
+    fill: white.transparentize(20%), stroke: 1pt + luma(204), radius: 2pt, inset: 4pt,
+    stack(dir: ltr, spacing: 8pt,
+      box(width: 20pt, height: 1em, pdf.artifact({
+        place(left + horizon, line(length: 20pt, stroke: 1.5pt + rgb("#1f1f1f")))
+        place(center + horizon, circle(radius: 4.373pt, fill: rgb("#1f1f1f")))
+      })),
+      text(size: l.size * 1pt, l.body),
+    ),
+  )
+  place(top + left, dx: l.x * 1pt - measure(body).width / 2, dy: l.y * 1pt, body)
+}
+
+// A figure. Legacy draws it with matplotlib at twice its size and fpdf2
+// stretches the picture into the element's box; here its shapes (a text-free
+// SVG) and its text are laid out in the figure's own points, then stretched
+// into the box the same way.
+#let figure-element(e, fig, dx, dy) = {
+  let (x1, y1, x2, y2) = e.box
+  let (w, h) = fig.size
+  let drawing = block(width: w * 1pt, height: h * 1pt, {
+    // matplotlib's line box: the ascent of "l" and descent of "p" (DejaVu
+    // Sans: 0.76 and 0.24 em), lines 1.2 em apart
+    set text(stretch: 100%, top-edge: 0.76em, bottom-edge: -0.24em)
+    place(top + left, image(fig.src, width: 100%, height: 100%, fit: "stretch", alt: fig.alt))
+    for t in fig.texts { anchored(t) }
+    if fig.at("legend", default: none) != none { legend(fig.legend) }
+  })
+  place(top + left, dx: x1 * 1mm + dx, dy: y1 * 1mm + dy, scale(
+    x: (x2 - x1) * 1mm / (w * 1pt) * 100%,
+    y: (y2 - y1) * 1mm / (h * 1pt) * 100%,
+    origin: top + left,
+    reflow: true,
+    drawing,
+  ))
+}
 
 #let element(e) = {
   if e.name in view.hidden { return }
@@ -113,6 +171,8 @@
       end: (x2 * 1mm + dx, y2 * 1mm + dy),
       stroke: stroke-width(e.size) + colour(e.fg),
     )))
+  } else if e.type == "I" and e.name in view.figures {
+    figure-element(e, view.figures.at(e.name), dx, dy)
   } else if e.type == "I" {
     let source = view.images.at(str(e.page) + ":" + e.name, default: view.images.at(e.name, default: none))
     if source == none { return }

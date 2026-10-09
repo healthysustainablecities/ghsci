@@ -10,9 +10,7 @@ import pypdf
 import pytest
 
 from ghsci.i18n import SHIPPED
-from ghsci.reports.render import render_pdf
-from ghsci.reports.view import build_view
-from tests._support.reports import DEPLOYMENT_FONTS, las_palmas_context
+from tests._support.reports import DEPLOYMENT_FONTS, las_palmas_context, render
 
 pytestmark = pytest.mark.reports
 
@@ -51,7 +49,7 @@ def pdfs(tmp_path_factory: pytest.TempPathFactory) -> list[Path]:
     paths = []
     for tag in sorted(set(SHIPPED) - DEPLOYMENT_FONTS):
         path = out / f"spatial.{tag}.pdf"
-        path.write_bytes(render_pdf(build_view(context, tag)))
+        path.write_bytes(render(context, tag))
         paths.append(path)
     return paths
 

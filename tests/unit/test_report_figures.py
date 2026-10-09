@@ -129,3 +129,40 @@ def test_map_svg_is_deterministic_and_merges_colours() -> None:
     assert one.count('fill-opacity="0.7"') == 4  # one path per colour
     assert 'viewBox="0 0 200 150"' in one
     assert "<text" not in one
+
+
+RADAR = json.loads(
+    (Path(__file__).parent / "fixtures/report_figures/legacy_radar.json").read_text()
+)["languages"]
+_P50 = (35.18, 40.09, 84.94, 46.75, 86.45, 56.71)
+
+
+def test_radar_marks_sit_where_legacy_draws_them() -> None:
+    """Medians, bar labels and axis values on legacy's figure (points, within
+    0.05 pt)."""
+    legacy = RADAR["en"]
+    for theta, p50, dot in zip(F.RADAR_ANGLES, _P50, legacy["dots"], strict=True):
+        assert F.radar_point(theta, p50) == pytest.approx(dot, abs=0.05)
+    for theta, label in zip(F.RADAR_ANGLES, legacy["labels"], strict=True):
+        assert F.radar_label_anchor(theta) == pytest.approx(label["centre"], abs=0.05)
+    axis = {t["text"]: t["centre"] for t in legacy["texts"]}
+    for r in (0, 50, 100):
+        assert F.radar_point(-0.1 * math.pi, r) == pytest.approx(
+            axis[f"{r}%"], abs=0.05
+        )
+    cx, cy = F.RADAR_CENTRE
+    assert cy + 1.3 * F.RADAR_RADIUS + 5 == pytest.approx(
+        legacy["legend"]["top"], abs=0.05
+    )
+    assert cx == pytest.approx(legacy["legend"]["centre_x"], abs=0.05)
+
+
+def test_access_profile_svg() -> None:
+    bars = [(v, 10.0, 20.0, 30.0) for v in (69.54, 74.85, 91.31, None, 97.33, 0.0)]
+    svg = F.access_profile_svg(bars)
+    assert svg == F.access_profile_svg(bars)
+    assert svg.count('fill-opacity="0.9"') == 4  # no bar for None or 0
+    assert svg.count("<circle") == 5 + 6  # grid, then the medians
+    assert f'fill="{F.batlow_hex(69.54, 0, 100)}"' in svg
+    with pytest.raises(ValueError, match="6 bars"):
+        F.access_profile_svg(bars[:5])

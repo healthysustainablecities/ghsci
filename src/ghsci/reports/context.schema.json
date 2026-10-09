@@ -1,5 +1,55 @@
 {
   "$defs": {
+    "AccessBar": {
+      "additionalProperties": false,
+      "description": "One bar of the access profile: the share of the population within\n500 m of a destination, and the 25-city reference it is drawn against\n(percent, 0-100).",
+      "properties": {
+        "destination": {
+          "enum": [
+            "food_market",
+            "convenience_store",
+            "any_public_open_space",
+            "large_public_open_space",
+            "public_transport_stop",
+            "public_transport_with_regular_service"
+          ],
+          "title": "Destination",
+          "type": "string"
+        },
+        "p25": {
+          "title": "P25",
+          "type": "number"
+        },
+        "p50": {
+          "title": "P50",
+          "type": "number"
+        },
+        "p75": {
+          "title": "P75",
+          "type": "number"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Value"
+        }
+      },
+      "required": [
+        "destination",
+        "value",
+        "p25",
+        "p50",
+        "p75"
+      ],
+      "title": "AccessBar",
+      "type": "object"
+    },
     "BoundaryLayer": {
       "additionalProperties": false,
       "description": "A boundary drawn on the report's study-region map for context only. It\nnever feeds the analysis.",
@@ -402,6 +452,13 @@
   "additionalProperties": false,
   "description": "Everything the spatial report prints, except its phrases.",
   "properties": {
+    "access_profile": {
+      "items": {
+        "$ref": "#/$defs/AccessBar"
+      },
+      "title": "Access Profile",
+      "type": "array"
+    },
     "authors": {
       "default": [],
       "items": {
@@ -477,7 +534,7 @@
       "$ref": "#/$defs/ReportingConfig"
     },
     "schema_version": {
-      "default": 1,
+      "default": 2,
       "title": "Schema Version",
       "type": "integer"
     },

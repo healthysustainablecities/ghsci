@@ -25,8 +25,9 @@ box that has neither.
 
 1. **Typst renders.** The pinned `typst` PyPI binding compiles
    `templates/spatial/report.typ` into one PDF that claims PDF/UA-1 and
-   PDF/A-2a. Fonts are shipped files only (DejaVu Sans Condensed as legacy,
-   Vazirmatn for Persian), system fonts are ignored, the PDF date is the data
+   PDF/A-2a. Fonts are shipped files only (DejaVu Sans Condensed for page
+   text and DejaVu Sans for figure text, as legacy; Vazirmatn for Persian),
+   system fonts are ignored, the PDF date is the data
    generation's, and the template imports no packages, so the same input gives
    the same bytes anywhere. The compile root is a fresh temporary directory:
    Typst cannot read outside it.
