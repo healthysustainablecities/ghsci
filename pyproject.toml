@@ -166,6 +166,11 @@ test = [
     # failed the moment CI ran anywhere else ("uv: command not found").
     "uv>=0.9",
     "import-linter>=2.0,<3",
+    # ci.yml's deploy-config linters, here rather than pip-installed in the job:
+    # hash-checked like every other install, and Dependabot proposes each upgrade
+    # in a PR of its own, the one place a linter going red is about the diff.
+    "shellcheck-py>=0.11",
+    "zizmor>=1.30",
     "types-PyYAML>=6.0.12",
     "types-shapely>=2.1.0",            # shapely ships no py.typed marker
     "types-networkx>=3.6.1",           # networkx ships no py.typed marker

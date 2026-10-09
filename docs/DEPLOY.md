@@ -488,15 +488,18 @@ last `<sha> <phase>`. A killed deploy is retried once, and its admission marker
 and stopped watchdog are repaired on the next run.
 ## Red means an issue (`ops-status.yml`)
 
-Every 15 minutes `ops-status.yml` keeps one `[ops] <what> is red` issue, label
-`ops-alert`, for each of these:
+`ops-status.yml` keeps one `[ops] <what> is red` issue, label `ops-alert`, for
+each of these:
 - the newest finished `main` CI run;
-- the newest scheduled `nightly`, `network-smoke` and `frontend-qualification` runs;
+- the newest `nightly`, `network-smoke` and `frontend-qualification` runs on `main`,
+  scheduled or started by hand (a manual re-run that proves a fix closes the alert);
 - the deploy: is the public `/api/v1/health` `code_version` the `production`
   commit, 30 minutes after it was promoted?
 
-It opens the issue when the thing goes red, comments when the evidence changes,
-and closes it when it is green again. It is the only workflow allowed to write
+It runs whenever one of those workflows finishes on `main`, and every 15 minutes
+for the deploy check (GitHub delays and drops scheduled runs under load, so the
+schedule alone fired a few times a day). It opens the issue when the thing goes
+red, comments when the evidence changes, and closes it when it is green again. It is the only workflow allowed to write
 issues. It runs on the CI runners on this box, so it cannot report the box
 itself being down.
 

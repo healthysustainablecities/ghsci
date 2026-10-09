@@ -174,8 +174,10 @@ test-all: test-pre-merge test-e2e
 # --- quality gates ----------------------------------------------------------
 
 lint:
-	$(PY) -m ruff check src/ tests/
-	$(PY) -m ruff format --check src/ tests/
+	@# Every Python tree, not only the package and its tests: scripts/, bench/ and
+	@# deploy/ carry Python that CI runs too.
+	$(PY) -m ruff check src tests scripts bench deploy
+	$(PY) -m ruff format --check src tests scripts bench deploy
 	@# The import-layering contracts ([tool.importlinter] in pyproject.toml):
 	@# nothing below the delivery layer imports ghsci.api, and storage never
 	@# imports the workflow engine.

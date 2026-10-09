@@ -24,3 +24,12 @@ rules:
   github-env:
     ignore:
       - action.yml
+
+  # ops-status runs on workflow_run so a red main alerts when it happens rather
+  # than at the next (much delayed) scheduled tick. The trigger's danger is a
+  # privileged run consuming the triggering run's code or artifacts; ops-status
+  # does neither: no checkout, no artifact download, only run conclusions read
+  # through the API.
+  dangerous-triggers:
+    ignore:
+      - ops-status.yml
