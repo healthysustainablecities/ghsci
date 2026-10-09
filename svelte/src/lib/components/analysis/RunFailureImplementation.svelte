@@ -5,10 +5,12 @@
 	// this was the single most damaging thing a naive merge of the three routes
 	// would have deleted, because it lived on only one of them.
 	//
-	// One title, one explanation, one primary action. The raw exception is NEVER
+	// One title, one explanation, one way forward. The raw exception is NEVER
 	// rendered up front — it lives in the collapsed technical panel, because a
 	// DuckDB stack message beside a Retry button told users nothing and invited an
-	// action that could not work.
+	// action that could not work. Running again is not offered here: the workflow
+	// bar's run control is the one place a run starts, so this card says when to
+	// use it instead of adding a second button that does the same thing.
 	import { RotateCw } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { ConfirmDialog } from '#lib/components/ui/confirm-dialog/index.js';
@@ -27,7 +29,6 @@
 		projectId,
 		runId,
 		fallbackError = null,
-		onRetry,
 		onRebuild,
 		rebuilding = false
 	}: {
@@ -36,7 +37,6 @@
 		runId: string | null;
 		/** Used when the run produced no per-step diagnostics. */
 		fallbackError?: string | null;
-		onRetry: () => void;
 		/** Destructive: deletes built data + run history, then rebuilds. */
 		onRebuild: () => void;
 		rebuilding?: boolean;
@@ -109,12 +109,10 @@
 		<p class="text-muted-foreground max-w-md text-xs">{summaryFailure}</p>
 	{/if}
 
+	{#if showRetry}
+		<p class="text-muted-foreground max-w-md text-xs">Use Run again at the top to try again.</p>
+	{/if}
 	<div class="flex items-center gap-3">
-		{#if showRetry}
-			<Button size="sm" onclick={onRetry} class="gap-1.5">
-				<RotateCw class="size-3.5" /> Run again
-			</Button>
-		{/if}
 		{#if showRebuild}
 			<Button
 				size="sm"

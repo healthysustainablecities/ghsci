@@ -1,7 +1,7 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
 	import { TriangleAlert, X } from '@lucide/svelte';
-	import { Button, buttonVariants } from '#lib/components/ui/button/index.js';
+	import { buttonVariants } from '#lib/components/ui/button/index.js';
 	import { Progress } from '#lib/components/ui/progress/index.js';
 	import { cn } from '#lib/utils.js';
 	import { conditionDotClass, conditionTextClass } from '#lib/components/ui/status-pill/index.js';
@@ -13,18 +13,14 @@
 		title = 'Workflow',
 		summary,
 		phases,
-		busy = false,
 		onClose,
-		onPhaseAction,
 		children
 	}: {
 		open: boolean;
 		title?: string;
 		summary: string;
 		phases: ReadonlyArray<WorkflowPhaseView>;
-		busy?: boolean;
 		onClose: () => void;
-		onPhaseAction?: (phaseKey: string) => void | Promise<void>;
 		/** Rendered above the phase list. The caller owns whatever needs project
 		 *  context — failure diagnostics, say — so this component stays
 		 *  presentational and never learns about projects or run ids. */
@@ -51,11 +47,6 @@
 		const tick = setInterval(() => (now = Date.now()), 1000);
 		return () => clearInterval(tick);
 	});
-
-	function runPhaseAction(phase: WorkflowPhaseView) {
-		if (!phase.action || phase.action.disabled || busy || !onPhaseAction) return;
-		void onPhaseAction(phase.key);
-	}
 
 	function handleKeydown(event: KeyboardEvent) {
 		if (open && event.key === 'Escape') onClose();
@@ -99,36 +90,26 @@
 					{@const state = phaseState(phase)}
 					{@const elapsed = runDuration(phase, now)}
 					<li class="relative rounded-lg border px-3 py-2.5">
-						<div class="flex items-start justify-between gap-3">
-							<div class="flex min-w-0 items-start gap-2.5">
-								<div class="flex flex-col items-center pt-1">
-									<span class={`size-2.5 rounded-full ${conditionDotClass(state.condition)}`}
-									></span>
-									{#if index < phases.length - 1}
-										<span class="bg-border mt-1 h-5 w-px"></span>
-									{/if}
-								</div>
-								<div class="min-w-0">
-									<p class="text-sm font-medium">{phase.label}</p>
-									<!-- One line, one axis. It used to print the run status AND
+						<!-- No run button per row: the workflow bar's menu is the one place a
+							 run starts, so a stopped run never offers three buttons that look
+							 different and do overlapping things. -->
+						<div class="flex min-w-0 items-start gap-2.5">
+							<div class="flex flex-col items-center pt-1">
+								<span class={`size-2.5 rounded-full ${conditionDotClass(state.condition)}`}></span>
+								{#if index < phases.length - 1}
+									<span class="bg-border mt-1 h-5 w-px"></span>
+								{/if}
+							</div>
+							<div class="min-w-0">
+								<p class="text-sm font-medium">{phase.label}</p>
+								<!-- One line, one axis. It used to print the run status AND
 										 "· Output {raw enum}" beside it — two vocabularies, one of
 										 them not even translated. `phaseState` picks the axis that
 										 matters for this row. -->
-									<p class={`text-xs ${conditionTextClass(state.condition)}`}>
-										{state.label}
-									</p>
-								</div>
+								<p class={`text-xs ${conditionTextClass(state.condition)}`}>
+									{state.label}
+								</p>
 							</div>
-							{#if phase.action}
-								<Button
-									variant="outline"
-									size="sm"
-									class="h-8 shrink-0 text-sm"
-									disabled={busy || phase.action.disabled}
-									title={phase.action.title}
-									onclick={() => runPhaseAction(phase)}>{phase.action.label}</Button
-								>
-							{/if}
 						</div>
 
 						{#if phase.status === 'running' || phase.status === 'ready'}

@@ -11,7 +11,8 @@ import {
 type WorkflowPhaseAction = {
 	label: string;
 	disabled?: boolean;
-	title?: string;
+	/** What running only this phase does, printed under it in the run menu. */
+	hint?: string;
 };
 
 export type WorkflowBarAction = {
