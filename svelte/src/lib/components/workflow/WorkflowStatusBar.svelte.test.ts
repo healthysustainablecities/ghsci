@@ -40,7 +40,7 @@ const phases = [
 		action: {
 			label: 'Run report generation',
 			disabled: true,
-			title: 'Report generation is not implemented in this version'
+			hint: 'Not available in this version.'
 		}
 	}
 ];
@@ -76,11 +76,7 @@ test('a stopped run outranks the freshness verdict', async () => {
 });
 
 test('shows compact active-phase progress and opens reusable details', async () => {
-	const onPhaseAction = vi.fn();
-	const screen = await render(WorkflowStatusTestHarness, {
-		phases,
-		onPhaseAction
-	});
+	const screen = await render(WorkflowStatusTestHarness, { phases });
 
 	const bar = screen.getByTestId('workflow-status-bar');
 	await expect.element(bar.getByText('3/10')).toBeInTheDocument();
@@ -105,8 +101,8 @@ test('shows compact active-phase progress and opens reusable details', async () 
 		)
 		.toBeInTheDocument();
 
-	await details.getByRole('button', { name: 'Run indicator computation' }).click();
-	expect(onPhaseAction).toHaveBeenCalledWith('indicator_computation');
+	// Runs start from the bar's menu only; the panel reports.
+	expect(details.getByRole('button', { name: /^Run / }).elements()).toHaveLength(0);
 
 	await userEvent.keyboard('{Escape}');
 	await expect.poll(() => screen.getByTestId('workflow-inspector').elements()).toHaveLength(0);
@@ -136,6 +132,8 @@ test('one split control offers the complete workflow and every lifecycle phase',
 	await expect
 		.element(screen.getByRole('menuitem', { name: /run report generation/i }))
 		.toHaveAttribute('data-disabled');
+	// What a single-phase run does is printed in the menu, not left to a tooltip.
+	await expect.element(screen.getByText('Not available in this version.')).toBeVisible();
 
 	await screen.getByRole('menuitem', { name: /run data preparation/i }).click();
 	expect(onPhaseAction).toHaveBeenCalledWith('data_preparation');

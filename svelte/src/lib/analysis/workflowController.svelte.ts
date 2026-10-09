@@ -291,9 +291,6 @@ export function createAnalysisWorkflowController(options: {
 		get inspectorOpen() {
 			return inspectorOpen;
 		},
-		get updating() {
-			return updating;
-		},
 		get rebuilding() {
 			return rebuilding;
 		},
@@ -310,7 +307,6 @@ export function createAnalysisWorkflowController(options: {
 		closeInspector: () => setInspector(false),
 		toggleInspector: () => setInspector(!inspectorOpen),
 		dismissFailure: () => (dismissedFailure = failureKey),
-		update,
 		rebuild,
 		checkForSourceUpdates: () =>
 			launch({

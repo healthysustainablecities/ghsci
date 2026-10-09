@@ -88,7 +88,7 @@ export function buildAnalysisWorkflowView(input: TimelineInput): AnalysisWorkflo
 			action: {
 				label: 'Run data preparation',
 				disabled: busy,
-				title: 'Run only data preparation; downstream outputs will be invalidated'
+				hint: 'Only this step. Indicators and the report will need to run again.'
 			}
 		},
 		{
@@ -96,10 +96,10 @@ export function buildAnalysisWorkflowView(input: TimelineInput): AnalysisWorkflo
 			action: {
 				label: 'Run indicator computation',
 				disabled: busy || input.analysis?.map_layers.status !== 'current',
-				title:
+				hint:
 					input.analysis?.map_layers.status === 'current'
-						? 'Run only indicator computation; the report will be invalidated'
-						: 'Complete data preparation before computing indicators'
+						? 'Only this step. The report will need to run again.'
+						: 'Prepare the data first.'
 			}
 		},
 		{
@@ -110,12 +110,12 @@ export function buildAnalysisWorkflowView(input: TimelineInput): AnalysisWorkflo
 					busy ||
 					report.freshness === 'unavailable' ||
 					input.analysis?.indicators.status !== 'current',
-				title:
+				hint:
 					report.freshness === 'unavailable'
-						? 'Report generation is not implemented in this version'
+						? 'Not available in this version.'
 						: input.analysis?.indicators.status === 'current'
-							? 'Run only report generation'
-							: 'Compute indicators before generating a report'
+							? 'Only this step.'
+							: 'Compute the indicators first.'
 			}
 		}
 	];

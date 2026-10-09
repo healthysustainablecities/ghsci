@@ -171,7 +171,7 @@
 				<DropdownMenu.Content
 					align="end"
 					sideOffset={6}
-					class="bg-popover text-popover-foreground z-50 min-w-64 rounded-lg border p-1 shadow-md outline-none"
+					class="bg-popover text-popover-foreground z-50 w-72 rounded-lg border p-1 shadow-md outline-none"
 				>
 					<DropdownMenu.Item
 						onSelect={() => void onAction?.()}
@@ -183,21 +183,28 @@
 					{#if onCheckForUpdates}
 						<DropdownMenu.Item
 							onSelect={() => void onCheckForUpdates?.()}
-							class="data-highlighted:bg-accent data-highlighted:text-accent-foreground flex cursor-pointer items-center rounded-md px-2 py-1.5 text-sm"
+							class="data-highlighted:bg-accent data-highlighted:text-accent-foreground flex cursor-pointer flex-col items-start rounded-md px-2 py-1.5 text-sm"
 						>
 							<span class="font-medium">Check for source updates</span>
+							<span class="text-muted-foreground text-xs">
+								Look for newer source data, then run every step
+							</span>
 						</DropdownMenu.Item>
 						<DropdownMenu.Separator />
 					{/if}
 
+					<!-- The only place a single phase runs, so what it does is printed, not
+						 hidden in a tooltip: running one phase invalidates the ones after it. -->
 					{#each phaseActions as phase (phase.key)}
 						<DropdownMenu.Item
 							disabled={phase.action?.disabled}
 							onSelect={() => runPhase(phase)}
-							title={phase.action?.title}
 							class="data-highlighted:bg-accent data-highlighted:text-accent-foreground data-disabled:pointer-events-none data-disabled:opacity-50 flex cursor-pointer flex-col items-start rounded-md px-2 py-1.5 text-sm"
 						>
 							<span class="font-medium">{phase.action?.label}</span>
+							{#if phase.action?.hint}
+								<span class="text-muted-foreground text-xs">{phase.action.hint}</span>
+							{/if}
 						</DropdownMenu.Item>
 					{/each}
 				</DropdownMenu.Content>

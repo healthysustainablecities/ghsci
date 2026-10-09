@@ -179,9 +179,7 @@
 			title="Project workflow"
 			summary={workflow.summary}
 			phases={workflow.timeline}
-			busy={workflow.updating}
 			onClose={workflow.closeInspector}
-			onPhaseAction={workflow.rerunPhase}
 		>
 			<!-- Diagnostics dock into the SAME inspector rather than opening a second
 				 destination. The inspector stays presentational — it never learns about
@@ -191,7 +189,6 @@
 					projectId={projectStore.id}
 					runId={workflow.failedRunId}
 					fallbackError={null}
-					onRetry={workflow.update}
 					onRebuild={workflow.rebuild}
 					rebuilding={workflow.rebuilding}
 				/>

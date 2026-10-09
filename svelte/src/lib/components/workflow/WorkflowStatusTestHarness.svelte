@@ -35,7 +35,6 @@
 			summary="Compute indicators"
 			{phases}
 			onClose={() => (open = false)}
-			{onPhaseAction}
 		/>
 	</div>
 </div>

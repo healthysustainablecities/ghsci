@@ -68,7 +68,7 @@ function show(steps: FailedStep[], root: Incident | null = null) {
 	mocks.steps = steps;
 	mocks.root = root;
 	return render(RunFailureImplementation, {
-		props: { projectId: 'p1', runId: 'r1', onRetry: () => {}, onRebuild: () => {} }
+		props: { projectId: 'p1', runId: 'r1', onRebuild: () => {} }
 	});
 }
 
@@ -94,8 +94,8 @@ test.each([
 	await expect
 		.element(page.getByRole('link', { name: label }))
 		.toHaveAttribute('href', `/projects/p1/settings/${section}`);
-	// The same run fails the same way: Retry would only repeat it.
-	await expect.element(page.getByRole('button', { name: 'Run again' })).not.toBeInTheDocument();
+	// The same run fails the same way: running again would only repeat it.
+	await expect.element(page.getByText(/Use Run again/)).not.toBeInTheDocument();
 });
 
 test('the legacy build limit is explained in plain words', async () => {
@@ -132,7 +132,7 @@ test('storage lost before any step ran offers a rebuild, not a retry', async () 
 	);
 
 	await expect.element(page.getByRole('button', { name: 'Rebuild project data' })).toBeVisible();
-	await expect.element(page.getByRole('button', { name: 'Run again' })).not.toBeInTheDocument();
+	await expect.element(page.getByText(/Use Run again/)).not.toBeInTheDocument();
 });
 
 test('a subtype the screen does not know opens General', async () => {
@@ -151,4 +151,11 @@ test('any other data check still opens General', async () => {
 	await expect
 		.element(page.getByRole('link', { name: 'Edit configuration' }))
 		.toHaveAttribute('href', '/projects/p1/settings/general');
+});
+
+test('a failure worth repeating points at the run control instead of adding one', async () => {
+	await show([step(null, 'db_locked')]);
+
+	await expect.element(page.getByText('Use Run again at the top to try again.')).toBeVisible();
+	await expect.element(page.getByRole('button', { name: 'Run again' })).not.toBeInTheDocument();
 });
