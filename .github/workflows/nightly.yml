@@ -42,11 +42,6 @@ jobs:
     name: Tier 4 + 5 — loader integration, apply smoke / E2E
     runs-on: ${{ fromJSON(vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
     timeout-minutes: 45
-    env:
-      # The Postgres legs of Tier 4 (RLS, allocation races, the migration ledger,
-      # the worker on the server edition) SKIP without it (tests/conftest.py), and
-      # Postgres is the edition production runs. As in ci.yml.
-      GHSCI_TEST_POSTGRES_DSN: ${{ vars.GHSCI_CI_POSTGRES_DSN }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -60,5 +55,32 @@ jobs:
       - name: Install the locked dependencies (fresh venv, empty HOME)
         uses: ./.github/actions/install-locked
 
+      # The Postgres legs of Tier 4 (RLS, statistics security, the migration
+      # ledger, the server-edition worker) SKIP without a DSN (tests/conftest.py),
+      # and Postgres is the edition production runs. They get a cluster of the
+      # job's own, not ci.yml's shared CI database: they create databases and act
+      # as the app role, which takes a superuser, and the shared cluster is
+      # production's, where the CI role must never hold those rights. No TCP; the
+      # socket sits in a directory only this user can enter.
+      - name: A Postgres cluster of the job's own
+        run: |
+          # The newest server installed, the one production runs (PG14 beside it
+          # serves another app).
+          bin=$(printf '%s\n' /usr/lib/postgresql/*/bin | sort -V | tail -1)
+          sock="$RUNNER_TEMP/pg-socket"
+          mkdir -m 700 "$sock"
+          "$bin/initdb" --pgdata "$RUNNER_TEMP/pg" --username postgres --encoding UTF8 \
+            --auth-local trust --auth-host reject >/dev/null
+          "$bin/pg_ctl" --pgdata "$RUNNER_TEMP/pg" --log "$RUNNER_TEMP/pg.log" --wait start \
+            -o "-c listen_addresses='' -c unix_socket_directories=$sock"
+          "$bin/psql" -h "$sock" -U postgres -qc "CREATE DATABASE ghsci_test"
+          "$bin/psql" -h "$sock" -U postgres -d ghsci_test -qc "CREATE EXTENSION postgis"
+          echo "PG_BIN=$bin" >> "$GITHUB_ENV"
+          echo "GHSCI_TEST_POSTGRES_DSN=postgresql://postgres@/ghsci_test?host=$sock" >> "$GITHUB_ENV"
+
       - name: Tier 4 + 5 (loader integration, apply smoke / E2E)
         run: make test-integration test-e2e
+
+      - name: Stop the job's Postgres
+        if: always() && env.PG_BIN != ''
+        run: '"$PG_BIN/pg_ctl" --pgdata "$RUNNER_TEMP/pg" --mode fast stop'
