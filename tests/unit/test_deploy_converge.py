@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import stat
 import subprocess
 from pathlib import Path
 
@@ -48,6 +49,7 @@ _STUBS = {
     "id": '#!/usr/bin/env bash\nif [ "$1" = "-u" ]; then echo 0; exit 0; fi\nexec /usr/bin/id "$@"\n',
     "runuser": '#!/usr/bin/env bash\nwhile [ "$1" != "--" ]; do shift; done\nshift\nexec "$@"\n',
     "systemctl": '#!/usr/bin/env bash\nprintf "systemctl %s\\n" "$*" >> "$LOG"\n',
+    "chgrp": '#!/usr/bin/env bash\nprintf "chgrp %s\\n" "$*" >> "$LOG"\n',
 }
 
 
@@ -163,6 +165,21 @@ def test_a_promoted_commit_ahead_of_live_is_built_and_switched_to(box: Box) -> N
     assert f"release {box.c[2]}" in box.host()
     assert box.live() == box.c[2]
     assert box.state() == f"{box.c[2]} done"
+
+
+def test_the_service_user_can_reach_its_build_and_no_one_else_can(box: Box) -> None:
+    """release.sh runs as the service user from a work dir inside root's pull
+    root. A pull root created 0700 failed every build with "Permission denied",
+    so deploy.sh opens it to the service group, traverse only, on every run."""
+    box.pull_root.chmod(0o700)
+    box.live_on(box.c[0])
+    box.promote(box.c[2])
+
+    rc, out = box.run()
+
+    assert rc == 0, out
+    assert f"chgrp ghsci {box.pull_root} {box.pull_root}/work." in box.host()
+    assert stat.S_IMODE(box.pull_root.stat().st_mode) == 0o710
 
 
 def test_nothing_happens_while_production_is_already_live(box: Box) -> None:

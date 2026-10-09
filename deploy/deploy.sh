@@ -142,7 +142,14 @@ pull_deploy() {
   PULL_WORK="$(mktemp -d "$pull_root/work.XXXXXX")"
   trap 'rm -rf "${PULL_WORK:-}"' EXIT
   local work="$PULL_WORK"
-  chmod 0755 "$work"
+  # release.sh runs from here as the service user, so the service group may pass
+  # through the pull root (0710: traverse, not list) and read the work dir, and
+  # no one else may either. Neither is writable by the service user, so what
+  # root runs from here later is still what root extracted. Set on every run:
+  # a pull root created 0700 failed every build with "Permission denied".
+  chgrp "$service_user" "$pull_root" "$work"
+  chmod 0710 "$pull_root"
+  chmod 0750 "$work"
   # The candidate's own deploy scripts, extracted by root from the commit itself:
   # root runs nothing a less privileged user could have edited.
   mkdir "$work/builder"

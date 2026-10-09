@@ -442,7 +442,8 @@ Nothing on GitHub can reach the box.
 **One-time setup** (as root on the box):
 
 ```bash
-sudo install -d -m 0700 /etc/ghsci-deploy /var/lib/ghsci-deploy
+sudo install -d -m 0700 /etc/ghsci-deploy
+sudo install -d -m 0710 -g ghsci /var/lib/ghsci-deploy   # the build runs as ghsci from here
 sudo ssh-keygen -t ed25519 -N '' -C ghsci-deploy -f /etc/ghsci-deploy/deploy_key
 sudo cat /etc/ghsci-deploy/deploy_key.pub
 # Add it in the web UI: repository Settings → Deploy keys → Add deploy key,
