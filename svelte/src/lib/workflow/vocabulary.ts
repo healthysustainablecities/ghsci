@@ -64,8 +64,10 @@ const DATASETS: Record<string, string> = {
  *  role itself, unpicked from snake_case: worse than a curated name, still a
  *  readable one, and it never leaks the provider or the step chain. */
 export function datasetName(nodeRef: string): string {
-	const role = nodeRef.split('.')[1] ?? nodeRef;
-	return DATASETS[role] ?? sentenceCase(role);
+	const [, role = nodeRef, step] = nodeRef.split('.');
+	const name = DATASETS[role] ?? sentenceCase(role);
+	// A loader that fetches its source online has a separate download step.
+	return step === 'download' ? `${name} download` : name;
 }
 
 /** `raster_grid` → `Raster grid`. Sentence case, not the CSS `capitalize` the

@@ -101,6 +101,18 @@ from ghsci.storage.interfaces.run import RunRow, RunStatus
 
 _log = logging.getLogger("ghsci.orchestration")
 
+# When each source loader's ``prefetch_source`` fetches anything: its no-op
+# conditions, inverted. Called with the loader's params and whether a durable
+# cache exists. A run plans a download task only where this holds, so a
+# project reading its own files shows no download step.
+_DOWNLOAD_RULES: dict[str, Callable[[dict[str, Any], bool], bool]] = {
+    "osm": lambda params, cached: cached and not params.get("source_path"),
+    "raster_grid": lambda params, _cached: (
+        not params.get("source_path") and bool(params.get("fetch"))
+    ),
+    "gtfs": lambda params, _cached: bool(params.get("fetch_feeds")),
+}
+
 
 class Orchestrator:
     """End-to-end apply driver.
@@ -322,6 +334,7 @@ class Orchestrator:
                 run_id=run_row.id,
                 loader_classes=self._loader_classes,
                 indicator_slugs=self._indicator_slugs,
+                downloads_source=self._downloads_source,
             )
             self._global.task.bulk_insert_tasks(plan.tasks)
 
@@ -465,7 +478,7 @@ class Orchestrator:
         cancelled = False
         # Access-time cutoff for the post-run artifact retention: every Tier-2
         # artifact the current configuration needs is built or touched after
-        # this stamp (prefetch included — it starts inside this dispatch).
+        # this stamp (source downloads included — they start inside this dispatch).
         dispatch_started = datetime.now(UTC)
 
         runner = LoaderRunner(
@@ -496,7 +509,15 @@ class Orchestrator:
         # RasterGrid — only the failed loader's transitive dependents skip.
         failed_roles: set[str] = set()
         loader_results: dict[str, Any] = {}
-        prefetch_pool: _cf.ThreadPoolExecutor | None = None
+        download_pool = (
+            _cf.ThreadPoolExecutor(
+                max_workers=min(3, len(plan.download_task_ids)),
+                thread_name_prefix="download",
+            )
+            if plan.download_task_ids
+            else None
+        )
+        downloads: dict[str, _cf.Future[str]] = {}
         for idx, (cls, tid) in enumerate(
             zip(plan.loader_classes, plan.loader_task_ids, strict=True)
         ):
@@ -507,31 +528,16 @@ class Orchestrator:
                 )
                 break
 
-            # Acquisition overlap: once the region result exists (every fetch
-            # loader's only prerequisite — it supplies the AOI bbox), warm the
-            # remaining loaders' source caches concurrently while the chain
+            # Acquisition overlap: every source download is its own task and
+            # starts as soon as its loader's upstreams exist (the study area,
+            # which supplies the bbox), all at once, while the loader chain
             # proceeds serially. Turin measured serial downloads of 74.6 s
-            # (OSM) + ~20 s (population) + 7 s (GTFS); prefetching hides the
-            # smaller two under the largest. Transformation stays serial and
-            # single-writer; only cache warming runs on threads, and each
-            # fetch path is single-flight (artifact-cache lease / fetcher
-            # lock), so a loader arriving mid-download joins it.
-            if (
-                prefetch_pool is None
-                and "region" in loader_results
-                and not self._force_refresh
-                and self._source_update_mode == "use_available"
-            ):
-                prefetch_pool = self._start_source_prefetch(
-                    run_id,
-                    list(
-                        zip(
-                            plan.loader_classes[idx:],
-                            plan.loader_task_ids[idx:],
-                            strict=True,
-                        )
-                    ),
-                    loader_results,
+            # (OSM) + ~20 s (population) + 7 s (GTFS); running them together
+            # hides the smaller two under the largest. Only fetching runs on
+            # threads; transformation stays serial and single-writer.
+            if download_pool is not None:
+                self._start_downloads(
+                    run_id, plan, loader_results, downloads, download_pool
                 )
 
             spec: Any = cls.__loader_spec__  # type: ignore[attr-defined]
@@ -555,6 +561,26 @@ class Orchestrator:
                         tid,
                         "skipped",
                         error=f"upstream task failed: {sorted(blocking)}",
+                    )
+                continue
+
+            download = downloads.get(spec.integration_role)
+            outcome = download.result() if download is not None else "succeeded"
+            if outcome == "cancelled":
+                cancelled = True
+                self._cancel_remaining(
+                    plan.loader_task_ids[idx:] + plan.indicator_task_ids
+                )
+                break
+            if outcome == "failed":
+                # The download step carries the failure; the loader that
+                # needed it is skipped like any other blocked loader.
+                loader_failed = True
+                any_failed = True
+                failed_roles.add(spec.integration_role)
+                if not resumed:
+                    self._complete(
+                        tid, "skipped", error="upstream task failed: source download"
                     )
                 continue
 
@@ -666,12 +692,22 @@ class Orchestrator:
                 # check decides whether they skip.
                 continue
 
-        if prefetch_pool is not None:
-            # Bounded: every fetch carries its own HTTP timeout, and a loader
-            # that needed a prefetched source has already joined its flight.
-            # Cancel queued work; wait out in-flight downloads so process exit
-            # never abandons a half-staged cache build.
-            prefetch_pool.shutdown(wait=True, cancel_futures=True)
+        if download_pool is not None:
+            # Bounded: every fetch carries its own HTTP timeout. Cancel queued
+            # downloads; wait out in-flight ones so process exit never abandons
+            # a half-staged cache build. A download that never ran (its
+            # upstream failed, or the run stopped first) settles with the
+            # loader that needed it.
+            download_pool.shutdown(wait=True, cancel_futures=True)
+            self._cancel_remaining(
+                [
+                    download_tid
+                    for role, download_tid in plan.download_task_ids.items()
+                    if role not in downloads or downloads[role].cancelled()
+                ],
+                terminal_status="cancelled" if cancelled else "skipped",
+                error=None if cancelled else "upstream task failed",
+            )
 
         if cancelled:
             return "cancelled"
@@ -888,48 +924,105 @@ class Orchestrator:
                 result.bytes_before - result.bytes_after,
             )
 
-    def _start_source_prefetch(
+    def _downloads_source(self, cls: type) -> bool:
+        """Whether this run downloads ``cls``'s source, as its own task.
+
+        Only on a normal run: a forced re-download or a source-update check
+        fetches inside the loader, which owns those decisions."""
+        if self._force_refresh or self._source_update_mode != "use_available":
+            return False
+        if not callable(getattr(cls, "prefetch_source", None)):
+            return False
+        role = cls.__loader_spec__.integration_role  # type: ignore[attr-defined]
+        rule = _DOWNLOAD_RULES.get(role)
+        return rule is not None and rule(
+            self._params_by_role.get(role, {}),
+            self._cache_enabled and self._cache_dir is not None,
+        )
+
+    def _start_downloads(
         self,
         run_id: RunId,
-        remaining: list[tuple[type, TaskId]],
+        plan: ApplyDagPlan,
         loader_results: dict[str, Any],
-    ) -> _cf.ThreadPoolExecutor | None:
-        """Warm remaining loaders' source caches on background threads.
-
-        A loader participates by declaring a ``prefetch_source`` classmethod
-        (OSM extract, population raster, GTFS feeds). Failures here are logged
-        and swallowed — the loader's own serial slot re-attempts the fetch and
-        surfaces the real error with its normal handling."""
-        jobs: list[tuple[str, TaskId, Any, dict[str, Any], dict[str, Any]]] = []
-        for cls, task_id in remaining:
-            spec: Any = cls.__loader_spec__  # type: ignore[attr-defined]
-            hook = getattr(cls, "prefetch_source", None)
-            if not callable(hook):
+        started: dict[str, _cf.Future[str]],
+        pool: _cf.ThreadPoolExecutor,
+    ) -> None:
+        """Start every planned download whose loader's upstreams have run."""
+        planned = {
+            cls.__loader_spec__.integration_role: cls  # type: ignore[attr-defined]
+            for cls in plan.loader_classes
+        }
+        for role, download_tid in plan.download_task_ids.items():
+            cls = planned[role]
+            upstream_roles = [
+                up
+                for up in cls.__loader_spec__.upstream_loaders  # type: ignore[attr-defined]
+                if up in planned
+            ]
+            if role in started or any(
+                up not in loader_results for up in upstream_roles
+            ):
                 continue
-            upstreams = {
-                role: loader_results[role]
-                for role in spec.upstream_loaders
-                if role in loader_results
-            }
-            jobs.append(
-                (
-                    spec.integration_role,
-                    task_id,
-                    hook,
-                    dict(self._params_by_role.get(spec.integration_role, {})),
+            started[role] = pool.submit(
+                self._run_download,
+                run_id,
+                cls,
+                download_tid,
+                dict(self._params_by_role.get(role, {})),
+                {up: loader_results[up] for up in upstream_roles},
+            )
+
+    def _run_download(
+        self,
+        run_id: RunId,
+        cls: type,
+        tid: TaskId,
+        params: dict[str, Any],
+        upstreams: dict[str, Any],
+    ) -> str:
+        """One source download, as its own task: the loader's
+        ``prefetch_source`` lands the artifact its ``fetch_raw`` will find.
+        Returns the task's terminal status."""
+        if tid in self._resumed_task_ids:
+            return "succeeded"
+        role = cls.__loader_spec__.integration_role  # type: ignore[attr-defined]
+        self._transition_ready(tid)
+        self._mark_running(tid)
+        performance = TaskPerformanceRecorder()
+        try:
+            # Each binding is a contextvar, so a pool thread starts without
+            # them: the cancel probe, the transfer counters and the byte count
+            # the workflow panel shows.
+            with (
+                bind_task_performance(performance),
+                bind_abort_check(lambda: self._is_cancelled(run_id)),
+                bind_download_progress(self._download_reporter(tid)),
+            ):
+                cls.prefetch_source(  # type: ignore[attr-defined]
+                    params,
                     upstreams,
+                    cache_dir=self._cache_dir,
+                    cache_catalog_path=self._cache_catalog_path,
+                    cache_enabled=self._cache_enabled,
                 )
+        except IndicatorAbortedError:
+            self._complete(tid, "cancelled", performance=performance.snapshot())
+            return "cancelled"
+        except Exception as exc:
+            failure = self._envelope(
+                exc, component=f"loader.{role}", operation="download"
             )
-        if not jobs:
-            return None
-        pool = _cf.ThreadPoolExecutor(
-            max_workers=min(3, len(jobs)), thread_name_prefix="prefetch"
-        )
-        for role, task_id, hook, params, upstreams in jobs:
-            pool.submit(
-                self._prefetch_one, run_id, role, task_id, hook, params, upstreams
+            self._complete(
+                tid,
+                "failed",
+                error=str(exc),
+                failure=failure,
+                performance=performance.snapshot(),
             )
-        return pool
+            return "failed"
+        self._complete(tid, "succeeded", performance=performance.snapshot())
+        return "succeeded"
 
     def _download_reporter(self, task_id: TaskId) -> Callable[[int, int | None], None]:
         """Forward a download's byte count to the row of ``task_id``, the task
@@ -954,54 +1047,6 @@ class Orchestrator:
                 )
 
         return report
-
-    def _prefetch_one(
-        self,
-        run_id: RunId,
-        role: str,
-        task_id: TaskId,
-        hook: Any,
-        params: dict[str, Any],
-        upstreams: dict[str, Any],
-    ) -> None:
-        started = time.perf_counter()
-        try:
-            # The probe is a contextvar, so a pool thread starts without it.
-            # Unbound, a cancelled run waited for every in-flight download:
-            # dispatch shuts this pool down with ``wait=True``. The progress
-            # reporter is one too; it writes to the row of the loader task that
-            # will wait for this download, the step the user sees running.
-            with (
-                bind_abort_check(lambda: self._is_cancelled(run_id)),
-                bind_download_progress(self._download_reporter(task_id)),
-            ):
-                hook(
-                    params,
-                    upstreams,
-                    cache_dir=self._cache_dir,
-                    cache_catalog_path=self._cache_catalog_path,
-                    cache_enabled=self._cache_enabled,
-                    force_refresh=False,
-                )
-        except IndicatorAbortedError:
-            return
-        except Exception:
-            _log.info(
-                "source prefetch for %r failed; the loader will fetch and "
-                "surface any real error",
-                role,
-                exc_info=True,
-            )
-        else:
-            _log.info(
-                "source prefetch finished",
-                extra={
-                    "event": "source_prefetch",
-                    "component": "orchestrator",
-                    "loader_role": role,
-                    "duration_seconds": round(time.perf_counter() - started, 3),
-                },
-            )
 
     @staticmethod
     def _planned_indicator_edges(plan: ApplyDagPlan) -> dict[str, list[str]]:

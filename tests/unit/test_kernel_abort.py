@@ -31,7 +31,6 @@ from ghsci.storage.interfaces.task import TaskRow, TaskWrite
 pytestmark = pytest.mark.unit
 
 RUN = RunId(uuid4())
-TASK = TaskId(uuid4())
 
 
 def test_the_probe_is_inert_unless_bound() -> None:
@@ -366,13 +365,17 @@ def test_a_cancelled_run_stops_waiting_for_another_builder(tmp_path: Path) -> No
     assert get().outcome == "hit"
 
 
-def test_prefetch_threads_see_the_run_cancel() -> None:
+def test_download_threads_see_the_run_cancel() -> None:
     """The probe is a contextvar, so a pool thread starts without it; dispatch
-    then shut the pool down with ``wait=True`` and waited out every download."""
+    then shut the pool down with ``wait=True`` and waited out every download.
+    A download that notices lands its own step ``cancelled``."""
     from concurrent.futures import ThreadPoolExecutor
+    from types import SimpleNamespace
 
+    download = _task("OpenStreetMap.osm.download")
+    repo = _FakeTaskRepo([download])
     orch = Orchestrator(
-        global_backend=object(),  # type: ignore[arg-type]
+        global_backend=_FakeGlobal(repo),  # type: ignore[arg-type]
         project_backend=object(),  # type: ignore[arg-type]
         project_id=uuid4(),  # type: ignore[arg-type]
         config_snapshot_id=uuid4(),  # type: ignore[arg-type]
@@ -385,14 +388,27 @@ def test_prefetch_threads_see_the_run_cancel() -> None:
     )
     seen: list[str] = []
 
-    def hook(params: Any, upstreams: Any, **kwargs: Any) -> None:
-        try:
-            raise_if_aborted()
-        except IndicatorAbortedError:
-            seen.append("aborted")
-            raise
+    class _Loader:
+        __loader_spec__ = SimpleNamespace(integration_role="osm")
+
+        @classmethod
+        def prefetch_source(cls, params: Any, upstreams: Any, **kwargs: Any) -> None:
+            try:
+                raise_if_aborted()
+            except IndicatorAbortedError:
+                seen.append("aborted")
+                raise
 
     with ThreadPoolExecutor(1) as pool:
-        pool.submit(orch._prefetch_one, RUN, "osm", TASK, hook, {}, {}).result()  # noqa: SLF001
+        outcome = pool.submit(
+            orch._run_download,  # noqa: SLF001
+            RUN,
+            _Loader,
+            download.id,
+            {},
+            {},
+        ).result()
 
     assert seen == ["aborted"]
+    assert outcome == "cancelled"
+    assert repo.statuses["OpenStreetMap.osm.download"] == "cancelled"

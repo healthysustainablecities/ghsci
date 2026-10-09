@@ -14,10 +14,17 @@ transformation_step" expansion lands when the runtime adds per-step
 lifecycle (separate slice) — the persisted DAG shape stays
 compatible because the task ``node_ref`` already encodes
 ``<provider>.<integration_role>.<step-or-collapsed>``.
+
+The one step already split out is a source download: a loader that fetches its
+source from an online service gets a ``<provider>.<integration_role>.download``
+task of its own, which the loader's task depends on. Downloads start as soon as
+their upstreams exist, all at once, so the user sees each one as a step rather
+than inside whichever loader happens to be waiting for it.
 """
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 from uuid import NAMESPACE_URL, uuid5
 
@@ -70,6 +77,9 @@ class ApplyDagPlan(BaseModel):
     """One id per loader, in the same order as ``loader_classes``."""
     indicator_task_ids: list[TaskId]
     """One id per indicator, in the same order as ``indicator_slugs``."""
+    download_task_ids: dict[str, TaskId] = {}
+    """The download task of each loader that fetches its source, by
+    integration role."""
 
 
 def build_apply_dag(
@@ -78,6 +88,7 @@ def build_apply_dag(
     loader_classes: list[type],
     indicator_slugs: list[str],
     registry: LoaderRegistry | None = None,
+    downloads_source: Callable[[type], bool] = lambda _cls: False,
 ) -> ApplyDagPlan:
     """Build the task DAG for an apply run.
 
@@ -91,6 +102,8 @@ def build_apply_dag(
       topological order. (This is conservative; the architecture's
       stricter edges based on ``upstream_loaders`` are equivalent
       for v1's linear chain region → grid → ghs_pop.)
+    - A loader for which ``downloads_source`` holds also depends on its
+      download task, which depends only on that loader's own upstreams.
     - Each indicator_compute depends on every loader_step (conservative),
       plus the task of every ``IndicatorResultInput`` dependency (required
       and optional) scheduled in the same run (the producer→composite edges
@@ -116,12 +129,41 @@ def build_apply_dag(
         for slug in indicator_slugs
     ]
 
+    tid_by_role = {
+        cls.__loader_spec__.integration_role: tid  # type: ignore[attr-defined]
+        for cls, tid in zip(ordered, loader_task_ids, strict=True)
+    }
+    download_task_ids: dict[str, TaskId] = {}
+
     tasks: list[TaskWrite] = []
 
-    for idx, (_cls, tid, node_ref) in enumerate(
+    for idx, (cls, tid, node_ref) in enumerate(
         zip(ordered, loader_task_ids, loader_node_refs, strict=True)
     ):
         depends = [loader_task_ids[idx - 1]] if idx > 0 else []
+        if downloads_source(cls):
+            spec = cls.__loader_spec__  # type: ignore[attr-defined]
+            download_ref = f"{spec.provider}.{spec.integration_role}.download"
+            download_tid = TaskId(
+                uuid5(NAMESPACE_URL, f"ghsci:{run_id}:loader:{download_ref}")
+            )
+            download_task_ids[spec.integration_role] = download_tid
+            tasks.append(
+                TaskWrite(
+                    id=download_tid,
+                    run_id=run_id,
+                    kind=_LOADER,
+                    node_ref=download_ref,
+                    depends_on_task_ids=[
+                        tid_by_role[role]
+                        for role in spec.upstream_loaders
+                        if role in tid_by_role
+                    ],
+                    # The loader cannot run without its source.
+                    required=True,
+                )
+            )
+            depends.append(download_tid)
         tasks.append(
             TaskWrite(
                 id=tid,
@@ -166,6 +208,7 @@ def build_apply_dag(
         indicator_slugs=list(indicator_slugs),
         loader_task_ids=loader_task_ids,
         indicator_task_ids=indicator_task_ids,
+        download_task_ids=download_task_ids,
     )
 
 

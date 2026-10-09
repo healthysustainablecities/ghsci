@@ -2,14 +2,16 @@
 
 The workflow panel shows how much of a long source download has arrived. The
 count is reported from inside both downloaders, through a contextvar the
-orchestrator binds on the dispatch thread and on each source-prefetch thread,
+orchestrator binds on the dispatch thread and on each download step's thread,
 and leaves the worker subprocess as an IPC event.
 """
 
 from __future__ import annotations
 
 import io
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
 
@@ -73,8 +75,16 @@ def _orchestrator(backend: Any) -> Orchestrator:
 
 
 class _Recording:
+    """A backend that keeps live progress, with a task namespace that only
+    records which step each write was for."""
+
     def __init__(self) -> None:
         self.calls: list[tuple[TaskId, int, int | None]] = []
+        self.task = SimpleNamespace(
+            transition_ready=lambda _ids: None,
+            mark_task_running=lambda _tid, **_kw: None,
+            complete_task=lambda tid, **_kw: SimpleNamespace(node_ref=str(tid)),
+        )
 
     def record_download_progress(
         self, task_id: TaskId, bytes_done: int, bytes_total: int | None
@@ -82,22 +92,30 @@ class _Recording:
         self.calls.append((task_id, bytes_done, bytes_total))
 
 
-def test_a_prefetch_download_reports_to_the_task_that_waits_for_it() -> None:
-    """The download runs on a prefetch thread while the user watches the loader
-    task's row; that row is where the count has to land. Once a second at most,
-    and always the last chunk."""
-    from concurrent.futures import ThreadPoolExecutor
-
+def test_a_download_step_reports_to_its_own_row() -> None:
+    """Once a second at most, and always the last chunk."""
     backend = _Recording()
     orch = _orchestrator(backend)
 
-    def hook(params: Any, upstreams: Any, **kwargs: Any) -> None:
-        for done in (1, 2, 3, 10):
-            report_download_progress(done, 10)
+    class _Loader:
+        __loader_spec__ = SimpleNamespace(integration_role="osm")
+
+        @classmethod
+        def prefetch_source(cls, params: Any, upstreams: Any, **kwargs: Any) -> None:
+            for done in (1, 2, 3, 10):
+                report_download_progress(done, 10)
 
     with ThreadPoolExecutor(1) as pool:
-        pool.submit(orch._prefetch_one, RUN, "osm", TASK, hook, {}, {}).result()  # noqa: SLF001
+        outcome = pool.submit(
+            orch._run_download,  # noqa: SLF001
+            RUN,
+            _Loader,
+            TASK,
+            {},
+            {},
+        ).result()
 
+    assert outcome == "succeeded"
     assert backend.calls == [(TASK, 1, 10), (TASK, 10, 10)]
 
 
