@@ -20,7 +20,8 @@ from __future__ import annotations
 
 import json
 import math
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass
 from functools import cache
 from importlib import resources
 from typing import Any
@@ -28,7 +29,7 @@ from typing import Any
 import numpy as np
 import shapely
 
-from ghsci.reports.context import ReportContext
+from ghsci.reports.context import ReportContext, ReportMap
 
 #: matplotlib's default ``MaxNLocator`` steps (``MaxNLocator(nbins)``) and the
 #: ``AutoLocator`` steps a colour bar uses when given no locator.
@@ -38,6 +39,7 @@ AUTO_LOCATOR_STEPS = (1.0, 2.0, 2.5, 5.0, 10.0)
 #: SVG coordinates are rounded to this, in points: well below a printed dot,
 #: and it makes the output independent of the last bits PROJ and GEOS produce.
 SVG_GRID = 0.1
+_SEAM = 0.2  # the outline that closes the seams between map colours, pt
 
 _ENG_PREFIXES = {-24: "y", -21: "z", -18: "a", -15: "f", -12: "p", -9: "n",
                  -6: "\N{MICRO SIGN}", -3: "m", 0: "", 3: "k", 6: "M", 9: "G",
@@ -214,12 +216,13 @@ def map_svg(
 ) -> str:
     """A text-free SVG map: ``cells`` (projected shapely polygons, each with
     its fill colour or None for no fill) inside ``extent``, drawn ``width_pt``
-    points wide, with an optional ``boundary`` outline in black at 50% opacity
+    points wide, over an optional ``boundary`` outline in black at 50% opacity
     (legacy: line width 1, alpha 0.5).
 
-    Cells of one colour are drawn as one path. Coordinates are snapped to a
-    0.1 pt grid and normalised, so the same cells give the same bytes on any
-    machine.
+    Cells of one colour are drawn as one path, and ``fill_opacity`` applies to
+    the cells as a whole (no seams, no double opacity where colours meet).
+    Coordinates are snapped to a 0.1 pt grid and normalised, so the same cells
+    give the same bytes on any machine.
     """
     xmin, ymin, xmax, ymax = extent
     s = width_pt / (xmax - xmin)
@@ -240,18 +243,23 @@ def map_svg(
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {_n(width_pt)} '
         f'{_n(height_pt)}" width="{_n(width_pt)}pt" height="{_n(height_pt)}pt">'
     ]
-    for colour in sorted(by_colour):
-        shape = to_svg(shapely.union_all(by_colour[colour]))
-        opacity = "" if fill_opacity == 1 else f' fill-opacity="{fill_opacity:g}"'
-        parts.append(
-            f'<path fill="{colour}"{opacity} fill-rule="evenodd" d="{_path(shape)}"/>'
-        )
-    if boundary is not None:
+    if boundary is not None:  # under the cells, as legacy plots it first
         outline = to_svg(shapely.boundary(boundary))
         parts.append(
             f'<path fill="none" stroke="#000000" stroke-opacity="0.5" '
             f'stroke-width="1" d="{_path(outline)}"/>'
         )
+    # One group at the cells' opacity, each colour outlined in itself: where two
+    # colours meet they overlap by the outline instead of leaving a hairline
+    # seam, and the overlap is composited before the group's opacity applies.
+    parts.append("<g>" if fill_opacity == 1 else f'<g opacity="{fill_opacity:g}">')
+    for colour in sorted(by_colour):
+        shape = to_svg(shapely.union_all(by_colour[colour]))
+        parts.append(
+            f'<path fill="{colour}" stroke="{colour}" stroke-width="{_SEAM:g}" '
+            f'fill-rule="evenodd" d="{_path(shape)}"/>'
+        )
+    parts.append("</g>")
     parts.append("</svg>")
     return "\n".join(parts) + "\n"
 
@@ -344,6 +352,309 @@ def access_profile_svg(bars: Sequence[tuple[float | None, float, float, float]])
     return "\n".join(parts) + "\n"
 
 
+#: The maps (legacy ``spatial_dist_map`` :1015-1158, ``threshold_map``
+#: :1161-1297), in points with the origin top left: 88 x 80 mm doubled.
+#: matplotlib lays them out: the map axes at equal aspect with the colour bar
+#: appended below (``make_axes_locatable``: 5% of the map's height after a
+#: fixed gap), centred in the subplot box; ``tight_layout`` then moves that box
+#: so what is drawn ends 1.08 x 10 pt from the figure's edges, measuring once on
+#: the first layout. Checked against legacy's figures for a tall, the Las
+#: Palmas, and two wide extents (P7).
+MAP_WIDTH = 2 * 88 * PT_PER_MM
+MAP_HEIGHT = 2 * 80 * PT_PER_MM
+_TIGHT_PAD = 1.08 * 10
+_TICK_DROP = 3.5 + 3.5  # tick length and label pad below the colour bar
+_TICK_TEXT = 12.24  # the box of a 12 pt tick label (measured, P7)
+_NORTH_SIZE = 14.0
+
+
+@dataclass(frozen=True)
+class MapKind:
+    """How legacy draws one map."""
+
+    threshold: bool
+    """A threshold map (``threshold_map``): opaque cells coloured over the
+    data's own range, engineering tick labels, the target marked; otherwise a
+    distribution map (``spatial_dist_map``): cells at 70% over a fixed range."""
+    value_range: tuple[float, float] | None = None
+    ticks: tuple[float, ...] = ()
+
+    @property
+    def colour_bar_gap(self) -> float:
+        return (0.3 if self.threshold else 0.1) * 72
+
+    @property
+    def opacity(self) -> float:
+        return 1.0 if self.threshold else 0.7
+
+
+#: ``compile_spatial_map_info`` (``_utils.py`` :802-861) and ``indicators.yml``
+#: :171-208. Walkability is clipped to -6..6 with seven ticks (Low, Average,
+#: High under three of them); the access maps run 0 to 100 (No, Yes).
+MAP_KINDS: dict[str, MapKind] = {
+    "walkability": MapKind(False, (-6.0, 6.0), (-6.0, -4.0, -2.0, 0.0, 2.0, 4.0, 6.0)),
+    "public_transport": MapKind(False, (0.0, 100.0), (0.0, 100.0)),
+    "public_open_space": MapKind(False, (0.0, 100.0), (0.0, 100.0)),
+    "population_density": MapKind(True),
+    "intersection_density": MapKind(True),
+}
+
+Box = tuple[float, float, float, float]
+"""x, y, width, height in points; the origin top left unless said otherwise."""
+
+
+@dataclass(frozen=True)
+class MapLayout:
+    ax: Box
+    colour_bar: Box
+    ticks: tuple[float, ...]
+    first_height: float
+    """The map's height on the first layout, before ``tight_layout``: legacy
+    places the north arrow from it (``add_localised_north_arrow`` :922-964)."""
+    scale: float
+    """Points per metre."""
+
+
+def map_layout(
+    extent: Sequence[float],
+    kind: MapKind,
+    vmin: float,
+    vmax: float,
+    *,
+    width_of: Callable[[Sequence[float]], Sequence[float]],
+    north_width: float,
+    threshold: tuple[float, float] | None = None,
+) -> MapLayout:
+    """Where matplotlib puts the map and its colour bar. ``width_of(ticks)``
+    gives the widths of those ticks' labels in points (only the outer ones
+    can widen the margins), ``north_width`` the north arrow's text width, and
+    ``threshold`` the target's value and its caption's width."""
+    dw, dh = extent[2] - extent[0], extent[3] - extent[1]
+    gap = kind.colour_bar_gap
+    first = (0.125 * MAP_WIDTH, 0.11 * MAP_HEIGHT, 0.775 * MAP_WIDTH, 0.77 * MAP_HEIGHT)
+    ax, cax = _divide(first, dw, dh, gap)
+    ticks = _map_ticks(kind, vmin, vmax, cax[2])
+    left = [ax[0]]
+    right = [ax[0] + ax[2]]
+    for tick, width in zip(ticks, width_of(ticks), strict=True):
+        if width:  # matplotlib leaves out empty labels
+            x = cax[0] + (tick - vmin) / (vmax - vmin) * cax[2]
+            left.append(x - width / 2)
+            right.append(x + width / 2)
+    north = ax[0] + 1.03 * ax[2]
+    left.append(north - north_width / 2)
+    right.append(north + north_width / 2)
+    if threshold is not None:
+        x = cax[0] + (threshold[0] - vmin) / (vmax - vmin) * cax[2]
+        left.append(x - threshold[1] / 2)
+        right.append(x + threshold[1] / 2)
+    bottom = cax[1] - _TICK_DROP - _TICK_TEXT
+    top = ax[1] + ax[3]  # the north arrow's text hangs from the map's top
+    margin_left = max(first[0] - min(left), 0) + _TIGHT_PAD
+    margin_right = max(max(right) - first[0] - first[2], 0) + _TIGHT_PAD
+    margin_bottom = max(first[1] - bottom, 0) + _TIGHT_PAD
+    margin_top = max(top - first[1] - first[3], 0) + _TIGHT_PAD
+    box = (
+        margin_left,
+        margin_bottom,
+        MAP_WIDTH - margin_left - margin_right,
+        MAP_HEIGHT - margin_bottom - margin_top,
+    )
+    final_ax, final_cax = _divide(box, dw, dh, gap)
+    return MapLayout(
+        ax=_top_left(final_ax, MAP_HEIGHT),
+        colour_bar=_top_left(final_cax, MAP_HEIGHT),
+        ticks=_map_ticks(kind, vmin, vmax, final_cax[2]),
+        first_height=ax[3],
+        scale=final_ax[2] / dw,
+    )
+
+
+def _divide(box: Box, dw: float, dh: float, gap: float) -> tuple[Box, Box]:
+    """``make_axes_locatable`` with ``append_axes("bottom", "5%", pad=gap)``
+    on an equal-aspect map, anchored at the centre (origin bottom left)."""
+    x, y, w, h = box
+    k = min(w / dw, (h - gap) / (1.05 * dh))
+    width, height = k * dw, k * 1.05 * dh + gap
+    x0, y0 = x + (w - width) / 2, y + (h - height) / 2
+    bar = 0.05 * k * dh
+    return (x0, y0 + bar + gap, width, k * dh), (x0, y0, width, bar)
+
+
+def _top_left(box: Box, height: float) -> Box:
+    return (box[0], height - box[1] - box[3], box[2], box[3])
+
+
+def _map_ticks(
+    kind: MapKind, vmin: float, vmax: float, bar_width: float
+) -> tuple[float, ...]:
+    if not kind.threshold:
+        return kind.ticks
+    return tuple(max_n_locator(vmin, vmax, tick_space(bar_width), AUTO_LOCATOR_STEPS))
+
+
+@dataclass(frozen=True)
+class ScaleBar:
+    """``add_scalebar`` (:864-919): an ``AnchoredSizeBar`` in the map's top
+    left, 0.4 x 12 pt in: the bar, and its label 2 pt below it, both centred
+    on the wider of the two."""
+
+    centre: float
+    y: float
+    length: float
+    number: int
+    unit: str
+
+
+def scale_bar_at(
+    extent: Sequence[float], layout: MapLayout, label_width: Callable[[int, str], float]
+) -> ScaleBar:
+    """``label_width(number, unit)``: how wide the bar's label is set, in points."""
+    # legacy measures the cells' bounds; the extent is them widened by 10% a side
+    length_m, number, unit = scale_bar((extent[2] - extent[0]) / 1.2)
+    length = length_m * layout.scale
+    wide = max(length, label_width(number, unit))
+    return ScaleBar(
+        layout.ax[0] + 4.8 + wide / 2, layout.ax[1] + 4.8, length, number, unit
+    )
+
+
+def north_arrow_tip(layout: MapLayout) -> tuple[float, float]:
+    """The arrowhead's tip under the north arrow's text: legacy sets it 14 pt
+    and 1 mm below the map's top as fractions of the map's first height."""
+    x, y, w, h = layout.ax
+    drop = (_NORTH_SIZE + PT_PER_MM) / layout.first_height
+    return (x + 1.03 * w, y + drop * h)
+
+
+def map_overlay_svg(
+    layout: MapLayout,
+    kind: MapKind,
+    vmin: float,
+    vmax: float,
+    bar: ScaleBar,
+    criteria: float | None = None,
+) -> str:
+    """A map's marks around the cells, text-free: the colour bar (256 batlow
+    bands in a black frame) and its ticks, the scale bar, the north arrowhead
+    and, on a threshold map, the target's marker."""
+    x, y, w, h = layout.colour_bar
+    parts = [
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {_n(MAP_WIDTH)} '
+        f'{_n(MAP_HEIGHT)}" width="{_n(MAP_WIDTH)}pt" height="{_n(MAP_HEIGHT)}pt">'
+    ]
+    colours = batlow()
+    band = w / len(colours)
+    for i, rgb in enumerate(colours):
+        hexa = "#" + "".join(f"{round(c * 255):02x}" for c in rgb)
+        # each band overlaps the next by 0.1 pt, so no seam shows between them
+        width = band + (SVG_GRID if i < len(colours) - 1 else 0)
+        parts.append(
+            f'<rect x="{_n(x + i * band)}" y="{_n(y)}" width="{_n(width)}" '
+            f'height="{_n(h)}" fill="{hexa}"/>'
+        )
+    parts.append(
+        f'<rect x="{_n(x)}" y="{_n(y)}" width="{_n(w)}" height="{_n(h)}" '
+        'fill="none" stroke="#000000" stroke-width="0.8"/>'
+    )
+    for tick in layout.ticks:
+        tx = x + (tick - vmin) / (vmax - vmin) * w
+        parts.append(
+            f'<path fill="none" stroke="#000000" stroke-width="0.8" '
+            f'd="M{_n(tx)} {_n(y + h)}L{_n(tx)} {_n(y + h + 3.5)}"/>'
+        )
+    parts.append(
+        f'<rect x="{_n(bar.centre - bar.length / 2)}" y="{_n(bar.y)}" '
+        f'width="{_n(bar.length)}" '
+        f'height="{_n(2 * layout.scale)}" fill="none" stroke="#000000" stroke-width="1"/>'
+    )
+    tip_x, tip_y = north_arrow_tip(layout)
+    parts.append(
+        f'<path fill="#000000" d="M{_n(tip_x)} {_n(tip_y)}L{_n(tip_x + 4)} '
+        f'{_n(tip_y + 12)}L{_n(tip_x - 4)} {_n(tip_y + 12)}Z"/>'
+    )
+    if criteria is not None:  # marker "v", size 9, at 0.7 of the bar's height
+        cx = x + (criteria - vmin) / (vmax - vmin) * w
+        cy = y + 0.3 * h
+        parts.append(
+            f'<path fill="#000000" stroke="#000000" stroke-width="1" '
+            f'd="M{_n(cx - 4.5)} {_n(cy - 4.5)}L{_n(cx + 4.5)} {_n(cy - 4.5)}'
+            f'L{_n(cx)} {_n(cy + 4.5)}Z"/>'
+        )
+    parts.append("</svg>")
+    return "\n".join(parts) + "\n"
+
+
+_MEASURE = b"""#let q = json(bytes(sys.inputs.q))
+#set text(font: q.fonts, stretch: 100%, size: q.size * 1pt, fallback: false)
+#context [#metadata(q.texts.map(t => measure(t).width / 1pt)) <w>]
+"""
+
+
+@cache
+def text_widths(
+    texts: tuple[str, ...], fonts: tuple[str, ...], size: float
+) -> tuple[float, ...]:
+    """How wide ``texts`` are, in points, set as figure text (regular width) at
+    ``size`` in the report's fonts: measured by Typst, which sets them."""
+    import typst
+
+    found = typst.query(
+        _MEASURE,
+        "<w>",
+        field="value",
+        one=True,
+        font_paths=_report_fonts(),
+        sys_inputs={"q": json.dumps({"texts": texts, "fonts": fonts, "size": size})},
+    )
+    return tuple(json.loads(found))
+
+
+@cache
+def _report_fonts() -> Any:
+    import typst
+
+    return typst.Fonts(
+        include_system_fonts=False,
+        include_embedded_fonts=False,
+        font_paths=[str(resources.files(__package__).joinpath("fonts"))],
+    )
+
+
+def report_map(
+    name: str,
+    cells: Iterable[tuple[Any, float]],
+    boundary: Any,
+    criteria: float | None = None,
+) -> ReportMap:
+    """A map for the report: ``cells`` (projected polygons with their value;
+    NaN for none) coloured as legacy colours them, inside legacy's extent."""
+    kind = MAP_KINDS[name]
+    geometries, values = zip(*cells, strict=True)
+    finite = [v for v in values if not math.isnan(v)]
+    data_min, data_max = (min(finite), max(finite)) if finite else (0.0, 1.0)
+    vmin, vmax = kind.value_range or (data_min, data_max)
+    if name == "walkability":  # clipped before plotting (``_utils.py`` :547-549)
+        values = tuple(v if math.isnan(v) else min(6.0, max(-6.0, v)) for v in values)
+    extent = distribution_extent(shapely.total_bounds(list(geometries)).tolist())
+    ax, _ = _divide(
+        (0.125 * MAP_WIDTH, 0.11 * MAP_HEIGHT, 0.775 * MAP_WIDTH, 0.77 * MAP_HEIGHT),
+        extent[2] - extent[0],
+        extent[3] - extent[1],
+        kind.colour_bar_gap,
+    )
+    svg = map_svg(
+        zip(geometries, (batlow_hex(v, vmin, vmax) for v in values), strict=True),
+        extent=extent,
+        width_pt=ax[2],  # about the drawn width: the boundary stays about 1 pt
+        fill_opacity=kind.opacity,
+        boundary=boundary,
+    )
+    return ReportMap(
+        svg=svg, extent=extent, data_min=data_min, data_max=data_max, criteria=criteria
+    )
+
+
 def report_files(context: ReportContext) -> dict[str, bytes]:
     """The report's figure files, the same in every language, by their path
     in the compile root (``render_pdf(..., files=...)``)."""
@@ -351,7 +662,13 @@ def report_files(context: ReportContext) -> dict[str, bytes]:
     if context.access_profile:
         bars = [(b.value, b.p25, b.p50, b.p75) for b in context.access_profile]
         files[ACCESS_PROFILE_SVG] = access_profile_svg(bars).encode()
+    for name, drawn in context.maps.items():
+        files[map_file(name)] = drawn.svg.encode()
     return files
+
+
+def map_file(name: str) -> str:
+    return f"figures/map-{name.replace('_', '-')}.svg"
 
 
 def _n(value: float) -> str:
@@ -380,6 +697,12 @@ def _path(geometry: Any) -> str:
 __all__ = [
     "ACCESS_PROFILE_SVG",
     "AUTO_LOCATOR_STEPS",
+    "MAP_HEIGHT",
+    "MAP_KINDS",
+    "MAP_WIDTH",
+    "MapKind",
+    "MapLayout",
+    "ScaleBar",
     "MAX_N_LOCATOR_STEPS",
     "PT_PER_MM",
     "RADAR_ANGLES",
@@ -395,12 +718,19 @@ __all__ = [
     "colour_index",
     "distribution_extent",
     "eng_mantissa",
+    "map_file",
+    "map_layout",
+    "map_overlay_svg",
     "map_svg",
     "max_n_locator",
+    "north_arrow_tip",
     "radar_label_anchor",
     "radar_point",
     "report_files",
+    "report_map",
     "scale_bar",
+    "scale_bar_at",
+    "text_widths",
     "study_region_extent",
     "tick_space",
 ]

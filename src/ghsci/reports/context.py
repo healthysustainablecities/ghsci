@@ -18,7 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ghsci.settings.reporting import ReportingConfig
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 _CONFIG = ConfigDict(extra="forbid", frozen=True)
 
@@ -86,6 +86,31 @@ class AccessBar(BaseModel):
     p75: float
 
 
+MapName = Literal[
+    "walkability",
+    "population_density",
+    "intersection_density",
+    "public_transport",
+    "public_open_space",
+]
+
+
+class ReportMap(BaseModel):
+    """One of the report's maps: its cells as a text-free SVG
+    (``figures.report_map``) and what its colour bar needs."""
+
+    model_config = _CONFIG
+
+    svg: str
+    extent: tuple[float, float, float, float]
+    """The window drawn, in the project's metres: the cells' bounds widened by
+    10% on each side."""
+    data_min: float
+    data_max: float
+    criteria: float | None = None
+    """A threshold map's target (25-city reference), marked on its colour bar."""
+
+
 class ReportContext(BaseModel):
     """Everything the spatial report prints, except its phrases."""
 
@@ -111,6 +136,8 @@ class ReportContext(BaseModel):
     """Legend names of the boundary layers drawn on the study-region map:
     none, or the administrative then the urban boundary."""
     stats: ReportStats = ReportStats()
+    maps: dict[MapName, ReportMap] = Field(default_factory=dict)
+    """The maps the project has; a missing one leaves its page without it."""
     access_profile: list[AccessBar] = Field(default_factory=list)
     """The six bars of the access profile, in legacy's order (food market,
     convenience store, any and large public open space, any and frequent
@@ -121,6 +148,8 @@ __all__ = [
     "SCHEMA_VERSION",
     "AccessBar",
     "AccessDestination",
+    "MapName",
+    "ReportMap",
     "ReportCitations",
     "ReportContext",
     "ReportPicture",

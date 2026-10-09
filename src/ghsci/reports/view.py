@@ -12,6 +12,7 @@ it (``ghsci.py`` ``get_phrases`` :2980-3148, ``get_citations`` :3732-3782;
 - R-08: no double full stop after an author list that ends in one;
 - R-13: the PDF's title is in the report's language;
 - R-15: the credits' year is the year the results were published;
+- R-18: map colours meet without seams (``figures.map_svg``);
 - R-20: a destination the project has no value for is labelled "not
   evaluated" in the access profile without a "0.0%" beside it.
 """
@@ -20,6 +21,7 @@ from __future__ import annotations
 
 import math
 import textwrap
+from collections.abc import Sequence
 from functools import cache
 from importlib import resources
 from typing import Any
@@ -28,7 +30,7 @@ import yaml
 
 from ghsci.i18n import Catalogue
 from ghsci.reports import figures as F
-from ghsci.reports.context import ReportContext, ReportPicture
+from ghsci.reports.context import ReportContext, ReportMap, ReportPicture
 
 TEMPLATE = "spatial"
 
@@ -192,6 +194,12 @@ def build_view(context: ReportContext, tag: str) -> dict[str, Any]:
     figures: dict[str, Any] = {}
     if context.access_profile:
         figures["access_profile"] = _access_profile(cat, context, city)
+    fonts = tuple(FONT_STACKS[_script(cat)])
+    for element, (name, heading) in _MAPS.items():
+        if name in context.maps:
+            figures[element] = _map(
+                cat, name, context.maps[name], fonts, texts[heading]
+            )
 
     shifts: dict[str, dict[str, float]] = {}
     if len(title_line2) > 70:  # check_and_update_report_title_layout :2370-2384
@@ -253,10 +261,16 @@ def _access_profile(
         _placed(_rewrap(cat, centre, 13), F.radar_point(F.RADAR_ANGLES[0], -50))
     )
     cx, cy = F.RADAR_CENTRE
+    size = [F.RADAR_WIDTH, F.RADAR_HEIGHT]
     return {
-        "src": F.ACCESS_PROFILE_SVG,
-        "size": [F.RADAR_WIDTH, F.RADAR_HEIGHT],
-        "alt": cat.t("access_profile_text"),
+        "size": size,
+        "layers": [
+            {
+                "src": F.ACCESS_PROFILE_SVG,
+                "box": [0, 0, *size],
+                "alt": cat.t("access_profile_text"),
+            }
+        ],
         "texts": texts,
         # matplotlib's legend, upper centre at (0.5, -0.15) of the axes, 5 pt
         # (its border pad) below that point
@@ -269,11 +283,132 @@ def _access_profile(
     }
 
 
-def _placed(
-    body: str, at: tuple[float, float], size: float = 10, backdrop: bool = False
+# The maps' layout elements: the map drawn there and the heading naming it
+# (the map's alternative text).
+_MAPS = {
+    "all_cities_walkability": (
+        "walkability",
+        "Neighbourhood walkability relative to 25 cities internationally",
+    ),
+    "local_nh_population_density": (
+        "population_density",
+        "Neighbourhood population density (per km²)",
+    ),
+    "local_nh_intersection_density": (
+        "intersection_density",
+        "Neighbourhood intersection density (per km²)",
+    ),
+    "pct_access_500m_pt.jpg": ("public_transport", "pt_header"),
+    "pct_access_500m_public_open_space_large_score": (
+        "public_open_space",
+        "pos_header",
+    ),
+}
+
+
+def _map(
+    cat: Catalogue, name: str, drawn: ReportMap, fonts: tuple[str, ...], alt: str
 ) -> dict[str, Any]:
-    """A figure text centred on ``at`` (figure points, origin top left)."""
-    return {"body": body, "x": at[0], "y": at[1], "size": size, "backdrop": backdrop}
+    """A map with its colour bar, scale bar and north arrow, laid out as
+    matplotlib lays out legacy's (``figures.map_layout``), with legacy's text:
+    the tick labels (the report's own numbers, R-11), the scale bar's length,
+    the north arrow's letter and a threshold map's target."""
+    kind = F.MAP_KINDS[name]
+    vmin, vmax = kind.value_range or (drawn.data_min, drawn.data_max)
+
+    def label(tick: float) -> str:
+        if name == "walkability":
+            return {-6.0: cat.t("low"), 0.0: cat.t("average"), 6.0: cat.t("high")}.get(
+                tick, ""
+            )
+        if not kind.threshold:
+            return cat.t("no") if tick == vmin else cat.t("yes")
+        mantissa, prefix = F.eng_mantissa(tick)
+        number = cat.number(mantissa, "0.######")
+        return f"{number} {prefix}" if prefix else number
+
+    def widths(ticks: Sequence[float]) -> list[float]:
+        labels = tuple(label(t) for t in ticks)
+        return [
+            w if text else 0.0
+            for text, w in zip(labels, F.text_widths(labels, fonts, 12), strict=True)
+        ]
+
+    north = cat.t("north_arrow")
+    target = cat.t("target_threshold")
+    threshold = None
+    if kind.threshold and drawn.criteria is not None:
+        threshold = (drawn.criteria, F.text_widths((target,), fonts, 11)[0])
+    layout = F.map_layout(
+        drawn.extent,
+        kind,
+        vmin,
+        vmax,
+        width_of=widths,
+        north_width=F.text_widths((north,), fonts, 14)[0],
+        threshold=threshold,
+    )
+    bar = F.scale_bar_at(
+        drawn.extent,
+        layout,
+        lambda number, unit: F.text_widths((cat.unit(number, unit),), fonts, 12)[0],
+    )
+    x, y, w, h = layout.colour_bar
+
+    def along(value: float) -> float:
+        return x + (value - vmin) / (vmax - vmin) * w
+
+    texts = [
+        _placed(label(t), (along(t), y + h + 7), 12, va="top")
+        for t in layout.ticks
+        if label(t)
+    ]
+    texts.append(
+        _placed(
+            cat.unit(bar.number, bar.unit),
+            (bar.centre, bar.y + 2 * layout.scale + 2),
+            12,
+            va="top",
+        )
+    )
+    texts.append(
+        _placed(north, (layout.ax[0] + 1.03 * layout.ax[2], layout.ax[1]), 14, va="top")
+    )
+    if threshold is not None:  # at 1.5 of the bar's height, 1 mm up
+        texts.append(
+            _placed(target, (along(threshold[0]), y - 0.5 * h - F.PT_PER_MM), 11)
+        )
+    overlay = F.map_overlay_svg(
+        layout, kind, vmin, vmax, bar, threshold[0] if threshold else None
+    )
+    size = [F.MAP_WIDTH, F.MAP_HEIGHT]
+    return {
+        "size": size,
+        "layers": [
+            {"src": F.map_file(name), "box": list(layout.ax), "alt": alt},
+            {"svg": overlay, "box": [0, 0, *size], "alt": None},
+        ],
+        "texts": texts,
+    }
+
+
+def _placed(
+    body: str,
+    at: tuple[float, float],
+    size: float = 10,
+    backdrop: bool = False,
+    va: str = "center",
+) -> dict[str, Any]:
+    """A figure text centred on ``at`` (figure points, origin top left), or
+    hanging from it (``va="top"``)."""
+    return {
+        "body": body,
+        "x": at[0],
+        "y": at[1],
+        "size": size,
+        "backdrop": backdrop,
+        "va": va,
+    }
 
 
 def _rewrap(cat: Catalogue, text: str, width: int) -> str:

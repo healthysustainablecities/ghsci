@@ -126,7 +126,11 @@ def test_map_svg_is_deterministic_and_merges_colours() -> None:
         _cells(1e-9), extent=extent, width_pt=200, fill_opacity=0.7, boundary=boundary
     )
     assert one == two
-    assert one.count('fill-opacity="0.7"') == 4  # one path per colour
+    assert one.count('<path fill="#') == 4  # one path per colour
+    assert one.count('<g opacity="0.7">') == 1
+    assert one.index("stroke-opacity") < one.index(
+        "<g"
+    )  # the boundary is under the cells
     assert 'viewBox="0 0 200 150"' in one
     assert "<text" not in one
 
@@ -166,3 +170,20 @@ def test_access_profile_svg() -> None:
     assert f'fill="{F.batlow_hex(69.54, 0, 100)}"' in svg
     with pytest.raises(ValueError, match="6 bars"):
         F.access_profile_svg(bars[:5])
+
+
+def test_report_map_colours_cells_as_legacy() -> None:
+    cells = [
+        (shapely.box(100 * i, 0, 100 * i + 100, 100), v)
+        for i, v in enumerate((-9.0, 0.0, 9.0, math.nan))
+    ]
+    walk = F.report_map("walkability", cells, shapely.box(0, 0, 400, 100))
+    assert walk.extent == pytest.approx((-40.0, -10.0, 440.0, 110.0))
+    assert (walk.data_min, walk.data_max) == (-9.0, 9.0)
+    # clipped to -6..6: the lowest and highest batlow colours; NaN not drawn
+    assert F.batlow_hex(-6, -6, 6) in walk.svg and F.batlow_hex(6, -6, 6) in walk.svg
+    assert walk.svg.count('<path fill="#') == 3
+    assert '<g opacity="0.7">' in walk.svg
+    density = F.report_map("population_density", cells[1:3], None, criteria=5700.0)
+    assert (density.data_min, density.data_max, density.criteria) == (0.0, 9.0, 5700.0)
+    assert "<g>" in density.svg  # threshold maps are opaque

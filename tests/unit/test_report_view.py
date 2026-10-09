@@ -7,11 +7,12 @@ prints them (reference run of global-indicators 08f9614e).
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import pytest
 
-from ghsci.reports.context import ReportPicture
+from ghsci.reports.context import ReportMap, ReportPicture
 from ghsci.reports.view import build_view
 from ghsci.settings.reporting import ReportingConfig, ReportLanguage
 from tests._support.reports import las_palmas_context
@@ -186,3 +187,78 @@ def test_a_missing_share_is_not_evaluated_without_a_number() -> None:
 def test_no_access_profile_no_figure() -> None:
     view = build_view(las_palmas_context(access_profile=[]), "en")
     assert "access_profile" not in view["figures"]
+
+
+MAPS = json.loads(
+    (Path(__file__).parent / "fixtures/report_figures/legacy_maps.json").read_text()
+)["cases"]
+_ELEMENT = {
+    "walkability": "all_cities_walkability",
+    "public_transport": "pct_access_500m_pt.jpg",
+    "population_density": "local_nh_population_density",
+}
+
+
+@pytest.mark.parametrize("case", sorted(MAPS))
+def test_maps_are_laid_out_as_legacys(case: str) -> None:
+    """Legacy's maps for Las Palmas, and its grid stretched to a tall and two
+    wide cities: the map, colour bar and every text within 1 pt."""
+    legacy = MAPS[case]
+    name = case.split(":")[1]
+    lo, hi = legacy["colour_bar_range"]
+    drawn = ReportMap(
+        svg="<svg/>",
+        extent=tuple(legacy["extent"]),
+        data_min=lo,
+        data_max=hi,
+        criteria=5700.0 if name == "population_density" else None,
+    )
+    view = build_view(las_palmas_context(maps={name: drawn}), legacy["lang"])
+    figure = view["figures"][_ELEMENT[name]]
+    assert figure["layers"][0]["box"] == pytest.approx(legacy["ax"], abs=1)
+    texts = {t["body"]: t for t in figure["texts"]}
+    for label in legacy["tick_labels"]:
+        placed = texts.pop(label["text"])
+        assert (placed["x"], placed["y"]) == pytest.approx(
+            (label["centre_x"], label["top"]), abs=1
+        )
+    north = texts.pop(legacy["north"]["text"])
+    assert (north["x"], north["y"]) == pytest.approx(
+        (legacy["north"]["centre_x"], legacy["north"]["top"]), abs=1
+    )
+    bar = legacy["scale_bar"]
+    scale = texts.pop(bar["text"])
+    assert (scale["x"], scale["y"]) == pytest.approx(
+        (bar["label_centre_x"], bar["label_top"]), abs=1
+    )
+    if "target" in legacy:
+        target = texts.pop(legacy["target"]["text"])
+        assert (target["x"], target["y"]) == pytest.approx(
+            legacy["target"]["centre"], abs=1
+        )
+    assert texts == {}
+    overlay = figure["layers"][1]["svg"]
+    tip = re.search(r'<path fill="#000000" d="M([\d.]+) ([\d.]+)L', overlay)
+    assert tip and (float(tip[1]), float(tip[2])) == pytest.approx(
+        legacy["arrow_tip"], abs=0.5
+    )
+    rect = re.search(
+        r'<rect x="([\d.]+)" y="([\d.]+)" width="([\d.]+)" height="[\d.]+" '
+        r'fill="none" stroke="#000000" stroke-width="1"',
+        overlay,
+    )
+    assert rect and [float(v) for v in rect.groups()] == pytest.approx(
+        bar["bar"][:3], abs=0.5
+    )
+
+
+def test_every_map_the_project_has_is_drawn() -> None:
+    figures = build_view(las_palmas_context(), "en")["figures"]
+    assert set(_ELEMENT.values()) | {
+        "local_nh_intersection_density",
+        "pct_access_500m_public_open_space_large_score",
+    } <= set(figures)
+    assert (
+        "local_nh_intersection_density"
+        not in build_view(las_palmas_context(maps={}), "en")["figures"]
+    )

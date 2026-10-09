@@ -241,6 +241,64 @@
       "title": "ReportLanguage",
       "type": "object"
     },
+    "ReportMap": {
+      "additionalProperties": false,
+      "description": "One of the report's maps: its cells as a text-free SVG\n(``figures.report_map``) and what its colour bar needs.",
+      "properties": {
+        "criteria": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Criteria"
+        },
+        "data_max": {
+          "title": "Data Max",
+          "type": "number"
+        },
+        "data_min": {
+          "title": "Data Min",
+          "type": "number"
+        },
+        "extent": {
+          "maxItems": 4,
+          "minItems": 4,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Extent",
+          "type": "array"
+        },
+        "svg": {
+          "title": "Svg",
+          "type": "string"
+        }
+      },
+      "required": [
+        "svg",
+        "extent",
+        "data_min",
+        "data_max"
+      ],
+      "title": "ReportMap",
+      "type": "object"
+    },
     "ReportPicture": {
       "additionalProperties": false,
       "description": "A photograph, as a file inside the report's compile root.",
@@ -525,6 +583,22 @@
       ],
       "default": null
     },
+    "maps": {
+      "additionalProperties": {
+        "$ref": "#/$defs/ReportMap"
+      },
+      "propertyNames": {
+        "enum": [
+          "walkability",
+          "population_density",
+          "intersection_density",
+          "public_transport",
+          "public_open_space"
+        ]
+      },
+      "title": "Maps",
+      "type": "object"
+    },
     "population_name": {
       "default": "",
       "title": "Population Name",
@@ -534,7 +608,7 @@
       "$ref": "#/$defs/ReportingConfig"
     },
     "schema_version": {
-      "default": 2,
+      "default": 3,
       "title": "Schema Version",
       "type": "integer"
     },
