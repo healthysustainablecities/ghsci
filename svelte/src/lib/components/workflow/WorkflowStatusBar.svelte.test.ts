@@ -274,3 +274,67 @@ test('a settled phase reports how long it took', async () => {
 	const details = screen.getByTestId('workflow-inspector');
 	await expect.element(details.getByText('4 of 4 tasks completed · 4:32')).toBeInTheDocument();
 });
+
+// The raw error is for an operator: the status already says the step stopped and
+// the failure card says why. It stays one click away, collapsed — and the phase's
+// own copy of the failing task's error is not printed a second time.
+test('a failed run reads in plain words, with the raw error collapsed', async () => {
+	const raw =
+		'AnalysisRegionOverlap: computed an overlap fraction of 1.000000237357876, which is materially outside [0, 1].';
+	const screen = await render(WorkflowStatusTestHarness, {
+		phases: [
+			{
+				...phases[0],
+				status: 'failed',
+				freshness: 'failed',
+				error: `derived.raster_grid.derive: ${raw}`,
+				tasks: [
+					{ key: 'grid', label: 'Population grid', status: 'failed', error: raw },
+					{
+						key: 'samples',
+						label: 'Sample points',
+						status: 'skipped',
+						error: "upstream task failed: ['raster_grid']"
+					}
+				]
+			}
+		]
+	});
+
+	await screen.getByRole('button', { name: 'Details' }).click();
+	const details = screen.getByTestId('workflow-inspector');
+	await expect.element(details.getByText('Stopped', { exact: true }).first()).toBeVisible();
+	await expect
+		.element(details.getByText('An earlier step stopped, so this one did not run.'))
+		.toBeVisible();
+	await expect.element(details.getByText(raw)).not.toBeVisible();
+	await expect
+		.element(details.getByText("upstream task failed: ['raster_grid']"))
+		.not.toBeVisible();
+	expect(details.getByText(/derived\.raster_grid\.derive/).query()).toBeNull();
+
+	await details.getByText('Technical details').first().click();
+	await expect.element(details.getByText(raw)).toBeVisible();
+});
+
+test("a phase's own error shows, collapsed, when no task carries one", async () => {
+	const screen = await render(WorkflowStatusTestHarness, {
+		phases: [
+			{
+				...phases[0],
+				status: 'failed',
+				freshness: 'failed',
+				error: 'The run was refused before any step ran.',
+				tasks: []
+			}
+		]
+	});
+
+	await screen.getByRole('button', { name: 'Details' }).click();
+	const details = screen.getByTestId('workflow-inspector');
+	await expect
+		.element(details.getByText('The run was refused before any step ran.'))
+		.not.toBeVisible();
+	await details.getByText('Technical details').click();
+	await expect.element(details.getByText('The run was refused before any step ran.')).toBeVisible();
+});

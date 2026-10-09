@@ -255,8 +255,9 @@ async def require_workflow_run_owner(workflow_run_id: str, request: Request) -> 
 
 
 async def require_run_owner(run_id: str, request: Request) -> None:
-    """Ownership gate for ``/runs/{run_id}/…`` (§5.1). A run id is a workflow
-    run id in the workflow model."""
+    """Ownership gate for ``/runs/{run_id}/…`` (§5.1). A run id is a workflow run
+    id, or the id of one of its phases: the failure view asks for the diagnostics
+    of the phase that failed (``last_failed_phase_run_id``)."""
 
     if _no_identity(request):
         return
@@ -265,6 +266,10 @@ async def require_run_owner(run_id: str, request: Request) -> None:
     def _check() -> None:
         control = request.app.state.control_plane
         row = control.workflow.get_workflow(run_id)
+        if row is None:
+            phase = control.workflow.get_phase(run_id)
+            if phase is not None:
+                row = control.workflow.get_workflow(phase.workflow_run_id)
         _enforce_owner_of_project_id(
             row.project_id if row is not None else None, request
         )

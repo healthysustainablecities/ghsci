@@ -606,6 +606,24 @@ test('a failed run → diagnostics ride a banner, not the surface', async () => 
 	expect(screen.getByText(/internal database detail/i).query()).toBeNull();
 });
 
+test('with the workflow panel open, the failure is said once, in the panel', async () => {
+	// The banner exists to route to the panel; with the panel open, its failure card
+	// says the same thing with the action, so the banner would only repeat it.
+	setUrl('/projects/p1/analysis?panel=workflow');
+	wireGet(
+		manifest({
+			has_data: true,
+			data_state: 'failed',
+			layers: [gridLayer],
+			last_run: { run_id: 'failed-run', status: 'failed', error: 'boom' }
+		}),
+		{ indicators: [densityItem], resultsStatus: 'failed' }
+	);
+	const screen = await render(Harness, { client: new QueryClient() });
+	await expect.element(screen.getByTestId('workflow-inspector')).toBeInTheDocument();
+	expect(screen.getByText('Analysis stopped').query()).toBeNull();
+});
+
 test('the map element survives a run reaching a terminal state', async () => {
 	// The whole point of the change: same DOM node before and after, so MapLibre is
 	// never re-created and the camera, the curtain and the fit are never reset.
