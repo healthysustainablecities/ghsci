@@ -48,7 +48,7 @@ def binary_access_score(
 
     Reproduces legacy v0's ``setup_sp.binary_access_score`` (the
     formula actually used in the published GHSCI 25-city study,
-    Liu et al. 2022). Counterintuitively the legacy code carries
+    Boeing et al. 2022). Counterintuitively the legacy code carries
     soft / cumulative-Gaussian alternatives in the source but
     only ``binary_access_score`` is wired into
     ``_11_neighbourhood_analysis.calculate_sample_point_access_scores``.
@@ -504,7 +504,7 @@ def z_score_sum_against_benchmark(
 
     1 caller: Family 3.3 ``sp_walkability_index`` — components are
     pop_density, intersection_density, daily_living; benchmark is
-    the bundled 25-city Liu et al. reference (slice 10.5; bootstrap
+    the bundled 25-city Boeing et al. reference (slice 10.5; bootstrap
     in ``walkability_benchmark.py``).
     """
     if not component_aliases:

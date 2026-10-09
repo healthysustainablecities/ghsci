@@ -308,7 +308,7 @@ challenge any of these by naming a more appropriate pattern.
 | Pure pure-Python kernels with Pydantic typed inputs | Pandera, scikit-learn pipelines, FastAPI request models. |
 | `value_numeric` / `value_text` / `value_json` value-column-union | Generic-attribute table pattern (Fowler); EAV with type constraints. |
 | Soft-threshold scoring formula | Higgs et al. 2019 (the reference paper for the catalog); also used in WHO Urban Health Equity Assessment. |
-| Population-weighted regional aggregation | Standard in epidemiology (DALY weighting); GHSCI v0 inherits from Liu et al. 2022 *Lancet GH*. |
+| Population-weighted regional aggregation | Standard in epidemiology (DALY weighting); GHSCI v0 inherits from Liu et al. 2022, *Geographical Analysis* (DOI `10.1111/gean.12290`), the method behind the 25-city study (Boeing et al. 2022, *Lancet GH*). |
 
 No invented patterns; every choice is sourced.
 
