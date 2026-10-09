@@ -336,3 +336,32 @@ test("a phase's own error shows, collapsed, when no task carries one", async () 
 	await details.getByText('Technical details').click();
 	await expect.element(details.getByText('The run was refused before any step ran.')).toBeVisible();
 });
+
+test('a step waiting on a download shows how much has arrived', async () => {
+	const screen = await render(WorkflowStatusTestHarness, {
+		phases: [
+			{
+				key: 'data_preparation',
+				label: 'Prepare data',
+				status: 'running',
+				tasks: [
+					{
+						key: 'loader:osm',
+						label: 'OpenStreetMap extract',
+						status: 'running',
+						download: { bytesDone: 120_400_000, bytesTotal: 384_857_630 }
+					}
+				]
+			}
+		]
+	});
+
+	await screen.getByRole('button', { name: 'Details' }).click();
+	const details = screen.getByTestId('workflow-inspector');
+	await expect.element(details.getByText('Downloading', { exact: true })).toBeVisible();
+	await expect.element(details.getByText('120 of 385 MB')).toBeVisible();
+	await expect.element(details.getByText('31%')).toBeVisible();
+	await expect
+		.element(details.getByRole('progressbar', { name: 'OpenStreetMap extract download' }))
+		.toHaveAttribute('aria-valuenow', '31');
+});

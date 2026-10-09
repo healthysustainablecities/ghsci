@@ -16,6 +16,7 @@ worker (emit) and the API reader (parse) import it.
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Iterator
 from datetime import datetime
 from typing import IO, Annotated, Any, Literal
@@ -182,6 +183,17 @@ class RunComplete(_Event):
     crash."""
 
 
+class TaskDownloadProgress(_Event):
+    """How much of the download ``task_id`` waits on has arrived. Sent at most
+    about once a second while it lasts; display only, so the API keeps just the
+    latest one."""
+
+    type: Literal["task_download_progress"] = "task_download_progress"
+    task_id: TaskId
+    bytes_done: int
+    bytes_total: int | None = None
+
+
 class LogEvent(_Event):
     """Forwarded to the API logger / per-run log. Also used to report the worker
     pid (so tests can assert the apply ran in a different process)."""
@@ -207,6 +219,7 @@ WorkerEvent = Annotated[
     | TaskRunning
     | TaskComplete
     | RunComplete
+    | TaskDownloadProgress
     | LogEvent
     | Heartbeat,
     Field(discriminator="type"),
@@ -220,11 +233,19 @@ def parse_line(line: str) -> WorkerEvent:
     return _ADAPTER.validate_json(line)
 
 
+_EMIT_LOCK = threading.Lock()
+
+
 def emit(stream: IO[str], event: WorkerEvent) -> None:
-    """Write one event as a JSON line and flush (line-buffered protocol)."""
-    stream.write(event.model_dump_json())
-    stream.write("\n")
-    stream.flush()
+    """Write one event as a JSON line and flush (line-buffered protocol).
+
+    One line, under one lock: the heartbeat thread and the source-prefetch
+    threads emit beside the dispatch thread, and two lines written at once
+    would interleave into one the reader cannot parse."""
+    line = event.model_dump_json() + "\n"
+    with _EMIT_LOCK:
+        stream.write(line)
+        stream.flush()
 
 
 def read_events(stream: IO[str]) -> Iterator[WorkerEvent]:
@@ -247,6 +268,7 @@ __all__ = [
     "RunComplete",
     "RunRunning",
     "TaskComplete",
+    "TaskDownloadProgress",
     "TaskReady",
     "TaskRunning",
     "TasksPlanned",

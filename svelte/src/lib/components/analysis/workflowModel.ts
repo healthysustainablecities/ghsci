@@ -56,7 +56,10 @@ export function buildAnalysisWorkflowView(input: TimelineInput): AnalysisWorkflo
 			attempt: task.current_attempt_number,
 			startedAt: task.started_at,
 			completedAt: task.completed_at,
-			error: task.error
+			error: task.error,
+			download: task.download
+				? { bytesDone: task.download.bytes_done, bytesTotal: task.download.bytes_total ?? null }
+				: null
 		}))
 	}));
 	const byKey = new Map(planned.map((phase) => [phase.key, phase]));

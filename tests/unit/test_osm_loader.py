@@ -20,6 +20,7 @@ from uuid import uuid4
 import pyarrow.parquet as pq
 import pytest
 
+from ghsci.loaders._download import bind_download_progress
 from ghsci.loaders.builtins.osm import (
     OsmExtractResolution,
     OsmLoader,
@@ -702,7 +703,12 @@ def test_osm_download_resumes_only_after_matching_partial_response(
     class _Stream:
         def __init__(self, resumed: bool) -> None:
             self.status_code = 206 if resumed else 200
-            self.headers = {"content-range": "bytes 4-7/8"} if resumed else {}
+            # A resumed body declares only the bytes still to come.
+            self.headers = (
+                {"content-range": "bytes 4-7/8", "content-length": "4"}
+                if resumed
+                else {"content-length": "8"}
+            )
             self._resumed = resumed
 
         def __enter__(self) -> _Stream:
@@ -728,14 +734,18 @@ def test_osm_download_resumes_only_after_matching_partial_response(
     monkeypatch.setattr(httpx, "stream", _stream)
     ctx = _make_ctx(tmp_path)
     ctx.params["aoi_bbox"] = (7.41, 43.72, 7.43, 43.74)
+    progress: list[tuple[int, int | None]] = []
 
-    raw = OsmLoader().fetch_raw(ctx)
+    with bind_download_progress(lambda done, total: progress.append((done, total))):
+        raw = OsmLoader().fetch_raw(ctx)
 
     assert raw.path.read_bytes() == b"abcdefgh"
     assert calls == [
         {},
         {"Range": "bytes=4-", "If-Range": '"snapshot-v1"'},
     ]
+    # Counted across the resume against the whole file, not restarted.
+    assert progress == [(4, 8), (8, 8)]
 
 
 @pytest.mark.unit

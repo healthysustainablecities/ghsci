@@ -7,6 +7,10 @@ Single home for two patterns that were duplicated across the fetch loaders:
 - :func:`download_to_file` — stream a URL to a local path with a connect/read
   split timeout and connection-establishment retries.
 
+Both downloaders (this one and OsmLoader's) report how many bytes have arrived
+through :func:`report_download_progress`, to whatever the orchestrator bound
+for the task waiting on the download.
+
 ``download_to_file`` is the population + GTFS download policy (it was previously
 ``_population_fetch._download_to_cache``, which ``_gtfs_fetch`` reached into as a
 private cross-module import). OsmLoader's Mode-B fetch keeps its OWN downloader:
@@ -21,6 +25,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -29,6 +34,40 @@ from ghsci.indicators._abort import raise_if_aborted
 from ghsci.performance import current_task_performance
 
 _DOWNLOAD_CHUNK = 1024 * 1024
+
+_PROGRESS: ContextVar[Callable[[int, int | None], None] | None] = ContextVar(
+    "ghsci_download_progress", default=None
+)
+
+
+@contextmanager
+def bind_download_progress(
+    report: Callable[[int, int | None], None],
+) -> Iterator[None]:
+    """Send the byte count of every download in this context to ``report``.
+
+    A contextvar like the abort check: a thread starts without it, so the
+    source-prefetch threads bind their own."""
+    token = _PROGRESS.set(report)
+    try:
+        yield
+    finally:
+        _PROGRESS.reset(token)
+
+
+def report_download_progress(bytes_done: int, bytes_total: int | None) -> None:
+    """Pass a download's bytes so far, and its size if known, to whatever is
+    bound. A no-op when nothing is."""
+    report = _PROGRESS.get()
+    if report is not None:
+        report(bytes_done, bytes_total)
+
+
+def content_length(response: Any) -> int | None:
+    """The response's declared body size, or None when the server gave none."""
+    value = str(getattr(response, "headers", {}).get("content-length", ""))
+    return int(value) if value.isdigit() else None
+
 
 # ponytail: process-local single-flight only — the racers we have are the
 # source-prefetch thread vs the loader in ONE worker process. Cross-process
@@ -121,6 +160,8 @@ def download_to_file(
                     f"{label} failed: HTTP {response.status_code} for {url}",
                     status_code=response.status_code,
                 )
+            total = content_length(response)
+            done = 0
             with part.open("wb") as fh:
                 for chunk in response.iter_bytes(_DOWNLOAD_CHUNK):
                     # A cancelled run must not wait out the transfer: a slow
@@ -128,6 +169,8 @@ def download_to_file(
                     # country file. The .part temp is discarded on the way out.
                     raise_if_aborted()
                     fh.write(chunk)
+                    done += len(chunk)
+                    report_download_progress(done, total)
 
     # try/finally so a mid-transfer failure still attributes its seconds
     # (failed tasks keep partial timings); bytes only count landed payloads.

@@ -5,7 +5,15 @@
 	import { Progress } from '#lib/components/ui/progress/index.js';
 	import { cn } from '#lib/utils.js';
 	import { conditionDotClass, conditionTextClass } from '#lib/components/ui/status-pill/index.js';
-	import { phaseState, runDuration, runTimes, type WorkflowPhaseView } from './model';
+	import {
+		downloadAmount,
+		downloadInFlight,
+		downloadPercent,
+		phaseState,
+		runDuration,
+		runTimes,
+		type WorkflowPhaseView
+	} from './model';
 	import { runLabel, statusCondition } from '#lib/workflow/vocabulary.js';
 
 	let {
@@ -149,6 +157,7 @@
 							<ul class="mt-2 space-y-1 border-t pt-2 pl-5" aria-label={`${phase.label} tasks`}>
 								{#each phase.tasks as task (task.key)}
 									{@const duration = runDuration(task, now)}
+									{@const download = downloadInFlight(task)}
 									<li class="flex items-start gap-2 text-xs">
 										<span
 											class={`mt-1.5 size-2 shrink-0 rounded-full ${conditionDotClass(statusCondition(task.status))}`}
@@ -158,7 +167,7 @@
 												 node_ref, and that class title-cased every word of them. -->
 											<span class="text-foreground block truncate">{task.label}</span>
 											<span class="text-muted-foreground" title={runTimes(task)}>
-												{runLabel(task.status)}
+												{download ? 'Downloading' : runLabel(task.status)}
 												{#if duration}
 													· <span class="tabular-nums">{duration}</span>{/if}
 												<!-- A retry is worth saying; "Attempt 1" is every row saying
@@ -173,6 +182,27 @@
 													 `is_critical` makes some indicators required — then the fact
 													 worth printing is on the REQUIRED one, before it fails. -->
 											</span>
+											{#if download}
+												{@const percent = downloadPercent(download)}
+												<!-- A source download can take minutes on a first run, and a clock alone
+													 read as stuck. Only the step's own row says so; the bar keeps its tally. -->
+												<span class="mt-1 block">
+													<Progress
+														value={percent}
+														class="h-1"
+														aria-label={`${task.label} download`}
+													/>
+													<span
+														class="text-muted-foreground mt-0.5 flex justify-between tabular-nums"
+													>
+														<span>{downloadAmount(download)}</span>
+														{#if percent !== null}<span>{percent}%</span>{/if}
+													</span>
+													<span class="text-muted-foreground block"
+														>Downloaded once. Later runs reuse it.</span
+													>
+												</span>
+											{/if}
 											<!-- The raw error is for an operator, not the reader: the status
 												 already says the step stopped, and the failure card above says
 												 why in plain words. A skipped step says what it waited for. -->

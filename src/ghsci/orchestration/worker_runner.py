@@ -40,6 +40,7 @@ from ghsci.orchestration.worker_ipc import (
     RunComplete,
     RunRunning,
     TaskComplete,
+    TaskDownloadProgress,
     TaskReady,
     TaskRunning,
     TasksPlanned,
@@ -157,6 +158,13 @@ def apply_event(
             # running until startup reconciliation.
             retry_as_failed=event.failure is not None,
         )
+    if isinstance(event, TaskDownloadProgress):
+        # Only the workflow backend keeps a live byte count; any other backend
+        # has nowhere to put one, and it is display-only.
+        record = getattr(backend, "record_download_progress", None)
+        if record is not None:
+            record(event.task_id, event.bytes_done, event.bytes_total)
+        return None
     if isinstance(event, LogEvent):
         _log.log(
             logging.WARNING if event.level in ("warning", "error") else logging.INFO,

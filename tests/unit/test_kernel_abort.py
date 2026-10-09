@@ -31,6 +31,7 @@ from ghsci.storage.interfaces.task import TaskRow, TaskWrite
 pytestmark = pytest.mark.unit
 
 RUN = RunId(uuid4())
+TASK = TaskId(uuid4())
 
 
 def test_the_probe_is_inert_unless_bound() -> None:
@@ -392,6 +393,6 @@ def test_prefetch_threads_see_the_run_cancel() -> None:
             raise
 
     with ThreadPoolExecutor(1) as pool:
-        pool.submit(orch._prefetch_one, RUN, "osm", hook, {}, {}).result()  # noqa: SLF001
+        pool.submit(orch._prefetch_one, RUN, "osm", TASK, hook, {}, {}).result()  # noqa: SLF001
 
     assert seen == ["aborted"]
