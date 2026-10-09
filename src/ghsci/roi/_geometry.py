@@ -304,7 +304,16 @@ def transform_densified(
 
 # ---- Analysis-region overlap -----------------------------------------
 
-_UNIT_EPS = 1e-9
+_UNIT_EPS = 1e-3
+"""How far outside [0, 1] a computed fraction may land before it is an error.
+
+Not float noise alone. Areas are geodesic, so a cell edge is the geodesic between
+its vertices; ``cell ∩ region`` adds vertices where the region's boundary meets that
+edge, and the geodesics through them cut the curve differently. Where the boundary
+runs just inside the cell's equatorward edge the overlap measures *larger* than the
+cell, by at most about ``side · tan|latitude| / (12 · Earth radius)``: 8.9e-7 for a
+100 m cell at 34° (Rome, Georgia hit 2.4e-7), 3.6e-5 for a 1 km cell at 70°, 1.8e-4
+for a 5 km one. A cell in the wrong CRS is off by orders of magnitude, not by that."""
 
 
 class AnalysisRegionOverlap:
@@ -406,7 +415,7 @@ class AnalysisRegionOverlap:
 def _as_unit_fraction(value: float) -> float:
     """Clamp float noise around [0, 1]; raise on anything materially outside it.
 
-    A fraction of 1.0 + 4e-16 is the geodesic integrator's last bit; a fraction of
+    A fraction of 1.0 + 2e-7 is geodesic geometry (see ``_UNIT_EPS``); a fraction of
     1.4 is a bug (a mis-CRS'd cell, a region that isn't the region), and silently
     clamping it would bury exactly the kind of error this whole change exists to stop
     hiding."""
