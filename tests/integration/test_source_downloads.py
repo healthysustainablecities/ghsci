@@ -1,9 +1,10 @@
-"""The orchestrator warms source caches concurrently after the region loads.
+"""A source download is its own step, started as soon as the region loads.
 
 Pins the acquisition-overlap contract on the real orchestrator + real loader
-chain: the prefetch hook fires once, off the dispatch thread, only after the
-region result exists — and the run's outputs are byte-for-byte the same as a
-run without prefetch (warming a cache must never change identity).
+chain: a planned download runs once, off the dispatch thread, only after the
+region result exists, as a task the loader depends on — and the run's outputs
+are the same as a run that downloads nothing (warming a cache must never change
+identity). A failed download fails its own step and skips only its loader.
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ from uuid import uuid4
 import pytest
 
 from ghsci.loaders.builtins.raster_grid import RasterGridLoader
+from ghsci.orchestration import orchestrator as orchestrator_module
 from ghsci.settings import RegionFromBounds
 from ghsci.storage.ids import ProjectId
 from ghsci.testing import make_population_source, make_project_config
@@ -44,8 +46,8 @@ def _orchestrator(
 ) -> Any:
     global_backend, project_backend, project_id = backends
     config = make_project_config(
-        name="prefetch test",
-        codename="prefetch-test",
+        name="download test",
+        codename="download-test",
         region=RegionFromBounds(bbox=(0.0, 0.0, 1.0, 1.0)),
         population=make_population_source(
             preset="ghs_pop_2023a", params={"year": 2020}
@@ -69,23 +71,43 @@ def _orchestrator(
     )
 
 
+@pytest.fixture
+def population_downloads(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Plan a population download although the chain reads a local raster: the
+    rule is what decides, and the real hook no-ops for a file it was given."""
+    monkeypatch.setitem(
+        orchestrator_module._DOWNLOAD_RULES,  # noqa: SLF001
+        "raster_grid",
+        lambda _params, _cached: True,
+    )
+
+
+def _loader_tasks(global_backend: Any, run_id: Any) -> dict[str, Any]:
+    return {
+        t.node_ref.split(".")[1]
+        + (".download" if t.node_ref.endswith(".download") else ""): t
+        for t in global_backend.task.list_for_run(run_id)
+        if t.kind == "loader_step"
+    }
+
+
 @pytest.mark.integration
-def test_prefetch_fires_once_off_thread_after_region_and_result_is_identical(
+@pytest.mark.usefixtures("population_downloads")
+def test_a_download_runs_once_as_its_own_step_after_the_region(
     backends: tuple[Any, Any, ProjectId],
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    global_backend, project_backend, _ = backends
+    global_backend, _project_backend, _ = backends
     calls: list[dict[str, Any]] = []
 
-    def recording_prefetch(
+    def recording_download(
         params: dict[str, Any], upstreams: dict[str, Any], **kwargs: Any
     ) -> None:
         calls.append(
             {
                 "thread": threading.current_thread().name,
                 "has_region": "region" in upstreams,
-                "params_source_path": params.get("source_path"),
             }
         )
 
@@ -93,49 +115,61 @@ def test_prefetch_fires_once_off_thread_after_region_and_result_is_identical(
         RasterGridLoader,
         "prefetch_source",
         classmethod(
-            lambda cls, params, upstreams, **kwargs: recording_prefetch(
+            lambda cls, params, upstreams, **kwargs: recording_download(
                 params, upstreams, **kwargs
             )
         ),
     )
 
-    final = _orchestrator(backends, tmp_path, "scratch-prefetch").run()
+    final = _orchestrator(backends, tmp_path, "scratch-download").run()
 
     assert final.status == "succeeded"
-    assert len(calls) == 1, f"prefetch hook fired {len(calls)}x"
-    assert calls[0]["thread"].startswith("prefetch")
+    assert len(calls) == 1, f"download ran {len(calls)}x"
+    assert calls[0]["thread"].startswith("download")
     assert calls[0]["has_region"] is True
+    tasks = _loader_tasks(global_backend, final.id)
+    download, loader = tasks["raster_grid.download"], tasks["raster_grid"]
+    assert download.status == "succeeded"
+    assert download.id in loader.depends_on_task_ids
 
-    # Identity parity: a second apply (no monkeypatch → the REAL hook, which
-    # no-ops for this upload-mode raster) reuses the same ingestion runs — a
+    # Identity parity: a second apply reuses the same ingestion runs — a
     # warmed cache changes nothing about what the loaders produce.
     rerun = _orchestrator(backends, tmp_path, "scratch-rerun").run()
     assert rerun.status == "succeeded"
     first_ids = {
-        t.node_ref: str(t.ingestion_run_id)
-        for t in global_backend.task.list_for_run(final.id)
-        if t.kind == "loader_step"
+        ref: str(t.ingestion_run_id)
+        for ref, t in tasks.items()
+        if not ref.endswith(".download")
     }
     second_ids = {
-        t.node_ref: str(t.ingestion_run_id)
-        for t in global_backend.task.list_for_run(rerun.id)
-        if t.kind == "loader_step"
+        ref: str(t.ingestion_run_id)
+        for ref, t in _loader_tasks(global_backend, rerun.id).items()
+        if not ref.endswith(".download")
     }
     assert first_ids == second_ids
 
 
 @pytest.mark.integration
-def test_prefetch_failure_never_fails_the_run(
+@pytest.mark.usefixtures("population_downloads")
+def test_a_failed_download_fails_its_step_and_skips_its_loader(
     backends: tuple[Any, Any, ProjectId],
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    def broken_prefetch(cls: type, *args: Any, **kwargs: Any) -> None:
-        raise RuntimeError("simulated prefetch failure")
+    global_backend, _project_backend, _ = backends
+
+    def broken_download(cls: type, *args: Any, **kwargs: Any) -> None:
+        raise RuntimeError("simulated download failure")
 
     monkeypatch.setattr(
-        RasterGridLoader, "prefetch_source", classmethod(broken_prefetch)
+        RasterGridLoader, "prefetch_source", classmethod(broken_download)
     )
 
     final = _orchestrator(backends, tmp_path, "scratch-broken").run()
-    assert final.status == "succeeded"
+
+    assert final.status == "failed"
+    tasks = _loader_tasks(global_backend, final.id)
+    assert tasks["raster_grid.download"].status == "failed"
+    assert "simulated download failure" in (tasks["raster_grid.download"].error or "")
+    assert tasks["raster_grid"].status == "skipped"
+    assert tasks["region"].status == "succeeded"

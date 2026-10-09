@@ -239,7 +239,7 @@ _EMIT_LOCK = threading.Lock()
 def emit(stream: IO[str], event: WorkerEvent) -> None:
     """Write one event as a JSON line and flush (line-buffered protocol).
 
-    One line, under one lock: the heartbeat thread and the source-prefetch
+    One line, under one lock: the heartbeat thread and the source-download
     threads emit beside the dispatch thread, and two lines written at once
     would interleave into one the reader cannot parse."""
     line = event.model_dump_json() + "\n"

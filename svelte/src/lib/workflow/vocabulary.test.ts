@@ -173,6 +173,10 @@ describe('datasetName reads the dataset out of a loader node_ref', () => {
 		expect(datasetName('derived.gtfs.derive')).toBe('Transit schedules');
 	});
 
+	it('names a source download apart from the loader that needs it', () => {
+		expect(datasetName('OpenStreetMap.osm.download')).toBe('OpenStreetMap extract download');
+	});
+
 	// A loader added after this table must still produce a readable row, and must
 	// not fall back to printing the provider or the steps.
 	it('falls back to the role in sentence case, never the whole ref', () => {
