@@ -103,9 +103,8 @@ def test_density_params_defaults() -> None:
 
 @pytest.mark.unit
 def test_destination_categories_cover_all_8_routing_destinations() -> None:
-    """The full table serves the fused grid slugs (all 8 destinations); only
-    5 rows still mint a sample-point distance producer (the 2026-09 orphan
-    cut retired three, see ``_SP_DISTANCE_RETIRED``)."""
+    """The full table serves the fused grid slugs and the sample-point distance
+    producers alike: all 8 destinations."""
     expected = {
         "sp_distance_fresh_food_market_m",
         "sp_distance_convenience_m",
@@ -123,12 +122,10 @@ def test_destination_categories_cover_all_8_routing_destinations() -> None:
 def test_every_minted_distance_pairs_with_a_score_and_vice_versa() -> None:
     """The score↔distance pairing invariant: every registered sp_distance
     producer feeds exactly one sp_access score, and every score's declared
-    dependency is a registered producer. A drifted ``_SP_DISTANCE_RETIRED``
-    (retiring a distance whose score survived, or keeping one whose score
-    died) fails here by name."""
+    dependency is a registered producer. A producer without its score, or a
+    score without its producer, fails here by name."""
     from ghsci.indicators import indicator_registry
     from ghsci.indicators.builtins.access_scores import _FAMILY_1
-    from ghsci.indicators.builtins.accessibility import _SP_DISTANCE_RETIRED
 
     registered = {
         s.slug
@@ -138,7 +135,42 @@ def test_every_minted_distance_pairs_with_a_score_and_vice_versa() -> None:
     score_deps = {row[2] for row in _FAMILY_1}
     assert registered == score_deps
     table = {d.producer_slug for d in DESTINATION_CATEGORIES}
-    assert _SP_DISTANCE_RETIRED == table - registered
+    assert table == registered
+
+
+@pytest.mark.unit
+def test_each_score_reads_its_own_distance_and_each_distance_its_own_destinations() -> (
+    None
+):
+    """The eight categories, end to end: which destinations a distance is measured to,
+    and which distance a score reads. Includes the three the 2026-09 orphan cut retired
+    and S2.6 restored (large public open space, stops with service every 30 and 20
+    minutes)."""
+    from ghsci.indicators.builtins.access_scores import _FAMILY_1
+
+    assert {
+        d.producer_slug: (d.type_slug, d.predicate_kind, d.criterion)
+        for d in DESTINATION_CATEGORIES
+    } == {
+        "sp_distance_fresh_food_market_m": ("poi", "category", "fresh_food_market"),
+        "sp_distance_convenience_m": ("poi", "category", "convenience"),
+        "sp_distance_public_transport_osm_m": ("poi", "category", "pt_any"),
+        "sp_distance_public_open_space_any_m": ("open_space", "all", ""),
+        "sp_distance_public_open_space_large_m": ("open_space", "area_ha_ge", "1.5"),
+        "sp_distance_pt_stop_m": ("pt_stop", "all", ""),
+        "sp_distance_pt_stop_headway_le_30_m": ("pt_stop", "headway_le", "30"),
+        "sp_distance_pt_stop_headway_le_20_m": ("pt_stop", "headway_le", "20"),
+    }
+    assert {slug: dependency for slug, _name, dependency in _FAMILY_1} == {
+        "sp_access_fresh_food_market_score": "sp_distance_fresh_food_market_m",
+        "sp_access_convenience_score": "sp_distance_convenience_m",
+        "sp_access_pt_osm_any_score": "sp_distance_public_transport_osm_m",
+        "sp_access_public_open_space_any_score": "sp_distance_public_open_space_any_m",
+        "sp_access_pt_gtfs_any_score": "sp_distance_pt_stop_m",
+        "sp_access_public_open_space_large_score": "sp_distance_public_open_space_large_m",
+        "sp_access_pt_gtfs_freq_30_score": "sp_distance_pt_stop_headway_le_30_m",
+        "sp_access_pt_gtfs_freq_20_score": "sp_distance_pt_stop_headway_le_20_m",
+    }
 
 
 @pytest.mark.unit

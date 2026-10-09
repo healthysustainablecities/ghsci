@@ -1254,6 +1254,98 @@
       "value_type": "numeric",
       "version": "1"
     },
+    "sp_access_pt_gtfs_freq_20_score": {
+      "aggregation_method": "mean",
+      "applies_to": [],
+      "category": "accessibility",
+      "computation_kind": "composite",
+      "description": "Accessibility score computed from the upstream distance producer 'sp_distance_pt_stop_headway_le_20_m'. Default ``binary`` scoring (published GHSCI v0): 1 if the nearest destination is within the threshold, else 0. ``soft_threshold`` (Higgs et al. 2019 sigmoid) is opt-in. Score in [0, 1].",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Sample-point access to public transport (GTFS, headway <=20min)",
+      "parameters_json": {
+        "additionalProperties": false,
+        "description": "Accessibility score parameters (all 8 Family 1 indicators).\n\n``scoring`` selects the method: ``\"binary\"`` (1 if d \u2264 threshold_m else 0 \u2014\nthe **published GHSCI 1000-city / legacy v0 method**, the default so\nout-of-the-box numbers match the reference table) or ``\"soft_threshold\"``\n(Higgs et al. 2019 sigmoid \u2014 opt-in). ``slope`` applies only to\nsoft-threshold. Defaults match GHSCI v0: ``threshold_m=500`` (m),\n``slope=5.0``.\n\nOperators may override per-project via the standard parameter\noverride surface (``ProjectConfig.indicators.overrides``); the catalog\ndefaults still apply if no override is set.",
+        "properties": {
+          "scoring": {
+            "default": "binary",
+            "enum": [
+              "binary",
+              "soft_threshold"
+            ],
+            "title": "Scoring",
+            "type": "string"
+          },
+          "slope": {
+            "default": 5.0,
+            "title": "Slope",
+            "type": "number"
+          },
+          "threshold_m": {
+            "default": 500,
+            "title": "Threshold M",
+            "type": "integer"
+          }
+        },
+        "title": "AccessScoreParams",
+        "type": "object"
+      },
+      "result_grain": "sample_point",
+      "status": "active",
+      "unit": "score_0_1",
+      "valid_max": 1.0,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "sp_access_pt_gtfs_freq_30_score": {
+      "aggregation_method": "mean",
+      "applies_to": [],
+      "category": "accessibility",
+      "computation_kind": "composite",
+      "description": "Accessibility score computed from the upstream distance producer 'sp_distance_pt_stop_headway_le_30_m'. Default ``binary`` scoring (published GHSCI v0): 1 if the nearest destination is within the threshold, else 0. ``soft_threshold`` (Higgs et al. 2019 sigmoid) is opt-in. Score in [0, 1].",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Sample-point access to public transport (GTFS, headway <=30min)",
+      "parameters_json": {
+        "additionalProperties": false,
+        "description": "Accessibility score parameters (all 8 Family 1 indicators).\n\n``scoring`` selects the method: ``\"binary\"`` (1 if d \u2264 threshold_m else 0 \u2014\nthe **published GHSCI 1000-city / legacy v0 method**, the default so\nout-of-the-box numbers match the reference table) or ``\"soft_threshold\"``\n(Higgs et al. 2019 sigmoid \u2014 opt-in). ``slope`` applies only to\nsoft-threshold. Defaults match GHSCI v0: ``threshold_m=500`` (m),\n``slope=5.0``.\n\nOperators may override per-project via the standard parameter\noverride surface (``ProjectConfig.indicators.overrides``); the catalog\ndefaults still apply if no override is set.",
+        "properties": {
+          "scoring": {
+            "default": "binary",
+            "enum": [
+              "binary",
+              "soft_threshold"
+            ],
+            "title": "Scoring",
+            "type": "string"
+          },
+          "slope": {
+            "default": 5.0,
+            "title": "Slope",
+            "type": "number"
+          },
+          "threshold_m": {
+            "default": 500,
+            "title": "Threshold M",
+            "type": "integer"
+          }
+        },
+        "title": "AccessScoreParams",
+        "type": "object"
+      },
+      "result_grain": "sample_point",
+      "status": "active",
+      "unit": "score_0_1",
+      "valid_max": 1.0,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
     "sp_access_pt_osm_any_score": {
       "aggregation_method": "mean",
       "applies_to": [],
@@ -1311,6 +1403,52 @@
       },
       "metadata_json": {},
       "name": "Sample-point access to public open space (any size)",
+      "parameters_json": {
+        "additionalProperties": false,
+        "description": "Accessibility score parameters (all 8 Family 1 indicators).\n\n``scoring`` selects the method: ``\"binary\"`` (1 if d \u2264 threshold_m else 0 \u2014\nthe **published GHSCI 1000-city / legacy v0 method**, the default so\nout-of-the-box numbers match the reference table) or ``\"soft_threshold\"``\n(Higgs et al. 2019 sigmoid \u2014 opt-in). ``slope`` applies only to\nsoft-threshold. Defaults match GHSCI v0: ``threshold_m=500`` (m),\n``slope=5.0``.\n\nOperators may override per-project via the standard parameter\noverride surface (``ProjectConfig.indicators.overrides``); the catalog\ndefaults still apply if no override is set.",
+        "properties": {
+          "scoring": {
+            "default": "binary",
+            "enum": [
+              "binary",
+              "soft_threshold"
+            ],
+            "title": "Scoring",
+            "type": "string"
+          },
+          "slope": {
+            "default": 5.0,
+            "title": "Slope",
+            "type": "number"
+          },
+          "threshold_m": {
+            "default": 500,
+            "title": "Threshold M",
+            "type": "integer"
+          }
+        },
+        "title": "AccessScoreParams",
+        "type": "object"
+      },
+      "result_grain": "sample_point",
+      "status": "active",
+      "unit": "score_0_1",
+      "valid_max": 1.0,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "sp_access_public_open_space_large_score": {
+      "aggregation_method": "mean",
+      "applies_to": [],
+      "category": "accessibility",
+      "computation_kind": "composite",
+      "description": "Accessibility score computed from the upstream distance producer 'sp_distance_public_open_space_large_m'. Default ``binary`` scoring (published GHSCI v0): 1 if the nearest destination is within the threshold, else 0. ``soft_threshold`` (Higgs et al. 2019 sigmoid) is opt-in. Score in [0, 1].",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Sample-point access to large public open space",
       "parameters_json": {
         "additionalProperties": false,
         "description": "Accessibility score parameters (all 8 Family 1 indicators).\n\n``scoring`` selects the method: ``\"binary\"`` (1 if d \u2264 threshold_m else 0 \u2014\nthe **published GHSCI 1000-city / legacy v0 method**, the default so\nout-of-the-box numbers match the reference table) or ``\"soft_threshold\"``\n(Higgs et al. 2019 sigmoid \u2014 opt-in). ``slope`` applies only to\nsoft-threshold. Defaults match GHSCI v0: ``threshold_m=500`` (m),\n``slope=5.0``.\n\nOperators may override per-project via the standard parameter\noverride surface (``ProjectConfig.indicators.overrides``); the catalog\ndefaults still apply if no override is set.",
@@ -1473,6 +1611,90 @@
       "value_type": "numeric",
       "version": "1"
     },
+    "sp_distance_pt_stop_headway_le_20_m": {
+      "aggregation_method": "mean",
+      "applies_to": [],
+      "category": "accessibility",
+      "computation_kind": "direct",
+      "description": "Per-sample-point network distance (m) to the nearest '20' destination, via bounded multi-source Dijkstra over the pedestrian network. Consumed by the matching Family-1 access-score composite.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Distance to nearest transit stop (GTFS, headway <=20min)",
+      "parameters_json": {
+        "additionalProperties": false,
+        "description": "Search radius for the nearest-destination Dijkstra (per-indicator, set via\n``project_config.indicators.overrides[slug]``).",
+        "properties": {
+          "accessibility_distance_m": {
+            "default": 1500.0,
+            "exclusiveMinimum": 0,
+            "title": "Accessibility Distance M",
+            "type": "number"
+          },
+          "sample_point_snap": {
+            "default": "two_node_interpolation",
+            "enum": [
+              "nearest_node",
+              "two_node_interpolation"
+            ],
+            "title": "Sample Point Snap",
+            "type": "string"
+          }
+        },
+        "title": "DistanceProducerParams",
+        "type": "object"
+      },
+      "result_grain": "sample_point",
+      "status": "active",
+      "unit": "m",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "sp_distance_pt_stop_headway_le_30_m": {
+      "aggregation_method": "mean",
+      "applies_to": [],
+      "category": "accessibility",
+      "computation_kind": "direct",
+      "description": "Per-sample-point network distance (m) to the nearest '30' destination, via bounded multi-source Dijkstra over the pedestrian network. Consumed by the matching Family-1 access-score composite.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Distance to nearest transit stop (GTFS, headway <=30min)",
+      "parameters_json": {
+        "additionalProperties": false,
+        "description": "Search radius for the nearest-destination Dijkstra (per-indicator, set via\n``project_config.indicators.overrides[slug]``).",
+        "properties": {
+          "accessibility_distance_m": {
+            "default": 1500.0,
+            "exclusiveMinimum": 0,
+            "title": "Accessibility Distance M",
+            "type": "number"
+          },
+          "sample_point_snap": {
+            "default": "two_node_interpolation",
+            "enum": [
+              "nearest_node",
+              "two_node_interpolation"
+            ],
+            "title": "Sample Point Snap",
+            "type": "string"
+          }
+        },
+        "title": "DistanceProducerParams",
+        "type": "object"
+      },
+      "result_grain": "sample_point",
+      "status": "active",
+      "unit": "m",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
     "sp_distance_pt_stop_m": {
       "aggregation_method": "mean",
       "applies_to": [],
@@ -1526,6 +1748,48 @@
       },
       "metadata_json": {},
       "name": "Distance to nearest public open space (any size)",
+      "parameters_json": {
+        "additionalProperties": false,
+        "description": "Search radius for the nearest-destination Dijkstra (per-indicator, set via\n``project_config.indicators.overrides[slug]``).",
+        "properties": {
+          "accessibility_distance_m": {
+            "default": 1500.0,
+            "exclusiveMinimum": 0,
+            "title": "Accessibility Distance M",
+            "type": "number"
+          },
+          "sample_point_snap": {
+            "default": "two_node_interpolation",
+            "enum": [
+              "nearest_node",
+              "two_node_interpolation"
+            ],
+            "title": "Sample Point Snap",
+            "type": "string"
+          }
+        },
+        "title": "DistanceProducerParams",
+        "type": "object"
+      },
+      "result_grain": "sample_point",
+      "status": "active",
+      "unit": "m",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "sp_distance_public_open_space_large_m": {
+      "aggregation_method": "mean",
+      "applies_to": [],
+      "category": "accessibility",
+      "computation_kind": "direct",
+      "description": "Per-sample-point network distance (m) to the nearest '1.5' destination, via bounded multi-source Dijkstra over the pedestrian network. Consumed by the matching Family-1 access-score composite.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Distance to nearest public open space (>=1.5 ha)",
       "parameters_json": {
         "additionalProperties": false,
         "description": "Search radius for the nearest-destination Dijkstra (per-indicator, set via\n``project_config.indicators.overrides[slug]``).",
@@ -2030,6 +2294,22 @@
         "weight": null
       }
     ],
+    "sp_access_pt_gtfs_freq_20_score": [
+      {
+        "dependency_role": "distance_m",
+        "depends_on_slug": "sp_distance_pt_stop_headway_le_20_m",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "sp_access_pt_gtfs_freq_30_score": [
+      {
+        "dependency_role": "distance_m",
+        "depends_on_slug": "sp_distance_pt_stop_headway_le_30_m",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
     "sp_access_pt_osm_any_score": [
       {
         "dependency_role": "distance_m",
@@ -2042,6 +2322,14 @@
       {
         "dependency_role": "distance_m",
         "depends_on_slug": "sp_distance_public_open_space_any_m",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "sp_access_public_open_space_large_score": [
+      {
+        "dependency_role": "distance_m",
+        "depends_on_slug": "sp_distance_public_open_space_large_m",
         "metadata_json": {},
         "weight": null
       }
@@ -3728,6 +4016,34 @@
         "required": true
       }
     ],
+    "sp_access_pt_gtfs_freq_20_score": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "sp_distance_pt_stop_headway_le_20_m",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "distance_m",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "sp_access_pt_gtfs_freq_30_score": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "sp_distance_pt_stop_headway_le_30_m",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "distance_m",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
     "sp_access_pt_osm_any_score": [
       {
         "asset_role": null,
@@ -3747,6 +4063,20 @@
         "asset_role": null,
         "cardinality": "many",
         "dependency_indicator_slug": "sp_distance_public_open_space_any_m",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "distance_m",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "sp_access_public_open_space_large_score": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "sp_distance_public_open_space_large_m",
         "feature_type_slug": null,
         "filters_json": {},
         "input_alias": "distance_m",
@@ -3882,6 +4212,82 @@
         "required": true
       }
     ],
+    "sp_distance_pt_stop_headway_le_20_m": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "pt_stop",
+        "filters_json": {},
+        "input_alias": "destinations",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "sample_point",
+        "filters_json": {},
+        "input_alias": "sample_points",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "sp_distance_pt_stop_headway_le_30_m": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "pt_stop",
+        "filters_json": {},
+        "input_alias": "destinations",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "sample_point",
+        "filters_json": {},
+        "input_alias": "sample_points",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
     "sp_distance_pt_stop_m": [
       {
         "asset_role": null,
@@ -3921,6 +4327,44 @@
       }
     ],
     "sp_distance_public_open_space_any_m": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "open_space",
+        "filters_json": {},
+        "input_alias": "destinations",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "sample_point",
+        "filters_json": {},
+        "input_alias": "sample_points",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "sp_distance_public_open_space_large_m": [
       {
         "asset_role": null,
         "cardinality": "many",

@@ -1182,3 +1182,45 @@ misread. A reviewed method (`v1`) should keep 0; legacy does not, and the parity
 **What would change our mind.** Dropping legacy parity would remove the reason for the rule. A report or an export that
 cannot show a missing score where the category is really absent would argue for keeping 0 in `v1` and for a flag on
 the null (the lineage reason is already there), never in `legacy_v4_16`.
+
+## Large open space and frequent service have sample-point distances and scores again
+
+**What we do.** Under every methodology, the sample-point distance and score for three destination categories run
+again: large public open space (`sp_distance_public_open_space_large_m`, `sp_access_public_open_space_large_score`) and
+the stops with service every 30 and every 20 minutes (`sp_distance_pt_stop_headway_le_{30,20}_m`,
+`sp_access_pt_gtfs_freq_{30,20}_score`). They were removed in the 2026-09 orphan cut because nothing consumed them
+(about 100,000 result rows per run each); the destination table kept the rows because the fused grid scores route to the
+same destinations. The producers, the predicates (`area_ha >= 1.5` or, under `legacy_v4_16`, `> 1.5`; `headway_min <= 30`
+and `<= 20`) and the score rule are the ones the other five categories use, unchanged; what changes is that
+`DESTINATION_CATEGORIES` and `_FAMILY_1` have eight rows each, and the retirement list (`_SP_DISTANCE_RETIRED`) is gone.
+The stop categories still require `pt_stop`, so a project without a GTFS feed leaves them unscheduled.
+
+D9 was applied per the plan's recommendation on your "proceed with S3.2", which needs them: legacy's grid access is the
+mean of the sample-point scores of each cell, and these are three of its nine columns (S3.2 follows). Until that step
+lands the six indicators are minted and not read. The cost is about a third more stored results: Las Palmas
+585,080 results before, 785,612 after, under `legacy_v0` and `v1` as well.
+
+**Why.** Legacy computes all eight sample-point distances and scores (`sp_nearest_node_*`, `sp_access_*_score`), and a
+parity check against `indicators_sample_points` needs them; the grid step cannot be exact without them.
+
+**The alternative.** Keep them retired and compute the three in the grid kernel from the stored sample points. That
+avoids the rows for projects that never read them, at the price of a second implementation of the sample-point
+distance and score; the grid mean of per-point scores (including the transit score, a per-point maximum) is then only
+exact if both stay in step. The eight rows of one table are simpler. Projects that do not want them can list the slugs
+in `indicators.disabled`.
+
+**Evidence.** Las Palmas 2025 under `legacy_v4_16`, the whole workflow through the resolver as shipped
+(`harness/s2_6_gate.sh`, report `log/S2.6/pr14`), against `indicators_sample_points`:
+- stops every 30 minutes: 23,478 origins have a distance and legacy has 23,478; 23,418 are equal (99.7 %), no origin
+  differs in having one; every score that differs from legacy's (10 of 26,739) has its distance on the other side of
+  500 m. Stops every 20 minutes: 21,994 and 21,994; 21,943 equal (99.8 %); 7 scores differ, all across 500 m. The headway
+  of S1.7 makes the two stop sets legacy's;
+- large public open space: 12,183 origins have a distance and legacy has 12,181; 6,520 of 12,167 are equal (53.6 %), 30
+  differ in presence; 45 scores differ, all across 500 m. This is the entry-point floor of S1.6, larger here because the
+  large areas are the unions: of legacy's 25 areas over 1.5 ha, 17 are made of several polygons and 2 of those have
+  every ring point where legacy's are, against 8 of 8 for the single polygons (1,294 of 2,103 ring points in all);
+- every distance is a whole number; no existing indicator moves against the run before; the six are the only new ones;
+  `legacy_v0` and `v1` store the same results as before plus the six, all equal within 1e-12.
+
+**What would change our mind.** If the stored rows turn out to cost more than they are worth for projects that read
+none of them, the three can move into the grid kernel (the alternative) once S3.2 shows how the grid reads them.
