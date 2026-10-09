@@ -10,6 +10,14 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
+- A run no longer stops at the population grid with "computed an overlap fraction of
+  1.0000002…, … probably not in the same CRS" when the study area's boundary has a
+  corner within millimetres of a grid cell's edge (it happened for Rome, Georgia).
+  That was rounding in the geodesic area of the cell, not a CRS error; the check now
+  allows for it, and still stops a cell that is really in the wrong CRS. Projects
+  that ran before get the same results; every project's data preparation re-runs
+  once after this deploy, since the loader code changed.
+
 - Code tidy-up in the storage layer (the control-plane migrations directory is named in
   one place; a stale comment). Results are unchanged, but every project's data
   preparation and indicators re-run once after this deploy, since the storage code

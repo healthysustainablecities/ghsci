@@ -660,6 +660,49 @@ def test_analysis_region_overlap_evaluate_raises_on_zero_area_cell() -> None:
         overlap.evaluate([LineString([(0.0, 0.0), (1.0, 1.0)])])
 
 
+@pytest.mark.unit
+def test_a_boundary_vertex_on_a_cell_edge_is_not_a_crs_error() -> None:
+    """Rome, Georgia: a 100 m UTM cell whose study-area boundary has a vertex ~5 mm
+    inside its south edge. The overlap measures 1 + 2.4e-7 of the cell (geodesic
+    edges through the extra vertices), while the sliver left outside is 1.2e-8 of
+    it. That is geometry, not a CRS mix-up: the cell counts as covered."""
+    import shapely
+
+    from ghsci.roi._geometry import AnalysisRegionOverlap
+
+    cell = shapely.from_wkt(
+        "POLYGON ((-85.1531822403156 34.212015254988934, "
+        "-85.15316256925021 34.212916645826894, -85.15424758245773 34.21293298342949, "
+        "-85.1542672419824 34.212031592041974, -85.1531822403156 34.212015254988934))"
+    )
+    region = shapely.Polygon(
+        [
+            (-85.153295, 34.212017),
+            (-85.15389, 34.211967),
+            (-85.1550, 34.2115),
+            (-85.1550, 34.2140),
+            (-85.1520, 34.2140),
+            (-85.1520, 34.2115),
+        ]
+    )
+    overlap = AnalysisRegionOverlap(region)
+
+    assert not region.covers(cell)
+    assert overlap.fraction(cell) == 1.0
+
+
+@pytest.mark.unit
+def test_a_fraction_materially_above_one_is_still_an_error() -> None:
+    """A cell area that is badly wrong (a cell measured in the wrong CRS, say) is
+    what the guard is for."""
+    from ghsci.roi._geometry import AnalysisRegionOverlap, geodesic_area_km2
+
+    overlap = AnalysisRegionOverlap(box(0.0, 0.0, 2.0, 2.0))
+    cell = box(1.5, 1.5, 2.5, 2.5)
+    with pytest.raises(ValueError, match="materially outside"):
+        overlap.fraction_given_area(cell, geodesic_area_km2(cell) / 7)
+
+
 # ---- batched densify + reprojection ---------------------------------
 
 _MOLLWEIDE = "ESRI:54009"
