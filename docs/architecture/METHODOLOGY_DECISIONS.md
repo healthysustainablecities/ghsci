@@ -872,3 +872,59 @@ own destination points and compared with its snap tables (`harness/s1_9_snaps.py
   them); `legacy_v0` and `v1` are byte for byte what they were, with the same results.
 
 **What would change our mind.** Dropping legacy parity would remove the reason for the rule.
+
+## Distances to the nearest destination are legacy's, in whole metres, with the cap on the walk
+
+**What we do.** The methodology field `destination_leg_cap_m` is `None` in `legacy_v0` and `v1`
+and 500 in `legacy_v4_16`. `None` is ghsci's own search: one multi-source search from a virtual
+source, whose radius (`accessibility_distance_m`, 1500 m) bounds the walk to a destination's door
+as a whole, offset along its street included, and whose distances are not rounded. The number is
+legacy GHSCI's model (`_11` and `setup_sp`, `accessibility_distance: 500`):
+- the cap bounds the walk along the NETWORK from the destination's end node, inclusive, and the
+  destination's offset along its street is added afterwards, so a distance can pass the cap by up
+  to the offset, and a destination whose network leg is just over the cap does not count even when
+  its total would be shorter than a farther one's (`pgr_drivingDistance`, or the in-memory twin
+  `_nearest_poi_distances_from_graph`, then `MIN(dist + offset)`);
+- the offset is a whole number of metres (`ST_Length(...)::int`), rounded half to even;
+- the distance at each node is rounded to whole metres, half to even (`round(nodes_poi_dist, 0)`),
+  so the distance of an origin, a sum of that and its own whole-metre offset, is a whole number.
+The origin end is unchanged: ghsci's `_sample_distances` already is `create_full_nodes` (a point on
+a node takes the node's value, otherwise the smaller of node distance plus offset over its two nodes).
+
+Each destination end node is searched on its own, as legacy does (`_leg_capped_distances`, chunked
+scipy Dijkstra with a 0.5 m exploration guard and a mask beyond the cap), because one search from a
+virtual source cannot enforce a cap on the leg alone. That costs time in proportion to seeds times
+network nodes: fine for a city, slow for a metro.
+
+**Why.** The access scores threshold these distances at 500 m, and a distance of 500.4 rounds to 500
+and counts, where 500.4 as it comes does not. The raw distances (`sp_distance_*_m`) are also
+published. And the tail beyond 500 differs: legacy's NULL where no destination is within a network
+leg of 500, ghsci's a number up to 1500.
+
+**The alternative.** Keep ghsci's search. It is one fast search, its distances are the true ones
+rather than rounded ones, and the two agree on every score except at the rounding boundary. But
+it gives a distance for the 1,100 to 7,500 origins per category (of ghsci's own destinations) whose
+nearest destination is farther than a 500 m walk (legacy has none), and no distance equals legacy's, so nothing downstream
+can be compared.
+
+**Evidence.** Two checks (`harness/s2_1_distances.py` and `harness/s2_1_e2e.py`, reports
+`log/S2.1/pr9`):
+- Kernel harness, on legacy's own inputs (its `edges`, its snaps with their whole-metre offsets, its
+  `urban_sample_points`): for each of the eight `sp_nearest_node_*` columns of legacy's
+  `indicators_sample_points` (21,998 to 25,468 origins with a distance each) ghsci's distance equals
+  legacy's on every origin, and exactly the same origins have none. The same inputs through ghsci's
+  own search (`legacy_v0`) give 1,161 to 7,193 equal per column, and differ in whether an origin
+  has a distance for 1,116 to 10,488.
+- Through the pipeline, with ghsci's own network, destinations and origins (whose sets are not yet
+  legacy's): every stored `sp_distance_*_m` is a whole number; the share of origins equal to
+  legacy's goes from about nothing to 99.4 % (OSM public transport, 25,308 of 25,464), 99.8 %
+  (GTFS stops), 88 % (convenience), 85 % (fresh food) and 31 % (open space, whose entry points
+  differ from legacy's), and the origins whose presence of a distance differs from legacy's fall
+  from 1,116 to 7,522 per category to between 0 and 131. What remains is the difference in the
+  destinations themselves. Only the distance family moved (28 indicators: distances, access
+  scores, daily living, walkability); `legacy_v0` and `v1` are byte for byte what they were, with
+  the same results.
+
+**What would change our mind.** Dropping legacy parity would remove the reason for the rule. A
+reviewed method (`v1`) should keep the true distance and the total bound, and drop the cap
+differences.

@@ -222,6 +222,30 @@ class MethodologyPolicy:
 
     Read by the routing preparation of the access indicators;
     ``legacy_v4_16`` sets it."""
+    destination_leg_cap_m: float | None
+    """How far, and how exactly, the nearest-destination search reaches.
+
+    ``None`` is ghsci's own search: one multi-source search whose radius
+    (``accessibility_distance_m``, 1500 m) bounds the walk to the destination's door
+    as a whole, the along-street offset included, and distances are not rounded.
+
+    A number is legacy GHSCI's model (``_11`` / ``setup_sp``, the pgRouting engine
+    and its in-memory twin), and the number is its ``accessibility_distance``, 500:
+    - the cap bounds the walk along the NETWORK from the destination's end node,
+      inclusive, and the along-street offset is added afterwards, so a distance can
+      exceed the cap by up to the offset, and a destination whose network leg is just
+      over the cap is not reachable even when its total would be shorter than another;
+    - the offset is a whole number of metres (legacy stores ``ST_Length(...)::int``),
+      rounded half to even;
+    - the distance at each node is rounded to whole metres, half to even
+      (``round(nodes_poi_dist, 0)``), so every distance built from it is a whole number.
+
+    Each destination end node is searched on its own (as legacy does), which costs
+    time in proportion to seeds times network nodes: fine for a city, slow for a metro.
+    Legacy parity only.
+
+    Read by the nearest-destination search (``nearest_destination_distances``);
+    ``legacy_v4_16`` sets it to 500."""
 
 
 _POLICIES: dict[str, MethodologyPolicy] = {
@@ -248,6 +272,7 @@ _POLICIES: dict[str, MethodologyPolicy] = {
         origin_integer_offsets=False,
         origin_open_space_surface="public",
         snap_to_self_loops=False,
+        destination_leg_cap_m=None,
     ),
     "v1": MethodologyPolicy(
         version="v1",
@@ -287,6 +312,7 @@ _POLICIES: dict[str, MethodologyPolicy] = {
         origin_integer_offsets=False,
         origin_open_space_surface="public",
         snap_to_self_loops=False,
+        destination_leg_cap_m=None,
     ),
     # Legacy GHSCI 4.16, built from legacy_v0 one measured rule at a time (see the
     # module docstring). Aligned so far: the region's population counts border
@@ -321,6 +347,7 @@ _POLICIES: dict[str, MethodologyPolicy] = {
         origin_integer_offsets=True,
         origin_open_space_surface="all_areas",
         snap_to_self_loops=True,
+        destination_leg_cap_m=500.0,
     ),
 }
 

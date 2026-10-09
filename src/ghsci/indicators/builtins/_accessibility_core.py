@@ -657,6 +657,11 @@ def nearest_destination_distances(
     does the NULL. It is observable only in raw ``sp_distance_*_m`` values inside the band
     ``(max_distance_m, max_distance_m + offset]``, which no rollup consumes.
 
+    A methodology with ``destination_leg_cap_m`` (``legacy_v4_16``) takes legacy's model
+    instead, exactly (``_leg_capped_distances``): the cap bounds the network leg alone,
+    the offset is a whole number added after it, and every node's distance is rounded to
+    whole metres.
+
     The search is ``scipy.sparse.csgraph.dijkstra`` from a virtual super-source
     appended to the routing CSR as one extra row, never a mutation of
     ``rx_graph``. It replaced a rustworkx ``dijkstra_search`` that called back
@@ -669,12 +674,22 @@ def nearest_destination_distances(
     ``_snap_points_to_edges``; destinations it rejects (connector beyond
     ``max_snap_m``) are counted into ``stats["unsnapped_destinations"]`` when a
     dict is supplied, so the caller can put the count into lineage."""
-    import numpy as np
 
     snapped = _snap_points_to_edges(edge_index, destinations, policy)
     snaps = [snap for snap in snapped if snap is not None]
     if stats is not None:
         stats["unsnapped_destinations"] = len(snapped) - len(snaps)
+    return distances_from_snaps(rx_graph, snaps, max_distance_m, policy)
+
+
+def distances_from_snaps(
+    rx_graph: Any, snaps: list[_DestSnap], max_distance_m: float, policy: Any = None
+) -> Any:
+    """The nearest-destination field from destinations already snapped to the
+    network (the search half of :func:`nearest_destination_distances`; also the seam
+    the legacy kernel harness feeds legacy's own snaps through)."""
+    import numpy as np
+
     node_count = rx_graph.num_nodes()
     if not snaps:
         return np.full(node_count, np.inf)
@@ -690,6 +705,10 @@ def nearest_destination_distances(
             current = seed_offsets.get(node_idx)
             if current is None or offset < current:
                 seed_offsets[node_idx] = offset
+
+    leg_cap = getattr(policy, "destination_leg_cap_m", None)
+    if leg_cap is not None:
+        return _leg_capped_distances(rx_graph, seed_offsets, node_count, leg_cap)
 
     from scipy.sparse import csr_matrix
     from scipy.sparse.csgraph import dijkstra
@@ -724,6 +743,58 @@ def nearest_destination_distances(
     )[:node_count]
     distances.setflags(write=False)
     return distances
+
+
+def _leg_capped_distances(
+    rx_graph: Any, seed_offsets: Mapping[int, float], node_count: int, cap_m: float
+) -> Any:
+    """Legacy's nearest-destination distances at every node
+    (``setup_sp._nearest_poi_distances_from_graph``, whole metres).
+
+    ``min over seeds s with network_distance(s -> v) <= cap of
+    (rint(offset_s) + network_distance(s -> v))``, then rounded half to even: the cap
+    bounds the walk along the NETWORK from the seed, inclusive, and the offset is added
+    after. That is not what one search from a super-source computes (it bounds the
+    total, so a seed whose leg is over the cap can still win), so each seed is searched
+    on its own, in chunks. ``inf`` where no seed is within the cap."""
+    import numpy as np
+    from scipy.sparse import csr_matrix
+    from scipy.sparse.csgraph import dijkstra
+
+    out = np.full(node_count, np.inf)
+    seeds = np.fromiter(seed_offsets, dtype=np.int64, count=len(seed_offsets))
+    offsets = np.rint(
+        np.fromiter(seed_offsets.values(), dtype=np.float64, count=len(seed_offsets))
+    )
+    csr = _reach_csr_arrays(rx_graph, reverse=is_directed_graph(rx_graph))
+    if csr is None:
+        # No edge: a seed reaches only itself, at distance 0.
+        np.minimum.at(out, seeds, offsets)
+        return _read_only(np.rint(out))
+    indptr, indices, weights = csr
+    graph = csr_matrix((weights, indices, indptr), shape=(node_count, node_count))
+    order = np.argsort(seeds)
+    seeds, offsets = seeds[order], offsets[order]
+    # The same chunking as legacy, to bound the dense chunk x nodes matrix.
+    chunk = int(max(64, min(4096, 4e7 // max(node_count, 1))))
+    for start in range(0, len(seeds), chunk):
+        block = dijkstra(
+            graph,
+            directed=True,
+            indices=seeds[start : start + chunk],
+            # A 0.5 m exploration guard, as legacy's: a node exactly at the cap is
+            # visited, then everything beyond the cap is masked out.
+            limit=float(cap_m) + 0.5,
+        )
+        block[block > cap_m] = np.inf
+        block += offsets[start : start + chunk, None]
+        np.minimum(out, block.min(axis=0), out=out)
+    return _read_only(np.rint(out))
+
+
+def _read_only(array: Any) -> Any:
+    array.setflags(write=False)  # the field is shared by every producer of a run
+    return array
 
 
 def _reachable_nodes(

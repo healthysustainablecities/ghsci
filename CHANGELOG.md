@@ -142,6 +142,15 @@ Add the line on the day the build ships, not later.
   cul-de-sac circle, as in legacy; the other versions pass such a street by and use the
   next nearest. In Las Palmas 30 of the 9,921 open-space entry points sit nearest a loop.
   Every other snap already matches legacy's, in the street and in whole metres.
+  Its seventh rule: distances to the nearest destination are measured as legacy
+  measures them. The 500 m limit bounds the walk along the network and the walk along
+  the destination's street is added after it, and the destination's offset and each
+  node's distance are whole metres. Given legacy's own network, destinations and
+  origins, Las Palmas gives legacy's distances exactly, for all eight categories and
+  the same origins without one; with ghsci's own destinations, 99 % of the transit
+  distances equal legacy's, from almost none before. A distance is now a whole number
+  of metres, and an origin with no destination within a 500 m walk has none (before,
+  up to 1,500 m).
   The grid chosen in Settings › Aggregation decides the version. Existing projects are
   unchanged; a project on it rebuilds its street network on its next run.
 
