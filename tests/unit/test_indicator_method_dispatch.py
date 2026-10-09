@@ -11,6 +11,7 @@ before Phase 1 flips the defaults.
 from __future__ import annotations
 
 import math
+from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
 
@@ -28,6 +29,9 @@ from ghsci.indicators.builtins.composites import (
     sp_walkability_index,
 )
 from ghsci.indicators.idl import IndicatorResultBatch
+from ghsci.indicators.methodology import resolve_methodology
+
+CTX = SimpleNamespace(methodology=resolve_methodology("legacy_v0"))
 
 A, B, C = uuid4(), uuid4(), uuid4()
 
@@ -43,12 +47,12 @@ def test_access_score_dispatches_binary_vs_soft() -> None:
     distances = {A: 100.0, B: 600.0, C: None}
     inputs = {"distance_m": distances}
 
-    binary = _values(_score_kernel(None, inputs, AccessScoreParams(scoring="binary")))
+    binary = _values(_score_kernel(CTX, inputs, AccessScoreParams(scoring="binary")))
     # Binary: 1 within 500 m, 0 beyond / unreachable.
     assert binary == {A: 1.0, B: 0.0, C: 0.0}
 
     soft = _values(
-        _score_kernel(None, inputs, AccessScoreParams(scoring="soft_threshold"))
+        _score_kernel(CTX, inputs, AccessScoreParams(scoring="soft_threshold"))
     )
     # Soft default (current): continuous; A above 0.5, B near 0.
     assert soft[A] > 0.5
@@ -65,12 +69,12 @@ def test_daily_living_dispatches_sum_vs_weighted_mean() -> None:
         "public_open_space_any": {A: 1.0},
     }
     # sum: 3 binary components → 3.0 (public_open_space_any ignored).
-    s = _values(sp_daily_living_score(None, inputs, DailyLivingParams(formula="sum")))
+    s = _values(sp_daily_living_score(CTX, inputs, DailyLivingParams(formula="sum")))
     assert s == {A: 3.0}
 
     # weighted_mean default (current): equal weights over 4 → 1.0.
     wm = _values(
-        sp_daily_living_score(None, inputs, DailyLivingParams(formula="weighted_mean"))
+        sp_daily_living_score(CTX, inputs, DailyLivingParams(formula="weighted_mean"))
     )
     assert wm == {A: 1.0}
 
@@ -84,7 +88,7 @@ def test_daily_living_sum_ignores_open_space_input() -> None:
         "pt_any": {A: 1.0},
         # public_open_space_any deliberately ABSENT — sum must still work.
     }
-    s = _values(sp_daily_living_score(None, inputs, DailyLivingParams(formula="sum")))
+    s = _values(sp_daily_living_score(CTX, inputs, DailyLivingParams(formula="sum")))
     assert s == {A: 2.0}
 
 

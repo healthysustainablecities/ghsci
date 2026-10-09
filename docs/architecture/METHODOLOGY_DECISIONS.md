@@ -1127,3 +1127,58 @@ interpolation is configured; ghsci fills them from the arrival time (the spec's 
 showing that the count misranks real services in the cities this method is used for (a stop of four departures
 bunched into one hour counted as frequent) would argue for the gap in a reviewed method (`v1`), never in
 `legacy_v4_16`.
+
+## An access score is NaN for a category no sample point reaches
+
+**What we do.** The methodology field `absent_category_score` is `"zero"` in `legacy_v0` and `v1` and `"nan"` in
+`legacy_v4_16`. The binary rule itself (1 within 500 m, else 0; an origin that reaches nothing scores 0) is legacy's in
+both models, bit for bit. What `"nan"` adds is legacy's last line of `binary_access_score` (and of `soft_access_score`):
+```
+nulls = df[distance_names].isnull().all()
+df1[nulls.index[nulls]] = np.nan
+```
+when the distance column is null for EVERY origin, the whole score column is NaN. In ghsci that is a null result for
+every origin of the score (lineage reason `category_unreachable_everywhere`), and the two composites that read it follow
+legacy's pandas: `sp_daily_living_score` adds the scores that exist (`sum(axis=1)` skips NaN), `sp_access_pt_any_score`
+takes the larger of the two that exist (`max(axis=1)` skips NaN; NaN only where both are, which here means no value for
+anyone). The model applies to both scoring methods. One origin that reaches the category is enough for the rest to
+score 0, not NaN.
+
+This is the sample-point layer only. The grid cells (`pct_access_500m_*_score`) and the city (`pop_pct_...`) still
+score such a category 0: legacy's NaN there follows from its grid and city formulas (decisions D6 and D7, steps S3.2
+and S4.1). A project whose GTFS feed is absent still has no `sp_access_pt_gtfs_any_score` at all where legacy writes an
+all-NaN column; every consumer reads the two the same, so it is not reproduced.
+
+D8 was applied per the plan's recommendation on your "proceed with S2.2"; the veto stays open until merge.
+
+**Why.** "Nobody in this city can reach a convenience store" and "everyone in this city scores 0 on convenience" are
+reported differently: the second is a measured result, the first says the category is not present in the data at all
+(an OSM extract with no shop tags, a taxonomy without the category). Legacy reports the first as no value, and its
+daily living score then counts the categories that exist instead of treating the missing one as a failure.
+
+**The alternative.** Keep 0 (`11_INDICATOR_CATALOG.md` decided on it): nobody within 500 m is a true 0 % access, a
+missing value in a report hides the problem, and a daily living score that quietly omits a component is easy to
+misread. A reviewed method (`v1`) should keep 0; legacy does not, and the parity version exists to say what legacy says.
+
+**Evidence.** Las Palmas 2025 under `legacy_v4_16`, against legacy's `indicators_sample_points`:
+- **kernel** (`harness/s2_2_scores.py`, report `log/S2.2/pr13/kernel.md`): legacy's distances (`sp_nearest_node_*`, NaN
+  where nothing is within 500 m) through ghsci's score give legacy's `sp_access_*_score` for all 26,743 origins in each
+  of the five categories, bit for bit and NaN pattern included, and legacy's own function reproduces the stored scores
+  the same way;
+- **golden** (`tests/fixtures/access_score_legacy_golden.json`, written by `harness/gen_access_score_golden.py` from
+  legacy's own `binary_access_score` and `soft_access_score`): columns that each pin a rule (a mixed column, exactly
+  500, none reached, all reached, all beyond, one reached), replayed for both methods;
+- **pipeline** (`harness/s2_2_e2e.py`, report `log/S2.2/pr13/e2e.md`): the scores equal legacy's for 26,732, 26,735,
+  26,739, 26,736 and 26,733 of the 26,739 shared origins, and every one of the 20 that differ is an origin whose
+  distance (ghsci's against legacy's) is on the other side of 500 m, the remainder of the distance differences the
+  previous steps documented. Las Palmas reaches every category, so no indicator moves against the run before, and
+  `legacy_v0` and `v1` are byte for byte what they were;
+- **a category nobody reaches** (`harness/s2_2_absent_run.sh`, report `log/S2.2/pr13/absent.md`): the Las Palmas project
+  with a convenience category that matches no OSM element. Under `legacy_v4_16` the convenience score is null for all
+  26,744 origins, the daily living score is still there for every origin and equals the fresh food and transit scores
+  added, and every indicator result set succeeds; under `legacy_v0` the convenience score is 0 for every origin and the
+  daily living score is the same.
+
+**What would change our mind.** Dropping legacy parity would remove the reason for the rule. A report or an export that
+cannot show a missing score where the category is really absent would argue for keeping 0 in `v1` and for a flag on
+the null (the lineage reason is already there), never in `legacy_v4_16`.

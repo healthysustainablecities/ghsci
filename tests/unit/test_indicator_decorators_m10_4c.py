@@ -18,8 +18,11 @@ from uuid import UUID
 import pytest
 
 from ghsci.indicators import indicator_registry
+from ghsci.indicators.methodology import resolve_methodology
 
 pytestmark = pytest.mark.unit
+
+_CTX = SimpleNamespace(methodology=resolve_methodology("legacy_v0"))
 
 
 def _rows(batch: Any) -> list[Any]:
@@ -146,7 +149,7 @@ def test_family_1_kernel_yields_score_per_observation() -> None:
             _fid("sp3"): 1000.0,
         }
     }
-    rows = _rows(kernel(None, inputs, params))
+    rows = _rows(kernel(_CTX, inputs, params))
     assert len(rows) == 3
     # Default scoring="binary", threshold_m=500 (legacy v0 parity): 1 if
     # d ≤ 500 else 0. (soft_threshold is opt-in; see AccessScoreParams.)
@@ -177,7 +180,7 @@ def test_family_3_daily_living_default_sum_of_three_components() -> None:
         "pt_any": [_Row(_fid("sp"), 1.0)],
         "public_open_space_any": [_Row(_fid("sp"), 0.0)],
     }
-    rows = _rows(kernel(None, inputs, params))
+    rows = _rows(kernel(_CTX, inputs, params))
     # "sum" default: fresh_food_market + convenience + pt_any = 1 + 0 + 1 = 2
     # (public_open_space_any + weights are ignored under "sum"; range 0–3).
     assert rows[0].value == pytest.approx(2.0)

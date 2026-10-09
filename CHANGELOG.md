@@ -206,6 +206,11 @@ Add the line on the day the build ships, not later.
   whole window, and a feed's frequencies.txt is read. Las Palmas gives legacy's headway for
   all 837 stops of its feed (12 matched before), the same 723 stops within 30 minutes and
   485 within 20, and the share of people near a stop that runs every 30 minutes follows.
+  Its eleventh rule: a place type that no sample point can reach has no access score. Where
+  legacy GHSCI finds no convenience store within walking distance of any sample point, the
+  score is missing for every point rather than 0, and the daily living score adds the scores
+  that exist. Las Palmas reaches every place type, so nothing moves there; the grid and city
+  levels keep scoring such a place type 0 for now.
   The grid chosen in Settings › Aggregation decides the version. Existing projects are
   unchanged; a project on it rebuilds its street network on its next run.
 

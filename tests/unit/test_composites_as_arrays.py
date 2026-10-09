@@ -29,6 +29,7 @@ from ghsci.indicators.builtins._kernels import (
 from ghsci.indicators.builtins._params import AccessScoreParams
 from ghsci.indicators.builtins.access_scores import _score_kernel
 from ghsci.indicators.idl import IndicatorResultBatch, IndicatorResultRow
+from ghsci.indicators.methodology import resolve_methodology
 
 pytestmark = pytest.mark.unit
 
@@ -739,5 +740,9 @@ def test_scores(params: AccessScoreParams) -> None:
         fid: (special[i] if i < len(special) else rng.uniform(0, 3000))
         for i, fid in enumerate(ids)
     }
-    batch = _score_kernel(SimpleNamespace(), {"distance_m": distances}, params)  # type: ignore[arg-type]
+    batch = _score_kernel(
+        SimpleNamespace(methodology=resolve_methodology("legacy_v0")),
+        {"distance_m": distances},
+        params,
+    )  # type: ignore[arg-type]
     assert _batch(batch) == _score_rows(distances, params)

@@ -72,7 +72,7 @@ The GTFS chain (`sp_distance_pt_stop_m` and the two headway-filtered variants) d
 
 Each scores its upstream distance producer against a fixed threshold (default 500 m network distance), via `AccessScoreParams.scoring`. **Default `binary`** (published GHSCI v0): `1` if the nearest destination is within `threshold_m`, else `0`. Opt-in `soft_threshold` (Higgs et al. 2019): `score = 1 / (1 + exp(slope * (distance_m - threshold_m) / threshold_m))`, slope default 5.
 
-The producer is read via `IndicatorResultInput(projection="values_with_nulls")` so an origin that exists but can't reach the destination arrives as `None`; both scorers map `None → 0` (the "unify on 0" rule — counted in the grid mean). `AccessScoreParams` carries `threshold_m: int = 500` and `slope: float = 5.0`; defaults are app-catalog values, project may override.
+The producer is read via `IndicatorResultInput(projection="values_with_nulls")` so an origin that exists but can't reach the destination arrives as `None`; both scorers map `None → 0` (the "unify on 0" rule — counted in the grid mean). One exception, under `legacy_v4_16` only (`absent_category_score = "nan"`, decision D8): when NO origin reaches the destination the whole score is null, as legacy's `binary_access_score` returns that column as NaN; the composites below then leave that score out (`sp_daily_living_score` adds the scores that exist, `sp_access_pt_any_score` takes the larger of the two that exist). `AccessScoreParams` carries `threshold_m: int = 500` and `slope: float = 5.0`; defaults are app-catalog values, project may override.
 
 ### Sample-point composites
 

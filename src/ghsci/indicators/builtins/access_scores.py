@@ -56,11 +56,21 @@ def _score_kernel(
     # kernels map None → 0 (binary_access_score(None) == soft_threshold_score(
     # None) == 0.0), so the unreachable origin scores 0 and is counted in the
     # grid mean — the "unify on 0" rule, matching legacy parity. (GTFS-absent is
-    # handled by *not scheduling* the pt_gtfs_* chain, not by null rows.)
+    # handled by *not scheduling* the pt_gtfs_* chain, not by null rows.) The one
+    # exception is a category NO origin reaches, below.
     import numpy as np
 
     distances = inputs["distance_m"]
     d = np.array(list(distances.values()), dtype=np.float64)  # None -> NaN
+    # Legacy's ``binary_access_score`` hands back the whole column as NaN when no origin
+    # reaches the category; every other methodology scores those origins 0.
+    if ctx.methodology.absent_category_score == "nan" and not np.isfinite(d).any():
+        return IndicatorResultBatch(
+            feature_ids=list(distances),
+            values=[0.0] * d.size,
+            nulls=[True] * d.size,
+            null_lineage_json={"reason": "category_unreachable_everywhere"},
+        )
     # None / non-finite / negative -> 0.0 under both methods.
     usable = np.isfinite(d) & (d >= 0)
     if params.scoring == "binary":

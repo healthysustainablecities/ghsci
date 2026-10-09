@@ -226,8 +226,10 @@
 				inside it. Parks and gardens are read from OpenStreetMap as legacy GHSCI reads them: a park
 				drawn in several pieces counts piece by piece, and a space is large when it is over 1.5
 				hectares. How often a bus or tram stop is served is counted as legacy GHSCI counts it: from
-				the number of departures in the time window, with its last minute left out. A very large
-				region is refused for now: choose another grid for it.
+				the number of departures in the time window, with its last minute left out. A place type
+				that nobody can reach, say a city with no convenience store in reach of any point, gets no
+				access score at all, not a score of zero. A very large region is refused for now: choose
+				another grid for it.
 			{:else if method === 'legacy_v0'}
 				This project uses the GHSCI method: exact population counts (a grid cell cut by the edge of
 				your study area counts only the people living inside it), and GHSCI's own street network and
