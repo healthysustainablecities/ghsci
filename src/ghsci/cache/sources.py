@@ -18,7 +18,7 @@ from ghsci.domain import SourceUpdateMode
 from ghsci.storage.ids import new_row_id
 from ghsci.storage.interfaces.cache_catalog import CacheSourceRecord, ProjectSourcePin
 from ghsci.storage.sqlite.connection import close_connection, open_connection
-from ghsci.storage.sqlite.migrations import MigrationRunner
+from ghsci.storage.sqlite.migrations import CONTROL_MIGRATIONS, MigrationRunner
 from ghsci.storage.sqlite.repositories.cache_catalog import SqliteCacheCatalogRepository
 
 T = TypeVar("T")
@@ -29,10 +29,7 @@ class SourceCatalog:
 
     def __init__(self, catalog_path: Path) -> None:
         self._connection = open_connection(catalog_path)
-        migrations = (
-            Path(__file__).resolve().parents[1] / "migrations/v1/control_sqlite"
-        )
-        MigrationRunner(self._connection).apply_directory(migrations)
+        MigrationRunner(self._connection).apply_directory(CONTROL_MIGRATIONS)
         self._repo = SqliteCacheCatalogRepository(self._connection)
 
     def close(self) -> None:

@@ -162,7 +162,7 @@ class IncidentRepository(Protocol):
         The id is minted by whoever caught the failure — including inside the
         apply worker — so a replayed IPC event writes no second row. Note this
         makes the WRITE idempotent, not the whole event: the accompanying task
-        or run completion still executes again, and SSE may be republished.
+        or run completion still executes again.
         """
         ...
 
