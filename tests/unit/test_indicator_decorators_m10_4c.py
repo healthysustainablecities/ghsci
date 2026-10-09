@@ -122,9 +122,10 @@ def test_family_3_registers_three_composites() -> None:
 def test_total_v1_indicator_count_after_accessibility_producers() -> None:
     """Nine direct grid scores replace nine sample-to-grid access rollups;
     legacy-parity steps add the grid ``all_cities_walkability`` (S5.1) and the
-    two walking-threshold flags with their regional shares (S5.3)."""
+    two walking-threshold flags (S5.3) and the above-the-25-city-median flag
+    (S5.2), each with its regional share."""
     slugs = _all_slugs()
-    assert len(slugs) == 47
+    assert len(slugs) == 49
 
 
 # ---- kernel-shape sanity (no worker plumbing) -----------------------

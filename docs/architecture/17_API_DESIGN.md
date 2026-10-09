@@ -740,7 +740,7 @@ Project-scoped layer manifest, GeoJSON, and MVT tiles (`routes/layers.py`).
 
 ### Indicator catalog browse — **planned (not yet routed)**
 
-The indicator registry is fully built (54 slugs), but no indicator-catalog *browse*
+The indicator registry is fully built (56 slugs), but no indicator-catalog *browse*
 HTTP route is wired yet; these are the target surface (see the Catalog status note below).
 
 | Method | Path | Owner doc | Status |
