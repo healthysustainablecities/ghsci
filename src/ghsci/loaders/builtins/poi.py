@@ -62,6 +62,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from ghsci.loaders.builtins import _upstreams
 from ghsci.loaders.builtins._feature_ids import feature_id_for
+from ghsci.loaders.builtins._osm_import import LEGACY_UNIMPORTED_KEYS
 from ghsci.loaders.builtins._osm_parquet import iter_osm_rows
 from ghsci.loaders.builtins._poi_conflation import (
     ConflationResult,
@@ -93,14 +94,6 @@ from ghsci.loaders.types import (
 from ghsci.roi._geometry import resolve_metric_crs
 from ghsci.storage.ids import FeatureTypeId
 from ghsci.storage.interfaces.feature import FeatureWrite
-
-#: OSM keys legacy GHSCI's osm2pgsql import leaves empty. osm2pgsql fills only the
-#: columns of its default style (the rest stay in the ``tags`` hstore); legacy's
-#: ``_02`` then ADDS a column for every key of its open-space definition, ``supermarket``
-#: among them, which nothing ever fills, so a destination rule on it (``supermarket
-#: IS NOT NULL``) never matches. Every other key of the destination definitions is a
-#: style column.
-_LEGACY_UNIMPORTED_KEYS = frozenset({"supermarket"})
 
 # Packaged Layer 2 default — relative to this file's package.
 _DEFAULT_WHO_YAML = (
@@ -772,7 +765,7 @@ class PoiLoader:
             tags = {
                 key: value
                 for key, value in (tags_map or {}).items()
-                if key not in _LEGACY_UNIMPORTED_KEYS
+                if key not in LEGACY_UNIMPORTED_KEYS
             }
             for index, point in enumerate(points):
                 yield OsmRecord(

@@ -43,6 +43,7 @@ class _DestSpec(BaseModel):
     """How to filter the destination features:
     - ``"category"``: features with ``attributes_json[category_id] == criterion``
     - ``"area_ha_ge"``: features with ``attributes_json[area_ha] >= float(criterion)``
+      (``>`` under a methodology with ``large_open_space_strict``)
     - ``"all"``: every feature of the given type_slug
     - ``"headway_le"``: features with ``attributes_json[headway_min]`` ≤ ``int(criterion)``
     """

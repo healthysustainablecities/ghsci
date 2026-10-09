@@ -126,8 +126,8 @@ class ProjectConfig(BaseModel):
     sample points are kept out of open space, out of every area of open space
     legacy builds, public or not), and destinations can attach to a street that
     starts and ends at one node, and distances to the nearest destination are
-    measured as legacy measures them, and destinations are made from OSM the way
-    legacy's import presents it, all as in legacy.
+    measured as legacy measures them, and destinations and areas of open space
+    are made from OSM the way legacy's import presents it, all as in legacy.
     ``legacy_v0`` reproduces ghsci's pre-review pipeline exactly (the default
     until 2026-10) and is frozen by parity fixtures. ``v1`` switches on the
     reviewed corrections (symmetric charged connectors with a snap cap, offset

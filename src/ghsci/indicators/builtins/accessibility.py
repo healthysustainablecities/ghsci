@@ -697,6 +697,8 @@ def _matches_predicate(feat: Any, dest: _DestSpec, policy: Any = None) -> bool:
     if dest.predicate_kind == "area_ha_ge":
         try:
             area = float(attrs.get("area_ha", 0))
+            if getattr(policy, "large_open_space_strict", False):
+                return area > float(dest.criterion)
             return area >= float(dest.criterion)
         except (TypeError, ValueError):
             return False

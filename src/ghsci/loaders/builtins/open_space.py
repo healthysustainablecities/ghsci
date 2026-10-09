@@ -41,12 +41,13 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import math
 import time
 from collections.abc import Iterable
 from dataclasses import dataclass
 from itertools import islice
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 import numpy as np
@@ -54,7 +55,7 @@ import shapely
 import shapely.geometry
 import shapely.ops
 import shapely.wkb
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from shapely.geometry.base import BaseGeometry
 from shapely.strtree import STRtree
 
@@ -62,6 +63,7 @@ from ghsci.loaders.builtins import _open_space_def as osdef
 from ghsci.loaders.builtins import _upstreams
 from ghsci.loaders.builtins._feature_ids import feature_id_for
 from ghsci.loaders.builtins._geometry import wkb_hex
+from ghsci.loaders.builtins._osm_import import LEGACY_UNIMPORTED_KEYS
 from ghsci.loaders.builtins._osm_parquet import iter_osm_rows
 from ghsci.loaders.decorator import source_loader
 from ghsci.loaders.filters import FeatureFilter, ThresholdFilter
@@ -101,6 +103,27 @@ class OpenSpaceLoaderParams(BaseModel):
     source_record_ref_prefix: str = "open_space"
     """Prefix for synthesized ``source_record_ref`` values (the representative
     OSM element of each AOS is appended)."""
+
+    osm_model: Literal["ghsci", "legacy"] = Field(
+        default="ghsci",
+        # Left out of every dump while it is the default, so the stored parameters and
+        # the fingerprint (inputs of the ingestion key) of every project that does not
+        # ask for it stay byte-identical.
+        exclude_if=lambda value: value == "ghsci",
+    )
+    """How OSM becomes areas of open space. ``"ghsci"``: each OSM element is one
+    polygon, with every tag it carries. ``"legacy"``: as legacy GHSCI's osm2pgsql
+    import presents OSM to ``_06``: a multipolygon relation is one polygon per outer
+    ring, each with its own flags; the tags osm2pgsql leaves empty are never seen
+    (``playground``, ``golf``, ``river``, ... : ``LEGACY_UNIMPORTED_KEYS``); the
+    minimum bounding circle behind roundness and diameter is PostGIS's 192-sided
+    polygon, not the true circle; and a polygon the exclusion mask cut into several
+    parts is dropped from the areas (legacy's join on identical geometry never finds
+    it again) after having clustered with its neighbours. Each exterior ring is
+    ordered as osm2pgsql orders it (counter-clockwise from its westernmost vertex)
+    and the mask is subtracted only from polygons that truly intersect it, which is
+    what places the 20 m entry points where legacy's are. The resolver sets it from
+    ``destination_osm_model`` of the methodology."""
 
     threshold: Threshold = Threshold()
     """Minimum public area (hectares) of an open space. Applied in the ingestion
@@ -142,6 +165,10 @@ class _OS:
     acceptable_linear: bool = False
     public_access: bool = False
     within_public: bool = False
+    part: int | None = None  # which outer ring of a multi-ring element (legacy model)
+    multi_part: bool = (
+        False  # the mask left several parts (legacy drops these from AOS)
+    )
 
 
 # ---------------------------------------------------------------------
@@ -217,20 +244,41 @@ def _area_ha(geom: BaseGeometry) -> float:
     return float(geom.area) / 10_000.0
 
 
-def _roundness(geom: BaseGeometry) -> float:
+#: PostGIS's ``ST_MinimumBoundingCircle`` draws its circle as a polygon of 4 x 48
+#: segments whose area is 1.0000893 times the true circle's (192 tan(pi/192) / pi), so
+#: legacy's roundness is 0.9999 times, and its diameter 1.00004 times, the true circle's.
+#: That decides polygons within a hair of the 0.25 roundness threshold or the 800 m
+#: diameter limit.
+_LEGACY_MBC_SEGMENTS = 4 * 48
+
+
+def _mbc_area(geom: BaseGeometry, *, legacy: bool = False) -> float:
+    """Area of the minimum bounding circle: shapely's own polygon, or, under the
+    legacy model, PostGIS's 192-sided one (``192 r^2 tan(pi / 192)``)."""
+    if not legacy:
+        return float(shapely.minimum_bounding_circle(geom).area)
+    radius = float(shapely.minimum_bounding_radius(geom))
+    n = _LEGACY_MBC_SEGMENTS
+    return n * radius * radius * math.tan(math.pi / n)
+
+
+def _roundness(geom: BaseGeometry, *, legacy: bool = False) -> float:
     """Legacy roundness = ``ST_Area(geom) / ST_Area(MinimumBoundingCircle)``.
 
     NOT the isoperimetric quotient — the legacy SQL uses the bounding-circle
     area ratio, and the 0.25 threshold is calibrated to it."""
-    mbc_area = float(shapely.minimum_bounding_circle(geom).area)
+    mbc_area = _mbc_area(geom, legacy=legacy)
     if mbc_area == 0.0:
         return 0.0
     return float(geom.area) / mbc_area
 
 
-def _diameter_m(geom: BaseGeometry) -> float:
+def _diameter_m(geom: BaseGeometry, *, legacy: bool = False) -> float:
     """Min-bounding-circle diameter in metres (legacy
-    ``2*sqrt(mbc_area/pi)`` == ``2 * minimum_bounding_radius``)."""
+    ``2*sqrt(mbc_area/pi)``, from the circle's polygon area under the legacy model;
+    ``2 * minimum_bounding_radius`` otherwise)."""
+    if legacy:
+        return 2.0 * math.sqrt(_mbc_area(geom, legacy=True) / math.pi)
     return 2.0 * float(shapely.minimum_bounding_radius(geom))
 
 
@@ -272,13 +320,16 @@ def _polygonal_or_none(geom: BaseGeometry) -> BaseGeometry | None:
 # ---------------------------------------------------------------------
 
 
-def _flag_morphology(spaces: list[_OS], d: osdef.OpenSpaceDefinition) -> None:
+def _flag_morphology(
+    spaces: list[_OS], d: osdef.OpenSpaceDefinition, *, legacy: bool = False
+) -> None:
     """area_ha, roundness, diameter, water/linear flags, the singular
     ``linear_feature`` OR-rule, and tag-based public_access (in place)."""
     for s in spaces:
         s.area_ha = _area_ha(s.geom)
-        s.diameter_m = _diameter_m(s.geom)
-        roundness = _roundness(s.geom)  # local: only feeds the linear_feature rule
+        s.diameter_m = _diameter_m(s.geom, legacy=legacy)
+        # local: only feeds the linear_feature rule
+        roundness = _roundness(s.geom, legacy=legacy)
         water_feature = _is_water_feature(s.tags, d)  # local: only feeds public_access
         s.linear_features = _is_linear_features(s.tags, d)
         # linear_feature = (area_ha > 0.5 AND roundness < 0.25)
@@ -404,9 +455,17 @@ class _AOS:
     public_area_ha: float = 0.0  # area of the union of public members (= aos_ha_public)
 
 
-def _cluster_public_aos(spaces: list[_OS], d: osdef.OpenSpaceDefinition) -> list[_AOS]:
+def _cluster_public_aos(
+    spaces: list[_OS], d: osdef.OpenSpaceDefinition, *, legacy: bool = False
+) -> list[_AOS]:
     """Cluster the participating polygons into Areas of Open Space, then keep
     only those with public area > ``min_public_ha`` (legacy ``aos_public``).
+
+    Under the ``legacy`` model clusters join polygons within 1 mm of each other
+    (``ST_ClusterWithin(geom, .001)``, not only touching ones), and a polygon the
+    exclusion mask left in several parts takes part in the clustering but is then
+    lost from the area: legacy re-joins the cluster's pieces to ``open_space`` on
+    identical geometry, which a multi-part row never has.
 
     Participation mirrors legacy's cluster CTE branches that can carry public
     area: the clustered "mainstream" pool (branch 1) plus the standalone
@@ -436,12 +495,18 @@ def _cluster_public_aos(spaces: list[_OS], d: osdef.OpenSpaceDefinition) -> list
 
     aos_list: list[_AOS] = []
     # Cluster branch 1 by touch/overlap (legacy ST_ClusterWithin ~0).
-    for component in _connected_components([s.geom for s in branch1]):
-        members = [branch1[i] for i in component]
-        aos_list.append(_AOS(members=members, rep=_pick_rep(members)))
+    for component in _connected_components(
+        [s.geom for s in branch1], within=0.001 if legacy else 0.0
+    ):
+        members = [
+            branch1[i] for i in component if not (legacy and branch1[i].multi_part)
+        ]
+        if members:
+            aos_list.append(_AOS(members=members, rep=_pick_rep(members)))
     # Standalone members each form their own AOS.
     for s in standalone:
-        aos_list.append(_AOS(members=[s], rep=s))
+        if not (legacy and s.multi_part):
+            aos_list.append(_AOS(members=[s], rep=s))
 
     # Keep AOS with public area > min_public_ha (legacy ``aos_public``). The
     # public-members union is computed ONCE here and stored on the AOS so
@@ -469,7 +534,10 @@ def _in_legacy_aos(s: _OS) -> bool:
     4. a pure water line.
 
     Not in any branch: a non-public unacceptable linear feature inside a public
-    space."""
+    space. A polygon the exclusion mask left in several parts is in none either (see
+    :func:`_cluster_public_aos`)."""
+    if s.multi_part:
+        return False
     if s.linear_features:  # branch 4
         return True
     if not s.public_access and not s.within_public:  # branch 2
@@ -491,11 +559,14 @@ def _pick_rep(members: list[_OS]) -> _OS:
         key=lambda m: (
             int(m.element_id) if m.element_id.isdigit() else float("inf"),
             m.element_type,
+            -1 if m.part is None else m.part,
         ),
     )
 
 
-def _connected_components(geoms: list[BaseGeometry]) -> list[list[int]]:
+def _connected_components(
+    geoms: list[BaseGeometry], *, within: float = 0.0
+) -> list[list[int]]:
     """Union-find connected components of ``geoms`` by intersection, with an
     ``STRtree`` bbox prefilter (O(n log n), not O(n²)).
 
@@ -521,7 +592,12 @@ def _connected_components(geoms: list[BaseGeometry]) -> list[list[int]]:
 
     tree = STRtree(geoms)
     # One GEOS bulk query avoids one Python/GEOS transition per polygon.
-    pairs = tree.query(np.asarray(geoms, dtype=object), predicate="intersects")
+    queried = np.asarray(geoms, dtype=object)
+    pairs = (
+        tree.query(queried, predicate="dwithin", distance=within)
+        if within > 0.0
+        else tree.query(queried, predicate="intersects")
+    )
     for i, j in zip(pairs[0], pairs[1], strict=True):
         ii, jj = int(i), int(j)
         if jj > ii:
@@ -595,22 +671,25 @@ class OpenSpaceLoader:
 
         metric_crs = resolve_metric_crs(region_4326, params.metric_crs)
 
+        legacy = params.osm_model == "legacy"
         all_polys, source_count, source_seconds, reproject_seconds = (
-            self._read_metric_polygons(osm_parquet, region_4326, metric_crs)
+            self._read_metric_polygons(
+                osm_parquet, region_4326, metric_crs, legacy=legacy
+            )
         )
         stages["source_scan_decode"] = round(source_seconds, 6)
         stages["reproject"] = round(reproject_seconds, 6)
         started = time.perf_counter()
 
-        spaces = self._build_open_spaces(all_polys, _DEFINITION)
+        spaces = self._build_open_spaces(all_polys, _DEFINITION, legacy=legacy)
         mark("inclusion_exclusion")
-        _flag_morphology(spaces, _DEFINITION)
+        _flag_morphology(spaces, _DEFINITION, legacy=legacy)
         mark("morphology")
         _flag_acceptable_linear(spaces, _DEFINITION)
         mark("acceptable_linear")
         _flag_within_public(spaces)
         mark("public_containment")
-        public_aos = _cluster_public_aos(spaces, _DEFINITION)
+        public_aos = _cluster_public_aos(spaces, _DEFINITION, legacy=legacy)
         mark("cluster_dissolve")
         _LOG.info(
             "open_space: %d AOI polygons → %d candidates → %d public AOS",
@@ -628,6 +707,7 @@ class OpenSpaceLoader:
             source_record_ref = (
                 f"{params.source_record_ref_prefix}_"
                 f"{aos.rep.element_type}_{aos.rep.element_id}"
+                + ("" if aos.rep.part is None else f"_part{aos.rep.part}")
             )
             feature_id = feature_id_for(
                 feature_type_id, ctx.source_id, source_record_ref
@@ -666,10 +746,17 @@ class OpenSpaceLoader:
         )
 
     def _read_metric_polygons(
-        self, parquet_path: Path, aoi_4326: BaseGeometry, metric_crs: str
+        self,
+        parquet_path: Path,
+        aoi_4326: BaseGeometry,
+        metric_crs: str,
+        *,
+        legacy: bool = False,
     ) -> tuple[list[tuple[str, str, dict[str, str], BaseGeometry]], int, float, float]:
         """The OSM polygons inside ``aoi_4326`` in ``metric_crs``, with the number
-        of source rows and the seconds spent decoding and reprojecting.
+        of source rows and the seconds spent decoding and reprojecting. Under the
+        ``legacy`` model each ring is first put in the order osm2pgsql writes it
+        (:func:`_osm2pgsql_ring_order`).
 
         Decoded and reprojected in bounded vector batches. This retains the one
         metric geometry collection needed by the downstream spatial indexes,
@@ -690,7 +777,10 @@ class OpenSpaceLoader:
             source_count += len(source_batch)
             stage_started = time.perf_counter()
             metric_geoms = reproject_many(
-                [row[3] for row in source_batch],
+                [
+                    _osm2pgsql_ring_order(row[3]) if legacy else row[3]
+                    for row in source_batch
+                ],
                 src_crs="EPSG:4326",
                 dst_crs=metric_crs,
             )
@@ -707,15 +797,43 @@ class OpenSpaceLoader:
         self,
         all_polys: list[tuple[str, str, dict[str, str], BaseGeometry]],
         d: osdef.OpenSpaceDefinition,
+        *,
+        legacy: bool = False,
     ) -> list[_OS]:
         """Legacy ``open_space`` table: included polygons with the excluded
-        mask subtracted; empties dropped. Geometry already in the metric CRS."""
+        mask subtracted; empties dropped. Geometry already in the metric CRS.
+
+        Under the ``legacy`` model the rows are what osm2pgsql would have written:
+        tags it leaves empty are gone, and a multipolygon is one row per outer ring
+        (a ring keeps its element's id and gets a ``part`` number when there are
+        several), so the mask is subtracted from, and the flags are worked out for,
+        each ring on its own."""
+        ring_no: list[int | None] = [None] * len(all_polys)
+        if legacy:
+            all_polys = [
+                (
+                    et,
+                    eid,
+                    {k: v for k, v in tags.items() if k not in LEGACY_UNIMPORTED_KEYS},
+                    whole,
+                )
+                for et, eid, tags, whole in all_polys
+            ]
+            rings: list[tuple[str, str, dict[str, str], BaseGeometry]] = []
+            ring_no = []
+            for et, eid, tags, whole in all_polys:
+                polygons = _polygon_parts(whole)
+                for k, ring in enumerate(polygons):
+                    rings.append((et, eid, tags, ring))
+                    ring_no.append(k if len(polygons) > 1 else None)
+            all_polys = rings
         exclusion_geoms = [g for _, _, t, g in all_polys if _is_excluded(t, d)]
         mask = shapely.ops.unary_union(exclusion_geoms) if exclusion_geoms else None
         if mask is not None and not mask.is_valid:
             mask = shapely.make_valid(mask)
 
-        included = [row for row in all_polys if _is_included(row[2], d)]
+        included_at = [i for i, row in enumerate(all_polys) if _is_included(row[2], d)]
+        included = [all_polys[i] for i in included_at]
         results: list[BaseGeometry | None] = [row[3] for row in included]
         if mask is not None and included:
             # Subtracting one city-wide MultiPolygon makes GEOS compare every
@@ -725,7 +843,14 @@ class OpenSpaceLoader:
             mask_parts = _polygon_parts(mask)
             if mask_parts:
                 candidates = np.asarray([row[3] for row in included], dtype=object)
-                pairs = STRtree(mask_parts).query(candidates)
+                # Legacy rewrites a row only if it truly intersects the mask
+                # (``WHERE ST_Intersects``); an overlay on any other row would reorder
+                # its ring, which decides where its entry points fall.
+                pairs = (
+                    STRtree(mask_parts).query(candidates, predicate="intersects")
+                    if legacy
+                    else STRtree(mask_parts).query(candidates)
+                )
                 relevant: dict[int, list[BaseGeometry]] = {}
                 for candidate_idx, mask_idx in zip(pairs[0], pairs[1], strict=True):
                     relevant.setdefault(int(candidate_idx), []).append(
@@ -740,7 +865,9 @@ class OpenSpaceLoader:
                     )
 
         spaces: list[_OS] = []
-        for (etype, eid, tags, _geom), g in zip(included, results, strict=True):
+        for at, (etype, eid, tags, _geom), g in zip(
+            included_at, included, results, strict=True
+        ):
             if g is None or g.is_empty:
                 continue
             spaces.append(
@@ -750,6 +877,8 @@ class OpenSpaceLoader:
                     tags=tags,
                     geom=g,
                     idx=len(spaces),
+                    part=ring_no[at],
+                    multi_part=legacy and len(_polygon_parts(g)) > 1,
                 )
             )
         return spaces
@@ -800,8 +929,8 @@ def all_areas_of_open_space(
     all_polys, *_ = loader._read_metric_polygons(  # noqa: SLF001
         parquet_path, aoi_4326, metric_crs
     )
-    spaces = loader._build_open_spaces(all_polys, _DEFINITION)  # noqa: SLF001
-    _flag_morphology(spaces, _DEFINITION)
+    spaces = loader._build_open_spaces(all_polys, _DEFINITION, legacy=True)  # noqa: SLF001
+    _flag_morphology(spaces, _DEFINITION, legacy=True)
     _flag_acceptable_linear(spaces, _DEFINITION)
     _flag_within_public(spaces)
     return [s.geom for s in spaces if _in_legacy_aos(s)]
@@ -833,6 +962,31 @@ def _tag_prefilter_sql(d: osdef.OpenSpaceDefinition) -> str:
         _tag_in("landuse", d.exclude_landuse),
     ]
     return " OR ".join(f"({clause})" for clause in clauses)
+
+
+def _osm2pgsql_ring_order(geometry: BaseGeometry) -> BaseGeometry:
+    """The polygon as osm2pgsql writes it: every exterior ring counter-clockwise and
+    starting at its westernmost vertex (lowest longitude, then lowest latitude), in
+    EPSG:4326. The ring a geometry starts from decides where along it a 20 m series of
+    entry points begins, so legacy's entry points can only be reproduced from a ring
+    ordered the way legacy's was. Interior rings and the vertices themselves are left
+    alone."""
+    if isinstance(geometry, shapely.MultiPolygon):
+        return shapely.MultiPolygon([_ordered_polygon(part) for part in geometry.geoms])
+    if isinstance(geometry, shapely.Polygon):
+        return _ordered_polygon(geometry)
+    return geometry
+
+
+def _ordered_polygon(polygon: shapely.Polygon) -> shapely.Polygon:
+    if polygon.is_empty:
+        return polygon
+    shell = shapely.get_coordinates(polygon.exterior)[:-1]
+    first = int(np.lexsort((shell[:, 1], shell[:, 0]))[0])
+    shell = np.roll(shell, -first, axis=0)
+    if not shapely.LinearRing(shell).is_ccw:
+        shell = np.concatenate([shell[:1], shell[:0:-1]])
+    return shapely.Polygon(shell, [ring.coords for ring in polygon.interiors])
 
 
 def _polygon_parts(geometry: BaseGeometry) -> list[BaseGeometry]:
