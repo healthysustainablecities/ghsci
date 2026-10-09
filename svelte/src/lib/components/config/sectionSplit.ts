@@ -32,7 +32,7 @@ export function inlineSection(full: JsonSchema, section: string): Schema | null 
 	return inlineSchema(full, def, Object.keys(def.properties as Record<string, JsonSchema>));
 }
 
-export type SectionForm = { schema: Schema; keys: string[] };
+type SectionForm = { schema: Schema; keys: string[] };
 
 export function splitAdvanced(
 	full: JsonSchema,

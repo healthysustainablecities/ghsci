@@ -3,7 +3,7 @@
  *  `context` the API sent with it — `template_already_instantiated` ships the
  *  id of the project you already have, so the picker can open it instead of
  *  leaving you at a dead end. */
-export type Problem = {
+type Problem = {
 	type?: string;
 	title?: string;
 	status?: number;

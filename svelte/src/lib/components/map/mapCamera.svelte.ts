@@ -10,7 +10,7 @@
 import type { FitBoundsOptions, Map as MlMap } from 'maplibre-gl';
 import { bboxKey, fitMapToBbox, type MapBbox } from './mapCamera';
 
-export interface MapCameraSyncOptions {
+interface MapCameraSyncOptions {
 	/** The framing target is still being fetched. While true, a bounds-less map
 	 *  waits (curtain stays up); once false with no valid bounds (e.g. an error),
 	 *  the curtain reveals anyway so it can never hang. */

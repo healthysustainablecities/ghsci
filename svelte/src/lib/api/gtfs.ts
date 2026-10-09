@@ -138,7 +138,7 @@ export function timeWindowIsValid(value: unknown): boolean {
 }
 
 export type GtfsPreflightRequest = components['schemas']['GtfsPreflightBody'];
-export type GtfsVerifiedDiscoveryRequest = components['schemas']['GtfsVerifiedDiscoveryBody'];
+type GtfsVerifiedDiscoveryRequest = components['schemas']['GtfsVerifiedDiscoveryBody'];
 export type GtfsVerifiedCandidate = components['schemas']['GtfsVerifiedCandidate'];
 export type GtfsVerifiedDiscoveryResponse = components['schemas']['GtfsVerifiedDiscoveryResponse'];
 

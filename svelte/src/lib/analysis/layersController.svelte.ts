@@ -27,7 +27,7 @@ export function layersSeedKey(projectId: string, prepared: PreparedLayers | unde
 	return `${projectId}:${prepared?.generation ?? ''}:${archives}`;
 }
 
-export interface AnalysisLayersController {
+interface AnalysisLayersController {
 	readonly layers: VisibleLayer[];
 	readonly activeLayers: VisibleLayer[];
 	readonly ready: boolean;

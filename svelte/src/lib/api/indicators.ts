@@ -7,7 +7,7 @@ import { unwrap } from '#lib/api/submit.js';
 import type { components } from '#lib/api/schema.js';
 
 export type IndicatorListItem = components['schemas']['IndicatorListItem'];
-export type IndicatorList = components['schemas']['IndicatorListResponse'];
+type IndicatorList = components['schemas']['IndicatorListResponse'];
 
 /** The project's indicator catalog joined with computed status — the single
  *  authoritative "which indicators are computed" read-model, shared by the

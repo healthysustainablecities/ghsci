@@ -13,7 +13,7 @@ type TimelineInput = {
 	running: boolean;
 };
 
-export type AnalysisWorkflowView = {
+type AnalysisWorkflowView = {
 	timeline: WorkflowPhaseView[];
 	currentStepLabel: string | null;
 };

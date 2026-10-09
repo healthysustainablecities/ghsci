@@ -8,7 +8,7 @@ import { rankIn } from '#lib/utils.js';
 
 /** Display order of families, top to bottom. Unknown categories fall through to
  *  the `other` bucket, rendered last. */
-export const FAMILY_ORDER = [
+const FAMILY_ORDER = [
 	'population',
 	'density',
 	'urban_form',

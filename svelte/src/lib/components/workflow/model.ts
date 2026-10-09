@@ -8,7 +8,7 @@ import {
 	statusCondition
 } from '#lib/workflow/vocabulary.js';
 
-export type WorkflowPhaseAction = {
+type WorkflowPhaseAction = {
 	label: string;
 	disabled?: boolean;
 	title?: string;
@@ -37,7 +37,7 @@ export type WorkflowPhaseView = {
 	action?: WorkflowPhaseAction | null;
 };
 
-export type WorkflowTaskView = {
+type WorkflowTaskView = {
 	key: string;
 	label: string;
 	status: string;

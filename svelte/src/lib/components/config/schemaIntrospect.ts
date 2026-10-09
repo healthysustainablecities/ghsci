@@ -4,7 +4,7 @@ import type { JsonSchema } from './schemaConverter';
 // the advanced-field split). Keeping them in one place avoids two copies drifting apart.
 
 /** The `$ref` a property points at — directly, or through a Pydantic `Optional[...]` anyOf. */
-export function refOf(prop: JsonSchema | undefined): string | undefined {
+function refOf(prop: JsonSchema | undefined): string | undefined {
 	if (!prop) return undefined;
 	if (typeof prop.$ref === 'string') return prop.$ref;
 	const anyOf = prop.anyOf;

@@ -3,7 +3,7 @@ import type { LngLatBBox } from './bounds';
 
 export type MapBbox = LngLatBBox;
 
-export const DEFAULT_FIT_OPTIONS: FitBoundsOptions = {
+const DEFAULT_FIT_OPTIONS: FitBoundsOptions = {
 	padding: 40,
 	maxZoom: 14,
 	animate: false

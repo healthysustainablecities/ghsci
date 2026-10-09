@@ -15,7 +15,7 @@ import {
 	type ValueSummary
 } from '#lib/api/valuesTransport.js';
 
-export type ResultValues = ValueColumns | ValueSummary;
+type ResultValues = ValueColumns | ValueSummary;
 
 /** One result_set's per-feature values, as canonical-order columns.
  *  Gated on a non-null `resultSetId` so an unselected/uncomputed metric never fetches. */

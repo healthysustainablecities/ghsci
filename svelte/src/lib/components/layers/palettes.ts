@@ -61,7 +61,7 @@ function sample(interpolator: (t: number) => string, n: number): string[] {
 	return Array.from({ length: n }, (_, i) => interpolator(i / (n - 1)));
 }
 
-export interface PaletteOption {
+interface PaletteOption {
 	id: string;
 	label: string;
 	/** Low → high preview class colours (length `PREVIEW_CLASSES`). */

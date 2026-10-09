@@ -49,7 +49,7 @@ export function slugify(name: string): string {
 	);
 }
 
-export function codenameToken(value: string): string {
+function codenameToken(value: string): string {
 	const token = value
 		.normalize('NFKD')
 		.replace(/[\u0300-\u036f]/g, '')

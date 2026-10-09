@@ -2,7 +2,7 @@ import { representativeDateIsAnalysed, timeWindowIsValid } from '#lib/api/gtfs.j
 import type { ProjectDraftConfig } from '#lib/stores/project.svelte.js';
 import { relativeSettingsPath } from '#lib/nav/paths.js';
 
-export type ReadinessStatus = 'complete' | 'missing' | 'warning' | 'optional';
+type ReadinessStatus = 'complete' | 'missing' | 'warning' | 'optional';
 
 export type ReadinessSection = {
 	slug: string;

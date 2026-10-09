@@ -251,7 +251,7 @@ export type ValueRef =
 	 *  reading of the data, it is a different claim about it. */
 	| { kind: 'none' };
 
-export const asValueRef = (ref: string | ValueRef): ValueRef =>
+const asValueRef = (ref: string | ValueRef): ValueRef =>
 	typeof ref === 'string' ? { kind: 'property', key: ref } : ref;
 
 /** The value to classify. */
@@ -303,7 +303,7 @@ export function hoverValue(
  *  data". A degenerate (no-break) scale collapses the `step` to its single colour.
  *  Used for BOTH `fill-color` and `circle-color` so the two transports paint
  *  byte-identical colours from one source. */
-export function choroplethColorExpr(
+function choroplethColorExpr(
 	attribute: string | ValueRef,
 	scale: ChoroplethScale
 ): ExpressionSpecification {

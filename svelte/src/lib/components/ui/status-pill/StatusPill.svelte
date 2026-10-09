@@ -1,5 +1,5 @@
 <script lang="ts" module>
-	export type StatusVariant = 'idle' | 'saved' | 'pending' | 'working' | 'error';
+	type StatusVariant = 'idle' | 'saved' | 'pending' | 'working' | 'error';
 </script>
 
 <script lang="ts">

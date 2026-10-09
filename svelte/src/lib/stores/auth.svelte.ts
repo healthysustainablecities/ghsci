@@ -15,7 +15,7 @@ import { api } from '#lib/api/client.js';
 // Mirrors the API's UserOut. `role` is a plain string (the server is the
 // authority on privilege; the UI only reads it for presentation and the
 // admin-link hint), so it stays `string` to match the generated schema.
-export type AuthUser = {
+type AuthUser = {
 	id: string;
 	email: string;
 	display_name: string | null;
@@ -28,7 +28,7 @@ export type AuthUser = {
 // 404s. Treating that as "not signed in" would send a single-tenant deployment
 // into a login redirect for a login page that cannot work. 404 ⇒ there is no
 // auth subsystem, render the legacy app; 401 ⇒ auth is on and we are anonymous.
-export type AuthPhase =
+type AuthPhase =
 	'unknown' | 'disabled' | 'unavailable' | 'anonymous' | 'pending_mfa' | 'authenticated';
 
 class AuthStore {

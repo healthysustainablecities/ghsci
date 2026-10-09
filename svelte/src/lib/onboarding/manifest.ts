@@ -11,7 +11,7 @@
 import * as m from '#lib/paraglide/messages.js';
 import type { ProjectReadiness } from '#lib/settings/readiness.js';
 
-export type OnboardingStep = {
+type OnboardingStep = {
 	/** Stable, route-decoupled — and the readiness section slug. */
 	id: string;
 	labelKey: keyof typeof m;

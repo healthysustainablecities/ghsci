@@ -20,7 +20,7 @@ const DEFAULTS: Flags = {
 	analysisTourSeen: false
 };
 
-export class OnboardingStore {
+class OnboardingStore {
 	flags = $state<Flags>({ ...DEFAULTS });
 
 	constructor() {

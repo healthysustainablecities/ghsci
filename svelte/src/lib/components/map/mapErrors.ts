@@ -8,7 +8,7 @@
 // normal), and style-spec notices from a third-party basemap reach only
 // console.warn.
 
-export type MapErrorAction =
+type MapErrorAction =
 	/** An aborted request: superseded, not failed. */
 	| { kind: 'ignore' }
 	/** Worth a warning: MapLibre asks for the tile again on the next render. */
