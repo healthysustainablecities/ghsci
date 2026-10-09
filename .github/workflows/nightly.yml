@@ -23,6 +23,12 @@ on:
 permissions:
   contents: read
 
+# A manual run started while the scheduled one is going waits for it instead of
+# running both suites at once on the box production shares.
+concurrency:
+  group: nightly
+  cancel-in-progress: false
+
 env:
   PYTHON_VERSION: "3.12"
   # The install step puts its venv first on PATH, so point the Makefile's
@@ -36,6 +42,11 @@ jobs:
     name: Tier 4 + 5 — loader integration, apply smoke / E2E
     runs-on: ${{ fromJSON(vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
     timeout-minutes: 45
+    env:
+      # The Postgres legs of Tier 4 (RLS, allocation races, the migration ledger,
+      # the worker on the server edition) SKIP without it (tests/conftest.py), and
+      # Postgres is the edition production runs. As in ci.yml.
+      GHSCI_TEST_POSTGRES_DSN: ${{ vars.GHSCI_CI_POSTGRES_DSN }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

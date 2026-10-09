@@ -13,6 +13,12 @@ on:
 permissions:
   contents: read
 
+# One run at a time: a manual run during the scheduled one would double the load
+# this workflow exists to keep low on the public providers.
+concurrency:
+  group: network-smoke
+  cancel-in-progress: false
+
 env:
   PYTHON_VERSION: "3.12"
   PY: python

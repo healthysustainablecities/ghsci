@@ -79,3 +79,17 @@ updates:
       actions:
         patterns: ["*"]
         update-types: ["minor", "patch"]
+
+  # pre-commit hook revisions (.pre-commit-config.yaml). Without it the ruff hook
+  # stayed a minor behind the ruff uv.lock pins, so the hook and `make lint`
+  # disagreed on the same file.
+  - package-ecosystem: "pre-commit"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    cooldown:
+      default-days: 7
+    groups:
+      hooks:
+        patterns: ["*"]

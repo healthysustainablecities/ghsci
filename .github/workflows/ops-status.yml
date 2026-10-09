@@ -17,12 +17,19 @@ name: Ops status
 on:
   schedule:
     - cron: "*/15 * * * *"
+  # Also the moment a watched workflow finishes on main. GitHub delays and drops
+  # scheduled runs under load: this one fired 4 times in 20 hours instead of 80
+  # (2026-10-08/09), so a red main waited hours for the next tick. The schedule
+  # stays for the deploy check, which turns red with time rather than with a run.
+  # Safe as a workflow_run: nothing here checks out code or reads the triggering
+  # run's artifacts, it only reads run conclusions through the API.
+  workflow_run:
+    workflows: [CI, Nightly, Network smoke, Frontend qualification]
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
 
-permissions:
-  actions: read
-  contents: read
-  issues: write
+permissions: {}
 
 concurrency:
   group: ops-status
@@ -33,6 +40,10 @@ jobs:
     name: Open or close ops alerts
     runs-on: ${{ fromJSON(vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
     timeout-minutes: 5
+    permissions:
+      actions: read # workflow runs and their conclusions
+      contents: read # the production ref
+      issues: write # open, comment on and close the ops-alert issues
     steps:
       - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
@@ -63,8 +74,11 @@ jobs:
                 detail: `[${main.conclusion}](${main.html_url}) on ${main.head_sha.slice(0, 7)}`,
               });
             }
+            // Scheduled or started by hand, as long as it ran main: a manual
+            // re-run that proves a fix closes the alert without waiting a week
+            // for the next schedule.
             for (const workflow of ["nightly.yml", "network-smoke.yml", "frontend-qualification.yml"]) {
-              const run = await newestVerdict(workflow, { event: "schedule" });
+              const run = await newestVerdict(workflow, { branch: "main" });
               if (run) {
                 checks.push({
                   key: workflow.replace(".yml", ""),
