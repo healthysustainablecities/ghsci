@@ -22,10 +22,11 @@ from __future__ import annotations
 import contextvars
 import json
 import logging
+import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, TextIO
 
 # The correlation dimensions carried on every record (when bound). request/trace
 # come from the API middleware; run/project/task/worker_pid from the orchestrator
@@ -178,17 +179,38 @@ class JsonLogFormatter(logging.Formatter):
         return json.dumps(payload, default=str)
 
 
+class _StderrHandler(logging.StreamHandler[TextIO]):
+    """A ``StreamHandler`` that writes to ``sys.stderr`` as it is at EMIT time.
+
+    ``logging.StreamHandler()`` keeps the stream object current at construction.
+    Whatever swaps ``sys.stderr`` and later closes the replacement — pytest's
+    ``capsys`` does, at the end of every test that requests it — leaves such a
+    root handler writing to a closed file: each later record raises inside
+    ``emit`` and prints ``--- Logging error ---`` instead. A deployment never
+    swaps ``sys.stderr``, so there the two handlers write the same bytes. This is
+    the stdlib's own ``logging.lastResort`` arrangement, which is private.
+    """
+
+    def __init__(self) -> None:
+        # Skip StreamHandler.__init__: it assigns the stream this property derives.
+        logging.Handler.__init__(self)
+
+    @property
+    def stream(self) -> TextIO:  # type: ignore[override]  # read-only on purpose
+        return sys.stderr
+
+
 def configure_logging(deployment: Any) -> None:
     """Configure the root logger from ``deployment.logging`` (idempotent).
 
-    Installs a single ``StreamHandler`` carrying the correlation filter and the
+    Installs a single stderr handler carrying the correlation filter and the
     chosen formatter (``json`` | ``text``) at the configured level. Called once
     per process at the composition root — API startup and the apply worker's
     ``main`` — so both the API and the subprocess emit correlated records."""
     settings = deployment.logging
     root = logging.getLogger()
     root.handlers.clear()
-    handler = logging.StreamHandler()
+    handler = _StderrHandler()
     handler.addFilter(CorrelationFilter())
     if settings.format == "json":
         handler.setFormatter(JsonLogFormatter())

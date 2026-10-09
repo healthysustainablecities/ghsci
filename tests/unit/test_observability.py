@@ -6,6 +6,7 @@ import io
 import json
 import logging
 from collections.abc import Iterator
+from contextlib import redirect_stderr
 
 import pytest
 
@@ -147,8 +148,7 @@ def test_configure_logging_json_emits_one_correlated_object(
     )
     configure_logging(deployment)
     buf = io.StringIO()
-    logging.getLogger().handlers[0].stream = buf  # type: ignore[attr-defined]
-    with log_context(request_id="req-9", trace_id="tr-9"):
+    with redirect_stderr(buf), log_context(request_id="req-9", trace_id="tr-9"):
         logging.getLogger("ghsci.x").warning("boom")
     payload = json.loads(buf.getvalue().strip())
     assert payload["level"] == "WARNING"
@@ -167,12 +167,35 @@ def test_configure_logging_text_mode_is_not_json(_restore_root_logging: None) ->
     )
     configure_logging(deployment)
     buf = io.StringIO()
-    logging.getLogger().handlers[0].stream = buf  # type: ignore[attr-defined]
-    logging.getLogger("ghsci.x").warning("plain")
+    with redirect_stderr(buf):
+        logging.getLogger("ghsci.x").warning("plain")
     line = buf.getvalue().strip()
     assert "plain" in line
     with pytest.raises(json.JSONDecodeError):
         json.loads(line)
+
+
+def test_configure_logging_outlives_the_stderr_it_was_configured_under(
+    _restore_root_logging: None,
+) -> None:
+    """A test that builds the deployment app under ``capsys`` configures logging
+    while ``sys.stderr`` is capsys's stream, which is closed when that test ends.
+    A handler holding that stream turned every later record in the worker into
+    ``--- Logging error ---``; it must write to the stderr of the moment."""
+    deployment = DeploymentConfig.model_validate(
+        {
+            "storage": {"allow_unrestricted_uploads": True},
+            "logging": {"format": "json"},
+        }
+    )
+    captured = io.StringIO()
+    with redirect_stderr(captured):
+        configure_logging(deployment)
+    captured.close()
+    later = io.StringIO()
+    with redirect_stderr(later):
+        logging.getLogger("ghsci.x").warning("after the capture closed")
+    assert json.loads(later.getvalue())["msg"] == "after the capture closed"
 
 
 @pytest.mark.unit
