@@ -187,6 +187,13 @@ METRIC_LABELS: dict[str, MetricLabel] = {
         unit_label="relative score",
         topic="walkability",
     ),
+    "all_cities_walkability_above_median": MetricLabel(
+        label="Walkability above the 25-city median",
+        summary="Walkability higher than the median of 25 cities worldwide.",
+        unit_label="% of people",
+        grid_unit_label="above the median (100) or not (0)",
+        topic="walkability",
+    ),
     "local_nh_population_density_meets_threshold": MetricLabel(
         label="Dense enough for walking",
         summary="At least 5,700 people per km² nearby: dense enough to support walking for transport.",

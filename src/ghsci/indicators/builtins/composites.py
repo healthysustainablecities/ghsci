@@ -1,4 +1,4 @@
-"""Family 3 — composite walkability scores (3 sample-point indicators, 3 grid).
+"""Family 3 — composite walkability scores (3 sample-point indicators, 4 grid).
 
 Per ``docs/architecture/11_INDICATOR_CATALOG.md`` Family 3 each
 indicator reads upstream ``IndicatorResultInput`` rows (no
@@ -20,6 +20,9 @@ and combines them via the kernel pattern that matches its formula:
   cell: 100 where the neighbourhood density meets the 25-city walking
   threshold (5,700 people / 100 intersections per km²), else 0; their regional
   population-weighted means (in ``_rollups``) are legacy's report shares.
+- 3.6 ``all_cities_walkability_above_median`` — grid cell: 100 where
+  ``all_cities_walkability`` is above the 25-city median, else 0; its regional
+  mean is legacy's "above the median of 25 cities" share.
 """
 
 from __future__ import annotations
@@ -356,8 +359,50 @@ def local_nh_intersection_density_meets_threshold(
     return _meets_threshold(inputs, "local_nh_intersection_density")
 
 
+# ---- 3.6: walkability above the 25-city median (grid) -----------------
+
+
+@indicator(
+    slug="all_cities_walkability_above_median",
+    name="Grid-cell walkability above the 25-city median",
+    description=(
+        "100 where the cell's all_cities_walkability is above the median of "
+        "the 25 reference cities (strictly greater; median in the bundled "
+        "25-city reference), else 0. The population-weighted regional mean is "
+        "the share of people living in such neighbourhoods. A cell without "
+        "all_cities_walkability (a component missing) has no flag, so it "
+        "carries no weight; legacy keeps its population in the denominator."
+    ),
+    category="walkability",
+    version="1",
+    computation_kind="composite",
+    result_grain="grid_cell",
+    value_type="numeric",
+    unit="score_0_100",
+    valid_min=0.0,
+    valid_max=100.0,
+    aggregation_method="weighted_mean",
+    inputs={
+        "value": IndicatorResultInput(
+            dependency_indicator_slug="all_cities_walkability", projection="values"
+        )
+    },
+)
+def all_cities_walkability_above_median(
+    _ctx: IndicatorContext,
+    inputs: dict[str, Any],
+    _params: Any,
+) -> IndicatorResultBatch:
+    return threshold_flag(
+        inputs["value"],
+        relationship=">",
+        criteria=load_25city_reference().walkability_median,
+    )
+
+
 __all__ = [
     "all_cities_walkability",
+    "all_cities_walkability_above_median",
     "local_nh_intersection_density_meets_threshold",
     "local_nh_population_density_meets_threshold",
     "sp_access_pt_any_score",
