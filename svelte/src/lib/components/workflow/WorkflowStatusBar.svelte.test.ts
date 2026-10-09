@@ -1,8 +1,16 @@
 import { render } from 'vitest-browser-svelte';
-import { expect, test, vi } from 'vitest';
+import { afterEach, expect, test, vi } from 'vitest';
 import { userEvent } from 'vitest/browser';
 
 import WorkflowStatusTestHarness from './WorkflowStatusTestHarness.svelte';
+
+// A running row shows `now - startedAt`, with `now` read at mount and on a 1s
+// tick. Against the real clock the expected text holds for under a second after
+// the props are built, and the inspector mounts behind a click and a dynamic
+// import: on a loaded CI runner that took longer, and the row read "46s" for
+// good. Tests that time a running row pin the clock (Date only; timers stay real).
+const NOW = Date.parse('2026-08-04T10:00:00Z');
+afterEach(() => vi.useRealTimers());
 
 const phases = [
 	{
@@ -159,8 +167,9 @@ test('keeps the primary workflow command beside compact progress', async () => {
 // to say so with a pulsing coloured dot, which reads as a status, not as work in
 // flight; the spinner is the same one the top-bar run pill uses.
 test('the executing phase spins and shows how long it has been running', async () => {
+	vi.setSystemTime(NOW);
 	const screen = await render(WorkflowStatusTestHarness, {
-		phases: [{ ...phases[1], startedAt: new Date(Date.now() - 92_000).toISOString() }]
+		phases: [{ ...phases[1], startedAt: new Date(NOW - 92_000).toISOString() }]
 	});
 	await expect.element(screen.getByText('1m 32s')).toBeInTheDocument();
 	expect(document.querySelectorAll('.animate-spin')).toHaveLength(1);
@@ -179,6 +188,7 @@ test('a phase with no server start instant shows no timer', async () => {
 // this step has been going, and — only when it is not the normal case — that it
 // is being retried.
 test('a task row reports its duration, and its attempt only on a retry', async () => {
+	vi.setSystemTime(NOW);
 	const screen = await render(WorkflowStatusTestHarness, {
 		phases: [
 			{
@@ -189,7 +199,7 @@ test('a task row reports its duration, and its attempt only on a retry', async (
 						label: 'OpenStreetMap extract',
 						status: 'running',
 						attempt: 2,
-						startedAt: new Date(Date.now() - 45_000).toISOString()
+						startedAt: new Date(NOW - 45_000).toISOString()
 					},
 					{
 						key: 'loader:region',
