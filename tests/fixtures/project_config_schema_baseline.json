@@ -39,6 +39,47 @@
       "title": "AccessScoresConfig",
       "type": "object"
     },
+    "BoundaryLayer": {
+      "additionalProperties": false,
+      "description": "A boundary drawn on the report's study-region map for context only. It\nnever feeds the analysis.",
+      "properties": {
+        "citation": {
+          "default": "",
+          "description": "The full reference, printed with the report's citations.",
+          "title": "Citation",
+          "type": "string"
+        },
+        "path": {
+          "description": "The uploaded vector file (``region_boundary`` upload profile).",
+          "title": "Path",
+          "type": "string"
+        },
+        "source": {
+          "description": "A short name for the map legend, e.g. \"GHS Urban Centre Database 2015\".",
+          "title": "Source",
+          "type": "string"
+        },
+        "where": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "An attribute filter selecting the feature(s), as for a region file.",
+          "title": "Where"
+        }
+      },
+      "required": [
+        "path",
+        "source"
+      ],
+      "title": "BoundaryLayer",
+      "type": "object"
+    },
     "CRSReference": {
       "additionalProperties": false,
       "description": "Reference into the app catalog's CRS lookup.",
@@ -895,6 +936,242 @@
       "title": "RegularGridAggregation",
       "type": "object"
     },
+    "ReportImage": {
+      "additionalProperties": false,
+      "description": "A photograph shown in the report.",
+      "properties": {
+        "credit": {
+          "default": "",
+          "description": "Printed under the image, e.g. \"Jane Doe, 2025\".",
+          "title": "Credit",
+          "type": "string"
+        },
+        "description": {
+          "default": "",
+          "description": "What the image shows, read aloud by screen readers (its alternative text).",
+          "title": "Description",
+          "type": "string"
+        },
+        "path": {
+          "description": "The uploaded image (``report_image`` upload profile: JPEG or PNG).",
+          "title": "Path",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "title": "ReportImage",
+      "type": "object"
+    },
+    "ReportLanguage": {
+      "additionalProperties": false,
+      "description": "The project's own text in one language. Anything left out falls back to\nthe catalogue's wording for that language, never to another language's text.",
+      "properties": {
+        "additional_context": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Anything else that bears on reading the results; printed only when given.",
+          "title": "Additional Context"
+        },
+        "city_context": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Location, history and topography, as relevant.",
+          "title": "City Context"
+        },
+        "country": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The country's name in this language. Default: the standard (CLDR) name of\nthe project's country.",
+          "title": "Country"
+        },
+        "demographics_and_health_equity": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Socio-economic characteristics, key health challenges and inequities.",
+          "title": "Demographics And Health Equity"
+        },
+        "environmental_disaster_context": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Environmental hazards the city is likely to face in the next 5 to 10 years.",
+          "title": "Environmental Disaster Context"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The city's name in this language. Default: the project name.",
+          "title": "Name"
+        },
+        "summary_spatial": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The summary closing the spatial report: what the results mean for the city.",
+          "title": "Summary Spatial"
+        }
+      },
+      "title": "ReportLanguage",
+      "type": "object"
+    },
+    "ReportingConfig": {
+      "additionalProperties": false,
+      "description": "The project's reports, rendered after every analysis update.",
+      "properties": {
+        "boundary_citation": {
+          "default": "",
+          "description": "The citation of the study-region boundary, for when no boundary layers are\ngiven (their citations are used instead).",
+          "title": "Boundary Citation",
+          "type": "string"
+        },
+        "boundary_layers": {
+          "additionalProperties": {
+            "$ref": "#/$defs/BoundaryLayer"
+          },
+          "default": {},
+          "description": "The administrative and urban boundaries the study region was cut from,\ndrawn with it on the study-region map. Without them the map shows the study\nregion alone.",
+          "propertyNames": {
+            "enum": [
+              "administrative",
+              "urban"
+            ]
+          },
+          "title": "Boundary Layers",
+          "type": "object"
+        },
+        "cover_image": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReportImage"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The photograph on the cover (21:10, e.g. 2100 x 1000 px)."
+        },
+        "doi": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The report's DOI once registered, e.g. \"https://doi.org/10.25439/rmt.c.6012649\".\nDefault: the report series' DOI.",
+          "title": "Doi"
+        },
+        "example": {
+          "default": false,
+          "description": "Marks the report as an example (cited as one) rather than a study.",
+          "title": "Example",
+          "type": "boolean"
+        },
+        "introduction_image": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReportImage"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The photograph at the foot of the introduction page (21:10)."
+        },
+        "languages": {
+          "additionalProperties": {
+            "$ref": "#/$defs/ReportLanguage"
+          },
+          "default": {
+            "en": {
+              "additional_context": null,
+              "city_context": null,
+              "country": null,
+              "demographics_and_health_equity": null,
+              "environmental_disaster_context": null,
+              "name": null,
+              "summary_spatial": null
+            }
+          },
+          "description": "The languages to render, keyed by language tag, each with the project's\nown text in that language.",
+          "title": "Languages",
+          "type": "object"
+        },
+        "publication_ready": {
+          "default": false,
+          "description": "Until results are checked and the summary is written, every page says\n\"DRAFT ONLY\".",
+          "title": "Publication Ready",
+          "type": "boolean"
+        },
+        "templates": {
+          "default": [
+            "spatial"
+          ],
+          "description": "Which reports to render: ``spatial`` is legacy GHSCI's 12-page spatial\nindicators report. An empty list renders none.",
+          "items": {
+            "const": "spatial",
+            "type": "string"
+          },
+          "title": "Templates",
+          "type": "array"
+        }
+      },
+      "title": "ReportingConfig",
+      "type": "object"
+    },
     "SamplePointsConfig": {
       "additionalProperties": false,
       "description": "Specialised pedestrian sampling support (Layer-B intent).\n\nThe per-edge knobs (``interval_m``, ``clip_to_grid_cells``,\n``dedup_coincident``, ``exclude_open_space``) apply only under\n``street_network.pedestrian_sample_model=\"network\"``; the ``grid`` model\nplaces one sample per grid cell and ignores them.\n``origin_pop_threshold`` is not an edge knob: it filters pedestrian samples\nby their cell's population under both internal sample strategies. It has no\neffect on generic grid accessibility.",
@@ -1302,6 +1579,33 @@
         }
       ],
       "title": "Region"
+    },
+    "reporting": {
+      "$ref": "#/$defs/ReportingConfig",
+      "default": {
+        "boundary_citation": "",
+        "boundary_layers": {},
+        "cover_image": null,
+        "doi": null,
+        "example": false,
+        "introduction_image": null,
+        "languages": {
+          "en": {
+            "additional_context": null,
+            "city_context": null,
+            "country": null,
+            "demographics_and_health_equity": null,
+            "environmental_disaster_context": null,
+            "name": null,
+            "summary_spatial": null
+          }
+        },
+        "publication_ready": false,
+        "templates": [
+          "spatial"
+        ]
+      },
+      "description": "The project's reports (legacy GHSCI's spatial report by default, in\nEnglish) and the text only the project can supply: narrative, photographs,\nDOI. Changing it re-renders the reports, never the analysis."
     },
     "sample_points": {
       "$ref": "#/$defs/SamplePointsConfig",

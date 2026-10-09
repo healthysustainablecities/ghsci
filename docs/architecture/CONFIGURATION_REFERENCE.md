@@ -25,6 +25,7 @@ Companion documents:
    - 2.3 [`CRSReference`](#23-crsreference)
    - 2.4 [`CountryReference`](#24-countryreference)
    - 2.5 [`ProjectDocumentation`](#25-projectdocumentation)
+   - 2.8 [`ReportingConfig`](#28-reportingconfig)
 3. [`ProjectSources` and `SourceSelection`](#3-projectsources-and-sourceselection)
    - 3.1 [`ProjectSources`](#31-projectsources)
    - 3.2 [`SourceSelection`](#32-sourceselection)
@@ -102,6 +103,7 @@ The user-facing project definition. Everything the analyst chooses lives here.
 | `indicators` | `IndicatorSettings` | `IndicatorSettings()` | Per-indicator method/parameter configuration: `overrides` (per-slug param overrides — routing radius, density buffer, sample-point snap, access-score thresholds) + `disabled` (variant selection) — see §6. |
 | `poi` | `PoiConfig` | `PoiConfig()` | Per-project POI (destination) taxonomy overlays (§2.7). Replaces `sources.poi_overrides`. |
 | `documentation` | `ProjectDocumentation` | `ProjectDocumentation()` | Author and contact info — see §2.5. |
+| `reporting` | `ReportingConfig` | `ReportingConfig()` | Which reports to render, in which languages, and the project's own report text — see §2.8. Never part of the analysis fingerprints. |
 
 **Validators:**
 - `codename`: regex enforcement (`project_config.py:96-104`).
@@ -180,7 +182,7 @@ Author/contact metadata for reports.
 
 | Field | Type | Default | Description |
 |---|---|---|---|
-| `authors` | `list[str]` | `[]` | Author names rendered on report title page. |
+| `authors` | `list[str]` | `[]` | The project's authors; the report cites them. |
 | `contact_name` | `str \| None` | `None` | Primary contact full name. |
 | `contact_email` | `EmailStr \| None` | `None` | Primary contact email (Pydantic `EmailStr` validation). |
 | `contact_position` | `str \| None` | `None` | Job title or institutional position. |
@@ -269,6 +271,31 @@ destinations (overlay files fingerprinted → re-apply re-derives on change).
 > fingerprinted, so a re-apply re-derives open space.
 
 ---
+
+### 2.8 `ReportingConfig`
+
+`src/ghsci/settings/reporting.py`
+
+The project's reports and the text only the project can supply. It mirrors the
+`reporting:` block of a legacy GHSCI region configuration; the report phrases
+come from the shipped catalogue (`ghsci.i18n`). Editing it re-renders reports
+and never makes the analysis stale.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `templates` | `list["spatial"]` | `["spatial"]` | Reports to render. `spatial` = legacy GHSCI's 12-page spatial indicators report; `[]` renders none. |
+| `languages` | `dict[str, ReportLanguage]` | `{"en": {}}` | Languages to render, keyed by tag (one of `ghsci.i18n.SHIPPED`), each with the project's text in it. |
+| `publication_ready` | `bool` | `False` | Until true, every page is marked "DRAFT ONLY". |
+| `example` | `bool` | `False` | Cites the report as an example. |
+| `doi` | `str \| None` | `None` | The report's DOI; default: the report series' DOI. |
+| `cover_image`, `introduction_image` | `ReportImage \| None` | `None` | Photographs (`path` from a `report_image` upload, `credit`, `description` = alternative text). |
+| `boundary_citation` | `str` | `""` | Citation of the study-region boundary when no boundary layers are given. |
+| `boundary_layers` | `dict["administrative" \| "urban", BoundaryLayer]` | `{}` | Boundaries drawn on the study-region map for context (`path`, `where`, `source` for the legend, `citation`). |
+
+`ReportLanguage` fields, all optional (a missing one falls back to the catalogue's
+wording for that language): `name`, `country`, `summary_spatial`, `city_context`,
+`demographics_and_health_equity`, `environmental_disaster_context`,
+`additional_context`.
 
 ## 3. `ProjectSources` and `SourceSelection`
 

@@ -46,8 +46,8 @@ def test_non_locator_values_pass_through_unchanged() -> None:
         f"{PACKAGE_LOCATOR_PREFIX}../../etc/passwd",
         f"{PACKAGE_LOCATOR_PREFIX}nope.tif",
         f"{PACKAGE_LOCATOR_PREFIX}",
-        # provenance-only shipped files are NOT locator-addressable
-        f"{PACKAGE_LOCATOR_PREFIX}las_palmas_region_boundary.geojson",
+        # a shipped file outside the example's input set is NOT locator-addressable
+        f"{PACKAGE_LOCATOR_PREFIX}las_palmas_osm_20230221.pbf",
     ],
 )
 def test_malformed_or_unlisted_locator_errors_instead_of_passthrough(

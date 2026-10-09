@@ -1,0 +1,66 @@
+"""Tier 2 — ``ProjectConfig.reporting``: the project's report settings."""
+
+from __future__ import annotations
+
+from typing import Any, cast
+
+import pytest
+import yaml
+from pydantic import ValidationError
+
+from ghsci.api.analysis_state import AnalysisStateService
+from ghsci.settings import ProjectConfig
+from ghsci.settings.examples import las_palmas_template
+from ghsci.settings.reporting import ReportingConfig, ReportLanguage
+from ghsci.testing import make_project_config
+from ghsci.uploads import iter_config_paths
+
+pytestmark = pytest.mark.unit
+
+
+def test_default_is_the_spatial_report_in_english() -> None:
+    reporting = make_project_config().reporting
+    assert reporting.templates == ["spatial"]
+    assert list(reporting.languages) == ["en"]
+    assert reporting.publication_ready is False
+
+
+def test_only_shipped_languages_are_accepted() -> None:
+    ReportingConfig(languages={"es-419": ReportLanguage(), "fa": ReportLanguage()})
+    with pytest.raises(ValidationError, match="not available in \\['xx'\\]"):
+        ReportingConfig(languages={"xx": ReportLanguage()})
+
+
+def test_editing_the_report_never_makes_the_analysis_stale() -> None:
+    """Fingerprints decide whether map layers and indicators are current; the
+    report text must not be part of them."""
+    service = AnalysisStateService(cast(Any, None))
+    base = make_project_config()
+    edited = base.model_copy(
+        update={
+            "reporting": ReportingConfig(
+                languages={"en": ReportLanguage(summary_spatial="New summary.")},
+                publication_ready=True,
+            )
+        }
+    )
+    before, after = (service.compute_fingerprints(c) for c in (base, edited))
+    assert (before.map_layers, before.indicators) == (
+        after.map_layers,
+        after.indicators,
+    )
+
+
+def test_uploaded_report_files_are_tracked_as_config_paths() -> None:
+    """Ownership transfer and the uploads cutover move every file a config names."""
+    config = las_palmas_template().model_dump(mode="json")
+    paths = {value for _, _, value in iter_config_paths(config["reporting"])}
+    assert len(paths) == 2  # the two boundary layers
+
+
+def test_the_example_round_trips_through_yaml() -> None:
+    config = las_palmas_template()
+    dumped = yaml.safe_load(yaml.safe_dump(config.model_dump(mode="json")))
+    assert ProjectConfig.model_validate(dumped).reporting == config.reporting
+    assert config.reporting.example is True
+    assert set(config.reporting.languages) == {"en", "es", "ca"}
