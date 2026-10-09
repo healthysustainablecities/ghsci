@@ -1,38 +1,5 @@
 #!/usr/bin/env bash
-# GHSCI deploy — build an immutable release from origin/main, then switch to it.
-#
-# Run by the self-hosted runner after CI passes on main, and safe to re-run by
-# hand — naming the commit CI verified: GHSCI_VERIFIED_SHA=<full sha>. Thin on
-# purpose: `release.sh` builds and verifies a candidate without touching
-# production, `switch.sh` drains and flips. What each guarantees is documented
-# there rather than restated here.
-#
-# What this replaced, and why. The previous deploy ran `git reset --hard
-# origin/main` inside the live tree and reinstalled in place. The running API and
-# its in-flight apply workers were importing from that tree, so a deploy during a
-# long apply swapped code underneath a process mid-write; and a failed build left
-# production sitting on a half-updated checkout with no way back. An immutable
-# release plus an atomic symlink flip makes both impossible and turns rollback
-# into a flip instead of a re-clone.
-#
-# One-time migration (this cannot bootstrap itself — the drain barrier cannot
-# protect the deploy that introduces it), documented in docs/DEPLOY.md:
-#   1. with no run in flight and no worker alive, stop the units;
-#   2. `git clone --bare` the repo to /opt/ghsci/source.git;
-#   3. run release.sh + switch.sh by hand for the first release;
-#   4. set GHSCI_EXECUTOR__ADMISSION_MARKER_PATH in /opt/ghsci/.env.
-# After that this script is self-sustaining.
-set -euo pipefail
-
-APP_DIR="${GHSCI_APP_DIR:-/opt/ghsci}"
-REF="${GHSCI_DEPLOY_REF:-origin/main}"
-SRC_REPO="${GHSCI_SOURCE_REPO:-$APP_DIR/source.git}"
-KEEP="${GHSCI_KEEP_RELEASES:-3}"
-ASSET_STORE="${GHSCI_ASSET_STORE:-$APP_DIR/assets}"
-ASSET_KEEP_DAYS="${GHSCI_ASSET_KEEP_DAYS:-14}"
-
-# --------------------------------------------------------------------------
-# PULL MODE (ADR 0013): the box converges itself on a promoted commit.
+# GHSCI deploy — the box converges itself on the promoted commit (ADR 0013).
 #
 #     deploy.sh                      converge to origin/production (the timer)
 #     deploy.sh <sha>                deploy one commit on main by hand, e.g. a
@@ -46,9 +13,24 @@ ASSET_KEEP_DAYS="${GHSCI_ASSET_KEEP_DAYS:-14}"
 # read-only deploy key on root's own mirror. Builds run as the service user
 # (runuser), never as root.
 #
-# The runner path below (GHSCI_VERIFIED_SHA set) is unchanged until the cutover
-# completes; then it is deleted.
-# --------------------------------------------------------------------------
+# Thin on purpose: `release.sh` builds and verifies a candidate without touching
+# production, `switch.sh` drains and flips. What each guarantees is documented
+# there rather than restated here.
+#
+# What this replaced, and why. The previous deploy ran `git reset --hard
+# origin/main` inside the live tree and reinstalled in place. The running API and
+# its in-flight apply workers were importing from that tree, so a deploy during a
+# long apply swapped code underneath a process mid-write; and a failed build left
+# production sitting on a half-updated checkout with no way back. An immutable
+# release plus an atomic symlink flip makes both impossible and turns rollback
+# into a flip instead of a re-clone.
+set -euo pipefail
+
+APP_DIR="${GHSCI_APP_DIR:-/opt/ghsci}"
+KEEP="${GHSCI_KEEP_RELEASES:-3}"
+ASSET_STORE="${GHSCI_ASSET_STORE:-$APP_DIR/assets}"
+ASSET_KEEP_DAYS="${GHSCI_ASSET_KEEP_DAYS:-14}"
+
 pull_deploy() {
   local pull_root="${GHSCI_PULL_ROOT:-/var/lib/ghsci-deploy}"
   local repo="$pull_root/source.git" state="$pull_root/state"
@@ -160,7 +142,14 @@ pull_deploy() {
   PULL_WORK="$(mktemp -d "$pull_root/work.XXXXXX")"
   trap 'rm -rf "${PULL_WORK:-}"' EXIT
   local work="$PULL_WORK"
-  chmod 0755 "$work"
+  # release.sh runs from here as the service user, so the service group may pass
+  # through the pull root (0710: traverse, not list) and read the work dir, and
+  # no one else may either. Neither is writable by the service user, so what
+  # root runs from here later is still what root extracted. Set on every run:
+  # a pull root created 0700 failed every build with "Permission denied".
+  chgrp "$service_user" "$pull_root" "$work"
+  chmod 0710 "$pull_root"
+  chmod 0750 "$work"
   # The candidate's own deploy scripts, extracted by root from the commit itself:
   # root runs nothing a less privileged user could have edited.
   mkdir "$work/builder"
@@ -226,102 +215,11 @@ prune_releases() {
 
 # Mark-and-sweep of the shared asset store, as the user that owns it.
 collect_assets() {
-  local id="$1" as_user="${2:-}"
+  local id="$1" as_user="$2"
   [ -d "$ASSET_STORE" ] || return 0
   echo "==> Collecting unreferenced frontend assets (grace: ${ASSET_KEEP_DAYS}d)"
-  local gc=("$APP_DIR/releases/$id/venv/bin/python" -m ghsci.tools.frontend_assets gc
-    "$ASSET_STORE" --releases "$APP_DIR/releases" --keep-days "$ASSET_KEEP_DAYS" --apply)
-  if [ -n "$as_user" ]; then runuser -u "$as_user" -- "${gc[@]}"; else "${gc[@]}"; fi
+  runuser -u "$as_user" -- "$APP_DIR/releases/$id/venv/bin/python" -m ghsci.tools.frontend_assets gc \
+    "$ASSET_STORE" --releases "$APP_DIR/releases" --keep-days "$ASSET_KEEP_DAYS" --apply
 }
 
-if [ -z "${GHSCI_VERIFIED_SHA:-}" ]; then
-  pull_deploy "$@"
-  exit $?
-fi
-
-# ONE lock for the whole sequence: build -> switch -> prune -> asset GC.
-#
-# release.sh and switch.sh each used to take this lock for themselves, which left
-# the gaps between them unguarded. That matters now that assets outlive releases:
-# pruning decides which releases are retained and GC marks from exactly that set,
-# so a second deploy interleaving between the two phases could collect an asset
-# the first is about to publish against. Children see GHSCI_DEPLOY_LOCK_HELD and
-# skip their own flock rather than deadlocking on ours.
-exec 9>"$APP_DIR/.deploy.lock"
-flock -n 9 || { echo "another deploy holds $APP_DIR/.deploy.lock" >&2; exit 1; }
-export GHSCI_DEPLOY_LOCK_HELD=1
-
-echo "==> Fetching $REF"
-# `git clone --bare` deliberately omits remote.origin.fetch, so a plain
-# `git fetch origin` in a bare repo writes only FETCH_HEAD and never creates
-# refs/remotes/origin/*. Resolving origin/main then dies with "ambiguous
-# argument ... unknown revision", which reads like a missing branch rather than
-# a missing refspec. Set it if absent — idempotent, and it makes the bootstrap
-# instructions in docs/DEPLOY.md impossible to get subtly wrong.
-if ! git -C "$SRC_REPO" config --get remote.origin.fetch >/dev/null 2>&1; then
-  echo "    (adding the missing remote-tracking refspec to the bare repo)"
-  git -C "$SRC_REPO" config remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'
-fi
-git -C "$SRC_REPO" fetch --prune origin
-COMMIT="$(git -C "$SRC_REPO" rev-parse "$REF")"
-
-# Ship only what CI passed. CI is the only code gate (ADR 0010, amended
-# 2026-10-05) — release.sh runs no tests — so the deploy job in ci.yml hands over
-# the commit its own run tested, and this refuses anything else. No verdict at all
-# fails closed. A main that has moved past the verdict is not an error: the newer
-# commit's own run deploys it, and stopping here is what keeps a re-run of an old
-# run from rolling production back.
-VERIFIED="${GHSCI_VERIFIED_SHA:-}"
-[ -n "$VERIFIED" ] || {
-  echo "no CI-verified commit given (GHSCI_VERIFIED_SHA); refusing to ship $COMMIT" >&2
-  exit 1
-}
-if [ "$COMMIT" != "$VERIFIED" ]; then
-  echo "==> $REF is at $COMMIT, but CI verified $VERIFIED — nothing to ship"
-  exit 0
-fi
-
-# Already live? Re-running a deploy must not churn production for nothing — the
-# runner retries, and workflow_dispatch exists.
-CURRENT="$(readlink -f "$APP_DIR/current" 2>/dev/null || true)"
-if [ -n "$CURRENT" ] && [ -f "$CURRENT/release-manifest.json" ]; then
-  ACTIVE="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["commit"])' \
-    "$CURRENT/release-manifest.json" 2>/dev/null || true)"
-  if [ "$ACTIVE" = "$COMMIT" ]; then
-    # An externally canceled switch can leave the admission marker behind even
-    # though the new release reached health moments later. Holding the deploy
-    # lock proves no switch/reset cleanup is currently entitled to the marker;
-    # make an idempotent redeploy a repair operation, not a no-op that preserves
-    # a production-wide mutation outage.
-    rm -f "${GHSCI_ADMISSION_MARKER:-$APP_DIR/.apply-blocked}"
-    echo "==> $COMMIT is already live — nothing to do"
-    exit 0
-  fi
-fi
-
-ID="$(date -u +%Y%m%dT%H%M%SZ)-${COMMIT:0:8}"
-
-# Build with the CANDIDATE's builder, not this box's copy — the same rule the
-# switch below follows. This script's own directory is $APP_DIR/deploy, which
-# switch.sh refreshes only AFTER a successful activation, so a fix to release.sh
-# could otherwise never take effect on the deploy that ships it. `git archive`
-# rather than a worktree: release.sh makes its own for the full source; this
-# needs deploy/ only.
-echo "==> Extracting the candidate's deploy scripts"
-BUILDER="$(mktemp -d)"
-trap 'rm -rf "$BUILDER"' EXIT
-git -C "$SRC_REPO" archive "$COMMIT" deploy | tar -x -C "$BUILDER"
-
-echo "==> Building release $ID from $COMMIT"
-"$BUILDER/deploy/release.sh" "$COMMIT" "$ID"
-
-# Switch using the CANDIDATE's own script, not this release's: the drain and
-# health checks should be the ones the incoming version ships, so a fix to them
-# takes effect on the deploy that introduces it.
-echo "==> Switching to $ID"
-"$APP_DIR/releases/$ID/source/deploy/switch.sh" "$ID"
-
-prune_releases
-collect_assets "$ID"
-
-echo "==> Deployed $ID ($COMMIT)"
+pull_deploy "$@"

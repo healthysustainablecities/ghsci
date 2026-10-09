@@ -1,11 +1,10 @@
-"""Static contract: CI is the only code gate, so deploy ships only what CI passed.
+"""Static contract: CI is the only code gate, so production ships only what CI passed.
 
 release.sh runs no tests (ADR 0010, amended 2026-10-05). That is safe only while
-three things stay true, and each is one edit away from silently not being: CI
-runs everything the old release gate ran, on every push, installed the way the
-release is and as cold as a fresh box; the deploy job waits for all of it and is
-never cancelled halfway; and deploy.sh refuses any commit other than the one its
-run tested.
+two things stay true, and each is one edit away from silently not being: CI runs
+everything the old release gate ran, on every push, installed the way the
+release is and as cold as a fresh box; and `promote`, which moves the one ref
+the box deploys (ADR 0013), waits for all of it and only ever moves forward.
 """
 
 from __future__ import annotations
@@ -32,7 +31,7 @@ def _job(workflow: str, name: str) -> str:
     "name", ["python", "contract", "frontend-checks", "frontend-build", "deploy-config"]
 )
 def test_every_gate_job_runs_on_every_push(name: str) -> None:
-    """A job-level `if:` would let a push to main deploy without it."""
+    """A job-level `if:` would let a push to main be promoted without it."""
     assert "\n    if:" not in _job("ci.yml", name)
 
 
@@ -77,39 +76,22 @@ def test_test_workflows_install_only_the_locks(workflow: str) -> None:
     assert "uses: ./.github/actions/install-locked" in body
 
 
-def test_the_deploy_job_waits_for_every_gate_job_and_ships_its_own_commit() -> None:
-    job = _job("ci.yml", "deploy")
-    assert (
-        "needs: [python, contract, frontend-checks, frontend-build, deploy-config]"
-        in job
-    )
-    assert (
-        "if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'"
-        in job
-    )
-    assert "GHSCI_VERIFIED_SHA: ${{ github.sha }}" in job
-
-
-def test_nothing_ever_cancels_a_deploy_halfway() -> None:
-    """switch.sh stops the API before it starts the new one: a deploy cancelled
-    in between leaves production down. Only a PR's superseded runs may be
-    cancelled in progress. Main runs share one group without cancel-in-progress,
-    so a running one always finishes and only a still-pending one is replaced by
-    a newer run; deploys also queue on their own never-cancel group."""
+def test_a_main_run_in_progress_is_never_cancelled() -> None:
+    """Only a PR's superseded runs may be cancelled in progress. Main runs share
+    one group without cancel-in-progress, so a running one always finishes and
+    promotes, and only a still-pending one is replaced by a newer run."""
     body = (_WORKFLOWS / "ci.yml").read_text()
     assert "group: ci-${{ github.event.pull_request.number || github.ref }}" in body
     assert "cancel-in-progress: ${{ github.event_name == 'pull_request' }}" in body, (
         "a main run in progress must never be cancelled"
     )
-    job = _job("ci.yml", "deploy")
-    assert "group: deploy-hpc4ai\n      cancel-in-progress: false" in job
 
 
-def test_deploy_sh_refuses_anything_ci_did_not_verify_before_building() -> None:
-    script = (_ROOT / "deploy" / "deploy.sh").read_text()
-    check = script.index('if [ "$COMMIT" != "$VERIFIED" ]; then')
-    assert '[ -n "$VERIFIED" ] || {' in script[:check]
-    assert check < script.index('"$BUILDER/deploy/release.sh"')
+def test_no_workflow_runs_on_the_production_host() -> None:
+    """ADR 0013: production pulls; nothing on GitHub may reach it. The old
+    deploy runner's label must not come back in any workflow."""
+    for workflow in _WORKFLOWS.glob("*.yml"):
+        assert "[self-hosted, ghsci]" not in workflow.read_text(), workflow.name
 
 
 def test_promote_moves_production_only_forward_after_every_gate() -> None:

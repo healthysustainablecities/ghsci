@@ -234,10 +234,10 @@ Committed artifacts under [`deploy/`](../deploy/) turn the above into a specific
   rest to uvicorn, SSE-safe, `client_max_body_size 1024m`), included from the
   certbot-managed vhost and installed by `switch.sh`.
 - `deploy/.env.production.example` — host `.env` template.
-- `deploy/release.sh`, `deploy/switch.sh`, `deploy/deploy.sh` + the `deploy` job of
-  `.github/workflows/ci.yml` — **auto-deploy** via immutable releases: a GitHub Actions
-  **self-hosted runner** on the box runs `deploy.sh` once every CI check has passed on `main`,
-  and it ships only the commit that run tested — it builds a release and switches to it (below).
+- `deploy/release.sh`, `deploy/switch.sh`, `deploy/deploy.sh`, `deploy/systemd/ghsci-deploy.{service,timer}`
+  + the `promote` job of `.github/workflows/ci.yml` — **auto-deploy** via immutable releases: once every
+  CI check has passed on `main`, `promote` moves the `production` branch to that commit, and the box's
+  timer pulls it, builds a release and switches to it ([below](#pull-deploy-adr-0013), ADR 0013).
 
 **Body-size — two layers, or uploads silently `413`:**
 `GHSCI_SERVER__BODY_SIZE_LIMIT_MB=1024` (API, default 10) and
@@ -252,33 +252,26 @@ large uploads *through the extra hop*.
 the unit + `systemctl enable --now ghsci-api`; create the asset store
 (`install -d -m 0755 -o ghsci /opt/ghsci/assets`); install the nginx vhost and its
 two includes (TLS via the `*.hpc4ai`
-wildcard or `certbot --nginx -d ghsci.hpc4ai.unito.it`); register the GitHub Actions runner as a systemd
-service (`./config.sh --url .../ghsci --labels ghsci,hpc4ai && sudo ./svc.sh install ghsci`, run as the `ghsci`
-user). Install the scoped sudoers entry:
-
-```bash
-sudo visudo -cf deploy/sudoers/ghsci-deploy && sudo install -m 0440 -o root -g root deploy/sudoers/ghsci-deploy /etc/sudoers.d/ghsci-deploy
-```
+wildcard or `certbot --nginx -d ghsci.hpc4ai.unito.it`); then set up the
+[pull deploy](#pull-deploy-adr-0013).
 
 ### The CI runners — four of them, deliberately unprivileged
 
 GitHub-hosted minutes are not funded (see
 [ADR 0010](adr/0010-self-hosted-ci-compute.md)), so CI runs on our own hardware
-too. It does **not** run on the `ghsci` runner above: that identity holds the
-`systemctl` sudoers entry and can switch a release, and CI executes whatever is
-on the branch. One runner for both would make every pull request a way to run
-code as the deploy user. Two labels, two users, no overlap:
-
-| Label | User | sudo | Runs |
-|---|---|---|---|
-| `ghsci` | `ghsci` | scoped `systemctl` | the `deploy` job of `ci.yml`, `logs.yml`, `maintenance.yml` |
-| `ghsci-ci` | `ghsci-ci` | **none** | `ci.yml`, `indicator-cert.yml`, `nightly.yml`, `frontend-qualification.yml`, `network-smoke.yml` |
+too. CI executes whatever is on the branch, so its runners (label `ghsci-ci`)
+run as their own user, `ghsci-ci`: no sudo, and no access to `/opt/ghsci`, which
+the service user `ghsci` owns. They run `ci.yml`, `indicator-cert.yml`,
+`nightly.yml`, `frontend-qualification.yml`, `network-smoke.yml` and
+`ops-status.yml`. Production itself has no runner: it pulls its deploys
+([ADR 0013](adr/0013-pull-deploy-promoted-ref.md)), so no workflow on any branch
+can reach it.
 
 "No sudo" is a rule those workflows must honour, not just a provisioning fact:
 nothing in them may `sudo` or `apt-get`. Tools come from the job's own package
 channel (`pip install shellcheck-py`, `npx playwright install chromium` —
 never `--with-deps`) or from what the box already has (`nginx`,
-`systemd-analyze`, `visudo`), and anything that genuinely needs root is a
+`systemd-analyze`), and anything that genuinely needs root is a
 one-time host step done by hand — Chromium's system libraries, for instance:
 `npx playwright install-deps chromium` as root, once. A workflow that reaches
 for `sudo` fails on the password prompt and reads as a red check on every
@@ -315,7 +308,7 @@ done
 The installer copies `~/.pgpass` from the user's passwd home into `GHSCI_CI_HOME`
 the first time, so the Postgres legs keep working.
 
-The script refuses to install CI as the `ghsci` deploy user or onto an account
+The script refuses to install CI as the `ghsci` service user or onto an account
 that has sudo. (`gh` is only for minting the token: mint it on a workstation and
 paste it if the box has no `gh`.)
 
@@ -399,7 +392,7 @@ ALTER ROLE ghsci_ci CONNECTION LIMIT 48;
 writes real data, so check `df -h` first.
 
 CI uses the **host's own Node**, not a downloaded one. Install it system-wide so
-every runner user and the deploy user resolve the same `node`. The CI log prints
+every runner user and the service user `ghsci`, which builds releases, resolve the same `node`. The CI log prints
 which one it found. That binary is the one `release.sh` builds production with,
 so CI cannot test a different toolchain from the one that ships, and upgrading
 Node is one package upgrade here.
@@ -412,40 +405,22 @@ gh api repos/healthysustainablecities/ghsci/actions/runners --jq '.runners[]|{na
 ```
 
 **CI is the only code gate** ([ADR 0010](adr/0010-self-hosted-ci-compute.md),
-amended 2026-10-05). The route is one workflow: `ci.yml`'s `deploy` job runs on
-`main` only after every check in the same run has passed, and hands `deploy.sh`
-that run's commit; `deploy.sh` ships `main`'s HEAD only if it IS that commit. No
-verdict fails closed; a `main` that has moved on ships nothing, because its own
-run deploys it (and a re-run of an old run can therefore never roll production
-back). A `main` run in progress is never cancelled: a cancelled deploy would
-leave the API stopped mid-switch. Only one `main` run waits behind it, because a
-newer run replaces a still-pending one, and only `main`'s HEAD could ship anyway.
-Deploys queue on the `deploy-hpc4ai` group, shared with `maintenance.yml`. CI
-does not re-run on PR title or description edits. **After retargeting a PR onto
-`main`, close and reopen it** to run CI against `main`. To redeploy by hand, re-run the failed job, or run the
-route again: `gh workflow run ci.yml -f drain_timeout_s=7200`. `release.sh` checks only the artifact: the locked
-install, a wheel that imports without its source tree, a smoke-tested server.
-CI's python job installs the same locks into a fresh venv and runs with an empty
-`HOME`, so it is at least as cold as the box the release is built on — a warm
-`~/.duckdb` once let CI pass a bug the deploy box caught (#480). By hand, name
-the commit you verified:
+amended 2026-10-05). `ci.yml`'s `promote` job moves `production` — the only ref
+the box deploys — to a `main` commit only after every check in the same run has
+passed on it, and only forward, so a re-run of an old run can never roll
+production back. A `main` run in progress is never cancelled; only one waits
+behind it, because a newer run replaces a still-pending one. CI does not re-run
+on PR title or description edits. **After retargeting a PR onto `main`, close
+and reopen it** to run CI against `main`. `release.sh` checks only the artifact:
+the locked install, a wheel that imports without its source tree, a smoke-tested
+server. CI's python job installs the same locks into a fresh venv and runs with
+an empty `HOME`, so it is at least as cold as the box the release is built on —
+a warm `~/.duckdb` once let CI pass a bug the deploy box caught (#480). To deploy
+or roll back by hand, use `deploy.sh <sha>` ([below](#pull-deploy-adr-0013)).
 
-```bash
-sudo -u ghsci GHSCI_VERIFIED_SHA=<full sha of main> /opt/ghsci/deploy/deploy.sh
-```
-
-The deploy runner needs no Postgres credential, since nothing it runs is a test:
-if an earlier setup gave `ghsci` a `~/.pgpass` line for `ghsci_cert`, remove it.
-
-**That file is the repo's, and it is not a formality.** `switch.sh` installs the
-release's systemd units *and* `/etc/nginx/ghsci-app.conf` through it, so every
-command it runs needs a matching rule — argument for argument, `-m 0644` and the
-trailing directory included. A missing rule does not fail the deploy; it makes
-the box quietly serve an older config. It has already happened once: only the
-systemd path was allowed, sudo refused the nginx install, and production ran a
-five-week-old `ghsci-app.conf` — one still chaining a client-supplied
-`X-Forwarded-For` — while every deploy reported success. Change a `sudo` line in
-`switch.sh` and this file changes with it, or the next deploy lies too.
+The service user builds releases but runs no tests, so it needs no Postgres
+credential: if an earlier setup gave `ghsci` a `~/.pgpass` line for
+`ghsci_cert`, remove it.
 
 **Verify outbound egress** (HPC often restricts it): the DuckDB **spatial extension** downloads on first run —
 a blocked box won't start the API; geocoding + population/OSM data-fetch also need egress. Pre-seed or
@@ -455,7 +430,7 @@ allowlist as needed.
 names, `GET /api/v1/catalog/enums`, and a `404 application/problem+json` for an
 unknown `/api` path under `Accept: */*`.)*
 
-## Pull deploy (ADR 0013) — setup and cutover
+## Pull deploy (ADR 0013)
 
 The box deploys itself. CI's `promote` job fast-forwards the `production` branch
 to each commit that passed on `main`. `ghsci-deploy.timer` runs
@@ -467,7 +442,8 @@ Nothing on GitHub can reach the box.
 **One-time setup** (as root on the box):
 
 ```bash
-sudo install -d -m 0700 /etc/ghsci-deploy /var/lib/ghsci-deploy
+sudo install -d -m 0700 /etc/ghsci-deploy
+sudo install -d -m 0710 -g ghsci /var/lib/ghsci-deploy   # the build runs as ghsci from here
 sudo ssh-keygen -t ed25519 -N '' -C ghsci-deploy -f /etc/ghsci-deploy/deploy_key
 sudo cat /etc/ghsci-deploy/deploy_key.pub
 # Add it in the web UI: repository Settings → Deploy keys → Add deploy key,
@@ -483,22 +459,17 @@ sudo git clone --bare \
   git@github.com:healthysustainablecities/ghsci.git /var/lib/ghsci-deploy/source.git
 ```
 
-Every deploy installs the release's unit files, so `ghsci-deploy.service` and
-`.timer` arrive with the first deploy of this change. They are installed but not
-enabled.
+On hpc4ai, `deploy_key` is the repository's existing read-only deploy key,
+`hpc4ai-ghsci-deploy`, so no new key was added.
 
-**Cutover**, reversible at every step:
+Every deploy installs the release's unit files, so `ghsci-deploy.service` and
+`.timer` are already on the box. **Turn it on** (done on hpc4ai on 2026-10-09):
 
 ```bash
 sudo /opt/ghsci/deploy/deploy.sh --dry-run        # prints live, target and the decision
-gh variable set GHSCI_DEPLOY_MODE --body pull --repo healthysustainablecities/ghsci   # turns off ci.yml's deploy job
 sudo systemctl enable --now ghsci-deploy.timer
 journalctl -fu ghsci-deploy                       # merge a trivial PR and watch it ship
 ```
-
-Back out: `sudo systemctl disable --now ghsci-deploy.timer`, then
-`gh variable delete GHSCI_DEPLOY_MODE`. The runner path deploys again from the
-next merge.
 
 **Operating it:**
 
@@ -508,7 +479,8 @@ next merge.
 | Deploy, or roll back to, a commit on `main` | `deploy/deploy.sh <sha> [--drain-timeout 7200]`. It reuses an existing release, and it **pauses the timer**. |
 | Resume automatic deploys | `systemctl enable --now ghsci-deploy.timer` |
 | Pause them | `systemctl disable --now ghsci-deploy.timer` |
-| Logs | `journalctl -u ghsci-deploy -u ghsci-api` |
+| Logs | `journalctl -u ghsci-deploy -u ghsci-api -u ghsci-watchdog -u ghsci-frontend-monitor` |
+| Reset all project data | `deploy/reset-db.sh` (irreversible; refuses while a deploy holds the lock) |
 
 A commit that failed to build or switch is not retried every minute; the next
 promoted commit is deployed instead. `/var/lib/ghsci-deploy/state` holds the

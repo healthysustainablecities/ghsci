@@ -27,8 +27,7 @@ REF="${1:?usage: release.sh <git-ref> [release-id]}"
 LOCK="$APP_DIR/.deploy.lock"
 
 # flock around the WHOLE script. Two concurrent builds would race on the shared
-# pip/npm caches and on the releases directory; the runner serializes its own
-# jobs, but an operator running this by hand does not know that.
+# pip/npm caches and on the releases directory.
 #
 # INHERITED when deploy.sh already holds it. One lock must span
 # build -> switch -> prune -> asset GC, because those phases share a

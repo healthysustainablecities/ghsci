@@ -10,6 +10,11 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
+- Deploys: the server now fetches each tested build itself. The GitHub runner that used
+  to push builds onto it, its admin rights there, and the two manual workflows that ran
+  through it (collect logs, reset project data) are gone; both are now commands run on
+  the server. Nothing changes on screen, and no project's data is recomputed.
+
 - A run no longer stops at the population grid with "computed an overlap fraction of
   1.0000002…, … probably not in the same CRS" when the study area's boundary has a
   corner within millimetres of a grid cell's edge (it happened for Rome, Georgia).

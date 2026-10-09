@@ -13,26 +13,24 @@
 # Keeps: the host .env, the code, and logs.
 #
 # Usage (on the server):  sudo /opt/ghsci/deploy/reset-db.sh [--yes]
-# The deployment service account may also run this non-interactively. It owns
-# DATA_DIR and has narrowly scoped sudo permission for the systemd transitions.
 #   --yes / -y   skip the type-to-confirm prompt (for automation)
 set -euo pipefail
 
-RUNNER_USER="$(id -un)"
-case "$RUNNER_USER" in
-root)
-	SYSTEMCTL=(systemctl)
-	;;
-ghsci)
-	SYSTEMCTL=(sudo -n systemctl)
-	;;
-*)
-	echo "run as root or the ghsci service account: $0 ${*:-}" >&2
+[ "$(id -u)" -eq 0 ] || {
+	echo "run as root: sudo $0 ${*:-}" >&2
 	exit 1
-	;;
-esac
+}
 
 APP_DIR="${GHSCI_APP_DIR:-/opt/ghsci}"
+
+# A reset and a release switch both stop the API and mutate /opt/ghsci, so the
+# reset takes the deploy's own lock: neither can interleave with the other, and
+# ghsci-deploy.timer just tries again next minute.
+exec 9>"$APP_DIR/.deploy.lock"
+flock -n 9 || {
+	echo "a deploy holds $APP_DIR/.deploy.lock; run this again when it has finished" >&2
+	exit 1
+}
 
 # DATA_DIR is the single storage knob (deploy/.env.production.example); read it
 # from the host .env so this never drifts from the real path. Default to the
@@ -92,7 +90,7 @@ if [ "${1:-}" != "--yes" ] && [ "${1:-}" != "-y" ]; then
 fi
 
 echo "==> stopping services"
-"${SYSTEMCTL[@]}" stop ghsci-api
+systemctl stop ghsci-api
 API_STOPPED=1
 
 # Once the stop succeeds, every error path must make a best effort to restore
@@ -103,7 +101,7 @@ restart_after_failure() {
 	trap - EXIT
 	if [ "$API_STOPPED" -eq 1 ]; then
 		echo "==> reset failed; attempting to restart ghsci-api" >&2
-		"${SYSTEMCTL[@]}" start ghsci-api || true
+		systemctl start ghsci-api || true
 	fi
 	exit "$status"
 }
@@ -133,7 +131,7 @@ rm -rf \
 
 echo "==> starting services (API rebuilds the DB + re-seeds the example)"
 # The API serves the SPA too, so this is the whole web tier on a migrated box.
-"${SYSTEMCTL[@]}" start ghsci-api
+systemctl start ghsci-api
 API_STOPPED=0
 trap - EXIT
 
