@@ -71,11 +71,11 @@ Per the slice-9 industry-research pass:
        feed_paths: list[str]                       # one or more .zip paths
        time_window: TCQSMTimeWindow = "weekday_am_peak"
        threshold_class: NACTOFrequencyClass = "frequent_20"
-       route_types: list[RouteType] | None = None  # None = all 10
+       route_types: list[RouteType] | None = None  # None = no filter
        agency_ids: list[str] | None = None         # None = all
        interpolate_stop_times: bool = False
        representative_date: str                    # YYYY-MM-DD; required
-       legacy_no_direction_split: bool = False     # reproduce v0 paper's headway calc
+       legacy_no_direction_split: bool = False     # pool the directions (NOT legacy parity)
    ```
 
 5. **Multi-feed**: each feed loaded independently via
@@ -86,9 +86,9 @@ Per the slice-9 industry-research pass:
    400m buffer naturally unions nearby stops).
 
 6. **Per-direction split + min-across-directions** is the v2 default
-   (corrects legacy under-reporting on bidirectional rail). Operators
-   wanting to reproduce the GHSCI v0 paper's headway calc set
-   `legacy_no_direction_split=True`. Conveyal R5 convention.
+   (Conveyal R5 convention). Legacy GHSCI splits by direction and keeps
+   the lowest too; `legacy_no_direction_split=True` pools the directions
+   and is NOT parity (corrected 2026-10: this plan first said it was).
 
 7. **Stop-times interpolation** is opt-in via
    `interpolate_stop_times=True`; we delegate to gtfs-kit's native
@@ -106,8 +106,9 @@ Per the slice-9 industry-research pass:
   implementation time, not now.**
 - GTFS-Realtime ingestion (live-feed corrections) is M9.x scope,
   not v1.
-- Frequency-table-aware override (`frequencies.txt` exact-times mode):
-  gtfs-kit handles it natively. No special case.
+- Frequency-table-aware override (`frequencies.txt`): gtfs-kit does NOT
+  handle it (corrected 2026-10). The default model ignores the file; the
+  legacy headway model (`headway_model: legacy`) reads it.
 
 ## Acceptance
 
@@ -121,8 +122,8 @@ Per the slice-9 industry-research pass:
 - **Tier 4 integration**: real Las Palmas example feed (legacy v0 has
   it: `process/data/transit_feeds/Example/...`) — slice 9 ports it
   inline as a frozen test fixture; assert headway values within
-  ±0.5 min of the legacy v0 paper's numbers (operator opt-in to
-  `legacy_no_direction_split=True` to reproduce the paper's calc).
+  ±0.5 min of the legacy v0 paper's numbers (the legacy counter,
+  `headway_model: legacy`, reproduces legacy's table exactly).
 
 ## Verification
 

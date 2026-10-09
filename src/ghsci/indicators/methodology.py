@@ -279,6 +279,22 @@ class MethodologyPolicy:
 
     Read by the destination predicate (``_matches_predicate``);
     ``legacy_v4_16`` sets it."""
+    gtfs_headway_model: Literal["gtfs_kit", "legacy"]
+    """How a transit stop's headway (the minutes between its services) is worked out.
+
+    ``"gtfs_kit"``: the mean gap between its consecutive departures in the window, over
+    the analysis dates; a stop with one departure has none, and the window includes its
+    end. ``"legacy"``: legacy GHSCI's counter (``_gtfs_utils.get_hlc_stop_frequency``):
+    per direction, mode and service date, ``round(window_minutes / departures)`` (half to
+    even) over the departures in ``[start, end)`` compared as text, averaged over the
+    dates the stop is served, the lower direction and mode kept; a stop with one
+    departure has the whole window; only the ten standard route types count; a trip with
+    no direction is a direction of its own; and a ``frequencies.txt`` entry replaces the
+    count. In Las Palmas this moves 825 of 837 stop headways (median -0.21 min, up to
+    150 min) and the sets of stops within 30 and 20 minutes by 13 and 2.
+
+    Read by the resolver, which hands it to the GTFS loader as ``headway_model``;
+    ``legacy_v4_16`` sets it to ``"legacy"``."""
 
 
 _POLICIES: dict[str, MethodologyPolicy] = {
@@ -308,6 +324,7 @@ _POLICIES: dict[str, MethodologyPolicy] = {
         destination_leg_cap_m=None,
         destination_osm_model="ghsci",
         large_open_space_strict=False,
+        gtfs_headway_model="gtfs_kit",
     ),
     "v1": MethodologyPolicy(
         version="v1",
@@ -350,6 +367,7 @@ _POLICIES: dict[str, MethodologyPolicy] = {
         destination_leg_cap_m=None,
         destination_osm_model="ghsci",
         large_open_space_strict=False,
+        gtfs_headway_model="gtfs_kit",
     ),
     # Legacy GHSCI 4.16, built from legacy_v0 one measured rule at a time (see the
     # module docstring). Aligned so far: the region's population counts border
@@ -387,6 +405,7 @@ _POLICIES: dict[str, MethodologyPolicy] = {
         destination_leg_cap_m=500.0,
         destination_osm_model="legacy",
         large_open_space_strict=True,
+        gtfs_headway_model="legacy",
     ),
 }
 

@@ -168,11 +168,12 @@ def las_palmas_template(*, codename: str = LAS_PALMAS_CODENAME) -> ProjectConfig
             # ``service_days`` is omitted: an explicit band defaults to Mon-Fri,
             # which is exactly legacy's ``dow``.
             #
-            # Two axes still differ from legacy and are NOT temporal, so they are
-            # deliberately left alone: the across-direction reduction (we take MIN
-            # per R5/OTP; legacy takes the mean — see ``legacy_no_direction_split``)
-            # and the single-date headway formula (gtfs-kit's mean gap between
-            # departures vs legacy's ``round(window_minutes / departures)``).
+            # One axis still differs from legacy and is NOT temporal, so it is left
+            # to the methodology: the single-date headway formula (gtfs-kit's mean
+            # gap between departures vs legacy's ``round(window_minutes /
+            # departures)``, ``gtfs_headway_model``). The across-direction reduction
+            # is legacy's already: it takes the lowest direction too, which is why
+            # ``legacy_no_direction_split`` is NOT set.
             gtfs=[
                 SourceSelection(
                     loader="gtfs_loader",

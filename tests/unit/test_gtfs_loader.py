@@ -433,8 +433,8 @@ def test_params_default_window_is_weekday_am_peak_07_to_10() -> None:
 
 @pytest.mark.unit
 def test_legacy_v0_parity_is_one_param_override() -> None:
-    """Honest scope check: legacy GHSCI v0 parity is ``legacy_no_direction_split=True``.
-    No YAML overlay file.
+    """``legacy_no_direction_split`` is a single param, no YAML overlay file. It pools the
+    directions; it is NOT legacy parity (legacy keeps the lowest direction too).
 
     It used to read "two overrides: ``frequent_30`` + ``legacy_no_direction_split``". The
     first was never load-bearing — v0's 30-minute class is the
