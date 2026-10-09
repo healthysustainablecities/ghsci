@@ -10,6 +10,11 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
+- The orchestrator no longer builds run and task events that nothing received (the
+  live progress stream they were for was removed long ago; progress is polled from the
+  run's own status). The worker also stops reading each task back from the database
+  just to build one. Nothing changes on screen, and no project's data is recomputed.
+
 - The server no longer keeps a per-run event log. It recorded every step of every
   run for a live progress stream that was never built, and nothing read it: progress
   has always come from the run's own status. Existing databases drop the log the

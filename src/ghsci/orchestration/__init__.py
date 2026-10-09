@@ -7,18 +7,14 @@ runtime.
 
 Slice 1 ships the **sequential single-process** dispatch path:
 loaders run in topological order on the calling thread, indicators
-run after all loaders complete. Cross-cutting concerns (SSE,
-cancellation, OpenLineage, the asyncio + ProcessPoolExecutor pools,
+run after all loaders complete. Cross-cutting concerns (cancellation,
+OpenLineage, the asyncio + ProcessPoolExecutor pools,
 the duplicate-run guard at task dispatch for resume-after-failure)
 land in subsequent slices.
 """
 
 from ghsci.orchestration.dag import ApplyDagPlan, build_apply_dag
-from ghsci.orchestration.events import (
-    OrchestrationEventBus,
-    RunStatusEvent,
-    TaskStatusEvent,
-)
+from ghsci.orchestration.events import OrchestrationEventBus
 from ghsci.orchestration.lineage import (
     FileLineageEmitter,
     InMemoryLineageEmitter,
@@ -44,9 +40,7 @@ __all__ = [
     "Orchestrator",
     "OrchestrationEventBus",
     "ResolvedApplyArgs",
-    "RunStatusEvent",
     "StaticApplyConfigResult",
-    "TaskStatusEvent",
     "UnresolvableConfigError",
     "build_apply_dag",
     "build_lineage_emitter",

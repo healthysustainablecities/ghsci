@@ -642,7 +642,7 @@ advanced, the disclosure has failed.
 
 ## Naming conventions (canonical reference for all schemas)
 
-These rules apply across **every** Pydantic schema in the architecture (`ProjectConfig`, `DeploymentConfig`, `IndicatorSpec`, `Input`, `IndicatorResultRow`, `LoaderSpec`, `CuratedWriteBatch`, `ScenarioDelta`, `Run`, `Task`, `OrchestrationEvent`, `ReportSpec`, `RenderedArtifact`, …). Other docs reference this section rather than restating the rules.
+These rules apply across **every** Pydantic schema in the architecture (`ProjectConfig`, `DeploymentConfig`, `IndicatorSpec`, `Input`, `IndicatorResultRow`, `LoaderSpec`, `CuratedWriteBatch`, `ScenarioDelta`, `Run`, `Task`, `ReportSpec`, `RenderedArtifact`, …). Other docs reference this section rather than restating the rules.
 
 ### Field-level rules
 
@@ -661,7 +661,7 @@ These rules apply across **every** Pydantic schema in the architecture (`Project
 - **UUIDs** typed as `UUID`; serialised as the canonical 36-char hex string.
 - **Timestamps** typed as `datetime`; always UTC; serialised as RFC 3339 (`2026-05-03T14:30:00Z`).
 - **Closed enums via `Literal`** in Pydantic (not Python `Enum`); the catalog API exposes the allowed values for each enum so frontends and SDKs do not hardcode them.
-- **Tagged unions** use `kind` as the discriminator field (not `type` — `type` collides with JSON Schema's `type` keyword and is visually noisy in Python). Examples: `Input.kind`, `ScenarioDelta.kind`, `RegionDefinition.kind`. The OrchestrationEvent stream uses `event` because that aligns with the SSE wire-format `event:` line.
+- **Tagged unions** use `kind` as the discriminator field (not `type` — `type` collides with JSON Schema's `type` keyword and is visually noisy in Python). Examples: `Input.kind`, `ScenarioDelta.kind`, `RegionDefinition.kind`.
 - **`preset`** (Pydantic) / **`preset_id`** (DB FK column) as the field name for references to catalog-shipped dataset presets (`catalog.dataset_preset.id`). User-facing schemas use the bare `preset`; database columns use the `_id` suffix per FK convention. Likewise, **`loader`** is the user-facing field for catalog-loader references (validated by slug); the `_slug` suffix is implementation detail and omitted at the user surface.
 - **Pydantic strict mode** (`model_config = {"extra": "forbid"}`) on every schema. Unknown fields are an error, not silently ignored.
 
@@ -679,7 +679,6 @@ Different concepts use different "kind"-like field names depending on context, b
 | `value_type` | `indicator_result` + `IndicatorResultRow` | `numeric` \| `integer` \| `boolean` \| `text` \| `categorical` \| `object` \| `array` |
 | `output_kind` | `ReportSpec` | `pdf` \| `html` \| `png` \| `svg` \| `csv` \| `json` |
 | `worker_profile` | `LoaderSpec`, `Task` | `io` \| `cpu` |
-| `event` | `OrchestrationEvent` (SSE) | `run_status` \| `task_status` \| `expectation_summary` \| `heartbeat` |
 | `kind` (within `output_kind` etc.) | `Materializer.kind` | matches `output_kind` |
 
 The `_kind` suffix on DB columns is the convention because there are multiple "kind" concepts in the same database (relationship_kind, delta_kind, task_kind, run_kind); a bare `kind` column would be ambiguous in cross-table SQL. In the API-facing Pydantic models, the sub-type's parent context disambiguates (a `Task.kind` is unambiguous in the typed Python API), so the bare `kind` is fine.

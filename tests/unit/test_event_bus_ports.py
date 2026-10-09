@@ -1,13 +1,12 @@
-"""The event-bus split (ADR 0007 P0 seam 4; v2 README §11.E).
+"""The cancellation port (ADR 0007 P0 seam 4; v2 README §11.E).
 
-``OrchestrationEventBus`` bundles two separable responsibilities: publishing
-events and answering whether a run has been cancelled. They are split because a
-hosted edition replaces them by different mechanisms (a stream for events, a
-`runs.cancel_requested` read for cancellation).
+``OrchestrationEventBus`` answers whether a run has been cancelled. (It once also
+published run and task events for an SSE stream that was removed.) A hosted
+edition replaces the flag by a ``runs.cancel_requested`` read.
 
-These tests assert the ports describe reality. Structural conformance itself is
+These tests assert the port describes reality. Structural conformance itself is
 verified by mypy at the annotated slots in `events.py` and `worker_adapters.py`;
-what mypy cannot state is *why* the split has to exist, which is the worker
+what mypy cannot state is *why* the port has to exist, which is the worker
 stand-in below.
 """
 
@@ -15,12 +14,7 @@ from __future__ import annotations
 
 import pytest
 
-from ghsci.orchestration.events import (
-    CancellationSignal,
-    EventPublisher,
-    OrchestrationEventBus,
-    OrchestratorBus,
-)
+from ghsci.orchestration.events import CancellationSignal, OrchestrationEventBus
 from ghsci.orchestration.worker_adapters import WorkerEventBus
 
 pytestmark = pytest.mark.unit
@@ -43,29 +37,12 @@ def _offers(obj: object, protocol: type) -> bool:
     return all(callable(getattr(obj, m, None)) for m in protocol.__protocol_attrs__)
 
 
-def test_the_in_process_bus_offers_both_capabilities() -> None:
-    bus = OrchestrationEventBus()
-    assert _offers(bus, EventPublisher)
-    assert _offers(bus, CancellationSignal)
-
-
-def test_the_worker_stand_in_publishes_and_cancels() -> None:
-    """The worker runs in a separate process: it publishes (as a no-op, because
-    the API reconstructs events from write records) and answers cancellation (a
-    local flag its SIGTERM handler sets).
-    """
-    worker_bus = WorkerEventBus()
-
-    assert _offers(worker_bus, EventPublisher)
-    assert _offers(worker_bus, CancellationSignal)
-
-
-def test_both_satisfy_what_the_execution_side_actually_needs() -> None:
-    """The orchestrator and the run finaliser publish and observe cancellation.
-    `OrchestratorBus` is that need, and it is what makes the worker's
-    substitution legal rather than suppressed."""
-    assert _offers(OrchestrationEventBus(), OrchestratorBus)
-    assert _offers(WorkerEventBus(), OrchestratorBus)
+def test_the_in_process_bus_and_the_worker_stand_in_answer_cancellation() -> None:
+    """The worker runs in a separate process and answers cancellation from a
+    local flag its SIGTERM handler sets: that is what makes it a legal stand-in
+    for the orchestrator's bus."""
+    assert _offers(OrchestrationEventBus(), CancellationSignal)
+    assert _offers(WorkerEventBus(), CancellationSignal)
 
 
 def test_cancellation_is_interrogable_state_not_an_event() -> None:

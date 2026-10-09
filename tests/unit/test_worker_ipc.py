@@ -16,7 +16,6 @@ from uuid import uuid4
 import pytest
 
 from ghsci.orchestration import worker_ipc
-from ghsci.orchestration.events import make_run_status_event, make_task_status_event
 from ghsci.orchestration.worker import _resolve_worker_apply_args
 from ghsci.orchestration.worker_adapters import (
     WorkerEventBus,
@@ -162,8 +161,7 @@ def test_global_backend_emits_and_returns_rows() -> None:
     mr = g.task.mark_task_running(tid, started_at=_now())
     assert mr.status == "running"
     assert isinstance(captured[-1], TaskRunning)
-    # The orchestrator builds an SSE event from the returned row — must not raise.
-    assert make_task_status_event(mr).task_id == tid
+    assert mr.id == tid
 
     irid = IngestionRunId(uuid4())
     done = g.task.complete_task(
@@ -175,7 +173,6 @@ def test_global_backend_emits_and_returns_rows() -> None:
     )
     assert done.status == "succeeded"
     assert done.ingestion_run_id == irid
-    assert make_task_status_event(done).ingestion_run_id == irid
     tc = captured[-1]
     assert isinstance(tc, TaskComplete)
     assert tc.status == "succeeded" and tc.ingestion_run_id == irid
@@ -183,8 +180,7 @@ def test_global_backend_emits_and_returns_rows() -> None:
     assert tc.performance_json.wall_seconds == 2.5
 
     final = g.run.complete_run(run_id, status="succeeded", completed_at=_now())
-    assert final.status == "succeeded"
-    assert make_run_status_event(final.id, final.status).status == "succeeded"
+    assert final.status == "succeeded" and final.id == run_id
     assert isinstance(captured[-1], RunComplete)
 
 
@@ -200,11 +196,10 @@ def test_stream_emitter_writes_jsonl() -> None:
 
 
 @pytest.mark.unit
-def test_event_bus_cancellation_flag_and_noop_publish() -> None:
+def test_event_bus_cancellation_flag() -> None:
     bus = WorkerEventBus()
     run_id = RunId(uuid4())
     assert bus.is_cancelled(run_id) is False
-    bus.publish(object())  # no-op, must not raise
     bus.request_cancel(run_id)
     assert bus.is_cancelled(run_id) is True
     bus.clear_cancellation(run_id)  # no-op for the worker; flag stays set

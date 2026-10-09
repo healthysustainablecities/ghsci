@@ -34,14 +34,10 @@ pytestmark = pytest.mark.integration
 
 
 class _CapturingBus:
-    """Records publish/clear calls the reader makes (stands in for the SSE bus)."""
+    """Records the cancellation clears the reader makes."""
 
     def __init__(self) -> None:
-        self.published: list[Any] = []
         self.cleared: list[Any] = []
-
-    def publish(self, event: Any) -> None:
-        self.published.append(event)
 
     def clear_cancellation(self, run_id: Any) -> None:
         self.cleared.append(run_id)
@@ -155,12 +151,7 @@ def test_worker_events_replay_mirrors_in_process_dispatch(tmp_path: Path) -> Non
             for t in replay_tasks.values()
             if t.kind == "loader_step"
         )
-        # SSE: a terminal run_status was published, plus the cancellation flag cleared.
-        assert any(
-            getattr(e, "event", None) == "run_status"
-            and getattr(e, "status", None) == "succeeded"
-            for e in bus.published
-        )
+        # The run's cancellation flag is cleared once it is terminal.
         assert run_id in bus.cleared
         # The worker actually executed the real loaders (features landed in its db).
         assert (

@@ -8,13 +8,11 @@ process is its sole writer). So the orchestrator is constructed with:
   ``.task`` namespaces implement exactly the method surface the orchestrator's
   ``prepare()`` + ``dispatch()`` call, but instead of writing DuckDB they
   serialize each write as a ``worker_ipc`` event (to fd 3) and return a synthetic
-  ``RunRow`` / ``TaskRow`` built from the call args (the orchestrator uses the
-  return value to build SSE events). The API reader replays those events onto the
-  real global DB.
-- ``WorkerEventBus`` in place of the real event bus — ``publish`` is a **no-op**
-  (the SSE events are rebuilt by the API reader from the write events above, so
-  publishing here would double them), ``is_cancelled`` reads a local flag set by
-  the worker's SIGTERM handler, and ``clear_cancellation`` is a no-op.
+  ``RunRow`` / ``TaskRow`` built from the call args. The API reader replays those
+  events onto the real global DB.
+- ``WorkerEventBus`` in place of the real cancellation flags — ``is_cancelled``
+  reads a local flag set by the worker's SIGTERM handler, and
+  ``clear_cancellation`` is a no-op.
 """
 
 from __future__ import annotations
@@ -301,8 +299,6 @@ class WorkerGlobalBackend:
 class WorkerEventBus:
     """Stand-in for ``OrchestrationEventBus`` inside the worker.
 
-    ``publish`` is a no-op: the API reader rebuilds the events from the
-    ``WorkerGlobalBackend`` write events, so publishing here would double them.
     ``is_cancelled`` reflects a local flag the worker's SIGTERM handler sets via
     ``request_cancel``; the orchestrator's between-task poll then drives the
     cooperative cancel exactly as in-process.
@@ -310,9 +306,6 @@ class WorkerEventBus:
 
     def __init__(self) -> None:
         self._cancelled = threading.Event()
-
-    def publish(self, event: Any) -> None:  # noqa: D401 - intentional no-op
-        return None
 
     def request_cancel(self, run_id: RunId | None = None) -> None:
         self._cancelled.set()
@@ -325,13 +318,11 @@ class WorkerEventBus:
 
 
 if TYPE_CHECKING:  # pragma: no cover - conformance is checked, never executed
-    from ghsci.orchestration.events import OrchestratorBus
+    from ghsci.orchestration.events import CancellationSignal
 
-    # This stand-in publishes and answers cancellation, which is all the
-    # orchestrator needs; before `OrchestratorBus` named that need, the
-    # substitution survived only under a `# type: ignore[arg-type]` at its call
-    # site.
-    _worker_bus: OrchestratorBus = WorkerEventBus()
+    # This stand-in answers cancellation, which is all the orchestrator needs
+    # from its bus.
+    _worker_bus: CancellationSignal = WorkerEventBus()
 
 
 __all__ = ["WorkerEventBus", "WorkerGlobalBackend", "stream_emitter"]
