@@ -97,10 +97,9 @@
 		<header class="flex shrink-0 items-start justify-between gap-4 border-b px-4 py-3">
 			<div class="min-w-0">
 				<h2 class="text-base font-semibold">{title}</h2>
-				<!-- Wraps rather than truncates: at this size the sentence no longer fits on
-					 one line, and `truncate` cut it mid-word ("…while wor…"). -->
+				<!-- Wraps rather than truncates, so a long summary is never cut mid-word. -->
 				<p class="text-muted-foreground mt-0.5 text-sm">
-					{summary}. Updates automatically while work is running.
+					{summary}.
 				</p>
 			</div>
 			<button
