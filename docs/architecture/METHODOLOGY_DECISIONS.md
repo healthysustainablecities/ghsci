@@ -1144,10 +1144,11 @@ takes the larger of the two that exist (`max(axis=1)` skips NaN; NaN only where 
 anyone). The model applies to both scoring methods. One origin that reaches the category is enough for the rest to
 score 0, not NaN.
 
-This is the sample-point layer only. The grid cells (`pct_access_500m_*_score`) and the city (`pop_pct_...`) still
-score such a category 0: legacy's NaN there follows from its grid and city formulas (decisions D6 and D7, steps S3.2
-and S4.1). A project whose GTFS feed is absent still has no `sp_access_pt_gtfs_any_score` at all where legacy writes an
-all-NaN column; every consumer reads the two the same, so it is not reproduced.
+This decision is the sample-point layer. The grid cells (`pct_access_500m_*_score`) follow it in "The access figure of
+a grid cell is the share of its sample points that reach the place type" below (no value in any cell, and so none in the
+city share); the city weights (S4.1) are still ghsci's. A project whose GTFS feed is absent still has no
+`sp_access_pt_gtfs_any_score` at all where legacy writes an all-NaN column; every consumer reads the two the same, so it
+is not reproduced.
 
 D8 was applied per the plan's recommendation on your "proceed with S2.2"; the veto stays open until merge.
 
@@ -1224,3 +1225,56 @@ in `indicators.disabled`.
 
 **What would change our mind.** If the stored rows turn out to cost more than they are worth for projects that read
 none of them, the three can move into the grid kernel (the alternative) once S3.2 shows how the grid reads them.
+
+## The access figure of a grid cell is the share of its sample points that reach the place type
+
+**What we do.** The methodology field `grid_access_from_sample_points` is `False` in `legacy_v0` and `v1` and `True` in
+`legacy_v4_16`. It changes where the nine `pct_access_500m_*_score` grid indicators get their value. Legacy
+(`_12_aggregation`) takes every sample point's access score, groups them by grid cell and writes
+`groupby('grid_id').mean()`, then multiplies every `pct_` column by 100. ghsci's own grid access routes from ONE
+representative point per cell (`legacy_v0`: a point on the surface of the cell clipped to the region, so a value is 0 or
+100) or from every street sample after re-snapping it (`v1`). Under `legacy_v4_16` the grid kernel does what legacy does:
+- a cell's value is `mean(scores) * 100`, divided first and scaled after (legacy's order; summing 100s differs in the last
+  bit), over the cells that hold at least one sample point; a cell without one has no value;
+- the scores are the sample-point scores themselves: the same shared routing prep, destination field, two-node distance
+  and `score_array` as `sp_access_<key>_score`, so a cell is the mean of the stored scores of its points and not a second
+  measurement (a point belongs to the first cell that covers it, as the sample-point loader assigns it);
+- `pct_access_500m_pt_any_score` is the mean of the per-point maximum of the two sources, read from
+  `sp_access_pt_any_score` as a grouped mean, not the larger of two cell means (the two differ when one point reaches
+  the one source and its neighbour the other);
+- under `absent_category_score = "nan"` a category no sample point reaches has no value in any cell (decision D8 of the
+  parity plan, applied to the grid; the lineage says why), as legacy's NaN means. The regional `pop_pct_*` shares
+  then have nothing to average and have no value either.
+
+The Dijkstra of a category is shared with the sample-point producer through the run's destination-field cache, so the grid
+kernel adds no routing under `legacy_v4_16`. Cell membership (at least 10 % inside the region, S3.1) and the weights of the
+regional shares (the whole integer population, S4.1) are not in this step.
+
+D6 and D8 were applied per the plan's recommendation on your "proceed with S3.2"; the veto stays open until merge.
+
+**Why.** The sample-point access scores are the unit legacy measures and the cell value is only their mean. With one
+point per cell Las Palmas gave legacy's value in 2,646 to 2,834 of legacy's 3,068 cells, and the population-weighted
+city figures were 0.4 to 2.2 points below legacy's.
+
+**The alternative.** Keep one routed point per cell. It is cheap and independent of the sample points (a cell with no
+street still gets a value), and the all-origins support of `v1` already shows the mean over street samples is the better
+estimate of a cell; but it reports only 0 or 100 per cell, which no reader of a legacy map expects, and it cannot be
+checked against legacy by a cell-level comparison. A reviewed method (`v1`) keeps its own.
+
+**Evidence.** Las Palmas 2025 under `legacy_v4_16`, the whole workflow through the resolver as shipped
+(`harness/s3_2_gate.sh`, report `log/S3.2/pr15`), against `indicators_100m_2025`:
+- every one of legacy's 3,068 cells is a ghsci cell with a value, and the value is legacy's in 3,067, 3,068, 3,068, 3,063,
+  3,034, 3,067, 3,066, 3,067 and 3,068 of them (fresh food, convenience, OSM transit, open space, large open space,
+  transit stops, stops every 30 and every 20 minutes, any transit); before 2,646 to 2,834. Every cell that differs holds a
+  sample point whose score differs from legacy's (the distance residuals of S1.5, S1.6 and S2.1; the 34 cells of large open
+  space are the entry-point floor of S1.6) and none is unexplained;
+- every ghsci value is 100 × the mean of the stored sample-point scores of its cell, bit for bit, for all nine slugs;
+- 12 cells that legacy does not have also have a value (fewer than 10 % inside the region, S3.1);
+- the nine regional shares move from 0.4 to 2.2 points below legacy's to within 0.26 points above it; the rest is the
+  weights and membership of S3.1 and S4.1;
+- 18 indicators move against the run before, the nine grid slugs and their nine regional shares and nothing else;
+  `legacy_v0` and `v1` store the same results as before, byte for byte.
+
+**What would change our mind.** Dropping legacy parity would remove the reason for the rule. A report that needs a value
+for a cell with no sample point (a park, a square) would argue for the routed point in a reviewed method (`v1`), never in
+`legacy_v4_16`.

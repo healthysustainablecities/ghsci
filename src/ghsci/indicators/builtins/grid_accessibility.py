@@ -39,9 +39,12 @@ from ghsci.indicators.builtins._kernels import (
     soft_threshold_score,
 )
 from ghsci.indicators.builtins._params import AccessScoreParams
+from ghsci.indicators.builtins.access_scores import score_array
 from ghsci.indicators.builtins.accessibility import (
     _entry_model_all_fallback,
     _entry_model_lineage,
+    _prepare_routing,
+    _sample_distances,
     nearest_destination_field,
     shared_network_routing,
 )
@@ -55,6 +58,7 @@ from ghsci.indicators.idl import (
 )
 from ghsci.spatial.geo import reproject_many
 from ghsci.storage.interfaces.feature import PointFeatures
+from ghsci.storage.interfaces.observation import QualityFlag
 
 
 @dataclass(frozen=True)
@@ -396,12 +400,117 @@ def _score(distance_m: float | None, params: GridAccessibilityParams) -> float:
     )
 
 
+def _sample_point_rows(
+    ctx: IndicatorContext,
+    inputs: dict[str, Any],
+    params: GridAccessibilityParams,
+    spec: GridAccessibilitySpec,
+) -> Iterable[IndicatorResultRow]:
+    """Legacy GHSCI's grid access (``_12_aggregation``): the mean of the access scores
+    of the sample points in each cell, times 100, over the cells that hold at least one.
+
+    The scores are the sample-point scores themselves: the same shared routing prep,
+    the same destination field, the same two-node distance and the same
+    :func:`score_array`, so a cell's value is the mean of the stored
+    ``sp_access_<key>_score`` of its points, not a second measurement. A point belongs
+    to the first cell that covers it, as the sample-point loader assigns it. The mean is
+    taken first and scaled after (``mean * 100``: legacy's order, which differs from
+    summing 100s in the last bit).
+
+    Under ``absent_category_score = "nan"`` a category that no sample point reaches has
+    no value in any cell (legacy's all-NaN score column and its NaN means); otherwise
+    those cells score 0."""
+    import numpy as np
+
+    prep = _prepare_routing(inputs, ctx.shared_artifacts, policy=ctx.methodology)
+    cells = [c for c in inputs["grid_cells"] if c.type_slug == "grid_cell"]
+    sample_points = inputs.get("sample_points")
+    if prep is None or not cells or not isinstance(sample_points, PointFeatures):
+        return
+    points = shapely.points(sample_points.x, sample_points.y)
+    covering = _covering_cell_index(
+        reproject_many(points, src_crs=prep.net_crs, dst_crs=_CURATED_CRS),
+        shapely.from_wkb([bytes.fromhex(c.geometry_wkb_hex) for c in cells]),
+    )
+    if list(prep.samples.ids) != list(sample_points.ids):
+        raise ValueError("the routing prep and the sample points disagree on the order")
+    inside = covering >= 0
+    if not bool(inside.any()):
+        return
+
+    field = nearest_destination_field(
+        network_key=str(prep.sentinel.attributes_json.get("artifact_sha256", "")),
+        rx_graph=prep.rx_graph,
+        edge_index=prep.edge_index,
+        network_crs=prep.net_crs,
+        destination_rows=inputs["destinations"],
+        destination=spec.destination,
+        max_distance_m=params.accessibility_distance_m,
+        policy=ctx.methodology,
+        shared_artifacts=ctx.shared_artifacts,
+    )
+    distance = (
+        _sample_distances(field.distances, prep.samples, two_node=True)
+        if field.found
+        else np.full(len(points), np.inf)
+    )
+    in_cell = covering[inside]
+    n_cells = len(cells)
+    counts = np.bincount(in_cell, minlength=n_cells)
+    absent = ctx.methodology.absent_category_score == "nan" and not bool(
+        np.isfinite(distance[inside]).any()
+    )
+    if absent:
+        for position in np.flatnonzero(counts).tolist():
+            if position % 4096 == 0:
+                raise_if_aborted()
+            yield IndicatorResultRow(
+                feature_id=cells[position].id,
+                value=None,
+                quality_flag="null",
+                lineage_json={
+                    "reason": (
+                        "category_unreachable_everywhere"
+                        if field.found
+                        else "no_destination_in_aoi"
+                    ),
+                    "origin_support": "sample_point_scores",
+                },
+            )
+        return
+
+    sums = np.bincount(
+        in_cell, weights=score_array(distance, params)[inside], minlength=n_cells
+    )
+    stats = field.stats
+    quality: QualityFlag = "low_coverage" if _entry_model_all_fallback(stats) else "ok"
+    lineage = {
+        "destination": spec.key,
+        "origin_support": "sample_point_scores",
+        "aggregation": "mean_of_sample_point_scores_times_100",
+        "max_distance_m": params.accessibility_distance_m,
+        **_entry_model_lineage(stats),
+    }
+    for i, position in enumerate(np.flatnonzero(counts).tolist()):
+        if i % 4096 == 0:
+            raise_if_aborted()
+        yield IndicatorResultRow(
+            feature_id=cells[position].id,
+            value=float(sums[position] / counts[position] * 100.0),
+            quality_flag=quality,
+            lineage_json={**lineage, "origins": int(counts[position])},
+        )
+
+
 def _accessibility_kernel(
     ctx: IndicatorContext,
     inputs: dict[str, Any],
     params: GridAccessibilityParams,
     spec: GridAccessibilitySpec,
 ) -> Iterable[IndicatorResultRow]:
+    if getattr(ctx.methodology, "grid_access_from_sample_points", False):
+        yield from _sample_point_rows(ctx, inputs, params, spec)
+        return
     routing = _prepare_grid_routing(ctx, inputs)
     if routing is None:
         return
@@ -606,7 +715,11 @@ def _build_accessibility(
                 "lives in the regional pop_pct_* twin. Soft-threshold "
                 "scoring (Higgs et al. 2019 sigmoid, scoring="
                 "'soft_threshold') is continuous on the same 0–100 scale. "
-                "Unreachable and no-destination cells are explicit zeroes."
+                "Unreachable and no-destination cells are explicit zeroes. "
+                "Under methodology legacy_v4_16 the value is instead legacy "
+                "GHSCI's: 100 × the mean of the access scores of the sample "
+                "points in the cell, over the cells that hold one; a "
+                "category no sample point reaches has no value."
             ),
             category="accessibility",
             version="2",
@@ -683,13 +796,28 @@ _REGISTERED = register_from_table(
             projection="values",
             required=False,
         ),
+        # Legacy's cell value is the mean of its points' maximum of the two sources
+        # (``sp_access_pt_any_score``), which is not the maximum of the two cell
+        # means. Read only under ``grid_access_from_sample_points``.
+        "sp_pt_any": IndicatorResultInput(
+            dependency_indicator_slug="sp_access_pt_any_score",
+            grouped_by="grid_cell",
+            aggregation="mean",
+            required=False,
+        ),
     },
 )
 def grid_access_pt_any(
-    _ctx: IndicatorContext,
+    ctx: IndicatorContext,
     inputs: dict[str, Any],
     _params: Any,
 ) -> IndicatorResultBatch:
+    if getattr(ctx.methodology, "grid_access_from_sample_points", False):
+        cell_means = inputs.get("sp_pt_any") or {}
+        return IndicatorResultBatch(
+            feature_ids=list(cell_means),
+            values=[float(mean) * 100.0 for mean in cell_means.values()],
+        )
     present = {
         alias: values
         for alias in ("osm", "gtfs")

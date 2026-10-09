@@ -308,6 +308,22 @@ class MethodologyPolicy:
 
     Read by ``_score_kernel`` and the daily living kernel; ``legacy_v4_16`` sets it to
     ``"nan"``."""
+    grid_access_from_sample_points: bool
+    """Where a grid cell's access score comes from.
+
+    ``False``: ghsci's own grid access, routed from one representative point per cell
+    (``legacy_v0``) or from every on-network sample point (``v1``). ``True``: legacy
+    GHSCI's (``_12_aggregation``): the mean of the access scores of the sample points
+    in the cell, times 100 (``groupby(grid_id).mean()`` then ``* 100`` for every
+    ``pct_`` column), over the cells that hold at least one sample point. The scores
+    are the sample-point scores themselves (same distance, same rule), the transit
+    score is the mean of the per-point maximum of the two sources, and a category no
+    sample point reaches has no value in any cell (``absent_category_score``). In Las
+    Palmas the representative point gives 0 or 100 and moves 8 to 14 % of the cells
+    that legacy has, by 3 to 5 percentage points on average. Legacy parity only.
+
+    Read by the grid access kernels (``grid_accessibility``);
+    ``legacy_v4_16`` sets it."""
 
 
 _POLICIES: dict[str, MethodologyPolicy] = {
@@ -339,6 +355,7 @@ _POLICIES: dict[str, MethodologyPolicy] = {
         large_open_space_strict=False,
         gtfs_headway_model="gtfs_kit",
         absent_category_score="zero",
+        grid_access_from_sample_points=False,
     ),
     "v1": MethodologyPolicy(
         version="v1",
@@ -383,6 +400,7 @@ _POLICIES: dict[str, MethodologyPolicy] = {
         large_open_space_strict=False,
         gtfs_headway_model="gtfs_kit",
         absent_category_score="zero",
+        grid_access_from_sample_points=False,
     ),
     # Legacy GHSCI 4.16, built from legacy_v0 one measured rule at a time (see the
     # module docstring). Aligned so far: the region's population counts border
@@ -422,6 +440,7 @@ _POLICIES: dict[str, MethodologyPolicy] = {
         large_open_space_strict=True,
         gtfs_headway_model="legacy",
         absent_category_score="nan",
+        grid_access_from_sample_points=True,
     ),
 }
 

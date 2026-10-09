@@ -53,9 +53,11 @@ def test_rollup_catalog_is_classified_by_shared_execution_pattern() -> None:
     )
 
     inventory = catalog_execution_inventory()
-    # The nine accessibility maps are now direct grid computations. Only the
-    # four scientifically pedestrian sample-to-grid metrics remain mean rollups.
-    assert len(inventory["relational_rollup.mean"]) == 4
+    # The eight destination maps are direct grid computations. The four
+    # scientifically pedestrian sample-to-grid metrics are mean rollups, and so is
+    # the public transport map: its legacy form is the mean of the per-point maximum
+    # (``sp_access_pt_any_score``), read as a grouped mean next to its two sources.
+    assert len(inventory["relational_rollup.mean"]) == 5
     # 13 + the two walking-threshold shares (S5.3) + the above-the-25-city-median
     # share (S5.2).
     assert len(inventory["relational_rollup.weighted_mean"]) == 16
