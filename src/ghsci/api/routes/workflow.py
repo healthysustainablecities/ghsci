@@ -51,6 +51,7 @@ from ghsci.storage.interfaces.workflow import (
     ActiveWorkflowExistsError,
     DuplicateIdempotencyKeyError,
     Freshness,
+    TaskDownload,
     WorkflowScope,
 )
 from ghsci.workflow.creation import NothingToDoError
@@ -135,6 +136,9 @@ class TaskSummary(BaseModel):
     completed_at: datetime | None = None
     error: str | None = None
     performance_json: TaskPerformanceMetrics | None = None
+    # How much of the source download this step waits on has arrived, so a
+    # 12-minute download reads as progress rather than a frozen clock.
+    download: TaskDownload | None = None
 
 
 class PhaseSummary(BaseModel):
@@ -323,6 +327,7 @@ def _workflow_state_response(
                         completed_at=task.completed_at,
                         error=task.error,
                         performance_json=task.performance_json,
+                        download=task.download,
                     )
                     for task in tasks
                 ],

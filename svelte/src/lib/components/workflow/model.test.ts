@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest';
 
-import { formatElapsed, phaseState, runDuration, runTimes, showsDuration } from './model';
+import {
+	downloadAmount,
+	downloadInFlight,
+	downloadPercent,
+	formatElapsed,
+	phaseState,
+	runDuration,
+	runTimes,
+	showsDuration
+} from './model';
 
 // `phaseState` picks WHICH axis a row shows — the run status of an execution, or
 // the freshness of an output — and then has to label from that same axis. Getting
@@ -109,5 +118,32 @@ describe('showsDuration suppresses a clock with nothing to have timed', () => {
 
 	it('keeps it for a row with no freshness at all', () => {
 		expect(showsDuration({ status: 'succeeded' })).toBe(true);
+	});
+});
+
+describe('a task download', () => {
+	const half = { bytesDone: 120_400_000, bytesTotal: 384_857_630 };
+
+	it('reads as megabytes of the whole, and a whole percent', () => {
+		expect(downloadAmount(half)).toBe('120 of 385 MB');
+		expect(downloadPercent(half)).toBe(31);
+	});
+
+	it('without a declared size says only what arrived', () => {
+		const unsized = { bytesDone: 5_000_000, bytesTotal: null };
+		expect(downloadAmount(unsized)).toBe('5 MB');
+		expect(downloadPercent(unsized)).toBeNull();
+	});
+
+	it('shows while it is arriving, on a waiting step too', () => {
+		expect(downloadInFlight({ status: 'running', download: half })).toBe(half);
+		expect(downloadInFlight({ status: 'pending', download: half })).toBe(half);
+	});
+
+	it('stops showing once it has arrived or the step has settled', () => {
+		const done = { bytesDone: 10, bytesTotal: 10 };
+		expect(downloadInFlight({ status: 'running', download: done })).toBeNull();
+		expect(downloadInFlight({ status: 'failed', download: half })).toBeNull();
+		expect(downloadInFlight({ status: 'running' })).toBeNull();
 	});
 });

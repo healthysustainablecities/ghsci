@@ -153,6 +153,15 @@ class WorkflowProgressBackend:
     def phase_run_id(self) -> str:
         return self._phase.id
 
+    def record_download_progress(
+        self, task_id: TaskId, bytes_done: int, bytes_total: int | None
+    ) -> None:
+        """Keep the latest byte count of the download ``task_id`` waits on, for
+        the workflow panel."""
+        self._workflows.record_task_download(
+            str(task_id), bytes_done=bytes_done, bytes_total=bytes_total
+        )
+
     # --- Incident-atomic ports --------------------------------------
 
     def complete_task_with_incident(

@@ -9541,6 +9541,32 @@
         "title": "StorageUsage",
         "description": "Disk footprint per category \u2014 powers Admin \u203a System \"Storage\"."
       },
+      "TaskDownload": {
+        "properties": {
+          "bytes_done": {
+            "type": "integer",
+            "title": "Bytes Done"
+          },
+          "bytes_total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bytes Total"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "bytes_done"
+        ],
+        "title": "TaskDownload",
+        "description": "How much of a source download has arrived. ``bytes_total`` is None when\nthe server did not say how big the file is."
+      },
       "TaskPerformanceMetrics": {
         "properties": {
           "schema_version": {
@@ -9671,6 +9697,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/TaskPerformanceMetrics"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "download": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TaskDownload"
               },
               {
                 "type": "null"

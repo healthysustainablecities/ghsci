@@ -4066,6 +4066,17 @@ export interface components {
             warnings: string[];
         };
         /**
+         * TaskDownload
+         * @description How much of a source download has arrived. ``bytes_total`` is None when
+         *     the server did not say how big the file is.
+         */
+        TaskDownload: {
+            /** Bytes Done */
+            bytes_done: number;
+            /** Bytes Total */
+            bytes_total?: number | null;
+        };
+        /**
          * TaskPerformanceMetrics
          * @description Versioned metrics persisted with one terminal workflow task.
          */
@@ -4134,6 +4145,7 @@ export interface components {
             /** Error */
             error?: string | null;
             performance_json?: components["schemas"]["TaskPerformanceMetrics"] | null;
+            download?: components["schemas"]["TaskDownload"] | null;
         };
         /**
          * TemplateDetail

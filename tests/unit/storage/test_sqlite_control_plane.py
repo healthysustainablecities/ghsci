@@ -114,6 +114,8 @@ def test_bootstrap_declares_every_table(tmp_path: Path) -> None:
             # 0006 — resumable project deletion (21_MULTI_USER.md §7.2)
             "project_deletion_operation",
             "project_deletion_stage",
+            # 0009 — live byte count of a task's download
+            "task_run_downloads",
         }
         # runs/tasks are superseded by phase_runs/task_runs (ADR D4), never
         # recreated for compatibility.

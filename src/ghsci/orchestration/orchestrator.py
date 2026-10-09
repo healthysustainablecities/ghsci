@@ -50,6 +50,7 @@ from ghsci.indicators import indicator_registry
 from ghsci.indicators._abort import IndicatorAbortedError, bind_abort_check
 from ghsci.indicators.worker import IndicatorWorker
 from ghsci.loaders import LoaderRunner, loader_registry
+from ghsci.loaders._download import bind_download_progress
 
 if TYPE_CHECKING:
     pass
@@ -522,7 +523,15 @@ class Orchestrator:
                 and self._source_update_mode == "use_available"
             ):
                 prefetch_pool = self._start_source_prefetch(
-                    run_id, plan.loader_classes[idx:], loader_results
+                    run_id,
+                    list(
+                        zip(
+                            plan.loader_classes[idx:],
+                            plan.loader_task_ids[idx:],
+                            strict=True,
+                        )
+                    ),
+                    loader_results,
                 )
 
             spec: Any = cls.__loader_spec__  # type: ignore[attr-defined]
@@ -569,6 +578,7 @@ class Orchestrator:
                     # unless something is bound, so the loaders that poll it
                     # were polling nothing.
                     bind_abort_check(lambda: self._is_cancelled(run_id)),
+                    bind_download_progress(self._download_reporter(tid)),
                 ):
                     loader_results = runner.run_one(
                         cls,
@@ -879,7 +889,10 @@ class Orchestrator:
             )
 
     def _start_source_prefetch(
-        self, run_id: RunId, remaining: list[type], loader_results: dict[str, Any]
+        self,
+        run_id: RunId,
+        remaining: list[tuple[type, TaskId]],
+        loader_results: dict[str, Any],
     ) -> _cf.ThreadPoolExecutor | None:
         """Warm remaining loaders' source caches on background threads.
 
@@ -887,8 +900,8 @@ class Orchestrator:
         (OSM extract, population raster, GTFS feeds). Failures here are logged
         and swallowed — the loader's own serial slot re-attempts the fetch and
         surfaces the real error with its normal handling."""
-        jobs: list[tuple[str, Any, dict[str, Any], dict[str, Any]]] = []
-        for cls in remaining:
+        jobs: list[tuple[str, TaskId, Any, dict[str, Any], dict[str, Any]]] = []
+        for cls, task_id in remaining:
             spec: Any = cls.__loader_spec__  # type: ignore[attr-defined]
             hook = getattr(cls, "prefetch_source", None)
             if not callable(hook):
@@ -901,6 +914,7 @@ class Orchestrator:
             jobs.append(
                 (
                     spec.integration_role,
+                    task_id,
                     hook,
                     dict(self._params_by_role.get(spec.integration_role, {})),
                     upstreams,
@@ -911,14 +925,41 @@ class Orchestrator:
         pool = _cf.ThreadPoolExecutor(
             max_workers=min(3, len(jobs)), thread_name_prefix="prefetch"
         )
-        for role, hook, params, upstreams in jobs:
-            pool.submit(self._prefetch_one, run_id, role, hook, params, upstreams)
+        for role, task_id, hook, params, upstreams in jobs:
+            pool.submit(
+                self._prefetch_one, run_id, role, task_id, hook, params, upstreams
+            )
         return pool
+
+    def _download_reporter(self, task_id: TaskId) -> Callable[[int, int | None], None]:
+        """Forward a download's byte count to the row of ``task_id``, the task
+        that waits on it, at most once a second and always at the end.
+
+        Display only: a backend with nowhere to keep it gets nothing, and a
+        failed write is logged and never stops the download."""
+        record = getattr(self._global, "record_download_progress", None)
+        last = 0.0
+
+        def report(bytes_done: int, bytes_total: int | None) -> None:
+            nonlocal last
+            now = time.monotonic()
+            if record is None or (now - last < 1.0 and bytes_done != bytes_total):
+                return
+            last = now
+            try:
+                record(task_id, bytes_done, bytes_total)
+            except Exception:
+                _log.debug(
+                    "download progress for %s not recorded", task_id, exc_info=True
+                )
+
+        return report
 
     def _prefetch_one(
         self,
         run_id: RunId,
         role: str,
+        task_id: TaskId,
         hook: Any,
         params: dict[str, Any],
         upstreams: dict[str, Any],
@@ -927,8 +968,13 @@ class Orchestrator:
         try:
             # The probe is a contextvar, so a pool thread starts without it.
             # Unbound, a cancelled run waited for every in-flight download:
-            # dispatch shuts this pool down with ``wait=True``.
-            with bind_abort_check(lambda: self._is_cancelled(run_id)):
+            # dispatch shuts this pool down with ``wait=True``. The progress
+            # reporter is one too; it writes to the row of the loader task that
+            # will wait for this download, the step the user sees running.
+            with (
+                bind_abort_check(lambda: self._is_cancelled(run_id)),
+                bind_download_progress(self._download_reporter(task_id)),
+            ):
                 hook(
                     params,
                     upstreams,

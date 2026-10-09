@@ -146,6 +146,16 @@ class PhaseRunRow(BaseModel):
     created_at: datetime
 
 
+class TaskDownload(BaseModel):
+    """How much of a source download has arrived. ``bytes_total`` is None when
+    the server did not say how big the file is."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    bytes_done: int
+    bytes_total: int | None = None
+
+
 class TaskRunRow(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -163,6 +173,8 @@ class TaskRunRow(BaseModel):
     next_attempt_at: datetime | None = None
     canonical_output_reference: str | None = None
     performance_json: TaskPerformanceMetrics | None = None
+    # The latest byte count of the download this task waits on, if any.
+    download: TaskDownload | None = None
     started_at: datetime | None = None
     completed_at: datetime | None = None
     error: str | None = None
@@ -489,6 +501,16 @@ class WorkflowRepository(Protocol):
         """
         ...
 
+    def record_task_download(
+        self, task_run_id: str, *, bytes_done: int, bytes_total: int | None
+    ) -> None:
+        """Overwrite the byte count of the download ``task_run_id`` waits on.
+
+        Display only: no state machine reads it, so it is not fenced by an
+        attempt token, and a task that downloads nothing never gets a row.
+        """
+        ...
+
     def settle_unstarted_task(
         self, task_run_id: str, *, status: TaskStatus, now: datetime, error: str | None
     ) -> bool:
@@ -606,6 +628,7 @@ __all__ = [
     "ProjectPhaseStateRow",
     "PublicationStatus",
     "TaskAttemptRow",
+    "TaskDownload",
     "TaskRunRow",
     "TaskStatus",
     "WorkflowRepository",

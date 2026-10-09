@@ -47,7 +47,43 @@ type WorkflowTaskView = {
 	startedAt?: string | null;
 	completedAt?: string | null;
 	error?: string | null;
+	download?: TaskDownloadView | null;
 };
+
+/** How much of the source download a task waits on has arrived. `bytesTotal`
+ *  is null when the server did not say how big the file is. */
+type TaskDownloadView = { bytesDone: number; bytesTotal: number | null };
+
+const SETTLED_TASK = new Set(['succeeded', 'failed', 'cancelled', 'skipped']);
+
+/** The download a task is still waiting on, or null once it has arrived, the
+ *  task has settled, or there was none. A finished download stays on the row
+ *  while the step goes on to read it, so arrival ends the display, not the
+ *  task. */
+export function downloadInFlight(task: {
+	status: string;
+	download?: TaskDownloadView | null;
+}): TaskDownloadView | null {
+	const download = task.download;
+	if (!download || SETTLED_TASK.has(task.status)) return null;
+	if (download.bytesTotal !== null && download.bytesDone >= download.bytesTotal) return null;
+	return download;
+}
+
+/** Whole percent arrived, or null when the size is unknown. */
+export function downloadPercent(download: TaskDownloadView): number | null {
+	if (!download.bytesTotal) return null;
+	return Math.min(100, Math.floor((download.bytesDone / download.bytesTotal) * 100));
+}
+
+/** "120 of 385 MB", or "120 MB" when the size is unknown. Decimal megabytes,
+ *  the unit download sites quote. */
+export function downloadAmount(download: TaskDownloadView): string {
+	const mb = (bytes: number) => Math.round(bytes / 1_000_000);
+	return download.bytesTotal
+		? `${mb(download.bytesDone)} of ${mb(download.bytesTotal)} MB`
+		: `${mb(download.bytesDone)} MB`;
+}
 
 /** A phase row carries two independent facts — what its last execution did, and
  *  whether its output is usable. Which one the user needs depends on the row:

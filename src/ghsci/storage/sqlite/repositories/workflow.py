@@ -28,6 +28,7 @@ from ghsci.storage.interfaces.workflow import (
     ProjectPhaseStateRow,
     PublicationStatus,
     TaskAttemptRow,
+    TaskDownload,
     TaskRunRow,
     TaskStatus,
     WorkflowRunRow,
@@ -65,7 +66,15 @@ _TASK_COLUMNS = (
     "retry_policy_json, current_attempt_number, next_attempt_at, "
     "canonical_output_reference, started_at, completed_at, error, created_at"
 )
-_TASK_SELECT = "t.*, p.performance_json AS performance_json"
+_TASK_SELECT = (
+    "t.*, p.performance_json AS performance_json, "
+    "d.bytes_done AS bytes_done, d.bytes_total AS bytes_total"
+)
+_TASK_FROM = (
+    "task_runs t "
+    "LEFT JOIN task_run_performance p ON p.task_run_id = t.id "
+    "LEFT JOIN task_run_downloads d ON d.task_run_id = t.id"
+)
 _ATTEMPT_COLUMNS = (
     "id, task_run_id, attempt_number, execution_token, process_boot_id, worker_pid, "
     "status, started_at, completed_at, error, diagnostics_log_uri"
@@ -568,8 +577,7 @@ class SqliteWorkflowRepository:
     def list_tasks(self, phase_run_id: str) -> list[TaskRunRow]:
         rows = fetch_all(
             self._con,
-            f"SELECT {_TASK_SELECT} FROM task_runs t "
-            "LEFT JOIN task_run_performance p ON p.task_run_id = t.id "
+            f"SELECT {_TASK_SELECT} FROM {_TASK_FROM} "
             "WHERE t.phase_run_id = ? ORDER BY t.task_key",
             (to_uuid_text(phase_run_id),),
         )
@@ -578,9 +586,7 @@ class SqliteWorkflowRepository:
     def get_task(self, task_run_id: str) -> TaskRunRow | None:
         row = fetch_one(
             self._con,
-            f"SELECT {_TASK_SELECT} FROM task_runs t "
-            "LEFT JOIN task_run_performance p ON p.task_run_id = t.id "
-            "WHERE t.id = ?",
+            f"SELECT {_TASK_SELECT} FROM {_TASK_FROM} WHERE t.id = ?",
             (to_uuid_text(task_run_id),),
         )
         return None if row is None else _to_task(row)
@@ -761,6 +767,17 @@ class SqliteWorkflowRepository:
                     ),
                 )
             return True
+
+    def record_task_download(
+        self, task_run_id: str, *, bytes_done: int, bytes_total: int | None
+    ) -> None:
+        with atomic(self._con):
+            self._con.execute(
+                "INSERT INTO task_run_downloads (task_run_id, bytes_done, bytes_total) "
+                "VALUES (?, ?, ?) ON CONFLICT (task_run_id) DO UPDATE SET "
+                "bytes_done = excluded.bytes_done, bytes_total = excluded.bytes_total",
+                (to_uuid_text(task_run_id), bytes_done, bytes_total),
+            )
 
     def settle_unstarted_task(
         self, task_run_id: str, *, status: TaskStatus, now: datetime, error: str | None
@@ -1126,6 +1143,13 @@ def _to_task(row: Any) -> TaskRunRow:
         next_attempt_at=from_timestamp_text(row["next_attempt_at"]),
         canonical_output_reference=row["canonical_output_reference"],
         performance_json=from_json_text(row["performance_json"]),
+        download=(
+            None
+            if row["bytes_done"] is None
+            else TaskDownload(
+                bytes_done=int(row["bytes_done"]), bytes_total=row["bytes_total"]
+            )
+        ),
         started_at=from_timestamp_text(row["started_at"]),
         completed_at=from_timestamp_text(row["completed_at"]),
         error=row["error"],

@@ -450,6 +450,25 @@ def test_terminal_task_persists_versioned_performance_metrics(
     assert stored.performance_json == metrics
 
 
+def test_a_download_byte_count_is_overwritten_and_read_with_the_task(
+    plane: SqliteControlPlane, project: str
+) -> None:
+    """The panel shows the latest count only, so each write replaces the last;
+    a task that downloads nothing reads as having no download."""
+    phase = _phase(plane, _workflow(plane, project).id)
+    osm, region = _tasks(plane, phase.id, ["osm", "region"])
+
+    plane.workflow.record_task_download(osm.id, bytes_done=1, bytes_total=None)
+    plane.workflow.record_task_download(osm.id, bytes_done=120, bytes_total=385)
+
+    stored = plane.workflow.get_task(osm.id)
+    assert stored is not None and stored.download is not None
+    assert (stored.download.bytes_done, stored.download.bytes_total) == (120, 385)
+    listed = {task.task_key: task for task in plane.workflow.list_tasks(phase.id)}
+    assert listed["osm"].download == stored.download
+    assert listed["region"].download is None
+
+
 def test_an_unknown_task_id_reads_as_absent(
     plane: SqliteControlPlane, project: str
 ) -> None:

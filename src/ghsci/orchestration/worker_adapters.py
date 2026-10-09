@@ -27,6 +27,7 @@ from ghsci.orchestration.worker_ipc import (
     RunComplete,
     RunRunning,
     TaskComplete,
+    TaskDownloadProgress,
     TaskReady,
     TaskRunning,
     TasksPlanned,
@@ -245,6 +246,15 @@ class WorkerGlobalBackend:
         # boundary intact instead of widening the protocol for one caller.
         self._task_ns = _TaskNamespace(self)
         self.task: TaskProgressWriter = self._task_ns
+
+    def record_download_progress(
+        self, task_id: TaskId, bytes_done: int, bytes_total: int | None
+    ) -> None:
+        self._emit(
+            TaskDownloadProgress(
+                task_id=task_id, bytes_done=bytes_done, bytes_total=bytes_total
+            )
+        )
 
     def complete_task_with_incident(
         self,
