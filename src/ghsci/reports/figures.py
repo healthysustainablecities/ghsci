@@ -29,7 +29,7 @@ from typing import Any
 import numpy as np
 import shapely
 
-from ghsci.reports.context import ReportContext, ReportMap
+from ghsci.reports.context import ReportContext, ReportMap, ReportStudyRegion
 
 #: matplotlib's default ``MaxNLocator`` steps (``MaxNLocator(nbins)``) and the
 #: ``AutoLocator`` steps a colour bar uses when given no locator.
@@ -506,17 +506,43 @@ class ScaleBar:
     unit: str
 
 
+def _scale_bar_svg(bar: ScaleBar, height: float) -> str:
+    """The bar: legacy's unfilled rectangle 2 m high, outlined at 1 pt. A path,
+    not a ``rect``, so a height that rounds to 0 still draws."""
+    x = bar.centre - bar.length / 2
+    return (
+        f'<path fill="none" stroke="#000000" stroke-width="1" d="M{_n(x)} {_n(bar.y)}'
+        f'H{_n(x + bar.length)}V{_n(bar.y + height)}H{_n(x)}Z"/>'
+    )
+
+
 def scale_bar_at(
     extent: Sequence[float], layout: MapLayout, label_width: Callable[[int, str], float]
 ) -> ScaleBar:
     """``label_width(number, unit)``: how wide the bar's label is set, in points."""
     # legacy measures the cells' bounds; the extent is them widened by 10% a side
-    length_m, number, unit = scale_bar((extent[2] - extent[0]) / 1.2)
-    length = length_m * layout.scale
-    wide = max(length, label_width(number, unit))
-    return ScaleBar(
-        layout.ax[0] + 4.8 + wide / 2, layout.ax[1] + 4.8, length, number, unit
+    return _scale_bar(
+        layout.ax[0] + 4.8,
+        layout.ax[1] + 4.8,
+        (extent[2] - extent[0]) / 1.2,
+        layout.scale,
+        label_width,
     )
+
+
+def _scale_bar(
+    left: float,
+    top: float,
+    width_m: float,
+    scale: float,
+    label_width: Callable[[int, str], float],
+) -> ScaleBar:
+    """The scale bar for a layer ``width_m`` wide, its box's top left at
+    ``left``, ``top``; ``scale`` in points per metre."""
+    length_m, number, unit = scale_bar(width_m)
+    length = length_m * scale
+    wide = max(length, label_width(number, unit))
+    return ScaleBar(left + wide / 2, top, length, number, unit)
 
 
 def north_arrow_tip(layout: MapLayout) -> tuple[float, float]:
@@ -563,11 +589,7 @@ def map_overlay_svg(
             f'<path fill="none" stroke="#000000" stroke-width="0.8" '
             f'd="M{_n(tx)} {_n(y + h)}L{_n(tx)} {_n(y + h + 3.5)}"/>'
         )
-    parts.append(
-        f'<rect x="{_n(bar.centre - bar.length / 2)}" y="{_n(bar.y)}" '
-        f'width="{_n(bar.length)}" '
-        f'height="{_n(2 * layout.scale)}" fill="none" stroke="#000000" stroke-width="1"/>'
-    )
+    parts.append(_scale_bar_svg(bar, 2 * layout.scale))
     tip_x, tip_y = north_arrow_tip(layout)
     parts.append(
         f'<path fill="#000000" d="M{_n(tip_x)} {_n(tip_y)}L{_n(tip_x + 4)} '
@@ -583,6 +605,134 @@ def map_overlay_svg(
         )
     parts.append("</svg>")
     return "\n".join(parts) + "\n"
+
+
+#: The study-region map (legacy ``study_region_map``, ``_utils.py``
+#: :3692-4011), in points with the origin top left: matplotlib's default
+#: 6.4 x 4.8 in figure, the map at equal aspect in the box left by
+#: ``subplots_adjust(left=0, bottom=0.1, right=1, top=0.9)``, centred.
+CONTEXT_MAP_WIDTH = 6.4 * 72
+CONTEXT_MAP_HEIGHT = 4.8 * 72
+STUDY_REGION_SVG = "figures/study-region.svg"
+_PINK = "#fbd8da"
+# "///" as legacy's figure has it: 9 lines an inch (33 px apart at 300 dpi)
+_HATCH = 72 / 9
+
+
+def context_map_ax(extent: Sequence[float]) -> Box:
+    dw, dh = extent[2] - extent[0], extent[3] - extent[1]
+    k = min(CONTEXT_MAP_WIDTH / dw, 0.8 * CONTEXT_MAP_HEIGHT / dh)
+    w, h = k * dw, k * dh
+    return (
+        (CONTEXT_MAP_WIDTH - w) / 2,
+        0.1 * CONTEXT_MAP_HEIGHT + (0.8 * CONTEXT_MAP_HEIGHT - h) / 2,
+        w,
+        h,
+    )
+
+
+def study_region_map(
+    region: Any, urban: Any = None, administrative: Any = None
+) -> ReportStudyRegion:
+    """The study-region map's layers as legacy draws them, text-free: with
+    both boundary layers, the urban area shaded pink at 40%, the
+    administrative boundary in pink (2 pt) and the study region hatched
+    ``///`` in pink (0.5 pt outline); with neither, the study region outlined
+    in pink (2 pt). The window is legacy's (``study_region_extent``)."""
+    layers = [g for g in (urban, administrative) if g is not None]
+    extent = study_region_extent(
+        region.bounds,
+        shapely.total_bounds([region, *layers]).tolist() if layers else None,
+    )
+    xmin, ymin, xmax, ymax = extent
+    _, _, width, height = context_map_ax(extent)
+    s = width / (xmax - xmin)
+
+    def path(geometry: Any) -> str:
+        flipped = shapely.transform(
+            geometry,
+            lambda xy: np.column_stack(((xy[:, 0] - xmin) * s, (ymax - xy[:, 1]) * s)),
+        )
+        return _path(shapely.normalize(shapely.set_precision(flipped, SVG_GRID)))
+
+    parts = [
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {_n(width)} {_n(height)}" '
+        f'width="{_n(width)}pt" height="{_n(height)}pt">',
+        f'<defs><pattern id="hatch" patternUnits="userSpaceOnUse" width="{_HATCH:g}" '
+        f'height="{_HATCH:g}"><path stroke="{_PINK}" stroke-width="1" '
+        f'd="M-1 1L1 -1M0 {_HATCH:g}L{_HATCH:g} 0M{_HATCH - 1:g} {_HATCH + 1:g}'
+        f'L{_HATCH + 1:g} {_HATCH - 1:g}"/></pattern></defs>',
+    ]
+    if layers:
+        if urban is not None:
+            parts.append(
+                f'<path fill="{_PINK}" fill-opacity="0.4" stroke="{_PINK}" stroke-opacity="0.4" '
+                f'fill-rule="evenodd" d="{path(urban)}"/>'
+            )
+        if administrative is not None:
+            outline = path(shapely.boundary(administrative))
+            parts.append(
+                f'<path fill="none" stroke="{_PINK}" stroke-width="2" d="{outline}"/>'
+            )
+        parts.append(
+            f'<path fill="url(#hatch)" stroke="{_PINK}" stroke-width="0.5" '
+            f'fill-rule="evenodd" d="{path(region)}"/>'
+        )
+    else:
+        outline = path(shapely.boundary(region))
+        parts.append(
+            f'<path fill="none" stroke="{_PINK}" stroke-width="2" d="{outline}"/>'
+        )
+    parts.append("</svg>")
+    width_m = region.bounds[2] - region.bounds[0]
+    return ReportStudyRegion(
+        svg="\n".join(parts) + "\n", extent=extent, width_m=width_m
+    )
+
+
+def context_scale_bar(
+    drawn: ReportStudyRegion, label_width: Callable[[int, str], float]
+) -> ScaleBar:
+    """The scale bar above the study-region map's top left: anchored at
+    (-0.02, 1.15) of the map, 0.4 x 12 pt in and 0.2 x 12 pt padded."""
+    x, y, w, h = _context_ax(drawn.extent)
+    return _scale_bar(
+        x - 0.02 * w + 7.2,
+        y - 0.15 * h + 7.2,
+        drawn.width_m,
+        w / (drawn.extent[2] - drawn.extent[0]),
+        label_width,
+    )
+
+
+def context_north_tip(extent: Sequence[float]) -> tuple[float, float]:
+    """The north arrowhead's tip: 5 mm above the map's top, at 0.99 of its width."""
+    x, y, w, _ = _context_ax(extent)
+    return (x + 0.99 * w, y - 5 * PT_PER_MM)
+
+
+def _context_ax(extent: Sequence[float]) -> Box:
+    return _top_left(context_map_ax(extent), CONTEXT_MAP_HEIGHT)
+
+
+def context_overlay_svg(drawn: ReportStudyRegion, bar: ScaleBar) -> str:
+    """The study-region map's scale bar and north arrowhead, text-free."""
+    x, y, w, _ = _context_ax(drawn.extent)
+    scale = w / (drawn.extent[2] - drawn.extent[0])
+    tip_x, tip_y = context_north_tip(drawn.extent)
+    return (
+        "\n".join(
+            [
+                f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {_n(CONTEXT_MAP_WIDTH)} '
+                f'{_n(CONTEXT_MAP_HEIGHT)}" width="{_n(CONTEXT_MAP_WIDTH)}pt" height="{_n(CONTEXT_MAP_HEIGHT)}pt">',
+                _scale_bar_svg(bar, 2 * scale),
+                f'<path fill="#000000" d="M{_n(tip_x)} {_n(tip_y)}L{_n(tip_x + 4)} '
+                f'{_n(tip_y + 12)}L{_n(tip_x - 4)} {_n(tip_y + 12)}Z"/>',
+                "</svg>",
+            ]
+        )
+        + "\n"
+    )
 
 
 _MEASURE = b"""#let q = json(bytes(sys.inputs.q))
@@ -664,6 +814,8 @@ def report_files(context: ReportContext) -> dict[str, bytes]:
         files[ACCESS_PROFILE_SVG] = access_profile_svg(bars).encode()
     for name, drawn in context.maps.items():
         files[map_file(name)] = drawn.svg.encode()
+    if context.study_region is not None:
+        files[STUDY_REGION_SVG] = context.study_region.svg.encode()
     return files
 
 
@@ -697,6 +849,8 @@ def _path(geometry: Any) -> str:
 __all__ = [
     "ACCESS_PROFILE_SVG",
     "AUTO_LOCATOR_STEPS",
+    "CONTEXT_MAP_HEIGHT",
+    "CONTEXT_MAP_WIDTH",
     "MAP_HEIGHT",
     "MAP_KINDS",
     "MAP_WIDTH",
@@ -711,11 +865,16 @@ __all__ = [
     "RADAR_LABEL_GAP",
     "RADAR_RADIUS",
     "RADAR_WIDTH",
+    "STUDY_REGION_SVG",
     "SVG_GRID",
     "access_profile_svg",
     "batlow",
     "batlow_hex",
     "colour_index",
+    "context_map_ax",
+    "context_north_tip",
+    "context_overlay_svg",
+    "context_scale_bar",
     "distribution_extent",
     "eng_mantissa",
     "map_file",
@@ -730,6 +889,7 @@ __all__ = [
     "report_map",
     "scale_bar",
     "scale_bar_at",
+    "study_region_map",
     "text_widths",
     "study_region_extent",
     "tick_space",

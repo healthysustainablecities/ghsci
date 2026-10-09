@@ -111,6 +111,19 @@ class ReportMap(BaseModel):
     """A threshold map's target (25-city reference), marked on its colour bar."""
 
 
+class ReportStudyRegion(BaseModel):
+    """The study-region map: its layers as a text-free SVG
+    (``figures.study_region_map``)."""
+
+    model_config = _CONFIG
+
+    svg: str
+    extent: tuple[float, float, float, float]
+    """The window drawn, in the project's metres."""
+    width_m: float
+    """The study region's width, which sizes the scale bar."""
+
+
 class ReportContext(BaseModel):
     """Everything the spatial report prints, except its phrases."""
 
@@ -136,6 +149,7 @@ class ReportContext(BaseModel):
     """Legend names of the boundary layers drawn on the study-region map:
     none, or the administrative then the urban boundary."""
     stats: ReportStats = ReportStats()
+    study_region: ReportStudyRegion | None = None
     maps: dict[MapName, ReportMap] = Field(default_factory=dict)
     """The maps the project has; a missing one leaves its page without it."""
     access_profile: list[AccessBar] = Field(default_factory=list)
@@ -150,6 +164,7 @@ __all__ = [
     "AccessDestination",
     "MapName",
     "ReportMap",
+    "ReportStudyRegion",
     "ReportCitations",
     "ReportContext",
     "ReportPicture",

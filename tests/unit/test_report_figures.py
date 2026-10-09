@@ -187,3 +187,23 @@ def test_report_map_colours_cells_as_legacy() -> None:
     density = F.report_map("population_density", cells[1:3], None, criteria=5700.0)
     assert (density.data_min, density.data_max, density.criteria) == (0.0, 9.0, 5700.0)
     assert "<g>" in density.svg  # threshold maps are opaque
+
+
+def test_study_region_map_layers() -> None:
+    region = shapely.box(0, 0, 1000, 800)
+    with_layers = F.study_region_map(
+        region, shapely.box(-200, -100, 600, 500), region.buffer(100)
+    )
+    svg = with_layers.svg
+    assert 'fill="url(#hatch)"' in svg and 'fill-opacity="0.4"' in svg
+    assert svg.count('stroke-width="2"') == 1  # the administrative boundary
+    assert with_layers.width_m == 1000
+    assert with_layers.extent == F.study_region_extent(
+        region.bounds,
+        shapely.total_bounds(
+            [region, region.buffer(100), shapely.box(-200, -100, 600, 500)]
+        ).tolist(),
+    )
+    alone = F.study_region_map(region)
+    assert "url(#hatch)" not in alone.svg and 'stroke-width="2"' in alone.svg
+    assert "<text" not in svg

@@ -20,6 +20,7 @@ from ghsci.reports.context import (
     ReportContext,
     ReportMap,
     ReportStats,
+    ReportStudyRegion,
 )
 from ghsci.reports.figures import report_files
 from ghsci.reports.render import render_pdf
@@ -59,6 +60,16 @@ def grid_maps() -> dict[str, ReportMap]:
         )
         for name, f in values.items()
     }
+
+
+@cache
+def grid_study_region() -> ReportStudyRegion:
+    """The made-up town's study region, inside its administrative boundary,
+    with an urban centre across both."""
+    region = shapely.Point(1_811_800, 979_000).buffer(1_800).simplify(50)
+    urban = shapely.box(1_810_500, 978_000, 1_813_500, 980_500)
+    administrative = region.buffer(600).simplify(50)
+    return F.study_region_map(region, urban, administrative)
 
 
 def las_palmas_context(**overrides: Any) -> ReportContext:
@@ -113,6 +124,7 @@ def las_palmas_context(**overrides: Any) -> ReportContext:
             large_open_space=53.18,
         ),
         maps=grid_maps(),
+        study_region=grid_study_region(),
         access_profile=[
             AccessBar(destination=d, value=v, p25=a, p50=b, p75=c)
             for d, v, a, b, c in (

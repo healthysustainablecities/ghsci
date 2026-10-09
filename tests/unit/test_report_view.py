@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from ghsci.reports.context import ReportMap, ReportPicture
+from ghsci.reports.context import ReportMap, ReportPicture, ReportStudyRegion
 from ghsci.reports.view import build_view
 from ghsci.settings.reporting import ReportingConfig, ReportLanguage
 from tests._support.reports import las_palmas_context
@@ -242,14 +242,7 @@ def test_maps_are_laid_out_as_legacys(case: str) -> None:
     assert tip and (float(tip[1]), float(tip[2])) == pytest.approx(
         legacy["arrow_tip"], abs=0.5
     )
-    rect = re.search(
-        r'<rect x="([\d.]+)" y="([\d.]+)" width="([\d.]+)" height="[\d.]+" '
-        r'fill="none" stroke="#000000" stroke-width="1"',
-        overlay,
-    )
-    assert rect and [float(v) for v in rect.groups()] == pytest.approx(
-        bar["bar"][:3], abs=0.5
-    )
+    assert _scale_bar(overlay) == pytest.approx(bar["bar"][:3], abs=0.5)
 
 
 def test_every_map_the_project_has_is_drawn() -> None:
@@ -262,3 +255,62 @@ def test_every_map_the_project_has_is_drawn() -> None:
         "local_nh_intersection_density"
         not in build_view(las_palmas_context(maps={}), "en")["figures"]
     )
+
+
+STUDY_REGION = json.loads(
+    (
+        Path(__file__).parent / "fixtures/report_figures/legacy_study_region.json"
+    ).read_text()
+)
+
+
+def test_the_study_region_map_is_laid_out_as_legacys() -> None:
+    legacy = STUDY_REGION
+    drawn = ReportStudyRegion(
+        svg="<svg/>", extent=tuple(legacy["extent"]), width_m=legacy["region_width_m"]
+    )
+    figure = build_view(las_palmas_context(study_region=drawn), "en")["figures"][
+        "study_region_context"
+    ]
+    assert figure["layers"][0]["box"] == pytest.approx(legacy["ax"], abs=0.01)
+    scale, north, attribution = figure["texts"]
+    bar = legacy["scale_bar"]
+    assert scale["body"] == bar["text"]
+    assert (scale["x"], scale["y"]) == pytest.approx(
+        (bar["label_centre_x"], bar["label_top"]), abs=1
+    )
+    assert north["body"] == legacy["north"]["text"]
+    assert (north["x"], north["y"]) == pytest.approx(
+        (legacy["north"]["centre_x"], legacy["north"]["top"]), abs=0.01
+    )
+    overlay = figure["layers"][1]["svg"]
+    tip = re.search(r'<path fill="#000000" d="M([\d.]+) ([\d.]+)L', overlay)
+    assert tip and (float(tip[1]), float(tip[2])) == pytest.approx(
+        legacy["arrow_tip"], abs=0.1
+    )
+    assert _scale_bar(overlay) == pytest.approx(bar["bar"][:3], abs=0.1)
+    # legacy's attribution opens with an empty line and goes on with its
+    # basemap's credit (there is no basemap yet)
+    first = legacy["attribution"]["text"].split("\n")[1]
+    assert first.startswith(attribution["body"] + " | ")
+    assert (attribution["x"], attribution["y"]) == pytest.approx(
+        (legacy["attribution"]["left"], legacy["attribution"]["top"] + 8.4), abs=0.01
+    )
+    assert attribution["ha"] == "left" and attribution["halo"]
+
+
+def test_the_study_region_maps_text_is_in_the_reports_language() -> None:
+    """R-06: legacy prints its scale bar and north arrow in English."""
+    texts = build_view(las_palmas_context(), "fa")["figures"]["study_region_context"][
+        "texts"
+    ]
+    assert texts[0]["body"].startswith("۱") or texts[0]["body"][0] in "۰۱۲۳۴۵۶۷۸۹"
+    assert texts[1]["body"] == "شمال"
+
+
+def _scale_bar(overlay: str) -> list[float]:
+    """x, y and length of the scale bar drawn in an overlay."""
+    found = re.search(r'stroke-width="1" d="M([\d.]+) ([\d.]+)H([\d.]+)V', overlay)
+    assert found
+    x, y, end = (float(v) for v in found.groups())
+    return [x, y, end - x]

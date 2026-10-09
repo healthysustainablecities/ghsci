@@ -96,16 +96,25 @@
 
 #let stroke-width(size) = if size == 0 { 0.1pt } else { size * 1mm }
 
-// Figure text, centred on its point as matplotlib's ha/va "center" does, lines
-// 1.2 em apart; a backdrop is matplotlib's white box at 40% (pad 0.15 em).
+// Figure text, centred on its point as matplotlib's ha/va "center" does (or
+// hanging from it, or starting at it), lines 1.2 em apart; a backdrop is
+// matplotlib's white box at 40% (pad 0.15 em); a halo its white outline at 50%
+// under the text, a decorative copy.
 #let anchored(t) = context {
-  let lines = box(align(center, text(size: t.size * 1pt, par(leading: 0.2em, t.body))))
+  let side = if t.at("ha", default: "center") == "left" { left } else { center }
+  let set-text(..style) = box(align(side, text(size: t.size * 1pt, ..style, par(leading: 0.2em, t.body))))
+  let lines = set-text()
   let body = if t.backdrop {
     box(fill: white.transparentize(60%), inset: 0.15pt * t.size, lines)
   } else { lines }
   let m = measure(body)
   let rise = if t.at("va", default: "center") == "top" { 0pt } else { m.height / 2 }
-  place(top + left, dx: t.x * 1pt - m.width / 2, dy: t.y * 1pt - rise, body)
+  let shift = if side == left { 0pt } else { m.width / 2 }
+  let at(content) = place(top + left, dx: t.x * 1pt - shift, dy: t.y * 1pt - rise, content)
+  if t.at("halo", default: false) {
+    at(pdf.artifact(set-text(stroke: 2pt + white.transparentize(50%))))
+  }
+  at(body)
 }
 
 // matplotlib's legend for the 25-city reference: a framed row, the marker (a

@@ -195,6 +195,10 @@ def build_view(context: ReportContext, tag: str) -> dict[str, Any]:
     if context.access_profile:
         figures["access_profile"] = _access_profile(cat, context, city)
     fonts = tuple(FONT_STACKS[_script(cat)])
+    if context.study_region is not None:
+        figures["study_region_context"] = _study_region(
+            cat, context, fonts, texts["study_region_context_caption"]
+        )
     for element, (name, heading) in _MAPS.items():
         if name in context.maps:
             figures[element] = _map(
@@ -392,15 +396,74 @@ def _map(
     }
 
 
+def _study_region(
+    cat: Catalogue, context: ReportContext, fonts: tuple[str, ...], alt: str
+) -> dict[str, Any]:
+    """The study-region map (legacy ``study_region_map`` :3692-4011) with its
+    scale bar, north arrow and the boundary sources under it. Legacy prints its
+    scale bar and north arrow in English only (R-06)."""
+    drawn = context.study_region
+    assert drawn is not None
+    bar = F.context_scale_bar(
+        drawn,
+        lambda number, unit: F.text_widths((cat.unit(number, unit),), fonts, 12)[0],
+    )
+    x, y, w, h = F.context_map_ax(drawn.extent)
+    y = F.CONTEXT_MAP_HEIGHT - y - h  # top left
+    scale = w / (drawn.extent[2] - drawn.extent[0])
+    tip_x, tip_y = F.context_north_tip(drawn.extent)
+    texts = [
+        _placed(
+            cat.unit(bar.number, bar.unit),
+            (bar.centre, bar.y + 2 * scale + 2),
+            12,
+            va="top",
+        ),
+        _placed(cat.t("north_arrow"), (tip_x, tip_y - 14 - F.PT_PER_MM), 14, va="top"),
+    ]
+    if context.boundary_sources:
+        # legacy's words; no language has them translated
+        sources = f"Study region boundary: {'; '.join(context.boundary_sources)}"
+        # wrapped to the map's width at 0.05 in a character, 60 at least,
+        # hanging one empty line below the map
+        lines = textwrap.wrap(sources, max(60, int(w / 72 / 0.05)))
+        texts.append(
+            _placed(
+                "\n".join(lines),
+                (x, y + h + 1.2 * 7),
+                7,
+                va="top",
+                ha="left",
+                halo=True,
+            )
+        )
+    size = [F.CONTEXT_MAP_WIDTH, F.CONTEXT_MAP_HEIGHT]
+    return {
+        "size": size,
+        "layers": [
+            {"src": F.STUDY_REGION_SVG, "box": [x, y, w, h], "alt": alt},
+            {
+                "svg": F.context_overlay_svg(drawn, bar),
+                "box": [0, 0, *size],
+                "alt": None,
+            },
+        ],
+        "texts": texts,
+    }
+
+
 def _placed(
     body: str,
     at: tuple[float, float],
     size: float = 10,
     backdrop: bool = False,
     va: str = "center",
+    ha: str = "center",
+    halo: bool = False,
 ) -> dict[str, Any]:
     """A figure text centred on ``at`` (figure points, origin top left), or
-    hanging from it (``va="top"``)."""
+    hanging from it (``va="top"``) or starting at it (``ha="left"``); a halo is
+    matplotlib's white outline at 50% under it (2 pt)."""
     return {
         "body": body,
         "x": at[0],
@@ -408,6 +471,8 @@ def _placed(
         "size": size,
         "backdrop": backdrop,
         "va": va,
+        "ha": ha,
+        "halo": halo,
     }
 
 

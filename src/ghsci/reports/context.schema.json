@@ -397,6 +397,47 @@
       "title": "ReportStats",
       "type": "object"
     },
+    "ReportStudyRegion": {
+      "additionalProperties": false,
+      "description": "The study-region map: its layers as a text-free SVG\n(``figures.study_region_map``).",
+      "properties": {
+        "extent": {
+          "maxItems": 4,
+          "minItems": 4,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Extent",
+          "type": "array"
+        },
+        "svg": {
+          "title": "Svg",
+          "type": "string"
+        },
+        "width_m": {
+          "title": "Width M",
+          "type": "number"
+        }
+      },
+      "required": [
+        "svg",
+        "extent",
+        "width_m"
+      ],
+      "title": "ReportStudyRegion",
+      "type": "object"
+    },
     "ReportingConfig": {
       "additionalProperties": false,
       "description": "The project's reports, rendered after every analysis update.",
@@ -622,6 +663,17 @@
         "public_transport_frequent": true,
         "walkability_above_median": null
       }
+    },
+    "study_region": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ReportStudyRegion"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
     },
     "year": {
       "title": "Year",

@@ -1,0 +1,41 @@
+{
+ "source": "legacy GHSCI 08f9614e study_region_map, matplotlib 3.11.1, Las Palmas 2025, basemap call stubbed out; parity harness p7_legacy_figure_geometry.py",
+ "extent": [
+  1803302.3900411308,
+  976949.6520083887,
+  1823028.944211262,
+  989713.892942003
+ ],
+ "region_width_m": 9478.69132964639,
+ "ax": [
+  16.756,
+  34.56,
+  427.287,
+  276.48
+ ],
+ "scale_bar": {
+  "bar": [
+   15.411,
+   0.288,
+   64.982,
+   0.043
+  ],
+  "text": "3 km",
+  "label_centre_x": 47.901,
+  "label_top": 2.331
+ },
+ "north": {
+  "text": "N",
+  "centre_x": 439.771,
+  "top": 3.552
+ },
+ "arrow_tip": [
+  439.771,
+  20.387
+ ],
+ "attribution": {
+  "text": "\nStudy region boundary: Instituto Geográfico Nacional (2019); GHS Urban Centre Database R2024A | Tiles (C) Esri --\nSource: Esri, i-cubed, USDA, USGS, AEX, GeoEye, Getmapping, Aerogrid, IGN, IGP, UPR-EGP, and the GIS User Community",
+  "left": 16.756,
+  "top": 311.04
+ }
+}
