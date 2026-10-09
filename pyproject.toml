@@ -34,6 +34,12 @@ dependencies = [
     "pyyaml>=6.0.3",                   # M1 ProjectConfig YAML import/export
     "ruamel.yaml>=0.18.0",             # annotated YAML export (schema-description comments)
     "pycountry>=23.12.11",             # ISO alpha-2 -> alpha-3 for WorldPop population fetch
+    # Report text formatting (numbers, percentages, units, plurals) from CLDR.
+    # EXACT pin, deliberately: legacy GHSCI pins babel 2.18.0, and the spatial
+    # report reproduces its number strings byte for byte (es "99,2 %", "5.700").
+    # A newer CLDR can move a separator or a space, so re-pinning is a parity
+    # check, not a version bump.
+    "babel==2.18.0",
     # UUIDv7 for client-generated row ids (see ghsci.storage.ids.new_row_id).
     # `uuid.uuid7()` lands in CPython 3.14; requires-python is >=3.12, so a
     # library is needed until the floor moves. Pure Python and its UUID subclasses
@@ -197,6 +203,7 @@ include = ["ghsci*"]
     "loaders/data/*",
     "auth/data/*",
     "templates/previews/*/*",
+    "i18n/messages/*.json",
     "migrations/v1/auth/*.sql",
     "migrations/v1/control_sqlite/*.sql",
     "migrations/v1/global/*.sql",
@@ -375,6 +382,7 @@ source_modules = [
     "ghsci.domain",
     "ghsci.editions",
     "ghsci.geocoding",
+    "ghsci.i18n",
     "ghsci.indicators",
     "ghsci.launch",
     "ghsci.loaders",

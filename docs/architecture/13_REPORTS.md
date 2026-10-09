@@ -221,8 +221,12 @@ The reference codebase produces reports in multiple languages. The architecture 
 - A report **declares** its supported languages (`languages` decorator field).
 - The orchestrator triggers **one task per (report, language) pair** when a project apply requests reports.
 - The kernel receives `language` as a parameter; the kernel is responsible for using the appropriate translation catalog.
-- Translation catalogs (`gettext` `.po` / `.mo` files, or YAML message bundles) are **loader-config assets** registered in `catalog.file_asset` with `role='translation_catalog'` and snapshot-pinned through the project config (same mechanism as the OSM destination-rules CSV).
-- Spatial-distribution figure labels, axis labels, and tick labels are localized via the same translation catalogs; figure config (range, palette, decay function) is locale-independent.
+- **Implemented:** the message catalogue is `ghsci.i18n` (`src/ghsci/i18n/`). Messages live in `messages/<BCP 47 tag>.json`, in the inlang message format the UI's Paraglide also reads. They were imported from legacy GHSCI's report spreadsheet by `scripts/import_legacy_report_translations.py`: 179 phrases × 31 languages, of which the 13 legacy marks validated ship (`ghsci.i18n.SHIPPED`).
+- A message missing in the requested tag falls back along CLDR's parent chain to English (`es-MX` → `es-419` → `es` → `en`).
+- Numbers, percentages and units are formatted by Babel (CLDR), pinned to the version legacy GHSCI uses, so the en/es/ca strings are legacy's byte for byte.
+- Translators work in a spreadsheet: `python -m ghsci.i18n export|import` round-trips a CSV.
+- Catalogues are **code assets**, versioned with the release, not per-project `file_asset` rows. The decision changed from the earlier design of gettext/YAML catalogues registered as `role='translation_catalog'`: a catalogue's hash entering a report's artefact key gives the same reproducibility without per-project registration. Project-specific narrative text is user data and belongs in the project config.
+- Spatial-distribution figure labels, axis labels, and tick labels are localized via the same catalogue; figure config (range, palette, decay function) is locale-independent.
 
 ## Report runs
 

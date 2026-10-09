@@ -289,7 +289,7 @@ GHSCI is a Global Observatory tool — multilingual is a real requirement, not a
 Two layers of i18n:
 
 1. **UI strings** (button labels, error messages, table headers) — handled at the SvelteKit layer by Paraglide.
-2. **Indicator / report content** (units, indicator names, long-form descriptions) — handled at the backend layer via the localization catalogs declared in `13_REPORTS.md` ("loader-config assets" with `role='translation_catalog'`). The frontend reads the localized strings from the catalog API responses.
+2. **Indicator / report content** (units, indicator names, long-form descriptions) — handled at the backend layer by `ghsci.i18n` (`src/ghsci/i18n/messages/<tag>.json`, see `13_REPORTS.md`). Its files use the same inlang message format as `messages/en.json`, so they can join this inlang project (`pathPattern` accepts a list) when the UI and a report first share a string; until then they stay out of the UI build. The frontend reads the localized strings from the catalog API responses.
 
 Paraglide is implemented: `messages/en.json` is source and `#lib/paraglide` is
 generated output. English is currently the only locale. Migration is incremental:
