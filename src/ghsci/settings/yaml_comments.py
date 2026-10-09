@@ -90,4 +90,7 @@ CONFIG_YAML_COMMENTS: dict[str, str] = {
     ),
     # --- Documentation ------------------------------------------------------
     "documentation": "Authorship / contact metadata (optional).",
+    "reporting": "Reports to render (default: spatial, English) and the project's own report text.",
+    "reporting.languages": "Report languages by tag (en, es, ca, pt, ...), each with the project's text.",
+    "reporting.boundary_layers": "Optional boundaries drawn on the report's study-region map (context only).",
 }

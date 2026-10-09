@@ -25,6 +25,7 @@ from ghsci.settings.aggregation import AggregationConfig, LegacyGridAggregation
 from ghsci.settings.indicators import IndicatorSettings
 from ghsci.settings.population import PopulationConfig
 from ghsci.settings.region import RegionDefinition
+from ghsci.settings.reporting import ReportingConfig
 from ghsci.settings.sources import ProjectSources
 from ghsci.settings.street_network import StreetNetworkConfig
 
@@ -184,6 +185,11 @@ class ProjectConfig(BaseModel):
     section."""
 
     documentation: ProjectDocumentation = ProjectDocumentation()
+
+    reporting: ReportingConfig = ReportingConfig()
+    """The project's reports (legacy GHSCI's spatial report by default, in
+    English) and the text only the project can supply: narrative, photographs,
+    DOI. Changing it re-renders the reports, never the analysis."""
 
     @field_validator("codename")
     @classmethod

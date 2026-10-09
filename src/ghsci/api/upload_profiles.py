@@ -47,6 +47,17 @@ _POPULATION_RASTER_MAX_BYTES = 1024 * 1024 * 1024  # 1 GiB
 GTFS_ZIP_EXTENSIONS = frozenset({".zip"})
 _GTFS_ZIP_MAX_BYTES = 1024 * 1024 * 1024  # 1 GiB
 
+# Photographs printed in a report. A 2100 x 1000 px JPEG is a few hundred KB;
+# 10 MiB leaves room for a large PNG without inviting rasters disguised as
+# photographs.
+REPORT_IMAGE_EXTENSIONS = frozenset({".jpg", ".jpeg", ".png"})
+_REPORT_IMAGE_MAX_BYTES = 10 * 1024 * 1024  # 10 MiB
+# The first bytes of a JPEG and of a PNG: an image whose content does not match
+# is refused before it is stored, whatever its extension says.
+# ponytail: no pixel-dimension cap; the report renderer decodes images in a
+# subprocess with a memory limit, which bounds a decompression bomb.
+_REPORT_IMAGE_SIGNATURES = frozenset({b"\xff\xd8\xff", b"\x89PNG\r\n\x1a\n"})
+
 
 class UploadProfile(BaseModel):
     """A named upload constraint set (the server-authoritative limits)."""
@@ -56,6 +67,8 @@ class UploadProfile(BaseModel):
     kind: str
     extensions: frozenset[str]
     max_size_bytes: int
+    signatures: frozenset[bytes] = frozenset()
+    """Accepted leading bytes of the file's content; empty accepts any."""
 
     def public(self) -> UploadProfileInfo:
         """The browser-facing view (drives the dropzone's accept + size)."""
@@ -95,6 +108,12 @@ UPLOAD_PROFILES: dict[str, UploadProfile] = {
         kind="gtfs_zip",
         extensions=GTFS_ZIP_EXTENSIONS,
         max_size_bytes=_GTFS_ZIP_MAX_BYTES,
+    ),
+    "report_image": UploadProfile(
+        kind="report_image",
+        extensions=REPORT_IMAGE_EXTENSIONS,
+        max_size_bytes=_REPORT_IMAGE_MAX_BYTES,
+        signatures=_REPORT_IMAGE_SIGNATURES,
     ),
 }
 

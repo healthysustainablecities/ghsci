@@ -94,6 +94,12 @@ async def upload(
     try:
         with dest.open("wb") as out:
             while chunk := await file.read(_CHUNK_BYTES):
+                if size == 0 and profile.signatures:
+                    if not any(chunk.startswith(sig) for sig in profile.signatures):
+                        raise UploadRejectedError(
+                            f"the file's content is not an accepted {kind} format "
+                            f"(its extension says {ext})."
+                        )
                 size += len(chunk)
                 if size > profile.max_size_bytes:
                     raise PayloadTooLargeError(profile.max_size_bytes)

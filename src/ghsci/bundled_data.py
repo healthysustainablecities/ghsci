@@ -29,12 +29,12 @@ LAS_PALMAS_OSM_PBF = "las_palmas_osm_20230221.pbf"
 LAS_PALMAS_POP_TIF = "las_palmas_ghs_pop_e2020_r2022a.tif"
 LAS_PALMAS_GTFS_ZIP = "las_palmas_gtfs_guaguas_20230222.zip"
 
-#: Provenance sources for ``LAS_PALMAS_REGION_GEOJSON`` — the runtime region is the
-#: pre-derived ``urban_study_region`` = boundary ∩ urban centre (legacy
-#: ``_01_create_study_region.py``). These two raw inputs (blob-identical to
-#: ``healthysustainablecities/global-indicators@main``) + ``scripts/derive_las_palmas_region.py``
-#: make that derivation reproducible. NOT used at apply time and deliberately NOT in
-#: ``example_asset_paths`` — they are documentation of provenance, not trusted apply inputs.
+#: The two layers ``LAS_PALMAS_REGION_GEOJSON`` was cut from — the runtime region is
+#: the pre-derived ``urban_study_region`` = boundary ∩ urban centre (legacy
+#: ``_01_create_study_region.py``); both are blob-identical to legacy's copies.
+#: The analysis never reads them. The example's report draws them on its
+#: study-region map (``reporting.boundary_layers``), which is why they are in the
+#: trusted example set below.
 LAS_PALMAS_RAW_BOUNDARY_GEOJSON = "las_palmas_region_boundary.geojson"
 LAS_PALMAS_URBAN_CENTRE_GPKG = "las_palmas_urban_centre.gpkg"
 
@@ -72,6 +72,8 @@ _LOCATOR_ASSET_NAMES = frozenset(
         LAS_PALMAS_REGION_GEOJSON,
         LAS_PALMAS_POP_TIF,
         LAS_PALMAS_GTFS_ZIP,
+        LAS_PALMAS_RAW_BOUNDARY_GEOJSON,
+        LAS_PALMAS_URBAN_CENTRE_GPKG,
     }
 )
 
@@ -126,5 +128,7 @@ def example_asset_paths() -> frozenset[Path]:
             LAS_PALMAS_REGION_GEOJSON,
             LAS_PALMAS_POP_TIF,
             LAS_PALMAS_GTFS_ZIP,
+            LAS_PALMAS_RAW_BOUNDARY_GEOJSON,
+            LAS_PALMAS_URBAN_CENTRE_GPKG,
         )
     )

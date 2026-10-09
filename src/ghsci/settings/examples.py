@@ -22,7 +22,9 @@ from typing import TYPE_CHECKING
 from ghsci.bundled_data import (
     LAS_PALMAS_GTFS_ZIP,
     LAS_PALMAS_POP_TIF,
+    LAS_PALMAS_RAW_BOUNDARY_GEOJSON,
     LAS_PALMAS_REGION_GEOJSON,
+    LAS_PALMAS_URBAN_CENTRE_GPKG,
     bundled_data_locator,
 )
 from ghsci.settings.accessibility import SamplePointsConfig
@@ -38,6 +40,7 @@ from ghsci.settings.project_config import (
     ProjectConfig,
 )
 from ghsci.settings.region import RegionFromFile
+from ghsci.settings.reporting import BoundaryLayer, ReportingConfig, ReportLanguage
 from ghsci.settings.sources import ProjectSources, SourceSelection
 from ghsci.settings.street_network import StreetNetworkConfig
 from ghsci.settings.threshold import Threshold
@@ -88,6 +91,12 @@ def las_palmas_template(*, codename: str = LAS_PALMAS_CODENAME) -> ProjectConfig
       set runs ~27 % over the published 33.6k and every within-city z-score
       (walkability) shifts. New projects keep the looser backend defaults;
       these switches are part of the frozen-study reproduction.
+
+    - **Report** = legacy's example report text (its ``reporting:`` block, with
+      "region configuration file" read as the project's report settings) in
+      English, Spanish and Catalan, marked as an example; the study-region map
+      draws the municipal boundary and the GHS urban centre the region was cut
+      from, with the citations of the published study.
 
     ``accessibility`` / ``poi`` keep backend defaults.
     """
@@ -195,6 +204,53 @@ def las_palmas_template(*, codename: str = LAS_PALMAS_CODENAME) -> ProjectConfig
                 )
             ],
         ),
+        reporting=_las_palmas_reporting(),
+    )
+
+
+def _las_palmas_reporting() -> ReportingConfig:
+    """Built per call, so no caller shares (and can mutate) one instance."""
+    return ReportingConfig(
+        languages={
+            "en": ReportLanguage(
+                name="Las Palmas de Gran Canaria",
+                country="Spain",
+                summary_spatial=(
+                    "After reviewing spatial indicator results for your city, provide a "
+                    "contextualised summary by modifying the spatial summary text for each "
+                    "configured language in the project's report settings."
+                ),
+                city_context=(
+                    "Edit the project's report settings to provide background context for "
+                    "your study region. Please briefly summarise the location, history and "
+                    "topography, as relevant."
+                ),
+            ),
+            "es": ReportLanguage(name="Las Palmas de Gran Canaria", country="España"),
+            "ca": ReportLanguage(name="Las Palmas de Gran Canaria", country="Espanya"),
+        },
+        example=True,
+        boundary_layers={
+            "administrative": BoundaryLayer(
+                path=bundled_data_locator(LAS_PALMAS_RAW_BOUNDARY_GEOJSON),
+                source="Instituto Geográfico Nacional (2019)",
+                citation=(
+                    "Instituto Geográfico Nacional (2019). Base de datos de divisiones "
+                    "administrativas de España. "
+                    "https://datos.gob.es/en/catalogo/e00125901-spaignllm ."
+                ),
+            ),
+            "urban": BoundaryLayer(
+                path=bundled_data_locator(LAS_PALMAS_URBAN_CENTRE_GPKG),
+                source="Global Human Settlements urban centres: 2015 (EU JRC, 2019)",
+                citation=(
+                    "Florczyk, A. et al. (2019): GHS Urban Centre Database 2015, "
+                    "multitemporal and multidimensional attributes, R2019A. European "
+                    "Commission, Joint Research Centre (JRC). "
+                    "https://data.jrc.ec.europa.eu/dataset/53473144-b88c-44bc-b4a3-4583ed1f547e"
+                ),
+            ),
+        },
     )
 
 

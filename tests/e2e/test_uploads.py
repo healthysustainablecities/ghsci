@@ -156,6 +156,8 @@ def test_profiles_endpoint(client: TestClient) -> None:
     gtfs = profiles["gtfs_zip"]
     assert ".zip" in gtfs["accept"]
     assert gtfs["max_size_bytes"] > 0
+    image = profiles["report_image"]
+    assert set(image["accept"].split(",")) == {".jpeg", ".jpg", ".png"}
 
 
 @pytest.mark.e2e
@@ -188,6 +190,29 @@ def test_gtfs_zip_upload_accepts_zip(client: TestClient, tmp_path: Path) -> None
     stored = Path(body["path"])
     assert stored.exists()
     assert stored.suffix == ".zip"
+
+
+@pytest.mark.e2e
+@pytest.mark.parametrize(
+    ("name", "content"),
+    [("hero.jpg", b"\xff\xd8\xff\xe0jpeg"), ("hero.png", b"\x89PNG\r\n\x1a\npng")],
+)
+def test_report_image_upload_accepts_jpeg_and_png(
+    client: TestClient, name: str, content: bytes
+) -> None:
+    resp = _upload(client, name, content, kind="report_image")
+    assert resp.status_code == 200, resp.text
+    stored = Path(resp.json()["path"])
+    assert stored.read_bytes() == content
+
+
+@pytest.mark.e2e
+def test_report_image_content_must_match(client: TestClient, tmp_path: Path) -> None:
+    """A file named .jpg whose bytes are not an image is refused, and not kept."""
+    resp = _upload(client, "hero.jpg", b"<svg onload=alert(1)>", kind="report_image")
+    assert resp.status_code == 400, resp.text
+    assert resp.json()["code"] == "upload_rejected"
+    assert not list((tmp_path / "uploads").rglob("*.jpg"))
 
 
 @pytest.mark.e2e
