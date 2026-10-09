@@ -3,13 +3,15 @@
 The app keeps each per-project DuckDB to a SINGLE writer at any instant, composing
 DuckDB's two documented concurrency patterns:
 
-- **Steady state (idle + indicator/report computes):** the API process is the sole
+- **Steady state (idle + in-process computes):** the API process is the sole
   in-process owner; DuckDB MVCC serves the API's reads concurrently with the
   in-process compute's writes. So a project-DB READ is always fine here.
-- **Isolated ingest (apply):** a cross-process mutex handoff — the API releases its
-  handle (``close_project_backend``) before spawning a crash-isolated subprocess
-  that opens the file read-write; DuckDB then blocks any cross-process open, so the
-  API genuinely cannot read until the subprocess exits.
+- **Isolated phases (a worker subprocess):** a cross-process mutex handoff — the
+  API releases its handle (``close_project_backend``) before spawning a
+  crash-isolated subprocess that opens the file read-write; DuckDB then blocks any
+  cross-process open, so the API genuinely cannot read until the subprocess exits.
+  On Postgres only data preparation keeps readers out (see
+  :func:`project_db_locked`).
 
 Therefore project-DB **readers guard on** :func:`project_db_locked` (a *subprocess*
 holds the file), NOT on :func:`executing_phase` (any-kind) — an in-process compute
@@ -72,21 +74,30 @@ def executing_phase(request: Request, project_id: UUID) -> Any:
 
 
 def project_db_locked(request: Request, project_id: UUID) -> bool:
-    """True iff a **subprocess** currently holds the per-project DuckDB read-write
-    — the only case where the file is locked against the API's reads (DuckDB blocks
-    a cross-process open while another process holds read-write; verified).
+    """True iff a **subprocess** currently owns the project database against the
+    API's reads.
+
+    On DuckDB that is any tracked worker: it holds the per-project file
+    read-write, and DuckDB blocks a cross-process open (verified). On Postgres
+    the database serves reads beside a writing worker, so only data preparation
+    still locks readers out: it rewrites the canonical rows they would otherwise
+    see half-replaced. An indicator worker writes only result sets that stay
+    private until it publishes, so its run must not blank the layers that data
+    preparation has just published.
 
     A spawned worker is tracked by phase-run id by the ``WorkerSupervisor``
-    (``app.state.worker_supervisor``); a tracked run owns the file
-    cross-process. In-process phases (indicator/report computes) share the
-    API's own connection, so DuckDB MVCC serves reads fine → returns ``False``.
-    **Project-DB readers guard on this**, so they serve during an in-process
-    compute and wait only during ingest.
+    (``app.state.worker_supervisor``). In-process phases share the API's own
+    connection, so reads are served → ``False``. **Project-DB readers guard on
+    this**.
     """
     phase = executing_phase(request, project_id)
     if phase is None:
         return False
-    return bool(request.app.state.worker_supervisor.is_tracked(UUID(phase.id)))
+    if not request.app.state.worker_supervisor.is_tracked(UUID(phase.id)):
+        return False
+    deployment = getattr(request.app.state, "deployment", None)
+    on_postgres = deployment is not None and deployment.storage.backend != "duckdb"
+    return not (on_postgres and phase.phase_key == "indicator_computation")
 
 
 def open_project_backend_or_404(request: Request, project_id: UUID) -> Any:

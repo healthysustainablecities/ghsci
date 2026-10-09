@@ -108,6 +108,12 @@
 		get hasCityIndicators() {
 			return results.hasCityIndicators;
 		},
+		get indicatorProgress() {
+			const phase = workflow.timeline.find((step) => step.key === 'indicator_computation');
+			return phase?.status === 'running' && phase.tasksTotal
+				? { done: phase.tasksSucceeded ?? 0, total: phase.tasksTotal }
+				: null;
+		},
 		selectFamily: results.selectFamily,
 		get indicatorVisible() {
 			return results.indicatorVisible;

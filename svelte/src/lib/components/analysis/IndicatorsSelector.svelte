@@ -158,7 +158,8 @@
 			resultSetId={workspace.selectedItem.result_set_id}
 		/>
 	{/if}
-	{#if workspace.indicatorStatus === 'updating'}
+	<!-- While indicators compute, the rail's progress block above says this. -->
+	{#if workspace.indicatorStatus === 'updating' && !workspace.indicatorProgress}
 		<p class="text-muted-foreground text-[11px]" role="status">
 			Updating · showing the last published results
 		</p>

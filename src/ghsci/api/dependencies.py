@@ -282,10 +282,10 @@ async def open_readable_project_backend(project_id: UUID, request: Request) -> A
     per-project backend (→ 404 if the project is absent).
 
     The single dependency every project-DB **reader** route should inject. Reads
-    are blocked only while a SUBPROCESS (an apply ingest) holds the file read-write
-    cross-process — DuckDB then can't be opened by the API. An in-process compute
-    (indicator/report) shares the API connection (MVCC), so reads are served
-    normally. Routes that need the phase's KIND to render in-flight state (e.g. the
+    are blocked only while a worker SUBPROCESS owns the database against them
+    (:func:`~ghsci.api.project_db.project_db_locked`): any worker on DuckDB, only
+    data preparation on Postgres. An in-process compute shares the API connection
+    (MVCC), so reads are served normally. Routes that need the phase's KIND to render in-flight state (e.g. the
     layers manifest's "building" response) call ``executing_phase`` directly.
     """
     if project_db_locked(request, project_id):
