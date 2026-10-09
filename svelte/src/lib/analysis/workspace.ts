@@ -37,6 +37,9 @@ export type AnalysisWorkspace = {
 	 *  readable while a private replacement generation is updating. */
 	readonly indicatorStatus: ArtifactStatus;
 	readonly hasCityIndicators: boolean;
+	/** Indicators computed so far while an indicator run is in flight, else null.
+	 *  Results publish together at the end; this is what the rail shows meanwhile. */
+	readonly indicatorProgress: { done: number; total: number } | null;
 	selectFamily(key: string | null): void;
 	/** Whether the indicator surface is painted. The selected indicator and its
 	 *  visibility are separate facts — hiding it is how you read the input layers

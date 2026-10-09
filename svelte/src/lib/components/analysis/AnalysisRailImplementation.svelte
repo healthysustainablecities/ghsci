@@ -27,6 +27,9 @@
 	import type { AnalysisWorkspace } from '#lib/analysis/workspace.js';
 	import IndicatorsSelector from '#lib/components/analysis/IndicatorsSelector.svelte';
 	import * as Toolbar from '#lib/components/ui/toolbar/index.js';
+	import { Progress } from '#lib/components/ui/progress/index.js';
+	import { Spinner } from '#lib/components/ui/spinner/index.js';
+	import { conditionTextClass } from '#lib/components/ui/status-pill/index.js';
 	import { TOUR_ANCHORS } from '#lib/onboarding/tourAnchors.js';
 
 	let { workspace }: { workspace: AnalysisWorkspace } = $props();
@@ -143,6 +146,32 @@
 		{#if open && activePanel}
 			{@const ActivePanel = activePanel.component}
 			<div class="flex min-h-0 w-full flex-1 flex-col sm:w-80 sm:flex-none">
+				{#if workspace.indicatorProgress}
+					{@const progress = workspace.indicatorProgress}
+					<!-- The input layers above are this run's and stay usable; indicator
+						 results publish together when the set is complete, so this says how
+						 far that has got rather than blanking the rail until then. No live
+						 region: the workflow bar already announces the phase. -->
+					<div class="shrink-0 space-y-1.5 border-b p-3">
+						<div class="flex items-center gap-2 text-sm">
+							<Spinner class={`size-3.5 ${conditionTextClass('busy')}`} aria-hidden="true" />
+							<span class="font-medium">Computing indicators</span>
+							<span class="text-muted-foreground ml-auto text-xs tabular-nums">
+								{progress.done} of {progress.total}
+							</span>
+						</div>
+						<Progress
+							value={(progress.done / progress.total) * 100}
+							class="h-1"
+							aria-label="Indicators computed"
+						/>
+						<p class="text-muted-foreground text-[11px]">
+							{workspace.metrics.length
+								? 'Showing the last published results until all are computed.'
+								: 'Results appear when all are computed.'}
+						</p>
+					</div>
+				{/if}
 				{#if workspace.metrics.length}
 					<div class="min-w-0 shrink-0 border-b p-3">
 						<IndicatorsSelector {workspace} />
