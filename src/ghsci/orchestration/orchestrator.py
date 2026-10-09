@@ -58,11 +58,7 @@ from ghsci.orchestration.dag import (
     ApplyDagPlan,
     build_apply_dag,
 )
-from ghsci.orchestration.events import (
-    OrchestratorBus,
-    publish_run_status,
-    publish_task_transition,
-)
+from ghsci.orchestration.events import CancellationSignal
 from ghsci.orchestration.lineage import (
     LineageEmitter,
     NullLineageEmitter,
@@ -139,7 +135,7 @@ class Orchestrator:
         methodology: str = "legacy_v0",
         created_by: str = "api",
         trace_context: str | None = None,
-        event_bus: OrchestratorBus | None = None,
+        event_bus: CancellationSignal | None = None,
         lineage_emitter: LineageEmitter | None = None,
         cleanup_paths_on_terminal: list[Path] | None = None,
         force_refresh: bool = False,
@@ -256,7 +252,7 @@ class Orchestrator:
         # ``dispatch()``.
         self._failures: list[tuple[str, str]] = []
         # ``None`` is allowed so unit/integration tests can run the
-        # orchestrator without an SSE/cancellation surface; production
+        # orchestrator without cancellation flags; production
         # callers (FastAPI handler) always supply one.
         self._bus = event_bus
         # ``None`` falls through to a no-op emitter so the dispatch
@@ -353,7 +349,6 @@ class Orchestrator:
             task.id for task in plan.tasks if task.node_ref in self._completed_task_keys
         }
         self._run_id = run_row.id
-        self._publish_run_status(running_row.id, "running")
         self._emit_lineage(RunState.START, running_row.id)
         return running_row
 
@@ -404,8 +399,8 @@ class Orchestrator:
     def _finalize(self, run_id: RunId, status: RunStatus, error: str | None) -> RunRow:
         """Drive the run to its terminal state and run the terminal side-effects.
 
-        Delegates the shared best-effort trio (``complete_run`` with retry-as-
-        failed → publish SSE ``run_status`` → emit lineage → clear cancellation) to
+        Delegates the shared best-effort sequence (``complete_run`` with retry-as-
+        failed → emit lineage → clear cancellation) to
         :func:`finalize_run` — the single source the worker supervisor and the API
         run-launcher also use, so the run-end sequence can't drift. The
         orchestrator-specific tail (staged-path cleanup, returning the row) stays
@@ -1014,7 +1009,7 @@ class Orchestrator:
         - **Threading model**: worker threads run ONLY ``worker.run_indicator``
           (the project backend is a per-thread-cursor ``ThreadSafeConnection``;
           statements serialize, kernels parallelize). Every task-row transition
-          + SSE publish stays on this dispatch thread.
+          stays on this dispatch thread.
         - **Failure cascade**: a failed/skipped slug blocks its dependents
           (required AND optional edges — scheduled-and-failed is an incident,
           not the "absent" case optionality models). Disabled deps do NOT block
@@ -1307,13 +1302,10 @@ class Orchestrator:
         except Exception:  # noqa: BLE001
             _log.exception("project-database eviction callback failed")
 
-    # ---- helpers that emit SSE events on transitions ----------------
+    # ---- task and run transition helpers ----------------------------
 
     def _is_cancelled(self, run_id: RunId) -> bool:
         return self._bus is not None and self._bus.is_cancelled(run_id)
-
-    def _publish_run_status(self, run_id: RunId, status: RunStatus) -> None:
-        publish_run_status(self._bus, run_id, status)
 
     def _cleanup_terminal_paths(self) -> None:
         """Unlink every path in ``cleanup_paths_on_terminal`` once
@@ -1355,22 +1347,11 @@ class Orchestrator:
                 run_id,
             )
 
-    def _publish_task(self, task_row: Any) -> None:
-        publish_task_transition(self._bus, task_row)
-
     def _transition_ready(self, tid: TaskId) -> None:
-        # The extra ``get`` after ``transition_ready`` costs one round
-        # trip per task (≤30 per run). Acceptable at v1 scale; when
-        # the parallel-pool dispatcher in slice 5 fans tasks out
-        # in batches, we'll swap ``transition_ready`` for a variant
-        # that returns the updated rows so SSE events fire from the
-        # write itself.
         self._global.task.transition_ready([tid])
-        self._publish_task(self._global.task.get(tid))
 
     def _mark_running(self, tid: TaskId) -> None:
-        row = self._global.task.mark_task_running(tid, started_at=datetime.now(UTC))
-        self._publish_task(row)
+        self._global.task.mark_task_running(tid, started_at=datetime.now(UTC))
 
     def _complete(
         self,
@@ -1424,7 +1405,6 @@ class Orchestrator:
         # tasks — those are effects, not the reason. Feeds ``_failure_summary``.
         if status == "failed" and error:
             self._failures.append((row.node_ref, error))
-        self._publish_task(row)
 
     def _failure_summary(self) -> str | None:
         """A concise, human-readable reason a run ended failed/partial: the first
@@ -1449,8 +1429,8 @@ class Orchestrator:
         terminal_status: str = "cancelled",
     ) -> None:
         """Mark ``task_ids`` cancelled (default) or skipped (used
-        when an upstream failure cascades). Each transition emits
-        a task_status event so SSE consumers see the cascade.
+        when an upstream failure cascades). Each transition is
+        stored, so polling sees the cascade.
 
         Resumed tasks are exempt: their rows are durably succeeded from a
         previous attempt, and a cascade on THIS attempt says nothing about

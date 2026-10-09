@@ -21,7 +21,7 @@ visible only on the happy path. ADR 0003 D9 makes convergence a prerequisite for
 the engine rather than a cleanup task.
 
 Each step is independently guarded — the durable run row is the record of
-record, so an SSE or lineage hiccup must not strand a run. Callers keep only
+record, so a lineage hiccup must not strand a run. Callers keep only
 their genuinely distinct extras (failing tasks, staged-path cleanup, returning
 the row).
 """
@@ -32,7 +32,7 @@ import logging
 from collections.abc import Callable
 from datetime import UTC, datetime
 
-from ghsci.orchestration.events import OrchestratorBus, publish_run_status
+from ghsci.orchestration.events import CancellationSignal
 from ghsci.storage.errors import PreconditionFailedError
 from ghsci.storage.ids import RunId
 from ghsci.storage.interfaces.backend import OrchestrationProgressBackend
@@ -45,7 +45,7 @@ _log = logging.getLogger("ghsci.orchestration.run_finalize")
 def finalize_run(
     *,
     run_repo: RunProgressWriter,
-    bus: OrchestratorBus | None,
+    bus: CancellationSignal | None,
     run_id: RunId,
     status: RunStatus,
     error: str | None,
@@ -60,18 +60,16 @@ def finalize_run(
     (``"failed"`` when the requested write failed and ``retry_as_failed``).
 
     Each step is independently guarded — the durable run row is the record of
-    record, so an SSE/lineage hiccup must not strand the run:
+    record, so a lineage hiccup must not strand the run:
 
     1. persist ``status`` via ``complete_run`` (when ``retry_as_failed``, a failed
        write is retried once as ``"failed"`` — Codex M6 review #22: a failed
        terminal write must still leave the run terminal);
-    2. publish the SSE ``run_status`` (skipped when ``bus is None``);
-    3. ``emit_lineage(final_status)`` if given — invoked between publish and clear
-       to match the orchestrator's prior ordering;
-    4. clear the per-run cancellation flag (skipped when ``bus is None``).
+    2. ``emit_lineage(final_status)`` if given;
+    3. clear the per-run cancellation flag (skipped when ``bus is None``).
 
-    ``bus=None`` is the pre-dispatch caller (``fail_owned_run``) that has no event
-    bus yet; it gets just the durable ``complete_run``.
+    ``bus=None`` is the pre-dispatch caller (``fail_owned_run``) that has no
+    cancellation flags yet; it gets just the durable ``complete_run``.
 
     ``failure`` + ``incident_backend`` select the incident-atomic write: the
     incident row and the terminal run state commit together, so a failure can
@@ -129,11 +127,6 @@ def finalize_run(
                     "non-terminal until startup reconciliation",
                     run_id,
                 )
-    if bus is not None:
-        try:
-            publish_run_status(bus, run_id, final)
-        except Exception:
-            _log.debug("publish_run_status failed for %s", run_id, exc_info=True)
     if emit_lineage is not None:
         try:
             emit_lineage(final)

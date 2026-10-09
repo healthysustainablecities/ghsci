@@ -3,9 +3,8 @@
 The apply worker (``worker.py``) runs the pipeline in a separate process and
 reports progress as ``worker_ipc`` events over fd 3. This module turns each event
 back into the global-DB write the API process must perform (it is the sole writer
-of the global DB) and republishes the matching SSE event to the in-memory
-``OrchestrationEventBus`` — so ``GET /runs/{id}`` polling and ``/events`` SSE
-behave exactly as they did when the orchestrator ran in-process.
+of the global DB), so progress polled from the stored rows reads exactly as it did
+when the orchestrator ran in-process.
 
 ``apply_event`` is the pure, testable core (Tier-2 replay test drives it). The
 subprocess spawn + fd-3 reader thread + lifecycle (``spawn_worker`` /
@@ -28,7 +27,6 @@ from pathlib import Path
 from typing import Any, Literal
 
 from ghsci.diagnostics_log import BoundedRotatingWriter
-from ghsci.orchestration.events import publish_run_status, publish_task_transition
 from ghsci.orchestration.resource_budget import (
     WorkerResourceBudget,
     WorkerResourceSample,
@@ -84,8 +82,8 @@ _IN_PROCESS_SHUTDOWN_TIMEOUT_S = 30.0
 def apply_event(
     event: WorkerEvent, *, backend: OrchestrationProgressBackend, bus: Any | None
 ) -> RunStatus | None:
-    """Apply one worker event to the real global ``backend`` and publish SSE on
-    ``bus`` (may be ``None`` in tests without an SSE surface).
+    """Apply one worker event to the real global ``backend``. ``bus`` holds the
+    cancellation flags the run's finalization clears (may be ``None`` in tests).
 
     Returns the terminal ``RunStatus`` when the event is a ``RunComplete``
     (so the caller knows a clean terminal was reached), else ``None``.
@@ -96,15 +94,12 @@ def apply_event(
         return None
     if isinstance(event, RunRunning):
         backend.run.mark_run_running(event.run_id, started_at=event.started_at)
-        publish_run_status(bus, event.run_id, "running")
         return None
     if isinstance(event, TaskReady):
         backend.task.transition_ready([event.task_id])
-        publish_task_transition(bus, backend.task.get(event.task_id))
         return None
     if isinstance(event, TaskRunning):
-        row = backend.task.mark_task_running(event.task_id, started_at=event.started_at)
-        publish_task_transition(bus, row)
+        backend.task.mark_task_running(event.task_id, started_at=event.started_at)
         return None
     if isinstance(event, TaskComplete):
         # Two branches, one difference: whether the event carried a failure. The
@@ -114,10 +109,9 @@ def apply_event(
         # event exists to prevent.
         #
         # Durably idempotent, not a no-op: the incident insert deduplicates on
-        # its worker-minted id, but a replayed event still re-completes the task
-        # and may republish SSE.
+        # its worker-minted id, but a replayed event still re-completes the task.
         if event.failure is not None:
-            row = backend.complete_task_with_incident(
+            backend.complete_task_with_incident(
                 event.task_id,
                 failure=event.failure,
                 status=event.status,
@@ -129,7 +123,7 @@ def apply_event(
                 performance_json=event.performance_json,
             )
         else:
-            row = backend.task.complete_task(
+            backend.task.complete_task(
                 event.task_id,
                 status=event.status,
                 completed_at=event.completed_at,
@@ -139,9 +133,6 @@ def apply_event(
                 error=event.error,
                 performance_json=event.performance_json,
             )
-        # SSE publication stays OUTSIDE the durable write in both branches: a
-        # failed publish must never roll back a persisted terminal state.
-        publish_task_transition(bus, row)
         return None
     if isinstance(event, RunComplete):
         # Through the shared finalizer, not straight at the backend. This is the
@@ -183,8 +174,8 @@ def apply_event(
 class WorkerHandle:
     """Owns one data-preparation worker subprocess and its fd-3 reader thread.
 
-    The reader thread applies each event to the real global ``backend`` and
-    republishes SSE on ``bus`` via :func:`apply_event`. When the worker's pipe
+    The reader thread applies each event to the real global ``backend`` via
+    :func:`apply_event`. When the worker's pipe
     reaches EOF the handle waits for the process to exit; if no terminal
     ``run_complete`` was seen (crash / SIGSEGV / nonzero exit) it marks the run +
     its non-terminal tasks ``failed`` so the API never strands a ``running`` run.
@@ -542,7 +533,7 @@ class WorkerHandle:
 
     def _finalize_unreported(self, rc: int | None) -> None:
         """The worker exited without reporting a terminal run state. Settle the
-        run and its unfinished tasks so polling/SSE see one: ``cancelled`` for a
+        run and its unfinished tasks so polling sees one: ``cancelled`` for a
         user cancel that had to be killed (what the cooperative path records),
         else ``failed`` with the breached ceiling or the exit code."""
         cancelled = self._stop_requested and self._termination_reason is None
@@ -555,7 +546,7 @@ class WorkerHandle:
             )
         now = datetime.now(UTC)
         # Settle the worker's in-flight tasks (worker-specific); the shared run-end
-        # trio (complete_run → publish → clear cancellation) is delegated below.
+        # pair (complete_run → clear cancellation) is delegated below.
         try:
             for task in self._backend.task.list_for_run(self.run_id):
                 if task.status in _NON_TERMINAL_TASK:

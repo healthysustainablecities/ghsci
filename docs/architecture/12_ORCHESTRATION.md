@@ -316,50 +316,14 @@ Page[T]
                                                        # can't compute cheaply omit
 ```
 
-### `OrchestrationEvent` — in-process event payloads
+### Orchestration events (removed)
 
-> **No longer served over HTTP.** These were designed as SSE payloads for
-> `GET /api/v1/runs/{run_id}/events`, which does not exist. The types survive as
-> the **in-process** event bus (`orchestration/events.py`) used for fan-out
-> inside the API process; the client learns about progress by polling
-> `/workflow-state`. The `event:`/`data:` framing below describes the wire format
-> that was never shipped.
-
-```text
-OrchestrationEvent  (tagged union; discriminator = "event")
-
-  RunStatusEvent
-    event                           Literal["run_status"]
-    run_id                          UUID
-    status                          RunStatus
-    task_counts                     TaskCounts
-    emitted_at                      datetime
-
-  TaskStatusEvent
-    event                           Literal["task_status"]
-    run_id                          UUID
-    task_id                         UUID
-    kind                            TaskKind
-    node_ref                        str
-    status                          TaskStatus
-    started_at                      datetime | None
-    completed_at                    datetime | None
-    ingestion_run_id                UUID | None
-    indicator_result_set_id         UUID | None
-    emitted_at                      datetime
-
-  ExpectationSummaryEvent           # emitted at loader-step completion
-                                    # when an ExpectationSet ran
-    event                           Literal["expectation_summary"]
-    run_id                          UUID
-    task_id                         UUID
-    summary                         ExpectationSummary  # see 05_DATA_PIPELINE.md
-    emitted_at                      datetime
-
-  HeartbeatEvent                    # comment line per 17_API_DESIGN.md;
-                                    # no JSON payload — the SSE comment
-                                    # frame is `: heartbeat\n\n`
-```
+The run and task event payloads (`RunStatusEvent`, `TaskStatusEvent`) were designed
+as SSE payloads for `GET /api/v1/runs/{run_id}/events`, which was never shipped, and
+then kept as an in-process bus that nothing subscribed to. Both were removed on
+2026-10-09. Progress is polled (see "Progress reporting");
+`orchestration/events.py` keeps only the per-run cancellation flags
+(`OrchestrationEventBus`, the `CancellationSignal` port).
 
 `ProblemDetails` is the RFC 9457 shape from `17_API_DESIGN.md`; reused so the SDK has one error type across the whole API.
 
@@ -627,7 +591,7 @@ The architectural commitment is the contract above. The v1 implementation is cus
     resolver/           # ProjectConfig → loader chain + sources + params
                         #   source_canonicalization.py, apply_provisioning.py,
                         #   apply_resolution.py, __init__.py
-    events.py           # in-process event bus (OrchestrationEventBus)
+    events.py           # per-run cancellation flags (OrchestrationEventBus)
     lineage.py          # OpenLineage emission
 
   src/ghsci/indicators/
@@ -689,14 +653,6 @@ class Orchestrator(Protocol):
 
     def get_task(self, task_id: TaskId) -> Task: ...
 
-    # ----- Event subscription -----
-    def subscribe_events(
-        self, run_id: RunId
-    ) -> AsyncIterator[OrchestrationEvent]: ...
-    """In-process event stream for one run (NOT exposed over HTTP —
-    there is no SSE endpoint). Late subscribers get an immediate
-    run_status snapshot then live events. Closes on terminal state."""
-
     # ----- Background-loop entry points (called by FastAPI lifespan) -----
     async def run_loop(self) -> None: ...
     """The dispatch loop. Selects ready tasks, dispatches to worker
@@ -708,7 +664,7 @@ class Orchestrator(Protocol):
     up to timeout_s; mark unfinished tasks `cancelled` if exceeded."""
 ```
 
-`Run`, `Task` and `Page[T]` above are the target shapes, not a module. In code the run and task rows are the Pydantic v2 models `RunRow` (`storage/interfaces/run.py`) and `TaskRow` (`storage/interfaces/task.py`), and the events are `RunStatusEvent` / `TaskStatusEvent` (`orchestration/events.py`).
+`Run`, `Task` and `Page[T]` above are the target shapes, not a module. In code the run and task rows are the Pydantic v2 models `RunRow` (`storage/interfaces/run.py`) and `TaskRow` (`storage/interfaces/task.py`).
 
 This protocol is **stable**: changes are additive (new optional fields on existing models, new enum values) or behind a versioned API path. Breaking changes go through the same SemVer-deferred posture as indicator versions (`09_INDICATOR_LIFECYCLE.md`).
 

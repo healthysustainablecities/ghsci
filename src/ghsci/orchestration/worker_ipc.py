@@ -9,9 +9,8 @@ stream of JSON events, one object per line, over a **dedicated pipe (fd 3)** —
 stdout, which the native stack writes to freely and would corrupt the protocol.
 
 Each event mirrors exactly the arguments of the global-backend write the API must
-replay (`RunRepository` / `TaskRepository`), so the API reader can both (1) apply
-the write to the real global DB and (2) republish the SSE event from the returned
-row. This module is the single source of truth for that wire schema; both the
+replay (`RunRepository` / `TaskRepository`), so the API reader can apply the
+write to the real global DB. This module is the single source of truth for that wire schema; both the
 worker (emit) and the API reader (parse) import it.
 """
 
