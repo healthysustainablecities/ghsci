@@ -11,10 +11,14 @@ from datetime import UTC, datetime
 from typing import Any
 
 from ghsci.reports.context import (
+    AccessBar,
     ReportCitations,
     ReportContext,
     ReportStats,
 )
+from ghsci.reports.figures import report_files
+from ghsci.reports.render import render_pdf
+from ghsci.reports.view import build_view
 from ghsci.settings.reporting import ReportingConfig, ReportLanguage
 
 #: Languages whose fonts a deployment installs (legacy left CJK fonts to the
@@ -73,5 +77,21 @@ def las_palmas_context(**overrides: Any) -> ReportContext:
             public_transport=89.38,
             large_open_space=53.18,
         ),
+        access_profile=[
+            AccessBar(destination=d, value=v, p25=a, p50=b, p75=c)
+            for d, v, a, b, c in (
+                ("food_market", 69.54, 19.66, 35.18, 50.65),
+                ("convenience_store", 74.85, 28.66, 40.09, 48.15),
+                ("any_public_open_space", 91.31, 59.22, 84.94, 90.07),
+                ("large_public_open_space", 53.18, 24.60, 46.75, 62.81),
+                ("public_transport_stop", 97.33, 63.15, 86.45, 91.40),
+                ("public_transport_with_regular_service", 89.38, 38.71, 56.71, 76.16),
+            )
+        ],
     )
     return ReportContext(**(fields | overrides))
+
+
+def render(context: ReportContext, tag: str) -> bytes:
+    """The report in ``tag``, with its figure files."""
+    return render_pdf(build_view(context, tag), files=report_files(context))
