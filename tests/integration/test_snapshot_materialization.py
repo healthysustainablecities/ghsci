@@ -13,16 +13,22 @@ from typing import Any
 
 import pytest
 
+from ghsci.loaders.builtins.region import (
+    REGION_BUFFERED_SOURCE_RECORD_REF,
+    REGION_SOURCE_RECORD_REF,
+)
 from ghsci.spatial.snapshots import (
     MANIFEST_NAME,
     OBSERVATIONS_NAME,
     RESULTS_NAME,
+    SCOPE_NAME,
     SnapshotLayerSpec,
     materialize_generation_snapshots,
     prune_old_generations,
     snapshots_root,
 )
 from ghsci.storage.interfaces.feature import FeatureWrite
+from ghsci.storage.interfaces.feature_relationship import RelationshipWrite
 from ghsci.storage.interfaces.observation import ObservationWrite
 from tests._support.backends import (
     CONTRACT_BACKENDS,
@@ -136,6 +142,95 @@ def test_both_phases_publish_files_and_one_manifest_asset(
     assert assets[0].format == "json"
     # No staged temps survive a successful build.
     assert not list(directory.glob(".*"))
+
+
+def _seed_regions(backend: Any) -> tuple[Any, list[Any]]:
+    """The analysis region, its buffered twin, and containment of the first two
+    grid cells in the analysis region (the third lies in the buffer only)."""
+    rtype = backend.feature_type.upsert_feature_type(
+        type_slug="region", name="Region", geometry_family="polygon"
+    )
+    source = backend.source_catalog.register_or_get_source(
+        slot_name="region",
+        provider="test",
+        storage_type="vector",
+        integration_role="region",
+        loader="region_loader",
+        upstream_version="v1",
+        preset_id=None,
+        citation={"title": "t", "attribution": "t", "license": "t", "citations": []},
+    )
+    run = ingestion_run(backend)
+    region, _buffered = backend.feature.bulk_insert_features(
+        [
+            FeatureWrite(
+                feature_type_id=rtype.id,
+                type_slug="region",
+                source_id=source.id,
+                ingestion_run_id=run,
+                geometry_wkb_hex=_POLY_WKB_HEX,
+                source_record_ref=ref,
+                valid_from=datetime.now(UTC),
+            )
+            for ref in (REGION_SOURCE_RECORD_REF, REGION_BUFFERED_SOURCE_RECORD_REF)
+        ]
+    )
+    cells = sorted(
+        backend.feature.list_current_features(feature_type_slug="grid_cell"),
+        key=lambda f: f.source_record_ref,
+    )
+    backend.feature_relationship.bulk_upsert_current_relationships(
+        [
+            RelationshipWrite(
+                parent_feature_id=region.id,
+                child_feature_id=cell.id,
+                relationship_kind="spatial_containment",
+                derived_from_ingestion_run_id=run,
+                valid_from=datetime.now(UTC),
+            )
+            for cell in cells[:2]
+        ]
+    )
+    return region, cells
+
+
+@pytest.mark.integration
+def test_the_scope_lists_the_analysis_region_and_its_cells(
+    project_backend: Any, tmp_path: Path
+) -> None:
+    """A buffer-only cell is in the layer but not in the scope."""
+    import pyarrow.parquet as pq
+
+    _seed(project_backend)
+    region, cells = _seed_regions(project_backend)
+    root = tmp_path / "artifacts"
+    _build(project_backend, root, "geometry")
+    _build(project_backend, root, "results")
+
+    directory = snapshots_root(root) / _GENERATION
+    manifest = json.loads((directory / MANIFEST_NAME).read_text())
+    assert manifest["snapshot_schema_version"] == 2
+    assert SCOPE_NAME in manifest["files"]
+    scope = pq.read_table(directory / SCOPE_NAME).to_pylist()
+    assert {(r["feature_id"], r["type_slug"]) for r in scope} == {
+        (str(region.id), "region"),
+        (str(cells[0].id), "grid_cell"),
+        (str(cells[1].id), "grid_cell"),
+    }
+
+
+@pytest.mark.integration
+def test_no_analysis_region_means_no_scope_file(
+    project_backend: Any, tmp_path: Path
+) -> None:
+    _seed(project_backend)
+    root = tmp_path / "artifacts"
+    _build(project_backend, root, "results")
+    directory = snapshots_root(root) / _GENERATION
+    assert not (directory / SCOPE_NAME).exists()
+    assert (
+        SCOPE_NAME not in json.loads((directory / MANIFEST_NAME).read_text())["files"]
+    )
 
 
 @pytest.mark.integration

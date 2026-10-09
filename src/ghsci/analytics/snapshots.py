@@ -28,6 +28,7 @@ from ghsci.spatial.snapshots import (
     MANIFEST_NAME,
     OBSERVATIONS_NAME,
     RESULTS_NAME,
+    SCOPE_NAME,
     SNAPSHOT_SCHEMA_VERSION,
     snapshots_root,
 )
@@ -58,13 +59,14 @@ class GenerationSnapshot:
 
     @property
     def layers(self) -> tuple[str, ...]:
-        """Layer slugs this snapshot carries, excluding the long tables."""
+        """Layer slugs this snapshot carries, excluding the long tables and
+        the reporting scope."""
         return tuple(
             sorted(
                 name.removesuffix(".parquet")
                 for name in self.manifest.get("files", {})
                 if name.endswith(".parquet")
-                and name not in (OBSERVATIONS_NAME, RESULTS_NAME)
+                and name not in (OBSERVATIONS_NAME, RESULTS_NAME, SCOPE_NAME)
             )
         )
 
@@ -84,7 +86,8 @@ class GenerationSnapshot:
         """A DuckDB connection with one view per file in this snapshot.
 
         Views are named for the file: ``grid_cell``, ``observations``,
-        ``indicator_results``. Geometry columns arrive typed as ``GEOMETRY``
+        ``indicator_results``, and ``scope`` (version 2+: the analysis region
+        and the grid cells a report covers). Geometry columns arrive typed as ``GEOMETRY``
         (the files carry GeoParquet metadata), so spatial functions work
         without a conversion step.
         """

@@ -27,6 +27,13 @@ Shape, and the reasons for it:
 * **``network`` is referenced, not copied.** Its geometry already lives in an
   immutable, content-addressed GeoParquet artifact; duplicating it per
   generation would multiply the largest file in the project for nothing.
+* **The reporting scope is its own small file.** ``scope.parquet`` lists the
+  unbuffered analysis region and the grid cells inside it (the features every
+  public result surface reports on, ``indicators.reporting_scope``). The layers
+  carry the buffer too, because indicators compute over it; a reader that
+  reports, like the report phase, needs the scope without the database. It is
+  written with the results, since that pass always rewrites, and absent for a
+  project without an explicit analysis region.
 * **The manifest is authoritative, and written last.** Its presence is the
   signal that a snapshot is complete: any failure aborts the pass without
   writing one, so a partial directory can never be mistaken for a snapshot.
@@ -53,11 +60,15 @@ from ghsci.storage.interfaces.file_asset import FileAssetRow
 _log = logging.getLogger("ghsci.spatial.snapshots")
 
 #: Bumped when the on-disk shape changes in a way a reader must notice.
-SNAPSHOT_SCHEMA_VERSION = 1
+#: 2: ``scope.parquet``.
+SNAPSHOT_SCHEMA_VERSION = 2
 
 MANIFEST_NAME = "manifest.json"
 OBSERVATIONS_NAME = "observations.parquet"
 RESULTS_NAME = "indicator_results.parquet"
+SCOPE_NAME = "scope.parquet"
+#: The grains ``scope.parquet`` lists.
+SCOPE_GRAINS = ("region", "grid_cell")
 
 SnapshotPhase = Literal["geometry", "results"]
 
@@ -169,6 +180,28 @@ def _write(directory: Path, name: str, export: Any) -> dict[str, Any]:
     }
 
 
+def _scope_table(project_backend: ProjectBackend) -> Any:
+    """The reporting scope as a table (``feature_id``, ``type_slug``), or None
+    when the project has no explicit analysis region (then no scope is
+    narrower than the layers)."""
+    import pyarrow as pa
+
+    # Deferred: ghsci.indicators imports the storage adapters, which import
+    # this module.
+    from ghsci.indicators.reporting_scope import reporting_scope_feature_ids
+
+    ids: list[str] = []
+    grains: list[str] = []
+    for grain in SCOPE_GRAINS:
+        scope = reporting_scope_feature_ids(project_backend, grain)
+        if scope is None:
+            return None
+        members = sorted(str(feature_id) for feature_id in scope)
+        ids += members
+        grains += [grain] * len(members)
+    return pa.table({"feature_id": ids, "type_slug": grains})
+
+
 def _network_reference(project_backend: ProjectBackend) -> dict[str, Any] | None:
     """The network sentinel's artifact pointers, or None if it has none."""
     features = project_backend.feature.list_current_features(
@@ -255,6 +288,13 @@ def materialize_generation_snapshots(
                 )
             ),
         )
+        scope = _scope_table(project_backend)
+        if scope is not None:
+            import pyarrow.parquet as pq
+
+            files[SCOPE_NAME] = _write(
+                generation_dir, SCOPE_NAME, lambda staged: pq.write_table(scope, staged)
+            )
 
     manifest = {
         "snapshot_schema_version": SNAPSHOT_SCHEMA_VERSION,
@@ -317,6 +357,8 @@ __all__ = [
     "MANIFEST_NAME",
     "OBSERVATIONS_NAME",
     "RESULTS_NAME",
+    "SCOPE_GRAINS",
+    "SCOPE_NAME",
     "SNAPSHOT_SCHEMA_VERSION",
     "SnapshotLayerSpec",
     "SnapshotPhase",
