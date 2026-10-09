@@ -260,8 +260,25 @@ class MethodologyPolicy:
     more than 5 mm), one line dropped and one two-part terminal split in two. Legacy
     parity only.
 
-    Read by the resolver, which hands it to the POI loader as ``osm_model``;
-    ``legacy_v4_16`` sets it to ``"legacy"``."""
+    The same model makes the areas of open space: a multipolygon is one polygon per
+    outer ring with its own flags, the tags osm2pgsql leaves empty (``playground``,
+    ``golf``, ``river``, ...) are never seen, the minimum bounding circle behind
+    roundness and diameter is PostGIS's 192-sided polygon, and a polygon the exclusion
+    mask cut into several parts is lost from the areas. Each polygon's exterior ring
+    is ordered as osm2pgsql orders it (counter-clockwise from its westernmost vertex)
+    and the mask is subtracted only from polygons that truly intersect it, so the 20 m
+    entry points of an area begin where legacy's begin.
+
+    Read by the resolver, which hands it to the POI and open-space loaders as
+    ``osm_model``; ``legacy_v4_16`` sets it to ``"legacy"``."""
+    large_open_space_strict: bool
+    """Whether an area of open space counts as large only when it is MORE than
+    1.5 ha of public open space (legacy's ``a.aos_ha_public > 1.5``) rather than at
+    least that. Legacy parity only: it moves an area of exactly 1.5 ha, and Las
+    Palmas has none.
+
+    Read by the destination predicate (``_matches_predicate``);
+    ``legacy_v4_16`` sets it."""
 
 
 _POLICIES: dict[str, MethodologyPolicy] = {
@@ -290,6 +307,7 @@ _POLICIES: dict[str, MethodologyPolicy] = {
         snap_to_self_loops=False,
         destination_leg_cap_m=None,
         destination_osm_model="ghsci",
+        large_open_space_strict=False,
     ),
     "v1": MethodologyPolicy(
         version="v1",
@@ -331,6 +349,7 @@ _POLICIES: dict[str, MethodologyPolicy] = {
         snap_to_self_loops=False,
         destination_leg_cap_m=None,
         destination_osm_model="ghsci",
+        large_open_space_strict=False,
     ),
     # Legacy GHSCI 4.16, built from legacy_v0 one measured rule at a time (see the
     # module docstring). Aligned so far: the region's population counts border
@@ -367,6 +386,7 @@ _POLICIES: dict[str, MethodologyPolicy] = {
         snap_to_self_loops=True,
         destination_leg_cap_m=500.0,
         destination_osm_model="legacy",
+        large_open_space_strict=True,
     ),
 }
 

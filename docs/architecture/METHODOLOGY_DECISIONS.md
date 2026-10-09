@@ -984,3 +984,75 @@ as shipped with default `poi` settings, against legacy's `destinations` table fr
 **What would change our mind.** Dropping legacy parity would remove the reason for the rule. A comparison
 showing that dropping lines or splitting rings loses real destinations in the cities this method is used
 for would argue for keeping them in a reviewed method (`v1`), never in `legacy_v4_16`.
+
+## Areas of open space are made from OSM the way legacy's import presents it
+
+**What we do.** The same methodology field, `destination_osm_model` (`"ghsci"` in `legacy_v0` and `v1`,
+`"legacy"` in `legacy_v4_16`), now also tells the open-space loader how to read OSM, and a second field,
+`large_open_space_strict`, changes one comparison. The definition of an area of open space (the tag rules, the
+exclusion mask, the `linear_feature` and `acceptable_linear_feature` rules, `within_public`, the 0.001 ha floor) is
+byte for byte legacy's in both models; what differs is the polygons it is applied to and a few numbers:
+- osm2pgsql writes a multipolygon with several outer rings as one row per ring, so each ring has its own flags,
+  and the mask is subtracted from each ring on its own. The `legacy` model does the same and numbers the
+  rings in the reference (`open_space_relation_9_part0`, `_part1`).
+- osm2pgsql fills only the columns of its default style; legacy's `_02` then adds an empty column for each key of
+  its open-space definition. So 14 keys are never seen (`golf`, `playground`, `river`, ...): a park tagged
+  `golf=*` is still public in legacy. The list is the one the destinations already use (`_osm_import.py`).
+- Roundness and the 800 m diameter limit come from `ST_MinimumBoundingCircle`, whose polygon has 192 sides and
+  an area 1.0000893 times the true circle's. A rectangle at roundness 0.2500 is linear in legacy (0.24998) and not
+  in ghsci's own model (0.2516). The `legacy` model uses the 192-gon (`192 r^2 tan(pi/192)`).
+- Clusters are `ST_ClusterWithin(geom, .001)`: polygons within 1 mm, not only touching ones.
+- A polygon the exclusion mask cut into several parts clusters with its neighbours but is then lost from the
+  area: legacy joins the cluster's pieces back to `open_space` on identical geometry (`USING(geom)`), which a
+  multi-part row never has. The `legacy` model does the same.
+- osm2pgsql writes every exterior ring counter-clockwise from its westernmost vertex (lowest longitude, then
+  latitude), and legacy rewrites a row with `ST_Difference` only where it `ST_Intersects` the mask. The
+  `legacy` model orders the rings that way before reprojecting and subtracts the mask only from polygons that
+  truly intersect it. This matters because the 20 m entry points of an area start at the first vertex of its
+  exterior ring: a different ring start moves every point by up to 10 m.
+- Large open space is `aos_ha_public > 1.5`, more than 1.5 ha, where ghsci's own rule is at least 1.5
+  (`large_open_space_strict`). Las Palmas has no area of exactly 1.5 ha (decision D9 of the parity plan).
+
+Each is an ordinary methodology consequence; nothing refuses or warns about another value, and "Restore default
+settings" resets it. The loader takes the model as `osm_model` (left out of its stored parameters while `ghsci`,
+so the fingerprints of other projects do not move).
+
+**Why.** The distance to the nearest park is measured from the points on the boundary of an area of open space.
+With ghsci's own model 31 % of the sample points had legacy's distance to the nearest public open space, because
+the entry points began elsewhere on the ring and legacy's multi-ring and cluster rules built different areas.
+
+**The alternative.** Keep ghsci's polygons: one per OSM element, every tag, true circles, touching-only clusters,
+every part of a cut polygon, rings in the order the data arrive. These are easier to defend as a method (a cut
+park is still a park) and a reviewed method (`v1`) would keep them; the parity version exists to say what legacy
+says.
+
+**Evidence.** Las Palmas 2025 under `legacy_v4_16`, the whole workflow through the resolver and the loader as
+shipped (`harness/s1_6_gate.sh`, report `log/S1.6/pr11`), against legacy's `open_space`, `aos_public` and
+`aos_nodes` from its reference run:
+- on legacy's own 5,348 `open_space` rows the legacy model reproduces every flag (0 differences on 5 flags),
+  roundness and diameter to 1e-9 relative, the 760 public areas with equal public area, and the union of all
+  areas with a symmetric difference of 0 (`harness/s1_6_open_space.py`);
+- through the pipeline: 760 areas and legacy's 760; 757 have a twin with the same outline (Hausdorff distance at
+  most 1.4 mm, the 4326 round trip) and public area within 1e-6; the same number of ring points in all 757;
+- of the three without a twin, two (AOS 383 and 3289) lie within 100 m of the edge of the buffered region, where
+  legacy's `osmconvert` cut the OSM extract and ghsci's PBF is whole: five elements differ there (relation 9382235
+  and ways 365055830, 53007443, 946946451, 221796915). Given legacy's own geometry for those five, both have a
+  twin. The third (AOS 1081) is a cluster of 23 polygons that ghsci splits in two; the polygons differ from legacy's
+  by less than 5 mm (the 4326 round trip) and given legacy's own geometry for its 23 elements it has a twin
+  (`explore/aos_fix5.py`), so it is coordinate noise acting on a containment or clustering test. Total public area 209.907 ha against 209.581 ha, the difference being those rim areas;
+- entry points: 6,436 of 8,414 ring points within 5 mm of legacy's (from 1,081 before the ring order), and, of the
+  areas made of one polygon, 591 of 596 have every point there. The areas made of several polygons have 68 of 161:
+  the start of a union's ring is set by GEOS, and legacy's PostGIS ran GEOS 3.9.0's overlay where shapely has
+  GEOS 3.13's OverlayNG. Same vertices and direction in 167 of 167 rings, same first vertex in 99. Not reachable
+  without the old overlay;
+- distances: the share of sample points whose distance to the nearest public open space (any) equals legacy's goes
+  from 31.3 % (7,033 of 22,444) to **83.6 %** (18,786 of 22,458), and the origins whose presence of a distance
+  differs from legacy's from 131 to 0. The other four distances are unchanged;
+- 6 indicators moved, all in the distance family; `legacy_v0` and `v1` are byte for byte what they were, with
+  the same results.
+
+**What would change our mind.** Dropping legacy parity would remove the reason for the rule. A comparison showing
+that losing a cut park from the area, or counting a 1.5 ha park as not large, misrepresents a city this method is
+used for would argue for keeping ghsci's rules in a reviewed method (`v1`), never in `legacy_v4_16`. Reproducing the
+union ring start would need legacy's overlay, so the 16 % of open-space distances that still differ stay a documented
+floor.

@@ -566,6 +566,13 @@ def _shape_osm_chain(
         **project_config.open_space.model_dump(mode="json"),
         "feature_type_id": str(ft["open_space"]),
         "region_record_ref": acquisition_region_record_ref,
+        # Areas of open space made from OSM the way legacy's import presents it, only
+        # under a methodology that asks, so every other project's params stay as they were.
+        **(
+            {"osm_model": policy.destination_osm_model}
+            if policy.destination_osm_model != "ghsci"
+            else {}
+        ),
         "metric_crs": (
             project_config.metric_crs.id
             if project_config.metric_crs is not None

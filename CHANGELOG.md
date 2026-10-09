@@ -191,6 +191,14 @@ Add the line on the day the build ships, not later.
   destinations, every one within 1.4 mm of legacy's; the distance to the nearest shop,
   market or stop then equals legacy's for 99.7 to 99.8 % of the sample points (from 85
   to 99 %).
+  Its ninth rule: areas of open space are made from OSM the way legacy's import presents
+  it. A park drawn as a multipolygon is one area per outer ring; the ring of each area is
+  ordered as legacy's import orders it, so the 20 m entry points along its edge fall where
+  legacy's fall; roundness and the 800 m limit use PostGIS's bounding circle; areas within
+  1 mm of each other join; a park the exclusion mask cut into pieces is lost from its area,
+  as in legacy; and an area is large when it is more than 1.5 ha, not at least 1.5. On Las
+  Palmas the distance to the nearest public open space equals legacy's for 83.6 % of the
+  sample points (from 31.3 %), and no sample point has a distance where legacy has none.
   The grid chosen in Settings › Aggregation decides the version. Existing projects are
   unchanged; a project on it rebuilds its street network on its next run.
 

@@ -223,7 +223,9 @@
 				distances in whole metres. The walk to the nearest park, shop or stop is measured as legacy
 				GHSCI measures it: at most 500 m along the streets, in whole metres. Shops, stops and
 				restaurants are placed as legacy GHSCI places them: the centre of a building, not a point
-				inside it. A very large region is refused for now: choose another grid for it.
+				inside it. Parks and gardens are read from OpenStreetMap as legacy GHSCI reads them: a park
+				drawn in several pieces counts piece by piece, and a space is large when it is over 1.5
+				hectares. A very large region is refused for now: choose another grid for it.
 			{:else if method === 'legacy_v0'}
 				This project uses the GHSCI method: exact population counts (a grid cell cut by the edge of
 				your study area counts only the people living inside it), and GHSCI's own street network and

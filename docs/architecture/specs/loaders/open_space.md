@@ -11,7 +11,7 @@ produces_relationship_kinds: []
 produces_observation_keys: []
 parameters_model: OpenSpaceLoaderParams
 parameters_fields:
-  [feature_type_id, metric_crs, region_record_ref, source_record_ref_prefix, threshold]
+  [feature_type_id, metric_crs, osm_model, region_record_ref, source_record_ref_prefix, threshold]
 expectation_set: OpenSpaceExpectations
 expectation_fields:
   [expected_min_features, expected_min_observations, expected_min_relationships]
@@ -49,6 +49,7 @@ only for the upstream parquet read and AOI clip.
 | `feature_type_id` | `str` | — | always | The pre-registered `feature_type.id` for the `open_space` feature type (`geometry_family="polygon"`), stamped on every emitted feature row. |
 | `region_record_ref` | `str` | `project_region` | — | Source-record-ref of the upstream region feature read as the AOI clip. |
 | `metric_crs` | `str \| None` | `None` | — | Projected (metric) CRS for the legacy geometry math (areas in ha, the 800 m / 50 m / 0.4 ha / 1.5 ha thresholds, clustering). `None` auto-picks the region's local UTM zone. Must be projected and cover the region — validated via `assert_crs_covers`. |
+| `osm_model` | `Literal["ghsci","legacy"]` | `ghsci` | — | How OSM becomes areas of open space. `ghsci`: each OSM element is one polygon with every tag it carries. `legacy`: as legacy GHSCI's osm2pgsql import presents OSM to `_06`: a multipolygon is one polygon per outer ring (`_part0`, `_part1`, … after the representative element in the `source_record_ref` when there are several), each with its own flags; tags osm2pgsql leaves empty are never seen (`playground`, `golf`, `river`, …); roundness and diameter use PostGIS's 192-sided bounding circle; clusters join polygons within 1 mm; a polygon the exclusion mask left in several parts takes part in the clustering but is lost from the area; and every exterior ring runs counter-clockwise from its westernmost vertex, with the mask overlay applied only to polygons that truly intersect it, so the 20 m entry points of a single-polygon area begin where legacy's do. Resolver-owned from the methodology (`destination_osm_model`); left out of the dump while `ghsci`. |
 | `source_record_ref_prefix` | `str` | `open_space` | — | Prefix for synthesized `source_record_ref` values — the representative OSM element (`<type>_<id>`) of each AOS is appended. |
 | `threshold` | `Threshold` | `{enabled:false}` | — | Minimum public area (hectares) filter on the stamped `area_ha`, applied in the ingestion **Filter phase**. Off by default (every detected open space kept); advanced setting. |
 
@@ -89,6 +90,29 @@ The single `derive` step:
     representative member, the full AOS geometry reprojected to EPSG:4326, and
     `attributes_json = {area_ha: <public area ha>, num_osm_elements: <n>}`.
     Return a `CuratedWriteBatch` with the collected features.
+
+Under `osm_model: legacy` the same steps run on what legacy's osm2pgsql import
+would have written, in this order:
+
+- each polygon's exterior ring is put in osm2pgsql's order: counter-clockwise,
+  starting at its westernmost vertex (lowest longitude, then latitude), in
+  EPSG:4326, before reprojection (`_osm2pgsql_ring_order`);
+- tags osm2pgsql leaves empty are dropped and a multipolygon is split into one
+  polygon per outer ring (`_part<N>` in the `source_record_ref` when there are
+  several);
+- the exclusion mask is subtracted only from polygons that truly intersect it
+  (legacy's `WHERE ST_Intersects`); an overlay on any other polygon would
+  reorder its ring and move the entry points derived from it;
+- roundness and diameter use PostGIS's 192-sided bounding circle, clusters join
+  polygons within 1 mm, and a polygon cut into several parts by the mask clusters
+  with its neighbours but is dropped from the area (legacy's join on identical
+  geometry never finds it).
+
+What is not reproduced: the start of the ring of an area made of several
+polygons, which GEOS sets (legacy's PostGIS ran GEOS 3.9.0's overlay, shapely
+GEOS 3.13's OverlayNG; same vertices and direction, a different first vertex in
+about 40 % of rings), and the ways legacy's `osmconvert` extract cut at the edge
+of the buffered region.
 
 Only **public** AOS are emitted: the accessibility chain consumes only public
 open space, and legacy's `aos_public` filter (`aos_ha_public > 0.001`) means
