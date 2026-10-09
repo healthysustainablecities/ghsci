@@ -39,7 +39,9 @@ and creates the same coupling the legacy conftest had.
 # marker that contradicts the directory is a collection ERROR rather than a
 # silent skip. Orthogonal markers (network, slow, sweep, asyncio) are untouched.
 
+import logging  # noqa: E402
 import pathlib  # noqa: E402
+from collections.abc import Iterator  # noqa: E402
 
 import pytest  # noqa: E402
 
@@ -182,3 +184,46 @@ def _isolate_from_any_local_deployment() -> None:
 
 
 _isolate_from_any_local_deployment()
+
+
+# --- a failing logging handler fails the run ---------------------------------
+#
+# A handler that raises never fails anything: ``logging.Handler.handleError``
+# prints ``--- Logging error ---`` and a traceback to stderr, and the program
+# carries on. Pytest captures that print with the test that was running — unless
+# a background thread logs between tests, while capture is suspended, and it
+# lands among the progress dots of a run that reports every test passed. That is
+# how a root handler bound to a test's closed ``capsys`` stream (see
+# ``ghsci.observability._StderrHandler``) went unnoticed: 26 to 52 such errors
+# per e2e run, visible only now and then.
+#
+# So every call is recorded, still printed, and fails the session — of each xdist
+# worker — at its end, naming the logger, the thread and the test it hit.
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _logging_errors_fail_the_run() -> Iterator[None]:
+    import os
+    import sys
+    import threading
+
+    failures: list[str] = []
+    print_logging_error = logging.Handler.handleError
+
+    def record_logging_error(
+        handler: logging.Handler, record: logging.LogRecord
+    ) -> None:
+        failures.append(
+            f"{record.name} on {threading.current_thread().name} during "
+            f"{os.environ.get('PYTEST_CURRENT_TEST', 'no test')}: "
+            f"{sys.exc_info()[1]!r} in {handler!r}"
+        )
+        print_logging_error(handler, record)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(logging.Handler, "handleError", record_logging_error)
+        yield
+    assert not failures, (
+        f"{len(failures)} logging handler error(s) (--- Logging error ---):\n  "
+        + "\n  ".join(failures)
+    )
