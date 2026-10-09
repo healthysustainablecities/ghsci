@@ -161,6 +161,15 @@ Add the line on the day the build ships, not later.
   distances equal legacy's, from almost none before. A distance is now a whole number
   of metres, and an origin with no destination within a 500 m walk has none (before,
   up to 1,500 m).
+  Its eighth rule: destinations are made from OSM the way legacy's import presents it.
+  An area (a market hall, a station building) is placed at the centroid of its outline,
+  not at a point on its surface; a multi-part area is one destination per part; a line
+  drawn for a platform is not a destination; and the destination setting "Duplicate
+  handling" now defaults to counting every matched element, as legacy does (Las Palmas:
+  1,170 public transport destinations, not 1,123). Las Palmas gives legacy's 2,768
+  destinations, every one within 1.4 mm of legacy's; the distance to the nearest shop,
+  market or stop then equals legacy's for 99.7 to 99.8 % of the sample points (from 85
+  to 99 %).
   The grid chosen in Settings › Aggregation decides the version. Existing projects are
   unchanged; a project on it rebuilds its street network on its next run.
 
