@@ -928,3 +928,59 @@ can be compared.
 **What would change our mind.** Dropping legacy parity would remove the reason for the rule. A
 reviewed method (`v1`) should keep the true distance and the total bound, and drop the cap
 differences.
+
+## Destinations are made from OSM the way legacy's import presents it
+
+**What we do.** The methodology field `destination_osm_model` is `"ghsci"` in `legacy_v0` and
+`v1` and `"legacy"` in `legacy_v4_16`, and the POI loader takes it as `osm_model`. The classifier,
+the tag rules and the categories are the same in both (all 36 conditions of legacy's definitions are
+byte for byte ghsci's); what differs is which elements there are and where their point is:
+- ghsci puts a point on the surface of each way or relation, clipped to the study area, one per
+  element, whatever its geometry. Legacy reads OSM into osm2pgsql's point and polygon tables, and
+  `_05` takes a node as it is and an area at `ST_Centroid` of its projected geometry
+  (`geom = ST_Transform(way, srid)`, so the centroid is taken in the project's metric CRS, of the whole
+  ring, not clipped). The `legacy` model does the same: centroid of the whole ring in the metric CRS.
+- Lines are not read: osm2pgsql's line table is never used.
+- osm2pgsql writes a multipolygon relation with several outer rings as one row per ring, so legacy has
+  one destination per ring; the `legacy` model makes one per ring too, and numbers them in the
+  reference (`..._part0`, `..._part1`), where a single ring or a node keeps its reference.
+- The `supermarket` key is not seen. osm2pgsql fills only the columns of its default style and keeps the
+  other tags in an hstore; legacy's `_02` then adds a column for each key of its open-space definition,
+  `supermarket` among them, which nothing fills, so a rule `supermarket IS NOT NULL` never matches. (No
+  element in Las Palmas carries that key, so this rule has no effect there; it is read from the code.)
+
+The project setting `poi.conflation` now defaults to `none`, as legacy has no de-duplication; `evidence`
+(merging only provable same-venue twins) stays one click away and is still the loader's own default.
+Each is an ordinary setting, "Restore default settings" resets it, and nothing refuses or warns about
+another value.
+
+**Why.** The distance to the nearest shop, stop or restaurant is measured from the point, and a polygon's
+point on the surface can be 16 m from its centroid. Legacy's ids also count: 1,123 public transport
+destinations with the evidence conflation against legacy's 1,170.
+
+**The alternative.** Keep a point on the surface, lines and one point per relation. A point on the surface
+always lies in the building, which a centroid of an L-shaped or ring-shaped building need not, and a
+platform drawn as a line is a real stop. A reviewed method would keep all of that; legacy does none of it,
+and the parity version exists to say what legacy says.
+
+**Evidence.** Las Palmas 2025 under `legacy_v4_16`, the whole workflow through the resolver and the loader
+as shipped with default `poi` settings, against legacy's `destinations` table from its reference run
+(`harness/s1_5_destinations.py` and `harness/s1_5_gate.sh`, report `log/S1.5/pr10`):
+- 2,768 destinations and legacy's 2,768, in the same 9 categories with the same counts, and no
+  (category, element) on one side only (before: one line, one extra and one missing ring, and the
+  relation ids read with a sign);
+- every destination within 1.4 mm of legacy's, 2,660 of them within 1e-6 m. Of the 108 farther than that,
+  all are areas: ghsci stores EPSG:4326 and the projection round trip is about 1.4 mm. Measured on the 105
+  area destinations, the centroid in the metric CRS is within 2.4e-9 m of legacy's on all 105; a point on
+  the surface is within 1e-5 m on 4 of them, with a worst case of 16.5 m;
+- through the distance rules of the previous section, the share of origins whose distance equals legacy's
+  goes from 88 % to 99.8 % for convenience (17,852 of 17,880), from 85 % to 99.8 % for fresh food
+  (17,489 of 17,522) and from 99.4 % to 99.7 % for OSM public transport (25,389 of 25,464); the origins
+  whose presence of a distance differs from legacy's go to zero. GTFS stops (24,890 of 24,950, S1.7) and
+  open space (7,033 of 22,444, S1.6) are unchanged;
+- only the indicators that read destinations moved (16); `legacy_v0` and `v1` are byte for byte what they
+  were, with the same results.
+
+**What would change our mind.** Dropping legacy parity would remove the reason for the rule. A comparison
+showing that dropping lines or splitting rings loses real destinations in the cities this method is used
+for would argue for keeping them in a reviewed method (`v1`), never in `legacy_v4_16`.

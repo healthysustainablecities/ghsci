@@ -143,6 +143,7 @@ def test_legacy_v4_16_is_legacy_v0_plus_the_rules_aligned_so_far() -> None:
         "origin_open_space_surface": "all_areas",
         "snap_to_self_loops": True,
         "destination_leg_cap_m": 500.0,
+        "destination_osm_model": "legacy",
     }
     assert resolve_methodology("v1").population_border_cells == "share"
     # ghsci's own street-network build and intersection rule in every other version.
@@ -161,6 +162,7 @@ def test_legacy_v4_16_is_legacy_v0_plus_the_rules_aligned_so_far() -> None:
         assert policy.origin_open_space_surface == "public"
         assert policy.snap_to_self_loops is False
         assert policy.destination_leg_cap_m is None
+        assert policy.destination_osm_model == "ghsci"
 
 
 def test_trunk_origins_are_excluded_only_where_the_network_records_highways() -> None:

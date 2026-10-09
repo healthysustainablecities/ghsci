@@ -246,6 +246,22 @@ class MethodologyPolicy:
 
     Read by the nearest-destination search (``nearest_destination_distances``);
     ``legacy_v4_16`` sets it to 500."""
+    destination_osm_model: Literal["ghsci", "legacy"]
+    """How a destination (a shop, a transit stop, a restaurant) is made from an OSM
+    element.
+
+    ``"ghsci"``: a node as it is; a way or relation as a point on its surface, clipped
+    to the study area, one per element, whatever its geometry (a platform drawn as a
+    line included). ``"legacy"``: as legacy GHSCI's osm2pgsql import presents OSM to
+    ``_05``: only nodes and areas; an area split into its outer rings, one destination
+    per ring, each at the CENTROID of the whole ring in the project's metric CRS; and a
+    ``supermarket`` tag never seen (osm2pgsql does not import it). In Las Palmas this is
+    105 polygon destinations moved by a median of 1.9 m and up to 127 m (89 of them by
+    more than 5 mm), one line dropped and one two-part terminal split in two. Legacy
+    parity only.
+
+    Read by the resolver, which hands it to the POI loader as ``osm_model``;
+    ``legacy_v4_16`` sets it to ``"legacy"``."""
 
 
 _POLICIES: dict[str, MethodologyPolicy] = {
@@ -273,6 +289,7 @@ _POLICIES: dict[str, MethodologyPolicy] = {
         origin_open_space_surface="public",
         snap_to_self_loops=False,
         destination_leg_cap_m=None,
+        destination_osm_model="ghsci",
     ),
     "v1": MethodologyPolicy(
         version="v1",
@@ -313,6 +330,7 @@ _POLICIES: dict[str, MethodologyPolicy] = {
         origin_open_space_surface="public",
         snap_to_self_loops=False,
         destination_leg_cap_m=None,
+        destination_osm_model="ghsci",
     ),
     # Legacy GHSCI 4.16, built from legacy_v0 one measured rule at a time (see the
     # module docstring). Aligned so far: the region's population counts border
@@ -348,6 +366,7 @@ _POLICIES: dict[str, MethodologyPolicy] = {
         origin_open_space_surface="all_areas",
         snap_to_self_loops=True,
         destination_leg_cap_m=500.0,
+        destination_osm_model="legacy",
     ),
 }
 
