@@ -39,6 +39,11 @@ def open_running_data_preparation(plane: Any, project_id: Any) -> Any:
     """A running workflow with a running data-preparation phase — what
     ``executing_phase`` finds; registering the PHASE id with the supervisor is
     what flips ``project_db_locked`` to True."""
+    return open_running_phase(plane, project_id, "data_preparation")
+
+
+def open_running_phase(plane: Any, project_id: Any, phase_key: str) -> Any:
+    """A running workflow whose ``phase_key`` phase is the one executing."""
     from datetime import UTC, datetime
     from uuid import uuid4
 
@@ -56,7 +61,7 @@ def open_running_data_preparation(plane: Any, project_id: Any) -> Any:
             scenario_key="",
             scope="required",
             start_phase=None,
-            target_phase="data_preparation",
+            target_phase=phase_key,
             recompute_policy="if_changed",
             stop_after_phase=False,
             status="running",
@@ -74,9 +79,9 @@ def open_running_data_preparation(plane: Any, project_id: Any) -> Any:
     phase = PhaseRunRow(
         id=str(uuid4()),
         workflow_run_id=workflow.id,
-        phase_key="data_preparation",
+        phase_key=phase_key,
         phase_version=1,
-        position=100,
+        position=100 if phase_key == "data_preparation" else 200,
         status="running",
         created_at=now,
     )
@@ -84,7 +89,11 @@ def open_running_data_preparation(plane: Any, project_id: Any) -> Any:
     return phase
 
 
-__all__ = ["attach_workflow_plane", "open_running_data_preparation"]
+__all__ = [
+    "attach_workflow_plane",
+    "open_running_data_preparation",
+    "open_running_phase",
+]
 
 
 NOW = datetime(2026, 8, 9, 12, 0, tzinfo=UTC)

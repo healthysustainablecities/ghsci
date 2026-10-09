@@ -72,11 +72,15 @@ def _write(
     )
 
 
-def _build_generation(backend: Any, plane: Any, project_id: ProjectId) -> MapGeneration:
+def _build_generation(
+    backend: Any, plane: Any, project_id: ProjectId, *, input_fingerprint: str = "fp"
+) -> MapGeneration:
     """Mint a real, resolvable map generation: a config snapshot plus the
     published data-preparation output that produced it — exactly the chain
     ``resolve_current_map_generation`` reads. A ``?v=`` is honoured only when
-    it matches this, so tests that want an immutable tile must build one."""
+    it matches this, so tests that want an immutable tile must build one.
+    ``input_fingerprint`` is what the output was built from; pass the draft's
+    to have it read as current rather than stale."""
     from ghsci.storage.interfaces.workflow import (
         PhaseOutputRow,
         PhaseRunRow,
@@ -136,7 +140,7 @@ def _build_generation(backend: Any, plane: Any, project_id: ProjectId) -> MapGen
                 str(project_id), "", "data_preparation"
             ),
             phase_run_id=phase.id,
-            input_fingerprint="fp",
+            input_fingerprint=input_fingerprint,
             created_at=now,
         ),
         invalidates=[],
