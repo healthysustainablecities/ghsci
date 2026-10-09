@@ -17,7 +17,7 @@ from pathlib import Path
 from ghsci.settings import DeploymentConfig
 from ghsci.storage._migrations import MigrationError
 from ghsci.storage.sqlite.connection import open_connection
-from ghsci.storage.sqlite.migrations import MigrationRunner
+from ghsci.storage.sqlite.migrations import CONTROL_MIGRATIONS, MigrationRunner
 from ghsci.storage.sqlite.repositories import (
     SqliteCacheCatalogRepository,
     SqliteIncidentRepository,
@@ -30,10 +30,6 @@ from ghsci.storage.sqlite.repositories import (
     SqliteWorkflowRepository,
 )
 from ghsci.storage.sqlite.transaction import atomic
-
-# parents[2] is the ``ghsci`` package: this file is ghsci/storage/sqlite/backend.py.
-_PACKAGE_ROOT = Path(__file__).resolve().parents[2]
-CONTROL_MIGRATIONS = _PACKAGE_ROOT / "migrations" / "v1" / "control_sqlite"
 
 
 def default_control_db_path(deployment: DeploymentConfig) -> Path:
@@ -206,4 +202,4 @@ class SqliteControlPlane:
         close_connection(self._con)
 
 
-__all__ = ["CONTROL_MIGRATIONS", "SqliteControlPlane", "default_control_db_path"]
+__all__ = ["SqliteControlPlane", "default_control_db_path"]

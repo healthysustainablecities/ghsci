@@ -30,13 +30,17 @@ from ghsci.storage.sqlite._serde import (
     to_timestamp_text,
     to_uuid_text,
 )
-from ghsci.storage.sqlite.backend import CONTROL_MIGRATIONS, SqliteControlPlane
+from ghsci.storage.sqlite.backend import SqliteControlPlane
 from ghsci.storage.sqlite.connection import (
     close_connection,
     open_connection,
     open_in_memory,
 )
-from ghsci.storage.sqlite.migrations import MigrationRunner, split_statements
+from ghsci.storage.sqlite.migrations import (
+    CONTROL_MIGRATIONS,
+    MigrationRunner,
+    split_statements,
+)
 from ghsci.storage.sqlite.transaction import atomic, execute
 
 # Tier 2 runs as ``-m unit``; without the marker this module is collected by a

@@ -10,6 +10,11 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
+- Code tidy-up in the storage layer (the control-plane migrations directory is named in
+  one place; a stale comment). Results are unchanged, but every project's data
+  preparation and indicators re-run once after this deploy, since the storage code
+  they fingerprint changed.
+
 - The orchestrator no longer builds run and task events that nothing received (the
   live progress stream they were for was removed long ago; progress is polled from the
   run's own status). The worker also stops reading each task back from the database

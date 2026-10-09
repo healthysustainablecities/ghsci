@@ -36,7 +36,8 @@ from ghsci.api.layer_registry import LAYER_REGISTRY
 from ghsci.settings.deployment import DeploymentConfig
 from ghsci.storage.ids import ProjectId
 from ghsci.storage.interfaces.backend import GlobalBackend, ProjectBackend
-from ghsci.storage.sqlite.backend import CONTROL_MIGRATIONS, default_control_db_path
+from ghsci.storage.sqlite.backend import default_control_db_path
+from ghsci.storage.sqlite.migrations import CONTROL_MIGRATIONS
 from ghsci.uploads import user_uploads_root
 
 _log = logging.getLogger("ghsci.api.maintenance")

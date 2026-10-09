@@ -35,6 +35,12 @@ from ghsci.storage._migrations import (
 from ghsci.storage.sqlite._serde import to_timestamp_text
 from ghsci.storage.sqlite.transaction import atomic, serialization_lock
 
+# parents[2] is the ``ghsci`` package: this file is ghsci/storage/sqlite/migrations.py.
+CONTROL_MIGRATIONS = (
+    Path(__file__).resolve().parents[2] / "migrations" / "v1" / "control_sqlite"
+)
+"""The control plane's migrations, which the cache catalog shares."""
+
 _TRACK_TABLE_DDL = """
     CREATE TABLE IF NOT EXISTS _migration (
         id          TEXT NOT NULL PRIMARY KEY,
@@ -116,4 +122,4 @@ def split_statements(script: str) -> list[str]:
     return statements
 
 
-__all__ = ["MigrationRunner", "split_statements"]
+__all__ = ["CONTROL_MIGRATIONS", "MigrationRunner", "split_statements"]
