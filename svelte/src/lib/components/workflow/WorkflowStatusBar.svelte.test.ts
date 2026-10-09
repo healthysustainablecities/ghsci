@@ -52,9 +52,9 @@ const phases = [
 test('a settled phase reports its output, not its run', async () => {
 	const screen = await render(WorkflowStatusTestHarness, { phases: [phases[0]] });
 	await expect.element(screen.getByText('Up to date')).toBeInTheDocument();
-	// "Complete" belongs to the task tier now — a run finishing is a different
+	// "Completed" belongs to the task tier — a run finishing is a different
 	// fact from an artefact being usable, and one word for both is the bug.
-	expect(screen.getByText('Complete').query()).toBeNull();
+	expect(screen.getByText('Completed').query()).toBeNull();
 	expect(screen.getByText('current').query()).toBeNull();
 });
 
@@ -79,7 +79,7 @@ test('shows compact active-phase progress and opens reusable details', async () 
 	const screen = await render(WorkflowStatusTestHarness, { phases });
 
 	const bar = screen.getByTestId('workflow-status-bar');
-	await expect.element(bar.getByText('3/10')).toBeInTheDocument();
+	await expect.element(bar.getByText('3 of 10')).toBeInTheDocument();
 	await expect
 		.element(bar.getByRole('progressbar', { name: 'Compute indicators overall phase progress' }))
 		.toHaveAttribute('aria-valuenow', '30');
@@ -162,7 +162,7 @@ test('the executing phase spins and shows how long it has been running', async (
 	const screen = await render(WorkflowStatusTestHarness, {
 		phases: [{ ...phases[1], startedAt: new Date(Date.now() - 92_000).toISOString() }]
 	});
-	await expect.element(screen.getByText('1:32')).toBeInTheDocument();
+	await expect.element(screen.getByText('1m 32s')).toBeInTheDocument();
 	expect(document.querySelectorAll('.animate-spin')).toHaveLength(1);
 });
 
@@ -171,8 +171,8 @@ test('the executing phase spins and shows how long it has been running', async (
 // on every reload of a run already an hour in.
 test('a phase with no server start instant shows no timer', async () => {
 	const screen = await render(WorkflowStatusTestHarness, { phases: [phases[1]] });
-	await expect.element(screen.getByText('3/10')).toBeInTheDocument();
-	expect(screen.getByText(/^\d+:\d\d$/).query()).toBeNull();
+	await expect.element(screen.getByText('3 of 10')).toBeInTheDocument();
+	expect(screen.getByText(/^(\d+m )?\d+s$/).query()).toBeNull();
 });
 
 // What a task row owes the user watching a half-hour data preparation: how long
@@ -206,8 +206,8 @@ test('a task row reports its duration, and its attempt only on a retry', async (
 
 	await screen.getByRole('button', { name: 'Details' }).click();
 	const details = screen.getByTestId('workflow-inspector');
-	await expect.element(details.getByText('Running · 0:45 · Attempt 2')).toBeInTheDocument();
-	await expect.element(details.getByText('Complete · 0:12')).toBeInTheDocument();
+	await expect.element(details.getByText('45s · attempt 2')).toBeInTheDocument();
+	await expect.element(details.getByText('12s', { exact: true })).toBeInTheDocument();
 });
 
 // A task row says what this task is doing and how long it has taken. Everything
@@ -234,7 +234,7 @@ test('a task row says its status and its duration, and nothing else', async () =
 
 	await screen.getByRole('button', { name: 'Details' }).click();
 	const details = screen.getByTestId('workflow-inspector');
-	await expect.element(details.getByText('Stopped · 0:04')).toBeInTheDocument();
+	await expect.element(details.getByText('Stopped · 4s')).toBeInTheDocument();
 	expect(details.getByText(/Optional|stop the run/).query()).toBeNull();
 });
 
@@ -252,7 +252,7 @@ test('a settled phase trails its total run time in the bar', async () => {
 	});
 
 	const bar = screen.getByTestId('workflow-status-bar');
-	await expect.element(bar.getByText('4:32')).toBeInTheDocument();
+	await expect.element(bar.getByText('4m 32s')).toBeInTheDocument();
 });
 
 // The phase's own total. Its task rows carried durations, but adding eight of
@@ -270,7 +270,7 @@ test('a settled phase reports how long it took', async () => {
 
 	await screen.getByRole('button', { name: 'Details' }).click();
 	const details = screen.getByTestId('workflow-inspector');
-	await expect.element(details.getByText('4 of 4 tasks completed · 4:32')).toBeInTheDocument();
+	await expect.element(details.getByText('4 of 4 tasks completed · 4m 32s')).toBeInTheDocument();
 });
 
 // The raw error is for an operator: the status already says the step stopped and
@@ -337,7 +337,7 @@ test("a phase's own error shows, collapsed, when no task carries one", async () 
 	await expect.element(details.getByText('The run was refused before any step ran.')).toBeVisible();
 });
 
-test('a step waiting on a download shows how much has arrived', async () => {
+test('data preparation lists its sources apart from its processing steps', async () => {
 	const screen = await render(WorkflowStatusTestHarness, {
 		phases: [
 			{
@@ -345,11 +345,20 @@ test('a step waiting on a download shows how much has arrived', async () => {
 				label: 'Prepare data',
 				status: 'running',
 				tasks: [
+					{ key: 'region', label: 'Load boundary', status: 'succeeded', group: 'setup' },
 					{
-						key: 'loader:osm',
-						label: 'OpenStreetMap extract',
+						key: 'osm.download',
+						label: 'OpenStreetMap',
 						status: 'running',
+						group: 'sources',
 						download: { bytesDone: 120_400_000, bytesTotal: 384_857_630 }
+					},
+					{
+						key: 'osm',
+						label: 'Prepare study area',
+						status: 'pending',
+						group: 'processing',
+						waitingOn: 'OpenStreetMap'
 					}
 				]
 			}
@@ -358,10 +367,12 @@ test('a step waiting on a download shows how much has arrived', async () => {
 
 	await screen.getByRole('button', { name: 'Details' }).click();
 	const details = screen.getByTestId('workflow-inspector');
-	await expect.element(details.getByText('Downloading', { exact: true })).toBeVisible();
-	await expect.element(details.getByText('120 of 385 MB')).toBeVisible();
-	await expect.element(details.getByText('31%')).toBeVisible();
+	const sources = details.getByRole('list', { name: 'Prepare data sources' });
+	await expect.element(sources.getByText('120 / 385 MB · 31%')).toBeVisible();
 	await expect
-		.element(details.getByRole('progressbar', { name: 'OpenStreetMap extract download' }))
+		.element(sources.getByRole('progressbar', { name: 'OpenStreetMap download' }))
 		.toHaveAttribute('aria-valuenow', '31');
+	const processing = details.getByRole('list', { name: 'Prepare data processing' });
+	await expect.element(processing.getByText('Waiting on OpenStreetMap')).toBeVisible();
+	await expect.element(details.getByText('Setup')).toBeVisible();
 });

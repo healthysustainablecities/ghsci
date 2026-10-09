@@ -12,7 +12,7 @@
 // the run-status space to get a word at all — that was `settledPhaseStatus`, a
 // third table whose only job was translation, and it is gone. Each caller now
 // labels the axis it actually holds. The axes deliberately keep different words
-// where they mean different things: a task that `succeeded` is "Complete" (an
+// where they mean different things: a task that `succeeded` is "Completed" (an
 // event finished), while an output that is `current` is "Up to date" (a property
 // that can later stop being true).
 import type { components } from '#lib/api/schema.js';
@@ -39,35 +39,62 @@ export function phaseActivity(phaseKey: string | null | undefined): string {
 	return PHASES[phaseKey as keyof typeof PHASES]?.active ?? '';
 }
 
-/** What a data-preparation task builds, keyed by the loader's integration role —
- *  the middle segment of a `provider.role.step|step` node_ref.
- *
- *  The inspector used to print the whole node_ref with its underscores swapped
- *  for spaces, so the panel read "OpenStreetMap.Osm.Raw Fetch|Standardize To Ge…"
- *  — the pipeline's addressing scheme, truncated. Provider and transformation
- *  steps are how the orchestrator finds the loader; the role is the only part
- *  that names the dataset the user is waiting for. */
-const DATASETS: Record<string, string> = {
-	gtfs: 'Transit schedules',
-	network: 'Street network',
-	open_space: 'Open space',
-	osm: 'OpenStreetMap extract',
-	poi: 'Points of interest',
-	population: 'Population',
-	raster_grid: 'Population grid',
-	region: 'Study region',
-	sample_points: 'Sample points'
+/** Data-preparation steps, named the way a pipeline names its steps: a verb and
+ *  what it makes. Keyed by the loader's integration role — the middle segment of
+ *  a `provider.role.step|step` node_ref; provider and steps are addressing. */
+const STEPS: Record<string, string> = {
+	region: 'Load boundary',
+	osm: 'Prepare study area',
+	network: 'Build street network',
+	open_space: 'Extract open space',
+	poi: 'Extract destinations',
+	raster_grid: 'Build population grid',
+	gtfs: 'Build transit stops',
+	sample_points: 'Generate sample points'
 };
 
-/** The dataset a `loader_step` task produces. Unknown roles — a loader added
- *  after this table, or the `custom` role provisioning uses — fall back to the
- *  role itself, unpicked from snake_case: worse than a curated name, still a
- *  readable one, and it never leaks the provider or the step chain. */
-export function datasetName(nodeRef: string): string {
-	const [, role = nodeRef, step] = nodeRef.split('.');
-	const name = DATASETS[role] ?? sentenceCase(role);
-	// A loader that fetches its source online has a separate download step.
-	return step === 'download' ? `${name} download` : name;
+/** The dataset each online source download fetches, by the role that needs it. */
+const SOURCES: Record<string, string> = {
+	osm: 'OpenStreetMap',
+	raster_grid: 'Population',
+	gtfs: 'GTFS'
+};
+
+/** The order a run builds in, so the panel lists steps the way they happen
+ *  rather than by node_ref. */
+export const LOADER_ORDER = [
+	'region',
+	'osm',
+	'network',
+	'open_space',
+	'poi',
+	'raster_grid',
+	'gtfs',
+	'sample_points'
+];
+
+export function loaderRole(nodeRef: string): string {
+	return nodeRef.split('.')[1] ?? nodeRef;
+}
+
+/** Whether a `loader_step` node_ref is a source download rather than the loader. */
+export function isDownloadStep(nodeRef: string): boolean {
+	return nodeRef.split('.')[2] === 'download';
+}
+
+/** The dataset a source download fetches. */
+export function sourceName(role: string): string {
+	return SOURCES[role] ?? sentenceCase(role);
+}
+
+/** What a `loader_step` task is called in the workflow panel. Unknown roles — a
+ *  loader added after this table, or the `custom` role provisioning uses — fall
+ *  back to the role itself, unpicked from snake_case: worse than a curated name,
+ *  still a readable one, and it never leaks the provider or the step chain. */
+export function loaderStepName(nodeRef: string): string {
+	const role = loaderRole(nodeRef);
+	if (isDownloadStep(nodeRef)) return sourceName(role);
+	return STEPS[role] ?? sentenceCase(role);
 }
 
 /** `raster_grid` → `Raster grid`. Sentence case, not the CSS `capitalize` the
@@ -80,12 +107,12 @@ export function sentenceCase(value: string): string {
 
 const RUN_LABELS: Record<string, string> = {
 	not_started: 'Not started',
-	pending: 'Planned',
+	pending: 'Queued',
 	blocked: 'Waiting',
-	ready: 'Starting',
+	ready: 'Queued',
 	running: 'Running',
 	cancelling: 'Cancelling',
-	succeeded: 'Complete',
+	succeeded: 'Completed',
 	// "Stopped", not "Failed" — the toast and the failure banner on Analysis have
 	// always said stopped, while the table beside them said failed.
 	failed: 'Stopped',
@@ -94,7 +121,7 @@ const RUN_LABELS: Record<string, string> = {
 };
 
 const FRESHNESS_LABELS: Record<string, string> = {
-	unavailable: 'Not available',
+	unavailable: 'Unavailable',
 	missing: 'Not run',
 	current: 'Up to date',
 	stale: 'Out of date',

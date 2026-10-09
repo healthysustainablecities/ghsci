@@ -1,20 +1,44 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
-	import { TriangleAlert, X } from '@lucide/svelte';
+	import {
+		Ban,
+		Circle,
+		CircleCheck,
+		CircleMinus,
+		CircleX,
+		Clock,
+		Database,
+		Download,
+		TriangleAlert,
+		X
+	} from '@lucide/svelte';
+	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import { buttonVariants } from '#lib/components/ui/button/index.js';
 	import { Progress } from '#lib/components/ui/progress/index.js';
 	import { cn } from '#lib/utils.js';
 	import { conditionDotClass, conditionTextClass } from '#lib/components/ui/status-pill/index.js';
 	import {
-		downloadAmount,
-		downloadInFlight,
-		downloadPercent,
 		phaseState,
 		runDuration,
 		runTimes,
-		type WorkflowPhaseView
+		taskGroups,
+		taskStatus,
+		type TaskIcon,
+		type WorkflowPhaseView,
+		type WorkflowTaskView
 	} from './model';
-	import { runLabel, statusCondition } from '#lib/workflow/vocabulary.js';
+	import { statusCondition } from '#lib/workflow/vocabulary.js';
+
+	const ICONS = {
+		done: CircleCheck,
+		download: Download,
+		queued: Circle,
+		waiting: Clock,
+		cached: Database,
+		failed: CircleX,
+		skipped: CircleMinus,
+		cancelled: Ban
+	} as const;
 
 	let {
 		open,
@@ -154,70 +178,29 @@
 						{/if}
 
 						{#if phase.tasks?.length}
-							<ul class="mt-2 space-y-1 border-t pt-2 pl-5" aria-label={`${phase.label} tasks`}>
-								{#each phase.tasks as task (task.key)}
-									{@const duration = runDuration(task, now)}
-									{@const download = downloadInFlight(task)}
-									<li class="flex items-start gap-2 text-xs">
-										<span
-											class={`mt-1.5 size-2 shrink-0 rounded-full ${conditionDotClass(statusCondition(task.status))}`}
-										></span>
-										<span class="min-w-0 flex-1">
-											<!-- No `capitalize`: these labels are written, not derived from a
-												 node_ref, and that class title-cased every word of them. -->
-											<span class="text-foreground block truncate">{task.label}</span>
-											<span class="text-muted-foreground" title={runTimes(task)}>
-												{download ? 'Downloading' : runLabel(task.status)}
-												{#if duration}
-													· <span class="tabular-nums">{duration}</span>{/if}
-												<!-- A retry is worth saying; "Attempt 1" is every row saying
-													 nothing at all. -->
-												{#if (task.attempt ?? 0) > 1}
-													· Attempt {task.attempt}{/if}
-												<!-- No `required` badge. It says what a failure would do to the
-													 PHASE, and the phase row above already shows what it did:
-													 "Optional" on a succeeded row restated the task's kind (every
-													 indicator task is non-required), and on a failed row it
-													 narrated an outcome the reader can see. Nothing to add until
-													 `is_critical` makes some indicators required — then the fact
-													 worth printing is on the REQUIRED one, before it fails. -->
-											</span>
-											{#if download}
-												{@const percent = downloadPercent(download)}
-												<!-- A source download can take minutes on a first run, and a clock alone
-													 read as stuck. Only the step's own row says so; the bar keeps its tally. -->
-												<span class="mt-1 block">
-													<Progress
-														value={percent}
-														class="h-1"
-														aria-label={`${task.label} download`}
-													/>
-													<span
-														class="text-muted-foreground mt-0.5 flex justify-between tabular-nums"
-													>
-														<span>{downloadAmount(download)}</span>
-														{#if percent !== null}<span>{percent}%</span>{/if}
-													</span>
-												</span>
-											{/if}
-											<!-- The raw error is for an operator, not the reader: the status
-												 already says the step stopped, and the failure card above says
-												 why in plain words. A skipped step says what it waited for. -->
-											{#if task.error}
-												{#if task.status === 'skipped'}
-													<span class="text-muted-foreground mt-0.5 block">
-														An earlier step stopped, so this one did not run.
-													</span>
-												{/if}
-												<details class="text-muted-foreground mt-0.5">
-													<summary class="cursor-pointer select-none">Technical details</summary>
-													<span class="block break-words">{task.error}</span>
-												</details>
-											{/if}
-										</span>
-									</li>
+							<div class="mt-2 space-y-3 border-t pt-2 pl-5">
+								{#each taskGroups(phase.tasks) as block (block.key)}
+									<div>
+										{#if block.title}
+											<h3
+												class="text-muted-foreground mb-1.5 text-[11px] font-semibold tracking-wide uppercase"
+											>
+												{block.title}
+											</h3>
+										{/if}
+										<ul
+											class="space-y-1.5"
+											aria-label={block.title
+												? `${phase.label} ${block.title.toLowerCase()}`
+												: `${phase.label} tasks`}
+										>
+											{#each block.tasks as task (task.key)}
+												{@render taskRow(task)}
+											{/each}
+										</ul>
+									</div>
 								{/each}
-							</ul>
+							</div>
 						{/if}
 
 						{#if phase.warningCount}
@@ -242,3 +225,62 @@
 		</div>
 	</aside>
 {/if}
+
+{#snippet taskRow(task: WorkflowTaskView)}
+	{@const status = taskStatus(task, now)}
+	<li class="text-xs">
+		<div class="flex items-start gap-2">
+			{@render taskIcon(status.icon, task.status)}
+			<!-- No `capitalize`: these labels are written, not derived from a
+				 node_ref, and that class title-cased every word of them. -->
+			<span
+				class={`min-w-0 flex-1 truncate ${['pending', 'ready'].includes(task.status) ? 'text-muted-foreground' : 'text-foreground'}`}
+			>
+				{task.label}
+			</span>
+			<!-- One status vocabulary, right-aligned: the time a step took, the bytes
+				 of a download arriving, or why it has not started. No `required`
+				 badge — it says what a failure would do to the phase, and the phase
+				 row already shows what it did. -->
+			<span class="text-muted-foreground shrink-0 tabular-nums" title={runTimes(task)}>
+				{status.text}
+			</span>
+		</div>
+		{#if status.percent !== undefined}
+			<Progress
+				value={status.percent}
+				class="mt-1 ml-5.5 h-1 w-auto"
+				aria-label={`${task.label} download`}
+			/>
+		{/if}
+		<!-- The raw error is for an operator, not the reader: the status already
+			 says the step stopped, and the failure card above says why in plain
+			 words. A skipped step says what it waited for. -->
+		{#if task.error}
+			<div class="text-muted-foreground mt-0.5 ml-5.5">
+				{#if task.status === 'skipped'}
+					<span class="block">An earlier step stopped, so this one did not run.</span>
+				{/if}
+				<details>
+					<summary class="cursor-pointer select-none">Technical details</summary>
+					<span class="block break-words">{task.error}</span>
+				</details>
+			</div>
+		{/if}
+	</li>
+{/snippet}
+
+{#snippet taskIcon(icon: TaskIcon, status: string)}
+	{#if icon === 'running'}
+		<Spinner
+			class="mt-px size-3.5 shrink-0 text-amber-600 dark:text-amber-400"
+			aria-hidden="true"
+		/>
+	{:else}
+		{@const Icon = ICONS[icon]}
+		<Icon
+			class={`mt-px size-3.5 shrink-0 ${icon === 'download' ? 'text-blue-600 dark:text-blue-400' : icon === 'queued' || icon === 'waiting' ? 'text-muted-foreground/70' : conditionTextClass(statusCondition(status))}`}
+			aria-hidden="true"
+		/>
+	{/if}
+{/snippet}
