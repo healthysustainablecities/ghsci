@@ -295,6 +295,19 @@ class MethodologyPolicy:
 
     Read by the resolver, which hands it to the GTFS loader as ``headway_model``;
     ``legacy_v4_16`` sets it to ``"legacy"``."""
+    absent_category_score: Literal["zero", "nan"]
+    """What a sample-point access score is for a category no sample point reaches.
+
+    ``"zero"``: every origin scores 0, as an origin that cannot reach it does. ``"nan"``:
+    legacy GHSCI's ``binary_access_score``, which returns the whole column as NaN when the
+    category is unreachable for every origin (a city with no convenience store within
+    500 m of any sample point). A composite then leaves that score out: the daily living
+    score sums the scores that exist (pandas ``sum`` skips NaN) and the transit score is
+    the larger of the two that exist. Las Palmas reaches every category, so nothing moves
+    there. Legacy parity only.
+
+    Read by ``_score_kernel`` and the daily living kernel; ``legacy_v4_16`` sets it to
+    ``"nan"``."""
 
 
 _POLICIES: dict[str, MethodologyPolicy] = {
@@ -325,6 +338,7 @@ _POLICIES: dict[str, MethodologyPolicy] = {
         destination_osm_model="ghsci",
         large_open_space_strict=False,
         gtfs_headway_model="gtfs_kit",
+        absent_category_score="zero",
     ),
     "v1": MethodologyPolicy(
         version="v1",
@@ -368,6 +382,7 @@ _POLICIES: dict[str, MethodologyPolicy] = {
         destination_osm_model="ghsci",
         large_open_space_strict=False,
         gtfs_headway_model="gtfs_kit",
+        absent_category_score="zero",
     ),
     # Legacy GHSCI 4.16, built from legacy_v0 one measured rule at a time (see the
     # module docstring). Aligned so far: the region's population counts border
@@ -406,6 +421,7 @@ _POLICIES: dict[str, MethodologyPolicy] = {
         destination_osm_model="legacy",
         large_open_space_strict=True,
         gtfs_headway_model="legacy",
+        absent_category_score="nan",
     ),
 }
 

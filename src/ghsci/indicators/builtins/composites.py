@@ -154,13 +154,17 @@ def sp_daily_living_score(
     if params.formula == "sum":
         # Legacy / published: unweighted sum of three binary components
         # (range 0–3). public_open_space_any + weights are ignored.
-        return sum_components(
-            {
-                "fresh_food_market": inputs["fresh_food_market"],
-                "convenience": inputs["convenience"],
-                "pt_any": inputs["pt_any"],
-            }
-        )
+        components = {
+            "fresh_food_market": inputs["fresh_food_market"],
+            "convenience": inputs["convenience"],
+            "pt_any": inputs["pt_any"],
+        }
+        if ctx.methodology.absent_category_score == "nan":
+            # A score nobody could earn (its category is out of reach of every sample
+            # point) is NaN, and legacy's ``sum(axis=1)`` skips NaN: the other scores
+            # still add up.
+            components = {alias: rows for alias, rows in components.items() if rows}
+        return sum_components(components)
     return element_wise_weighted_mean(
         {
             "fresh_food_market": inputs["fresh_food_market"],
