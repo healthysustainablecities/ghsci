@@ -615,7 +615,7 @@ class GtfsLoaderParams(BaseModel):
     route_types: list[RouteType] | None = None   # None = all modes
     agency_ids: list[str] | None = None          # None = all agencies
     interpolate_stop_times: bool = False
-    legacy_no_direction_split: bool = False  # reproduce the GHSCI v0 paper headway calc
+    legacy_no_direction_split: bool = False  # pool the directions (not legacy parity)
 ```
 
 These parameters are snapshot-pinned through the project config snapshot, like every other loader parameter set. The `_at_least_one_feed` validator requires either uploaded `feed_paths` or `fetch_feeds` (both empty is rejected).

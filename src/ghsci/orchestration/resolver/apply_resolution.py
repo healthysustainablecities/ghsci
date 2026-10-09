@@ -667,6 +667,10 @@ def _shape_osm_chain(
                     "entry, or remove it from all entries.",
                     context={"error_code": "gtfs_service_day_invalid"},
                 )
+    # Headways counted the way legacy counts them, only under a methodology that asks, so
+    # every other project's params (and so its ingestion key) stay as they were.
+    if policy.gtfs_headway_model != "gtfs_kit":
+        gtfs_params["headway_model"] = policy.gtfs_headway_model
     params_by_role["gtfs"] = gtfs_params
     loader_classes.append(GtfsLoader)
 

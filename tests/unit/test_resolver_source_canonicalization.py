@@ -175,6 +175,40 @@ def test_gtfs_params_canonicalized_and_wired(
     assert row.attribution == "Test agency"
 
 
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("methodology", "expected"),
+    [("legacy_v0", {}), ("v1", {}), ("legacy_v4_16", {"headway_model": "legacy"})],
+)
+def test_gtfs_headway_model_reaches_the_loader_only_under_a_methodology_that_asks(
+    project_backend: Any, tmp_path: Path, methodology: str, expected: dict[str, str]
+) -> None:
+    """A key added to every project's GTFS params would change every project's ingestion
+    key, so the model appears only where the methodology sets it."""
+    feed = tmp_path / "feed.zip"
+    feed.write_bytes(b"fake-gtfs-zip")
+    cfg = make_project_config(
+        osm=make_osm_source(),
+        population=_uploaded_pop(),
+        methodology=methodology,
+        gtfs=[
+            SourceSelection(
+                loader="gtfs_loader",
+                preset=None,
+                metadata=DatasetMetadata(
+                    title="Test GTFS feed",
+                    attribution="Test agency",
+                    license="CC-BY-4.0",
+                    citations=["Test agency 2024"],
+                ),
+                params={"source_path": str(feed), "representative_date": "20240515"},
+            )
+        ],
+    )
+    gtfs_params = resolve_apply_args(cfg, project_backend).params_by_role["gtfs"]
+    assert {k: v for k, v in gtfs_params.items() if k == "headway_model"} == expected
+
+
 def _fetch_gtfs_source() -> SourceSelection:
     return SourceSelection(
         loader="gtfs_loader",

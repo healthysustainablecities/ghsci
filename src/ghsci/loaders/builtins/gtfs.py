@@ -27,9 +27,10 @@ Workflow (linear, no cascade):
    a closed enum.
 3. When ``split_directions=True`` (the v2 default), aggregate to
    one row per stop by taking the MIN of per-direction mean_headway
-   (Conveyal R5 / OpenTripPlanner convention). Operators wanting
-   bit-exact GHSCI v0 parity set ``legacy_no_direction_split=True``
-   to use the un-split mean_headway directly.
+   (Conveyal R5 / OpenTripPlanner convention). Legacy GHSCI does the same:
+   it splits by direction and keeps the lowest, so ``legacy_no_direction_split=True``
+   (pool the directions) moves AWAY from it. What differs from legacy is how a day's
+   headway is worked out, not the reduction across directions: see ``headway_model``.
 4. Multi-feed: namespace ``stop_id`` as ``{feed_id}:{stop_id}`` and
    concat. R5/OTP convention. No spatial-proximity merge; the
    indicator's 400m buffer naturally unions nearby stops.
@@ -52,12 +53,12 @@ import logging
 from collections.abc import Iterable
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 import shapely.geometry
 import shapely.wkb
-from pydantic import BaseModel, ConfigDict, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from shapely.geometry.base import BaseGeometry
 
 from ghsci.loaders.builtins import _upstreams
@@ -71,6 +72,10 @@ from ghsci.loaders.builtins._gtfs_calendar import (
     fill_arrival_departure,
     in_window_stop_times,
     weekday_column,
+)
+from ghsci.loaders.builtins._gtfs_legacy_headway import (
+    LEGACY_MODE_ROUTE_TYPES,
+    legacy_stop_stats,
 )
 from ghsci.loaders.decorator import source_loader
 from ghsci.loaders.result import LoaderRunResult
@@ -168,8 +173,9 @@ class GtfsLoaderParams(BaseModel):
 
     NOTE: this governs WHICH DATES are reduced, not HOW a single date's headway
     is derived — gtfs-kit computes the mean gap between consecutive departures,
-    where v0 computed ``round(window_minutes / departures)``. Nor does it change
-    the across-direction reduction (see ``legacy_no_direction_split``)."""
+    where v0 computed ``round(window_minutes / departures)`` (see ``headway_model``).
+    Nor does it change the across-direction reduction (see
+    ``legacy_no_direction_split``)."""
 
     time_window: TimeWindow = "weekday_am_peak"
     """The time-of-day band the headway is measured within: a named TCQSM bucket
@@ -197,8 +203,9 @@ class GtfsLoaderParams(BaseModel):
     # ``taxonomies/gtfs_vocab`` for why the old ``threshold_class`` was a no-op.
 
     route_types: list[RouteType] | None = None
-    """Filter trips to these GTFS route_type codes. ``None``
-    (default) keeps all 10 supported types (0/1/2/3/4/5/6/7/11/12)."""
+    """Filter trips to these GTFS route_type codes. ``None`` (default) applies no
+    filter; under ``headway_model="legacy"`` it means the 10 standard types
+    (0/1/2/3/4/5/6/7/11/12), the only ones legacy has a mode for."""
 
     agency_ids: list[str] | None = None
     """Filter trips to these agency_ids. ``None`` (default) keeps
@@ -213,10 +220,26 @@ class GtfsLoaderParams(BaseModel):
 
     legacy_no_direction_split: bool = False
     """When ``True``, skip the per-direction split + min-across-
-    directions aggregation. Restores bit-exact GHSCI v0 paper
-    parity (which under-reported headway on bidirectional rail).
-    v2 default ``False`` follows Conveyal R5 / OpenTripPlanner
-    convention."""
+    directions aggregation and pool the directions. NOT legacy parity: legacy GHSCI
+    splits by direction and keeps the lowest too (``groupby(['stop_id',
+    'direction_id']).mean()`` then ``min``), so pooling counts a stop's two
+    directions together and reports a shorter headway than legacy on a bidirectional
+    route. The default ``False`` follows Conveyal R5 / OpenTripPlanner and legacy."""
+
+    headway_model: Literal["gtfs_kit", "legacy"] = Field(
+        default="gtfs_kit",
+        # Left out of every dump while it is the default, so the stored parameters and
+        # the fingerprint of every project that does not ask for it stay as they were.
+        exclude_if=lambda value: value == "gtfs_kit",
+    )
+    """How a stop's headway is worked out. ``"gtfs_kit"``: the mean gap between its
+    consecutive departures in the window (a stop with one departure has none).
+    ``"legacy"``: legacy GHSCI's counter, ``round(window_minutes / departures)`` per
+    direction, mode and date, averaged over the dates and the lowest direction and mode
+    kept (see ``_gtfs_legacy_headway``): the window excludes its end, a stop with one
+    departure has the whole window, only the ten standard route types count, and a
+    ``frequencies.txt`` entry replaces the count. The resolver sets it from
+    ``gtfs_headway_model`` of the methodology."""
 
     source_record_ref_prefix: str = "pt_stop"
 
@@ -678,12 +701,18 @@ class GtfsLoader:
         feed_id = feed_path.stem  # e.g. "gtfs_es_las_palmas_..."
         feed = gk.read_feed(feed_path, dist_units="km")
 
-        # Apply route_type / agency_id filters.
-        if params.route_types is not None:
+        # Apply route_type / agency_id filters. Legacy has a mode for each of the ten
+        # standard route types and no other, so under its model "no filter" means those.
+        route_types: list[int] | None = (
+            list(params.route_types) if params.route_types is not None else None
+        )
+        if route_types is None and params.headway_model == "legacy":
+            route_types = list(LEGACY_MODE_ROUTE_TYPES)
+        if route_types is not None:
             feed = feed.restrict_to_routes(
-                route_ids=feed.routes[
-                    feed.routes["route_type"].isin(params.route_types)
-                ]["route_id"].tolist()
+                route_ids=feed.routes[feed.routes["route_type"].isin(route_types)][
+                    "route_id"
+                ].tolist()
             )
         if params.agency_ids is not None and "agency_id" in feed.routes.columns:
             feed = feed.restrict_to_agencies(agency_ids=params.agency_ids)
@@ -722,43 +751,21 @@ class GtfsLoader:
         # Headway computation.
         time_start, time_end = time_window_to_hhmm(params.time_window)
         dates = analysis_dates(params)
-        # Probe EVERY analysis date, not just representative_date: gtfs-kit raises for any
-        # single date whose active trips all have a blank direction_id, so a verdict taken
-        # on one date and applied to a 43-date range crashes the entire ingest the first
-        # time a holiday timetable inside the range omits the field.
-        split_directions = (
-            not params.legacy_no_direction_split
-            and _feed_has_usable_direction_ids_across(feed, dates)
-        )
-        if not params.legacy_no_direction_split and not split_directions:
-            # Say WHICH problem it is. "No usable direction_id" is a lie for the far more
-            # common partial case, and the two have different remedies.
-            _LOG.warning(
-                "GTFS feed %s: direction_id is not populated on every active trip across "
-                "the %d analysis date(s) from %s, so headways are computed WITHOUT the "
-                "direction split (pooled across directions, not the min per direction). "
-                "Splitting would have made gtfs-kit DISCARD the trips missing the field, "
-                "leaving the stops they serve with no headway at all — a methodology "
-                "change is preferable to losing stops.",
-                feed_path,
-                len(dates),
-                params.representative_date,
-            )
-        try:
-            stats = feed.compute_stop_stats(
+        if params.headway_model == "legacy":
+            # Legacy always splits by direction (a missing direction_id is a direction
+            # of its own), unless the project pools them.
+            split_directions = not params.legacy_no_direction_split
+            stats = legacy_stop_stats(
+                feed,
                 dates=dates,
-                headway_start_time=time_start,
-                headway_end_time=time_end,
+                time_start=time_start,
+                time_end=time_end,
                 split_directions=split_directions,
             )
-        except Exception as exc:
-            raise ValueError(
-                f"GtfsLoader: gtfs-kit compute_stop_stats failed on "
-                f"feed {feed_path!s} for {len(dates)} date(s) "
-                f"({dates[0]}…{dates[-1]}): {type(exc).__name__}: {exc}"
-            ) from exc
-
-        stats = reduce_stop_stats(stats, dates=dates, split_directions=split_directions)
+        else:
+            stats, split_directions = _gtfs_kit_stats(
+                feed, feed_path, params, dates, time_start, time_end
+            )
         outside_span = dates_outside_feed_span(feed, dates)
         if outside_span:
             _LOG.warning(
@@ -850,6 +857,57 @@ class GtfsLoader:
                 headway_p85=headway_p85,
                 dates_outside_feed_span=outside_span,
             )
+
+
+def _gtfs_kit_stats(
+    feed: Any,
+    feed_path: Path,
+    params: GtfsLoaderParams,
+    dates: list[str],
+    time_start: str,
+    time_end: str,
+) -> tuple[Any, bool]:
+    """gtfs-kit's per-stop statistics reduced to one row per stop, and whether they were
+    split by direction."""
+    # Probe EVERY analysis date, not just representative_date: gtfs-kit raises for any
+    # single date whose active trips all have a blank direction_id, so a verdict taken
+    # on one date and applied to a 43-date range crashes the entire ingest the first
+    # time a holiday timetable inside the range omits the field.
+    split_directions = (
+        not params.legacy_no_direction_split
+        and _feed_has_usable_direction_ids_across(feed, dates)
+    )
+    if not params.legacy_no_direction_split and not split_directions:
+        # Say WHICH problem it is. "No usable direction_id" is a lie for the far more
+        # common partial case, and the two have different remedies.
+        _LOG.warning(
+            "GTFS feed %s: direction_id is not populated on every active trip across "
+            "the %d analysis date(s) from %s, so headways are computed WITHOUT the "
+            "direction split (pooled across directions, not the min per direction). "
+            "Splitting would have made gtfs-kit DISCARD the trips missing the field, "
+            "leaving the stops they serve with no headway at all — a methodology "
+            "change is preferable to losing stops.",
+            feed_path,
+            len(dates),
+            params.representative_date,
+        )
+    try:
+        stats = feed.compute_stop_stats(
+            dates=dates,
+            headway_start_time=time_start,
+            headway_end_time=time_end,
+            split_directions=split_directions,
+        )
+    except Exception as exc:
+        raise ValueError(
+            f"GtfsLoader: gtfs-kit compute_stop_stats failed on "
+            f"feed {feed_path!s} for {len(dates)} date(s) "
+            f"({dates[0]}…{dates[-1]}): {type(exc).__name__}: {exc}"
+        ) from exc
+
+    return reduce_stop_stats(stats, dates=dates, split_directions=split_directions), (
+        split_directions
+    )
 
 
 def _active_trips_on(feed: Any, date: str) -> Any:

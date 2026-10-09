@@ -199,6 +199,13 @@ Add the line on the day the build ships, not later.
   as in legacy; and an area is large when it is more than 1.5 ha, not at least 1.5. On Las
   Palmas the distance to the nearest public open space equals legacy's for 83.6 % of the
   sample points (from 31.3 %), and no sample point has a distance where legacy has none.
+  Its tenth rule: how often a transit stop is served is counted as legacy counts it. A
+  stop's headway is the length of the time window divided by its departures in it, rounded
+  to whole minutes, per direction and day, averaged over the days it runs, the lower
+  direction kept; the end of the window is not part of it, a stop with one departure has the
+  whole window, and a feed's frequencies.txt is read. Las Palmas gives legacy's headway for
+  all 837 stops of its feed (12 matched before), the same 723 stops within 30 minutes and
+  485 within 20, and the share of people near a stop that runs every 30 minutes follows.
   The grid chosen in Settings › Aggregation decides the version. Existing projects are
   unchanged; a project on it rebuilds its street network on its next run.
 

@@ -1056,3 +1056,74 @@ that losing a cut park from the area, or counting a 1.5 ha park as not large, mi
 used for would argue for keeping ghsci's rules in a reviewed method (`v1`), never in `legacy_v4_16`. Reproducing the
 union ring start would need legacy's overlay, so the 16 % of open-space distances that still differ stay a documented
 floor.
+
+## A transit stop's headway is counted the way legacy counts it
+
+**What we do.** The methodology field `gtfs_headway_model` is `"gtfs_kit"` in `legacy_v0` and `v1` and
+`"legacy"` in `legacy_v4_16`, and the GTFS loader takes it as `headway_model`. Both read the same feed over the
+same service dates and the same window; what differs is the number a stop is given. gtfs-kit reports the mean
+gap between a stop's consecutive departures in the window. Legacy (`_gtfs_utils.get_hlc_stop_frequency`) does
+not look at gaps:
+- for each stop, direction and service date it counts the departures whose `departure_time` falls in
+  `[start, end)`, compared as text (`'07:00:00' <= t < '19:00:00'`), and takes `round(window_minutes / n)`,
+  half to even, so a day's headway is a whole number of minutes;
+- it averages those over the dates the stop is served and keeps the lower direction (`groupby(stop,
+  direction).mean()`, then `min`); a trip with no `direction_id` is a direction of its own (-1);
+- it works out each mode on its own, from the routes of one `route_type` (the ten standard types, one mode each),
+  and a stop in two modes has a row for each; a stop counts as frequent when any row does, so the stop carries
+  the lowest of its modes. A route of any other type belongs to no mode and its stops are not in the table;
+- a `frequencies.txt` entry for a trip replaces the count for the stops of that trip: the average of
+  `headway_secs` weighted by the hours of its window inside the analysis window (to one decimal), the lower
+  direction, in minutes, even where the count would have given a shorter headway.
+
+Consequences against gtfs-kit: a stop with one departure has a headway (the whole window; gtfs-kit has none),
+the window excludes its end (gtfs-kit's includes it: 173 departures at exactly 19:00:00 in Las Palmas), a day's
+headway is rounded, and `frequencies.txt` is read at all. The dates (end exclusive, Monday to Friday) and the
+window are project settings in both models, as legacy's region config set them; the parity project and the built-in
+example set 2025-04-05 to 2025-06-05 and 07:00 to 19:00. The loader takes `headway_model` only under a methodology
+that sets it (`exclude_if`), so the parameters and fingerprints of other projects do not change.
+
+`legacy_no_direction_split` is not legacy parity, and the documentation that said so is corrected: legacy splits by
+direction and keeps the lowest, as ghsci does by default; setting the flag pools the directions and reports a
+shorter headway (2 legacy-only and 34 ghsci-only stops within 20 minutes in Las Palmas).
+
+D5 (hand-rolled numerics) and D3 (copy legacy quirks) were applied per the plan's recommendation on your "proceed";
+the veto stays open until merge. The counter is a small pandas module (`_gtfs_legacy_headway.py`), certified against legacy's own function
+(below), not a new model.
+
+**Why.** The share of people within 500 m of a stop with service at least every 30 minutes is a headline indicator
+and decides on a cut-off. In Las Palmas the gtfs-kit number is 0.21 minutes lower than legacy's at the median
+stop, up to 150 minutes different (a stop with four departures 30 minutes apart: 30 against 180), 12 of 837 stop headways agree, and the stops
+within 30 minutes differ by 13 (8 only in ghsci, 5 only in legacy) and within 20 by 2.
+
+**The alternative.** Keep gtfs-kit's gap. It measures what a traveller waits between buses: four departures in the
+first hour and none in the other eleven give a short gap and a long window count, and the count hides the bunching.
+A reviewed method (`v1`) would keep the gap and drop the rounding; legacy does neither, and the parity version
+exists to say what legacy says.
+
+**Evidence.** Las Palmas 2025 under `legacy_v4_16`, against legacy's `pt_stops_headway` from its reference run:
+- **kernel** (`harness/s1_7_kernel.py`, report `log/S1.7/pr12/kernel.md`), legacy's feed through the loader: 837 of
+  837 stops with a headway equal legacy's table (largest difference 0), and the same 723 within 30 and 485 within
+  20 minutes (gtfs-kit: 12 of 837, 726 with 8 / 5 stops different, 483 with 0 / 2). Legacy's own function, fed the
+  way legacy fed it, reproduces the table (837 of 837), so the kernel's oracle is sound;
+- **golden** (`tests/fixtures/gtfs_legacy_headway_golden.json`, written by `harness/gen_gtfs_golden.py` from legacy's
+  own function): nine small feeds that each pin a rule (window end, a single departure, half to even both ways,
+  directions and a missing direction, unpadded times, calendar exceptions, modes, frequencies) and the Las Palmas
+  2023 feed ghsci bundles, 788 stops, all replayed through the loader with equal headways. One line of legacy's
+  function is rewritten in memory for pandas 3 (`fillna(inplace=True)` on a column does nothing under
+  copy-on-write; legacy ran pandas 2.3.3, where it fills the column); nothing on disk is touched;
+- **pipeline** (`harness/s1_7_gate.sh`, report `log/S1.7/pr12`): the 817 stops ghsci reads inside the buffered
+  region have legacy's headway (largest difference 0 minutes), and the stops with a headway, within 30 (707) and
+  within 20 minutes (475) are legacy's, stop for stop. The 20 stops of legacy's table that ghsci lacks lie outside
+  the buffered region (legacy cut the feed at the bounding box); no indicator reaches them. Two indicators move
+  (the access score for stops within 30 minutes and its population-weighted twin); `legacy_v0` and `v1` are byte
+  for byte what they were, with the same results.
+
+Not reproduced, on purpose: legacy stops with `sys.exit` when a feed has null departure times and no
+interpolation is configured; ghsci fills them from the arrival time (the spec's fallback). Legacy's custom
+`modes` and `agency_id` per mode have no ghsci equivalent beyond the `route_types` and `agency_ids` filters.
+
+**What would change our mind.** Dropping legacy parity would remove the reason for the rule. A comparison
+showing that the count misranks real services in the cities this method is used for (a stop of four departures
+bunched into one hour counted as frequent) would argue for the gap in a reviewed method (`v1`), never in
+`legacy_v4_16`.
