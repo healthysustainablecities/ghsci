@@ -7,7 +7,7 @@ build, the intersection rule or the region buffer must NOT move for the default
 - the validated ``NetworkLoaderParams`` / ``RegionLoaderParams`` dumps, which are
   hashed into the ingestion key and persisted as ``parameters_json``;
 - the network artifact's cache key and the manifest keys it is built from;
-- the resolver's ``params_by_role`` for ``network`` / ``region`` / ``sample_points``;
+- the resolver's ``params_by_role`` for ``network`` / ``region`` / ``sample_points`` / ``poi``;
 - which keys the sentinel's ``attributes_json`` and ``meta.json`` carry, per backend;
 - the default region buffer's shape (16 segments per quarter circle);
 - the artifact's column set and row order;
@@ -375,11 +375,19 @@ _SAMPLE_PARAMS: dict[str, Any] = {
     "origin_pop_threshold": {"enabled": False, "on_missing": "keep", "value": None},
     "region_record_ref": "project_region",
 }
+_POI_PARAMS: dict[str, Any] = {
+    "conflation": "none",
+    "id_presets_dir": None,
+    "layer2_overlay_path": None,
+    "region_record_ref": "project_region",
+    "who_destinations_path": None,
+}
 _RESOLVED_ROWS: dict[str, dict[str, dict[str, Any]]] = {
     "legacy_v0": {
         "network": _NETWORK_PARAMS,
         "region": _REGION_PARAMS,
         "sample_points": _SAMPLE_PARAMS,
+        "poi": _POI_PARAMS,
     },
     "v1": {
         "network": {
@@ -389,6 +397,7 @@ _RESOLVED_ROWS: dict[str, dict[str, dict[str, Any]]] = {
         },
         "region": _REGION_PARAMS,
         "sample_points": {**_SAMPLE_PARAMS, "dedup_coincident": True},
+        "poi": _POI_PARAMS,
     },
     # Updated by the step that aligns a rule; no other row may change. The folded
     # network asks for the OSMnx builder, and only then carries ``legacy_fold``.
@@ -406,6 +415,7 @@ _RESOLVED_ROWS: dict[str, dict[str, dict[str, Any]]] = {
             "integer_offsets": True,
             "open_space_surface": "all_areas",
         },
+        "poi": {**_POI_PARAMS, "metric_crs": "EPSG:32633", "osm_model": "legacy"},
     },
 }
 

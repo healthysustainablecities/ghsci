@@ -160,6 +160,26 @@
       "value_type": "numeric",
       "version": "1"
     },
+    "local_nh_intersection_density_meets_threshold": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "walkability",
+      "computation_kind": "composite",
+      "description": "100 where the cell's local_nh_intersection_density meets legacy GHSCI's threshold for an 80% probability of any walking for transport (Cerin et al. 2022; criteria in the bundled 25-city reference), else 0. A cell with no value scores 0. The population-weighted regional mean is the share of people living in such neighbourhoods.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Grid-cell intersection density meets the walking threshold",
+      "parameters_json": {},
+      "result_grain": "grid_cell",
+      "status": "active",
+      "unit": "score_0_100",
+      "valid_max": 100.0,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
     "local_nh_population_density": {
       "aggregation_method": "weighted_mean",
       "applies_to": [],
@@ -176,6 +196,26 @@
       "status": "active",
       "unit": "people_per_km2",
       "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "local_nh_population_density_meets_threshold": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "walkability",
+      "computation_kind": "composite",
+      "description": "100 where the cell's local_nh_population_density meets legacy GHSCI's threshold for an 80% probability of any walking for transport (Cerin et al. 2022; criteria in the bundled 25-city reference), else 0. A cell with no value scores 0. The population-weighted regional mean is the share of people living in such neighbourhoods.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Grid-cell population density meets the walking threshold",
+      "parameters_json": {},
+      "result_grain": "grid_cell",
+      "status": "active",
+      "unit": "score_0_100",
+      "valid_max": 100.0,
       "valid_min": 0.0,
       "value_type": "numeric",
       "version": "1"
@@ -867,6 +907,46 @@
       },
       "metadata_json": {},
       "name": "Population-weighted regional access to large public open space",
+      "parameters_json": {},
+      "result_grain": "region",
+      "status": "active",
+      "unit": "percent_0_100",
+      "valid_max": 100.0,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "pop_pct_nh_intersection_density_meets_threshold": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "aggregation",
+      "computation_kind": "composite",
+      "description": "Per-region population-weighted mean of upstream 'local_nh_intersection_density_meets_threshold', weighted by each grid cell's 'population_total' times its 'analysis_region_overlap_fraction' \u2014 so a cell straddling the analysis-region boundary contributes its people in proportion to how much of it lies inside.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Population share in neighbourhoods meeting the connectivity threshold",
+      "parameters_json": {},
+      "result_grain": "region",
+      "status": "active",
+      "unit": "percent_0_100",
+      "valid_max": 100.0,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "pop_pct_nh_population_density_meets_threshold": {
+      "aggregation_method": "weighted_mean",
+      "applies_to": [],
+      "category": "aggregation",
+      "computation_kind": "composite",
+      "description": "Per-region population-weighted mean of upstream 'local_nh_population_density_meets_threshold', weighted by each grid cell's 'population_total' times its 'analysis_region_overlap_fraction' \u2014 so a cell straddling the analysis-region boundary contributes its people in proportion to how much of it lies inside.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Population share in neighbourhoods meeting the density threshold",
       "parameters_json": {},
       "result_grain": "region",
       "status": "active",
@@ -1690,10 +1770,26 @@
         "weight": null
       }
     ],
+    "local_nh_intersection_density_meets_threshold": [
+      {
+        "dependency_role": "value",
+        "depends_on_slug": "local_nh_intersection_density",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
     "local_nh_population_density": [
       {
         "dependency_role": "sp_density",
         "depends_on_slug": "sp_local_nh_avg_pop_density",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "local_nh_population_density_meets_threshold": [
+      {
+        "dependency_role": "value",
+        "depends_on_slug": "local_nh_population_density",
         "metadata_json": {},
         "weight": null
       }
@@ -1812,6 +1908,22 @@
       {
         "dependency_role": "cell_value",
         "depends_on_slug": "pct_access_500m_public_open_space_large_score",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "pop_pct_nh_intersection_density_meets_threshold": [
+      {
+        "dependency_role": "cell_value",
+        "depends_on_slug": "local_nh_intersection_density_meets_threshold",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "pop_pct_nh_population_density_meets_threshold": [
+      {
+        "dependency_role": "cell_value",
+        "depends_on_slug": "local_nh_population_density_meets_threshold",
         "metadata_json": {},
         "weight": null
       }
@@ -2088,6 +2200,20 @@
         "required": true
       }
     ],
+    "local_nh_intersection_density_meets_threshold": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "local_nh_intersection_density",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "value",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
     "local_nh_population_density": [
       {
         "asset_role": null,
@@ -2100,6 +2226,20 @@
         "metadata_json": {
           "grouped_by": "grid_cell"
         },
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "local_nh_population_density_meets_threshold": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "local_nh_population_density",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "value",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
         "observation_attribute_key": null,
         "required": true
       }
@@ -3146,6 +3286,92 @@
         "asset_role": null,
         "cardinality": "many",
         "dependency_indicator_slug": "pct_access_500m_public_open_space_large_score",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "cell_value",
+        "input_kind": "indicator_result",
+        "metadata_json": {
+          "grouped_by": "region",
+          "weight_multiplier_input": "cell_overlap"
+        },
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "pop_pct_nh_intersection_density_meets_threshold": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "cell_overlap",
+        "input_kind": "feature_attribute",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "cell_population",
+        "input_kind": "observation",
+        "metadata_json": {
+          "grouped_by": "region"
+        },
+        "observation_attribute_key": "population_total",
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "local_nh_intersection_density_meets_threshold",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "cell_value",
+        "input_kind": "indicator_result",
+        "metadata_json": {
+          "grouped_by": "region",
+          "weight_multiplier_input": "cell_overlap"
+        },
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "pop_pct_nh_population_density_meets_threshold": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "cell_overlap",
+        "input_kind": "feature_attribute",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "cell_population",
+        "input_kind": "observation",
+        "metadata_json": {
+          "grouped_by": "region"
+        },
+        "observation_attribute_key": "population_total",
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "local_nh_population_density_meets_threshold",
         "feature_type_slug": null,
         "filters_json": {},
         "input_alias": "cell_value",

@@ -15,6 +15,14 @@ Add the line on the day the build ships, not later.
   through it (collect logs, reset project data) are gone; both are now commands run on
   the server. Nothing changes on screen, and no project's data is recomputed.
 
+- A run no longer stops at the population grid with "computed an overlap fraction of
+  1.0000002…, … probably not in the same CRS" when the study area's boundary has a
+  corner within millimetres of a grid cell's edge (it happened for Rome, Georgia).
+  That was rounding in the geodesic area of the cell, not a CRS error; the check now
+  allows for it, and still stops a cell that is really in the wrong CRS. Projects
+  that ran before get the same results; every project's data preparation re-runs
+  once after this deploy, since the loader code changed.
+
 - Code tidy-up in the storage layer (the control-plane migrations directory is named in
   one place; a stale comment). Results are unchanged, but every project's data
   preparation and indicators re-run once after this deploy, since the storage code
@@ -166,6 +174,15 @@ Add the line on the day the build ships, not later.
   distances equal legacy's, from almost none before. A distance is now a whole number
   of metres, and an origin with no destination within a 500 m walk has none (before,
   up to 1,500 m).
+  Its eighth rule: destinations are made from OSM the way legacy's import presents it.
+  An area (a market hall, a station building) is placed at the centroid of its outline,
+  not at a point on its surface; a multi-part area is one destination per part; a line
+  drawn for a platform is not a destination; and the destination setting "Duplicate
+  handling" now defaults to counting every matched element, as legacy does (Las Palmas:
+  1,170 public transport destinations, not 1,123). Las Palmas gives legacy's 2,768
+  destinations, every one within 1.4 mm of legacy's; the distance to the nearest shop,
+  market or stop then equals legacy's for 99.7 to 99.8 % of the sample points (from 85
+  to 99 %).
   The grid chosen in Settings › Aggregation decides the version. Existing projects are
   unchanged; a project on it rebuilds its street network on its next run.
 

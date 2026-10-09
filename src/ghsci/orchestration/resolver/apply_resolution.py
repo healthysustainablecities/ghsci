@@ -543,6 +543,21 @@ def _shape_osm_chain(
         **project_config.poi.model_dump(mode="json"),
         "feature_type_id": str(ft["poi"]),
         "region_record_ref": acquisition_region_record_ref,
+        # Destinations made the way legacy's OSM import presents them, only under a
+        # methodology that asks (it takes centroids in the project's metric CRS), so
+        # every other project's POI params stay as they were.
+        **(
+            {
+                "osm_model": policy.destination_osm_model,
+                **(
+                    {"metric_crs": project_config.metric_crs.id}
+                    if project_config.metric_crs is not None
+                    else {}
+                ),
+            }
+            if policy.destination_osm_model != "ghsci"
+            else {}
+        ),
     }
     # Open space has a fixed legacy definition (no per-project taxonomy). It
     # needs the projected metric CRS for the legacy geometry math; None lets the

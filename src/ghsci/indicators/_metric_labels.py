@@ -187,6 +187,20 @@ METRIC_LABELS: dict[str, MetricLabel] = {
         unit_label="relative score",
         topic="walkability",
     ),
+    "local_nh_population_density_meets_threshold": MetricLabel(
+        label="Dense enough for walking",
+        summary="At least 5,700 people per km² nearby: dense enough to support walking for transport.",
+        unit_label="% of people",
+        grid_unit_label="meets the threshold (100) or not (0)",
+        topic="walkability",
+    ),
+    "local_nh_intersection_density_meets_threshold": MetricLabel(
+        label="Connected enough for walking",
+        summary="At least 100 street intersections per km² nearby: enough to support walking for transport.",
+        unit_label="% of people",
+        grid_unit_label="meets the threshold (100) or not (0)",
+        topic="walkability",
+    ),
     # ── Density and street connectivity ───────────────────────────────────────
     "neighbourhood_population_density": MetricLabel(
         label="Neighbourhood population density",

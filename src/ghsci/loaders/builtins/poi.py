@@ -90,8 +90,17 @@ from ghsci.loaders.types import (
     ExpectationSet,
     LoaderContext,
 )
+from ghsci.roi._geometry import resolve_metric_crs
 from ghsci.storage.ids import FeatureTypeId
 from ghsci.storage.interfaces.feature import FeatureWrite
+
+#: OSM keys legacy GHSCI's osm2pgsql import leaves empty. osm2pgsql fills only the
+#: columns of its default style (the rest stay in the ``tags`` hstore); legacy's
+#: ``_02`` then ADDS a column for every key of its open-space definition, ``supermarket``
+#: among them, which nothing ever fills, so a destination rule on it (``supermarket
+#: IS NOT NULL``) never matches. Every other key of the destination definitions is a
+#: style column.
+_LEGACY_UNIMPORTED_KEYS = frozenset({"supermarket"})
 
 # Packaged Layer 2 default — relative to this file's package.
 _DEFAULT_WHO_YAML = (
@@ -172,6 +181,31 @@ class PoiLoaderParams(BaseModel):
     """Prefix for synthesized ``source_record_ref`` values. The OSM
     element type + element id are appended (``poi_node_12345``,
     ``poi_way_67890``)."""
+
+    osm_model: Literal["ghsci", "legacy"] = Field(
+        default="ghsci",
+        # Left out of every dump while it is the default, so the stored parameters and
+        # the fingerprint (inputs of the ingestion key) of every project that does not
+        # ask for it stay byte-identical.
+        exclude_if=lambda value: value == "ghsci",
+    )
+    """How a destination is made from an OSM element. ``"ghsci"``: a node as it is;
+    a way or relation as a point on its surface clipped to the study area, one per
+    element, whatever its geometry (lines included). ``"legacy"``: as legacy GHSCI's
+    osm2pgsql import presents OSM to ``_05``: only nodes and areas (lines are not
+    read); an area is split into its outer rings, one destination per ring, each at the
+    CENTROID of the whole ring in the project's metric CRS (``ST_Centroid`` on the
+    projected geometry, never clipped to the study area); and a ``supermarket`` tag
+    is never seen (osm2pgsql does not import it; legacy adds its column empty). The
+    resolver sets it from ``destination_osm_model`` of the methodology."""
+
+    metric_crs: str | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+    )
+    """The projected CRS the ``legacy`` model takes centroids in (the project's
+    ``metric_crs``). ``None``: the local UTM zone, picked from the study area, as the
+    network and the open space do. Ignored by the ``ghsci`` model."""
 
     conflation: Literal["evidence", "none"] = "evidence"
     """Duplicate-handling strategy. ``evidence`` (default) merges only
@@ -269,6 +303,9 @@ class OsmRecord(BaseModel):
     geometry_wkb_hex: str
     centroid_lon: float
     centroid_lat: float
+    part: int | None = None
+    """Which outer ring of a multi-part area this record is (the ``legacy`` model
+    makes one destination per ring); ``None`` for a node or a single-ring area."""
     raw_geometry_wkb_hex: str | None = None
     """The ORIGINAL source geometry (node point / way/relation polygon),
     as opposed to ``geometry_wkb_hex`` which is the emitted representative
@@ -516,6 +553,11 @@ class PoiLoader:
                 parquet_path=osm_parquet,
                 aoi_polygon=region_polygon,
                 categories=categories,
+                legacy_crs=(
+                    resolve_metric_crs(region_polygon, params.metric_crs)
+                    if params.osm_model == "legacy"
+                    else None
+                ),
             )
         )
         mark("source_scan_decode")
@@ -540,6 +582,7 @@ class PoiLoader:
             source_record_ref = (
                 f"{params.source_record_ref_prefix}_"
                 f"{record.element_type}_{record.element_id}_{category.id}"
+                + ("" if record.part is None else f"_part{record.part}")
             )
             # Deterministic ID (Codex M6 review #28 pattern):
             # uuid5 over feature_type|source|record_ref so re-applies
@@ -598,6 +641,7 @@ class PoiLoader:
         parquet_path: Path,
         aoi_polygon: Any,
         categories: list[_CategorySpec],
+        legacy_crs: str | None = None,
     ) -> Iterable[OsmRecord]:
         """Stream OSM objects from the QuackOSM Standardized
         GeoParquet into ``OsmRecord`` instances.
@@ -644,6 +688,12 @@ class PoiLoader:
         #   consistent.
         aoi_wkb_hex = aoi_polygon.wkb_hex.upper()
 
+        if legacy_crs is not None:
+            yield from self._read_legacy_records(
+                parquet_path, aoi_wkb_hex, rule_clause, binds, legacy_crs
+            )
+            return
+
         rows = iter_osm_rows(
             parquet_path,
             aoi_wkb_hex,
@@ -677,6 +727,64 @@ class PoiLoader:
                     bytes(raw_wkb).hex().upper() if raw_wkb else None
                 ),
             )
+
+    def _read_legacy_records(
+        self,
+        parquet_path: Path,
+        aoi_wkb_hex: str,
+        rule_clause: str,
+        binds: list[Any],
+        metric_crs: str,
+    ) -> Iterable[OsmRecord]:
+        """The ``legacy`` model of :class:`PoiLoaderParams` ``osm_model``: OSM as
+        legacy GHSCI's osm2pgsql import presents it to ``_05_compile_destinations``."""
+        import shapely
+
+        from ghsci.spatial.geo import reproject_many
+
+        rows = iter_osm_rows(
+            parquet_path,
+            aoi_wkb_hex,
+            select_sql="tags, ST_AsWKB(geometry) AS raw_wkb",
+            # Nodes and areas only: osm2pgsql's point and polygon tables.
+            extra_where=(
+                "AND ST_GeometryType(geometry) IN ('POINT', 'POLYGON', 'MULTIPOLYGON') "
+                f"AND ({rule_clause})"
+            ),
+            where_binds=tuple(binds),
+        )
+        for element_type, element_id, tags_map, raw_wkb in rows:
+            geometry = shapely.from_wkb(bytes(raw_wkb))
+            if geometry.geom_type == "Point":
+                points = [geometry]
+            else:
+                # One polygon row per outer ring, each at its own centroid, taken on
+                # the projected geometry (PostGIS ``ST_Centroid(geom)``).
+                rings = list(shapely.get_parts(geometry))
+                metric = reproject_many(rings, src_crs="EPSG:4326", dst_crs=metric_crs)
+                points = list(
+                    reproject_many(
+                        [ring.centroid for ring in metric],
+                        src_crs=metric_crs,
+                        dst_crs="EPSG:4326",
+                    )
+                )
+            tags = {
+                key: value
+                for key, value in (tags_map or {}).items()
+                if key not in _LEGACY_UNIMPORTED_KEYS
+            }
+            for index, point in enumerate(points):
+                yield OsmRecord(
+                    element_type=element_type,
+                    element_id=element_id,
+                    tags=tags,
+                    geometry_wkb_hex=point.wkb_hex.upper(),
+                    centroid_lon=float(shapely.get_x(point)),
+                    centroid_lat=float(shapely.get_y(point)),
+                    part=index if len(points) > 1 else None,
+                    raw_geometry_wkb_hex=bytes(raw_wkb).hex().upper(),
+                )
 
 
 def _expression_sql(expr: MatchExpression, binds: list[Any]) -> tuple[str, bool]:

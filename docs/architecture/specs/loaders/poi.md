@@ -11,7 +11,7 @@ produces_relationship_kinds: []
 produces_observation_keys: []
 parameters_model: PoiLoaderParams
 parameters_fields:
-  [conflation, feature_type_id, id_presets_dir, layer2_overlay_path, region_record_ref, source_record_ref_prefix, who_destinations_path]
+  [conflation, feature_type_id, id_presets_dir, layer2_overlay_path, metric_crs, osm_model, region_record_ref, source_record_ref_prefix, who_destinations_path]
 expectation_set: PoiExpectations
 expectation_fields:
   [expected_min_features, expected_min_observations, expected_min_relationships]
@@ -51,6 +51,8 @@ keeps results reproducible and audit-diffable across cities.
 | `who_destinations_path` | `str \| None` | `None` | — | Override the packaged Layer 2 YAML. Rarely set — for tests or a project that needs an entirely custom destination set rather than an additive overlay. |
 | `layer2_overlay_path` | `str \| None` | `None` | — | Path to an operator overlay YAML appended to the base Layer 2 categories. Overlay categories replace a base category of the same `id`; new ids extend. |
 | `id_presets_dir` | `str \| None` | `None` | a rule uses `select_preset` | Path to a vendored `id-tagging-schema` release directory. Required only when a rule references `select_preset`; otherwise leave `None` — v1 ships no vendored release. |
+| `osm_model` | `Literal["ghsci","legacy"]` | `ghsci` | — | How a destination is made from an OSM element. `ghsci`: a node as it is, a way or relation as a point on its surface clipped to the AOI, one per element, lines included. `legacy`: as legacy GHSCI's osm2pgsql import presents OSM to `_05`: nodes and areas only; an area split into its outer rings, one destination per ring (`_part0`, `_part1`, … after the category in the `source_record_ref`), each at the centroid of the whole ring in `metric_crs` (never clipped); and no `supermarket` tag. Resolver-owned from the methodology (`destination_osm_model`); left out of the dump while `ghsci`. |
+| `metric_crs` | `str \| None` | `None` | — | The projected CRS the `legacy` model takes centroids in (the project's `metric_crs`); `None` picks the local UTM zone from the AOI. Left out of the dump while `None`. |
 | `source_record_ref_prefix` | `str` | `poi` | — | Prefix for synthesized `source_record_ref` values — the OSM element type and element id are appended (`poi_node_12345`). |
 
 ## 4. Behavior
@@ -67,11 +69,13 @@ The single `derive` step:
 4. Stream OSM objects from the GeoParquet via `spatial_session`,
    AOI-clipped, into `OsmRecord` instances — SQL pre-filters to rows
    carrying at least one tag key any rule references, and non-point
-   sources are reduced to a representative point clipped to the AOI.
+   sources are reduced to a representative point clipped to the AOI
+   (the `legacy` `osm_model` instead drops lines, splits an area into its
+   outer rings and takes each ring's centroid in the metric CRS).
 5. Classify records against every category (one OSM object may match
    multiple categories), then apply the **conflation strategy**
    (`params.conflation`; a single removable seam in `derive`):
-   - `evidence` (default) — `_poi_conflation.conflate`: merge ONLY provable
+   - `evidence` (the loader's own default; the project's `poi.conflation` setting defaults to `none`, as in legacy GHSCI) — `_poi_conflation.conflate`: merge ONLY provable
      same-venue twins. R1: a node whose ORIGINAL geometry lies inside a
      same-category polygon AND names are compatible (exact normalized
      equality, one side unnamed, or a shared strong identifier —

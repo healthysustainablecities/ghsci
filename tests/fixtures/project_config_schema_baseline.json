@@ -401,8 +401,8 @@
       "description": "Per-project redefinition of which OSM features count as destinations,\nwithout editing packaged taxonomies or code. Overlay files are\nfingerprinted, so a re-apply re-derives POIs whenever they change.",
       "properties": {
         "conflation": {
-          "default": "evidence",
-          "description": "Duplicate handling for OSM destinations. ``evidence`` (default) merges\nonly provable same-venue twins (node-inside-polygon with compatible\nnames, exact name + identity signal, PTv2 platform\u2194stop_position pairs)\nand flags unproven suspects \u2014 spatial proximity alone never deletes a\ndestination. ``none`` counts every matched OSM element raw (the legacy\nv0 behaviour; useful for elementwise comparisons). Advanced setting.",
+          "default": "none",
+          "description": "Duplicate handling for OSM destinations. ``none`` (default, as in legacy\nGHSCI) counts every matched OSM element raw. ``evidence`` merges only provable\nsame-venue twins (node-inside-polygon with compatible names, exact name +\nidentity signal, PTv2 platform\u2194stop_position pairs) and flags unproven suspects\n\u2014 spatial proximity alone never deletes a destination. Las Palmas: 1,123\npublic transport destinations with ``evidence``, 1,170 with ``none``. Advanced\nsetting.",
           "enum": [
             "evidence",
             "none"
@@ -1214,7 +1214,7 @@
     },
     "methodology": {
       "default": "legacy_v4_16",
-      "description": "Science-methodology version for every derived layer and indicator.\n``legacy_v4_16`` (default) reproduces legacy GHSCI (global-indicators 4.16)\nrule by rule, starting from ``legacy_v0``; so far the region's population\ncounts border cells whole, its density is a whole number, its acquisition\nbuffer has 8 segments per quarter circle, its street network is built\nthe way legacy built it (a directed OSMnx read folded into one edge per\nstreet, with short dead ends dropped), its intersections are the nodes\nwith at least two streets left after that, and its walking sample points\nare placed as legacy places them (one where several streets meet, none on\ntrunk roads, distances to the end nodes as legacy stores them, and, when\nsample points are kept out of open space, out of every area of open space\nlegacy builds, public or not), and destinations can attach to a street that\nstarts and ends at one node, and distances to the nearest destination are\nmeasured as legacy measures them, all as in legacy.\n``legacy_v0`` reproduces ghsci's pre-review pipeline exactly (the default\nuntil 2026-10) and is frozen by parity fixtures. ``v1`` switches on the\nreviewed corrections (symmetric charged connectors with a snap cap, offset\nunit scaling, small-component retention, edge-intersection AOI truncation,\njunction dedup, GTFS service-coverage gating, entrance-first open-space\naccess, all-origins grid support). Changing it mints NEW indicator result\nsets \u2014 every version but ``legacy_v0`` is stamped into ``parameters_json``\n\u2014 so the versions' results coexist and old ones are superseded, never\nmutated.\nResolved to per-behavior switches in ``ghsci.indicators.methodology``.",
+      "description": "Science-methodology version for every derived layer and indicator.\n``legacy_v4_16`` (default) reproduces legacy GHSCI (global-indicators 4.16)\nrule by rule, starting from ``legacy_v0``; so far the region's population\ncounts border cells whole, its density is a whole number, its acquisition\nbuffer has 8 segments per quarter circle, its street network is built\nthe way legacy built it (a directed OSMnx read folded into one edge per\nstreet, with short dead ends dropped), its intersections are the nodes\nwith at least two streets left after that, and its walking sample points\nare placed as legacy places them (one where several streets meet, none on\ntrunk roads, distances to the end nodes as legacy stores them, and, when\nsample points are kept out of open space, out of every area of open space\nlegacy builds, public or not), and destinations can attach to a street that\nstarts and ends at one node, and distances to the nearest destination are\nmeasured as legacy measures them, and destinations are made from OSM the way\nlegacy's import presents it, all as in legacy.\n``legacy_v0`` reproduces ghsci's pre-review pipeline exactly (the default\nuntil 2026-10) and is frozen by parity fixtures. ``v1`` switches on the\nreviewed corrections (symmetric charged connectors with a snap cap, offset\nunit scaling, small-component retention, edge-intersection AOI truncation,\njunction dedup, GTFS service-coverage gating, entrance-first open-space\naccess, all-origins grid support). Changing it mints NEW indicator result\nsets \u2014 every version but ``legacy_v0`` is stamped into ``parameters_json``\n\u2014 so the versions' results coexist and old ones are superseded, never\nmutated.\nResolved to per-behavior switches in ``ghsci.indicators.methodology``.",
       "enum": [
         "legacy_v0",
         "v1",
@@ -1254,7 +1254,7 @@
     "poi": {
       "$ref": "#/$defs/PoiConfig",
       "default": {
-        "conflation": "evidence",
+        "conflation": "none",
         "id_presets_dir": null,
         "layer2_overlay_path": null,
         "who_destinations_path": null
