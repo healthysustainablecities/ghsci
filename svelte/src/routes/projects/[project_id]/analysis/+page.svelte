@@ -243,7 +243,9 @@
 							description={workflow.capacityWait}
 						/>
 					</div>
-				{:else if workflow.showFailureBanner}
+				{:else if workflow.showFailureBanner && !workflow.inspectorOpen}
+					<!-- Not while the inspector is open: the failure card there says the
+						 same thing, with the action. -->
 					<!-- bg-card under the message is load-bearing: InlineMessage's own fill is
 						 a 10% tint, which is legible on a card and unreadable over a basemap.
 						 The opaque layer gives the tint something to composite against. -->

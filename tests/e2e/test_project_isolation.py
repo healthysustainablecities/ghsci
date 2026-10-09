@@ -177,3 +177,26 @@ def test_nonowner_cannot_delete(app_client: tuple[TestClient, str, str]) -> None
     client, _, project_b = app_client
     resp = client.delete(f"/api/v1/projects/{project_b}")
     assert resp.status_code == 404  # never 403
+
+
+def test_run_diagnostics_take_a_failed_phase_id_and_stay_owner_scoped(
+    app_client: tuple[TestClient, str, str], tmp_path: Path
+) -> None:
+    """The failure view asks for the diagnostics of the PHASE that failed. With
+    sign-in enforced, the run gate only knew workflow ids, so the owner got a 404
+    and the view fell back to "The last run did not complete"."""
+    from tests._support.workflow_plane import (
+        attach_workflow_plane,
+        open_running_data_preparation,
+    )
+
+    client, project_a, project_b = app_client
+    plane = attach_workflow_plane(client.app, tmp_path).state.control_plane
+    phase_a = open_running_data_preparation(plane, ProjectId(uuid.UUID(project_a)))
+    phase_b = open_running_data_preparation(plane, ProjectId(uuid.UUID(project_b)))
+
+    own = client.get(f"/api/v1/runs/{phase_a.id}/diagnostics")
+    assert own.status_code == 200
+    assert own.json()["run_available"] is True
+    assert client.get(f"/api/v1/runs/{phase_b.id}/diagnostics").status_code == 404
+    assert client.get(f"/api/v1/runs/{uuid.uuid4()}/diagnostics").status_code == 404

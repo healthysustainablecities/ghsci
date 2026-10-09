@@ -276,7 +276,7 @@ export function failurePresentation(step: FailedStep): FailurePresentation {
 	// findings, so nothing here is known about the database.
 	if (step.incident_id === null) {
 		return {
-			title: 'Build failed',
+			title: 'The analysis stopped',
 			message,
 			action: 'operator',
 			showRetry: false,
@@ -285,7 +285,7 @@ export function failurePresentation(step: FailedStep): FailurePresentation {
 	}
 
 	return {
-		title: 'Build failed',
+		title: 'The analysis stopped',
 		message,
 		action: 'retry',
 		showRetry: true,

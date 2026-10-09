@@ -192,8 +192,19 @@
 													 `is_critical` makes some indicators required — then the fact
 													 worth printing is on the REQUIRED one, before it fails. -->
 											</span>
+											<!-- The raw error is for an operator, not the reader: the status
+												 already says the step stopped, and the failure card above says
+												 why in plain words. A skipped step says what it waited for. -->
 											{#if task.error}
-												<span class="text-destructive mt-0.5 block">{task.error}</span>
+												{#if task.status === 'skipped'}
+													<span class="text-muted-foreground mt-0.5 block">
+														An earlier step stopped, so this one did not run.
+													</span>
+												{/if}
+												<details class="text-muted-foreground mt-0.5">
+													<summary class="cursor-pointer select-none">Technical details</summary>
+													<span class="block break-words">{task.error}</span>
+												</details>
 											{/if}
 										</span>
 									</li>
@@ -209,10 +220,13 @@
 								{phase.warningCount} warning{phase.warningCount === 1 ? '' : 's'}
 							</p>
 						{/if}
-						{#if phase.error}
-							<p class="text-destructive mt-2 rounded bg-red-500/5 px-2 py-1.5 text-xs">
-								{phase.error}
-							</p>
+						<!-- The phase's error repeats its failing task's; it is shown only when
+							 no task row carries one, and then collapsed like theirs. -->
+						{#if phase.error && !phase.tasks?.some((task) => task.error)}
+							<details class="text-muted-foreground mt-2 pl-5 text-xs">
+								<summary class="cursor-pointer select-none">Technical details</summary>
+								<span class="block break-words">{phase.error}</span>
+							</details>
 						{/if}
 					</li>
 				{/each}

@@ -10,6 +10,14 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
+- A stopped run explains itself in plain words. With sign-in on, the failure card in
+  the workflow panel could not load the failure's details (its request was refused
+  for the project's own owner) and only said "The last run did not complete", while
+  the task list printed the raw error underneath. The card now names the step and
+  what to do; task rows say "Stopped" or "Skipped" in plain words, with the raw error
+  behind "Technical details"; the map's "Analysis stopped" banner steps aside while
+  the panel is open; and the panel says "stopped" throughout instead of "failed".
+
 - Deploys: the server now fetches each tested build itself. The GitHub runner that used
   to push builds onto it, its admin rights there, and the two manual workflows that ran
   through it (collect logs, reset project data) are gone; both are now commands run on

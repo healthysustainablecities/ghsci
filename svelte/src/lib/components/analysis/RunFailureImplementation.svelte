@@ -90,7 +90,7 @@
 	role="alert"
 >
 	<p class="text-destructive max-w-md text-sm font-medium">
-		{primaryPresentation?.title ?? 'The analysis failed'}
+		{primaryPresentation?.title ?? 'The analysis stopped'}
 	</p>
 	{#if shownSteps.length > 0}
 		<ul

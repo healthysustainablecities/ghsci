@@ -16,7 +16,7 @@ import { buildAnalysisWorkflowView } from '#lib/components/analysis/workflowMode
 import type { WorkflowBarAction } from '#lib/components/workflow/model.js';
 import { getProjectReadiness } from '#lib/settings/readiness.js';
 import type { ProjectDraftConfig } from '#lib/stores/project.svelte.js';
-import { runCommandLabel } from '#lib/workflow/vocabulary.js';
+import { runCommandLabel, runLabel as statusLabel } from '#lib/workflow/vocabulary.js';
 import { useQueryClient } from '@tanstack/svelte-query';
 import { untrack } from 'svelte';
 import { SvelteMap, SvelteSet, SvelteURL } from 'svelte/reactivity';
@@ -112,7 +112,7 @@ export function createAnalysisWorkflowController(options: {
 		activeWorkflow
 			? (view.currentStepLabel ?? 'Running')
 			: observedWorkflow
-				? `Run ${observedWorkflow.status}`
+				? `Last run ${statusLabel(observedWorkflow.status).toLowerCase()}`
 				: 'Not started'
 	);
 	const barAction = $derived<WorkflowBarAction | null>(
