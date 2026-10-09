@@ -17,6 +17,10 @@ from ghsci.reports.context import (
 )
 from ghsci.settings.reporting import ReportingConfig, ReportLanguage
 
+#: Languages whose fonts a deployment installs (legacy left CJK fonts to the
+#: deployer too); without them Typst refuses to write the PDF.
+DEPLOYMENT_FONTS = frozenset({"ja", "zh", "zh-Hant"})
+
 
 def las_palmas_context(**overrides: Any) -> ReportContext:
     fields: dict[str, Any] = dict(

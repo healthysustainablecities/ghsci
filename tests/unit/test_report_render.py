@@ -20,7 +20,7 @@ from ghsci.i18n import SHIPPED
 from ghsci.reports import render as R
 from ghsci.reports.context import SCHEMA_VERSION, ReportContext
 from ghsci.reports.view import build_view
-from tests._support.reports import las_palmas_context
+from tests._support.reports import DEPLOYMENT_FONTS, las_palmas_context
 
 pytestmark = pytest.mark.unit
 
@@ -59,7 +59,7 @@ def _overflowing(view: dict[str, object]) -> list[str]:
     return list(json.loads(found))
 
 
-@pytest.mark.parametrize("tag", sorted(SHIPPED))
+@pytest.mark.parametrize("tag", sorted(set(SHIPPED) - DEPLOYMENT_FONTS))
 def test_no_single_line_text_is_cut_off(tag: str) -> None:
     assert _overflowing(build_view(las_palmas_context(), tag)) == []
 
@@ -118,3 +118,11 @@ def test_the_context_schema_is_committed() -> None:
     assert live == committed.rstrip("\n"), (
         f"schema changed: bump SCHEMA_VERSION ({SCHEMA_VERSION})"
     )
+
+
+@pytest.mark.parametrize("tag", sorted(DEPLOYMENT_FONTS))
+def test_cjk_needs_the_deployments_fonts(tag: str) -> None:
+    """Without the deployment's fonts Typst refuses the PDF rather than print
+    empty boxes."""
+    with pytest.raises(typst.TypstError, match="could not be displayed"):
+        R.render_pdf(build_view(las_palmas_context(), tag))

@@ -192,6 +192,7 @@ markers = [
     "network: requires external network access (skip in offline CI).",
     "sweep: release-qualification sweep — asserts invariants over the artifact written by `python -m tests.sweep.driver`. Never runs the cases itself.",
     "validation: independent validation of the routing engine (hand-computed answers, an independent shortest-path implementation, and — when the optional `validation` extra and a compatible JDK are present — a third-party engine). Never required to install or run GHSCI.",
+    "reports: the report PDFs against veraPDF (PDF/UA-1, PDF/A-2a); needs Java and veraPDF (make test-reports).",
     "slow: long-running test; run only in nightly CI.",
     "scaling: write-path scaling contract (minutes); run by indicator-cert.yml when the execution path changes, not on every push.",
     "asyncio: asyncio test (for pytest-asyncio).",
