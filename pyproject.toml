@@ -40,6 +40,11 @@ dependencies = [
     # A newer CLDR can move a separator or a space, so re-pinning is a parity
     # check, not a version bump.
     "babel==2.18.0",
+    # The report renderer (ghsci.reports.render): Typst, through its Python
+    # binding, producing tagged PDF/UA-1 + PDF/A-2a. EXACT pin: a new Typst can
+    # move a line break or change the PDF bytes, and its version is part of a
+    # report's cache key.
+    "typst==0.15.0",
     # UUIDv7 for client-generated row ids (see ghsci.storage.ids.new_row_id).
     # `uuid.uuid7()` lands in CPython 3.14; requires-python is >=3.12, so a
     # library is needed until the floor moves. Pure Python and its UUID subclasses
@@ -145,6 +150,7 @@ test = [
     "pytest-asyncio>=1.3.0",
     "pytest-mock>=3.15.0",
     "pytest-benchmark>=4.0.0",         # per-indicator benchmark suite (tests/perf)
+    "pypdf>=6.0",                      # report tests read the rendered PDFs' text
     "pytest-xdist>=3.6.0",             # parallel test execution (-n auto); amortizes
                                        # the per-test ephemeral-DuckDB setup cost
     "ruff>=0.15.0",
@@ -205,6 +211,9 @@ include = ["ghsci*"]
     "templates/previews/*/*",
     "i18n/messages/*.json",
     "reports/*.json",
+    "reports/fonts/*",
+    "reports/templates/*/*",
+    "reports/templates/*/assets/*",
     "migrations/v1/auth/*.sql",
     "migrations/v1/control_sqlite/*.sql",
     "migrations/v1/global/*.sql",

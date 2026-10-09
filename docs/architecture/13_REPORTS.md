@@ -1,14 +1,19 @@
 # Reports and Outputs
 
-**Status: target design — not yet implemented (M12).** The `@report` decorator, the report registry, the renderers (`src/ghsci/reports/`), and report catalog-sync described below are **not built**. What exists today is the empty `report_definition` / `report_run` tables (migration `0008_reports.sql`); there is no storage port for them yet. There is no `/reports` HTTP route. This document is the design those will follow; treat the code references below as the intended layout, not current files.
+**Status: partly built.** The spatial report's renderer exists: Typst renders
+`src/ghsci/reports/templates/spatial/` from a typed `ReportContext` and one
+language's view (`context.py`, `view.py`, `render.py`;
+[ADR 0014](../adr/0014-report-rendering-typst.md)). Its figures, its basemap,
+the `report_generation` workflow phase, the download route and the UI are not
+built yet. Nor are the `@report` decorator, the report registry and report
+catalog-sync described below; the `report_definition` / `report_run` tables
+(migration `0008_reports.sql`) are still empty and have no storage port. Treat
+the code references below as the intended layout, not current files.
 
-> **There is no rendering dependency installed.** `matplotlib` was declared ahead
-> of this milestone and has been removed: nothing imported it, and it carried
-> ~90 MB (with fontTools, Pillow, contourpy, kiwisolver) into every container
-> image for a feature that does not exist. Its absence is not an oversight —
-> whichever PR renders the first figure adds the plotting library it actually
-> chooses, alongside whatever PDF/HTML renderer the format table below settles
-> on. Nothing here assumes matplotlib specifically.
+> **No plotting library.** Figures are drawn by the Typst template from
+> text-free SVG (`reports/figures.py`, shapely) and real text, so a report has
+> no rasterised words and no second renderer. Report phrases are keys in the
+> shared catalogue `src/ghsci/i18n/messages/*.json`.
 
 This document defines how GHSCI produces user-facing reports — multilingual policy reports, validation reports, comparison reports, spatial-distribution figures — without falling back to the procedural script pattern that produced them in the legacy codebase. Reports are treated as a **third kind of typed transformation** alongside loaders and indicators, sharing the same authoring discipline (Pydantic IDL, catalog sync, lineage).
 

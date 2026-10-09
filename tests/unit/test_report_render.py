@@ -1,0 +1,120 @@
+"""Tier 2 — rendering the spatial report with Typst.
+
+The PDF's own claims are checked here (pages, text, tags, language,
+determinism). veraPDF's PDF/UA-1 and PDF/A-2a validation runs in the CI
+"Reports" job.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import time
+from pathlib import Path
+
+import pypdf
+import pytest
+import typst
+
+from ghsci.i18n import SHIPPED
+from ghsci.reports import render as R
+from ghsci.reports.context import SCHEMA_VERSION, ReportContext
+from ghsci.reports.view import build_view
+from tests._support.reports import las_palmas_context
+
+pytestmark = pytest.mark.unit
+
+
+@pytest.fixture(scope="module")
+def pdfs() -> dict[str, bytes]:
+    context = las_palmas_context()
+    return {
+        tag: R.render_pdf(build_view(context, tag)) for tag in ("en", "es", "ca", "fa")
+    }
+
+
+@pytest.mark.parametrize("tag", ["en", "es", "ca", "fa"])
+def test_twelve_tagged_pages_in_the_reports_language(
+    pdfs: dict[str, bytes], tag: str
+) -> None:
+    reader = pypdf.PdfReader(io.BytesIO(pdfs[tag]))
+    assert len(reader.pages) == 12
+    root = reader.trailer["/Root"]
+    assert bool(root["/MarkInfo"]["/Marked"])
+    assert root["/Lang"].split("-")[0] == tag
+    assert len(pdfs[tag]) < 5_000_000
+
+
+def _overflowing(view: dict[str, object]) -> list[str]:
+    template = Path(R.__file__).with_name("templates") / "spatial"
+    found = typst.query(
+        str(template / "report.typ"),
+        "<overflow>",
+        field="value",
+        root=str(template),
+        font_paths=[str(Path(R.__file__).with_name("fonts"))],
+        ignore_system_fonts=True,
+        sys_inputs={"view": json.dumps(view, ensure_ascii=False)},
+    )
+    return list(json.loads(found))
+
+
+@pytest.mark.parametrize("tag", sorted(SHIPPED))
+def test_no_single_line_text_is_cut_off(tag: str) -> None:
+    assert _overflowing(build_view(las_palmas_context(), tag)) == []
+
+
+def test_a_cut_off_line_is_reported() -> None:
+    view = build_view(las_palmas_context(), "en")
+    view["texts"]["title_city"] = "Las Palmas de Gran Canaria " * 8
+    assert set(_overflowing(view)) == {"title_city"}
+
+
+def test_the_text_is_in_the_pdf(pdfs: dict[str, bytes]) -> None:
+    reader = pypdf.PdfReader(io.BytesIO(pdfs["en"]))
+    page6 = " ".join(reader.pages[5].extract_text().split())
+    assert "99.2% of the population in Las Palmas de Gran Canaria" in page6
+    assert "Las Palmas de Gran Canaria" in reader.pages[0].extract_text()
+    fa = pypdf.PdfReader(io.BytesIO(pdfs["fa"])).pages[0].extract_text()
+    assert set("۲۰۲۵") <= set(fa)  # order-free: extractors reorder RTL runs
+
+
+def test_the_same_view_gives_the_same_bytes(pdfs: dict[str, bytes]) -> None:
+    assert R.render_pdf(build_view(las_palmas_context(), "en")) == pdfs["en"]
+
+
+def test_a_render_is_fast() -> None:
+    view = build_view(las_palmas_context(), "es")
+    started = time.perf_counter()
+    R.render_pdf(view)
+    assert time.perf_counter() - started < 5.0
+
+
+def test_report_files_stay_inside_the_compile_root() -> None:
+    view = build_view(las_palmas_context(), "en")
+    with pytest.raises(ValueError, match="outside the compile root"):
+        R.render_pdf(view, files={"../escape.jpg": b"x"})
+
+
+def test_the_command_line_writes_the_pdf_atomically(tmp_path: Path) -> None:
+    view_path = tmp_path / "view.json"
+    view_path.write_text(json.dumps(build_view(las_palmas_context(), "en")))
+    out = tmp_path / "report.pdf"
+    assert R.main([str(view_path), str(out)]) == 0
+    assert out.read_bytes().startswith(b"%PDF-")
+    assert not list(tmp_path.glob("*.partial"))
+
+
+def test_the_context_schema_is_committed() -> None:
+    """A change to ``ReportContext`` must bump ``SCHEMA_VERSION`` and regenerate
+    ``context.schema.json``:
+
+        python -c 'import json; from ghsci.reports.context import ReportContext; \\
+            print(json.dumps(ReportContext.model_json_schema(), indent=2, sort_keys=True))' \\
+            > src/ghsci/reports/context.schema.json
+    """
+    committed = Path(R.__file__).with_name("context.schema.json").read_text()
+    live = json.dumps(ReportContext.model_json_schema(), indent=2, sort_keys=True)
+    assert live == committed.rstrip("\n"), (
+        f"schema changed: bump SCHEMA_VERSION ({SCHEMA_VERSION})"
+    )
