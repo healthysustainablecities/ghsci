@@ -10,6 +10,11 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
+- Deploys: the server now fetches each tested build itself. The GitHub runner that used
+  to push builds onto it, its admin rights there, and the two manual workflows that ran
+  through it (collect logs, reset project data) are gone; both are now commands run on
+  the server. Nothing changes on screen, and no project's data is recomputed.
+
 - Code tidy-up in the storage layer (the control-plane migrations directory is named in
   one place; a stale comment). Results are unchanged, but every project's data
   preparation and indicators re-run once after this deploy, since the storage code

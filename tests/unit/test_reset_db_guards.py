@@ -56,20 +56,19 @@ def test_the_data_dir_must_be_owned_by_the_service_account(body: str) -> None:
     assert '[ "$OWNER" = "ghsci" ]' in body
 
 
-def test_only_root_or_the_service_account_may_run_the_reset(body: str) -> None:
-    identity_guard = body.partition('case "$RUNNER_USER" in')[2].partition("esac")[0]
-    assert "root)" in identity_guard
-    assert "ghsci)" in identity_guard
-    assert "sudo -n systemctl" in identity_guard
+def test_reset_serializes_with_deployments(body: str) -> None:
+    lock = body.index('exec 9>"$APP_DIR/.deploy.lock"')
+    assert "flock -n 9 ||" in body[lock:]
+    assert lock < body.index("systemctl stop ghsci-api")
 
 
-def test_service_transitions_use_the_selected_privilege_boundary(body: str) -> None:
-    assert '"${SYSTEMCTL[@]}" stop ghsci-api' in body
-    assert '"${SYSTEMCTL[@]}" start ghsci-api' in body
+def test_only_root_may_run_the_reset(body: str) -> None:
+    assert '[ "$(id -u)" -eq 0 ] || {' in body
+    assert "sudo -n" not in body
 
 
 def test_failure_after_stop_makes_a_best_effort_restart(body: str) -> None:
     assert "trap restart_after_failure EXIT" in body
     assert 'if [ "$API_STOPPED" -eq 1 ]; then' in body
-    assert '"${SYSTEMCTL[@]}" start ghsci-api || true' in body
+    assert "systemctl start ghsci-api || true" in body
     assert "trap - EXIT" in body

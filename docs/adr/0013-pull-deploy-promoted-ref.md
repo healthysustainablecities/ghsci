@@ -1,7 +1,8 @@
 # 13. The box pulls a promoted ref; privilege is enforced by the host, not by runner labels
 
-- **Status:** Proposed — 2026-10-08. Accepted once the cutover completes and the
-  deploy runner is removed.
+- **Status:** Accepted — 2026-10-09. The box has deployed by pulling since
+  2026-10-09; the deploy runner, its sudoers file, `logs.yml` and
+  `maintenance.yml` are removed.
 - **Deciders:** Rossano (owner)
 - **Amends:** ADR 0010, decision 3 ("CI and deploy are separate privilege tiers
   with separate labels")

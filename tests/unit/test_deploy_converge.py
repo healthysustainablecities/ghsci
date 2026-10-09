@@ -1,6 +1,6 @@
 """Tier 2 — the pull deploy decides correctly what, and whether, to ship.
 
-`deploy.sh` with no GHSCI_VERIFIED_SHA converges the box on `origin/production`
+`deploy.sh` converges the box on `origin/production`
 (ADR 0013). These run it for real against a scratch git repository whose
 commits carry stub `deploy/release.sh` and `deploy/switch.sh`, with the host
 commands it uses (`id`, `runuser`, `systemctl`) stubbed. Every branch of the
@@ -311,11 +311,9 @@ def test_a_dry_run_changes_nothing(box: Box) -> None:
     assert marker.exists()
 
 
-def test_the_runner_path_still_refuses_without_a_verified_commit_as_non_root(
-    tmp_path: Path,
-) -> None:
-    """Until the cutover, a manual run without GHSCI_VERIFIED_SHA must still fail
-    closed for the deploy user — it now lands in pull mode, which needs root."""
+def test_anyone_but_root_is_refused(tmp_path: Path) -> None:
+    """deploy.sh runs as root from ghsci-deploy.service; the service user, which
+    builds releases, must not be able to switch one."""
     proc = subprocess.run(
         ["bash", str(_DEPLOY)],
         capture_output=True,

@@ -60,6 +60,10 @@ behaviour on its own, and a bad runner is one variable away from being reverted
 rather than a revert commit away.
 
 **3. CI and deploy are separate privilege tiers with separate labels.**
+*Amended by [ADR 0013](0013-pull-deploy-promoted-ref.md) (2026-10-09): a
+label selects a runner but restricts no one, so the deploy runner is gone and
+production pulls its deploys. CI keeps its own unprivileged user.*
+
 The existing `ghsci` runner holds scoped `sudo` for `systemctl` and is the
 identity that can switch a release. CI runs branch code — for any collaborator,
 on any branch — and must never land there. CI gets its own label

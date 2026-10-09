@@ -20,12 +20,11 @@
 # The name must be unique too — --replace hands an existing runner's name to the
 # new one, silently deregistering the old.
 #
-# What it deliberately does NOT do: install a sudoers entry. The deploy runner
-# has one (deploy/sudoers/ghsci-deploy) because switch.sh must stop services
-# and install units. CI runs whatever is on the branch, so the two must not be
-# the same identity — that is the one property of ADR 0010 that cannot be
-# traded for convenience. If you find yourself wanting to give this user sudo,
-# the job you are trying to run belongs on the deploy runner instead.
+# What it deliberately does NOT do: give this user sudo, or make it the service
+# user `ghsci`, which owns /opt/ghsci — the data, uploads and the host .env. CI
+# runs whatever is on the branch, so it must be neither: that is the one
+# property of ADR 0010 that cannot be traded for convenience. Production has no
+# runner at all; it pulls its deploys (ADR 0013).
 set -euo pipefail
 
 RUNNER_VERSION="${GHSCI_RUNNER_VERSION:-2.337.0}"
@@ -37,7 +36,7 @@ CI_HOME="${GHSCI_CI_HOME:-}"
 TEST_WORKERS="${GHSCI_CI_TEST_WORKERS:-8}"
 REPO_URL="https://github.com/healthysustainablecities/ghsci"
 LABELS="self-hosted,ghsci-ci"
-DEPLOY_USER="ghsci"
+SERVICE_USER="ghsci"
 
 die() { echo "FAIL: $*" >&2; exit 1; }
 say() { echo "==> $*"; }
@@ -46,12 +45,12 @@ TOKEN="${1:-${GHSCI_RUNNER_TOKEN:-}}"
 [ "$(id -u)" -eq 0 ] || die "run as root: useradd and svc.sh install both need it"
 [ -n "$TOKEN" ] || die "usage: $0 <registration-token>  (see the header for how to mint one)"
 
-# The whole point of this script is that CI is not the deploy identity. If the
+# The whole point of this script is that CI is not the service identity. If the
 # two ever collapse onto one account, every pull request can run code as the
-# user that switches releases — so this is a refusal, not a warning.
-[ "$RUNNER_USER" != "$DEPLOY_USER" ] || die \
-  "refusing to install the CI runner as '$DEPLOY_USER': that user holds the
-   systemctl sudoers entry and can switch a release (ADR 0010)"
+# user that owns production's data — so this is a refusal, not a warning.
+[ "$RUNNER_USER" != "$SERVICE_USER" ] || die \
+  "refusing to install the CI runner as '$SERVICE_USER': that user owns /opt/ghsci,
+   its data and the host .env (ADR 0010)"
 
 say "1/5 creating the unprivileged $RUNNER_USER user"
 if id "$RUNNER_USER" >/dev/null 2>&1; then
@@ -59,11 +58,11 @@ if id "$RUNNER_USER" >/dev/null 2>&1; then
 else
   useradd -r -m -d "$RUNNER_DIR" -s /bin/bash "$RUNNER_USER"
 fi
-# Membership in the deploy group would hand CI read access to /opt/ghsci —
+# Membership in the service group would hand CI read access to /opt/ghsci —
 # databases, uploads, the host .env and its secrets — which is most of what the
 # separation is protecting.
-if id -nG "$RUNNER_USER" | tr ' ' '\n' | grep -qx "$DEPLOY_USER"; then
-  die "$RUNNER_USER is in the '$DEPLOY_USER' group; remove it (gpasswd -d $RUNNER_USER $DEPLOY_USER)"
+if id -nG "$RUNNER_USER" | tr ' ' '\n' | grep -qx "$SERVICE_USER"; then
+  die "$RUNNER_USER is in the '$SERVICE_USER' group; remove it (gpasswd -d $RUNNER_USER $SERVICE_USER)"
 fi
 [ -f "/etc/sudoers.d/$RUNNER_USER" ] && die "/etc/sudoers.d/$RUNNER_USER exists — CI must not have sudo"
 

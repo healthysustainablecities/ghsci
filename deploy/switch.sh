@@ -34,8 +34,7 @@ esac
 # The user the API and its workers run as. The drain counts only THEIR worker
 # processes: CI runs on this host too, and its tests spawn the same module.
 SERVICE_USER="${GHSCI_SERVICE_USER:-ghsci}"
-# Overridable only so tests can point them at a scratch tree. In production they
-# must stay the literal paths deploy/sudoers/ghsci-deploy allows.
+# Overridable only so tests can point them at a scratch tree.
 SYSTEMD_DIR="${GHSCI_SYSTEMD_DIR:-/etc/systemd/system}"
 NGINX_DIR="${GHSCI_NGINX_DIR:-/etc/nginx}"
 
@@ -53,8 +52,8 @@ say() { echo "==> $*"; }
 die() { echo "FAIL: $*" >&2; exit 1; }
 
 # What is serving now, captured before anything changes: it is what a failed
-# switch restores. Resolved to the real release directory, because the sudoers
-# rules match /opt/ghsci/releases/<id>/... and never the `current` symlink path.
+# switch restores. Resolved to the real release directory: `current` is the very
+# symlink this script repoints.
 LIVE_DIR="$(readlink -f "$APP_DIR/current" 2>/dev/null || true)"
 PREVIOUS="${LIVE_DIR##*/}"
 OLD_PREVIOUS_RECORD="$(cat "$APP_DIR/.previous-release" 2>/dev/null || true)"
@@ -143,15 +142,14 @@ cleanup() {
   #
   # Still `|| true` — cleanup runs on every exit path including failure, and a
   # hard error here would mask the real one. But it must not be SILENT: a
-  # too-narrow sudoers rule once swallowed this and left the box with no API
-  # liveness protection, looking like a completely successful deploy. Verify and
-  # shout, because nothing else checks.
+  # refused sudo once swallowed this and left the box with no API liveness
+  # protection, looking like a completely successful deploy. Verify and shout,
+  # because nothing else checks.
   sudo systemctl enable --now ghsci-watchdog.timer 2>/dev/null || true
   if ! systemctl is-active --quiet ghsci-watchdog.timer; then
     echo "  !! WARNING: ghsci-watchdog.timer is NOT running." >&2
     echo "     The API has no liveness watchdog — a wedged event loop will stay" >&2
-    echo "     wedged. Check that ghsci may run 'systemctl enable --now ghsci-*'" >&2
-    echo "     (sudo -l -U ghsci), then: sudo systemctl enable --now ghsci-watchdog.timer" >&2
+    echo "     wedged. Start it: sudo systemctl enable --now ghsci-watchdog.timer" >&2
   fi
 }
 trap cleanup EXIT
@@ -164,7 +162,7 @@ trap cleanup EXIT
 #
 # Trapping them explicitly at all, rather than leaning on the EXIT trap: whether
 # a bare EXIT trap fires for a signalled shell is bash-version dependent, and
-# this runs on whatever bash the runner has. Being explicit does not rely on it.
+# this runs on whatever bash the box has. Being explicit does not rely on it.
 #
 # This narrows the window; it does not close it. SIGKILL cannot be trapped, so a
 # hard-killed run still strands the marker — which is why deploy.sh removes it
@@ -276,14 +274,14 @@ fi
 # reload nginx, and this host serves other sites. The reload itself waits until
 # the new release has passed every check (end of this script).
 #
-# A refused install stays non-fatal — an operator-managed nginx, or a box
-# without the sudoers rule, should not fail a deploy that is otherwise fine — but
-# it is LOUD, because the quiet version of this branch cost five weeks:
-# deploy/sudoers/ghsci-deploy allowed `install` for the systemd path only, sudo
-# refused this one, `2>/dev/null` swallowed the refusal, and every deploy
-# reported success while /etc/nginx/ghsci-app.conf sat frozen at the
-# pre-hardening version, still chaining a client-supplied X-Forwarded-For. So:
-# keep sudo's actual error, and log to journald as well as stderr.
+# A refused install stays non-fatal — an operator-managed nginx should not fail
+# a deploy that is otherwise fine — but it is LOUD, because the quiet version of
+# this branch cost five weeks: the old deploy user's sudo rules allowed `install`
+# for the systemd path only, sudo refused this one, `2>/dev/null` swallowed the
+# refusal, and every deploy reported success while /etc/nginx/ghsci-app.conf sat
+# frozen at the pre-hardening version, still chaining a client-supplied
+# X-Forwarded-For. So: keep the actual error, and log to journald as well as
+# stderr.
 NGINX_APP_CONF="$TARGET/source/deploy/nginx/ghsci-app.conf"
 if [ -f "$NGINX_APP_CONF" ] && command -v nginx >/dev/null 2>&1 \
   && ! cmp -s "$NGINX_APP_CONF" "$NGINX_DIR/ghsci-app.conf" 2>/dev/null; then
@@ -295,9 +293,8 @@ if [ -f "$NGINX_APP_CONF" ] && command -v nginx >/dev/null 2>&1 \
 $nginx_err"
   else
     nginx_behind="DEPLOYED NGINX CONFIG IS BEHIND THE REPO: could not install \
-$NGINX_DIR/ghsci-app.conf (${install_err:-no error text}). Grant the rule in \
-deploy/sudoers/ghsci-deploy and re-run the deploy; until then production serves \
-the older config."
+$NGINX_DIR/ghsci-app.conf (${install_err:-no error text}). Fix that and re-run \
+the deploy; until then production serves the older config."
     echo "  !! $nginx_behind" >&2
     if command -v logger >/dev/null 2>&1; then
       logger -t ghsci-switch -p daemon.err "$nginx_behind" || true
@@ -399,8 +396,8 @@ $(describe_workers)
    A worker whose PARENT is 1 is an orphan: the API that spawned it is gone, so
    nothing will ever reap it and waiting longer cannot help — kill it by PID and
    re-run. A worker with a live parent and a short ELAPSED is a real run; give it
-   room with GHSCI_DRAIN_TIMEOUT_S (the 'drain_timeout_s' input on a manual
-   redeploy), or cancel the run and re-run the deploy."
+   room with GHSCI_DRAIN_TIMEOUT_S (deploy.sh <sha> --drain-timeout N on a
+   manual redeploy), or cancel the run and re-run the deploy."
   echo "    leases=${leases:-?} workers=${workers:-0} — waiting"
   sleep 3
 done
@@ -494,7 +491,7 @@ fi
 SWITCHING=0
 NGINX_INSTALLED=0
 
-# The entrypoint the CI runner executes is $APP_DIR/deploy/deploy.sh, which is a
+# The entrypoint ghsci-deploy.service executes is $APP_DIR/deploy/deploy.sh, a
 # COPY — nothing refreshed it, so a fix to any deploy script shipped in a release
 # but never reached the box, and the next deploy ran the old code. (That is how
 # a missing git refspec in deploy.sh survived being fixed.) Sync it from the
