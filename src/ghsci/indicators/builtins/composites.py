@@ -1,4 +1,4 @@
-"""Family 3 — composite walkability scores (3 sample-point indicators, 1 grid).
+"""Family 3 — composite walkability scores (3 sample-point indicators, 3 grid).
 
 Per ``docs/architecture/11_INDICATOR_CATALOG.md`` Family 3 each
 indicator reads upstream ``IndicatorResultInput`` rows (no
@@ -16,6 +16,10 @@ and combines them via the kernel pattern that matches its formula:
 - 3.4 ``all_cities_walkability`` — grid cell: the z-score sum of the three
   grid-cell neighbourhood means against the bundled 25-city reference, legacy
   GHSCI's "walkability relative to 25 cities".
+- 3.5 ``local_nh_{population,intersection}_density_meets_threshold`` — grid
+  cell: 100 where the neighbourhood density meets the 25-city walking
+  threshold (5,700 people / 100 intersections per km²), else 0; their regional
+  population-weighted means (in ``_rollups``) are legacy's report shares.
 """
 
 from __future__ import annotations
@@ -26,6 +30,7 @@ from ghsci.indicators.builtins._kernels import (
     element_wise_max,
     element_wise_weighted_mean,
     sum_components,
+    threshold_flag,
     within_city_z_sum,
     z_score_sum_against_benchmark,
 )
@@ -33,6 +38,7 @@ from ghsci.indicators.builtins._params import (
     DailyLivingParams,
     WalkabilityParams,
 )
+from ghsci.indicators.builtins.walkability_benchmark import load_25city_reference
 from ghsci.indicators.decorator import indicator
 from ghsci.indicators.idl import (
     IndicatorContext,
@@ -290,8 +296,70 @@ def all_cities_walkability(
     )
 
 
+# ---- 3.5: neighbourhoods meeting the 25-city walking thresholds (grid) --
+
+
+def _meets_threshold(inputs: dict[str, Any], base_slug: str) -> IndicatorResultBatch:
+    threshold = load_25city_reference().thresholds[base_slug]
+    return threshold_flag(
+        inputs["value"],
+        relationship=threshold.relationship,
+        criteria=threshold.criteria,
+    )
+
+
+def _threshold_flag_spec(base_slug: str, what: str) -> dict[str, Any]:
+    return dict(
+        slug=f"{base_slug}_meets_threshold",
+        name=f"Grid-cell {what} meets the walking threshold",
+        description=(
+            f"100 where the cell's {base_slug} meets legacy GHSCI's threshold "
+            "for an 80% probability of any walking for transport (Cerin et al. "
+            "2022; criteria in the bundled 25-city reference), else 0. A cell "
+            "with no value scores 0. The population-weighted regional mean is "
+            "the share of people living in such neighbourhoods."
+        ),
+        category="walkability",
+        version="1",
+        computation_kind="composite",
+        result_grain="grid_cell",
+        value_type="numeric",
+        unit="score_0_100",
+        valid_min=0.0,
+        valid_max=100.0,
+        aggregation_method="weighted_mean",
+        inputs={
+            "value": IndicatorResultInput(
+                dependency_indicator_slug=base_slug, projection="values"
+            )
+        },
+    )
+
+
+@indicator(**_threshold_flag_spec("local_nh_population_density", "population density"))
+def local_nh_population_density_meets_threshold(
+    _ctx: IndicatorContext,
+    inputs: dict[str, Any],
+    _params: Any,
+) -> IndicatorResultBatch:
+    return _meets_threshold(inputs, "local_nh_population_density")
+
+
+@indicator(
+    **_threshold_flag_spec("local_nh_intersection_density", "intersection density")
+)
+def local_nh_intersection_density_meets_threshold(
+    _ctx: IndicatorContext,
+    inputs: dict[str, Any],
+    _params: Any,
+) -> IndicatorResultBatch:
+    return _meets_threshold(inputs, "local_nh_intersection_density")
+
+
 __all__ = [
     "all_cities_walkability",
+    "local_nh_intersection_density_meets_threshold",
+    "local_nh_population_density_meets_threshold",
     "sp_access_pt_any_score",
     "sp_daily_living_score",
     "sp_walkability_index",

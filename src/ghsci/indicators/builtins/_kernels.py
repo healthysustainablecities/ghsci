@@ -240,6 +240,37 @@ def sum_components(
     )
 
 
+_RELATIONSHIPS = {
+    ">=": lambda v, c: v >= c,
+    ">": lambda v, c: v > c,
+    "<=": lambda v, c: v <= c,
+    "<": lambda v, c: v < c,
+}
+
+
+def threshold_flag(
+    rows: CompositeInput,
+    *,
+    relationship: str,
+    criteria: float,
+) -> IndicatorResultBatch:
+    """Per feature, 100 where ``value <relationship> criteria`` holds, else 0.
+
+    A non-finite value flags 0, as legacy GHSCI's report shares
+    (``_utils.evaluate_threshold_pct``: a pandas query) leave a NaN cell out
+    of the numerator but keep its population in the denominator. The
+    population-weighted regional mean of the flag is then that share.
+    """
+    import numpy as np
+
+    ids, values = _column(rows)
+    with np.errstate(invalid="ignore"):
+        meets = _RELATIONSHIPS[relationship](values, criteria)
+    return IndicatorResultBatch(
+        feature_ids=ids, values=np.where(meets, 100.0, 0.0).tolist()
+    )
+
+
 def element_wise_max(
     input_rows_by_alias: dict[str, CompositeInput],
 ) -> IndicatorResultBatch:

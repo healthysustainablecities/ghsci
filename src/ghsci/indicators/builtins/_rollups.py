@@ -318,6 +318,24 @@ _OTHER: tuple[Rollup, ...] = (
         name="Population-weighted regional neighbourhood intersection density",
         unit="intersections_per_km2",
     ),
+    # Legacy GHSCI's report shares: the population living in neighbourhoods that
+    # meet the 25-city walking thresholds (the grid flags are 100 or 0).
+    Rollup(
+        base_slug="local_nh_population_density_meets_threshold",
+        to_grain="region",
+        slug="pop_pct_nh_population_density_meets_threshold",
+        name="Population share in neighbourhoods meeting the density threshold",
+        unit="percent_0_100",
+        valid_max=100.0,
+    ),
+    Rollup(
+        base_slug="local_nh_intersection_density_meets_threshold",
+        to_grain="region",
+        slug="pop_pct_nh_intersection_density_meets_threshold",
+        name="Population share in neighbourhoods meeting the connectivity threshold",
+        unit="percent_0_100",
+        valid_max=100.0,
+    ),
 )
 
 ROLLUPS: tuple[Rollup, ...] = (*_access_rollups(), *_OTHER)
