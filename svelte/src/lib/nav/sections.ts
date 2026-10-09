@@ -1,8 +1,8 @@
 import { projectPath, projectRouteOf } from './paths';
 
-export type ProjectSectionId = 'overview' | 'analysis' | 'data' | 'settings';
+type ProjectSectionId = 'overview' | 'analysis' | 'data' | 'settings';
 
-export type ProjectSection = {
+type ProjectSection = {
 	id: ProjectSectionId;
 	label: string;
 	/** Path relative to `/projects/{id}`. */
@@ -16,7 +16,7 @@ export type ProjectSection = {
 
 /** The four durable project intents. Labels, paths and activity ownership live
  * here even when a surface deliberately renders only a subset of them. */
-export const projectSections = [
+const projectSections = [
 	{ id: 'overview', label: 'Overview', path: '', match: '', statesWorkflow: true },
 	{ id: 'analysis', label: 'Analysis', path: 'analysis', match: 'analysis', statesWorkflow: true },
 	{ id: 'data', label: 'Data', path: 'data', match: 'data', statesWorkflow: false },
@@ -29,7 +29,7 @@ export const projectSections = [
 	}
 ] as const satisfies readonly ProjectSection[];
 
-export function projectSection(id: ProjectSectionId): ProjectSection {
+function projectSection(id: ProjectSectionId): ProjectSection {
 	return projectSections.find((section) => section.id === id)!;
 }
 

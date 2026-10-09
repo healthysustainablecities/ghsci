@@ -31,9 +31,9 @@ import { fmt, type TooltipDescriptor } from '#lib/components/map/tooltip.js';
  *  `> min` (inclusive=false) or `>= min` (inclusive=true). Produced by
  *  `resolveDisplayCutoff`, consumed identically by the data twin (`displayedValues`)
  *  and the render twin (`layerFilter`) — one object, so the two can never drift. */
-export type DisplayCutoff = { min: number; inclusive: boolean };
+type DisplayCutoff = { min: number; inclusive: boolean };
 
-export interface LayerCatalogEntry {
+interface LayerCatalogEntry {
 	slug: string;
 	name: string;
 	renderAs: RenderKind;
@@ -55,7 +55,7 @@ const PUB_ACCESS = { OA: 'Public', RA: 'Restricted', XA: 'Excluded' };
 
 /** Observation attribute key → human label, shared by the choropleth legend AND the
  *  hover tooltip (single source). */
-export const ATTR_LABEL: Record<string, string> = { population_total: 'Population' };
+const ATTR_LABEL: Record<string, string> = { population_total: 'Population' };
 
 /** Human label for an observation attribute key (population_total → "Population";
  *  unknown keys → underscores-to-spaces fallback). */
@@ -184,7 +184,7 @@ export function tooltipFor(layer: LayerManifestEntry): TooltipDescriptor | null 
 /** The effective classification for a layer = the global default merged with any
  *  per-layer override (a sparse `{method?, classes?}`). The single resolver shared
  *  by the map paint + the legend so they classify identically. */
-export function resolveClassification(slug: string, prefs: MapPrefs): Classification {
+function resolveClassification(slug: string, prefs: MapPrefs): Classification {
 	return { ...prefs.classification, ...(prefs.layers[slug]?.classification ?? {}) };
 }
 

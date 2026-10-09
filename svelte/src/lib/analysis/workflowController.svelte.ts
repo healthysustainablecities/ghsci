@@ -22,7 +22,7 @@ import { untrack } from 'svelte';
 import { SvelteMap, SvelteSet, SvelteURL } from 'svelte/reactivity';
 import { toast } from 'svelte-sonner';
 
-export interface WorkflowNavigation {
+interface WorkflowNavigation {
 	url: () => ReadonlyURL;
 	navigate: (url: URL, options: { reset: false; replace?: true }) => void;
 }

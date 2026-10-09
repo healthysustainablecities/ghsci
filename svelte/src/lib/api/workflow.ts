@@ -10,7 +10,7 @@ import { queryKeys } from '#lib/api/queryKeys.js';
 import { throwApiProblem } from '#lib/api/submit.js';
 import type { components } from '#lib/api/schema.js';
 
-export type WorkflowScope = 'required' | 'phase_only' | 'through_descendants';
+type WorkflowScope = 'required' | 'phase_only' | 'through_descendants';
 
 export type WorkflowStartRequest = {
 	scope?: WorkflowScope;

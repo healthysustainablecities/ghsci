@@ -87,7 +87,7 @@ export function aoiBufferLinePaint(
 
 /** Faint boundary fill — for the region-editor preview's filled look. The Analysis
  *  map draws outlines only (a filled region would obscure the layers under it). */
-export const AOI_FILL_OPACITY = 0.12;
+const AOI_FILL_OPACITY = 0.12;
 export function aoiRegionFillPaint() {
 	return { 'fill-color': AOI_COLOR, 'fill-opacity': AOI_FILL_OPACITY };
 }

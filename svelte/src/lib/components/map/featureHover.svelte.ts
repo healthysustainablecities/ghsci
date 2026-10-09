@@ -21,7 +21,7 @@ export interface HoverLayer {
 	resolve?: (feature: QueriedFeature) => Record<string, unknown> | null;
 }
 
-export interface HoveredFeature {
+interface HoveredFeature {
 	layerId: string;
 	slug: string;
 	source: string;
@@ -42,7 +42,7 @@ export interface QueriedFeature {
 	state?: Record<string, unknown>;
 }
 
-export interface FeatureHoverOptions {
+interface FeatureHoverOptions {
 	/** The hover-interactive layers by MapLibre layer id. A change to that SET (a
 	 *  layer hidden or shown) drops the hover, which may name a layer no longer
 	 *  drawn. */

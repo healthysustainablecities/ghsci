@@ -3,7 +3,7 @@
 // itself is rendered by the schema-driven IndicatorParamForm (@sjsf/form).
 import type { IndicatorListItem } from '#lib/api/indicators.js';
 
-export type PropSchema = {
+type PropSchema = {
 	type?: string;
 	enum?: string[];
 	default?: unknown;
@@ -16,7 +16,7 @@ export type PropSchema = {
 };
 
 /** The indicator's parameter properties as [name, schema] entries. */
-export function paramProps(item: IndicatorListItem): [string, PropSchema][] {
+function paramProps(item: IndicatorListItem): [string, PropSchema][] {
 	const schema = (item.parameters_schema ?? {}) as { properties?: Record<string, PropSchema> };
 	return Object.entries(schema.properties ?? {});
 }

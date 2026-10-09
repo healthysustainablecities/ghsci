@@ -15,7 +15,7 @@ import type { components } from '#lib/api/schema.js';
 
 export type Incident = components['schemas']['IncidentResponse'];
 export type FailedStep = components['schemas']['FailedStep'];
-export type RunDiagnostics = components['schemas']['RunDiagnosticsResponse'];
+type RunDiagnostics = components['schemas']['RunDiagnosticsResponse'];
 
 /** One run's failure detail: root cause plus per-failed-step incidents, joined
  *  server-side. Not polled — a run with diagnostics is already terminal. Stays
@@ -37,9 +37,9 @@ export function runDiagnosticsQuery(runId: () => string | null) {
 }
 
 /** What the UI should offer for a failure. Exactly one primary action. */
-export type FailureAction = 'rebuild' | 'operator' | 'settings' | 'retry';
+type FailureAction = 'rebuild' | 'operator' | 'settings' | 'retry';
 
-export type FailurePresentation = {
+type FailurePresentation = {
 	title: string;
 	/** One sentence a non-technical user can act on. */
 	message: string;

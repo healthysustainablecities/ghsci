@@ -57,7 +57,7 @@ export async function fetchRegionPreview(
 /** Region×grain cell estimate for the Aggregation editor's ceiling check.
  *  Same endpoint as the preview, but geometry-free (tiny response) and keyed
  *  by cell size too — see `queryKeys.regionGridEstimate`. */
-export async function fetchRegionGridEstimate(region: RegionInput, gridSizeM: number) {
+async function fetchRegionGridEstimate(region: RegionInput, gridSizeM: number) {
 	return unwrap(
 		await api.POST('/api/v1/regions/preview', {
 			body: {
@@ -90,7 +90,7 @@ export function regionGridEstimateQuery(
  *  Distinct from `resolvePlace` on purpose: this runs per keystroke and must not
  *  resolve full geometry behind the geocoder's 1 req/s lock. `signal` is
  *  forwarded so a superseded search is dropped rather than awaited. */
-export async function fetchPlaceCandidates(
+async function fetchPlaceCandidates(
 	search: { query: string; country_code?: string | null; limit?: number },
 	signal?: AbortSignal
 ) {
@@ -175,7 +175,7 @@ export function regionPreviewQuery(region: () => RegionInput | null) {
 
 /** Imperative fetch of all projects — shared by projectsQuery and callers that need
  *  the list on demand (e.g. queryClient.ensureQueryData before opening the example). */
-export async function fetchProjects(signal?: AbortSignal) {
+async function fetchProjects(signal?: AbortSignal) {
 	return unwrap(
 		await api.GET('/api/v1/projects', {
 			signal: projectListSignal(signal)
@@ -204,7 +204,7 @@ export function projectsQuery() {
  *  Computed from packaged code rather than read from a database, which is why a
  *  new template appears on the next load with no seeding step and why nothing
  *  in this list can be a project row. */
-export function templatesQueryOptions() {
+function templatesQueryOptions() {
 	return queryOptions({
 		queryKey: queryKeys.templates(),
 		// Changes only on release, and the server sets its own cache headers.

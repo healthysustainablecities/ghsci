@@ -11,7 +11,7 @@
 	import { type VariantProps, tv } from 'tailwind-variants';
 	import { cn, type WithElementRef } from '#lib/utils.js';
 
-	export const badgeVariants = tv({
+	const badgeVariants = tv({
 		base: "inline-flex w-fit shrink-0 items-center justify-center gap-1 overflow-hidden rounded-md border px-1.5 py-0.5 text-xs font-medium whitespace-nowrap [&>svg]:pointer-events-none [&>svg:not([class*='size-'])]:size-3",
 		variants: {
 			variant: {
@@ -31,7 +31,7 @@
 
 	export type BadgeVariant = NonNullable<VariantProps<typeof badgeVariants>['variant']>;
 
-	export type BadgeProps = WithElementRef<HTMLAttributes<HTMLSpanElement>> &
+	type BadgeProps = WithElementRef<HTMLAttributes<HTMLSpanElement>> &
 		WithElementRef<HTMLAnchorAttributes> & {
 			variant?: BadgeVariant;
 		};

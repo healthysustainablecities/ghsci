@@ -19,7 +19,7 @@ import { browser } from '$app/env';
 import { readJson, writeJson } from './_localStore';
 
 export type ThemeMode = 'light' | 'dark' | 'system';
-export type ResolvedTheme = 'light' | 'dark';
+type ResolvedTheme = 'light' | 'dark';
 
 /** KEEP IN SYNC with `static/theme.js`. */
 const THEME_KEY = 'ghsci_theme';

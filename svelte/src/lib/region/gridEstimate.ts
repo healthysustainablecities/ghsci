@@ -5,7 +5,7 @@ import { regionPreviewable } from '#lib/region/previewable.js';
  *  has no generated response model, so this is the documented boundary type. */
 export type GridLattice = { name: string; cell_size_m: number; crs: string };
 
-export type AggregationLike = {
+type AggregationLike = {
 	method?: string;
 	grid_size_m?: number | null;
 	active_grid_name?: string | null;

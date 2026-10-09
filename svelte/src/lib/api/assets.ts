@@ -9,7 +9,7 @@ import { unwrap } from '#lib/api/submit.js';
 import type { components } from '#lib/api/schema.js';
 
 export type AssetItem = components['schemas']['AssetItem'];
-export type AssetList = components['schemas']['AssetListResponse'];
+type AssetList = components['schemas']['AssetListResponse'];
 
 /** The raw-zone inventory. 409s (`pipeline_running`) while a run holds the
  *  project DB; invalidate `['project-assets', id]` after a build. */

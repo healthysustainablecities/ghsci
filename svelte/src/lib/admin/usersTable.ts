@@ -127,7 +127,7 @@ export const COLUMNS: Column[] = [
 	{ key: 'actions', token: '', label: 'Actions', sortable: false }
 ];
 
-export const SORT_TOKENS = COLUMNS.filter((c) => c.sortable).map((c) => c.token);
+const SORT_TOKENS = COLUMNS.filter((c) => c.sortable).map((c) => c.token);
 
 /** Name per sort token, for the live region and the sort chip.
  *
@@ -147,7 +147,7 @@ export const RESPONSIVE: Record<string, string> = Object.fromEntries(
 	COLUMNS.map((column) => [column.key, column.responsive ?? ''])
 );
 export const PER_PAGE_CHOICES = [25, 50, 100];
-export const DEFAULT_SORT = 'joined';
+const DEFAULT_SORT = 'joined';
 export const DEFAULT_ORDER = 'desc';
 
 /** Sort keys, one per sortable column. `null` is always LAST, in both
@@ -184,7 +184,7 @@ export function sortRows(rows: UserRow[], sort: string, order: string): UserRow[
 	});
 }
 
-export type Filters = {
+type Filters = {
 	q: string;
 	role: string;
 	status: string;
@@ -222,7 +222,7 @@ function oneOf(value: string | null, allowed: string[], fallback: string): strin
 	return value !== null && allowed.includes(value) ? value : fallback;
 }
 
-export type TableParams = Filters & {
+type TableParams = Filters & {
 	sort: string;
 	order: string;
 	page: number;

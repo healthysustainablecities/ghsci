@@ -106,8 +106,8 @@ export type ProjectDraftConfig = {
 // Internal helper types for ProjectDraftConfig's sections. Only StreetNetwork
 // (and its unions) are exported — StreetNetworkEditor consumes them; the rest
 // have no external consumers.
-export type NetworkProfile = 'ghsci_pedestrian' | 'walking' | 'cycling' | 'driving';
-export type PedestrianSampleModel = 'network' | 'grid';
+type NetworkProfile = 'ghsci_pedestrian' | 'walking' | 'cycling' | 'driving';
+type PedestrianSampleModel = 'network' | 'grid';
 
 export interface ThresholdCfg {
 	enabled: boolean;
@@ -128,7 +128,7 @@ interface OpenSpaceCfg {
 
 // Project-level access-score method, seeded under per-slug indicator
 // overrides on the backend (settings.accessibility.AccessScoresConfig).
-export interface AccessScoresCfg {
+interface AccessScoresCfg {
 	scoring?: 'binary' | 'soft_threshold' | null;
 	slope?: number | null;
 }

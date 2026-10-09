@@ -28,7 +28,7 @@
 import type { Classification } from './classification';
 
 /** A unit's constant ruler: the extent the classes span, and how they divide it. */
-export interface FixedScale {
+interface FixedScale {
 	domain: readonly [number, number];
 	classification: Classification;
 }

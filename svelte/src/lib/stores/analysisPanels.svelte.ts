@@ -23,7 +23,7 @@ const DEFAULTS: State = {
 	activePanelId: 'city-summary'
 };
 
-export class AnalysisPanelsStore {
+class AnalysisPanelsStore {
 	state = $state<State>({ ...DEFAULTS });
 
 	constructor() {

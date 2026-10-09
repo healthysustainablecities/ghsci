@@ -4,9 +4,9 @@
 	import { type VariantProps, tv } from 'tailwind-variants';
 	import { cn, type WithElementRef } from '#lib/utils.js';
 
-	export type InlineMessageVariant = 'info' | 'warning' | 'error' | 'success';
+	type InlineMessageVariant = 'info' | 'warning' | 'error' | 'success';
 
-	export const inlineMessageVariants = tv({
+	const inlineMessageVariants = tv({
 		slots: {
 			root: 'grid grid-cols-[auto_1fr] items-start gap-x-3 gap-y-2 rounded-lg border px-4 py-3 text-sm',
 			icon: 'mt-0.5 size-4 shrink-0',
@@ -36,7 +36,7 @@
 		}
 	});
 
-	export type InlineMessageProps = WithElementRef<HTMLAttributes<HTMLDivElement>> & {
+	type InlineMessageProps = WithElementRef<HTMLAttributes<HTMLDivElement>> & {
 		variant?: NonNullable<VariantProps<typeof inlineMessageVariants>['variant']>;
 		title: string;
 		description?: string;

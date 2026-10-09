@@ -8,7 +8,7 @@
 // user-selectable from the map's style menu. MapLibre accepts the style URL
 // string anywhere a StyleSpecification is accepted. Attribution ships inside the
 // hosted style's source definitions.
-export type BasemapStyleId = 'dark' | 'positron' | 'bright' | 'liberty' | 'fiord';
+type BasemapStyleId = 'dark' | 'positron' | 'bright' | 'liberty' | 'fiord';
 
 /** Where every basemap request goes: style JSON, sprites, glyphs and tiles. */
 export const BASEMAP_ORIGIN = 'https://tiles.openfreemap.org';

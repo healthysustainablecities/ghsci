@@ -12,7 +12,7 @@ export type FeatureProps = Record<string, unknown>;
 
 /** One label/value row. `key` resolves a (possibly dotted) path in the feature's
  *  properties; `format` is optional (defaults to string-coercion). */
-export interface TooltipField {
+interface TooltipField {
 	key: string;
 	label: string;
 	format?: (value: unknown, props: FeatureProps) => string;
@@ -97,7 +97,7 @@ export const fmt = {
 };
 
 /** A rendered row (label + display value). */
-export interface TooltipRow {
+interface TooltipRow {
 	label: string;
 	value: string;
 }

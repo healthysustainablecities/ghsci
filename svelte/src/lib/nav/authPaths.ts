@@ -4,7 +4,7 @@
 // gate that redirects to /login (an infinite loop) and would render the app
 // chrome above the sign-in form.
 
-export const AUTH_PATHS = ['/login', '/invite'] as const;
+const AUTH_PATHS = ['/login', '/invite'] as const;
 
 export function isAuthPath(pathname: string): boolean {
 	return AUTH_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`));

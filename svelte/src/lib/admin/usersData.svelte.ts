@@ -13,14 +13,14 @@ import { api } from '#lib/api/client.js';
 import { queryKeys } from '#lib/api/queryKeys.js';
 import { problemMessage, throwApiProblem } from '#lib/api/submit.js';
 
-export interface UsersSnapshot {
+interface UsersSnapshot {
 	rows: UserRow[];
 	summary: UserSummary | null;
 	projectsPartial: boolean;
 	truncated: boolean;
 }
 
-export interface SweepStatus {
+interface SweepStatus {
 	running: boolean;
 	accounts_done: number;
 	accounts_total: number;

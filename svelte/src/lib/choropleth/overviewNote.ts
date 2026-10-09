@@ -11,7 +11,7 @@
  * cannot be shown at all (see `ValueRef`'s `none`), which the reader has to be
  * told rather than left to infer from a suspiciously uniform map.
  */
-export type OverviewNoteKind = 'pop_weighted' | 'averaged' | 'unbaked';
+type OverviewNoteKind = 'pop_weighted' | 'averaged' | 'unbaked';
 
 export function overviewNoteKind(args: {
 	/** The painted layer's advertised pyramid switch; null/undefined = no pyramid. */

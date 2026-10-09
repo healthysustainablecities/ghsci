@@ -2,7 +2,7 @@
 	import type { HTMLAttributes } from 'svelte/elements';
 	import { cn, type WithElementRef } from '#lib/utils.js';
 
-	export type LoadingStateProps = WithElementRef<HTMLAttributes<HTMLElement>> & {
+	type LoadingStateProps = WithElementRef<HTMLAttributes<HTMLElement>> & {
 		/** Primary status line (e.g. "Loading results…"). */
 		message: string;
 		/** Optional secondary line shown under the message (page size only). */

@@ -1,6 +1,6 @@
 // The Settings section registry. The shell renders the sidebar from this list;
 // adding a config section = add one entry here + a route under settings/<slug>/.
-export type SettingsSection = {
+type SettingsSection = {
 	slug: string;
 	label: string;
 };

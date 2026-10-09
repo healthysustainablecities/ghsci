@@ -6,7 +6,7 @@ import { unwrap } from '#lib/api/submit.js';
 // live here).
 export type UploadKind = 'region_boundary' | 'osm_pbf' | 'population_raster' | 'gtfs_zip';
 
-export interface UploadResult {
+interface UploadResult {
 	path: string;
 	filename: string;
 	size_bytes: number;

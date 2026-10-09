@@ -25,7 +25,7 @@ type PublishedIndicators = Pick<
 	'map_indicators' | 'city_indicators' | 'prepared_layers'
 >;
 
-export type ResultFrame = {
+type ResultFrame = {
 	item: WorkspaceIndicatorDescriptor;
 	grain: 'grid_cell';
 	columns: ValueColumns | ValueSummary;
@@ -49,7 +49,7 @@ export function paintedValues(values: ArrayLike<number>, emptyBelow: number | nu
 	return output;
 }
 
-export interface AnalysisResultsController {
+interface AnalysisResultsController {
 	readonly metrics: PickableMetric[];
 	readonly selectedFamilyKey: string | null;
 	readonly selectedMetric: PickableMetric | null;
