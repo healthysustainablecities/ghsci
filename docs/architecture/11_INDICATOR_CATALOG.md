@@ -66,7 +66,7 @@ Population appears only in the `pop_pct_access_*` regional rollup. See
 
 `sp_local_nh_avg_pop_density` and `sp_local_nh_avg_intersection_density` are the **mean of the densities of the grid cells reachable** within a network buffer (default radius 1000 m, Higgs et al. 2019), by bounded Dijkstra over the pedestrian network (`unique_cell_mean`). Intersections: `consolidate_intersections` clusters at the published 12 m `intersection_count_tolerance_m`; degree-≥3 nodes is opt-in (`intersection_count_tolerance_m=None`); sample-point snap defaults to `two_node_interpolation`.
 
-The GTFS chain (`sp_distance_pt_stop_m` and the two headway-filtered variants) declares `pt_stop` as a **required** destination type. A project with no GTFS therefore leaves that whole chain *unscheduled* rather than writing null rows. (The headway-filtered sample-point scores and distances were removed outright in the 2026-09 orphan cut; only the grid `pct_access_500m_pt_gtfs_freq_*` slugs and their region rollups remain for the headway cutoffs.)
+The GTFS chain (`sp_distance_pt_stop_m` and the two headway-filtered variants) declares `pt_stop` as a **required** destination type. A project with no GTFS therefore leaves that whole chain *unscheduled* rather than writing null rows. (The sample-point distances and scores for the headway cutoffs (`sp_distance_pt_stop_headway_le_{30,20}_m`, `sp_access_pt_gtfs_freq_{30,20}_score`) and for large public open space (`sp_distance_public_open_space_large_m`, `sp_access_public_open_space_large_score`) were removed in the 2026-09 orphan cut and are back, because legacy GHSCI's grid access is the mean of the sample-point scores of each cell and these are the eight categories it scores.)
 
 ### Access scores (`composite`, `sample_point`)
 

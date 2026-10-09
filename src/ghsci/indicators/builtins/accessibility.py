@@ -1715,32 +1715,10 @@ def _build_density(
     return kwargs, body
 
 
-#: Destinations whose per-sample-point distance producer died with its score
-#: in the 2026-09 orphan cut (nothing consumed either; ~100k rows/run each).
-#: The rows STAY in ``DESTINATION_CATEGORIES`` — the fused grid slugs still
-#: route to these destinations — only the persisted sample-point distances
-#: stop being minted. ``test_accessibility_producers`` pins this set against
-#: ``_FAMILY_1`` so a score can never exist without its distance or vice versa.
-_SP_DISTANCE_RETIRED: frozenset[str] = frozenset(
-    {
-        "sp_distance_public_open_space_large_m",
-        "sp_distance_pt_stop_headway_le_30_m",
-        "sp_distance_pt_stop_headway_le_20_m",
-    }
-)
-
 # Materialize every producer at import. The decorator registers each into
 # ``indicator_registry``.
 _REGISTERED = (
-    *register_from_table(
-        [
-            d
-            for d in DESTINATION_CATEGORIES
-            if d.producer_slug not in _SP_DISTANCE_RETIRED
-        ],
-        _build_distance,
-        module=__name__,
-    ),
+    *register_from_table(DESTINATION_CATEGORIES, _build_distance, module=__name__),
     *register_from_table(_DENSITY_PRODUCERS, _build_density, module=__name__),
 )
 

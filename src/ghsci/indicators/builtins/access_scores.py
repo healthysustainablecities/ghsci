@@ -1,4 +1,4 @@
-"""Family 1 — sample-point access scores (5 indicators).
+"""Family 1 — sample-point access scores (8 indicators).
 
 Per ``docs/architecture/11_INDICATOR_CATALOG.md`` Family 1: each
 indicator reads one ``IndicatorResultInput`` (the network distance to
@@ -116,6 +116,21 @@ _FAMILY_1: tuple[tuple[str, str, str], ...] = (
         "sp_access_pt_gtfs_any_score",
         "Sample-point access to public transport (GTFS, any frequency)",
         "sp_distance_pt_stop_m",
+    ),
+    (
+        "sp_access_public_open_space_large_score",
+        "Sample-point access to large public open space",
+        "sp_distance_public_open_space_large_m",
+    ),
+    (
+        "sp_access_pt_gtfs_freq_30_score",
+        "Sample-point access to public transport (GTFS, headway <=30min)",
+        "sp_distance_pt_stop_headway_le_30_m",
+    ),
+    (
+        "sp_access_pt_gtfs_freq_20_score",
+        "Sample-point access to public transport (GTFS, headway <=20min)",
+        "sp_distance_pt_stop_headway_le_20_m",
     ),
 )
 

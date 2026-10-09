@@ -92,6 +92,9 @@ _FAMILY_1_SLUGS = frozenset(
         "sp_access_pt_osm_any_score",
         "sp_access_public_open_space_any_score",
         "sp_access_pt_gtfs_any_score",
+        "sp_access_public_open_space_large_score",
+        "sp_access_pt_gtfs_freq_30_score",
+        "sp_access_pt_gtfs_freq_20_score",
     }
 )
 
@@ -126,9 +129,10 @@ def test_total_v1_indicator_count_after_accessibility_producers() -> None:
     """Nine direct grid scores replace nine sample-to-grid access rollups;
     legacy-parity steps add the grid ``all_cities_walkability`` (S5.1) and the
     two walking-threshold flags (S5.3) and the above-the-25-city-median flag
-    (S5.2), each with its regional share."""
+    (S5.2), each with its regional share; the sample-point distances and scores for
+    large open space and the two frequent-service stop sets are back (S2.6)."""
     slugs = _all_slugs()
-    assert len(slugs) == 49
+    assert len(slugs) == 55
 
 
 # ---- kernel-shape sanity (no worker plumbing) -----------------------
@@ -231,7 +235,7 @@ def test_family_1_specs_use_access_score_params() -> None:
     family_1_specs = [
         s for s in indicator_registry.all_specs() if s.slug in _FAMILY_1_SLUGS
     ]
-    assert len(family_1_specs) == 5
+    assert len(family_1_specs) == 8
     for spec in family_1_specs:
         assert spec.parameters_model is AccessScoreParams, spec.slug
 
