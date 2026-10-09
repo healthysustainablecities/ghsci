@@ -2,6 +2,7 @@
 	import type { Snippet } from 'svelte';
 	import {
 		Ban,
+		ChevronRight,
 		Circle,
 		CircleCheck,
 		CircleMinus,
@@ -21,13 +22,34 @@
 		phaseState,
 		runDuration,
 		runTimes,
+		blockStatus,
 		taskGroups,
 		taskStatus,
+		type TaskBlock,
 		type TaskIcon,
 		type WorkflowPhaseView,
 		type WorkflowTaskView
 	} from './model';
-	import { statusCondition } from '#lib/workflow/vocabulary.js';
+	import { SvelteMap } from 'svelte/reactivity';
+
+	const MUTED_TONE = 'text-muted-foreground/70';
+	const ICON_TONES: Record<Exclude<TaskIcon, 'running'>, string> = {
+		done: conditionTextClass('ok'),
+		cached: conditionTextClass('ok'),
+		download: conditionTextClass('busy'),
+		failed: conditionTextClass('error'),
+		queued: MUTED_TONE,
+		waiting: MUTED_TONE,
+		skipped: MUTED_TONE,
+		cancelled: MUTED_TONE
+	};
+
+	// Families the reader opened or closed; any other follows whether it is
+	// running now.
+	const expanded = new SvelteMap<string, boolean>();
+	function isOpen(block: TaskBlock): boolean {
+		return expanded.get(block.key) ?? block.tasks.some((task) => task.status === 'running');
+	}
 
 	const ICONS = {
 		done: CircleCheck,
@@ -179,25 +201,61 @@
 						{#if phase.tasks?.length}
 							<div class="mt-2 space-y-3 border-t pt-2 pl-5">
 								{#each taskGroups(phase.tasks) as block (block.key)}
-									<div>
-										{#if block.title}
-											<h3
-												class="text-muted-foreground mb-1.5 text-[11px] font-semibold tracking-wide uppercase"
+									{#if block.family}
+										{@const summary = blockStatus(block.tasks, now)}
+										{@const open = isOpen(block)}
+										<!-- An indicator family collapses to one row, like a job in a CI
+											 run: its status, and how far it has got or how long it took.
+											 The family running now is open; the rest open on request. -->
+										<div>
+											<button
+												type="button"
+												class="hover:bg-accent -mx-1.5 flex w-[calc(100%+0.75rem)] items-center gap-2 rounded-md px-1.5 py-1 text-left text-xs"
+												aria-expanded={open}
+												onclick={() => expanded.set(block.key, !open)}
 											>
-												{block.title}
-											</h3>
-										{/if}
-										<ul
-											class="space-y-1.5"
-											aria-label={block.title
-												? `${phase.label} ${block.title.toLowerCase()}`
-												: `${phase.label} tasks`}
-										>
-											{#each block.tasks as task (task.key)}
-												{@render taskRow(task)}
-											{/each}
-										</ul>
-									</div>
+												<ChevronRight
+													class={`text-muted-foreground size-3.5 shrink-0 transition-transform ${open ? 'rotate-90' : ''}`}
+													aria-hidden="true"
+												/>
+												{@render taskIcon(summary.icon)}
+												<span class="min-w-0 flex-1 truncate font-medium">{block.title}</span>
+												<span class="text-muted-foreground shrink-0 tabular-nums"
+													>{summary.text}</span
+												>
+											</button>
+											{#if open}
+												<ul
+													class="mt-1 space-y-1.5 pl-5"
+													aria-label={`${phase.label} ${block.title}`}
+												>
+													{#each block.tasks as task (task.key)}
+														{@render taskRow(task)}
+													{/each}
+												</ul>
+											{/if}
+										</div>
+									{:else}
+										<div>
+											{#if block.title}
+												<h3
+													class="text-muted-foreground mb-1.5 text-[11px] font-semibold tracking-wide uppercase"
+												>
+													{block.title}
+												</h3>
+											{/if}
+											<ul
+												class="space-y-1.5"
+												aria-label={block.title
+													? `${phase.label} ${block.title.toLowerCase()}`
+													: `${phase.label} tasks`}
+											>
+												{#each block.tasks as task (task.key)}
+													{@render taskRow(task)}
+												{/each}
+											</ul>
+										</div>
+									{/if}
 								{/each}
 							</div>
 						{/if}
@@ -229,7 +287,7 @@
 	{@const status = taskStatus(task, now)}
 	<li class="text-xs">
 		<div class="flex items-start gap-2">
-			{@render taskIcon(status.icon, task.status)}
+			{@render taskIcon(status.icon)}
 			<!-- No `capitalize`: these labels are written, not derived from a
 				 node_ref, and that class title-cased every word of them. -->
 			<span
@@ -269,17 +327,13 @@
 	</li>
 {/snippet}
 
-{#snippet taskIcon(icon: TaskIcon, status: string)}
+{#snippet taskIcon(icon: TaskIcon)}
+	<!-- One tone per kind of status, from the app's condition tokens: running and
+		 downloading are the busy blue the top bar's spinner uses. -->
 	{#if icon === 'running'}
-		<Spinner
-			class="mt-px size-3.5 shrink-0 text-amber-600 dark:text-amber-400"
-			aria-hidden="true"
-		/>
+		<Spinner class={`mt-px size-3.5 shrink-0 ${conditionTextClass('busy')}`} aria-hidden="true" />
 	{:else}
 		{@const Icon = ICONS[icon]}
-		<Icon
-			class={`mt-px size-3.5 shrink-0 ${icon === 'download' ? 'text-blue-600 dark:text-blue-400' : icon === 'queued' || icon === 'waiting' ? 'text-muted-foreground/70' : conditionTextClass(statusCondition(status))}`}
-			aria-hidden="true"
-		/>
+		<Icon class={`mt-px size-3.5 shrink-0 ${ICON_TONES[icon]}`} aria-hidden="true" />
 	{/if}
 {/snippet}

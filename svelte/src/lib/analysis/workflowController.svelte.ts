@@ -1,5 +1,6 @@
 import type { ReadonlyURL } from '$app/state';
 import { analysisStateQuery } from '#lib/api/analysis.js';
+import { projectIndicatorsQuery } from '#lib/api/indicators.js';
 import { api } from '#lib/api/client.js';
 import { queryKeys } from '#lib/api/queryKeys.js';
 import { problemMessage } from '#lib/api/submit.js';
@@ -83,19 +84,27 @@ export function createAnalysisWorkflowController(options: {
 	const activeWorkflow = $derived(
 		observedWorkflow && !isWorkflowTerminal(observedWorkflow.status) ? observedWorkflow : null
 	);
+	// The indicator rail panel counts what is coming from the scheduled steps, so
+	// the step rows load while indicators compute even with the panel closed.
+	const indicatorsRunning = $derived(
+		!!observedWorkflow?.phases?.some(
+			(phase) => phase.phase_key === 'indicator_computation' && phase.status === 'running'
+		)
+	);
 	const workflowDetail = workflowRunDetailQuery(
 		() => observedWorkflow?.workflow_run_id ?? null,
-		() => inspectorOpen
+		() => inspectorOpen || indicatorsRunning
 	);
+	const indicatorList = projectIndicatorsQuery(projectId);
 	let updating = $state(false);
 	let rebuilding = $state(false);
 	let cancelling = $state(false);
-	const indicatorNames = $derived(
+	const indicatorCatalog = $derived(
 		new SvelteMap(
-			[
-				...(options.workspace()?.map_indicators.items ?? []),
-				...(options.workspace()?.city_indicators.items ?? [])
-			].map((item) => [item.slug, item.name])
+			(indicatorList.data?.items ?? []).map((item) => [
+				item.slug,
+				{ name: item.name, category: item.category ?? null, order: item.execution_order }
+			])
 		)
 	);
 	const view = $derived(
@@ -103,7 +112,7 @@ export function createAnalysisWorkflowController(options: {
 			workflow: observedWorkflow,
 			detail: workflowDetail.data ?? null,
 			analysis,
-			indicatorNames,
+			indicatorCatalog,
 			updating,
 			running
 		})

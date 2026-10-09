@@ -253,6 +253,10 @@ function wireGet(
 		if (path.endsWith('/workflow-state')) {
 			return Promise.resolve({ data: opts.workflow ?? null, error: undefined });
 		}
+		// The per-run detail (task rows) is the same workflow with its tasks.
+		if (path === '/api/v1/workflow-runs/{workflow_run_id}') {
+			return Promise.resolve({ data: opts.workflow ?? null, error: undefined });
+		}
 		// The indicator catalog+status listing (NOT the /indicator-results values path).
 		if (path.endsWith('/indicators')) {
 			return Promise.resolve({
@@ -528,16 +532,38 @@ test('a replacement compute keeps the published generation usable', async () => 
 	expect(goto).not.toHaveBeenCalled();
 });
 
-test('an indicator run keeps this run’s input layers and says how far it has got', async () => {
+test('an indicator run keeps this run’s input layers and previews what is coming', async () => {
 	// Data preparation has published; the indicator phase is computing in a worker.
-	// The layers it published are current and stay drawn, and the rail stays up
-	// with the indicator count instead of vanishing until the whole set publishes.
+	// The rail stays up, and its Indicators panel lists the topics the scheduled
+	// steps will publish into, as plain rows, with the run's one-line count.
 	analysisPanels.setRailOpen(true);
-	analysisPanels.setActivePanel('layers');
+	analysisPanels.setActivePanel('indicators');
+	const task = (slug: string, status: string) => ({
+		id: `t-${slug}`,
+		task_key: slug,
+		task_kind: 'indicator_compute',
+		node_ref: slug,
+		required: false,
+		status,
+		current_attempt_number: status === 'pending' ? 0 : 1
+	});
+	const metric = (key: string, topic: string, slug: string) => ({
+		key,
+		label: key,
+		summary: `What ${key} measures.`,
+		unit_label: 'units',
+		topic_label: topic,
+		grains: [{ grain: 'grid_cell', slug, label: 'Map grid', basis_note: 'Per cell.' }]
+	});
 	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
 		indicators: [],
 		resultsStatus: 'running',
 		mapLayersStatus: 'current',
+		families: [
+			metric('Population density', 'Density and street connectivity', 'density_slug'),
+			metric('Walkability index', 'Walkability', 'walk_slug'),
+			metric('Transit access', 'Access to destinations', 'gtfs_slug')
+		],
 		workflow: {
 			workflow_run_id: 'w1',
 			status: 'running',
@@ -562,7 +588,8 @@ test('an indicator run keeps this run’s input layers and says how far it has g
 					tasks_total: 32,
 					tasks_succeeded: 14,
 					warning_count: 0,
-					freshness: 'stale'
+					freshness: 'stale',
+					tasks: [task('density_slug', 'succeeded'), task('walk_slug', 'running')]
 				}
 			]
 		}
@@ -570,12 +597,15 @@ test('an indicator run keeps this run’s input layers and says how far it has g
 	const screen = await render(Harness, { client: new QueryClient() });
 
 	const rail = screen.getByRole('complementary', { name: 'Analysis panel' });
-	await expect.element(rail.getByText('Computing indicators')).toBeVisible();
+	await expect.element(rail.getByText('Computing', { exact: true })).toBeVisible();
 	await expect.element(rail.getByText('14 of 32')).toBeVisible();
-	await expect.element(rail.getByText('Results appear when all are computed.')).toBeVisible();
-	await expect
-		.element(rail.getByRole('progressbar', { name: 'Indicators computed' }))
-		.toHaveAttribute('aria-valuenow', '43.75');
+	const coming = rail.getByRole('list', { name: 'Indicators being computed' });
+	await expect.element(coming.getByText('Density and street connectivity')).toBeVisible();
+	await expect.element(coming.getByText('Walkability')).toBeVisible();
+	// No transit metric is promised: no transit step is scheduled in this run.
+	expect(coming.getByText('Access to destinations').query()).toBeNull();
+	// Nothing in the preview can be opened yet, so nothing is a button.
+	expect(coming.getByRole('button').elements()).toHaveLength(0);
 });
 
 test('a report generation in progress → the settled results view is untouched', async () => {

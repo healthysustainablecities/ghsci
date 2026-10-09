@@ -79,3 +79,39 @@ export function buildPickableMetrics(
 	// Catalog order is the backend's (topic, then label) — preserved, not re-sorted.
 	return pickable;
 }
+
+/** The picker's topics with how many metrics each will offer once a running
+ *  indicator set publishes: a metric counts when any of its grains is among the
+ *  scheduled slugs, so a project without transit data is not promised transit
+ *  metrics. Catalog order (topic, then label) is kept. */
+export function upcomingTopics(
+	metrics: readonly PublishedMetric[],
+	scheduled: ReadonlySet<string>
+): { label: string; count: number }[] {
+	const counts = new Map<string, number>();
+	for (const metric of metrics) {
+		if (!metric.grains.some((grain) => scheduled.has(grain.slug))) continue;
+		counts.set(metric.topic_label, (counts.get(metric.topic_label) ?? 0) + 1);
+	}
+	return [...counts].map(([label, count]) => ({ label, count }));
+}
+
+/** The picker's metrics in their topics, filtered by a search over label and
+ *  summary — the words a reader knows are rarely the ones in the title. */
+export function metricsByTopic(
+	metrics: readonly PickableMetric[],
+	query: string
+): { label: string; metrics: PickableMetric[] }[] {
+	const needle = query.trim().toLowerCase();
+	const groups = new Map<string, PickableMetric[]>();
+	for (const metric of metrics) {
+		if (
+			needle &&
+			!metric.label.toLowerCase().includes(needle) &&
+			!metric.summary.toLowerCase().includes(needle)
+		)
+			continue;
+		groups.set(metric.topicLabel, [...(groups.get(metric.topicLabel) ?? []), metric]);
+	}
+	return [...groups].map(([label, metrics]) => ({ label, metrics }));
+}
