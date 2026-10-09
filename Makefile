@@ -3,7 +3,7 @@
 # + 5 (e2e) + 6 (data-quality, runtime).
 
 .PHONY: help
-.PHONY: test-decorator test-unit test-contract test-integration test-network test-e2e
+.PHONY: test-decorator test-unit test-contract test-integration test-network test-e2e test-reports
 .PHONY: test-fast test-pre-merge test-all test-scaling test-perf test-perf-compare test-perf-certify test-perf-certify-compare test-perf-certify-apply
 .PHONY: lint type-check install-dev py shell build-previews reset-data rebaseline clean-test-schemas
 .PHONY: build dev run stop mail-dev migration-checksums dump-openapi generate-api test-web-e2e check-api-port
@@ -42,6 +42,7 @@ help:
 	@echo "  test-contract    Tier 3 only — repository contract tests"
 	@echo "  test-integration Tier 4 only — loader integration tests"
 	@echo "  test-network     live upstream smoke tests (explicit / scheduled)"
+	@echo "  test-reports     report PDFs against veraPDF (PDF/UA-1, PDF/A-2a)"
 	@echo "  test-e2e         Tier 5 only — apply smoke / E2E"
 	@echo "  test-perf        performance / benchmark tests"
 	@echo "  test-web-e2e     frontend Playwright suite (local dev, or GHSCI_E2E_BASE_URL=https://... for a deployment)"
@@ -356,6 +357,13 @@ mail-dev:
 # so this target is meaningful on a community install with no Java at all.
 test-validation:
 	$(PY) -m pytest tests/validation -m validation
+
+# The report PDFs in every language whose fonts ship, against veraPDF for the
+# two standards they claim, PDF/UA-1 and PDF/A-2a (tests/reports). Needs Java
+# and veraPDF ($$VERAPDF or `verapdf` on PATH): CI's `reports` job installs it;
+# locally, `brew install verapdf`.
+test-reports:
+	$(PY) -m pytest -q -m reports tests/reports $(PYTEST_ARGS)
 
 migration-checksums:
 	@$(PY) scripts/record_migration_checksums.py
