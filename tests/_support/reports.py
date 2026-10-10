@@ -170,6 +170,8 @@ def las_palmas_context(**overrides: Any) -> ReportContext:
             intersection_density_meets=99.7,
             public_transport=89.38,
             large_open_space=53.18,
+            population_density_threshold=5700.0,
+            intersection_density_threshold=100.0,
         ),
         maps=grid_maps(),
         study_region=grid_study_region(),

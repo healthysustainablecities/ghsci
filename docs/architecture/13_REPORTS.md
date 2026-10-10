@@ -4,9 +4,11 @@
 `src/ghsci/reports/templates/spatial/` from a typed `ReportContext` and one
 language's view (`context.py`, `view.py`, `render.py`;
 [ADR 0014](../adr/0014-report-rendering-typst.md)), with its figures
-(`figures.py`) and its maps' imagery, frozen per data generation from the
-deployment's source (`basemap.py`, `reporting.basemap`). The context builder,
-the `report_generation` workflow phase, the download route and the UI are not
+(`figures.py`), its maps' imagery, frozen per data generation from the
+deployment's source (`basemap.py`, `reporting.basemap`), and the context
+builder (`build.py`): a published generation snapshot and the project's
+settings in, the report's `ReportContext` out, every value the project's own.
+The `report_generation` workflow phase, the download route and the UI are not
 built yet. Nor are the `@report` decorator, the report registry and report
 catalog-sync described below; the `report_definition` / `report_run` tables
 (migration `0008_reports.sql`) are still empty and have no storage port. Treat

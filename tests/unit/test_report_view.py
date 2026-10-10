@@ -95,11 +95,11 @@ def test_photographs_replace_the_request_for_one() -> None:
     without = build_view(las_palmas_context(), "en")
     assert without["texts"]["hero_alt_1"].startswith("Please provide a high resolution")
     picture = ReportPicture(
-        file="images/cover.jpg", credit="J. Doe, 2025", description="A street"
+        image=b"\xff\xd8 a photograph", credit="J. Doe, 2025", description="A street"
     )
     view = build_view(las_palmas_context(cover_image=picture), "en")
     assert view["images"]["hero_image_1"] == {
-        "src": "images/cover.jpg",
+        "src": F.picture_file(picture),
         "alt": "A street",
     }
     assert view["texts"]["Image 1 credit"] == "J. Doe, 2025"

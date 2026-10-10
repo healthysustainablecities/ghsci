@@ -34,6 +34,7 @@ from ghsci.reports.context import (
     ReportBasemap,
     ReportContext,
     ReportMap,
+    ReportPicture,
     ReportStudyRegion,
 )
 
@@ -822,12 +823,21 @@ def report_files(context: ReportContext) -> dict[str, bytes]:
         files[map_file(name)] = drawn.svg.encode()
     if context.study_region is not None:
         files[STUDY_REGION_SVG] = context.study_region.svg.encode()
+    for picture in (context.cover_image, context.introduction_image):
+        if picture is not None:
+            files[picture_file(picture)] = picture.image
     for imagery in [m.basemap for m in context.maps.values()] + [
         context.study_region.basemap if context.study_region else None
     ]:
         if imagery is not None:
             files[basemap_file(imagery)] = imagery.jpeg
     return files
+
+
+def picture_file(picture: ReportPicture) -> str:
+    """Named by content, with the extension of its format."""
+    extension = "png" if picture.image.startswith(b"\x89PNG") else "jpg"
+    return f"figures/photo-{hashlib.sha256(picture.image).hexdigest()[:16]}.{extension}"
 
 
 def basemap_file(imagery: ReportBasemap) -> str:
@@ -898,6 +908,7 @@ __all__ = [
     "map_layout",
     "map_overlay_svg",
     "map_svg",
+    "picture_file",
     "max_n_locator",
     "north_arrow_tip",
     "radar_label_anchor",

@@ -18,17 +18,22 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ghsci.settings.reporting import ReportingConfig
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 _CONFIG = ConfigDict(extra="forbid", frozen=True)
 
 
+_BYTES = ConfigDict(
+    extra="forbid", frozen=True, ser_json_bytes="base64", val_json_bytes="base64"
+)
+
+
 class ReportPicture(BaseModel):
-    """A photograph, as a file inside the report's compile root."""
+    """A photograph (JPEG or PNG), carried in the context itself."""
 
-    model_config = _CONFIG
+    model_config = _BYTES
 
-    file: str
+    image: bytes
     credit: str = ""
     description: str = ""
 
@@ -58,6 +63,11 @@ class ReportStats(BaseModel):
     any stop when the project has no timetable (``public_transport_frequent``)."""
     public_transport_frequent: bool = True
     large_open_space: float | None = None
+    population_density_threshold: float | None = None
+    """The neighbourhood density that meets the walking target (people per
+    km², 25-city reference), named in its sentence."""
+    intersection_density_threshold: float | None = None
+    """Likewise for street intersections per km²."""
 
 
 AccessDestination = Literal[
@@ -90,9 +100,7 @@ class ReportBasemap(BaseModel):
     """A map's imagery, frozen (``ghsci.reports.basemap.freeze``): a JPEG of
     exactly the map's window, and its credit."""
 
-    model_config = ConfigDict(
-        extra="forbid", frozen=True, ser_json_bytes="base64", val_json_bytes="base64"
-    )
+    model_config = _BYTES
 
     jpeg: bytes
     attribution: str
