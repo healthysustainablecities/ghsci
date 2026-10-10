@@ -352,6 +352,10 @@
 	/>
 
 	{#if cityFigures.length}
-		<CitySummary sections={cityFigures} computedAt={citySummary.data?.computed_at} />
+		<CitySummary
+			sections={cityFigures}
+			computedAt={citySummary.data?.computed_at}
+			share={{ projectId: projectStore.id, name: cfg.name }}
+		/>
 	{/if}
 </div>
