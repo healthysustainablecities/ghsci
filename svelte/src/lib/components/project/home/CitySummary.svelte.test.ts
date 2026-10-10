@@ -47,7 +47,7 @@ test('a tile shows the figure, its unit, and the 25-city median when there is on
 	const screen = await render(CitySummary, { sections, computedAt: '2026-10-09T12:00:00Z' });
 
 	await expect.element(screen.getByRole('heading', { name: 'City summary' })).toBeVisible();
-	await expect.element(screen.getByText(/computed Oct 9, 2026/)).toBeVisible();
+	await expect.element(screen.getByText('Computed Oct 9, 2026')).toBeVisible();
 	await expect.element(screen.getByText('873,400')).toBeVisible();
 	await expect.element(screen.getByText('78.4')).toBeVisible();
 	await expect.element(screen.getByText('25-city median 61%')).toBeVisible();
