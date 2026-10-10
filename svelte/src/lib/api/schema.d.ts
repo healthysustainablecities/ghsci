@@ -63,6 +63,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/me/preferences": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Update Preferences
+         * @description The signed-in user's own preferences, saved to the account so they
+         *     follow the user to another device: today, the app language. Only an
+         *     offered language is accepted (preview ones only where this deployment
+         *     lists them).
+         */
+        patch: operations["update_preferences_api_v1_auth_me_preferences_patch"];
+        trace?: never;
+    };
     "/api/v1/auth/invites/probe": {
         parameters: {
             query?: never;
@@ -3711,6 +3734,11 @@ export interface components {
              */
             filtered_out: number;
         };
+        /** PreferencesRequest */
+        PreferencesRequest: {
+            /** Ui Language */
+            ui_language: string | null;
+        };
         /** ProbeRequest */
         ProbeRequest: {
             /** Token */
@@ -4920,6 +4948,8 @@ export interface components {
              * @default false
              */
             mfa_required: boolean;
+            /** Ui Language */
+            ui_language?: string | null;
         };
     };
     responses: never;
@@ -4997,6 +5027,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ghsci__api__routes__auth__UserOut"];
+                };
+            };
+        };
+    };
+    update_preferences_api_v1_auth_me_preferences_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PreferencesRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ghsci__api__routes__auth__UserOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

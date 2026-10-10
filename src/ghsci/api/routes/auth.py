@@ -20,6 +20,7 @@ import uuid
 from datetime import datetime, timedelta
 
 from fastapi import APIRouter, Request, Response
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
@@ -67,6 +68,7 @@ from ghsci.auth.linking import (
 from ghsci.auth.oauth import OAuthFlowError
 from ghsci.auth.passwords import hash_token, new_token, validate_new_password
 from ghsci.auth.sessions import utcnow
+from ghsci.i18n.languages import offered
 from ghsci.storage.ids import AuthUserId, new_row_id
 from ghsci.storage.interfaces.identity import (
     AccessRequest,
@@ -99,6 +101,16 @@ class UserOut(BaseModel):
     display_name: str | None
     role: str
     mfa_required: bool = False
+    ui_language: str | None = None
+    """The app language the user chose; null follows the browser."""
+
+
+class PreferencesRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    ui_language: str | None
+    """An offered app language (``GET /api/v1/catalog/languages``), or null
+    to follow the browser's languages."""
 
 
 class ProbeRequest(BaseModel):
@@ -212,6 +224,7 @@ def _user_out(user: AuthUser, *, mfa_required: bool) -> UserOut:
         display_name=user.display_name,
         role=user.role,
         mfa_required=mfa_required,
+        ui_language=user.ui_language,
     )
 
 
@@ -354,6 +367,40 @@ def me(request: Request, response: Response, identity: IdentityAnyDep) -> UserOu
     return _user_out(
         identity.user, mfa_required=identity.session.state == "pending_mfa"
     )
+
+
+@router.patch("/me/preferences", response_model=UserOut)
+def update_preferences(
+    body: PreferencesRequest,
+    request: Request,
+    response: Response,
+    identity: CurrentUserDep,
+) -> UserOut:
+    """The signed-in user's own preferences, saved to the account so they
+    follow the user to another device: today, the app language. Only an
+    offered language is accepted (preview ones only where this deployment
+    lists them)."""
+    runtime = _runtime_or_503(request)
+    deployment = getattr(request.app.state, "deployment", None)
+    previews = deployment.i18n.preview_languages if deployment is not None else []
+    if body.ui_language is not None and body.ui_language not in {
+        language.tag for language in offered(previews)
+    }:
+        raise RequestValidationError(
+            [
+                {
+                    "type": "value_error",
+                    "loc": ("body", "ui_language"),
+                    "msg": f"{body.ui_language!r} is not an offered language",
+                    "input": body.ui_language,
+                }
+            ]
+        )
+    with translate_auth_errors(), runtime.store.repository() as repo:
+        user = repo.set_ui_language(identity.user.id, body.ui_language)
+    audit("auth.preferences.update", request=request, actor_id=str(user.id))
+    _no_store(response)
+    return _user_out(user, mfa_required=False)
 
 
 @router.post("/invites/probe", response_model=ProbeResponse)
