@@ -654,6 +654,7 @@ def grouped_population_weighted_mean(
     multiplier_by_feature: dict[Any, float | None] | None = None,
     *,
     multiplier_attribute_key: str = ANALYSIS_REGION_OVERLAP_ATTRIBUTE,
+    keep_null_weights: bool = False,
 ) -> Iterable[IndicatorResultRow]:
     """Per group_id, the population-weighted mean ``Σ(v·w·m) / Σ(w·m)``.
 
@@ -674,6 +675,10 @@ def grouped_population_weighted_mean(
     business. But a child that *does* count and has no population — or no coverage
     fraction — raises. Dropping it (which this function used to do) would quietly
     shrink the city.
+
+    ``keep_null_weights`` is legacy GHSCI's denominator: a child with a null or
+    non-finite value is still validated, and its weight still reaches the denominator,
+    but it adds nothing to the numerator. A group with no valued child yields no row.
     """
     for group_id, value_rows in value_grouped.items():
         context = (
@@ -684,11 +689,11 @@ def grouped_population_weighted_mean(
         }
         numerator = 0.0
         denominator = 0.0
+        valued = False
         for v_row in value_rows:
-            if v_row.value_numeric is None:
-                continue
-            value = float(v_row.value_numeric)
-            if not math.isfinite(value):
+            value = None if v_row.value_numeric is None else float(v_row.value_numeric)
+            has_value = value is not None and math.isfinite(value)
+            if not has_value and not keep_null_weights:
                 continue
             # Participating: from here on, missing inputs are errors, not skips.
             # Note the two branches are NOT "multiplier or 1.0" — a *declared*
@@ -707,9 +712,12 @@ def grouped_population_weighted_mean(
                     attribute_key=multiplier_attribute_key,
                     context=context,
                 )
-            numerator += value * weight
+            if has_value:
+                assert value is not None
+                numerator += value * weight
+                valued = True
             denominator += weight
-        if denominator > 0:
+        if valued and denominator > 0:
             yield IndicatorResultRow(
                 feature_id=group_id,
                 value=numerator / denominator,

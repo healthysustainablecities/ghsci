@@ -56,8 +56,8 @@ from pydantic import BaseModel, ConfigDict, PositiveFloat
 from ghsci.indicators._artifact_cache import RunScopedArtifactCache
 from ghsci.indicators._weights import (
     ANALYSIS_REGION_OVERLAP_ATTRIBUTE,
-    BOUNDARY_APPORTIONING_LINEAGE,
     effective_population_weight,
+    population_boundary_lineage,
     validated_population_weight,
 )
 from ghsci.indicators.builtins._accessibility_config import (
@@ -171,16 +171,6 @@ def _region_population_total(
     )
 
 
-def _population_boundary_lineage(border_cells: str) -> dict[str, str]:
-    """What the region's population counted of the cells its boundary cuts."""
-    if border_cells == "whole":
-        return {
-            "population_boundary_method": "whole_cells_touching_region",
-            "boundary_allocation_assumption": "none_border_cells_counted_whole",
-        }
-    return dict(BOUNDARY_APPORTIONING_LINEAGE)
-
-
 # ---- pop_per_sqkm ---------------------------------------------------
 
 
@@ -236,7 +226,7 @@ def compute_pop_per_sqkm(
     density = total / area_km2
     lineage: dict[str, str] = {
         "method": "geodesic_area_via_pyproj_Geod_WGS84",
-        **_population_boundary_lineage(border_cells),
+        **population_boundary_lineage(border_cells),
     }
     if ctx.methodology.population_density_integer:
         # Legacy stores the density in an integer column; PostgreSQL's cast rounds
@@ -570,7 +560,7 @@ def compute_region_population(
         feature_id=region_feat.id,
         value=total,
         quality_flag="ok",
-        lineage_json=_population_boundary_lineage(border_cells),
+        lineage_json=population_boundary_lineage(border_cells),
     )
 
 

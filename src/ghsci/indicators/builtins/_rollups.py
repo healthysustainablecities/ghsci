@@ -24,7 +24,7 @@ from pydantic import BaseModel, ConfigDict
 
 from ghsci.indicators._weights import (
     ANALYSIS_REGION_OVERLAP_ATTRIBUTE,
-    BOUNDARY_APPORTIONING_LINEAGE,
+    population_boundary_lineage,
 )
 from ghsci.indicators.builtins._factory import KernelBody, register_from_table
 from ghsci.indicators.builtins._kernels import aggregated_mean_passthrough
@@ -60,11 +60,15 @@ def _city_weighted_mean_kernel(
     weight_multiplier_input='cell_overlap')`` declaration below — a SQL pushdown on the
     baseline, the same arithmetic in Python under a scenario. Emit one row per
     (region, value), stamping how the boundary was handled."""
+    lineage = population_boundary_lineage(
+        ctx.methodology.population_border_cells,
+        missing_cells=ctx.methodology.regional_mean_missing_cells,
+    )
     for region_id, weighted_mean in inputs["cell_value"].items():
         yield IndicatorResultRow(
             feature_id=region_id,
             value=float(weighted_mean),
-            lineage_json=dict(BOUNDARY_APPORTIONING_LINEAGE),
+            lineage_json=dict(lineage),
         )
 
 

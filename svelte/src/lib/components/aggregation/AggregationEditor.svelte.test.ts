@@ -406,7 +406,7 @@ test('the selected grid says what its method does, in plain words', async () => 
 	await expect
 		.element(screen.getByText(/Legacy GHSCI 4\.16's method counts your study area's population/))
 		.toMatchTextContent(
-			/touches the area counts in full.*builds the street network as legacy GHSCI did.*intersections are then counted.*sample points follow its rules.*at least a tenth of it lies inside your study area.*refused for now: choose another grid for it\./s
+			/touches the area counts in full.*builds the street network as legacy GHSCI did.*intersections are then counted.*sample points follow its rules.*at least a tenth of it lies inside your study area.*weigh each square by everyone who lives in it.*refused for now: choose another grid for it\./s
 		);
 	expectPlainWords(screen.container);
 

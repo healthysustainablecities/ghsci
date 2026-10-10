@@ -411,6 +411,7 @@ class IndicatorResultRepository(Protocol):
         weight_attribute_key: str,
         weight_feature_type_slug: str,
         weight_multiplier_feature_attribute: str | None = None,
+        keep_null_weights: bool = False,
         relationship_kind: str = "spatial_containment",
         scenario_id: ScenarioId | None = None,
     ) -> dict[FeatureId, float]:
@@ -437,6 +438,12 @@ class IndicatorResultRepository(Protocol):
         understate the region silently, so it must be an error rather than a filter.
         A group whose effective denominator is zero yields no row. Both sums run
         in ascending child ``feature_id`` order, so repeated runs agree bit for bit.
+
+        ``keep_null_weights`` is legacy GHSCI's denominator: a child whose value is
+        null or non-finite still counts in ``SUM(weight × multiplier)``, and is
+        validated like any other child, but contributes nothing to the numerator
+        (``(pop_est * value).sum() / pop_est.sum()``). A group with no valued child
+        yields no row, as legacy's all-NaN column gives NaN.
 
         The rules are stated once in ``ghsci.indicators._weights``; this pushdown and
         the scenario-path Python aggregation must both obey them.

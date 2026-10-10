@@ -1001,6 +1001,7 @@ class DuckdbIndicatorResultRepository:
         weight_attribute_key: str,
         weight_feature_type_slug: str,
         weight_multiplier_feature_attribute: str | None = None,
+        keep_null_weights: bool = False,
         relationship_kind: str = "spatial_containment",
         scenario_id: Any = None,
     ) -> dict[Any, float]:
@@ -1051,12 +1052,18 @@ class DuckdbIndicatorResultRepository:
             if weight_multiplier_feature_attribute is not None
             else []
         )
+        # ``keep_null_weights`` (legacy's denominator): a child with no value stays in
+        # the participating set, flagged, so its weight reaches the denominator and
+        # its numerator term is left out. Off, the set is the valued children only,
+        # and the statement is what it always was.
+        has_value = "ir.value_numeric IS NOT NULL AND isfinite(ir.value_numeric)"
         participating = (
             "WITH participating AS ("
             "  SELECT ir.feature_id AS child_id, "
             "         fr.parent_feature_id AS parent_id, "
             "         ir.value_numeric AS value, "
-            "         obs.value_numeric AS weight, "
+            + (f"         ({has_value}) AS has_value, " if keep_null_weights else "")
+            + "         obs.value_numeric AS weight, "
             f"        {multiplier_expr} AS multiplier "
             "  FROM curated.indicator_result ir "
             "  JOIN curated.feature child "
@@ -1072,9 +1079,8 @@ class DuckdbIndicatorResultRepository:
             "   AND obs.attribute_key = ? "
             "   AND obs.is_current = TRUE "
             "  WHERE ir.result_set_id = ? "
-            "    AND ir.value_numeric IS NOT NULL "
-            "    AND isfinite(ir.value_numeric) "
-            "    AND fr.is_current = TRUE "
+            + ("" if keep_null_weights else f"    AND {has_value} ")
+            + "    AND fr.is_current = TRUE "
             "    AND fr.scenario_id IS NULL "
             "    AND fr.relationship_kind = ? "
             "    AND parent.is_current = TRUE "
@@ -1105,9 +1111,14 @@ class DuckdbIndicatorResultRepository:
         # group's products in whatever order its threads and the table's layout
         # deliver them. Child order is also the order the Postgres twin's plan
         # has fed them in (its ordered witness presorts the input).
+        numerator = (
+            "SUM(CASE WHEN has_value THEN value * weight * multiplier END "
+            "ORDER BY child_id)"
+            if keep_null_weights
+            else "SUM(value * weight * multiplier ORDER BY child_id)"
+        )
         rows = self._con.execute(
-            participating + " SELECT parent_id, "
-            "       SUM(value * weight * multiplier ORDER BY child_id) "
+            participating + f" SELECT parent_id, {numerator} "
             "       / NULLIF(SUM(weight * multiplier ORDER BY child_id), 0) "
             "         AS weighted_mean, "
             f"      first(child_id ORDER BY child_id) FILTER (WHERE {invalid}) "
