@@ -102,17 +102,21 @@
 // under the text, a decorative copy.
 #let anchored(t) = context {
   let side = if t.at("ha", default: "center") == "left" { left } else { center }
-  let set-text(..style) = box(align(side, text(size: t.size * 1pt, ..style, par(leading: 0.2em, t.body))))
-  let lines = set-text()
+  let ink = rgb(t.at("fill", default: "#000000")).transparentize((1 - t.at("opacity", default: 1)) * 100%)
+  let set-text(paint, ..style) = box(align(side, text(size: t.size * 1pt, fill: paint, ..style,
+    par(leading: 0.2em, t.body))))
+  let lines = set-text(ink)
   let body = if t.backdrop {
     box(fill: white.transparentize(60%), inset: 0.15pt * t.size, lines)
   } else { lines }
   let m = measure(body)
-  let rise = if t.at("va", default: "center") == "top" { 0pt } else { m.height / 2 }
+  let va = t.at("va", default: "center")
+  let rise = if va == "top" { 0pt } else if va == "bottom" { m.height } else { m.height / 2 }
   let shift = if side == left { 0pt } else { m.width / 2 }
   let at(content) = place(top + left, dx: t.x * 1pt - shift, dy: t.y * 1pt - rise, content)
   if t.at("halo", default: false) {
-    at(pdf.artifact(set-text(stroke: 2pt + white.transparentize(50%))))
+    let halo = white.transparentize(50%)
+    at(pdf.artifact(set-text(halo, stroke: 2pt + halo)))
   }
   at(body)
 }
@@ -147,9 +151,11 @@
     set text(stretch: 100%, top-edge: 0.76em, bottom-edge: -0.24em)
     for layer in fig.layers {
       let (x, y, w, h) = layer.box
-      let source = if "svg" in layer { bytes(layer.svg) } else { layer.src }
-      let picture = image(source, format: "svg", width: w * 1pt, height: h * 1pt, fit: "stretch",
-        alt: layer.alt)
+      let picture = if "svg" in layer {
+        image(bytes(layer.svg), format: "svg", width: w * 1pt, height: h * 1pt, fit: "stretch", alt: layer.alt)
+      } else {
+        image(layer.src, width: w * 1pt, height: h * 1pt, fit: "stretch", alt: layer.alt)
+      }
       place(top + left, dx: x * 1pt, dy: y * 1pt,
         if layer.alt == none { pdf.artifact(picture) } else { picture })
     }

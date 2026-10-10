@@ -3,7 +3,9 @@
 **Status: partly built.** The spatial report's renderer exists: Typst renders
 `src/ghsci/reports/templates/spatial/` from a typed `ReportContext` and one
 language's view (`context.py`, `view.py`, `render.py`;
-[ADR 0014](../adr/0014-report-rendering-typst.md)). Its figures, its basemap,
+[ADR 0014](../adr/0014-report-rendering-typst.md)), with its figures
+(`figures.py`) and its maps' imagery, frozen per data generation from the
+deployment's source (`basemap.py`, `reporting.basemap`). The context builder,
 the `report_generation` workflow phase, the download route and the UI are not
 built yet. Nor are the `@report` decorator, the report registry and report
 catalog-sync described below; the `report_definition` / `report_run` tables

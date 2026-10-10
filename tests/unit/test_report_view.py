@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from ghsci.reports import figures as F
 from ghsci.reports.context import ReportMap, ReportPicture, ReportStudyRegion
 from ghsci.reports.view import build_view
 from ghsci.settings.reporting import ReportingConfig, ReportLanguage
@@ -314,3 +315,31 @@ def _scale_bar(overlay: str) -> list[float]:
     assert found
     x, y, end = (float(v) for v in found.groups())
     return [x, y, end - x]
+
+
+def test_the_maps_lie_on_their_frozen_imagery() -> None:
+    """R-16: the imagery under each map, credited in its corner as legacy
+    credits Esri's (6 pt, white at 70%, bottom left)."""
+    context = las_palmas_context()
+    view = build_view(context, "en")
+    walkability = view["figures"]["all_cities_walkability"]
+    imagery = context.maps["walkability"].basemap
+    assert imagery is not None
+    assert walkability["layers"][0] == {
+        "src": F.basemap_file(imagery),
+        "box": walkability["layers"][1]["box"],
+        "alt": None,
+    }
+    credit = walkability["texts"][-1]
+    assert credit["body"] == imagery.attribution
+    assert (credit["size"], credit["fill"], credit["opacity"], credit["va"]) == (
+        6,
+        "#ffffff",
+        0.7,
+        "bottom",
+    )
+    region = view["figures"]["study_region_context"]
+    assert region["texts"][-1]["body"].endswith("| Imagery: made up")
+    # five maps on one window share one file
+    files = F.report_files(context)
+    assert sum(name.startswith("figures/basemap-") for name in files) == 2

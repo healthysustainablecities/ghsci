@@ -12,6 +12,8 @@ it (``ghsci.py`` ``get_phrases`` :2980-3148, ``get_citations`` :3732-3782;
 - R-08: no double full stop after an author list that ends in one;
 - R-13: the PDF's title is in the report's language;
 - R-15: the credits' year is the year the results were published;
+- R-16: the maps' imagery is frozen with the results (``basemap.freeze``),
+  credited on each map;
 - R-18: map colours meet without seams (``figures.map_svg``);
 - R-20: a destination the project has no value for is labelled "not
   evaluated" in the access profile without a "0.0%" beside it.
@@ -386,14 +388,30 @@ def _map(
         layout, kind, vmin, vmax, bar, threshold[0] if threshold else None
     )
     size = [F.MAP_WIDTH, F.MAP_HEIGHT]
-    return {
-        "size": size,
-        "layers": [
-            {"src": F.map_file(name), "box": list(layout.ax), "alt": alt},
-            {"svg": overlay, "box": [0, 0, *size], "alt": None},
-        ],
-        "texts": texts,
-    }
+    layers = [
+        {"src": F.map_file(name), "box": list(layout.ax), "alt": alt},
+        {"svg": overlay, "box": [0, 0, *size], "alt": None},
+    ]
+    if drawn.basemap is not None:
+        layers.insert(
+            0,
+            {"src": F.basemap_file(drawn.basemap), "box": list(layout.ax), "alt": None},
+        )
+        ax_x, ax_y, ax_w, ax_h = layout.ax
+        # the imagery's credit in the map's corner: 6 pt, white at 70%,
+        # wrapped at 60 characters (``_utils.py`` :1075-1088)
+        texts.append(
+            _placed(
+                "\n".join(textwrap.wrap(drawn.basemap.attribution, 60)),
+                (ax_x + 0.01 * ax_w, ax_y + 0.99 * ax_h),
+                6,
+                va="bottom",
+                ha="left",
+                fill="#ffffff",
+                opacity=0.7,
+            )
+        )
+    return {"size": size, "layers": layers, "texts": texts}
 
 
 def _study_region(
@@ -421,12 +439,16 @@ def _study_region(
         ),
         _placed(cat.t("north_arrow"), (tip_x, tip_y - 14 - F.PT_PER_MM), 14, va="top"),
     ]
+    credits = []
     if context.boundary_sources:
         # legacy's words; no language has them translated
-        sources = f"Study region boundary: {'; '.join(context.boundary_sources)}"
+        credits.append(f"Study region boundary: {'; '.join(context.boundary_sources)}")
+    if drawn.basemap is not None:
+        credits.append(drawn.basemap.attribution)
+    if credits:
         # wrapped to the map's width at 0.05 in a character, 60 at least,
         # hanging one empty line below the map
-        lines = textwrap.wrap(sources, max(60, int(w / 72 / 0.05)))
+        lines = textwrap.wrap(" | ".join(credits), max(60, int(w / 72 / 0.05)))
         texts.append(
             _placed(
                 "\n".join(lines),
@@ -438,18 +460,15 @@ def _study_region(
             )
         )
     size = [F.CONTEXT_MAP_WIDTH, F.CONTEXT_MAP_HEIGHT]
-    return {
-        "size": size,
-        "layers": [
-            {"src": F.STUDY_REGION_SVG, "box": [x, y, w, h], "alt": alt},
-            {
-                "svg": F.context_overlay_svg(drawn, bar),
-                "box": [0, 0, *size],
-                "alt": None,
-            },
-        ],
-        "texts": texts,
-    }
+    layers = [
+        {"src": F.STUDY_REGION_SVG, "box": [x, y, w, h], "alt": alt},
+        {"svg": F.context_overlay_svg(drawn, bar), "box": [0, 0, *size], "alt": None},
+    ]
+    if drawn.basemap is not None:
+        layers.insert(
+            0, {"src": F.basemap_file(drawn.basemap), "box": [x, y, w, h], "alt": None}
+        )
+    return {"size": size, "layers": layers, "texts": texts}
 
 
 def _placed(
@@ -460,10 +479,13 @@ def _placed(
     va: str = "center",
     ha: str = "center",
     halo: bool = False,
+    fill: str = "#000000",
+    opacity: float = 1.0,
 ) -> dict[str, Any]:
     """A figure text centred on ``at`` (figure points, origin top left), or
-    hanging from it (``va="top"``) or starting at it (``ha="left"``); a halo is
-    matplotlib's white outline at 50% under it (2 pt)."""
+    hanging from it (``va="top"``), standing on it (``va="bottom"``) or
+    starting at it (``ha="left"``); a halo is matplotlib's white outline at 50%
+    under it (2 pt)."""
     return {
         "body": body,
         "x": at[0],
@@ -473,6 +495,8 @@ def _placed(
         "va": va,
         "ha": ha,
         "halo": halo,
+        "fill": fill,
+        "opacity": opacity,
     }
 
 

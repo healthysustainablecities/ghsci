@@ -879,6 +879,55 @@ class AuthSettings(BaseModel):
     production host before raising."""
 
 
+class BasemapSource(BaseModel):
+    """Imagery the report's maps are drawn on. It is fetched once per data
+    generation and frozen into the report's files (``ghsci.reports.basemap``),
+    so rendering never touches the network."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    url: str
+    """An XYZ tile template (``{z}``, ``{x}``, ``{y}``; Web Mercator tiles), or
+    any raster GDAL reads (a cloud-optimised GeoTIFF URL as ``/vsicurl/...``, a
+    file)."""
+    attribution: str
+    """The credit printed on the maps."""
+    licence: str
+    """The imagery's licence (an SPDX identifier), recorded with the frozen file."""
+    max_zoom: int = 17
+    """The deepest tile level requested (tile sources only)."""
+
+
+#: Sentinel-2 cloudless 2025 by EOX: a free, cloud-free satellite composite of
+#: the year, at about 10 m. Non-commercial licence: a commercial deployment
+#: sets ``reporting.basemap`` to a source it may use, or to null for none.
+EOX_S2CLOUDLESS_2025 = BasemapSource(
+    url=(
+        "https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2025_3857/default/"
+        "GoogleMapsCompatible/{z}/{y}/{x}.jpg"
+    ),
+    attribution=(
+        "Sentinel-2 cloudless 2025 https://s2maps.eu by EOX IT Services GmbH "
+        "(Contains modified Copernicus Sentinel data 2025), CC BY-NC-SA 4.0"
+    ),
+    licence="CC-BY-NC-SA-4.0",
+)
+
+
+class ReportingSettings(BaseModel):
+    """Operator knobs for the PDF reports."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    basemap: BasemapSource | None = EOX_S2CLOUDLESS_2025
+    """The maps' imagery; null draws the maps on white. Override with
+    ``GHSCI_REPORTING__BASEMAP='{"url": ..., "attribution": ..., "licence": ...}'``
+    or ``GHSCI_REPORTING__BASEMAP=null``."""
+    basemap_timeout_s: int = 30
+    """Seconds to wait for each imagery request before the report goes ahead
+    without a basemap."""
+
+
 class SpatialServingSettings(BaseModel):
     """Build-once spatial serving artifacts."""
 
@@ -1112,6 +1161,7 @@ class DeploymentConfig(BaseSettings):
     spatial_serving: SpatialServingSettings = Field(
         default_factory=SpatialServingSettings
     )
+    reporting: ReportingSettings = Field(default_factory=ReportingSettings)
 
     @model_validator(mode="after")
     def _derive_cache_dir_from_data_dir(self) -> "DeploymentConfig":

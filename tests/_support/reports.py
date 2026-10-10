@@ -7,15 +7,21 @@ a rendered phrase against legacy's text.
 
 from __future__ import annotations
 
+import tempfile
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from functools import cache
+from pathlib import Path
 from typing import Any
 
+import numpy as np
 import shapely
 
 from ghsci.reports import figures as F
+from ghsci.reports.basemap import freeze
 from ghsci.reports.context import (
     AccessBar,
+    ReportBasemap,
     ReportCitations,
     ReportContext,
     ReportMap,
@@ -25,11 +31,48 @@ from ghsci.reports.context import (
 from ghsci.reports.figures import report_files
 from ghsci.reports.render import render_pdf
 from ghsci.reports.view import build_view
+from ghsci.settings.deployment import BasemapSource
 from ghsci.settings.reporting import ReportingConfig, ReportLanguage
 
 #: Languages whose fonts a deployment installs (legacy left CJK fonts to the
 #: deployer too); without them Typst refuses to write the PDF.
 DEPLOYMENT_FONTS = frozenset({"ja", "zh", "zh-Hant"})
+
+
+def imagery_file(path: Path, extent: Sequence[float], crs: str = "EPSG:5635") -> Path:
+    """A made-up satellite image of ``extent``: a three-band GeoTIFF, red rising
+    west to east, green north to south, blue constant."""
+    import rasterio
+    from rasterio.transform import from_bounds
+
+    height, width = 60, 80
+    red = np.tile(np.linspace(0, 255, width, dtype=np.uint8), (height, 1))
+    green = np.tile(np.linspace(0, 255, height, dtype=np.uint8)[:, None], (1, width))
+    blue = np.full((height, width), 128, dtype=np.uint8)
+    with rasterio.open(
+        path,
+        "w",
+        driver="GTiff",
+        width=width,
+        height=height,
+        count=3,
+        dtype="uint8",
+        crs=crs,
+        transform=from_bounds(*extent, width, height),
+    ) as dataset:
+        dataset.write(np.stack([red, green, blue]))
+    return path
+
+
+def frozen_imagery(extent: Sequence[float], *, greyscale: bool) -> ReportBasemap:
+    """``imagery_file`` frozen as a basemap, as the report phase freezes the real one."""
+    with tempfile.TemporaryDirectory() as tmp:
+        widened = (extent[0] - 500, extent[1] - 500, extent[2] + 500, extent[3] + 500)
+        path = imagery_file(Path(tmp) / "imagery.tif", widened)
+        source = BasemapSource(
+            url=str(path), attribution="Imagery: made up", licence="CC0-1.0"
+        )
+        return freeze(source, extent, "EPSG:5635", greyscale=greyscale)[0]
 
 
 @cache
@@ -54,12 +97,14 @@ def grid_maps() -> dict[str, ReportMap]:
         "public_open_space": lambda i, j: 100.0 * ((i // 6 + j // 6) % 2),
     }
     criteria = {"population_density": 5700.0, "intersection_density": 100.0}
-    return {
+    maps = {
         name: F.report_map(
             name, [(g, f(i, j)) for g, i, j in cells], boundary, criteria.get(name)
         )
         for name, f in values.items()
     }
+    imagery = frozen_imagery(maps["walkability"].extent, greyscale=True)
+    return {name: m.model_copy(update={"basemap": imagery}) for name, m in maps.items()}
 
 
 @cache
@@ -69,7 +114,10 @@ def grid_study_region() -> ReportStudyRegion:
     region = shapely.Point(1_811_800, 979_000).buffer(1_800).simplify(50)
     urban = shapely.box(1_810_500, 978_000, 1_813_500, 980_500)
     administrative = region.buffer(600).simplify(50)
-    return F.study_region_map(region, urban, administrative)
+    drawn = F.study_region_map(region, urban, administrative)
+    return drawn.model_copy(
+        update={"basemap": frozen_imagery(drawn.extent, greyscale=False)}
+    )
 
 
 def las_palmas_context(**overrides: Any) -> ReportContext:

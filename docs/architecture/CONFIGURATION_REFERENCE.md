@@ -409,6 +409,7 @@ environment variables prefixed `GHSCI_` with `__` for nested keys.
 | `cache` | `CacheSettings` | `CacheSettings()` | Server-side caching (cachelib; `file`/`memory`) — global kill-switch + per-namespace policy. `dir` derives from `storage.data_dir` unless set. §4.9, and see `CACHING.md`. |
 | `gtfs` | `GtfsSettings` | `GtfsSettings()` | Public-transport (GTFS) service-fetch keys. §4.10 |
 | `spatial_serving` | `SpatialServingSettings` | `SpatialServingSettings()` | Build-once PMTiles materialization and analytics snapshots. §4.11 |
+| `reporting` | `ReportingSettings` | `ReportingSettings()` | The PDF reports' map imagery. §4.12 |
 
 ### 4.2 `StorageSettings`
 
@@ -534,7 +535,18 @@ PMTiles archives for the map, and GeoParquet snapshots for the analytics lane.
 | `snapshots_enabled` | `bool` | `True` | Write per-generation GeoParquet snapshots for the analytics lane (`25_ANALYTICS_SNAPSHOTS.md`). Nothing in the request path reads one, so turning this off changes build time and disk, never serving. Measured cost at 200k cells: ~0.5 s and ~8 MB per generation. |
 | `snapshot_retention` | `int` (≥0) | `2` | Superseded generations' snapshots to keep. `0` disables pruning, for a deployment doing longitudinal work across generations. |
 
-### 4.11 `auth` — multi-user authentication (`AuthSettings`)
+### 4.12 `ReportingSettings`
+
+The imagery under the report's maps. It is fetched once per data generation,
+warped to the project's CRS over each map's window and frozen with the report
+(`ghsci.reports.basemap`); rendering never touches the network.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `basemap` | `BasemapSource \| None` | Sentinel-2 cloudless 2025 (EOX) | `url`: an XYZ tile template (`{z}`, `{x}`, `{y}`, Web Mercator) or any raster GDAL reads (a COG as `/vsicurl/https://…`, a file); `attribution`: the credit printed on the maps; `licence`: its SPDX identifier; `max_zoom` (17): the deepest tile level requested. `null` draws the maps on white. The default is licensed CC BY-NC-SA 4.0: a commercial deployment points this at imagery it may use. Env: `GHSCI_REPORTING__BASEMAP='{"url": …, "attribution": …, "licence": …}'` or `GHSCI_REPORTING__BASEMAP=null`. |
+| `basemap_timeout_s` | `int` | `30` | Seconds per imagery request before the report goes ahead without a basemap. |
+
+### 4.13 `auth` — multi-user authentication (`AuthSettings`)
 
 `21_MULTI_USER.md`. Ships **disabled** by default; a deployment reaches
 `enforced` only through `python -m ghsci.auth.activate`, never by editing this
