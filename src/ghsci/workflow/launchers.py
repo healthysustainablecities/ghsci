@@ -148,9 +148,10 @@ def _dispatch_in_background(supervisor: Any, orch: Any, request: LaunchRequest) 
     rows, status running, zero attempts, forever. Nothing failed, because
     nothing ran.
 
-    The lifespan-owned execution supervisor tracks this compatibility path. In
-    production every implemented phase uses a subprocess, but small test apps
-    deliberately exercise the in-process adapter. Tracking it is load-bearing:
+    The lifespan-owned execution supervisor tracks this path. In production
+    data preparation and indicators use a subprocess and the report phase runs
+    here (it starts its own render subprocesses); small test apps deliberately
+    run every phase here. Tracking it is load-bearing:
     SQLite must not close while ``dispatch`` can still write.
     """
 

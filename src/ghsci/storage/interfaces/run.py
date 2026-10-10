@@ -30,12 +30,13 @@ from pydantic import BaseModel, ConfigDict
 
 from ghsci.storage.ids import ConfigSnapshotId, ProjectId, RunId, ScenarioId
 
-# Only the two kinds any code path produces. The reserved trio
-# ("analysis", "partial_data_preparation", "report_generation") never shipped
+# The kinds a code path produces: the three workflow phases (a phase run is
+# projected as a run). "analysis" and "partial_data_preparation" never shipped
 # a producer and left with the 2026-09 baseline trim.
 RunKind = Literal[
     "data_preparation",
     "indicator_computation",
+    "report_generation",
 ]
 RunStatus = Literal[
     "pending",

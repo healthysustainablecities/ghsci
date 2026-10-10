@@ -12,7 +12,7 @@ import pytest
 import shapely
 
 from ghsci.analytics.snapshots import open_generation_snapshot
-from ghsci.reports.build import build_context
+from ghsci.reports.build import build_context, result_set_ids
 from ghsci.reports.context import ReportBasemap
 from ghsci.settings.examples import las_palmas_template
 from ghsci.spatial.geoparquet import geo_metadata_json
@@ -23,6 +23,7 @@ pytestmark = pytest.mark.unit
 GENERATION = "01a1254c-0000-7000-8000-000000000000"
 MODE = "ghsci_pedestrian"
 REGION_ID = "region-1"
+RESULT_SET = "0192f0a0-0000-7000-8000-00000000000a"
 # a 4 x 4 block of ~100 m cells in central Las Palmas (WGS 84)
 WEST, SOUTH, STEP = -15.4300, 28.1000, 0.001
 
@@ -95,7 +96,7 @@ def write_snapshot(root: Path, region_values: dict[str, float]) -> Path:
         )
         con.execute(
             "COPY (SELECT col0 AS feature_id, col1 AS indicator_slug, col2 AS network_mode, "  # noqa: S608
-            f"'rs' AS result_set_id, col3 AS value_numeric FROM (VALUES {values})) "
+            f"'{RESULT_SET}' AS result_set_id, col3 AS value_numeric FROM (VALUES {values})) "
             f"TO '{directory / 'indicator_results.parquet'}' (FORMAT PARQUET)"
         )
         scope = ", ".join(
@@ -214,3 +215,20 @@ def test_imagery_comes_from_the_caller(tmp_path: Path) -> None:
     assert calls == [("EPSG:5635", True)] * 5 + [("EPSG:5635", False)]
     assert all(m.basemap is not None for m in context.maps.values())
     assert context.study_region is not None and context.study_region.basemap is not None
+
+
+def test_the_values_are_those_of_the_projects_network(tmp_path: Path) -> None:
+    """A snapshot carries every mode the project computed; the report prints
+    the configured one's."""
+    snapshot = open_generation_snapshot(write_snapshot(tmp_path, REGION_VALUES))
+    project = las_palmas_template()
+    cycling = project.model_copy(
+        update={
+            "street_network": project.street_network.model_copy(
+                update={"profile": "cycling"}
+            )
+        }
+    )
+    assert build_context(snapshot, cycling).stats.walkability_above_median is None
+    assert result_set_ids(snapshot, "cycling") == []
+    assert result_set_ids(snapshot, MODE) == [RESULT_SET]

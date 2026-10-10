@@ -40,7 +40,8 @@ def _impl() -> dict[str, Any]:
 
 @pytest.fixture
 def registry() -> Any:
-    """Data preparation and indicators wired; reports unavailable, as shipped."""
+    """Data preparation and indicators wired; reports left unwired, so the
+    unavailable-phase rules have a phase to apply to."""
     return build_default_registry(
         data_preparation=_impl(), indicator_computation=_impl()
     )

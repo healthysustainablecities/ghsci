@@ -60,7 +60,7 @@ MAX_PUBLICATION_ATTEMPTS = 8
 
 
 def validate_required_tasks(
-    workflows: WorkflowRepository, phase: PhaseRunRow
+    workflows: WorkflowRepository, phase: PhaseRunRow, *, allow_empty: bool = False
 ) -> dict[str, Any]:
     """Minimum publication gate shared by the implemented phases (ADR D6).
 
@@ -68,6 +68,8 @@ def validate_required_tasks(
     Publication derives success from the durable task rows rather than
     trusting that aggregate status: every *required* task must have
     succeeded, and failed optional tasks are the phase's warnings, not vetoes.
+    ``allow_empty`` admits a phase asked to do nothing (a project with no
+    reports configured).
     """
 
     tasks = workflows.list_tasks(phase.id)
@@ -78,7 +80,7 @@ def validate_required_tasks(
         raise RuntimeError(
             "required tasks did not succeed: " + ", ".join(sorted(incomplete))
         )
-    if not tasks:
+    if not tasks and not allow_empty:
         raise RuntimeError("phase produced no task execution record")
     return {
         "required_tasks": sum(1 for task in tasks if task.required),

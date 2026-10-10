@@ -1,0 +1,416 @@
+"""The report phase: a project's published results, rendered as its reports.
+
+Runs in the API process (``workflow.phase_thunks.report_thunks``) after the
+indicator phase, against the current data generation:
+
+1. the generation snapshot is (re)written from the published results, so the
+   report reads exactly what the map and the results pages show;
+2. the context is built from it (``build.build_context``), the maps' imagery
+   frozen once per generation and window (``basemap.freeze``, cached beside the
+   PDFs; a failed fetch draws the maps on white);
+3. one task per language renders a PDF in a subprocess
+   (``render.render_in_subprocess``), named by its inputs
+   (``reports/<generation>/spatial.<language>.<revision>.pdf``; an unchanged
+   report is not rendered again), registered as a ``report`` file asset and
+   recorded as a ``report_run``, dated by the results it prints (so a report
+   whose results are unchanged keeps its name).
+
+Every language is a required task: a report that cannot be rendered (a
+language without its fonts) fails the phase visibly rather than publishing a
+partial set. A project with no report configured (``reporting.templates``
+empty) has no tasks, and the phase succeeds having rendered none.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import time
+from collections.abc import Callable
+from contextlib import AbstractContextManager
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
+
+from ghsci._hashing import sha256_file, tagged_digest
+from ghsci.reports.context import ReportBasemap, ReportContext
+from ghsci.settings import ProjectConfig
+from ghsci.settings.deployment import ReportingSettings
+from ghsci.spatial._publish import durable_replace
+from ghsci.storage.duckdb.report_run import ReportRun
+from ghsci.storage.ids import IndicatorResultSetId, ReportRunId, RunId, TaskId
+from ghsci.storage.interfaces.task import TaskWrite
+
+_log = logging.getLogger("ghsci.reports.phase")
+
+TEMPLATE = "spatial"
+TEMPLATE_NAME = "Spatial indicators for healthy and sustainable cities"
+_SETTLED = frozenset({"succeeded", "failed", "skipped", "cancelled"})
+
+
+def task_id(phase_run_id: str, language: str) -> TaskId:
+    """Deterministic, so a relaunched phase adopts its own rows."""
+    return TaskId(
+        uuid5(NAMESPACE_URL, f"ghsci:{phase_run_id}:report:{TEMPLATE}:{language}")
+    )
+
+
+def node_ref(language: str) -> str:
+    return f"report.{TEMPLATE}.{language}"
+
+
+def reports_dir(artifact_root: Path, data_generation: str) -> Path:
+    return artifact_root / "reports" / data_generation
+
+
+class ReportPhase:
+    """One report phase run. ``dispatch`` does the work; the workflow's
+    in-process launcher calls it on a supervisor thread."""
+
+    def __init__(
+        self,
+        *,
+        progress: Any,
+        project_backend: Any,
+        project: ProjectConfig,
+        phase_run_id: str,
+        config_snapshot_id: str | None,
+        data_generation: str,
+        artifact_root: Path,
+        settings: ReportingSettings | None,
+        local_paths: Callable[[], AbstractContextManager[Callable[[str, str], str]]],
+        snapshot_retention: int = 2,
+        is_cancelled: Callable[[], bool] = lambda: False,
+        forget_cancellation: Callable[[], None] = lambda: None,
+        envelopes: Any,
+        lineage: Callable[[str], None] = lambda status: None,
+    ) -> None:
+        self._progress = progress
+        self._project_backend = project_backend
+        self._project = project
+        self._phase_run_id = phase_run_id
+        self._run_id = RunId(UUID(phase_run_id))
+        self._config_snapshot_id = config_snapshot_id or str(uuid4())
+        self._generation = data_generation
+        self._artifact_root = artifact_root
+        self._settings = settings or ReportingSettings(basemap=None)
+        # opens the reader of the configured files (photographs, boundary
+        # layers) for one context build; closing it drops what it staged
+        self._local_paths = local_paths
+        self._retention = snapshot_retention
+        self._is_cancelled = is_cancelled
+        self._forget_cancellation = forget_cancellation
+        self._envelopes = envelopes
+        self._lineage = lineage
+        # none when the project renders no report (``reporting.templates`` empty)
+        self._languages = (
+            list(project.reporting.languages)
+            if TEMPLATE in project.reporting.templates
+            else []
+        )
+        self._imagery_cache: dict[str, ReportBasemap | None] = {}
+
+    # --- planning ---------------------------------------------------------
+
+    def prepare(self) -> Any:
+        """Plan one task per language (once: a relaunch keeps its rows)."""
+        tasks = [
+            TaskWrite(
+                id=task_id(self._phase_run_id, language),
+                run_id=self._run_id,
+                kind="materialize",
+                node_ref=node_ref(language),
+            )
+            for language in self._languages
+        ]
+        if not self._progress.task.list_for_run(self._run_id):
+            self._progress.task.bulk_insert_tasks(tasks)
+        return self._progress.run.get(self._run_id)
+
+    # --- running ----------------------------------------------------------
+
+    def dispatch(self) -> None:
+        """Run the phase to a terminal status. Whatever escapes the per-language
+        handling (the snapshot unreadable, a store refusing a write) fails the
+        run with an incident: the in-process launcher only logs what reaches it."""
+        try:
+            self._dispatch()
+        except Exception as exc:  # noqa: BLE001 - the phase fails with an incident
+            failure = self._envelopes.from_exception(
+                exc, component="reports", operation="report_phase"
+            )
+            for task in self._progress.task.list_for_run(self._run_id):
+                if task.status not in _SETTLED:
+                    self._progress.task.complete_task(
+                        task.id, status="skipped", completed_at=datetime.now(UTC)
+                    )
+            self._progress.complete_run_with_incident(
+                self._run_id,
+                failure=failure,
+                status="failed",
+                completed_at=datetime.now(UTC),
+                error=str(exc),
+            )
+            self._lineage("failed")
+        finally:
+            self._forget_cancellation()
+
+    def _dispatch(self) -> None:
+        self._progress.run.mark_run_running(self._run_id, started_at=datetime.now(UTC))
+        self._lineage("START")
+        if not self._languages:
+            self._progress.run.complete_run(
+                self._run_id, status="succeeded", completed_at=datetime.now(UTC)
+            )
+            self._lineage("succeeded")
+            return
+        done = {
+            str(t.id)
+            for t in self._progress.task.list_for_run(self._run_id)
+            if t.status == "succeeded"
+        }
+        context, result_sets = self._context()
+        self._project_backend.report_run.ensure_definition(
+            TEMPLATE, TEMPLATE_NAME, self._languages
+        )
+        self._progress.task.transition_ready([])
+        failed = False
+        for language in self._languages:
+            tid = task_id(self._phase_run_id, language)
+            if str(tid) in done:
+                continue
+            if self._is_cancelled():
+                self._settle_rest(language, "cancelled")
+                self._progress.run.complete_run(
+                    self._run_id, status="cancelled", completed_at=datetime.now(UTC)
+                )
+                self._lineage("cancelled")
+                return
+            failed |= not self._render(context, result_sets, language, tid)
+        status = "failed" if failed else "succeeded"
+        self._progress.run.complete_run(
+            self._run_id,
+            status=status,
+            completed_at=datetime.now(UTC),
+            error="a report could not be rendered" if failed else None,
+        )
+        self._lineage(status)
+
+    def _settle_rest(self, first: str, status: str) -> None:
+        pending = self._languages[self._languages.index(first) :]
+        for language in pending:
+            self._progress.task.complete_task(
+                task_id(self._phase_run_id, language),
+                status=status,
+                completed_at=datetime.now(UTC),
+            )
+
+    def _context(self) -> tuple[ReportContext, list[str]]:
+        from ghsci.analytics.snapshots import open_generation_snapshot
+        from ghsci.reports.build import build_context, result_set_ids
+        from ghsci.spatial.snapshots import materialize_generation_snapshots
+
+        for pass_ in ("geometry", "results"):
+            materialize_generation_snapshots(
+                project_backend=self._project_backend,
+                artifact_root=self._artifact_root,
+                data_generation=self._generation,
+                phase=pass_,
+                retention=self._retention,
+            )
+        snapshot = open_generation_snapshot(self._artifact_root, self._generation)
+        with self._local_paths() as local_path:
+            context = build_context(
+                snapshot, self._project, imagery=self._imagery, local_path=local_path
+            )
+        result_sets = result_set_ids(snapshot, self._project.street_network.profile)
+        # dated by its results, not by the snapshot rewritten above: the date
+        # is printed, so it names the PDF, which an unchanged report reuses
+        sets = self._project_backend.indicator_result
+        published = [
+            sets.get_result_set(IndicatorResultSetId(UUID(i))) for i in result_sets
+        ]
+        if published:
+            context = context.model_copy(
+                update={
+                    "created_at": max(s.completed_at or s.created_at for s in published)
+                }
+            )
+        return context, result_sets
+
+    def _imagery(
+        self, extent: tuple[float, float, float, float], crs: str, greyscale: bool
+    ) -> ReportBasemap | None:
+        """The window's imagery, frozen once per generation beside the PDFs."""
+        from ghsci.reports.basemap import BasemapUnavailable, freeze
+
+        source = self._settings.basemap
+        if source is None:
+            return None
+        key = tagged_digest("basemap", source.url, list(extent), crs, greyscale)[:16]
+        if key in self._imagery_cache:
+            return self._imagery_cache[key]
+        directory = reports_dir(self._artifact_root, self._generation)
+        image, item = (
+            directory / f"basemap-{key}.jpg",
+            directory / f"basemap-{key}.json",
+        )
+        if image.is_file():
+            frozen: ReportBasemap | None = ReportBasemap(
+                jpeg=image.read_bytes(), attribution=source.attribution
+            )
+        else:
+            started = time.perf_counter()
+            try:
+                frozen, stac = freeze(
+                    source,
+                    extent,
+                    crs,
+                    greyscale=greyscale,
+                    timeout_s=self._settings.basemap_timeout_s,
+                )
+            except BasemapUnavailable as exc:
+                _log.warning(
+                    "report imagery unavailable; the maps are drawn on white: %s",
+                    exc,
+                    extra={
+                        "event": "report_basemap_unavailable",
+                        "component": "reports",
+                    },
+                )
+                frozen = None
+            else:
+                directory.mkdir(parents=True, exist_ok=True)
+                stac["assets"]["image"]["href"] = image.name
+                _write(image, frozen.jpeg)
+                _write(item, json.dumps(stac, indent=1).encode())
+                _log.info(
+                    "report imagery frozen",
+                    extra={
+                        "event": "report_basemap_frozen",
+                        "component": "reports",
+                        "duration_ms": round((time.perf_counter() - started) * 1000),
+                        "output_bytes": len(frozen.jpeg),
+                    },
+                )
+        self._imagery_cache[key] = frozen
+        return frozen
+
+    def _render(
+        self, context: ReportContext, result_sets: list[str], language: str, tid: TaskId
+    ) -> bool:
+        from ghsci.reports.figures import report_files
+        from ghsci.reports.render import render_in_subprocess, report_revision
+        from ghsci.reports.view import build_view
+
+        self._progress.task.mark_task_running(tid, started_at=datetime.now(UTC))
+        run = ReportRun(
+            id=str(uuid4()),
+            report_slug=TEMPLATE,
+            task_run_id=str(tid),
+            config_snapshot_id=self._config_snapshot_id,
+            language=language,
+            status="running",
+            started_at=datetime.now(UTC),
+            indicator_result_set_ids=result_sets,
+        )
+        self._project_backend.report_run.record_run(run)
+        started = time.perf_counter()
+        try:
+            view = build_view(context, language)
+            files = report_files(context)
+            revision = report_revision(view, files)
+            out = reports_dir(self._artifact_root, self._generation) / (
+                f"{TEMPLATE}.{language}.{revision}.pdf"
+            )
+            out.parent.mkdir(parents=True, exist_ok=True)
+            if not out.is_file():  # named by its inputs: unchanged, not re-rendered
+                render_in_subprocess(view, files, out)
+            asset = self._project_backend.file_asset.register_file_asset(
+                source_id=None,
+                ingestion_run_id=None,
+                zone="report",
+                storage_uri=out.resolve().as_uri(),
+                format="pdf",
+                sha256=sha256_file(out),
+                size_bytes=out.stat().st_size,
+                metadata_json={
+                    "kind": "report",
+                    "template": TEMPLATE,
+                    "language": language,
+                    "data_generation": self._generation,
+                    "revision": revision,
+                },
+            )
+        except Exception as exc:  # noqa: BLE001 - this language fails, the rest go on
+            failure = self._envelopes.from_exception(
+                exc, component="reports", operation=f"render.{language}"
+            )
+            self._project_backend.report_run.record_run(
+                run.model_copy(
+                    update={
+                        "status": "failed",
+                        "error": str(exc)[:2_000],
+                        "completed_at": datetime.now(UTC),
+                    }
+                )
+            )
+            self._progress.complete_task_with_incident(
+                tid,
+                failure=failure,
+                status="failed",
+                completed_at=datetime.now(UTC),
+                report_run_id=ReportRunId(UUID(run.id)),
+            )
+            _log.warning(
+                "report %s could not be rendered: %s",
+                language,
+                exc,
+                extra={
+                    "event": "report_render_failed",
+                    "component": "reports",
+                    "operation": language,
+                },
+            )
+            return False
+        self._project_backend.report_run.record_run(
+            run.model_copy(
+                update={
+                    "status": "succeeded",
+                    "output_asset_id": str(asset.id),
+                    "completed_at": datetime.now(UTC),
+                    "parameters_json": {
+                        "template": TEMPLATE,
+                        "data_generation": self._generation,
+                        "revision": revision,
+                    },
+                }
+            )
+        )
+        self._progress.task.complete_task(
+            tid,
+            status="succeeded",
+            completed_at=datetime.now(UTC),
+            report_run_id=ReportRunId(UUID(run.id)),
+        )
+        _log.info(
+            "report rendered",
+            extra={
+                "event": "report_rendered",
+                "component": "reports",
+                "operation": language,
+                "duration_ms": round((time.perf_counter() - started) * 1000),
+                "output_bytes": out.stat().st_size,
+            },
+        )
+        return True
+
+
+def _write(path: Path, data: bytes) -> None:
+    staged = path.with_name(f".{path.name}.{uuid4().hex}")
+    staged.write_bytes(data)
+    durable_replace(staged, path)
+
+
+__all__ = ["TEMPLATE", "ReportPhase", "node_ref", "reports_dir", "task_id"]

@@ -140,6 +140,8 @@ def workflow_client(tmp_path: Path) -> Iterator[TestClient]:
             # working directory, so leaving it would have every deployment-backed
             # e2e test append run lineage into the repo's ./logs.
             "lineage": {"transport": "file", "file_path": str(tmp_path / "lineage")},
+            # No imagery: a report phase would otherwise fetch it over the network.
+            "reporting": {"basemap": None},
         }
     )
     with TestClient(create_app_from_deployment(deployment)) as client:

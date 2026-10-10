@@ -1,4 +1,4 @@
-"""The freshness fingerprint pair shared across the launch boundary.
+"""The freshness fingerprints shared across the launch boundary.
 
 Produced by ``api.analysis_state.compute_fingerprints`` (from the draft
 config) and consumed by ``workflow.freshness.desired_fingerprints`` (compared
@@ -18,6 +18,9 @@ class AnalysisFingerprints(BaseModel):
 
     map_layers: str
     indicators: str
+    reports: str = ""
+    """The indicators' digest with the report's own inputs (its settings, the
+    project's name and authors)."""
 
 
 __all__ = ["AnalysisFingerprints"]

@@ -113,9 +113,8 @@ def assert_prerequisites_current(
 ) -> None:
     """Raise :class:`PrerequisiteStaleError` if ``key`` cannot run now.
 
-    An *unavailable* prerequisite does not block: report generation is
-    registered but unimplemented, and a phase that can never run must not
-    permanently block everything after it.
+    An *unavailable* prerequisite does not block: a phase that can never run
+    must not permanently block everything after it.
     """
 
     for dependency in registry.prerequisites(key):
@@ -143,9 +142,8 @@ def select_phases(
     if target_phase not in {p.key for p in registry.phases}:
         raise ValueError(f"unknown target phase {target_phase!r}")
 
-    # An unavailable target means "as far as you can get". The default target is
-    # indicator_computation precisely because report generation is unavailable,
-    # but a caller naming it explicitly should not get an empty plan.
+    # An unavailable target means "as far as you can get": a caller naming it
+    # should not get an empty plan.
     available_target = _last_available_at_or_before(registry, ordered, target_phase)
     if available_target is None:
         return ()

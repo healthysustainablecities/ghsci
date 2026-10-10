@@ -61,7 +61,7 @@ def test_default_registry_is_the_three_phase_chain() -> None:
     )
 
 
-def test_report_generation_is_unavailable_with_a_reason() -> None:
+def test_an_unwired_phase_is_unavailable_with_a_reason() -> None:
     """It stays visible, not hidden. The UI shows the reason verbatim."""
     report = build_default_registry().get("report_generation")
     assert report.available is False
