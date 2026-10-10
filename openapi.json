@@ -2978,6 +2978,33 @@
         ]
       }
     },
+    "/api/v1/catalog/languages": {
+      "get": {
+        "tags": [
+          "catalog"
+        ],
+        "summary": "List Languages",
+        "description": "The languages a user can choose for the app, base language first: the\nstable and beta ones, plus the preview ones this deployment lists\n(``i18n.preview_languages``). See ``ghsci.i18n.languages``.",
+        "operationId": "list_languages_api_v1_catalog_languages_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UiLanguagesResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ]
+      }
+    },
     "/api/v1/catalog/grids": {
       "get": {
         "tags": [
@@ -10380,6 +10407,59 @@
           "dst_owner_id"
         ],
         "title": "TransferRequest"
+      },
+      "UiLanguageEntry": {
+        "properties": {
+          "tag": {
+            "type": "string",
+            "title": "Tag"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "dir": {
+            "type": "string",
+            "enum": [
+              "ltr",
+              "rtl"
+            ],
+            "title": "Dir"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "stable",
+              "beta",
+              "preview"
+            ],
+            "title": "Status"
+          }
+        },
+        "type": "object",
+        "required": [
+          "tag",
+          "name",
+          "dir",
+          "status"
+        ],
+        "title": "UiLanguageEntry"
+      },
+      "UiLanguagesResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/UiLanguageEntry"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "UiLanguagesResponse"
       },
       "UploadProfileInfo": {
         "properties": {

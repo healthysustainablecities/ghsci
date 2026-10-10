@@ -216,6 +216,7 @@ include = ["ghsci*"]
     "auth/data/*",
     "templates/previews/*/*",
     "i18n/messages/*.json",
+    "i18n/languages.json",
     "reports/*.json",
     "reports/fonts/*",
     "reports/templates/*/*",

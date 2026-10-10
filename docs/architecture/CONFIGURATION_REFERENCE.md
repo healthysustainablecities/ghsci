@@ -547,6 +547,17 @@ warped to the project's CRS over each map's window and frozen with the report
 | `basemap_timeout_s` | `int` | `30` | Seconds per imagery request before the report goes ahead without a basemap. |
 | `fonts_dir` | `Path \| None` | `None` | Fonts the reports use beside the shipped ones: Noto Sans SC / TC / JP for `zh`, `zh-Hant` and `ja`, installed by `deploy/install-report-fonts.sh`. A release sets it to its own `report-fonts/` (`release.env`). Without them a report in those languages is refused. Env: `GHSCI_REPORTING__FONTS_DIR`. |
 
+### 4.12a `i18n` — the app's languages (`I18nSettings`)
+
+Which languages the app offers. The list and each language's status live in
+`src/ghsci/i18n/languages.json`: `stable` and `beta` languages are always
+offered; a `preview` one, whose translations nobody has reviewed yet, only where
+this setting lists it.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `preview_languages` | `list[str]` | `[]` | Preview languages this deployment offers anyway, for development and review. Only tags marked `preview` are accepted. Empty in production. Env: `GHSCI_I18N__PREVIEW_LANGUAGES='["es"]'`. |
+
 ### 4.13 `auth` — multi-user authentication (`AuthSettings`)
 
 `21_MULTI_USER.md`. Ships **disabled** by default; a deployment reaches
