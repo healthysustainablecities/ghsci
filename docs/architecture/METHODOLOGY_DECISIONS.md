@@ -1342,8 +1342,8 @@ share still touches the region, so it stays in the region's population and area,
 
 The geodesic `analysis_region_area_fraction` the loader already stamps is not this share. It is a ratio of areas on the
 ellipsoid; in Las Palmas it differs from legacy's planar ratio by up to 0.0018 (114 of 4,142 cells by more than 1e-4), and
-the planar ratio itself reads up to 0.0007 apart in another datum's UTM zone, because the lattice and the region are
-shifted against each other by the datum shift. Neither can say which side of 10 % a border cell is on.
+the planar ratio itself reads up to 0.0007 apart in the UTM zone and 0.0018 in Web Mercator, because a
+straight cell or region edge in one projection is a curve in another. Neither can say which side of 10 % a border cell is on.
 
 D7 (city membership) was applied per the plan's recommendation on your "proceed with S3.1"; the veto stays open until
 merge. The weights of the regional figures (the whole integer population, S4.1) are not in this step.
@@ -1429,3 +1429,50 @@ measured; legacy's counts everybody. The parity version exists to say what legac
 **What would change our mind.** Dropping legacy parity would remove the reason for the rule. A report that reads the
 regional share as "of the people we could measure" would argue for leaving valueless cells out, in a reviewed method
 (`v1`), never in `legacy_v4_16`.
+
+## A grid cell's area is the planar one, in the grid's CRS
+
+**What we do.** The methodology field `cell_area` is `"geodesic"` in `legacy_v0` and `v1` and `"planar"` in
+`legacy_v4_16`. Legacy (`_04`) sets `area_sqkm = ST_Area(geom) / 10^6` in the project CRS and
+`pop_per_sqkm = pop_est / area_sqkm`; every one of its 10,831 cells is exactly 0.01. ghsci stamped `area_km2` on each
+cell as the area of its footprint on the WGS84 ellipsoid, which divides into `population_per_sqkm` and into the
+neighbourhood densities of every sample point (`sp_local_nh_avg_pop_density`, `..._intersection_density`).
+- the grid loader takes a new parameter `planar_cell_area` (set by the resolver only under a methodology that asks, so the
+  parameters and ingestion key of other projects do not change) and stamps `area_km2` from the lattice itself, not from
+  the footprint reprojected, which would be off by the projection's round trip: `w * h / 10^6` for a lattice of `w` by `h`
+  metre cells, so `100 * 100 / 10^6` is the double nearest 0.01, bit for bit what legacy stores. The size is the resampled
+  lattice's (`resample_m`), the fishnet's (`grid_size_m`), the canonical lattice's, or the source raster's own pixel for
+  native projected pixels (a raster a project supplies already resampled, as legacy's chain writes it). A geographic
+  raster's pixels have no metric size and keep the geodesic area;
+- `population_per_sqkm` says which area its density divides by in `lineage_json`. The region's area, which the plan's
+  D15 also covers (S4.3), is not in this step: it is a polygon, and a planar area for it reprojected from the stored
+  EPSG:4326 geometry would not be bitwise legacy's.
+
+The choice is not cosmetic. EPSG:5635 (REGCAN95 / LAEA Europe, the CRS legacy names for Las Palmas) is equal-area, so
+the geodesic and planar areas of its 100 m cells agree to 5 parts in a billion. In a UTM zone the scale is not 1: a
+100 m by 100 m cell is 0.0100075 km² on the ellipsoid, so a project with no `metric_crs` set (the zone is picked) gets
+densities 0.075 % lower than legacy's rule gives, and the same city reads sparser or denser by the CRS. A scenario-added
+cell still gets the geodesic area its derivation computes.
+
+D15 was applied per the plan's recommendation on your "proceed with S3.5"; the veto stays open until merge.
+
+**Why.** Bitwise equality of `population_per_sqkm` with legacy's needs the same area; and the sample-point
+neighbourhood densities, the walkability index and the city figures built on them were all off by it.
+
+**The alternative.** Keep the ellipsoidal area. It is the true area of the cell and does not depend on the projection the
+user picked; for a cell of a UTM lattice, legacy's number is the one that is wrong by 0.075 %. A reviewed method (`v1`)
+keeps it; the parity version says what legacy says.
+
+**Evidence.** Las Palmas 2025 under `legacy_v4_16`, the whole workflow through the resolver as shipped
+(`harness/s3_5_gate.sh`, report `log/S3.5/pr19`), against `population_100m_2025`:
+- the stamped `area_km2` is legacy's `area_sqkm` in 10,831 of 10,831 cells, bit for bit (3 before);
+- `population_per_sqkm` is legacy's `pop_per_sqkm` in all 3,971 cells it has a row for, bit for bit (448 before);
+- the grid's neighbourhood densities, which were equal to legacy's in no cell, are now equal in 3,039 of 3,068
+  (population) and 3,036 of 3,068 (intersections); the rest is the sample points, S3.3. The city values and the largest
+  differences did not move (they are in those few cells);
+- 13 indicators move against the run before, all of the density family and what is built on it; the access, daily living
+  and sample-point count indicators do not. `legacy_v0` and `v1` store the same results as before, byte for byte;
+- 17 of 17 mutants caught.
+
+**What would change our mind.** Dropping legacy parity would remove the reason for the rule. A user who sets a UTM
+`metric_crs` and wants true densities would argue for the geodesic area as the default of a reviewed method.

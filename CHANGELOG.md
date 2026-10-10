@@ -232,6 +232,11 @@ Add the line on the day the build ships, not later.
   keeps its people in the total. Las Palmas: the convenience, bus-stop and any-transit shares
   equal legacy's to 14 decimals (0.07 to 0.26 points off before); the others are within 0.07
   points, which is the squares' own figures.
+  Its sixteenth rule: a map square's area is its flat area in your project's projection, as in
+  legacy GHSCI (exactly 0.01 km² for a 100 m square), not its area on the globe. Las Palmas: the
+  area and the people per km² of every square equal legacy's to the last digit (3 and 448
+  squares before), and the walking neighbourhood densities equal legacy's in 3,036 to 3,039 of
+  3,068 squares (none before).
   The grid chosen in Settings › Aggregation decides the version. Existing projects are
   unchanged; a project on it rebuilds its street network and population grid on its next run.
 

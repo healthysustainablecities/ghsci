@@ -97,7 +97,8 @@ class ProjectConfig(BaseModel):
     the street network are projected into it. Unset (default): the local UTM
     zone, picked from the study area. Legacy GHSCI names one per study region
     (EPSG:5635 for Las Palmas); set it to that code to reproduce a legacy study.
-    Areas (cell and region ``area_km2``) stay geodesic whatever it is."""
+    The region's area stays geodesic whatever it is; a cell's is too, except under
+    ``legacy_v4_16``, which measures it in this CRS as legacy GHSCI does."""
     default_source_crs: CRSReference | None = None
     """Fallback CRS for source files that carry no embedded CRS metadata.
     This is not a project CRS and never overrides file metadata or explicit

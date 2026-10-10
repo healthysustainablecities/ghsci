@@ -4,8 +4,9 @@ Per ``docs/architecture/19_POPULATION_VERTICAL_SLICE.md`` "Indicator
 result": this is the first end-to-end indicator the architecture's
 data pipeline produces. It reads the per-grid_cell population
 observation (written by ``RasterGridLoader``) and divides by the cell's
-geodesic area (computed via ``pyproj.Geod`` against the
-``geometry_wkb_hex`` from ``RasterGridLoader``).
+area: geodesic (computed via ``pyproj.Geod`` against the
+``geometry_wkb_hex`` from ``RasterGridLoader``), or the planar area of the lattice
+cell in the grid's CRS under a methodology that asks (``cell_area``).
 
 **Kernel-only contract**: this module imports nothing from the
 storage layer. The worker resolves all inputs and hands them to the
@@ -121,7 +122,11 @@ def compute_population_per_sqkm(
             value=density,
             quality_flag="ok",
             lineage_json={
-                "method": "geodesic_area_via_pyproj_Geod_WGS84",
+                "method": (
+                    "planar_area_in_grid_crs"
+                    if ctx.methodology.cell_area == "planar"
+                    else "geodesic_area_via_pyproj_Geod_WGS84"
+                ),
                 "observation_attribute_key": "population_total",
             },
         )

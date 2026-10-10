@@ -449,6 +449,9 @@ def test_the_grid_loader_stamps_the_planar_share_only_under_a_methodology_that_a
     params = resolve_apply_args(cfg, project_backend).params_by_role["raster_grid"]
     assert params.get("analysis_planar_fraction", False) is expected
     assert ("analysis_planar_fraction" in params) is expected
+    # ...and so is the cell's area in the grid's CRS (``cell_area``)
+    assert params.get("planar_cell_area", False) is expected
+    assert ("planar_cell_area" in params) is expected
 
 
 @pytest.mark.unit

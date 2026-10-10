@@ -1510,7 +1510,7 @@
         }
       ],
       "default": null,
-      "description": "The projected CRS the project measures in: legacy GHSCI's 100 m population\ngrid is built in it (``aggregation.method=\"legacy_grid\"``), and the region buffer and\nthe street network are projected into it. Unset (default): the local UTM\nzone, picked from the study area. Legacy GHSCI names one per study region\n(EPSG:5635 for Las Palmas); set it to that code to reproduce a legacy study.\nAreas (cell and region ``area_km2``) stay geodesic whatever it is."
+      "description": "The projected CRS the project measures in: legacy GHSCI's 100 m population\ngrid is built in it (``aggregation.method=\"legacy_grid\"``), and the region buffer and\nthe street network are projected into it. Unset (default): the local UTM\nzone, picked from the study area. Legacy GHSCI names one per study region\n(EPSG:5635 for Las Palmas); set it to that code to reproduce a legacy study.\nThe region's area stays geodesic whatever it is; a cell's is too, except under\n``legacy_v4_16``, which measures it in this CRS as legacy GHSCI does."
     },
     "name": {
       "minLength": 1,

@@ -233,7 +233,8 @@
 				A map square is kept only if at least a tenth of it lies inside your study area, as in
 				legacy GHSCI: squares with less have no figures and weigh nothing in the city's. The city's
 				figures weigh each square by everyone who lives in it, as legacy GHSCI does, not by the part
-				of them inside your study area. A very large region is refused for now: choose another grid
+				of them inside your study area. A square's area is its flat area in your project's
+				projection, as in legacy GHSCI. A very large region is refused for now: choose another grid
 				for it.
 			{:else if method === 'legacy_v0'}
 				This project uses the GHSCI method: exact population counts (a grid cell cut by the edge of
