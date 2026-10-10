@@ -69,5 +69,8 @@ box that has neither.
 - +~86 MB for the `typst` wheel and ~3 MB of fonts; no apt packages, no service.
 - `typst` is maintained by one person; the Typst CLI runs the same template if
   the binding stalls.
-- CJK reports need fonts a deployment installs (`font_paths`); they are not
-  shipped.
+- CJK reports need fonts a deployment installs; they are not shipped (about
+  38 MB). `deploy/install-report-fonts.sh` fetches Noto Sans JP / SC / TC
+  (static OTFs, Regular and Bold) pinned by sha256, each release installs them
+  and sets `reporting.fonts_dir` (DEPLOY.md), and CI checks every shipped
+  language against veraPDF with them.

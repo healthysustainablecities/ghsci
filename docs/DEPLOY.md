@@ -513,7 +513,7 @@ the API and atomically repoints `/opt/ghsci/current` at it.
 
 ```
 /opt/ghsci/
-  releases/<id>/  source/ venv/ duckdb-extensions/ web/build/   # no node_modules
+  releases/<id>/  source/ venv/ duckdb-extensions/ report-fonts/ web/build/   # no node_modules
                   ghsci-<version>-py3-none-any.whl
                   release-manifest.json  release.env  pip-freeze.txt
   current -> releases/<id>      # both systemd units run out of this
@@ -552,6 +552,24 @@ writes `GHSCI_CODE_VERSION` into `releases/<id>/release.env`, both units load it
 non-fatal so a rollback still boots), and a candidate that resolves to `unknown`
 does not ship. `switch.sh` verifies `/api/v1/health` reports the manifest's value
 before it finishes.
+
+**The reports' Chinese and Japanese fonts are part of the release.** Typst
+refuses a report whose text a font cannot show, and the shipped fonts (DejaVu,
+Vazirmatn) have no CJK glyphs, so a report in `ja`, `zh` or `zh-Hant` needs Noto
+Sans JP / SC / TC. `release.sh` runs `deploy/install-report-fonts.sh
+releases/<id>/report-fonts`. It fetches the six static OTFs (Regular and Bold,
+about 38 MB, SIL OFL) and their licence from one noto-cjk commit, checks each
+against the sha256 pinned in the script, and caches them in the service user's
+`~/.cache/ghsci/report-fonts` so later releases do not download them again.
+`release.env` then sets `GHSCI_REPORTING__FONTS_DIR` to that directory. A digest
+mismatch fails the build: nothing is switched. To install the fonts by hand for
+a local deployment:
+
+```bash
+deploy/install-report-fonts.sh /path/to/fonts
+```
+
+Then set `GHSCI_REPORTING__FONTS_DIR=/path/to/fonts`.
 
 ### The drain barrier
 

@@ -100,6 +100,8 @@ class ReportPhase:
         self._generation = data_generation
         self._artifact_root = artifact_root
         self._settings = settings or ReportingSettings(basemap=None)
+        fonts_dir = self._settings.fonts_dir
+        self._font_paths = (fonts_dir,) if fonts_dir is not None else ()
         # opens the reader of the configured files (photographs, boundary
         # layers) for one context build; closing it drops what it staged
         self._local_paths = local_paths
@@ -353,9 +355,9 @@ class ReportPhase:
         self._project_backend.report_run.record_run(run)
         started = time.perf_counter()
         try:
-            view = build_view(context, language)
+            view = build_view(context, language, font_paths=self._font_paths)
             files = report_files(context)
-            revision = report_revision(view, files)
+            revision = report_revision(view, files, font_paths=self._font_paths)
             out = reports_dir(self._artifact_root, self._generation) / (
                 f"{TEMPLATE}.{language}.{revision}.pdf"
             )
@@ -363,7 +365,7 @@ class ReportPhase:
             if out.is_file():  # named by its inputs: unchanged, not re-rendered
                 out.touch()  # its age is its last use, which retention keeps
             else:
-                render_in_subprocess(view, files, out)
+                render_in_subprocess(view, files, out, font_paths=self._font_paths)
             asset = self._project_backend.file_asset.register_file_asset(
                 source_id=None,
                 ingestion_run_id=None,

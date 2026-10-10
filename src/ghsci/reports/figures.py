@@ -25,6 +25,7 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from functools import cache
 from importlib import resources
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -750,10 +751,14 @@ _MEASURE = b"""#let q = json(bytes(sys.inputs.q))
 
 @cache
 def text_widths(
-    texts: tuple[str, ...], fonts: tuple[str, ...], size: float
+    texts: tuple[str, ...],
+    fonts: tuple[str, ...],
+    size: float,
+    font_paths: Sequence[Path] = (),
 ) -> tuple[float, ...]:
     """How wide ``texts`` are, in points, set as figure text (regular width) at
-    ``size`` in the report's fonts: measured by Typst, which sets them."""
+    ``size`` in the report's fonts (the shipped ones and ``font_paths``, a
+    deployment's): measured by Typst, which sets them."""
     import typst
 
     found = typst.query(
@@ -761,20 +766,20 @@ def text_widths(
         "<w>",
         field="value",
         one=True,
-        font_paths=_report_fonts(),
+        font_paths=_report_fonts(tuple(str(p) for p in font_paths)),
         sys_inputs={"q": json.dumps({"texts": texts, "fonts": fonts, "size": size})},
     )
     return tuple(json.loads(found))
 
 
 @cache
-def _report_fonts() -> Any:
+def _report_fonts(added: tuple[str, ...]) -> Any:
     import typst
 
     return typst.Fonts(
         include_system_fonts=False,
         include_embedded_fonts=False,
-        font_paths=[str(resources.files(__package__).joinpath("fonts"))],
+        font_paths=[str(resources.files(__package__).joinpath("fonts")), *added],
     )
 
 

@@ -133,6 +133,15 @@ jobs:
           "$DEST/verapdf" --version | head -1
           echo "VERAPDF=$DEST/verapdf" >> "$GITHUB_ENV"
 
+      # As a release installs them: pinned by sha256 in the script, kept in the
+      # tool cache so a runner downloads them once.
+      - name: Install the reports' CJK fonts
+        env:
+          DEST: ${{ runner.tool_cache }}/ghsci-report-fonts
+        run: |
+          deploy/install-report-fonts.sh "$DEST"
+          echo "GHSCI_TEST_REPORT_FONTS=$DEST" >> "$GITHUB_ENV"
+
       - name: Every shipped report language passes veraPDF
         run: make test-reports PYTEST_ARGS="--durations=10"
 
