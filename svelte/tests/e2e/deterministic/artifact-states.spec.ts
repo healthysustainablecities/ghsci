@@ -328,24 +328,23 @@ test('the analysis rail is a toolbar of disclosure buttons', async ({ page }) =>
 	await expect(page.getByRole('region', { name: 'Input layers' })).toBeVisible();
 });
 
-test('the report downloads from the Download tool', async ({ page }) => {
-	const reportId = '00000000-0000-4000-8000-0000000000aa';
-	await installArtifactFixture(page, {
-		...ARTIFACT_SCENARIOS.current,
-		reports: {
-			status: 'available',
-			items: [
-				{
-					report_id: reportId,
-					name: 'Spatial indicators for healthy and sustainable cities',
-					language: 'en',
-					format: 'pdf',
-					download_url: `/api/v1/projects/${FIXTURE_PROJECT_ID}/reports/${reportId}`,
-					completed_at: '2026-10-10T12:00:00Z'
-				}
-			]
+const REPORT_ID = '00000000-0000-4000-8000-0000000000aa';
+const REPORTS = {
+	status: 'available' as const,
+	items: [
+		{
+			report_id: REPORT_ID,
+			name: 'Spatial indicators for healthy and sustainable cities',
+			language: 'en',
+			format: 'pdf',
+			download_url: `/api/v1/projects/${FIXTURE_PROJECT_ID}/reports/${REPORT_ID}`,
+			completed_at: '2026-10-10T12:00:00Z'
 		}
-	});
+	]
+};
+
+test('the report downloads from the Download tool', async ({ page }) => {
+	await installArtifactFixture(page, { ...ARTIFACT_SCENARIOS.current, reports: REPORTS });
 	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/analysis`);
 	await page.getByRole('button', { name: 'Download' }).click();
 
@@ -356,7 +355,24 @@ test('the report downloads from the Download tool', async ({ page }) => {
 	// The browser downloads the report's own URL (its name and bytes are the API's,
 	// covered by tests/e2e/test_report_phase.py).
 	expect(new URL(download.url()).pathname).toBe(
-		`/api/v1/projects/${FIXTURE_PROJECT_ID}/reports/${reportId}`
+		`/api/v1/projects/${FIXTURE_PROJECT_ID}/reports/${REPORT_ID}`
+	);
+});
+
+test('the report downloads from the Overview city summary', async ({ page }) => {
+	await installArtifactFixture(page, {
+		...ARTIFACT_SCENARIOS.current_without_map_results,
+		reports: REPORTS
+	});
+	await page.goto(`/projects/${FIXTURE_PROJECT_ID}`);
+	await page.getByRole('button', { name: 'Report' }).click();
+
+	const [download] = await Promise.all([
+		page.waitForEvent('download'),
+		page.getByRole('menuitem', { name: /English/ }).click()
+	]);
+	expect(new URL(download.url()).pathname).toBe(
+		`/api/v1/projects/${FIXTURE_PROJECT_ID}/reports/${REPORT_ID}`
 	);
 });
 

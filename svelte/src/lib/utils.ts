@@ -8,6 +8,7 @@ export function cn(...inputs: ClassValue[]) {
 
 const numberFormats = new Map<string, Intl.NumberFormat>();
 const collators = new Map<string, Intl.Collator>();
+const languageNames = new Map<string, Intl.DisplayNames>();
 
 /** The vintage of a fetched population product (e.g. `2025 (projection) · target year
  *  2026`). The project has a target year; the product has the vintages it has. The year
@@ -52,6 +53,22 @@ export function formatNumber(value: number, options?: Intl.NumberFormatOptions):
 		numberFormats.set(key, formatter);
 	}
 	return formatter.format(value);
+}
+
+/** A language tag's name in the UI locale ("es" -> "Spanish"); the tag itself
+ *  when it is not a well-formed one. */
+export function languageName(tag: string): string {
+	const locale = getLocale();
+	let names = languageNames.get(locale);
+	if (!names) {
+		names = new Intl.DisplayNames([locale], { type: 'language' });
+		languageNames.set(locale, names);
+	}
+	try {
+		return names.of(tag) ?? tag;
+	} catch {
+		return tag;
+	}
 }
 
 /** Locale-aware presentation ordering with one cached collator per UI locale. */
