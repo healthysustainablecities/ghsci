@@ -22,7 +22,7 @@ import os
 import subprocess
 import sys
 import tempfile
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from importlib import resources
 from pathlib import Path
 from typing import Any, Literal
@@ -34,6 +34,7 @@ from ghsci._hashing import tagged_digest
 #: (Typst's thread pools reserve far more than they touch), hence a generous cap
 #: that still stops a runaway.
 RENDER_TIMEOUT_S = 60
+_FONT_PATH = "--font-path="  # the subprocess's argument naming a font directory
 RENDER_ADDRESS_SPACE = 4 * 1024**3
 
 
@@ -100,12 +101,17 @@ def render_pdf(
 
 
 def report_revision(
-    view: Mapping[str, Any], files: Mapping[str, bytes], *, template: str = "spatial"
+    view: Mapping[str, Any],
+    files: Mapping[str, bytes],
+    *,
+    template: str = "spatial",
+    font_paths: Sequence[Path] = (),
 ) -> str:
     """Twelve hex characters naming a rendered PDF by everything it is made of:
     the view (the context in one language), the report's files, the shipped
-    template and fonts, and the Typst version. An unchanged report keeps its
-    name, so it is not rendered again."""
+    template and fonts, the fonts a deployment adds (``font_paths``), and the
+    Typst version. An unchanged report keeps its name, so it is not rendered
+    again."""
     from importlib.metadata import version
 
     shipped = {
@@ -117,7 +123,21 @@ def report_revision(
         if path.is_file()
     }
     supplied = {name: hashlib.sha256(data).hexdigest() for name, data in files.items()}
-    return tagged_digest("report", dict(view), supplied, shipped, version("typst"))[:12]
+    # by content, not location: the same fonts installed elsewhere name the same PDF
+    added = sorted(
+        hashlib.sha256(path.read_bytes()).hexdigest()
+        for base in font_paths
+        for path in Path(base).rglob("*")
+        if path.is_file()
+    )
+    return tagged_digest(
+        "report",
+        dict(view),
+        supplied,
+        shipped,
+        *([added] if added else []),
+        version("typst"),
+    )[:12]
 
 
 def render_in_subprocess(
@@ -125,16 +145,18 @@ def render_in_subprocess(
     files: Mapping[str, bytes],
     out: Path,
     *,
+    font_paths: Sequence[Path] = (),
     timeout_s: float = RENDER_TIMEOUT_S,
 ) -> None:
     """Render ``view`` to ``out`` in a child process (``python -m
     ghsci.reports.render``): killed after ``timeout_s``, its address space
-    capped, and ``out`` present only if it completed."""
+    capped, and ``out`` present only if it completed. ``font_paths`` as for
+    :func:`render_pdf`."""
     partial = Path(f"{out}.partial")
     with tempfile.TemporaryDirectory(prefix="ghsci-report-input-") as tmp:
         root = Path(tmp)
         (root / "view.json").write_text(json.dumps(view, ensure_ascii=False), "utf-8")
-        args = []
+        args = [f"{_FONT_PATH}{path}" for path in font_paths]
         for number, (relative, data) in enumerate(sorted(files.items())):
             source = root / f"file-{number}"
             source.write_bytes(data)
@@ -180,11 +202,17 @@ def _limit_address_space() -> None:
 def main(argv: list[str]) -> int:
     view_path, out, *extra = argv
     files = {}
+    font_paths = []
     for item in extra:
+        if item.startswith(_FONT_PATH):
+            font_paths.append(Path(item.removeprefix(_FONT_PATH)))
+            continue
         relative, _, source = item.partition("=")
         files[relative] = Path(source).read_bytes()
     pdf = render_pdf(
-        json.loads(Path(view_path).read_text(encoding="utf-8")), files=files
+        json.loads(Path(view_path).read_text(encoding="utf-8")),
+        files=files,
+        font_paths=tuple(font_paths),
     )
     partial = Path(out + ".partial")
     with partial.open("wb") as handle:

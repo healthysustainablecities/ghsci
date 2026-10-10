@@ -42,16 +42,41 @@ def _failures(flavour: str, pdfs: list[Path]) -> dict[str, list[str]]:
     }
 
 
+def _deployment_fonts() -> tuple[Path, ...]:
+    """The CJK fonts, installed as a release installs them."""
+    fonts = os.environ.get("GHSCI_TEST_REPORT_FONTS")
+    if not fonts:
+        pytest.fail(
+            "the reports' CJK fonts are missing: run deploy/install-report-fonts.sh "
+            "<dir> and set GHSCI_TEST_REPORT_FONTS=<dir>"
+        )
+    return (Path(fonts),)
+
+
 @pytest.fixture(scope="module")
 def pdfs(tmp_path_factory: pytest.TempPathFactory) -> list[Path]:
     out = tmp_path_factory.mktemp("reports")
     context = las_palmas_context()
     paths = []
-    for tag in sorted(set(SHIPPED) - DEPLOYMENT_FONTS):
+    for tag in sorted(SHIPPED):
+        fonts = _deployment_fonts() if tag in DEPLOYMENT_FONTS else ()
         path = out / f"spatial.{tag}.pdf"
-        path.write_bytes(render(context, tag))
+        path.write_bytes(render(context, tag, fonts))
         paths.append(path)
     return paths
+
+
+def test_cjk_figure_text_is_measured_in_the_deployment_s_fonts() -> None:
+    """Without them a CJK label would be laid out at the width of its missing
+    glyphs."""
+    from ghsci.reports.figures import text_widths
+    from ghsci.reports.view import FONT_STACKS
+
+    label = ("目標閾値",)
+    fonts = tuple(FONT_STACKS["Jpan"])
+    with_fonts = text_widths(label, fonts, 11, _deployment_fonts())
+    assert with_fonts != text_widths(label, fonts, 11)
+    assert with_fonts[0] == pytest.approx(4 * 11, rel=0.05)  # four full-width glyphs
 
 
 @pytest.mark.parametrize("flavour", ["ua1", "2a"])

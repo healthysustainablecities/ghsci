@@ -16,6 +16,7 @@
 #     releases/<id>/source/            checkout of <git-ref>
 #     releases/<id>/venv/              runtime venv, hash-installed
 #     releases/<id>/duckdb-extensions/ release-local spatial
+#     releases/<id>/report-fonts/      the reports' CJK fonts (install-report-fonts.sh)
 #     releases/<id>/web/build/         built frontend (static; NO node_modules)
 #     releases/<id>/ghsci-*.whl        the artifact that actually gets installed
 #     releases/<id>/release-manifest.json  written whole, validated, atomically
@@ -145,7 +146,7 @@ DUCKDB_VERSION="$("$V/python" -c 'import duckdb; print(duckdb.__version__)')"
 PINNED="$(grep -oE 'duckdb==[0-9.]+' "$R/source/pyproject.toml" | head -1 | cut -d= -f3)"
 [ "$DUCKDB_VERSION" = "$PINNED" ] || die "duckdb $DUCKDB_VERSION != pin $PINNED"
 
-say "5/11 installing release-local DuckDB spatial"
+say "5/11 installing release-local DuckDB spatial and the reports' CJK fonts"
 mkdir -p "$R/duckdb-extensions"
 "$V/python" - "$R/duckdb-extensions" <<'PY'
 import sys, duckdb
@@ -153,11 +154,15 @@ duckdb.connect(":memory:", config={"extension_directory": sys.argv[1]}).execute(
 PY
 SPATIAL="$(find "$R/duckdb-extensions" -name 'spatial.duckdb_extension' | head -1)"
 [ -f "$SPATIAL" ] || die "spatial extension not installed"
+# Pinned by sha256 in the script; the cache spares each release the download.
+"$R/source/deploy/install-report-fonts.sh" "$R/report-fonts" \
+  "${XDG_CACHE_HOME:-$HOME/.cache}/ghsci/report-fonts" || die "report fonts not installed"
 
 say "6/11 resolving the authoritative code version"
 PKG_VERSION="$("$V/python" -c 'from importlib import metadata; print(metadata.version("ghsci"))')"
 CODE_VERSION="${COMMIT:0:7}/$PKG_VERSION"
-printf 'GHSCI_CODE_VERSION=%s\n' "$CODE_VERSION" > "$R/release.env"
+printf 'GHSCI_CODE_VERSION=%s\nGHSCI_REPORTING__FONTS_DIR=%s\n' \
+  "$CODE_VERSION" "$R/report-fonts" > "$R/release.env"
 # The candidate must be able to name itself. An immutable release has no .git,
 # so without release.env every run and incident row records "unknown" — losing
 # exactly the revision an incident exists to identify. Assert through the real

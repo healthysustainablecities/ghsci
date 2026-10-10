@@ -290,7 +290,9 @@ computation. It runs in the API process (`workflow.phase_thunks.report_thunks`
    404.
 
 A language that cannot be rendered fails its task with an incident and the
-phase with it. With `reporting.templates: []` the phase has no tasks and
+phase with it. Chinese and Japanese render with the fonts a deployment installs
+(`reporting.fonts_dir`, set by each release; `deploy/install-report-fonts.sh`,
+`DEPLOY.md`); without them their task fails this way. With `reporting.templates: []` the phase has no tasks and
 succeeds having rendered none. The phase's fingerprint (`reports`) is the
 indicators' plus the report's own settings, the project's name and authors, so
 editing the report's text makes only the report out of date. It emits

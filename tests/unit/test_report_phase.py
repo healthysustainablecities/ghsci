@@ -460,3 +460,26 @@ def test_a_failed_run_prunes_nothing(
     runner.dispatch()
 
     assert progress.run.status == "failed" and pruned.exists()
+
+
+def test_the_deployment_s_fonts_reach_the_render(
+    root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ghsci.reports import render
+
+    seen: list[Any] = []
+    real = render.render_in_subprocess
+
+    def recording(view: Any, files: Any, out: Path, **kw: Any) -> None:
+        seen.append(kw.get("font_paths"))
+        real(view, files, out)
+
+    monkeypatch.setattr(render, "render_in_subprocess", recording)
+    fonts = tmp_path / "fonts"
+    fonts.mkdir()
+    runner, progress, _, _ = _phase(
+        root, settings=ReportingSettings(basemap=None, fonts_dir=fonts)
+    )
+    runner.dispatch()
+
+    assert progress.run.status == "succeeded" and seen == [(fonts,)]

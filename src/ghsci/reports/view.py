@@ -25,9 +25,10 @@ from __future__ import annotations
 
 import math
 import textwrap
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from functools import cache
 from importlib import resources
+from pathlib import Path
 from typing import Any
 
 import yaml
@@ -108,6 +109,9 @@ _ASSETS = "assets/"
 #: another script (a Latin city name in a Persian report). Page text is set
 #: in DejaVu Sans Condensed; figure text in regular DejaVu Sans, as legacy's
 #: matplotlib draws it (``report.typ`` picks the width).
+#: ``(texts, size)`` -> their widths in points, as figure text in the report's fonts.
+Measure = Callable[[tuple[str, ...], float], tuple[float, ...]]
+
 FONT_STACKS: dict[str, list[str]] = {
     "Latn": ["DejaVu Sans", "Vazirmatn"],
     "Arab": ["Vazirmatn", "DejaVu Sans"],
@@ -130,8 +134,14 @@ def _keyed_elements() -> tuple[tuple[str, str], ...]:
     return tuple(dict.fromkeys((e["name"], e["key"]) for e in elements if "key" in e))
 
 
-def build_view(context: ReportContext, tag: str) -> dict[str, Any]:
-    """The template's view model for ``context`` in language ``tag``."""
+def build_view(
+    context: ReportContext, tag: str, *, font_paths: Sequence[Path] = ()
+) -> dict[str, Any]:
+    """The template's view model for ``context`` in language ``tag``.
+
+    ``font_paths``: the font directories a deployment adds (its CJK fonts), the
+    same the PDF is rendered with, so figure text is measured in the fonts that
+    set it."""
     cat = Catalogue(tag)
     narrative = context.reporting.languages.get(tag)
     ready = context.reporting.publication_ready
@@ -199,14 +209,18 @@ def build_view(context: ReportContext, tag: str) -> dict[str, Any]:
     if context.access_profile:
         figures["access_profile"] = _access_profile(cat, context, city)
     fonts = tuple(FONT_STACKS[_script(cat)])
+
+    def measure(texts: tuple[str, ...], size: float) -> tuple[float, ...]:
+        return F.text_widths(texts, fonts, size, font_paths)
+
     if context.study_region is not None:
         figures["study_region_context"] = _study_region(
-            cat, context, fonts, texts["study_region_context_caption"]
+            cat, context, measure, texts["study_region_context_caption"]
         )
     for element, (name, heading) in _MAPS.items():
         if name in context.maps:
             figures[element] = _map(
-                cat, name, context.maps[name], fonts, texts[heading]
+                cat, name, context.maps[name], measure, texts[heading]
             )
 
     shifts: dict[str, dict[str, float]] = {}
@@ -315,7 +329,7 @@ _MAPS = {
 
 
 def _map(
-    cat: Catalogue, name: str, drawn: ReportMap, fonts: tuple[str, ...], alt: str
+    cat: Catalogue, name: str, drawn: ReportMap, measure: Measure, alt: str
 ) -> dict[str, Any]:
     """A map with its colour bar, scale bar and north arrow, laid out as
     matplotlib lays out legacy's (``figures.map_layout``), with legacy's text:
@@ -339,27 +353,27 @@ def _map(
         labels = tuple(label(t) for t in ticks)
         return [
             w if text else 0.0
-            for text, w in zip(labels, F.text_widths(labels, fonts, 12), strict=True)
+            for text, w in zip(labels, measure(labels, 12), strict=True)
         ]
 
     north = cat.t("north_arrow")
     target = cat.t("target_threshold")
     threshold = None
     if kind.threshold and drawn.criteria is not None:
-        threshold = (drawn.criteria, F.text_widths((target,), fonts, 11)[0])
+        threshold = (drawn.criteria, measure((target,), 11)[0])
     layout = F.map_layout(
         drawn.extent,
         kind,
         vmin,
         vmax,
         width_of=widths,
-        north_width=F.text_widths((north,), fonts, 14)[0],
+        north_width=measure((north,), 14)[0],
         threshold=threshold,
     )
     bar = F.scale_bar_at(
         drawn.extent,
         layout,
-        lambda number, unit: F.text_widths((cat.unit(number, unit),), fonts, 12)[0],
+        lambda number, unit: measure((cat.unit(number, unit),), 12)[0],
     )
     x, y, w, h = layout.colour_bar
 
@@ -417,7 +431,7 @@ def _map(
 
 
 def _study_region(
-    cat: Catalogue, context: ReportContext, fonts: tuple[str, ...], alt: str
+    cat: Catalogue, context: ReportContext, measure: Measure, alt: str
 ) -> dict[str, Any]:
     """The study-region map (legacy ``study_region_map`` :3692-4011) with its
     scale bar, north arrow and the boundary sources under it. Legacy prints its
@@ -426,7 +440,7 @@ def _study_region(
     assert drawn is not None
     bar = F.context_scale_bar(
         drawn,
-        lambda number, unit: F.text_widths((cat.unit(number, unit),), fonts, 12)[0],
+        lambda number, unit: measure((cat.unit(number, unit),), 12)[0],
     )
     x, y, w, h = F.context_map_ax(drawn.extent)
     y = F.CONTEXT_MAP_HEIGHT - y - h  # top left

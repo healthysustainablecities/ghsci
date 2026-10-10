@@ -926,6 +926,12 @@ class ReportingSettings(BaseModel):
     basemap_timeout_s: int = 30
     """Seconds to wait for each imagery request before the report goes ahead
     without a basemap."""
+    fonts_dir: Path | None = None
+    """A directory of fonts the reports use beside the shipped ones: the
+    Chinese and Japanese ones (Noto Sans SC / TC / JP), which
+    ``deploy/install-report-fonts.sh`` installs and ``deploy/release.sh`` points
+    this at. Without them a report in ja, zh or zh-Hant is refused, never
+    printed with missing glyphs."""
 
 
 class SpatialServingSettings(BaseModel):

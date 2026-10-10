@@ -188,3 +188,53 @@ def test_a_report_is_named_by_what_it_is_made_of() -> None:
     assert R.report_revision(build_view(context, "es"), files) != revision
     assert R.report_revision(view | {"title": "other"}, files) != revision
     assert R.report_revision(view, files | {"figures/x.svg": b"<svg/>"}) != revision
+
+
+def test_a_deployment_s_fonts_name_the_report_by_their_content(tmp_path: Path) -> None:
+    """Fonts added or changed are a different report; the same fonts installed
+    somewhere else are not."""
+    context = las_palmas_context()
+    view, files = build_view(context, "en"), report_files(context)
+    shipped = Path(R.__file__).parent / "fonts" / "DejaVuSans.ttf"
+    here, there = tmp_path / "here", tmp_path / "there"
+    for directory in (here, there):
+        directory.mkdir()
+        (directory / "Added.ttf").write_bytes(shipped.read_bytes())
+    revision = R.report_revision(view, files, font_paths=(here,))
+    assert revision != R.report_revision(view, files)
+    assert revision == R.report_revision(view, files, font_paths=(there,))
+    (there / "Added.ttf").write_bytes(shipped.read_bytes() + b"\0")
+    assert revision != R.report_revision(view, files, font_paths=(there,))
+
+
+def test_the_subprocess_renders_with_the_deployment_s_fonts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The font directories reach the child process's compile."""
+    used: list[tuple[Path, ...]] = []
+
+    def recording(view: Any, **kw: Any) -> bytes:
+        used.append(kw["font_paths"])
+        return b"%PDF- stub"
+
+    monkeypatch.setattr(R, "render_pdf", recording)
+    view = tmp_path / "view.json"
+    view.write_text(json.dumps({"timestamp": 0}), encoding="utf-8")
+    fonts = tmp_path / "fonts"
+    fonts.mkdir()
+    R.main([str(view), str(tmp_path / "out.pdf"), f"--font-path={fonts}"])
+    assert used == [(fonts,)]
+
+    captured: list[list[str]] = []
+    monkeypatch.setattr(
+        R.subprocess,
+        "run",
+        lambda command, **kw: (
+            captured.append(command)
+            or R.subprocess.CompletedProcess(command, 0, "", "")
+        ),
+    )
+    R.render_in_subprocess(
+        {"timestamp": 0}, {}, tmp_path / "x.pdf", font_paths=(fonts,)
+    )
+    assert f"--font-path={fonts}" in captured[0]

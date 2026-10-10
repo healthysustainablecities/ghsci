@@ -35,7 +35,8 @@ from ghsci.settings.deployment import BasemapSource
 from ghsci.settings.reporting import ReportingConfig, ReportLanguage
 
 #: Languages whose fonts a deployment installs (legacy left CJK fonts to the
-#: deployer too); without them Typst refuses to write the PDF.
+#: deployer too; ``deploy/install-report-fonts.sh``); without them Typst refuses
+#: to write the PDF.
 DEPLOYMENT_FONTS = frozenset({"ja", "zh", "zh-Hant"})
 
 
@@ -190,6 +191,9 @@ def las_palmas_context(**overrides: Any) -> ReportContext:
     return ReportContext(**(fields | overrides))
 
 
-def render(context: ReportContext, tag: str) -> bytes:
-    """The report in ``tag``, with its figure files."""
-    return render_pdf(build_view(context, tag), files=report_files(context))
+def render(
+    context: ReportContext, tag: str, font_paths: tuple[Path, ...] = ()
+) -> bytes:
+    """The report in ``tag``, with its figure files (and a deployment's fonts)."""
+    view = build_view(context, tag, font_paths=font_paths)
+    return render_pdf(view, files=report_files(context), font_paths=font_paths)

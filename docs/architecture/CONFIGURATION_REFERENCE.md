@@ -545,6 +545,7 @@ warped to the project's CRS over each map's window and frozen with the report
 |---|---|---|---|
 | `basemap` | `BasemapSource \| None` | Sentinel-2 cloudless 2025 (EOX) | `url`: an XYZ tile template (`{z}`, `{x}`, `{y}`, Web Mercator) or any raster GDAL reads (a COG as `/vsicurl/https://…`, a file); `attribution`: the credit printed on the maps; `licence`: its SPDX identifier; `max_zoom` (17): the deepest tile level requested. `null` draws the maps on white. The default is licensed CC BY-NC-SA 4.0: a commercial deployment points this at imagery it may use. Env: `GHSCI_REPORTING__BASEMAP='{"url": …, "attribution": …, "licence": …}'` or `GHSCI_REPORTING__BASEMAP=null`. |
 | `basemap_timeout_s` | `int` | `30` | Seconds per imagery request before the report goes ahead without a basemap. |
+| `fonts_dir` | `Path \| None` | `None` | Fonts the reports use beside the shipped ones: Noto Sans SC / TC / JP for `zh`, `zh-Hant` and `ja`, installed by `deploy/install-report-fonts.sh`. A release sets it to its own `report-fonts/` (`release.env`). Without them a report in those languages is refused. Env: `GHSCI_REPORTING__FONTS_DIR`. |
 
 ### 4.13 `auth` — multi-user authentication (`AuthSettings`)
 
