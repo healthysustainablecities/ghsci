@@ -1423,6 +1423,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/catalog/languages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Languages
+         * @description The languages a user can choose for the app, base language first: the
+         *     stable and beta ones, plus the preview ones this deployment lists
+         *     (``i18n.preview_languages``). See ``ghsci.i18n.languages``.
+         */
+        get: operations["list_languages_api_v1_catalog_languages_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/catalog/grids": {
         parameters: {
             query?: never;
@@ -4428,6 +4450,28 @@ export interface components {
              */
             dst_owner_id: string;
         };
+        /** UiLanguageEntry */
+        UiLanguageEntry: {
+            /** Tag */
+            tag: string;
+            /** Name */
+            name: string;
+            /**
+             * Dir
+             * @enum {string}
+             */
+            dir: "ltr" | "rtl";
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "stable" | "beta" | "preview";
+        };
+        /** UiLanguagesResponse */
+        UiLanguagesResponse: {
+            /** Items */
+            items: components["schemas"]["UiLanguageEntry"][];
+        };
         /**
          * UploadProfileInfo
          * @description Read-only profile shape returned to the browser — `accept` is the HTML
@@ -6770,6 +6814,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+        };
+    };
+    list_languages_api_v1_catalog_languages_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UiLanguagesResponse"];
                 };
             };
         };

@@ -934,6 +934,31 @@ class ReportingSettings(BaseModel):
     printed with missing glyphs."""
 
 
+class I18nSettings(BaseModel):
+    """Which of the app's languages this deployment offers."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    preview_languages: list[str] = []
+    """Languages whose translations are still drafts (``preview`` in
+    ``ghsci/i18n/languages.json``) that this deployment offers anyway, for
+    development and review: ``GHSCI_I18N__PREVIEW_LANGUAGES='["es"]'``. Empty
+    in production, so nobody meets an unreviewed translation."""
+
+    @field_validator("preview_languages")
+    @classmethod
+    def _previews_only(cls, value: list[str]) -> list[str]:
+        from ghsci.i18n.languages import ui_languages
+
+        previews = {lang.tag for lang in ui_languages() if lang.status == "preview"}
+        unknown = sorted(set(value) - previews)
+        if unknown:
+            raise ValueError(
+                f"{unknown} are not preview languages; preview languages: {sorted(previews)}"
+            )
+        return value
+
+
 class SpatialServingSettings(BaseModel):
     """Build-once spatial serving artifacts."""
 
@@ -1168,6 +1193,7 @@ class DeploymentConfig(BaseSettings):
         default_factory=SpatialServingSettings
     )
     reporting: ReportingSettings = Field(default_factory=ReportingSettings)
+    i18n: I18nSettings = Field(default_factory=I18nSettings)
 
     @model_validator(mode="after")
     def _derive_cache_dir_from_data_dir(self) -> "DeploymentConfig":

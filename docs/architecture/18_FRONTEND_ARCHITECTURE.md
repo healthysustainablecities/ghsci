@@ -300,6 +300,15 @@ i18n runtime. The root shell synchronizes the document's `lang` and `dir` from
 Paraglide, and shared number/date/collation helpers use that same application
 locale rather than the browser's unrelated operating-system default.
 
+Which languages exist is one list, `src/ghsci/i18n/languages.json`, read by the
+server and the web build alike. Each language is `stable`, `beta` (high-priority
+strings reviewed) or `preview` (unreviewed drafts, offered only where the
+deployment lists them in `i18n.preview_languages`, never picked from the
+browser). `GET /api/v1/catalog/languages` serves the ones a user may choose,
+each named in its own language. The server matches an `Accept-Language` header
+with `ghsci.i18n.languages.negotiate`: likely subtags, then CLDR parents, so
+`es-MX` finds `es-419` and `zh-TW` finds `zh-Hant`.
+
 ## Accessibility
 
 **WCAG 2.2 AA target.** Specific commitments:

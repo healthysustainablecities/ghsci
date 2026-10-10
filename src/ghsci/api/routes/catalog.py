@@ -12,9 +12,10 @@ M1 ships ``presets``, ``loaders``, ``enums``. Other catalog endpoints
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Query, Request, Response
+from pydantic import BaseModel
 
 from ghsci.api.etag import etagged_json
 from ghsci.catalog import (
@@ -25,6 +26,7 @@ from ghsci.catalog import (
     loader_registry,
     preset_registry,
 )
+from ghsci.i18n.languages import Status, offered
 
 # Module level, unlike the registry reads below: the response model is referenced in
 # a route decorator, which evaluates at import time. Cheap — ``metrics`` imports the
@@ -60,6 +62,37 @@ def list_loaders(request: Request) -> Response:
 @router.get("/enums")
 def get_enums(request: Request) -> Response:
     payload: EnumsPayload = enums_payload()
+    return _etagged(payload.model_dump(mode="json"), request)
+
+
+class UiLanguageEntry(BaseModel):
+    tag: str
+    """BCP 47 (``es``, ``zh-Hant``)."""
+    name: str
+    """The language in its own words, for the picker: "español"."""
+    dir: Literal["ltr", "rtl"]
+    status: Status
+
+
+class UiLanguagesResponse(BaseModel):
+    items: list[UiLanguageEntry]
+
+
+@router.get("/languages", responses={200: {"model": UiLanguagesResponse}})
+def list_languages(request: Request) -> Response:
+    """The languages a user can choose for the app, base language first: the
+    stable and beta ones, plus the preview ones this deployment lists
+    (``i18n.preview_languages``). See ``ghsci.i18n.languages``."""
+    deployment = getattr(request.app.state, "deployment", None)
+    previews = deployment.i18n.preview_languages if deployment is not None else []
+    payload = UiLanguagesResponse(
+        items=[
+            UiLanguageEntry(
+                tag=lang.tag, name=lang.name, dir=lang.direction, status=lang.status
+            )
+            for lang in offered(previews)
+        ]
+    )
     return _etagged(payload.model_dump(mode="json"), request)
 
 

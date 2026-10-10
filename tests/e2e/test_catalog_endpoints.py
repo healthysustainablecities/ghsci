@@ -119,3 +119,31 @@ def test_metrics_endpoint_publishes_portal_grains_with_copy(
 
     assert response.headers["cache-control"] == "public, max-age=300, must-revalidate"
     assert response.headers["etag"].startswith('"')
+
+
+@pytest.mark.e2e
+def test_languages_offer_previews_only_where_the_deployment_lists_them(
+    tmp_path: Path,
+) -> None:
+    from ghsci.settings.deployment import DeploymentConfig, I18nSettings
+
+    with duckdb_backend(tmp_path) as backend:
+        default = TestClient(create_app(backend)).get("/api/v1/catalog/languages")
+        app = create_app(backend)
+        # As the composition root does (``build_app``).
+        app.state.deployment = DeploymentConfig(
+            i18n=I18nSettings(preview_languages=["es"])
+        )
+        preview = TestClient(app).get("/api/v1/catalog/languages")
+
+    assert default.status_code == 200
+    assert default.json()["items"] == [
+        {"tag": "en", "name": "English", "dir": "ltr", "status": "stable"}
+    ]
+    assert preview.json()["items"][1] == {
+        "tag": "es",
+        "name": "español",
+        "dir": "ltr",
+        "status": "preview",
+    }
+    assert default.headers["etag"] != preview.headers["etag"]
