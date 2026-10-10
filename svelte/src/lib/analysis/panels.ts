@@ -9,10 +9,11 @@
 // rename one — it outlives labels and ordering, and a rename silently resets
 // every user's open/closed state. Order here is the order on screen, in both the
 // expanded rail and the collapsed icon strip.
-import { Layers, MapPinned } from '@lucide/svelte';
+import { Layers, ListTree, MapPinned } from '@lucide/svelte';
 import { panelAvailability } from '#lib/analysis/panelAvailability.js';
 import type { AnalysisPanel } from '#lib/analysis/workspace.js';
 import CitySummaryPanel from '#lib/components/analysis/panels/CitySummaryPanel.svelte';
+import IndicatorsPanel from '#lib/components/analysis/panels/IndicatorsPanel.svelte';
 import MapLayersPanel from '#lib/components/analysis/panels/MapLayersPanel.svelte';
 
 export const analysisPanelRegistry: AnalysisPanel[] = [
@@ -29,5 +30,14 @@ export const analysisPanelRegistry: AnalysisPanel[] = [
 		icon: Layers,
 		component: MapLayersPanel,
 		isAvailable: panelAvailability.layers
+	},
+	// Last, so it is never the tool the rail falls back to: the compact picker
+	// above the panels is the default way to choose; this list is on demand.
+	{
+		id: 'indicators',
+		label: 'Indicators',
+		icon: ListTree,
+		component: IndicatorsPanel,
+		isAvailable: panelAvailability.indicators
 	}
 ];

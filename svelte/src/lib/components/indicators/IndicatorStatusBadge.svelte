@@ -6,15 +6,18 @@
 	import { Check, Clock, CircleX, CircleDashed } from '@lucide/svelte';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import { cn } from '#lib/utils.js';
+	import { conditionTextClass } from '#lib/components/ui/status-pill/index.js';
 	import type { IndicatorState } from './logical';
 
 	let { state }: { state: IndicatorState } = $props();
 
+	// The app's condition tokens, so a running indicator is the same blue here as
+	// in the top bar and the workflow panel.
 	const meta: Record<IndicatorState, { label: string; cls: string }> = {
-		computed: { label: 'Computed', cls: 'text-emerald-600 dark:text-emerald-400' },
-		running: { label: 'Running', cls: 'text-amber-600 dark:text-amber-400' },
-		pending: { label: 'Pending', cls: 'text-amber-600/60 dark:text-amber-400/60' },
-		failed: { label: 'Failed', cls: 'text-destructive' },
+		computed: { label: 'Computed', cls: conditionTextClass('ok') },
+		running: { label: 'Running', cls: conditionTextClass('busy') },
+		pending: { label: 'Pending', cls: 'text-muted-foreground/70' },
+		failed: { label: 'Failed', cls: conditionTextClass('error') },
 		idle: { label: 'Not computed', cls: 'text-muted-foreground/50' }
 	};
 </script>

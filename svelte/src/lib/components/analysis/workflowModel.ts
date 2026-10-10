@@ -1,7 +1,17 @@
 import type { AnalysisState } from '#lib/api/analysis.js';
 import type { components } from '#lib/api/schema.js';
 import type { WorkflowState } from '#lib/api/workflow.js';
-import type { TaskGroup, WorkflowPhaseView } from '#lib/components/workflow/model.js';
+import type {
+	IndicatorFamily,
+	TaskGroup,
+	WorkflowPhaseView
+} from '#lib/components/workflow/model.js';
+import {
+	familyIcon,
+	familyKey,
+	familyLabel,
+	familyRank
+} from '#lib/components/indicators/families.js';
 import { activePhase } from '#lib/workflow/phase.js';
 import {
 	LOADER_ORDER,
@@ -17,7 +27,9 @@ type TimelineInput = {
 	workflow: WorkflowState | null;
 	detail: WorkflowState | null;
 	analysis: AnalysisState | null | undefined;
-	indicatorNames: ReadonlyMap<string, string>;
+	/** Each indicator's name, family and run order, from the project catalog —
+	 *  readable mid-run, unlike the published results. */
+	indicatorCatalog: ReadonlyMap<string, IndicatorCatalogEntry>;
 	updating: boolean;
 	running: boolean;
 };
@@ -33,13 +45,21 @@ function componentRunStatus(status: string | undefined, blocked = false): string
 	return blocked ? 'blocked' : 'not_started';
 }
 
+export type IndicatorCatalogEntry = { name: string; category: string | null; order: number };
+
 function taskLabel(
 	kind: string,
 	nodeRef: string,
-	indicatorNames: ReadonlyMap<string, string>
+	catalog: ReadonlyMap<string, IndicatorCatalogEntry>
 ): string {
-	if (kind === 'indicator_compute') return indicatorNames.get(nodeRef) ?? sentenceCase(nodeRef);
+	if (kind === 'indicator_compute') return catalog.get(nodeRef)?.name ?? sentenceCase(nodeRef);
 	return loaderStepName(nodeRef);
+}
+
+/** An indicator step's family card, the same one Settings › Indicators shows. */
+function indicatorFamily(category: string | null | undefined): IndicatorFamily {
+	const family = familyKey(category);
+	return { family, label: familyLabel(family), icon: familyIcon(family), rank: familyRank(family) };
 }
 
 type DetailTask = components['schemas']['TaskSummary'];
@@ -59,7 +79,10 @@ function loaderRank(nodeRef: string): number {
 	return rank === -1 ? LOADER_ORDER.length : rank;
 }
 
-function taskViews(tasks: ReadonlyArray<DetailTask>, indicatorNames: ReadonlyMap<string, string>) {
+function taskViews(
+	tasks: ReadonlyArray<DetailTask>,
+	catalog: ReadonlyMap<string, IndicatorCatalogEntry>
+) {
 	const loaders = tasks.every((task) => task.task_kind === 'loader_step');
 	// A processing step waits on its own source until that download is done.
 	const pendingSources = new Set(
@@ -69,10 +92,16 @@ function taskViews(tasks: ReadonlyArray<DetailTask>, indicatorNames: ReadonlyMap
 	);
 	const views = tasks.map((task) => {
 		const role = loaderRole(task.node_ref);
-		const group = loaders && tasks.length ? loaderGroup(task.node_ref) : undefined;
+		const indicator = task.task_kind === 'indicator_compute';
+		const entry = indicator ? catalog.get(task.node_ref) : undefined;
+		const group = indicator
+			? indicatorFamily(entry?.category)
+			: loaders && tasks.length
+				? loaderGroup(task.node_ref)
+				: undefined;
 		return {
 			key: task.task_key,
-			label: taskLabel(task.task_kind, task.node_ref, indicatorNames),
+			label: taskLabel(task.task_kind, task.node_ref, catalog),
 			status: task.status,
 			kind: task.task_kind,
 			attempt: task.current_attempt_number,
@@ -85,7 +114,8 @@ function taskViews(tasks: ReadonlyArray<DetailTask>, indicatorNames: ReadonlyMap
 			bytesDownloaded: task.performance_json?.counters?.bytes_downloaded ?? null,
 			group,
 			waitingOn: group === 'processing' && pendingSources.has(role) ? sourceName(role) : null,
-			rank: loaders ? loaderRank(task.node_ref) : 0
+			// Producers before the composites that read them, as Settings orders them.
+			rank: loaders ? loaderRank(task.node_ref) : (entry?.order ?? Number.MAX_SAFE_INTEGER)
 		};
 	});
 	return views.sort((a, b) => a.rank - b.rank).map(({ rank: _rank, ...view }) => view);
@@ -106,7 +136,7 @@ export function buildAnalysisWorkflowView(input: TimelineInput): AnalysisWorkflo
 		error: phase.error,
 		startedAt: phase.started_at,
 		completedAt: phase.completed_at,
-		tasks: taskViews(detailTasks.get(phase.phase_key) ?? [], input.indicatorNames)
+		tasks: taskViews(detailTasks.get(phase.phase_key) ?? [], input.indicatorCatalog)
 	}));
 	const byKey = new Map(planned.map((phase) => [phase.key, phase]));
 	const prepare = byKey.get('data_preparation') ?? {

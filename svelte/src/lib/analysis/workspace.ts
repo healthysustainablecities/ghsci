@@ -40,6 +40,9 @@ export type AnalysisWorkspace = {
 	/** Indicators computed so far while an indicator run is in flight, else null.
 	 *  Results publish together at the end; this is what the rail shows meanwhile. */
 	readonly indicatorProgress: { done: number; total: number } | null;
+	/** While indicators compute: the picker's topics, with how many metrics each
+	 *  will offer once the set publishes. Empty until the scheduled steps load. */
+	readonly upcomingTopics: { label: string; count: number }[];
 	selectFamily(key: string | null): void;
 	/** Whether the indicator surface is painted. The selected indicator and its
 	 *  visibility are separate facts — hiding it is how you read the input layers

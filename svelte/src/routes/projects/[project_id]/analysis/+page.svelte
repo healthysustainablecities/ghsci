@@ -27,6 +27,8 @@
 	import { TOUR_ANCHORS, TOUR_RESULTS_ATTR } from '#lib/onboarding/tourAnchors.js';
 	import type { AnalysisWorkspace } from '#lib/analysis/workspace.js';
 	import { projectWorkspaceQuery } from '#lib/api/workspace.js';
+	import { catalogMetricsQuery } from '#lib/api/metrics.js';
+	import { upcomingTopics } from '#lib/components/analysis/indicatorModel.js';
 	import { projectStore } from '#lib/stores/project.svelte.js';
 
 	const projectId = () => projectStore.id;
@@ -86,6 +88,16 @@
 	// re-reads the `$derived` above, so panels stay reactive without this file
 	// having to own or duplicate their state. Adding a field here is how a future
 	// panel gets new data — no existing panel's signature changes.
+	// What the indicator panel previews while a run computes: the catalog's
+	// metrics whose grains are among this run's scheduled indicator steps.
+	const indicatorPhase = $derived(
+		workflow.timeline.find((step) => step.key === 'indicator_computation')
+	);
+	const upcomingCatalog = catalogMetricsQuery(() => indicatorPhase?.status === 'running');
+	const scheduledIndicators = $derived(
+		new Set((indicatorPhase?.tasks ?? []).map((task) => task.key))
+	);
+
 	const workspace: AnalysisWorkspace = {
 		get projectId() {
 			return projectStore.id;
@@ -109,10 +121,13 @@
 			return results.hasCityIndicators;
 		},
 		get indicatorProgress() {
-			const phase = workflow.timeline.find((step) => step.key === 'indicator_computation');
+			const phase = indicatorPhase;
 			return phase?.status === 'running' && phase.tasksTotal
 				? { done: phase.tasksSucceeded ?? 0, total: phase.tasksTotal }
 				: null;
+		},
+		get upcomingTopics() {
+			return upcomingTopics(upcomingCatalog.data?.items ?? [], scheduledIndicators);
 		},
 		selectFamily: results.selectFamily,
 		get indicatorVisible() {

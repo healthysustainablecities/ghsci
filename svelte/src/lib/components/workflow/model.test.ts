@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+	blockStatus,
 	downloadAmount,
 	taskGroups,
 	taskStatus,
@@ -228,6 +229,64 @@ describe('the data-preparation list', () => {
 
 	it('keeps an ungrouped list (the indicators) as one untitled block', () => {
 		const tasks = [{ key: 'x', label: 'Population density', status: 'running' }];
-		expect(taskGroups(tasks)).toEqual([{ key: 'all', title: null, tasks }]);
+		expect(taskGroups(tasks)).toEqual([{ key: 'all', title: null, family: null, tasks }]);
+	});
+});
+
+describe('indicator steps by family', () => {
+	const family = (name: string, rank: number) => ({
+		family: name.toLowerCase(),
+		label: name,
+		icon: (() => null) as unknown as import('svelte').Component,
+		rank
+	});
+	const access = family('Accessibility', 3);
+	const population = family('Population', 0);
+	const now = Date.parse('2026-10-09T12:40:00+00:00');
+	const at = (iso: string) => `2026-10-09T${iso}+00:00`;
+
+	it('groups by family in the Settings order', () => {
+		const tasks = [
+			{ key: 'a', label: 'Access to food', status: 'running', group: access },
+			{ key: 'p', label: 'Population density', status: 'succeeded', group: population }
+		];
+		expect(taskGroups(tasks).map((block) => block.title)).toEqual(['Population', 'Accessibility']);
+	});
+
+	it('sums a family up as done with its span, running with its count, or queued', () => {
+		const done = [
+			{
+				key: 'p1',
+				label: 'x',
+				status: 'succeeded',
+				startedAt: at('12:30:00'),
+				completedAt: at('12:30:10')
+			},
+			{
+				key: 'p2',
+				label: 'y',
+				status: 'succeeded',
+				startedAt: at('12:30:05'),
+				completedAt: at('12:30:38')
+			}
+		];
+		expect(blockStatus(done, now)).toEqual({ icon: 'done', text: '38s' });
+		expect(
+			blockStatus(
+				[
+					{ key: 'a', label: 'x', status: 'succeeded' },
+					{ key: 'b', label: 'y', status: 'running' }
+				],
+				now
+			)
+		).toEqual({ icon: 'running', text: '1 of 2' });
+		expect(blockStatus([{ key: 'a', label: 'x', status: 'pending' }], now)).toEqual({
+			icon: 'queued',
+			text: 'Queued'
+		});
+		expect(blockStatus([{ key: 'a', label: 'x', status: 'failed' }], now)).toEqual({
+			icon: 'failed',
+			text: 'Stopped'
+		});
 	});
 });

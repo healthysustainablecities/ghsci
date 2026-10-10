@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import type { PublishedMetric } from '#lib/api/metrics.js';
 import type { WorkspaceIndicatorDescriptor } from '#lib/api/workspace.js';
-import { buildPickableMetrics } from './indicatorModel';
+import {
+	buildPickableMetrics,
+	metricsByTopic,
+	upcomingTopics,
+	type PickableMetric
+} from './indicatorModel';
 
 function item(
 	partial: Partial<WorkspaceIndicatorDescriptor> & { slug: string }
@@ -105,5 +110,49 @@ describe('buildPickableMetrics', () => {
 			[item({ slug: 'z' }), item({ slug: 'a' })]
 		);
 		expect(built.map((m) => m.key)).toEqual(['zebra', 'alpha']);
+	});
+});
+
+describe('the indicator panel', () => {
+	const published = (key: string, topic: string, slugs: string[]) =>
+		({
+			key,
+			label: key,
+			summary: `${key} summary`,
+			unit_label: 'u',
+			topic_label: topic,
+			grains: slugs.map((slug) => ({ grain: 'grid_cell', slug, label: 'Map grid', basis_note: '' }))
+		}) as unknown as PublishedMetric;
+
+	it('previews only the metrics this run schedules, by topic, in catalog order', () => {
+		const catalog = [
+			published('Access to food', 'Access to destinations', ['food']),
+			published('Transit access', 'Access to destinations', ['gtfs']),
+			published('Walkability index', 'Walkability', ['walk'])
+		];
+		expect(upcomingTopics(catalog, new Set(['food', 'walk']))).toEqual([
+			{ label: 'Access to destinations', count: 1 },
+			{ label: 'Walkability', count: 1 }
+		]);
+		expect(upcomingTopics(catalog, new Set())).toEqual([]);
+	});
+
+	it('finds a metric by its summary as well as its name, keeping topics', () => {
+		const pickable = [
+			{
+				key: 'a',
+				label: 'Access to food',
+				summary: 'supermarket within 500 m',
+				topicLabel: 'Access'
+			},
+			{ key: 'b', label: 'Walkability index', summary: 'z-score sum', topicLabel: 'Walkability' }
+		] as unknown as PickableMetric[];
+		expect(metricsByTopic(pickable, 'supermarket')).toEqual([
+			{ label: 'Access', metrics: [pickable[0]] }
+		]);
+		expect(metricsByTopic(pickable, '').map((group) => group.label)).toEqual([
+			'Access',
+			'Walkability'
+		]);
 	});
 });

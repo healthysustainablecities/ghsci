@@ -1,6 +1,7 @@
 // Words and semantics live in #lib/workflow/vocabulary, paint in
 // #lib/components/ui/status-pill; this module owns only the view types and the
 // one rule for WHICH axis a phase row is showing.
+import type { Component } from 'svelte';
 import {
 	type Condition,
 	freshnessLabel,
@@ -50,8 +51,9 @@ export type WorkflowTaskView = {
 	download?: TaskDownloadView | null;
 	/** Bytes the step fetched, from its transfer counters once it ended. */
 	bytesDownloaded?: number | null;
-	/** Where a data-preparation step sits in the panel. */
-	group?: TaskGroup;
+	/** Where a data-preparation step sits in the panel, or the indicator family
+	 *  (Settings' families) an indicator step belongs to. */
+	group?: TaskGroup | IndicatorFamily;
 	/** The source a queued step cannot start without, while it is not there. */
 	waitingOn?: string | null;
 };
@@ -59,6 +61,9 @@ export type WorkflowTaskView = {
 /** Data preparation reads as three blocks: the boundary every download needs,
  *  the source downloads (all at once), then the processing steps. */
 export type TaskGroup = 'setup' | 'sources' | 'processing';
+
+/** An indicator step's family, as Settings › Indicators groups them. */
+export type IndicatorFamily = { family: string; label: string; icon: Component; rank: number };
 
 /** How much of the source download a task waits on has arrived. `bytesTotal`
  *  is null when the server did not say how big the file is. */
@@ -112,7 +117,7 @@ export type TaskIcon =
 export function taskStatus(
 	task: {
 		status: string;
-		group?: TaskGroup;
+		group?: TaskGroup | IndicatorFamily;
 		waitingOn?: string | null;
 		download?: TaskDownloadView | null;
 		bytesDownloaded?: number | null;
@@ -261,17 +266,74 @@ const GROUP_TITLES: Record<TaskGroup, string> = {
 	processing: 'Processing'
 };
 
-/** The task list in its blocks, in block order. Tasks without a group (the
- *  indicators) come back as one untitled block. */
-export function taskGroups(
-	tasks: ReadonlyArray<WorkflowTaskView>
-): { key: string; title: string | null; tasks: WorkflowTaskView[] }[] {
-	if (!tasks.some((task) => task.group)) return [{ key: 'all', title: null, tasks: [...tasks] }];
+export type TaskBlock = {
+	key: string;
+	title: string | null;
+	/** Indicator families collapse to a summary row; data-preparation blocks
+	 *  are short and always open. */
+	family: IndicatorFamily | null;
+	tasks: WorkflowTaskView[];
+};
+
+/** The task list in its blocks, in block order: data preparation's setup,
+ *  sources and processing, or the indicators by family. Tasks without a group
+ *  come back as one untitled block. */
+export function taskGroups(tasks: ReadonlyArray<WorkflowTaskView>): TaskBlock[] {
+	if (!tasks.some((task) => task.group)) {
+		return [{ key: 'all', title: null, family: null, tasks: [...tasks] }];
+	}
+	const families = new Map<string, TaskBlock>();
+	for (const task of tasks) {
+		if (typeof task.group !== 'object') continue;
+		const block = families.get(task.group.family) ?? {
+			key: task.group.family,
+			title: task.group.label,
+			family: task.group,
+			tasks: []
+		};
+		block.tasks.push(task);
+		families.set(task.group.family, block);
+	}
+	if (families.size) return [...families.values()].sort((a, b) => a.family!.rank - b.family!.rank);
 	return (Object.keys(GROUP_TITLES) as TaskGroup[])
 		.map((group) => ({
 			key: group,
 			title: GROUP_TITLES[group],
+			family: null,
 			tasks: tasks.filter((task) => task.group === group)
 		}))
 		.filter((block) => block.tasks.length);
+}
+
+/** A collapsed family's one-line status: done with how long the family took
+ *  (first start to last finish), how far a running one has got, or that it is
+ *  waiting. */
+export function blockStatus(
+	tasks: ReadonlyArray<WorkflowTaskView>,
+	now: number
+): { icon: TaskIcon; text: string } {
+	const done = tasks.filter((task) => task.status === 'succeeded').length;
+	if (tasks.some((task) => task.status === 'failed')) return { icon: 'failed', text: 'Stopped' };
+	if (done === tasks.length) {
+		const starts = tasks
+			.map((task) => task.startedAt)
+			.filter((v): v is string => !!v)
+			.sort();
+		const ends = tasks
+			.map((task) => task.completedAt)
+			.filter((v): v is string => !!v)
+			.sort();
+		const took =
+			starts.length && ends.length
+				? runDuration({ startedAt: starts[0], completedAt: ends[ends.length - 1] }, now)
+				: null;
+		return { icon: 'done', text: took ?? 'Completed' };
+	}
+	if (tasks.some((task) => task.status === 'running') || done > 0) {
+		return { icon: 'running', text: `${done} of ${tasks.length}` };
+	}
+	if (tasks.every((task) => ['skipped', 'cancelled'].includes(task.status))) {
+		return { icon: 'skipped', text: 'Skipped' };
+	}
+	return { icon: 'queued', text: 'Queued' };
 }
