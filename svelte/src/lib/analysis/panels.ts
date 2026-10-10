@@ -17,6 +17,14 @@ import IndicatorsPanel from '#lib/components/analysis/panels/IndicatorsPanel.sve
 import MapLayersPanel from '#lib/components/analysis/panels/MapLayersPanel.svelte';
 
 export const analysisPanelRegistry: AnalysisPanel[] = [
+	// First: the list is where an indicator is chosen.
+	{
+		id: 'indicators',
+		label: 'Indicators',
+		icon: ListTree,
+		component: IndicatorsPanel,
+		isAvailable: panelAvailability.indicators
+	},
 	{
 		id: 'city-summary',
 		label: 'City summary',
@@ -30,14 +38,5 @@ export const analysisPanelRegistry: AnalysisPanel[] = [
 		icon: Layers,
 		component: MapLayersPanel,
 		isAvailable: panelAvailability.layers
-	},
-	// Last, so it is never the tool the rail falls back to: the compact picker
-	// above the panels is the default way to choose; this list is on demand.
-	{
-		id: 'indicators',
-		label: 'Indicators',
-		icon: ListTree,
-		component: IndicatorsPanel,
-		isAvailable: panelAvailability.indicators
 	}
 ];

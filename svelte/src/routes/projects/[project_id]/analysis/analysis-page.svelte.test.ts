@@ -525,7 +525,11 @@ test('a replacement compute keeps the published generation usable', async () => 
 	const screen = await render(Harness, { client: new QueryClient() });
 	await expect.element(screen.getByTestId('results-map')).toBeInTheDocument();
 	expect(screen.getByText(/computing indicators/i).query()).toBeNull();
-	await expect.element(screen.getByRole('button', { name: 'Select indicator' })).toBeEnabled();
+	await expect
+		.element(
+			screen.getByTestId('indicators-panel').getByRole('button', { name: 'Population density' })
+		)
+		.toBeEnabled();
 	await expect
 		.element(screen.getByText(/updating · showing the last published results/i))
 		.toBeInTheDocument();
@@ -726,7 +730,7 @@ test('the map element survives a run reaching a terminal state', async () => {
 	expect(await screen.getByTestId('results-map').element()).toBe(during);
 });
 
-test('the first computed indicator is auto-selected in the compact selector', async () => {
+test('the first computed indicator is auto-selected', async () => {
 	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
 		indicators: [densityItem],
 		values: { c0: 1000, c1: 3000 }
@@ -734,8 +738,10 @@ test('the first computed indicator is auto-selected in the compact selector', as
 	const screen = await render(Harness, { client: new QueryClient() });
 	// No count default: the sole computed indicator is auto-selected on load.
 	await expect
-		.element(screen.getByRole('button', { name: 'Select indicator' }))
-		.toHaveTextContent('Population density');
+		.element(
+			screen.getByTestId('selected-indicator').getByText('Population density', { exact: true })
+		)
+		.toBeVisible();
 	await expect.element(screen.getByTestId('results-map')).toHaveAttribute('data-value-count', '2');
 	expect(screen.getByText('Whole-city figure only').query()).toBeNull();
 	await expect
@@ -757,10 +763,12 @@ test('nothing is painted until the values arrive, then they are applied to the m
 	});
 	const screen = await render(Harness, { client: new QueryClient() });
 	// The metric is auto-selected from the catalog while its values are still in
-	// flight: the picker names it, the map has nothing to paint yet.
+	// flight: the header names it, the map has nothing to paint yet.
 	await expect
-		.element(screen.getByRole('button', { name: 'Select indicator' }))
-		.toHaveTextContent('Population density');
+		.element(
+			screen.getByTestId('selected-indicator').getByText('Population density', { exact: true })
+		)
+		.toBeVisible();
 	await expect.element(screen.getByTestId('results-map')).toHaveAttribute('data-value-count', '0');
 
 	resolveValues({ c0: 1000, c1: 3000 });
@@ -822,9 +830,12 @@ test('switching metrics keeps the previous map frame (dimmed), then swaps atomic
 	await expect.element(map).toHaveAttribute('data-metric-label', 'Intersection density');
 	await expect.element(map).toHaveAttribute('data-pending', 'false');
 
-	// Switch to the other metric through the compact on-demand selector.
-	await screen.getByRole('button', { name: 'Select indicator' }).click();
-	await screen.getByText('Population density', { exact: true }).last().click();
+	// Switch to the other metric in the Indicators list.
+	analysisPanels.setActivePanel('indicators');
+	await screen
+		.getByTestId('indicators-panel')
+		.getByRole('button', { name: 'Population density' })
+		.click();
 
 	// Consistency: the map keeps painting the PREVIOUS metric, dimmed (not blank).
 	await expect.element(map).toHaveAttribute('data-metric-label', 'Intersection density');
@@ -1065,7 +1076,7 @@ test('a sample-point-only metric is not offered at all', async () => {
 	expect(goto).not.toHaveBeenCalled();
 });
 
-test('region-only results expose the city tool and the selector', async () => {
+test('region-only results expose the city tool and the indicator header', async () => {
 	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
 		indicators: [cityItem],
 		valuesByRsid: { 'rs-city': { r0: 74 } }
@@ -1073,7 +1084,7 @@ test('region-only results expose the city tool and the selector', async () => {
 	const screen = await render(Harness, { client: new QueryClient() });
 	await expect.element(screen.getByTestId('results-map')).toHaveAttribute('data-value-count', '0');
 	await expect.element(screen.getByRole('button', { name: 'City summary' })).toBeInTheDocument();
-	await expect.element(screen.getByTestId('indicator-selector')).toBeInTheDocument();
+	await expect.element(screen.getByTestId('selected-indicator')).toBeInTheDocument();
 	// A city-only metric says so where the map metrics name their grain, so a
 	// blank map reads as "nothing to paint" rather than as a failure.
 	await expect
@@ -1083,29 +1094,6 @@ test('region-only results expose the city tool and the selector', async () => {
 	expect(goto).not.toHaveBeenCalled();
 });
 
-test('the rail uses a compact selector rather than an always-on catalog', async () => {
-	const intersections: ListItem = {
-		...densityItem,
-		slug: 'local_nh_intersection_density',
-		name: 'Neighbourhood street connectivity',
-		result_set_id: 'rs-2'
-	};
-	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
-		indicators: [densityItem, intersections],
-		valuesByRsid: { 'rs-1': { c0: 1000, c1: 3000 } }
-	});
-	const screen = await render(Harness, { client: new QueryClient() });
-	await expect.element(screen.getByTestId('indicator-selector')).toBeInTheDocument();
-	expect(screen.getByTestId('indicators-catalog').query()).toBeNull();
-	// The list is revealed only on demand — the unselected metric is not on screen.
-	expect(screen.getByText(/street connectivity/i).query()).toBeNull();
-	await screen.getByRole('button', { name: 'Select indicator' }).click();
-	await expect.element(screen.getByText(/street connectivity/i).first()).toBeInTheDocument();
-});
-
-// Reading the inputs an indicator was computed from means getting the indicator
-// off the top of them — without losing the selection, which is what re-picking it
-// afterwards would cost.
 test('the indicator surface can be hidden without clearing the selection', async () => {
 	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
 		indicators: [densityItem],
@@ -1119,8 +1107,10 @@ test('the indicator surface can be hidden without clearing the selection', async
 	await screen.getByRole('button', { name: 'Hide indicator layer' }).click();
 	await expect.element(map).toHaveAttribute('data-visible', 'false');
 	await expect
-		.element(screen.getByRole('button', { name: 'Select indicator' }))
-		.toHaveTextContent('Population density');
+		.element(
+			screen.getByTestId('selected-indicator').getByText('Population density', { exact: true })
+		)
+		.toBeVisible();
 
 	await screen.getByRole('button', { name: 'Show indicator layer' }).click();
 	await expect.element(map).toHaveAttribute('data-visible', 'true');
@@ -1134,46 +1124,10 @@ test('default metric follows the first visible picker option, not raw API order'
 	const screen = await render(Harness, { client: new QueryClient() });
 
 	await expect
-		.element(screen.getByRole('button', { name: 'Select indicator' }))
-		.toHaveTextContent('Population density');
-});
-
-test('the compact selector filters on demand and switches the metric', async () => {
-	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
-		indicators: [densityItem, samplePointItem],
-		valuesByRsid: { 'rs-1': { c0: 1000, c1: 3000 } }
-	});
-	const screen = await render(Harness, { client: new QueryClient() });
-	await screen.getByRole('button', { name: 'Select indicator' }).click();
-	await screen.getByTestId('indicator-search').fill('density');
-	await expect.poll(() => screen.getByText(/distance to fresh food/i).elements()).toHaveLength(0);
-	await screen.getByText('Population density', { exact: true }).last().click();
-	await expect
-		.element(screen.getByRole('button', { name: 'Select indicator' }))
-		.toHaveTextContent('Population density');
-});
-
-test('the indicator popup names a list that exists, and its empty line sits outside it', async () => {
-	// The second `ui/command` consumer. It had the identical defect the combobox
-	// had — no Viewport, so `Command.Input` emitted no `aria-controls` and
-	// `aria-activedescendant` could never resolve, plus a bare paragraph inside
-	// `role="listbox"` that a screen reader counts as an option. Without this the
-	// whole half of that fix can be reverted with the suite still green.
-	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
-		indicators: [densityItem, samplePointItem],
-		valuesByRsid: { 'rs-1': { c0: 1000, c1: 3000 } }
-	});
-	const screen = await render(Harness, { client: new QueryClient() });
-	await screen.getByRole('button', { name: 'Select indicator' }).click();
-
-	const search = await screen.getByTestId('indicator-search').element();
-	const controls = search.getAttribute('aria-controls');
-	expect(controls).toBeTruthy();
-	expect(document.getElementById(controls!)).not.toBeNull();
-
-	await screen.getByTestId('indicator-search').fill('zzzzzz');
-	const empty = await screen.getByText('No indicator matches.').element();
-	expect(empty.closest('[role="listbox"]')).toBeNull();
+		.element(
+			screen.getByTestId('selected-indicator').getByText('Population density', { exact: true })
+		)
+		.toBeVisible();
 });
 
 test('the workflow bar keeps data preparation visible after indicators are recomputed', async () => {

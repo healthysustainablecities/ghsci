@@ -32,7 +32,7 @@ import { TOUR_ANCHORS, TOUR_RESULTS_ATTR, anchor, type TourAnchor } from './tour
 
 /** Panel ids from `lib/analysis/panels.ts`. Steps that need a panel open name it
  *  here; the rail is driven to that tool before the step highlights. */
-const CITY_SUMMARY_PANEL = 'city-summary';
+const INDICATORS_PANEL = 'indicators';
 const LAYERS_PANEL = 'layers';
 
 type StepSpec = {
@@ -71,9 +71,7 @@ function readingSteps(): StepSpec[] {
 			at: TOUR_ANCHORS.indicator,
 			title: m.tour_indicator_title(),
 			body: m.tour_indicator_body(),
-			// The picker sits above every tool, so any open one will do; the city
-			// summary is the default tool, so it is the one a reader already knows.
-			reveal: CITY_SUMMARY_PANEL
+			reveal: INDICATORS_PANEL
 		},
 		{
 			at: TOUR_ANCHORS.panel,

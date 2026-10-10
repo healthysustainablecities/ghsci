@@ -1,13 +1,13 @@
 <script lang="ts">
-	// The rail's indicator list, in the family cards Settings › Indicators uses,
-	// grouped by the picker's topics.
+	// Where an indicator is chosen: the published metrics in the family cards
+	// Settings › Indicators uses, grouped by topic.
 	//
 	// While a run computes the set it previews what is coming — each topic and how
 	// many metrics it will offer — as plain rows: nothing here can be opened yet,
 	// so nothing looks openable. Progress stays one line; the step-by-step view is
 	// the workflow panel's, and repeating it here would say everything twice.
 	// Once the set publishes the same cards open into their metrics, searchable,
-	// and a click maps one — the same selection the compact picker above makes.
+	// and a click maps one.
 	import type { Component } from 'svelte';
 	import { SvelteSet } from 'svelte/reactivity';
 	import { Boxes, Building2, Check, Footprints, LayoutGrid, MapPin, Search } from '@lucide/svelte';
@@ -17,6 +17,7 @@
 	import { metricsByTopic } from '#lib/components/analysis/indicatorModel.js';
 	import type { AnalysisWorkspace } from '#lib/analysis/workspace.js';
 	import { cn } from '#lib/utils.js';
+	import { TOUR_ANCHORS } from '#lib/onboarding/tourAnchors.js';
 
 	let { workspace }: { workspace: AnalysisWorkspace } = $props();
 	let search = $state('');
@@ -40,7 +41,7 @@
 	}
 </script>
 
-<div class="min-w-0 space-y-3" data-testid="indicators-panel">
+<div class="min-w-0 space-y-3" data-testid="indicators-panel" data-tour={TOUR_ANCHORS.indicator}>
 	{#if workspace.indicatorProgress}
 		{@const progress = workspace.indicatorProgress}
 		<div class="space-y-1">
