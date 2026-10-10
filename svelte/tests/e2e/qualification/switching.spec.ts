@@ -77,8 +77,10 @@ const settle = (page: Page) =>
 	);
 
 async function pickMetric(page: Page, metric: string): Promise<void> {
-	await page.getByRole('button', { name: 'Select indicator' }).click();
-	await page.getByRole('option', { name: new RegExp(metric) }).click();
+	await page
+		.getByTestId('indicators-panel')
+		.getByRole('button', { name: new RegExp(metric) })
+		.click();
 }
 
 async function trial(browser: Browser): Promise<Trial> {

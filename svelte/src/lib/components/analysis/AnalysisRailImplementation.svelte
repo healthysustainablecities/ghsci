@@ -25,7 +25,7 @@
 	import { analysisPanelRegistry } from '#lib/analysis/panels.js';
 	import { analysisPanels } from '#lib/stores/analysisPanels.svelte.js';
 	import type { AnalysisWorkspace } from '#lib/analysis/workspace.js';
-	import IndicatorsSelector from '#lib/components/analysis/IndicatorsSelector.svelte';
+	import SelectedIndicator from '#lib/components/analysis/SelectedIndicator.svelte';
 	import * as Toolbar from '#lib/components/ui/toolbar/index.js';
 	import { TOUR_ANCHORS } from '#lib/onboarding/tourAnchors.js';
 
@@ -145,7 +145,7 @@
 			<div class="flex min-h-0 w-full flex-1 flex-col sm:w-80 sm:flex-none">
 				{#if workspace.metrics.length}
 					<div class="min-w-0 shrink-0 border-b p-3">
-						<IndicatorsSelector {workspace} />
+						<SelectedIndicator {workspace} />
 					</div>
 				{/if}
 				<div

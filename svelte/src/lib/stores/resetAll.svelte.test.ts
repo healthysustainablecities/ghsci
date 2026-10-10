@@ -77,7 +77,7 @@ describe('resetAllClientState', () => {
 		expect(prefsStore.prefs.palette).not.toBe('magma');
 		expect(onboardingStore.analysisTourSeen).toBe(false);
 		expect(analysisPanels.railOpen).toBe(true);
-		expect(analysisPanels.activePanelId).toBe('city-summary');
+		expect(analysisPanels.activePanelId).toBe('indicators');
 		expect(workflowActivity.state).toBeNull();
 		expect(recentMfa.open).toBe(false);
 		expect(recentMfa.error).toBeNull();

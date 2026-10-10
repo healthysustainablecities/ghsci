@@ -22,7 +22,7 @@ for (const [name, scenario] of Object.entries(ARTIFACT_SCENARIOS)) {
 		// its post-test accessibility audit.
 		await expect(page).toHaveTitle('GHSCI — Analysis');
 		const hasIndicators = scenario.hasRenderableResults || scenario.hasComputedResults === true;
-		await expect(page.getByTestId('indicator-selector')).toHaveCount(hasIndicators ? 1 : 0);
+		await expect(page.getByTestId('selected-indicator')).toHaveCount(hasIndicators ? 1 : 0);
 		await expect(page.getByRole('button', { name: 'City summary' })).toHaveCount(
 			scenario.hasComputedResults && !scenario.hasRenderableResults ? 1 : 0
 		);
@@ -123,8 +123,10 @@ test('with Population on, a zoom fetches each archive range once', async ({ page
 });
 
 async function pickMetric(page: Page, name: string): Promise<void> {
-	await page.getByRole('button', { name: 'Select indicator' }).click();
-	await page.getByRole('option', { name: new RegExp(name) }).click();
+	await page
+		.getByTestId('indicators-panel')
+		.getByRole('button', { name: new RegExp(name) })
+		.click();
 }
 
 type Point = { x: number; y: number };
@@ -263,8 +265,10 @@ test('switching metric cancels the request for the metric left behind', async ({
 	);
 	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/analysis`);
 
-	await page.getByRole('button', { name: 'Select indicator' }).click();
-	await page.getByRole('option', { name: /Access to public transport/ }).click();
+	await page
+		.getByTestId('indicators-panel')
+		.getByRole('button', { name: /Access to public transport/ })
+		.click();
 
 	expect((await abandoned).failure()?.errorText).toBe('net::ERR_ABORTED');
 	release();

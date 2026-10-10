@@ -153,22 +153,19 @@ test.describe('Analysis workspace', () => {
 		).toEqual([]);
 	});
 
-	test('selecting an indicator from the compact selector drives the map', async ({
-		page,
-		project
-	}) => {
+	test('selecting an indicator from the list drives the map', async ({ page, project }) => {
 		await page.goto(`/projects/${project.id}/analysis`);
 		await waitForMapReady(page);
 
-		await page.getByRole('button', { name: 'Select indicator' }).click();
-		await page.getByTestId('indicator-search').fill('density');
-		const row = page.getByRole('option').first();
+		const list = page.getByTestId('indicators-panel');
+		await list.getByRole('searchbox', { name: 'Search indicators' }).fill('density');
+		const row = list.locator('button[aria-pressed]').first();
 		await expect(row).toBeVisible();
-		const label = ((await row.locator('.truncate').first().textContent()) ?? '').trim();
+		const label = ((await row.textContent()) ?? '').trim();
 		expect(label).not.toBe('');
 		await row.click();
 
-		await expect(page.getByRole('button', { name: 'Select indicator' })).toHaveText(label);
+		await expect(page.getByTestId('selected-indicator')).toContainText(label);
 		// Wait on the legend, which names the PAINTED frame, not on a fixed timeout: it
 		// flips to the new metric only once its values have arrived and painted, and
 		// how long that takes depends on the fixture project.
@@ -210,31 +207,6 @@ test.describe('Analysis workspace', () => {
 		// `regionLoading` fix, and it fails by TIMING OUT on a spinner.
 		await waitForMapReady(page);
 		await expect(page.getByText(/building input layers/i)).toHaveCount(0);
-	});
-
-	test('a compute in flight withholds the output, never the map', async ({ page, project }) => {
-		await page.route(
-			(url) => /\/api\/v1\/projects\/[^/]+\/analysis\/state$/.test(url.pathname),
-			async (route) => {
-				const response = await route.fetch();
-				const body = await response.json();
-				await route.fulfill({
-					json: {
-						...body,
-						indicators: { ...body.indicators, status: 'running' },
-						results: { ...body.results, status: 'running' },
-						overall_status: 'running'
-					}
-				});
-			}
-		);
-
-		await page.goto(`/projects/${project.id}/analysis`);
-		await waitForMapReady(page);
-
-		// The map remains mounted, but its compact selector cannot expose an
-		// in-flight mixed generation. Progress is already visible in the workflow bar.
-		await expect(page.getByRole('button', { name: 'Select indicator' })).toBeDisabled();
 	});
 
 	test('the primary action is never a dead button', async ({ page, project }) => {

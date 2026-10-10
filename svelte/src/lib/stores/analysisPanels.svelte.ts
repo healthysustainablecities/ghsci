@@ -20,7 +20,7 @@ type State = {
 // tool, for one) is harmless: the rail falls back to its first available panel.
 const DEFAULTS: State = {
 	railOpen: true,
-	activePanelId: 'city-summary'
+	activePanelId: 'indicators'
 };
 
 class AnalysisPanelsStore {
