@@ -2,22 +2,27 @@
 	// The city's whole-city figures, once results are published: one tile per
 	// figure, grouped by the catalog's topics. Access shares carry the 25-city
 	// median the spatial report draws them against, from the same reference.
-	// `project` adds its actions: compare with other cities, share the city card.
+	// `project` adds its actions: compare with other cities, share the city card,
+	// and download the report when one is published (`reports`).
 	import { topicIcon } from '#lib/components/indicators/families.js';
 	import { Columns3 } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
+	import type { WorkspaceReports } from '#lib/api/workspace.js';
 	import CityCardShare from './CityCardShare.svelte';
+	import CityReportMenu from './CityReportMenu.svelte';
 	import { formatDate, formatNumber } from '#lib/utils.js';
 	import type { CityTile } from './citySummary.js';
 
 	let {
 		sections,
 		computedAt = null,
-		project = null
+		project = null,
+		reports = null
 	}: {
 		sections: { label: string; tiles: CityTile[] }[];
 		computedAt?: string | null;
 		project?: { projectId: string; name: string } | null;
+		reports?: WorkspaceReports | null;
 	} = $props();
 
 	const format = (value: number) =>
@@ -45,6 +50,9 @@
 					<Columns3 />
 					Compare
 				</Button>
+				{#if reports?.items?.length}
+					<CityReportMenu {reports} />
+				{/if}
 				<CityCardShare {...project} />
 			</div>
 		{/if}

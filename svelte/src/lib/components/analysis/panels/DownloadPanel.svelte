@@ -11,6 +11,7 @@
 	import * as RadioGroup from '#lib/components/ui/radio-group/index.js';
 	import { CATALOG_BY_SLUG } from '#lib/components/layers/layerCatalog.js';
 	import type { AnalysisWorkspace } from '#lib/analysis/workspace.js';
+	import { languageName } from '#lib/utils.js';
 
 	let { workspace }: { workspace: AnalysisWorkspace } = $props();
 
@@ -34,14 +35,6 @@
 			.map((layer) => `/api/v1/projects/${workspace.projectId}/layers/${layer.type_slug}/export`)
 	]);
 
-	const languages = new Intl.DisplayNames(['en'], { type: 'language' });
-	function languageName(tag: string): string {
-		try {
-			return languages.of(tag) ?? tag;
-		} catch {
-			return tag; // not a well-formed tag
-		}
-	}
 	// What the report section says, and offers, when the PDFs are not current.
 	const reportNote = $derived.by(() => {
 		const status = workspace.reports.status;

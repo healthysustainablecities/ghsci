@@ -2,6 +2,7 @@
 	import { analysisStateQuery } from '#lib/api/analysis.js';
 	import { citySummaryQuery } from '#lib/api/citySummary.js';
 	import { projectIndicatorsQuery } from '#lib/api/indicators.js';
+	import { projectWorkspaceQuery } from '#lib/api/workspace.js';
 	import { layersManifestQuery } from '#lib/api/layers.js';
 	import { catalogMetricsQuery } from '#lib/api/metrics.js';
 	import { catalogEnumsQuery, regionPreviewQuery } from '#lib/api/queries.js';
@@ -70,6 +71,8 @@
 	);
 	const citySummary = citySummaryQuery(projectId, () => cityVersion);
 	const catalog = catalogMetricsQuery(() => cityVersion !== null);
+	// The published report, offered beside the city summary.
+	const workspace = projectWorkspaceQuery(projectId);
 	const cityFigures = $derived(
 		citySections(catalog.data?.items ?? [], citySummary.data?.figures ?? [])
 	);
@@ -356,6 +359,7 @@
 			sections={cityFigures}
 			computedAt={citySummary.data?.computed_at}
 			project={{ projectId: projectStore.id, name: cfg.name }}
+			reports={workspace.data?.reports}
 		/>
 	{/if}
 </div>
