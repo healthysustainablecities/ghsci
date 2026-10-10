@@ -102,7 +102,8 @@ flowchart TD
 
 The layer above everything else in this document. A project analysis is a
 *sequence* of phases — data preparation, then indicator computation, then
-eventually reports — and until ADR 0003 the **browser** owned that sequence:
+reports (run in the API process; `13_REPORTS.md` "Triggering reports") — and
+until ADR 0003 the **browser** owned that sequence:
 it polled one run to completion and fired the next. Closing the tab between two
 phases stranded the project half-built with nothing to resume it, and a phase
 takes ~15 minutes.

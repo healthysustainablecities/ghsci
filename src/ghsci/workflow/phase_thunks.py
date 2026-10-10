@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Callable, Iterator
+from pathlib import Path
 from typing import Any
 
 from ghsci.code_version import code_version
@@ -214,6 +216,174 @@ def indicator_thunks(
     return factory
 
 
+def report_thunks(
+    *,
+    workflows: WorkflowRepository,
+    plane_incidents: Any,
+    on_phase_terminal: Any,
+    phase_outputs: Any = None,
+    isolation: Any = None,
+) -> Any:
+    """Build the report phase's thunks. It runs in the API process (it reads a
+    snapshot and starts its own render subprocesses), so ``build_job`` refuses
+    and ``build_orch`` returns the runner (``reports.phase.ReportPhase``)."""
+
+    def factory(
+        *,
+        context: LaunchContext,
+        backend: Any,
+        paths: Any,
+        workflow: Any,
+        phase: PhaseRunRow,
+    ) -> tuple[Any, Any]:
+        from ghsci.diagnostics import FailureEnvelopeFactory
+        from ghsci.redaction import Redactor
+        from ghsci.reports.phase import ReportPhase
+
+        project_id = ProjectId(_uuid(workflow.project_id))
+        config = _config_for(backend, workflow, project_id, isolation)
+        stored = workflows.list_tasks(phase.id)
+        if stored:
+            _assert_resumable(stored)
+        generation = _tiles_data_generation(workflows, phase_outputs, workflow)
+        if generation is None:
+            raise NoSchedulableWorkError(
+                f"project {project_id} has no published map to report on",
+                error_code="report_without_map",
+            )
+        project_backend = backend.open_project_backend(project_id)
+        deployment = context.deployment
+
+        def build_job() -> Any:
+            raise NoSchedulableWorkError("the report phase runs in the API process")
+
+        def build_orch() -> tuple[Any, Any]:
+            progress = WorkflowProgressBackend(
+                workflows=workflows,
+                phase=phase,
+                project_id=workflow.project_id,
+                config_snapshot_id=workflow.config_snapshot_id,
+                code_version=code_version(),
+                incidents=plane_incidents,
+                on_phase_terminal=on_phase_terminal,
+            )
+            run_id = RunId(_uuid(phase.id))
+
+            def forget_cancellation() -> None:
+                if context.event_bus is not None:
+                    context.event_bus.clear_cancellation(run_id)
+
+            runner = ReportPhase(
+                progress=progress,
+                project_backend=project_backend,
+                project=config,
+                phase_run_id=phase.id,
+                config_snapshot_id=workflow.config_snapshot_id,
+                data_generation=generation,
+                artifact_root=paths.artifact_root,
+                settings=deployment.reporting if deployment is not None else None,
+                local_paths=_sandboxed_reader(paths),
+                snapshot_retention=(
+                    deployment.spatial_serving.snapshot_retention
+                    if deployment is not None
+                    else 2
+                ),
+                is_cancelled=lambda: (
+                    context.event_bus is not None
+                    and context.event_bus.is_cancelled(run_id)
+                ),
+                forget_cancellation=forget_cancellation,
+                envelopes=FailureEnvelopeFactory(
+                    redactor=Redactor(paths.scratch_root), runtime_manifest=dict
+                ),
+                lineage=_phase_lineage(context, workflow, project_id, run_id),
+            )
+            return runner, runner.prepare()
+
+        return build_job, build_orch
+
+    return factory
+
+
+def _sandboxed_reader(paths: Any) -> Any:
+    """Opens a reader of configured files: a shipped example asset as it is,
+    anything else staged through the owner's uploads sandbox (no symlinks, size
+    capped, copied before it is read), as data preparation stages its sources.
+    The copies live in a directory of their own, removed when the reader closes."""
+    import tempfile
+    from contextlib import contextmanager
+
+    from ghsci.bundled_data import (
+        example_asset_paths,
+        is_package_locator,
+        resolve_source_locator,
+    )
+    from ghsci.uploads import stage_source_file
+
+    @contextmanager
+    def reader() -> Iterator[Callable[[str, str], str]]:
+        if paths.staging_dir is not None:
+            Path(paths.staging_dir).mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(
+            prefix="report-", dir=paths.staging_dir
+        ) as staging:
+
+            def local_path(path: str, field: str) -> str:
+                if is_package_locator(path):
+                    return str(resolve_source_locator(path))
+                if paths.uploads_dir is None or paths.staging_dir is None:
+                    raise NoSchedulableWorkError(
+                        f"{field}: no uploads directory to read {path!r} from"
+                    )
+                staged, _ = stage_source_file(
+                    path,
+                    uploads_dir=paths.uploads_dir,
+                    staging_dir=staging,
+                    max_size_bytes=paths.uploads_max_size_bytes,
+                    field_label=field,
+                    extra_allowed_paths=example_asset_paths(),
+                )
+                return staged
+
+            yield local_path
+
+    return reader
+
+
+def _phase_lineage(
+    context: LaunchContext, workflow: Any, project_id: Any, run_id: Any
+) -> Any:
+    """An OpenLineage run event per state of a phase that has no orchestrator
+    to emit them (``START``, then its terminal status)."""
+    from openlineage.client.run import RunState
+
+    from ghsci.orchestration.lineage import event_type_for_status, make_run_event
+
+    def emit(status: str) -> None:
+        emitter = _lineage_emitter(context)
+        if emitter is None:
+            return
+        try:
+            emitter.emit(
+                make_run_event(
+                    event_type=RunState.START
+                    if status == "START"
+                    else event_type_for_status(status),  # type: ignore[arg-type]
+                    run_id=run_id,
+                    project_id=project_id,
+                    config_snapshot_id=_snapshot_id(workflow),
+                    scenario_id=None,
+                    code_version=code_version(),
+                    trace_context=workflow.trace_context,
+                    job="report_generation",
+                )
+            )
+        except Exception:  # noqa: BLE001 - lineage never fails the phase
+            _log.exception("lineage emission failed for report phase %s", run_id)
+
+    return emit
+
+
 def _tiles_data_generation(
     workflows: Any, phase_outputs: Any, workflow: Any
 ) -> str | None:
@@ -371,8 +541,6 @@ def data_preparation_thunks(
         workflow: Any,
         phase: PhaseRunRow,
     ) -> tuple[Any, Any]:
-        from pathlib import Path
-
         from ghsci.launch.data_preparation import (
             prepare_data_preparation_inputs,
         )

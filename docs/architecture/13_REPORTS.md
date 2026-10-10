@@ -10,10 +10,11 @@ builder (`build.py`): a published generation snapshot and the project's
 settings in, the report's `ReportContext` out, every value the project's own.
 Each rendering is recorded through the `report_run` port (both editions:
 `storage/duckdb/report_run.py`, `storage_postgres/report_run.py`, over migration
-`0008_reports.sql`'s tables). The `report_generation` workflow phase, the
-download route and the UI are not built yet. Nor are the `@report` decorator,
-the report registry and report catalog-sync described below. Treat the code
-references below as the intended layout, not current files.
+`0008_reports.sql`'s tables). The `report_generation` workflow phase renders
+them (`phase.py`; see "Triggering reports"). The download route and the UI are
+not built yet. Nor are the `@report` decorator, the report registry and report
+catalog-sync described below. Treat the code references below as the intended
+layout, not current files.
 
 > **No plotting library.** Figures are drawn by the Typst template from
 > text-free SVG (`reports/figures.py`, shapely) and real text, so a report has
@@ -253,7 +254,34 @@ Reports use the same duplicate-run guard as indicators: a report run keyed on `(
 
 ## Triggering reports
 
-In an orchestrator-driven apply (`12_ORCHESTRATION.md`), reports are **leaf tasks** in the DAG: their dependencies are the indicator compute tasks that produce their `IndicatorResultInput`s. A project config snapshot's intent declares which reports to render and in which languages; the orchestrator expands `(report_slug, language)` pairs into individual tasks at apply time.
+**Built:** `report_generation` is the third workflow phase, after indicator
+computation. It runs in the API process (`workflow.phase_thunks.report_thunks`
+-> `reports.phase.ReportPhase`), against the current data generation:
+
+1. it rewrites the generation snapshot from the published results and builds
+   the context from it (`build.build_context`), reading the results computed on
+   the project's network (`street_network.profile`); configured files
+   (photographs, boundary layers) are staged through the uploads sandbox into a
+   directory removed once the context is built;
+2. the maps' imagery is frozen once per generation and window beside the PDFs
+   (`reports/<generation>/basemap-<key>.jpg` + a STAC Item); a failed fetch
+   draws the maps on white and the phase still succeeds;
+3. one required `materialize` task per configured language
+   (`report.spatial.<tag>`) renders in a subprocess (60 s timeout, 4 GiB address
+   space) to `reports/<generation>/spatial.<tag>.<revision>.pdf`, the revision
+   a digest of everything the PDF is made of, so an unchanged report is not
+   rendered again (the printed date is when its results were published, not
+   when the snapshot was rewritten); each is registered as a `report` file
+   asset and recorded as a `report_run`.
+
+A language that cannot be rendered fails its task with an incident and the
+phase with it. With `reporting.templates: []` the phase has no tasks and
+succeeds having rendered none. The phase's fingerprint (`reports`) is the
+indicators' plus the report's own settings, the project's name and authors, so
+editing the report's text makes only the report out of date. It emits
+OpenLineage `START` and terminal events like the other phases.
+
+The rest of this section is the original design. In an orchestrator-driven apply (`12_ORCHESTRATION.md`), reports are **leaf tasks** in the DAG: their dependencies are the indicator compute tasks that produce their `IndicatorResultInput`s. A project config snapshot's intent declares which reports to render and in which languages; the orchestrator expands `(report_slug, language)` pairs into individual tasks at apply time.
 
 Reports can also be re-triggered independently of a full apply:
 

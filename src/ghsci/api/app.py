@@ -1004,6 +1004,7 @@ def build_app(
         PhaseAlreadyFailedError,
         data_preparation_thunks,
         indicator_thunks,
+        report_thunks,
     )
     from ghsci.workflow.progress import WorkflowProgressBackend
     from ghsci.workflow.publication import PhasePublisher, validate_required_tasks
@@ -1055,7 +1056,7 @@ def build_app(
         ),
     )
 
-    # Both phases are wired, so a `required` workflow runs the whole chain
+    # Every phase is wired, so a `required` workflow runs the whole chain
     # server-side. The callables are placeholders for the registry's own
     # validation — availability is what the engine reads, and the real work is
     # in the thunks below.
@@ -1071,7 +1072,15 @@ def build_app(
         "output_validator": _validate_phase_output,
     }
     registry = build_default_registry(
-        data_preparation=dict(_wired), indicator_computation=dict(_wired)
+        data_preparation=dict(_wired),
+        indicator_computation=dict(_wired),
+        # a project may configure no reports: the phase then renders none
+        report_generation=dict(
+            _wired,
+            output_validator=lambda *, phase, **_: validate_required_tasks(
+                control_plane.workflow, phase, allow_empty=True
+            ),
+        ),
     )
     app.state.phase_registry = registry
 
@@ -1228,6 +1237,13 @@ def build_app(
                         isolation=control_plane.isolation,
                     ),
                     "indicator_computation": indicator_thunks(
+                        workflows=control_plane.workflow,
+                        phase_outputs=control_plane.phase_output,
+                        plane_incidents=control_plane.incident,
+                        on_phase_terminal=_advance,
+                        isolation=control_plane.isolation,
+                    ),
+                    "report_generation": report_thunks(
                         workflows=control_plane.workflow,
                         phase_outputs=control_plane.phase_output,
                         plane_incidents=control_plane.incident,

@@ -25,12 +25,11 @@ from ghsci.storage.interfaces.workflow import PhaseOutputRepository
 from ghsci.workflow.registry import PhaseRegistry
 from ghsci.workflow.scope import PhaseState
 
-# Which fingerprint each phase is judged against. Report generation is absent
-# because it is unavailable; adding it means giving it a fingerprint, not
-# defaulting it to a neighbour's.
+# Which fingerprint each phase is judged against.
 _FINGERPRINT_FIELD: dict[str, str] = {
     "data_preparation": "map_layers",
     "indicator_computation": "indicators",
+    "report_generation": "reports",
 }
 
 

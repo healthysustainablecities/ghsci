@@ -31,9 +31,9 @@ def test_only_shipped_languages_are_accepted() -> None:
         ReportingConfig(languages={"xx": ReportLanguage()})
 
 
-def test_editing_the_report_never_makes_the_analysis_stale() -> None:
-    """Fingerprints decide whether map layers and indicators are current; the
-    report text must not be part of them."""
+def test_editing_the_report_makes_only_the_report_stale() -> None:
+    """Fingerprints decide whether each phase is current; the report text is
+    part of the report's alone."""
     service = AnalysisStateService(cast(Any, None))
     base = make_project_config()
     edited = base.model_copy(
@@ -49,6 +49,7 @@ def test_editing_the_report_never_makes_the_analysis_stale() -> None:
         after.map_layers,
         after.indicators,
     )
+    assert before.reports != after.reports
 
 
 def test_uploaded_report_files_are_tracked_as_config_paths() -> None:

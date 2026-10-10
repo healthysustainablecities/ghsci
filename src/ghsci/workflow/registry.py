@@ -300,9 +300,9 @@ class PhaseRegistry:
 
 # --- The v1 registry -------------------------------------------------
 
-# Planners/launchers are wired in P4, when the executor is adapted. Until then
-# the phases are declared but not runnable, which the availability flag states
-# honestly rather than the registry pretending otherwise.
+# A phase built without an implementation is declared but not runnable, which
+# the availability flag states honestly (the app wires all three; tests build
+# registries without some).
 REPORT_UNAVAILABLE_REASON = "Report generation is not implemented in this version."
 
 
@@ -310,6 +310,7 @@ def build_default_registry(
     *,
     data_preparation: dict[str, Any] | None = None,
     indicator_computation: dict[str, Any] | None = None,
+    report_generation: dict[str, Any] | None = None,
 ) -> PhaseRegistry:
     """The v1 phase graph.
 
@@ -356,8 +357,11 @@ def build_default_registry(
                 display_name="Report generation",
                 display_order=300,
                 depends_on=("indicator_computation",),
-                available=False,
-                unavailable_reason=REPORT_UNAVAILABLE_REASON,
+                available=report_generation is not None,
+                unavailable_reason=(
+                    None if report_generation is not None else REPORT_UNAVAILABLE_REASON
+                ),
+                **(report_generation or {}),
             ),
         ]
     )

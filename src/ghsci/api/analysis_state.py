@@ -225,9 +225,21 @@ class AnalysisStateService:
         }
         if config.access_scores != AccessScoresConfig():
             indicator_payload["access_scores"] = _model_dict(config.access_scores)
+        # The report reads the indicators' results and settings no analysis
+        # reads (the narrative, photographs, boundary layers, the name and the
+        # authors): editing those makes only the report out of date. `version`
+        # re-renders every project's report when the report itself changes.
+        report_payload = {
+            "indicators": indicator_payload,
+            "reporting": _model_dict(config.reporting),
+            "name": config.name,
+            "authors": list(config.documentation.authors),
+            "version": 1,
+        }
         return AnalysisFingerprints(
             map_layers=canonical_digest(map_payload),
             indicators=canonical_digest(indicator_payload),
+            reports=canonical_digest(report_payload),
         )
 
     def get_state(self, project_id: ProjectId) -> AnalysisState:

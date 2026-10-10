@@ -51,8 +51,8 @@ export async function startWorkflow(projectId: string, body: WorkflowStartReques
 		// client types them required, so they are stated rather than omitted.
 		body: {
 			scope: 'required',
-			// The complete lifecycle target. While report generation is unavailable,
-			// the server deliberately falls back to the furthest available phase.
+			// The complete lifecycle target. Were report generation unavailable, the
+			// server would fall back to the furthest available phase.
 			target_phase: 'report_generation',
 			stop_after_phase: false,
 			recompute_policy: 'if_changed',

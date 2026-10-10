@@ -81,9 +81,16 @@ def build_context(
     project: ProjectConfig,
     *,
     imagery: Imagery | None = None,
+    local_path: Callable[[str, str], str] | None = None,
 ) -> ReportContext:
-    """The report context of ``project``'s published ``snapshot``."""
-    region_wgs84, cells_wgs84, results = _read(snapshot)
+    """The report context of ``project``'s published ``snapshot``.
+
+    ``local_path(path, field)`` turns a configured file (a photograph, a
+    boundary layer; ``field`` names the setting) into one safe to read; the
+    report phase stages it through the uploads sandbox. By default only the
+    shipped example assets resolve."""
+    resolve = local_path or _bundled_only
+    region_wgs84, cells_wgs84, results = _read(snapshot, project.street_network.profile)
     crs = resolve_metric_crs(
         region_wgs84, project.metric_crs.id if project.metric_crs else None
     )
@@ -118,7 +125,11 @@ def build_context(
 
     reporting = project.reporting
     layers = {
-        kind: to_metric_layer(layer.path, layer.where, crs)
+        kind: to_metric_layer(
+            resolve(layer.path, f"reporting.boundary_layers.{kind}.path"),
+            layer.where,
+            crs,
+        )
         for kind, layer in reporting.boundary_layers.items()
     }
     study_region = F.study_region_map(
@@ -143,8 +154,12 @@ def build_context(
         year=project.target_year,
         reporting=reporting,
         authors=list(project.documentation.authors),
-        cover_image=_picture(reporting.cover_image),
-        introduction_image=_picture(reporting.introduction_image),
+        cover_image=_picture(
+            reporting.cover_image, resolve, "reporting.cover_image.path"
+        ),
+        introduction_image=_picture(
+            reporting.introduction_image, resolve, "reporting.introduction_image.path"
+        ),
         population_name=population.title or "",
         citations=ReportCitations(
             population="; ".join(population.citations),
@@ -197,12 +212,13 @@ _REGION_KEY = "region"
 
 
 def _read(
-    snapshot: GenerationSnapshot,
+    snapshot: GenerationSnapshot, mode: str
 ) -> tuple[Any, dict[str, Any], dict[str, dict[str, float]]]:
     """The analysis region (WGS 84), the grid cells it covers by id (WGS 84),
-    and the results the report needs by slug: grid values by cell id, and the
-    region's under ``_REGION_KEY``. Cells and the region are the snapshot's
-    reporting scope when it has one."""
+    and the results the report needs by slug, computed on the ``mode`` network
+    (a snapshot carries every mode the project computed): grid values by cell
+    id, and the region's under ``_REGION_KEY``. Cells and the region are the
+    snapshot's reporting scope when it has one."""
     slugs = sorted({*MAPS.values(), _PT_ANY, *_SHARES, *(slug for _, slug in ACCESS)})
     with snapshot.session() as con:
         scoped = "scope" in {r[0] for r in con.execute("SHOW TABLES").fetchall()}
@@ -229,11 +245,11 @@ def _read(
                 f"SELECT id, ST_AsWKB(geometry) FROM grid_cell WHERE {ids('grid_cell')}"  # noqa: S608
             ).fetchall()
         }
-        placeholders = ", ".join("?" for _ in slugs)
         found = con.execute(
             "SELECT feature_id, indicator_slug, value_numeric FROM indicator_results "  # noqa: S608
-            f"WHERE indicator_slug IN ({placeholders}) AND value_numeric IS NOT NULL",
-            slugs,
+            f"WHERE indicator_slug IN ({', '.join('?' for _ in slugs)}) "
+            "AND value_numeric IS NOT NULL AND network_mode = ?",
+            [*slugs, mode],
         ).fetchall()
     results: dict[str, dict[str, float]] = {}
     for feature_id, slug, value in found:
@@ -258,20 +274,51 @@ def _projector(crs: str) -> Callable[[Any], Any]:
     return project
 
 
+def result_set_ids(snapshot: GenerationSnapshot, mode: str) -> list[str]:
+    """The indicator result sets the report's values come from (lineage)."""
+    slugs = sorted({*MAPS.values(), _PT_ANY, *_SHARES, *(slug for _, slug in ACCESS)})
+    with snapshot.session() as con:
+        rows = con.execute(
+            "SELECT DISTINCT result_set_id FROM indicator_results "  # noqa: S608
+            f"WHERE indicator_slug IN ({', '.join('?' for _ in slugs)}) "
+            "AND network_mode = ? ORDER BY 1",
+            [*slugs, mode],
+        ).fetchall()
+    return [str(row[0]) for row in rows if row[0] is not None]
+
+
+def _bundled_only(path: str, field: str) -> str:
+    """The shipped example assets (``package://`` locators); nothing else."""
+    from ghsci.bundled_data import is_package_locator
+
+    if not is_package_locator(path):
+        raise ValueError(f"{field}: {path!r} is not a shipped example asset")
+    return str(resolve_source_locator(path))
+
+
 def to_metric_layer(path: str, where: str | None, crs: str) -> Any:
     """A boundary layer's features (``where`` filters them, as legacy's
     ``-where``), dissolved, in ``crs``."""
     import pyogrio
 
-    frame = pyogrio.read_dataframe(str(resolve_source_locator(path)), where=where)
+    frame = pyogrio.read_dataframe(path, where=where)
     return shapely.union_all(frame.to_crs(crs).geometry.to_numpy())
 
 
-def _picture(image: ReportImage | None) -> ReportPicture | None:
+def _picture(
+    image: ReportImage | None, resolve: Callable[[str, str], str], field: str
+) -> ReportPicture | None:
     if image is None:
         return None
-    data = Path(str(resolve_source_locator(image.path))).read_bytes()
+    data = Path(resolve(image.path, field)).read_bytes()
     return ReportPicture(image=data, credit=image.credit, description=image.description)
 
 
-__all__ = ["ACCESS", "MAPS", "Imagery", "build_context", "to_metric_layer"]
+__all__ = [
+    "ACCESS",
+    "MAPS",
+    "Imagery",
+    "build_context",
+    "result_set_ids",
+    "to_metric_layer",
+]

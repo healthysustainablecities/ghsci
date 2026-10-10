@@ -117,12 +117,14 @@ def make_run_event(
     scenario_id: ScenarioId | None,
     code_version: str,
     trace_context: str | None = None,
+    job: str = "data_preparation",
 ) -> RunEvent:
     """Build a run-level OpenLineage ``RunEvent`` with the architecture's standard
     facets (``parent`` for upstream trace linkage, ``ghsci_apply`` for project +
     snapshot + scenario context). Facets are plain custom-facet dicts, which the
     classic ``Run.facets`` dict carries verbatim; ``Serde`` omits ``None`` values
-    on serialization per the spec, while the in-memory event object keeps them."""
+    on serialization per the spec, while the in-memory event object keeps them.
+    ``job`` names the phase (the job is ``<job>.<project_id>``)."""
     producer = f"{_NAMESPACE}/{code_version}"
     facets: dict[str, Any] = {
         "ghsci_apply": {
@@ -148,7 +150,7 @@ def make_run_event(
         run=Run(runId=str(run_id), facets=facets),
         job=Job(
             namespace=_NAMESPACE,
-            name=f"data_preparation.{project_id}",
+            name=f"{job}.{project_id}",
             facets={},
         ),
         producer=producer,

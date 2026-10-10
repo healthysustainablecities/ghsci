@@ -92,9 +92,9 @@ class CreateWorkflowRequest(BaseModel):
     ``required`` — which computes its own start."""
 
     target_phase: str = "indicator_computation"
-    """Defaults to indicators rather than reports because report generation is
-    registered but unimplemented; naming it explicitly still works and falls
-    back to the furthest available phase."""
+    """Defaults to indicators: the report is the last step, which a caller
+    names (the app does). An unavailable target falls back to the furthest
+    available phase."""
 
     recompute_policy: RecomputePolicy = "if_changed"
     """Reuse current outputs when unchanged, or explicitly regenerate them."""
