@@ -38,7 +38,10 @@ from ghsci.loaders.builtins._raster_grid_canonical import (
     emit_canonical_grid_columnar,
 )
 from ghsci.loaders.builtins._raster_grid_core import iterate_pixels_vectorized
-from ghsci.loaders.builtins._raster_grid_membership import stamp_planar_fractions
+from ghsci.loaders.builtins._raster_grid_membership import (
+    lattice_cell_area_km2,
+    stamp_planar_fractions,
+)
 from ghsci.loaders.builtins._raster_grid_resample import resampled_source
 from ghsci.loaders.builtins._raster_grid_strategies import (
     emit_metric_regular_grid,
@@ -237,6 +240,17 @@ class RasterGridLoaderParams(BaseModel):
     ``_raster_grid_membership``). The geodesic ``analysis_region_area_fraction`` stays as
     it is. The resolver sets it from ``grid_cell_min_inside`` of the methodology, which
     drops the cells under that share (legacy GHSCI: 10 %) from every grid indicator."""
+
+    planar_cell_area: bool = Field(
+        default=False,
+        # Left out of every dump while off, as ``analysis_planar_fraction`` is.
+        exclude_if=lambda value: not value,
+    )
+    """Stamp ``area_km2`` with the PLANAR area of the lattice cell, in the CRS the grid is
+    built in (``w * h / 10^6`` for a ``w`` by ``h`` metre cell, legacy GHSCI's
+    ``ST_Area(geom) / 10^6``), instead of the area of its footprint on the ellipsoid. A
+    lattice with no metric cell (a geographic raster's pixels) keeps the geodesic area. The
+    resolver sets it from ``cell_area`` of the methodology."""
 
     grid_method: Literal["raster_pixels", "metric_regular", "canonical"] = (
         "raster_pixels"
@@ -946,6 +960,10 @@ class RasterGridLoader:
                 analysis_region_polygon_4326,
                 self._lattice_crs(params, analysis_region_polygon_4326),
             )
+        if params.planar_cell_area:
+            self._stamp_planar_cell_area(
+                [cell.attributes_json for cell in cells], params
+            )
         details_json["population_source"] = self._population_source(
             params, ctx.source_content_sha256
         )
@@ -1096,10 +1114,50 @@ class RasterGridLoader:
                 analysis_region_polygon_4326,
                 self._lattice_crs(params, analysis_region_polygon_4326),
             )
+        if params.planar_cell_area:
+            self._stamp_planar_cell_area(batch.features.attributes_json, params)
         batch.details_json["population_source"] = self._population_source(
             params, ctx.source_content_sha256
         )
         return batch
+
+    @staticmethod
+    def _lattice_cell_size(
+        params: RasterGridLoaderParams,
+    ) -> tuple[float, float] | None:
+        """The ``(width, height)`` in metres of the grid's cells, or ``None`` when they are
+        not metric boxes (a geographic raster's pixels)."""
+        import rasterio
+
+        from ghsci.loaders.builtins._grid_registry import get_grid
+
+        if params.grid_method == "canonical":
+            assert params.active_grid_name is not None  # params validator guarantees it
+            size = get_grid(params.active_grid_name).cell_size_m
+            return (size, size)
+        if params.grid_method == "metric_regular":
+            assert params.grid_size_m is not None  # params validator guarantees it
+            return (params.grid_size_m, params.grid_size_m)
+        if params.resample_m is not None:
+            return (params.resample_m, params.resample_m)
+        if params.source_path is not None:
+            with rasterio.open(params.source_path) as src:
+                if src.crs is not None and src.crs.is_projected:
+                    width, height = src.res
+                    return (float(width), float(height))
+        return None
+
+    def _stamp_planar_cell_area(
+        self, attributes_json: Sequence[dict[str, Any]], params: RasterGridLoaderParams
+    ) -> None:
+        """``area_km2`` of every cell from the lattice, in place; the geodesic area stays
+        where the lattice has no metric cell."""
+        size = self._lattice_cell_size(params)
+        if size is None:
+            return
+        area = lattice_cell_area_km2(size)
+        for attrs in attributes_json:
+            attrs["area_km2"] = area
 
     @staticmethod
     def _lattice_crs(params: RasterGridLoaderParams, analysis_polygon_4326: Any) -> str:

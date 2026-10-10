@@ -258,6 +258,9 @@ def _shape_apply_args(
     # the stored parameters and ingestion key of every other project stay as they were.
     if policy.grid_cell_min_inside is not None:
         raster_grid_params["analysis_planar_fraction"] = True
+    # And a cell's area as legacy measures it, in that CRS, for the densities.
+    if policy.cell_area == "planar":
+        raster_grid_params["planar_cell_area"] = True
 
     # Mode B (auto-fetch): resolve the fetch spec's runtime inputs so
     # ``RasterGridLoader.resolve_runtime_params`` can download at loader time.

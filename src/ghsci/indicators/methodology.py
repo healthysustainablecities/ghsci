@@ -375,6 +375,21 @@ class MethodologyPolicy:
     Read by the input resolver, which hands it to the weighted-mean aggregation
     (``aggregate_weighted_by_parent`` and its Python twin);
     ``legacy_v4_16`` sets it to ``"count_weight"``."""
+    cell_area: Literal["geodesic", "planar"]
+    """What a grid cell's area is, which divides its population and its intersection
+    count into the densities (``population_per_sqkm``, the neighbourhood densities of every
+    sample point).
+
+    ``"geodesic"``: the area of the cell's footprint on the WGS84 ellipsoid. ``"planar"``:
+    the area in the CRS the grid was built in, as legacy GHSCI measures it
+    (``_04``: ``ST_Area(geom) / 10^6``), which for a lattice of ``w`` by ``h`` metre cells is
+    ``w * h / 10^6`` exactly. The two agree to a few parts in a billion in an equal-area
+    CRS (EPSG:5635, which legacy names for Las Palmas) and differ by up to 0.1 % in a UTM
+    zone, whose scale is not 1, so the same city reads denser or sparser by the choice. A
+    geographic lattice has no planar area and keeps the geodesic one. Legacy parity only.
+
+    Read by the grid loader, through the resolver, which has it stamp ``area_km2`` from the
+    lattice; ``legacy_v4_16`` sets it to ``"planar"``."""
 
 
 _POLICIES: dict[str, MethodologyPolicy] = {
@@ -410,6 +425,7 @@ _POLICIES: dict[str, MethodologyPolicy] = {
         grid_access_from_sample_points=False,
         grid_cell_min_inside=None,
         regional_mean_missing_cells="leave_out",
+        cell_area="geodesic",
     ),
     "v1": MethodologyPolicy(
         version="v1",
@@ -458,6 +474,7 @@ _POLICIES: dict[str, MethodologyPolicy] = {
         grid_access_from_sample_points=False,
         grid_cell_min_inside=None,
         regional_mean_missing_cells="leave_out",
+        cell_area="geodesic",
     ),
     # Legacy GHSCI 4.16, built from legacy_v0 one measured rule at a time (see the
     # module docstring). Aligned so far: the region's population counts border
@@ -501,6 +518,7 @@ _POLICIES: dict[str, MethodologyPolicy] = {
         grid_access_from_sample_points=True,
         grid_cell_min_inside=0.1,
         regional_mean_missing_cells="count_weight",
+        cell_area="planar",
     ),
 }
 

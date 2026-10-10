@@ -75,4 +75,17 @@ def stamp_planar_fractions(
         attrs[PLANAR_FRACTION_ATTRIBUTE] = float(value)
 
 
-__all__ = ["PLANAR_FRACTION_ATTRIBUTE", "planar_fractions", "stamp_planar_fractions"]
+def lattice_cell_area_km2(cell_size_m: tuple[float, float]) -> float:
+    """The planar area of a lattice cell, in km²: ``w * h / 10^6``, which is legacy's
+    ``ST_Area(geom) / 10^6`` for a ``w`` by ``h`` metre box (10,000 m² is exact, and so is
+    its division by a million to the nearest double of 0.01)."""
+    width, height = cell_size_m
+    return abs(width * height) / 1_000_000.0
+
+
+__all__ = [
+    "PLANAR_FRACTION_ATTRIBUTE",
+    "lattice_cell_area_km2",
+    "planar_fractions",
+    "stamp_planar_fractions",
+]
