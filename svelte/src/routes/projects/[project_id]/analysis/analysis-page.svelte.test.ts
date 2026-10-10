@@ -466,7 +466,10 @@ test('stale results remain inspectable and are marked out of date', async () => 
 	const screen = await render(Harness, { client: new QueryClient() });
 	await expect.element(screen.getByTestId('results-map')).toBeInTheDocument();
 	await expect.element(screen.getByTestId('results-map')).toHaveAttribute('data-value-count', '2');
-	await expect.element(screen.getByText('Results are out of date')).toBeInTheDocument();
+	// The workflow bar says so; the map legend carries no status text.
+	await expect
+		.element(screen.getByTestId('workflow-status-bar').getByText('Out of date').first())
+		.toBeInTheDocument();
 	expect(goto).not.toHaveBeenCalled();
 });
 
@@ -524,7 +527,7 @@ test('nothing ever computed → an unpainted map, still no redirect', async () =
 test('a replacement compute keeps the published generation usable', async () => {
 	// The workspace manifest reads only the atomic publication pointer. A private
 	// replacement cannot leak partial per-slug results into this collection, so the
-	// selector remains usable and clearly marks the published generation as updating.
+	// selector remains usable.
 	wireGet(
 		manifest({ has_data: true, data_state: 'current', compute_running: true, layers: [gridLayer] }),
 		{ indicators: [densityItem], resultsStatus: 'running' }
@@ -537,9 +540,6 @@ test('a replacement compute keeps the published generation usable', async () => 
 			screen.getByTestId('indicators-panel').getByRole('button', { name: 'Population density' })
 		)
 		.toBeEnabled();
-	await expect
-		.element(screen.getByText(/updating · showing the last published results/i))
-		.toBeInTheDocument();
 	expect(goto).not.toHaveBeenCalled();
 });
 
@@ -800,9 +800,6 @@ test('a grid too big to join fetches an unbaked metric as a summary and paints n
 	await expect
 		.element(screen.getByTestId('results-map'))
 		.toHaveAttribute('data-paint-unavailable', 'true');
-	await expect
-		.element(screen.getByTestId('results-legend'))
-		.toMatchTextContent(/not in the map tiles yet/);
 	expect(fetchSummary).toHaveBeenCalled();
 	expect(fetchColumns).not.toHaveBeenCalled();
 });

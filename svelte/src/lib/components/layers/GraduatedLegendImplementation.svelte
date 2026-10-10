@@ -13,20 +13,15 @@
 	import { compact } from '#lib/utils.js';
 	import PaletteSwatches from './PaletteSwatches.svelte';
 
-	// `note` is the honesty line under the swatches — how the scale was chosen, and
-	// whether it actually separates this data (see `scaleNote`). Absent when the map
-	// speaks for itself; the caller composes it, this just renders it.
 	let {
 		scale,
 		label = '',
-		note = null,
 		about = null,
 		visible = true,
 		onToggleVisible
 	}: {
 		scale: ChoroplethScale;
 		label?: string;
-		note?: string | null;
 		/** What the layer measures, its unit and grain, and how it was formed. */
 		about?: { summary: string; detail: string; basis: string } | null;
 		visible?: boolean;
@@ -87,7 +82,4 @@
 			<span>{compact(scale.max)}</span>
 		</div>
 	</div>
-	{#if note}
-		<div class="text-muted-foreground/80 text-[10px] leading-snug text-balance">{note}</div>
-	{/if}
 </div>
