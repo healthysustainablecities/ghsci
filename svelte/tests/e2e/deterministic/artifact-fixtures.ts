@@ -647,24 +647,12 @@ export async function installArtifactFixture(
 				features: [{ type: 'Feature', properties: {}, geometry: STUDY_AREA }]
 			});
 		}
-		// The whole-city figure: one region, one value.
-		if (path.endsWith('/indicator-results/00000000-0000-4000-8000-000000000003/values')) {
-			if (url.searchParams.get('format') !== 'arrays')
-				return json(route, { detail: 'City fixture accepts arrays transport only' }, 409);
-			return route.fulfill({
-				status: 200,
-				contentType: 'application/octet-stream',
-				body: framed(
-					{
-						result_set_id: '00000000-0000-4000-8000-000000000003',
-						indicator_slug: 'city_access_to_fresh_food',
-						grain: 'region',
-						count: 1,
-						ids_digest: 'fixture-region-ids',
-						generation: 'fixture-generation-1'
-					},
-					float64([72.5])
-				)
+		// The Overview's city summary: the whole-city figure, when a scenario has one.
+		if (path === `/api/v1/projects/${FIXTURE_PROJECT_ID}/city-summary`) {
+			const city = scenario.hasComputedResults === true && !scenario.hasRenderableResults;
+			return json(route, {
+				computed_at: city ? '2026-01-01T12:00:00Z' : null,
+				figures: city ? [{ slug: 'city_access_to_fresh_food', value: 72.5, reference: null }] : []
 			});
 		}
 		// Grid metrics, in both transports; the arrays are positional against the ids

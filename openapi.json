@@ -3424,6 +3424,55 @@
         }
       }
     },
+    "/api/v1/projects/{project_id}/city-summary": {
+      "get": {
+        "tags": [
+          "indicators"
+        ],
+        "summary": "Get City Summary",
+        "description": "The city's whole-city figures: every published region result at the\nanalysis region, with the 25-city reference the report draws it against\n(see ``ghsci.api.city_summary``). Empty before the first indicator run.\n\n- 404 ``not_found`` for an unknown project.\n- 409 ``pipeline_running`` while a run holds the project DB.",
+        "operationId": "get_city_summary_api_v1_projects__project_id__city_summary_get",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CitySummaryResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{project_id}/indicator-results": {
       "delete": {
         "tags": [
@@ -5641,6 +5690,86 @@
         ],
         "title": "ChoroplethStats",
         "description": "The DATA summary a choropleth layer needs for CLIENT-SIDE classification \u2014 the\nglobal value distribution the frontend can't derive from vector tiles (which are\nviewport subsets). This is the tilestats-in-TileJSON pattern: a compact summary\nrides the manifest (the TileJSON-equivalent), fetched once + cached, so geojson\nand MVT layers classify identically.\n\n``percentiles`` is an evenly-spaced quantile array (0%,1%,\u2026,100% \u2192 101 points): a\nfixed-size sorted resample of the distribution that serves every classification\nmethod client-side \u2014 ``min``/``max`` for equal-interval, interpolation for\nquantile, a faithful input for ckmeans natural breaks \u2014 regardless of feature\ncount. It is DATA, not a classification DECISION: the frontend still picks the\nmethod, class count, and ramp and computes the breaks."
+      },
+      "CityFigure": {
+        "properties": {
+          "slug": {
+            "type": "string",
+            "title": "Slug"
+          },
+          "value": {
+            "type": "number",
+            "title": "Value"
+          },
+          "reference": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CityReference"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "slug",
+          "value"
+        ],
+        "title": "CityFigure"
+      },
+      "CityReference": {
+        "properties": {
+          "p25": {
+            "type": "number",
+            "title": "P25"
+          },
+          "p50": {
+            "type": "number",
+            "title": "P50"
+          },
+          "p75": {
+            "type": "number",
+            "title": "P75"
+          }
+        },
+        "type": "object",
+        "required": [
+          "p25",
+          "p50",
+          "p75"
+        ],
+        "title": "CityReference",
+        "description": "The 25-city p25 / p50 / p75 of a city-level access share (percent)."
+      },
+      "CitySummaryResponse": {
+        "properties": {
+          "computed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Computed At"
+          },
+          "figures": {
+            "items": {
+              "$ref": "#/components/schemas/CityFigure"
+            },
+            "type": "array",
+            "title": "Figures"
+          }
+        },
+        "type": "object",
+        "required": [
+          "figures"
+        ],
+        "title": "CitySummaryResponse"
       },
       "CreateWorkflowRequest": {
         "properties": {

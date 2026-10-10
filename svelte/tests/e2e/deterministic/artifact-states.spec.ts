@@ -15,6 +15,9 @@ for (const [name, scenario] of Object.entries(ARTIFACT_SCENARIOS)) {
 		await expect(page.getByRole('heading', { name: scenario.expectedHeading })).toBeVisible();
 		await expect(page.getByRole('heading', { name: 'Deterministic City' })).toBeVisible();
 		await expect(page.locator('[data-role="next-action"]')).toHaveCount(1);
+		// Whole-city results alone are read on the Overview, not the map.
+		const city = scenario.hasComputedResults === true && !scenario.hasRenderableResults;
+		await expect(page.getByRole('heading', { name: 'City summary' })).toHaveCount(city ? 1 : 0);
 
 		await page.goto(`/projects/${FIXTURE_PROJECT_ID}/analysis`);
 		// Zero-capability states have only negative locator assertions, which resolve

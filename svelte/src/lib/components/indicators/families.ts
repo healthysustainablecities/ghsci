@@ -2,7 +2,16 @@
 // /indicators page renders. Indicators carry a free-form `category` from the
 // catalog; this maps each known category to an ordered, labelled, iconned family
 // so ordering/labels live in one place (not scattered across the page markup).
-import { Users, LayoutGrid, Waypoints, MapPin, Footprints, Layers, Boxes } from '@lucide/svelte';
+import {
+	Users,
+	LayoutGrid,
+	Waypoints,
+	MapPin,
+	Footprints,
+	Layers,
+	Boxes,
+	Building2
+} from '@lucide/svelte';
 import type { Component } from 'svelte';
 import { rankIn } from '#lib/utils.js';
 
@@ -51,3 +60,15 @@ export function familyIcon(key: string): Component {
 
 /** Sort keys by FAMILY_ORDER, with anything unlisted (incl. `other`) last. */
 export const familyRank = (key: string): number => rankIn(FAMILY_ORDER, key);
+
+// The portal catalog's topics (backend `TOPICS`), the grouping the Analysis
+// Indicators list and the Overview's city summary share, so a topic looks the same
+// wherever it appears. Anything new gets the neutral glyph rather than no icon.
+const TOPIC_ICONS: Record<string, Component> = {
+	'Access to destinations': MapPin,
+	Walkability: Footprints,
+	'Density and street connectivity': LayoutGrid,
+	'City profile': Building2
+};
+
+export const topicIcon = (label: string): Component => TOPIC_ICONS[label] ?? Boxes;

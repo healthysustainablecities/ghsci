@@ -1,10 +1,14 @@
 <script lang="ts">
 	import { analysisStateQuery } from '#lib/api/analysis.js';
+	import { citySummaryQuery } from '#lib/api/citySummary.js';
 	import { projectIndicatorsQuery } from '#lib/api/indicators.js';
 	import { layersManifestQuery } from '#lib/api/layers.js';
+	import { catalogMetricsQuery } from '#lib/api/metrics.js';
 	import { catalogEnumsQuery, regionPreviewQuery } from '#lib/api/queries.js';
 	import { isWorkflowTerminal, projectWorkflowStateQuery } from '#lib/api/workflow.js';
 	import { featureCollectionBounds } from '#lib/components/map/bounds.js';
+	import CitySummary from '#lib/components/project/home/CitySummary.svelte';
+	import { citySections } from '#lib/components/project/home/citySummary.js';
 	import ProjectOverviewHero from '#lib/components/project/home/ProjectOverviewHero.svelte';
 	import ProjectStateBlock, {
 		type SetupStep,
@@ -55,6 +59,20 @@
 	const projectWorkflow = projectWorkflowStateQuery(projectId);
 	const manifest = layersManifestQuery(projectId);
 	const listing = projectIndicatorsQuery(projectId);
+
+	// The city summary, once whole-city results are published. Keyed by their
+	// result sets, so a new generation fetches fresh figures.
+	const cityVersion = $derived(
+		(listing.data?.items ?? [])
+			.filter((item) => item.computed && item.result_grain === 'region')
+			.map((item) => item.result_set_id)
+			.join(',') || null
+	);
+	const citySummary = citySummaryQuery(projectId, () => cityVersion);
+	const catalog = catalogMetricsQuery(() => cityVersion !== null);
+	const cityFigures = $derived(
+		citySections(catalog.data?.items ?? [], citySummary.data?.figures ?? [])
+	);
 
 	const cfg = $derived(projectStore.config);
 	const analysis = $derived(analysisState.data);
@@ -332,4 +350,8 @@
 		steps={state.steps ?? []}
 		stages={readiness.complete && stateKnown ? stages : []}
 	/>
+
+	{#if cityFigures.length}
+		<CitySummary sections={cityFigures} computedAt={citySummary.data?.computed_at} />
+	{/if}
 </div>
