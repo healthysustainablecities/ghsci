@@ -2,20 +2,15 @@ import { catalogMetricsQuery } from '#lib/api/metrics.js';
 import type { LayerManifestEntry } from '#lib/api/layers.js';
 import { resultValuesQuery } from '#lib/api/results.js';
 import type { ValueColumns, ValueSummary } from '#lib/api/valuesTransport.js';
-import type {
-	ArtifactStatus,
-	ProjectWorkspaceManifest,
-	WorkspaceIndicatorDescriptor
-} from '#lib/api/workspace.js';
+import type { ProjectWorkspaceManifest, WorkspaceIndicatorDescriptor } from '#lib/api/workspace.js';
 import { HeldFrame } from '#lib/async/heldFrame.svelte.js';
-import { choroplethScale, fixedScaleFor, scaleNote } from '#lib/choropleth/index.js';
-import { overviewNoteKind } from '#lib/choropleth/overviewNote.js';
+import { choroplethScale, fixedScaleFor } from '#lib/choropleth/index.js';
 import {
 	buildPickableMetrics,
 	type PickableMetric
 } from '#lib/components/analysis/indicatorModel.js';
 import { paletteRamp } from '#lib/components/layers/palettes.js';
-import * as msg from '#lib/paraglide/messages.js';
+import { isAggregateAtZoom } from '#lib/components/map/aggregateZoom.js';
 import { prefsStore } from '#lib/stores/preferences.svelte.js';
 import { ResultsSelection } from '#lib/stores/resultsSelection.svelte.js';
 import { SvelteMap } from 'svelte/reactivity';
@@ -52,7 +47,6 @@ export function paintedValues(values: ArrayLike<number>, emptyBelow: number | nu
 interface AnalysisResultsController {
 	readonly metrics: PickableMetric[];
 	readonly selectedFamilyKey: string | null;
-	readonly indicatorStatus: ArtifactStatus;
 	readonly indicatorVisible: boolean;
 	readonly scale: ReturnType<typeof choroplethScale>;
 	readonly frame: ResultFrame | null;
@@ -68,7 +62,6 @@ interface AnalysisResultsController {
 	readonly paintedMetric: PickableMetric | null;
 	readonly paintedLabel: string;
 	readonly paintedUnit: string;
-	readonly scaleCaveat: string | null;
 	selectFamily(key: string | null): void;
 	setIndicatorVisible(visible: boolean): void;
 	setMapZoom(zoom: number): void;
@@ -197,35 +190,11 @@ export function createAnalysisResultsController(
 	);
 	/** Not in the tiles and not joined: the frame is the metric's summary alone. */
 	const notInTiles = $derived(frame?.columns.representation === 'summary' && !bakedAttribute);
-	const overviewKind = $derived(
-		overviewNoteKind({
-			nativeMinZoom: grainLayer?.native_min_zoom,
-			mapZoom,
-			baked: Boolean(bakedAttribute),
-			aggregationMethod: frame?.item.aggregation_method
-		})
-	);
-	const mapNote = $derived.by(() => {
-		if (notInTiles) return msg.legend_not_in_tiles();
-		if (overviewKind === null) return null;
-		if (overviewKind === 'unbaked') return msg.legend_overview_unbaked();
-		return overviewKind === 'pop_weighted'
-			? msg.legend_overview_pop_weighted()
-			: msg.legend_overview_averaged();
-	});
 	/** Nothing faithful to paint, so the map paints no-data: the metric is not in
-	 *  the tiles, or one member cell's value would stand for a whole block. */
-	const paintUnavailable = $derived(notInTiles || overviewKind === 'unbaked');
-	const scaleCaveat = $derived(
-		[
-			fixed ? `Fixed ${fixed.domain[0]}–${fixed.domain[1]} scale` : null,
-			frame?.columns.representation === 'summary'
-				? null
-				: scaleNote(scale, values, classification.classes),
-			mapNote
-		]
-			.filter(Boolean)
-			.join(' · ') || null
+	 *  the tiles, or the tiles show overview blocks and one member cell's value
+	 *  would stand for a whole block. */
+	const paintUnavailable = $derived(
+		notInTiles || (!bakedAttribute && isAggregateAtZoom(grainLayer?.native_min_zoom, mapZoom))
 	);
 	const indicatorStatus = $derived.by(() => {
 		const statuses = [manifest()?.map_indicators.status, manifest()?.city_indicators.status];
@@ -259,9 +228,6 @@ export function createAnalysisResultsController(
 		},
 		get selectedFamilyKey() {
 			return selectedMetric?.key ?? null;
-		},
-		get indicatorStatus() {
-			return indicatorStatus;
 		},
 		get indicatorVisible() {
 			return indicatorVisible;
@@ -298,9 +264,6 @@ export function createAnalysisResultsController(
 		},
 		get paintedUnit() {
 			return paintedUnit;
-		},
-		get scaleCaveat() {
-			return scaleCaveat;
 		},
 		selectFamily,
 		setIndicatorVisible: (visible) => (indicatorVisible = visible),

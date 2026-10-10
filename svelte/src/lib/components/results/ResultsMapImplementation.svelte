@@ -141,7 +141,7 @@
 			? { kind: 'property', key: bakedAttribute }
 			: paintUnavailable
 				? // Blocks on screen, per-cell values in hand: painting would assert
-					// one member's value for the whole block. The legend says why.
+					// one member's value for the whole block.
 					{ kind: 'none' }
 				: { kind: 'state', key: ATTR }
 	);

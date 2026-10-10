@@ -24,7 +24,6 @@
 // grid cells sit at exactly 100 — no classifier can show variation that is not there,
 // and one that appears to is lying. What the fixed scale buys is that the 6% of cells
 // at zero stay visible, and that Turin's map can be laid next to another city's.
-// `scaleNote` (see `scale.ts`) is what tells the reader the distribution is lopsided.
 import type { Classification } from './classification';
 
 /** A unit's constant ruler: the extent the classes span, and how they divide it. */
