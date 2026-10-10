@@ -8,7 +8,9 @@ Scalar ``direct`` indicators at ``result_grain="region"``:
 - ``region_area_sqkm`` — the region's geodesic area (km²).
 - ``intersection_count`` — street intersections within the analysis region.
 - ``intersections_per_sqkm`` — that count / region area.
-- ``urban_sample_point_count`` — sample-point origins within the analysis region.
+- ``urban_sample_point_count`` — sample-point origins within the analysis region (under
+  ``legacy_v4_16``: those in the grid cells the analysis keeps, the sum of
+  ``grid_sample_point_count``).
 
 Plus one ``result_grain="grid_cell"`` indicator, ``grid_sample_point_count`` — the
 per-cell sample-point count (grid-grain twin of ``urban_sample_point_count``, sharing
@@ -40,7 +42,8 @@ feature (``source_record_ref == REGION_SOURCE_RECORD_REF``) and clips:
   kernel-side containment test, matching legacy ``ST_Intersects(urban_study_region)``).
   Under ``legacy_v4_16`` the intersection pair counts as legacy does instead
   (``region_intersections="touching_cells"``): the points inside the cells that touch the
-  region, each counted whole.
+  region, each counted whole; the sample-point count likewise
+  (``region_sample_points="analysed_cells"``).
 
 Region area is geodesic (``pyproj.Geod`` over the WGS84 polygon), reusing the
 ``population_per_sqkm`` convention.
@@ -82,6 +85,7 @@ from ghsci.indicators.idl import (
     FeatureInput,
     IndicatorContext,
     IndicatorResultBatch,
+    IndicatorResultInput,
     IndicatorResultRow,
     ObservationInput,
 )
@@ -631,12 +635,14 @@ def compute_grid_intersections_per_sqkm(
     description=(
         "Number of sample-point origins inside the unbuffered analysis region "
         "(legacy ``urban_sample_points``). Sample points generated across the "
-        "buffered extent are clipped to the analysis region here."
+        "buffered extent are clipped to the analysis region here. Under a "
+        "methodology that asks, the sum of the grid's per-cell counts over the "
+        "cells the analysis keeps (legacy's city figure)."
     ),
     category="urban_form",
     metric_family="sample_point_count",
     version="1",
-    computation_kind="direct",
+    computation_kind="composite",
     result_grain="region",
     value_type="numeric",
     unit="count",
@@ -650,6 +656,13 @@ def compute_grid_intersections_per_sqkm(
             attribute_keys=SAMPLE_POINT_KEYS,
         ),
         "network": FeatureInput(feature_type_slug="network"),
+        # The per-cell counts, which only the cells the analysis keeps have. Optional:
+        # a project that disabled the grid count is counted by the region's polygon.
+        "grid_count": IndicatorResultInput(
+            dependency_indicator_slug="grid_sample_point_count",
+            projection="values",
+            required=False,
+        ),
     },
 )
 def compute_urban_sample_point_count(
@@ -659,6 +672,17 @@ def compute_urban_sample_point_count(
 ) -> Iterable[IndicatorResultRow]:
     region_feat = _unbuffered_region(inputs["region"])
     if region_feat is None:
+        return
+    grid_count = inputs.get("grid_count") or {}
+    if getattr(getattr(ctx, "methodology", None), "region_sample_points", "inside") == (
+        "analysed_cells"
+    ) and len(grid_count):
+        yield IndicatorResultRow(
+            feature_id=region_feat.id,
+            value=int(sum(grid_count.values())),
+            quality_flag="ok",
+            lineage_json={"clip": "analysed_grid_cells", "cells": len(grid_count)},
+        )
         return
     sentinel = next((f for f in inputs["network"] if f.type_slug == "network"), None)
     if sentinel is None:

@@ -10,6 +10,13 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
+- The city's sample-point count is the number of sample points in the map squares the
+  analysis keeps, as legacy GHSCI counts them, instead of every point inside the study
+  area outline (Las Palmas: 26,722, was 26,744; legacy 26,721). A point in a square with
+  under a tenth inside the area no longer counts. This is the default method; a project on
+  another grid (Settings › Aggregation) keeps the outline count. Every project's city
+  sample-point count runs once more after this deploy.
+
 - The city's street intersection count, and the density per km² built on it, count as legacy
   GHSCI counts them: the intersections inside every map square that touches the study area,
   whole, instead of only those inside its outline (Las Palmas: 4,415, was 4,343). This is the
