@@ -8,11 +8,12 @@ language's view (`context.py`, `view.py`, `render.py`;
 deployment's source (`basemap.py`, `reporting.basemap`), and the context
 builder (`build.py`): a published generation snapshot and the project's
 settings in, the report's `ReportContext` out, every value the project's own.
-The `report_generation` workflow phase, the download route and the UI are not
-built yet. Nor are the `@report` decorator, the report registry and report
-catalog-sync described below; the `report_definition` / `report_run` tables
-(migration `0008_reports.sql`) are still empty and have no storage port. Treat
-the code references below as the intended layout, not current files.
+Each rendering is recorded through the `report_run` port (both editions:
+`storage/duckdb/report_run.py`, `storage_postgres/report_run.py`, over migration
+`0008_reports.sql`'s tables). The `report_generation` workflow phase, the
+download route and the UI are not built yet. Nor are the `@report` decorator,
+the report registry and report catalog-sync described below. Treat the code
+references below as the intended layout, not current files.
 
 > **No plotting library.** Figures are drawn by the Typst template from
 > text-free SVG (`reports/figures.py`, shapely) and real text, so a report has
