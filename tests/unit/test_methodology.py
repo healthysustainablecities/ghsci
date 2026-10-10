@@ -151,6 +151,7 @@ def test_legacy_v4_16_is_legacy_v0_plus_the_rules_aligned_so_far() -> None:
         "grid_access_from_sample_points": True,
         "grid_cell_min_inside": 0.1,
         "regional_mean_missing_cells": "count_weight",
+        "region_intersections": "touching_cells",
         "region_area": "planar",
         "cell_area": "planar",
         "cell_bounds": "lattice",

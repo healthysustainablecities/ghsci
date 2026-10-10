@@ -2797,6 +2797,32 @@
         "asset_role": null,
         "cardinality": "many",
         "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "cell_overlap",
+        "input_kind": "feature_attribute",
+        "metadata_json": {
+          "grouped_by": "region"
+        },
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "grid_cells",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
         "feature_type_slug": "network",
         "filters_json": {},
         "input_alias": "network",
@@ -2819,6 +2845,32 @@
       }
     ],
     "intersections_per_sqkm": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "cell_overlap",
+        "input_kind": "feature_attribute",
+        "metadata_json": {
+          "grouped_by": "region"
+        },
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "grid_cells",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
       {
         "asset_role": null,
         "cardinality": "many",

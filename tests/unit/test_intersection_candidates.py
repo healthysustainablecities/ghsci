@@ -247,7 +247,15 @@ def test_the_region_count_follows_the_methodologys_rule(tmp_path: Path) -> None:
         sg.box(0.0, 0.0, 0.002, 0.002),
         source_record_ref=REGION_SOURCE_RECORD_REF,
     )
-    inputs = {"region": [region], "network": [_network_sentinel(graph, tmp_path)]}
+    # One cell over the whole region: the legacy methodology counts by the cells that
+    # touch it (S4.4); the others by the region's polygon.
+    cell = _feat("grid_cell", sg.box(0.0, 0.0, 0.002, 0.002))
+    inputs = {
+        "region": [region],
+        "network": [_network_sentinel(graph, tmp_path)],
+        "grid_cells": [cell],
+        "cell_overlap": {region.id: {cell.id: 1.0}},
+    }
     params = IntersectionCountParams(intersection_count_tolerance_m=None)
 
     def count(ctx: Any) -> int:

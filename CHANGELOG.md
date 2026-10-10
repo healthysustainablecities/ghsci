@@ -10,6 +10,12 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
+- The city's street intersection count, and the density per km² built on it, count as legacy
+  GHSCI counts them: the intersections inside every map square that touches the study area,
+  whole, instead of only those inside its outline (Las Palmas: 4,415, was 4,343). This is the
+  default method; a project on another grid (Settings › Aggregation) keeps the outline count.
+  Every project's two city intersection indicators run once more after this deploy.
+
 - The city's area, and the densities per km² that divide by it, are measured as legacy
   GHSCI measures them: flat, in the project's metric CRS, instead of on the ellipsoid
   (6e-7 apart for Las Palmas, in an equal-area CRS; up to 0.1 % in a UTM zone). This is
