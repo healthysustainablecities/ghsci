@@ -282,6 +282,12 @@ computation. It runs in the API process (`workflow.phase_thunks.report_thunks`
    rendered again (the printed date is when its results were published, not
    when the snapshot was rewritten); each is registered as a `report` file
    asset and recorded as a `report_run`.
+4. after a run that succeeded, retention: a generation's reports go when its
+   snapshot does (`spatial_serving.snapshot_retention`; `0` keeps every
+   generation), and in the current generation each language keeps its newest
+   two renderings, this run's and the one before (a reused rendering is
+   touched, so it counts as this run's). A pruned report's download answers
+   404.
 
 A language that cannot be rendered fails its task with an incident and the
 phase with it. With `reporting.templates: []` the phase has no tasks and

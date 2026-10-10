@@ -13,7 +13,11 @@ indicator phase, against the current data generation:
    (``reports/<generation>/spatial.<language>.<revision>.pdf``; an unchanged
    report is not rendered again), registered as a ``report`` file asset and
    recorded as a ``report_run``, dated by the results it prints (so a report
-   whose results are unchanged keeps its name).
+   whose results are unchanged keeps its name);
+4. retention, after a run that succeeded: a generation's reports go when its
+   snapshot does (``spatial_serving.snapshot_retention``), and in the current
+   generation each language keeps its newest two renderings, this run's and
+   the one before.
 
 Every language is a required task: a report that cannot be rendered (a
 language without its fonts) fails the phase visibly rather than publishing a
@@ -25,6 +29,7 @@ from __future__ import annotations
 
 import json
 import logging
+import shutil
 import time
 from collections.abc import Callable
 from contextlib import AbstractContextManager
@@ -188,6 +193,9 @@ class ReportPhase:
                 self._lineage("cancelled")
                 return
             failed |= not self._render(context, result_sets, language, tid)
+        if not failed:
+            # after a failure the previous publication stays listed: keep its files
+            self._prune()
         status = "failed" if failed else "succeeded"
         self._progress.run.complete_run(
             self._run_id,
@@ -196,6 +204,33 @@ class ReportPhase:
             error="a report could not be rendered" if failed else None,
         )
         self._lineage(status)
+
+    def _prune(self) -> None:
+        """Drop the reports retention no longer keeps (the module docstring's
+        step 4). The one before this run's stays for a page still showing its
+        link; anything older answers the download route's 404."""
+        from ghsci.spatial.snapshots import snapshots_root
+
+        reports = self._artifact_root / "reports"
+        try:
+            kept = {d.name for d in snapshots_root(self._artifact_root).iterdir()}
+            for directory in reports.iterdir():
+                if directory.is_dir() and directory.name not in kept | {
+                    self._generation
+                }:
+                    shutil.rmtree(directory)
+            by_language: dict[str, list[Path]] = {}
+            for pdf in reports_dir(self._artifact_root, self._generation).glob(
+                f"{TEMPLATE}.*.pdf"
+            ):
+                by_language.setdefault(pdf.name.split(".")[1], []).append(pdf)
+            for renderings in by_language.values():
+                renderings.sort(key=lambda pdf: pdf.stat().st_mtime, reverse=True)
+                for old in renderings[2:]:
+                    old.unlink(missing_ok=True)
+        except OSError:
+            # a report kept too long costs disk, never the phase
+            _log.warning("report retention failed", exc_info=True)
 
     def _settle_rest(self, first: str, status: str) -> None:
         pending = self._languages[self._languages.index(first) :]
@@ -325,7 +360,9 @@ class ReportPhase:
                 f"{TEMPLATE}.{language}.{revision}.pdf"
             )
             out.parent.mkdir(parents=True, exist_ok=True)
-            if not out.is_file():  # named by its inputs: unchanged, not re-rendered
+            if out.is_file():  # named by its inputs: unchanged, not re-rendered
+                out.touch()  # its age is its last use, which retention keeps
+            else:
                 render_in_subprocess(view, files, out)
             asset = self._project_backend.file_asset.register_file_asset(
                 source_id=None,

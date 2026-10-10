@@ -390,3 +390,73 @@ def test_staged_uploads_are_removed_once_read(tmp_path: Path) -> None:
         assert staged.read_bytes() == b"\xff\xd8\xff cover"
         assert staging in staged.parents
     assert list(staging.iterdir()) == []
+
+
+def test_a_generation_s_reports_go_with_its_snapshot(root: Path) -> None:
+    """Retention follows the snapshots': reports of a generation no longer
+    snapshotted are removed, the current generation's kept."""
+    pruned = root / "reports" / "01a10000-0000-7000-8000-000000000000"
+    pruned.mkdir(parents=True)
+    (pruned / "spatial.en.0123456789ab.pdf").write_bytes(b"%PDF- old")
+    kept = root / "reports" / "01a10000-0000-7000-8000-000000000001"
+    kept.mkdir()
+    (root / "snapshots" / kept.name).mkdir()  # still snapshotted
+
+    _phase(root)[0].dispatch()
+
+    assert not pruned.exists() and kept.exists()
+    assert list(P.reports_dir(root, GENERATION).glob("spatial.en.*.pdf"))
+
+
+def test_each_language_keeps_its_newest_two_renderings(root: Path) -> None:
+    import os
+
+    directory = P.reports_dir(root, GENERATION)
+    directory.mkdir(parents=True)
+    older, previous = (
+        directory / f"spatial.en.{rev}.pdf" for rev in ("a" * 12, "b" * 12)
+    )
+    for age, pdf in ((200, older), (100, previous)):
+        pdf.write_bytes(b"%PDF- earlier")
+        os.utime(pdf, (pdf.stat().st_atime - age, pdf.stat().st_mtime - age))
+
+    _phase(root)[0].dispatch()
+
+    names = sorted(p.name for p in directory.glob("spatial.en.*.pdf"))
+    assert len(names) == 2 and previous.name in names and older.name not in names
+
+
+def test_a_rendering_used_again_is_not_pruned(root: Path) -> None:
+    """An unchanged report is not rendered again but touched, so retention
+    counts it as this run's, however old its file."""
+    import os
+
+    _phase(root)[0].dispatch()
+    directory = P.reports_dir(root, GENERATION)
+    (current,) = directory.glob("spatial.en.*.pdf")
+    os.utime(current, (0, 0))  # rendered long ago
+    for rev in ("a" * 12, "b" * 12):  # two renderings since, of other settings
+        (directory / f"spatial.en.{rev}.pdf").write_bytes(b"%PDF- other")
+
+    _phase(root)[0].dispatch()
+
+    assert current.exists()
+    assert len(list(directory.glob("spatial.en.*.pdf"))) == 2
+
+
+def test_a_failed_run_prunes_nothing(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The previous publication stays listed after a failure: its files stay."""
+    from ghsci.reports import render
+
+    def fail(*a: Any, **kw: Any) -> None:
+        raise RenderFailed("no fonts")
+
+    pruned = root / "reports" / "01a10000-0000-7000-8000-000000000000"
+    pruned.mkdir(parents=True)
+    monkeypatch.setattr(render, "render_in_subprocess", fail)
+    runner, progress, _, _ = _phase(root)
+    runner.dispatch()
+
+    assert progress.run.status == "failed" and pruned.exists()
