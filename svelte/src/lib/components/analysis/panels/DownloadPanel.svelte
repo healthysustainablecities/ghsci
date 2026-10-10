@@ -1,0 +1,146 @@
+<script lang="ts">
+	// Panel: take results away. Tick indicators and input layers, choose a format,
+	// download — one file per layer, served by the export endpoints as attachments,
+	// so plain same-origin links do the work and nothing is buffered here.
+	import { untrack } from 'svelte';
+	import { SvelteSet } from 'svelte/reactivity';
+	import { Download } from '@lucide/svelte';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
+	import * as RadioGroup from '#lib/components/ui/radio-group/index.js';
+	import { CATALOG_BY_SLUG } from '#lib/components/layers/layerCatalog.js';
+	import type { AnalysisWorkspace } from '#lib/analysis/workspace.js';
+
+	let { workspace }: { workspace: AnalysisWorkspace } = $props();
+
+	type Format = 'geojson' | 'csv';
+	let format = $state<Format>('geojson');
+	// The indicator on the map starts ticked: it is what most downloads are for.
+	const metricKeys = new SvelteSet<string>(
+		untrack(() => (workspace.selectedFamilyKey ? [workspace.selectedFamilyKey] : []))
+	);
+	const layerSlugs = new SvelteSet<string>();
+
+	const hrefs = $derived([
+		...workspace.metrics
+			.filter((metric) => metricKeys.has(metric.key))
+			.map(
+				(metric) =>
+					`/api/v1/projects/${workspace.projectId}/indicator-results/${metric.paint.item.result_set_id}/export?format=${format}`
+			),
+		...workspace.layers
+			.filter((layer) => layerSlugs.has(layer.type_slug))
+			.map((layer) => `/api/v1/projects/${workspace.projectId}/layers/${layer.type_slug}/export`)
+	]);
+
+	function toggle(set: SvelteSet<string>, key: string, on: boolean): void {
+		if (on) set.add(key);
+		else set.delete(key);
+	}
+
+	function download(): void {
+		// ponytail: one link click per file, spaced so Safari does not keep only the
+		// last; a server-side zip if the browser's "multiple files" prompt annoys.
+		hrefs.forEach((href, i) =>
+			setTimeout(() => {
+				const link = document.createElement('a');
+				link.href = href;
+				link.download = '';
+				link.click();
+			}, i * 300)
+		);
+	}
+</script>
+
+{#snippet heading(text: string)}
+	<h3 class="text-muted-foreground px-1 text-[11px] font-semibold tracking-wide uppercase">
+		{text}
+	</h3>
+{/snippet}
+
+<div class="min-w-0 space-y-3" data-testid="download-panel">
+	{#if workspace.metrics.length}
+		<section class="space-y-1">
+			{@render heading('Indicators')}
+			<ul>
+				{#each workspace.metrics as metric (metric.key)}
+					<li>
+						<label class="hover:bg-accent flex items-center gap-3 rounded-md px-1.5 py-1.5 text-sm">
+							<Checkbox
+								checked={metricKeys.has(metric.key)}
+								onCheckedChange={(on) => toggle(metricKeys, metric.key, on)}
+							/>
+							<span class="min-w-0 flex-1 truncate">{metric.label}</span>
+							{#if metric.key === workspace.selectedFamilyKey}
+								<span class="text-muted-foreground shrink-0 text-xs">On the map</span>
+							{/if}
+						</label>
+					</li>
+				{/each}
+			</ul>
+		</section>
+	{/if}
+
+	{#if workspace.layers.length}
+		<section class="space-y-1">
+			{@render heading('Input layers')}
+			<ul>
+				{#each workspace.layers as layer (layer.type_slug)}
+					<li>
+						<label class="hover:bg-accent flex items-center gap-3 rounded-md px-1.5 py-1.5 text-sm">
+							<Checkbox
+								checked={layerSlugs.has(layer.type_slug)}
+								onCheckedChange={(on) => toggle(layerSlugs, layer.type_slug, on)}
+							/>
+							<span class="min-w-0 flex-1 truncate">
+								{CATALOG_BY_SLUG[layer.type_slug]?.name ?? layer.name}
+							</span>
+							<span class="text-muted-foreground shrink-0 font-mono text-xs tabular-nums">
+								{layer.count.toLocaleString()}
+							</span>
+						</label>
+					</li>
+				{/each}
+			</ul>
+		</section>
+	{/if}
+
+	<!-- Pinned to the bottom of the scrolling panel, so the button stays in reach
+		 under a long indicator list. -->
+	<section class="bg-card sticky bottom-0 space-y-2 border-t pt-3">
+		{@render heading('Format')}
+		<RadioGroup.Root
+			value={format}
+			onValueChange={(value) => (format = value as Format)}
+			aria-label="Format"
+			class="flex gap-4 px-1"
+		>
+			{#each [['geojson', 'GeoJSON'], ['csv', 'CSV']] as [value, label] (value)}
+				<RadioGroup.Item {value}>
+					{#snippet child({ props, checked })}
+						<button {...props} class="flex items-center gap-2 text-sm">
+							<span
+								aria-hidden="true"
+								class={[
+									'flex size-4 items-center justify-center rounded-full border',
+									checked ? 'border-primary' : 'border-input'
+								]}
+							>
+								{#if checked}<span class="bg-primary size-2 rounded-full"></span>{/if}
+							</span>
+							{label}
+						</button>
+					{/snippet}
+				</RadioGroup.Item>
+			{/each}
+		</RadioGroup.Root>
+		<Button class="w-full" disabled={!hrefs.length} onclick={download}>
+			<Download class="size-4" />
+			Download {hrefs.length}
+			{hrefs.length === 1 ? 'layer' : 'layers'}
+		</Button>
+		<p class="text-muted-foreground px-1 text-[11px]">
+			One file per layer. CSV lists indicator values by grid cell; input layers are always GeoJSON.
+		</p>
+	</section>
+</div>

@@ -33,7 +33,7 @@ architecture docs gain a `21_MULTI_USER.md`, and `18_FRONTEND_ARCHITECTURE.md`'s
 3. Three frontend traffic classes cannot carry a JS-held bearer token: MVT tiles
    fetched from a MapLibre **Web Worker** (`MvtLayer.svelte:30-36`), PMTiles range
    reads (`pmtilesProtocol.ts`), and `<a download>` exports
-   (`ExportMenu.svelte:16,18`).
+   (`DownloadPanel.svelte`).
 4. The CSP ships hash-mode in a `<meta>` tag with `connect-src ['self', …]` and
    `form-action ['self']` and no `frame-src` (`svelte/vite.config.ts:55,68,72`), and
    `cspGuard` (`tests/e2e/fixtures.ts:39-60`) fails any test that trips it.

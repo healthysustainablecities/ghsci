@@ -35,7 +35,7 @@
 	"tour_run_title": "Run the analysis",
 	"tour_run_body": "One command builds the input layers and computes the indicators. Nothing runs until you ask.",
 	"tour_pending_title": "Where results will appear",
-	"tour_pending_body": "Once a run finishes, these tools read the map: value distribution, city summary, and input layers.",
+	"tour_pending_body": "Once a run finishes, these tools read the map: indicators, input layers, and downloads.",
 	"error_page_load_title": "This page failed to load",
 	"error_page_404_title": "There is no page here",
 	"error_page_fallback_detail": "Something went wrong.",

@@ -404,6 +404,44 @@ async def get_layer_geojson(
     )
 
 
+@router.get("/{project_id}/layers/{type_slug}/export", status_code=status.HTTP_200_OK)
+async def export_layer(project_id: UUID, type_slug: str, request: Request) -> Response:
+    """Download one input layer whole, as GeoJSON: every current feature, with the
+    attribute the map colours it by (population on the grid). The ``/geojson``
+    feed above is capped for drawing; this is the file a user takes away.
+
+    - 404 ``not_found`` for an unknown layer or project.
+    - 409 ``pipeline_running`` while a run holds the project DB.
+    """
+    if type_slug not in LAYER_REGISTRY:
+        raise NotFoundError(
+            f"unknown layer {type_slug!r}",
+            context={"type_slug": type_slug, "project_id": str(project_id)},
+        )
+    if project_db_locked(request, project_id):
+        raise PipelineRunningError(str(project_id))
+    choropleth_attr = LAYER_REGISTRY[type_slug].choropleth_attribute
+
+    def _export() -> Response:
+        # ponytail: built in memory like the indicator export; stream it if a
+        # metro-scale street network ever makes this response too large.
+        rows = open_project_backend_or_404(
+            request, project_id
+        ).feature.list_current_features_geojson(
+            feature_type_slug=type_slug,
+            include_observations=[choropleth_attr] if choropleth_attr else None,
+        )
+        return Response(
+            content=feature_collection(rows, cap=len(rows)).model_dump_json(),
+            media_type="application/geo+json",
+            headers={
+                "Content-Disposition": f'attachment; filename="{type_slug}.geojson"'
+            },
+        )
+
+    return await get_db_gate(request).run(_export, label="layers:export")
+
+
 _MVT_MEDIA_TYPE = "application/vnd.mapbox-vector-tile"
 _TILE_CACHE_CONTROL = "private, max-age=60"
 _VERSIONED_TILE_CACHE_CONTROL = "private, max-age=31536000, immutable"

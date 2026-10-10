@@ -1874,6 +1874,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{project_id}/layers/{type_slug}/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Export Layer
+         * @description Download one input layer whole, as GeoJSON: every current feature, with the
+         *     attribute the map colours it by (population on the grid). The ``/geojson``
+         *     feed above is capped for drawing; this is the file a user takes away.
+         *
+         *     - 404 ``not_found`` for an unknown layer or project.
+         *     - 409 ``pipeline_running`` while a run holds the project DB.
+         */
+        get: operations["export_layer_api_v1_projects__project_id__layers__type_slug__export_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{project_id}/tile-archives/{type_slug}.pmtiles": {
         parameters: {
             query?: never;
@@ -7179,6 +7204,38 @@ export interface operations {
                 limit?: number | null;
                 v?: string | null;
             };
+            header?: never;
+            path: {
+                project_id: string;
+                type_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    export_layer_api_v1_projects__project_id__layers__type_slug__export_get: {
+        parameters: {
+            query?: never;
             header?: never;
             path: {
                 project_id: string;

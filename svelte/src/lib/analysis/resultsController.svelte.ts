@@ -52,17 +52,8 @@ export function paintedValues(values: ArrayLike<number>, emptyBelow: number | nu
 interface AnalysisResultsController {
 	readonly metrics: PickableMetric[];
 	readonly selectedFamilyKey: string | null;
-	readonly selectedMetric: PickableMetric | null;
-	readonly selectedItem: WorkspaceIndicatorDescriptor | null;
 	readonly indicatorStatus: ArtifactStatus;
-	readonly hasCityIndicators: boolean;
 	readonly indicatorVisible: boolean;
-	readonly cityValue: {
-		value: number;
-		label: string;
-		unitLabel: string;
-		basisNote: string;
-	} | null;
 	readonly scale: ReturnType<typeof choroplethScale>;
 	readonly frame: ResultFrame | null;
 	readonly grainLayer: LayerManifestEntry | null;
@@ -73,6 +64,8 @@ interface AnalysisResultsController {
 	readonly switching: boolean;
 	readonly emptyBelow: number | null;
 	readonly paintedGrain: 'grid_cell';
+	/** The metric the committed frame paints — what the legend describes. */
+	readonly paintedMetric: PickableMetric | null;
 	readonly paintedLabel: string;
 	readonly paintedUnit: string;
 	readonly scaleCaveat: string | null;
@@ -107,15 +100,14 @@ export function createAnalysisResultsController(
 	const selectedMetric = $derived(
 		metrics.find((metric) => metric.key === selectedFamilyKey) ?? null
 	);
-	const selectedItem = $derived(selectedMetric?.paint?.item ?? null);
+	const selectedItem = $derived(selectedMetric?.paint.item ?? null);
 	const prepared = $derived(manifest()?.prepared_layers);
 	const grain = 'grid_cell' as const;
 
 	function selectFamily(key: string | null): void {
 		const metric = key ? metricByKey.get(key) : null;
 		selectedFamilyKey = metric?.key ?? null;
-		if (metric?.paint)
-			selection.selectMetric(metric.paint.item.slug, metric.paint.item.result_set_id);
+		if (metric) selection.selectMetric(metric.paint.item.slug, metric.paint.item.result_set_id);
 		else {
 			selection.clear();
 			heldFrame.reset();
@@ -132,12 +124,8 @@ export function createAnalysisResultsController(
 	});
 
 	$effect(() => {
-		if (!selectedMetric) {
-			selectFamily(metrics[0]?.key ?? null);
-			return;
-		}
 		if (!selectedItem) {
-			if (selection.selectedSlug) selection.clear();
+			selectFamily(metrics[0]?.key ?? null);
 			return;
 		}
 		if (selectedItem.result_set_id !== selection.selectedResultSetId) {
@@ -163,11 +151,6 @@ export function createAnalysisResultsController(
 		() => selectionJoins,
 		() => (selectionJoins ? 'columns' : 'summary'),
 		() => (!selectionJoins && selection.selectedSlug === 'population_per_sqkm' ? 1 : null)
-	);
-	const cityValueQuery = resultValuesQuery(
-		projectId,
-		() => selectedMetric?.kpi?.item.result_set_id ?? null,
-		() => false
 	);
 
 	$effect(() => {
@@ -197,18 +180,11 @@ export function createAnalysisResultsController(
 			frame.columns.representation === 'summary' ? null : emptyBelow
 		);
 	});
-	const paintedLabel = $derived(
-		(frame
-			? (metrics.find((metric) => metric.paint?.item.slug === frame.item.slug)?.label ??
-				frame.item.name)
-			: '') || ''
+	const paintedMetric = $derived(
+		frame ? (metrics.find((metric) => metric.paint.item.slug === frame.item.slug) ?? null) : null
 	);
-	const paintedUnit = $derived(
-		frame
-			? (metrics.find((metric) => metric.paint?.item.slug === frame.item.slug)?.paint?.unitLabel ??
-					'')
-			: ''
-	);
+	const paintedLabel = $derived(paintedMetric?.label ?? frame?.item.name ?? '');
+	const paintedUnit = $derived(paintedMetric?.paint.unitLabel ?? '');
 	const fixed = $derived(fixedScaleFor(frame?.item.unit));
 	const classification = $derived(fixed?.classification ?? prefsStore.prefs.classification);
 	const scale = $derived(
@@ -251,20 +227,6 @@ export function createAnalysisResultsController(
 			.filter(Boolean)
 			.join(' · ') || null
 	);
-	const cityValue = $derived.by(() => {
-		const kpi = selectedMetric?.kpi;
-		const data = cityValueQuery.data;
-		if (!kpi || !data || data.resultSetId !== kpi.item.result_set_id) return null;
-		const value = data.values.find(Number.isFinite);
-		return value === undefined
-			? null
-			: {
-					value,
-					label: selectedMetric!.label,
-					unitLabel: selectedMetric!.unitLabel,
-					basisNote: kpi.basisNote
-				};
-	});
 	const indicatorStatus = $derived.by(() => {
 		const statuses = [manifest()?.map_indicators.status, manifest()?.city_indicators.status];
 		for (const status of ['updating', 'failed', 'stale', 'available'] as const) {
@@ -298,23 +260,11 @@ export function createAnalysisResultsController(
 		get selectedFamilyKey() {
 			return selectedMetric?.key ?? null;
 		},
-		get selectedMetric() {
-			return selectedMetric;
-		},
-		get selectedItem() {
-			return selectedItem;
-		},
 		get indicatorStatus() {
 			return indicatorStatus;
 		},
-		get hasCityIndicators() {
-			return (manifest()?.city_indicators.items?.length ?? 0) > 0;
-		},
 		get indicatorVisible() {
 			return indicatorVisible;
-		},
-		get cityValue() {
-			return cityValue;
 		},
 		get scale() {
 			return scale;
@@ -339,6 +289,9 @@ export function createAnalysisResultsController(
 		},
 		get paintedGrain() {
 			return frame?.grain ?? grain;
+		},
+		get paintedMetric() {
+			return paintedMetric;
 		},
 		get paintedLabel() {
 			return paintedLabel;

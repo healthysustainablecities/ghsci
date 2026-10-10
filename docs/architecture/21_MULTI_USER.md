@@ -123,7 +123,7 @@ Three traffic classes cannot carry a JS-held bearer token:
 |---|---|---|
 | MVT vector tiles | fetched by MapLibre from a **Web Worker**, which cannot read the app's JS token store | `lib/components/explore/MvtLayer.svelte:30-36` |
 | PMTiles range reads | MapLibre protocol handler, same constraint | `lib/components/explore/pmtilesProtocol.ts` |
-| CSV / GeoJSON export | plain `<a href=… download>` — browser navigation, no fetch, no headers | `lib/components/results/ExportMenu.svelte:10,16,18` |
+| CSV / GeoJSON export | plain `<a href=… download>` — browser navigation, no fetch, no headers | `lib/components/analysis/panels/DownloadPanel.svelte` |
 
 Cookies are sent on all three. This independently forecloses bearer tokens.
 

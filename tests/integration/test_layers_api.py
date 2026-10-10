@@ -608,3 +608,29 @@ def test_layer_geometry_crs_falls_back_to_4326_without_network_sentinel(
         assert layer_geometry_crs(pb.feature._con, "grid_cell") == "EPSG:4326"
     finally:
         backend.close()
+
+
+@pytest.mark.integration
+def test_a_layer_downloads_whole_as_geojson(tmp_path: Path) -> None:
+    """The Download tool's input layers: every current feature, as an attachment,
+    never the drawing feed's cap."""
+    with duckdb_backend(tmp_path) as backend:
+        app = attach_workflow_plane(create_app(backend), tmp_path)
+        pid = ProjectId(uuid4())
+        backend.project_config.save_intent(pid, _config())
+        _seed_features(backend, pid)
+        client = TestClient(app)
+
+        resp = client.get(f"/api/v1/projects/{pid}/layers/grid_cell/export")
+
+        assert resp.status_code == 200, resp.text
+        assert resp.headers["content-type"].startswith("application/geo+json")
+        assert 'filename="grid_cell.geojson"' in resp.headers["content-disposition"]
+        body = resp.json()
+        assert body["type"] == "FeatureCollection"
+        assert len(body["features"]) == 2
+        assert body["truncated"] is False
+
+        assert (
+            client.get(f"/api/v1/projects/{pid}/layers/nope/export").status_code == 404
+        )

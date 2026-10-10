@@ -4010,6 +4010,62 @@
         }
       }
     },
+    "/api/v1/projects/{project_id}/layers/{type_slug}/export": {
+      "get": {
+        "tags": [
+          "layers"
+        ],
+        "summary": "Export Layer",
+        "description": "Download one input layer whole, as GeoJSON: every current feature, with the\nattribute the map colours it by (population on the grid). The ``/geojson``\nfeed above is capped for drawing; this is the file a user takes away.\n\n- 404 ``not_found`` for an unknown layer or project.\n- 409 ``pipeline_running`` while a run holds the project DB.",
+        "operationId": "export_layer_api_v1_projects__project_id__layers__type_slug__export_get",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "type_slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Type Slug"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{project_id}/tile-archives/{type_slug}.pmtiles": {
       "get": {
         "tags": [

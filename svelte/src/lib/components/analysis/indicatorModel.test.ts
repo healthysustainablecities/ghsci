@@ -54,24 +54,23 @@ const regionGrain = (slug: string) => ({
 });
 
 describe('buildPickableMetrics', () => {
-	it('resolves the two grains into named slots, carrying each surface its own basis', () => {
+	it('resolves the map grain, carrying its own unit and basis', () => {
 		const [resolved] = buildPickableMetrics(
 			[metric({ key: 'access', grains: [gridGrain('pct_access'), regionGrain('pop_pct_access')] })],
 			[item({ slug: 'pct_access' }), item({ slug: 'pop_pct_access', result_grain: 'region' })]
 		);
-		expect(resolved.paint?.item.slug).toBe('pct_access');
-		expect(resolved.paint?.grainLabel).toBe('Map grid');
-		expect(resolved.kpi?.item.slug).toBe('pop_pct_access');
-		expect(resolved.kpi?.basisNote).toMatch(/weighted by where people live/);
+		expect(resolved.paint.item.slug).toBe('pct_access');
+		expect(resolved.paint.grainLabel).toBe('Map grid');
+		expect(resolved.paint.unitLabel).toBe('access score (0–100)');
+		expect(resolved.paint.basisNote).toMatch(/inside each map square/);
 	});
 
-	it('keeps a city-only metric, with nothing to paint', () => {
-		const [resolved] = buildPickableMetrics(
+	it('drops a whole-city-only metric: there is nothing to paint', () => {
+		const built = buildPickableMetrics(
 			[metric({ key: 'city_population', grains: [regionGrain('region_population')] })],
 			[item({ slug: 'region_population', result_grain: 'region' })]
 		);
-		expect(resolved.paint).toBeNull();
-		expect(resolved.kpi?.item.slug).toBe('region_population');
+		expect(built).toEqual([]);
 	});
 
 	it('excludes a computed NON-NUMERIC metric rather than offering a dead row', () => {
@@ -92,13 +91,12 @@ describe('buildPickableMetrics', () => {
 		expect(built).toEqual([]);
 	});
 
-	it('keeps a metric whose city figure resolved even when its map surface has not', () => {
-		const [resolved] = buildPickableMetrics(
+	it('drops a metric whose map surface has not resolved, even with a city figure', () => {
+		const built = buildPickableMetrics(
 			[metric({ key: 'access', grains: [gridGrain('pct_access'), regionGrain('pop_pct_access')] })],
 			[item({ slug: 'pop_pct_access', result_grain: 'region' })]
 		);
-		expect(resolved.paint).toBeNull();
-		expect(resolved.kpi?.item.slug).toBe('pop_pct_access');
+		expect(built).toEqual([]);
 	});
 
 	it('preserves the backend order instead of re-sorting', () => {
@@ -135,6 +133,9 @@ describe('the indicator panel', () => {
 			{ label: 'Walkability', count: 1 }
 		]);
 		expect(upcomingTopics(catalog, new Set())).toEqual([]);
+		// A whole-city figure is not on the map, so scheduling one promises nothing.
+		const cityOnly = metric({ key: 'city_population', grains: [regionGrain('region_pop')] });
+		expect(upcomingTopics([cityOnly], new Set(['region_pop']))).toEqual([]);
 	});
 
 	it('finds a metric by its summary as well as its name, keeping topics', () => {
