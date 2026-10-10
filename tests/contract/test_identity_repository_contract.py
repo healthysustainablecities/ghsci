@@ -647,3 +647,13 @@ def test_deletion_stages_tells_stuck_from_in_progress(
     assert repo.is_user_deleting(stuck), (
         "still frozen — the freeze predicate is coarser"
     )
+
+
+def test_the_app_language_is_saved_and_cleared(repo: IdentityRepository) -> None:
+    user_id = _user(repo, "lang@x.it")
+    assert repo.get_user(user_id).ui_language is None  # follows the browser
+    assert repo.set_ui_language(user_id, "es").ui_language == "es"
+    assert repo.get_user(user_id).ui_language == "es"
+    assert repo.set_ui_language(user_id, None).ui_language is None
+    with pytest.raises(UnknownUserError):
+        repo.set_ui_language(AuthUserId(uuid.uuid4()), "es")

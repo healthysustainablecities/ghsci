@@ -64,7 +64,7 @@ from ghsci.storage.sqlite.transaction import atomic, execute, fetch_all, fetch_o
 
 _USER_COLUMNS = (
     "id, email, email_normalized, email_verified, display_name, password_hash, "
-    "role, status, created_at, password_changed_at, last_login_at"
+    "role, status, created_at, password_changed_at, last_login_at, ui_language"
 )
 #: ``token_hash`` is absent on purpose — a guard, not an oversight. Nothing
 #: that lists or shows an invite has any use for the credential.
@@ -257,6 +257,18 @@ class SqliteIdentityRepository:
                 self._con,
                 "UPDATE auth_user SET status = ? WHERE id = ?",
                 (status, to_uuid_text(user_id)),
+            )
+            if changed == 0:
+                raise UnknownUserError(str(user_id))
+        return self.get_user(user_id)
+
+    def set_ui_language(self, user_id: AuthUserId, tag: str | None) -> AuthUser:
+        with atomic(self._con):
+            self._guard_user_not_deleting(user_id)
+            changed = execute(
+                self._con,
+                "UPDATE auth_user SET ui_language = ? WHERE id = ?",
+                (tag, to_uuid_text(user_id)),
             )
             if changed == 0:
                 raise UnknownUserError(str(user_id))
@@ -1503,6 +1515,7 @@ def _to_user(row: sqlite3.Row, prefix: str = "") -> AuthUser:
             _field(row, "password_changed_at", prefix)
         ),
         last_login_at=from_timestamp_text(_field(row, "last_login_at", prefix)),
+        ui_language=_field(row, "ui_language", prefix),
     )
 
 

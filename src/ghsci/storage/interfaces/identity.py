@@ -118,6 +118,9 @@ class AuthUser(BaseModel):
     created_at: datetime
     password_changed_at: datetime | None = None
     last_login_at: datetime | None = None
+    ui_language: str | None = None
+    """The app language the user chose (a ``ghsci.i18n.languages`` tag); None
+    follows the browser."""
 
 
 class AuthInvite(BaseModel):
@@ -483,6 +486,11 @@ class IdentityRepository(Protocol):
         ...
 
     def record_login(self, user_id: AuthUserId, at: datetime) -> None: ...
+
+    def set_ui_language(self, user_id: AuthUserId, tag: str | None) -> AuthUser:
+        """Save the user's app language; None goes back to the browser's.
+        The caller validates ``tag`` against the offered languages."""
+        ...
 
     def count_active_admins(self) -> int:
         """Active administrators — the activation command's precondition and

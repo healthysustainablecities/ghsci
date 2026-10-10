@@ -98,6 +98,53 @@
         ]
       }
     },
+    "/api/v1/auth/me/preferences": {
+      "patch": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Update Preferences",
+        "description": "The signed-in user's own preferences, saved to the account so they\nfollow the user to another device: today, the app language. Only an\noffered language is accepted (preview ones only where this deployment\nlists them).",
+        "operationId": "update_preferences_api_v1_auth_me_preferences_patch",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreferencesRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ghsci__api__routes__auth__UserOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ]
+      }
+    },
     "/api/v1/auth/invites/probe": {
       "post": {
         "tags": [
@@ -8707,6 +8754,27 @@
         "type": "object",
         "title": "PlaceSearchResponse"
       },
+      "PreferencesRequest": {
+        "properties": {
+          "ui_language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ui Language"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "ui_language"
+        ],
+        "title": "PreferencesRequest"
+      },
       "ProbeRequest": {
         "properties": {
           "token": {
@@ -11650,6 +11718,17 @@
             "type": "boolean",
             "title": "Mfa Required",
             "default": false
+          },
+          "ui_language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ui Language"
           }
         },
         "additionalProperties": false,
