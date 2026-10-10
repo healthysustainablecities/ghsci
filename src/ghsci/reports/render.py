@@ -178,7 +178,6 @@ def _limit_address_space() -> None:
 
 
 def main(argv: list[str]) -> int:
-    _limit_address_space()
     view_path, out, *extra = argv
     files = {}
     for item in extra:
@@ -197,4 +196,7 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
+    # the subprocess only: capping the caller's own process (a test calling
+    # main, a worker) would starve everything else it does
+    _limit_address_space()
     sys.exit(main(sys.argv[1:]))
