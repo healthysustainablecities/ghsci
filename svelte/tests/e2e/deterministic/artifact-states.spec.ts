@@ -283,23 +283,25 @@ test('the analysis rail is a toolbar of disclosure buttons', async ({ page }) =>
 	const tools = page.getByRole('toolbar', { name: 'Analysis tools' });
 	await expect(tools).toMatchAriaSnapshot(`
 		- toolbar "Analysis tools":
-		  - button "City summary" [expanded]
+		  - button "Indicators" [expanded]
+		  - button "City summary" [expanded=false]
 		  - button "Input layers" [expanded=false]
 	`);
 	// The panel is named by the tool that opened it.
-	await expect(page.getByRole('region', { name: 'City summary' })).toBeVisible();
+	await expect(page.getByRole('region', { name: 'Indicators' })).toBeVisible();
 
 	// One tab stop: the arrow keys move between the tools, and Enter opens one.
-	await page.getByRole('button', { name: 'City summary' }).focus();
+	await page.getByRole('button', { name: 'Indicators' }).focus();
 	await page.keyboard.press('ArrowDown');
-	await expect(page.getByRole('button', { name: 'Input layers' })).toBeFocused();
+	await expect(page.getByRole('button', { name: 'City summary' })).toBeFocused();
 	await page.keyboard.press('Enter');
 	await expect(tools).toMatchAriaSnapshot(`
 		- toolbar "Analysis tools":
-		  - button "City summary" [expanded=false]
-		  - button "Input layers" [expanded]
+		  - button "Indicators" [expanded=false]
+		  - button "City summary" [expanded]
+		  - button "Input layers" [expanded=false]
 	`);
-	await expect(page.getByRole('region', { name: 'Input layers' })).toBeVisible();
+	await expect(page.getByRole('region', { name: 'City summary' })).toBeVisible();
 });
 
 test('the basemap menu is a keyboard menu of radio items', async ({ page }) => {
