@@ -271,7 +271,7 @@ can reach it.
 nothing in them may `sudo` or `apt-get`. Tools come from the job's own package
 channel (`pip install shellcheck-py`, `npx playwright install chromium` —
 never `--with-deps`) or from what the box already has (`nginx`,
-`systemd-analyze`, `java` for the `reports` job's veraPDF), and anything that genuinely needs root is a
+`systemd-analyze`, `java` for veraPDF), and anything that genuinely needs root is a
 one-time host step done by hand — Chromium's system libraries, for instance:
 `npx playwright install-deps chromium` as root, once. A workflow that reaches
 for `sudo` fails on the password prompt and reads as a red check on every
@@ -493,6 +493,8 @@ each of these:
 - the newest finished `main` CI run;
 - the newest `nightly`, `network-smoke` and `frontend-qualification` runs on `main`,
   scheduled or started by hand (a manual re-run that proves a fix closes the alert);
+  `frontend-qualification` only after two red runs in a row, since its frame
+  counts on this shared, GPU-less box go red on load alone;
 - the deploy: is the public `/api/v1/health` `code_version` the `production`
   commit, 30 minutes after it was promoted?
 

@@ -29,11 +29,26 @@ def _job(workflow: str, name: str) -> str:
 
 
 @pytest.mark.parametrize(
-    "name", ["python", "contract", "frontend-checks", "frontend-build", "deploy-config"]
+    "name", ["python", "contract", "frontend-checks", "frontend-build"]
 )
 def test_every_gate_job_runs_on_every_push(name: str) -> None:
     """A job-level `if:` would let a push to main be promoted without it."""
     assert "\n    if:" not in _job("ci.yml", name)
+
+
+def test_the_report_and_deploy_checks_ride_in_gate_jobs() -> None:
+    """Four jobs for four runners: the report PDFs and the deployment surface
+    are checked inside the Python jobs, so promote still waits for them."""
+    python, contract = _job("ci.yml", "python"), _job("ci.yml", "contract")
+    assert "make test-reports" in python
+    for check in (
+        "bash -n",
+        "shellcheck --severity",
+        "zizmor --offline",
+        "systemd-analyze verify",
+    ):
+        assert check in contract, check
+    assert '"$NGINX_BIN" -t -p' in contract
 
 
 def test_the_python_jobs_run_the_whole_former_release_gate() -> None:

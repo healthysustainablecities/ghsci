@@ -1,4 +1,4 @@
-# zizmor (https://docs.zizmor.sh) configuration. Run in CI by the deploy-config
+# zizmor (https://docs.zizmor.sh) configuration. Run in CI by the contract
 # job of ci.yml, offline, against .github/workflows/ and .github/actions/.
 rules:
   unpinned-uses:

@@ -159,7 +159,7 @@ text, a glyph no font has), and Tier 2 checks the rest it can see: pages, text,
 tags, `/Lang`, byte determinism, no cut-off line. `tests/reports` renders the
 spatial report in every shipped language whose fonts ship and runs veraPDF, the
 reference validator, on each file for both standards; it fails, never skips,
-without veraPDF. CI's `reports` job runs it on every push, with the box's Java
+without veraPDF. CI's `python` job runs it on every push, with the box's Java
 and a hash-pinned veraPDF, and `promote` waits for it.
 
 ### Fingerprint-determinism check
