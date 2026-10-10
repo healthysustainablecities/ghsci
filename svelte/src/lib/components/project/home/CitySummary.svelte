@@ -36,7 +36,7 @@
 			<h2 id="city-summary-title" class="text-base font-semibold">City summary</h2>
 			{#if computedAt}
 				<p class="text-muted-foreground mt-0.5 text-xs">
-					Whole-city figures · computed {formatDate(computedAt)}
+					Computed {formatDate(computedAt)}
 				</p>
 			{/if}
 		</div>
