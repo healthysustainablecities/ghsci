@@ -1667,3 +1667,41 @@ version says what legacy says.
 
 **What would change our mind.** Dropping legacy parity would remove the reason for the rule. A user who sets a UTM
 `metric_crs` and wants true densities would argue for the ellipsoidal area as the default of a reviewed method.
+
+## The city's intersection count is the sum of the counts of the cells that touch it
+
+**What we do.** The methodology field `region_intersections` is `"inside"` in `legacy_v0` and `v1` and
+`"touching_cells"` in `legacy_v4_16`. Legacy (`_04`) gives every cell of its population grid `intersection_count` =
+the intersections its polygon `st_contains`, and the study region `SUM(p.intersection_count)` over the cells with
+`ST_Intersects(u.geom, p.geom)`, whole, and `intersections_per_sqkm = intersection_count / area_sqkm`. ghsci counted the
+consolidated intersection points inside the region's polygon.
+- under `touching_cells`, `intersection_count` and `intersections_per_sqkm` count the points inside each grid cell that has
+  a containment edge to the unbuffered region (the same set the city's population uses), whole: the function that counts
+  a grid cell's intersections (`cell_intersection_counts`, `st_contains`, so a point on an edge two cells share is in
+  neither) over the cell polygons the density path uses (the exact lattice box under `cell_bounds`, S3.3). A boundary
+  cell brings the intersections in its outside part too, and a cell with a sliver inside counts, which the grid
+  indicators leave out (`grid_cell_min_inside`, S3.1): the sum is over the containment set, not over the analysed cells;
+- the two indicators read the grid cells and the containment set as inputs, under every methodology (the kernel uses
+  them only under `touching_cells`), so their results are recomputed once after the deploy;
+- the lineage records the rule (`intersections: cells_touching_region`, `cells`).
+
+D3 (copy legacy's quirks) was applied per the plan's recommendation on your "proceed with S4.4"; the veto stays open until
+merge.
+
+**Why.** The count read 4,343 against legacy's 4,415, and the density 1.6 % below its 118.649, because the cells that touch
+the study area hold 72 more intersections than the area itself (the parts of boundary cells outside it). Counting those is a convention, not a measurement of the
+city, and legacy applies it to the city's figure.
+
+**The alternative.** Keep the polygon count. It is the number of intersections in the city, the quantity the figure claims
+to be; for the parity version the question is what legacy reports. The reviewed method (`v1`) keeps it.
+
+**Evidence.** Las Palmas 2025 under `legacy_v4_16`, the whole workflow through the resolver as shipped
+(`harness/s4_4_gate.sh`, report `log/S4.4/pr24`), against `indicators_region` and `population_100m_2025`:
+- `intersection_count` is legacy's 4,415 (4,343 before); the 4,142 cells ghsci counts in are legacy's `ST_Intersects`
+  cells exactly (symmetric difference 0), and legacy's own per-cell counts summed over them are 4,415;
+- `intersections_per_sqkm` is its count over the planar area of S4.3 bit for bit, 118.64888779 against legacy's
+  118.64888785: 5.05e-10, which is the area (the stored region is a 4326 round trip of legacy's polygon);
+- the count and the density are the only indicators that move; `legacy_v0` and `v1` store the same results as before;
+- 14 of 14 mutants caught (one more was an equivalent guard, removed).
+
+**What would change our mind.** Dropping legacy parity would remove the reason for the rule.

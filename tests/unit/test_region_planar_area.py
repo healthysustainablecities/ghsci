@@ -217,7 +217,13 @@ def test_the_city_intersection_density_divides_by_the_planar_area(
 ) -> None:
     sentinel = _network_sentinel(_intersection_graph(), tmp_path)
     region = _region()
-    inputs = {"region": [region], "network": [sentinel]}
+    cell = _feat("grid_cell", sg.box(0.0, 0.0, 0.002, 0.002))
+    inputs = {
+        "region": [region],
+        "network": [sentinel],
+        "grid_cells": [cell],
+        "cell_overlap": {region.id: {cell.id: 1.0}},
+    }
     params = IntersectionCountParams(intersection_count_tolerance_m=None)
     legacy = SimpleNamespace(
         methodology=resolve_methodology("legacy_v4_16"), shared_artifacts=None

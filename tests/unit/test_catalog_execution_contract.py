@@ -219,7 +219,8 @@ def test_catalog_pushdown_coverage_does_not_erode() -> None:
         "rollup_pushdown": 25,
         # +3 (S3.6): the cells ``grid_area_sqkm`` and the two ``grid_intersection_*``
         # indicators read for their area, bounds and footprint.
-        "feature_spatial_pushdown": 38,
+        # +2 (S4.4): the cells the two regional intersection indicators count in.
+        "feature_spatial_pushdown": 40,
         "feature_points_pushdown": 19,
         # +2 (S3.6): the network sentinel the two ``grid_intersection_*`` indicators
         # read, flat like the regional intersection indicators'.
@@ -228,7 +229,8 @@ def test_catalog_pushdown_coverage_does_not_erode() -> None:
         # pushed-down value maps; +2: the two walking-threshold flags read theirs;
         # +1: the above-median flag reads ``all_cities_walkability``.
         "result_values_pushdown": 25,
-        "feature_attribute_grouped": 2,
+        # +2 (S4.4): the same indicators' containment set (the cells touching the region).
+        "feature_attribute_grouped": 4,
         # The two flat observations are the 25-city benchmark reference read by
         # ``sp_walkability_index`` and ``all_cities_walkability`` — one row on a
         # singleton feature, where the projection would buy nothing.

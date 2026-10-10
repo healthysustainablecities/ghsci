@@ -38,6 +38,9 @@ feature (``source_record_ref == REGION_SOURCE_RECORD_REF``) and clips:
   CRS and count only nodes / sample points geometrically inside it
   (``FeatureInput`` grouping is unsupported — ``idl.py`` — so the clip is a
   kernel-side containment test, matching legacy ``ST_Intersects(urban_study_region)``).
+  Under ``legacy_v4_16`` the intersection pair counts as legacy does instead
+  (``region_intersections="touching_cells"``): the points inside the cells that touch the
+  region, each counted whole.
 
 Region area is geodesic (``pyproj.Geod`` over the WGS84 polygon), reusing the
 ``population_per_sqkm`` convention.
@@ -46,7 +49,7 @@ Region area is geodesic (``pyproj.Geod`` over the WGS84 polygon), reusing the
 from __future__ import annotations
 
 from collections.abc import Iterable
-from typing import Any
+from typing import Any, NamedTuple
 
 import numpy as np
 import shapely.geometry
@@ -128,6 +131,11 @@ def _unbuffered_region(region_rows: list[Any]) -> Any | None:
 def _region_area_rule(ctx: IndicatorContext | None) -> str:
     """The methodology's ``region_area`` (``"geodesic"`` without a context)."""
     return getattr(getattr(ctx, "methodology", None), "region_area", "geodesic")
+
+
+def _region_intersections_rule(ctx: IndicatorContext | None) -> str:
+    """The methodology's ``region_intersections`` (``"inside"`` without a context)."""
+    return getattr(getattr(ctx, "methodology", None), "region_intersections", "inside")
 
 
 def _region_area_km2(
@@ -312,25 +320,37 @@ def _network_intersection_points(
     return points, network.target_crs
 
 
+class _RegionCount(NamedTuple):
+    region: Any
+    intersections: int
+    area_km2: float
+    area_lineage: dict[str, str]
+    count_lineage: dict[str, Any]
+
+
 def _count_region_intersections(
     inputs: dict[str, Any],
     tolerance_m: float | None,
     shared_artifacts: RunScopedArtifactCache | None = None,
     intersection_candidates: str = "stored_street_count",
     region_area: str = "geodesic",
-) -> tuple[Any, int, float, dict[str, str]] | None:
-    """``(region_feature, intersection_count_inside_region, area_km2, area_lineage)`` or None.
+    region_intersections: str = "inside",
+    exact_cell_bounds: bool = False,
+) -> _RegionCount | None:
+    """The unbuffered region's intersection count and area, or None.
 
     Derives the intersection locations (:func:`_network_intersection_points`), then
-    geometrically clips to the unbuffered analysis region: reproject the region
-    polygon into the network metric CRS and count only points inside it.
+    counts them by ``region_intersections``:
 
-    Deliberate improvement over legacy v0 (not a parity gap): legacy summed
-    per-grid-cell counts over every cell *intersecting* the study region,
-    which also counts intersections that lie in the outside portion of
-    boundary-straddling cells. v2 counts exactly the consolidated
-    intersection points inside the analysis region — the quantity the
-    covariate claims to measure."""
+    ``"inside"``: only the points inside the unbuffered analysis region — reproject the
+    region polygon into the network metric CRS and count the points within it. This is
+    the quantity the covariate claims to measure.
+
+    ``"touching_cells"`` (``legacy_v4_16``): legacy GHSCI summed the per-grid-cell counts
+    over every cell *intersecting* the study region, which also counts the intersections
+    in the outside portion of a boundary cell, and a cell with a sliver inside. The cells
+    are the region's containment set (``cell_overlap``), each counted as the grid
+    indicator counts it (:func:`cell_intersection_counts`, ``st_contains``)."""
     region_feat = _unbuffered_region(inputs["region"])
     if region_feat is None:
         return None
@@ -342,12 +362,59 @@ def _count_region_intersections(
     if found is None:
         return None
     points, network_crs = found
-    region_metric = _reproject(polygon4326, src_crs=_CURATED_CRS, dst_crs=network_crs)
-    shapely.prepare(region_metric)
-    count = int(
-        np.count_nonzero(shapely.contains_xy(region_metric, points[:, 0], points[:, 1]))
+    if region_intersections == "touching_cells":
+        touching = inputs["cell_overlap"].get(region_feat.id, {})
+        cells = [cell for cell in inputs["grid_cells"] if cell.id in touching]
+        polygons = _cell_polygons(
+            cells,
+            grid_cells_crs=_CURATED_CRS,
+            network_crs=network_crs,
+            exact_bounds=exact_cell_bounds,
+        )
+        count = int(cell_intersection_counts(points, polygons).sum())
+        lineage: dict[str, Any] = {
+            "intersections": "cells_touching_region",
+            "cells": len(cells),
+        }
+    else:
+        region_metric = _reproject(
+            polygon4326, src_crs=_CURATED_CRS, dst_crs=network_crs
+        )
+        shapely.prepare(region_metric)
+        count = int(
+            np.count_nonzero(
+                shapely.contains_xy(region_metric, points[:, 0], points[:, 1])
+            )
+        )
+        lineage = {}
+    return _RegionCount(region_feat, count, area_km2, area_lineage, lineage)
+
+
+# The cells a regional count may need: the cells themselves and which touch the region.
+_REGION_COUNT_CELL_INPUTS: dict[str, Any] = {
+    "grid_cells": FeatureInput(feature_type_slug="grid_cell", projection="spatial"),
+    "cell_overlap": FeatureAttributeInput(
+        feature_type_slug="grid_cell",
+        attribute_key=ANALYSIS_REGION_OVERLAP_ATTRIBUTE,
+        grouped_by="region",
+    ),
+}
+
+
+def _count_for(
+    ctx: IndicatorContext | None, inputs: dict[str, Any], tolerance_m: float | None
+) -> _RegionCount | None:
+    """:func:`_count_region_intersections` under the context's methodology."""
+    return _count_region_intersections(
+        inputs,
+        tolerance_m,
+        None if ctx is None else ctx.shared_artifacts,
+        _intersection_rule(ctx),
+        _region_area_rule(ctx),
+        _region_intersections_rule(ctx),
+        getattr(getattr(ctx, "methodology", None), "cell_bounds", "footprint")
+        == "lattice",
     )
-    return region_feat, count, area_km2, area_lineage
 
 
 @indicator(
@@ -368,6 +435,7 @@ def _count_region_intersections(
     inputs={
         "region": FeatureInput(feature_type_slug="region"),
         "network": FeatureInput(feature_type_slug="network"),
+        **_REGION_COUNT_CELL_INPUTS,
     },
     parameters=IntersectionCountParams,
 )
@@ -376,21 +444,16 @@ def compute_intersection_count(
     inputs: dict[str, Any],
     params: IntersectionCountParams,
 ) -> Iterable[IndicatorResultRow]:
-    result = _count_region_intersections(
-        inputs,
-        params.intersection_count_tolerance_m,
-        None if ctx is None else ctx.shared_artifacts,
-        _intersection_rule(ctx),
-    )
+    result = _count_for(ctx, inputs, params.intersection_count_tolerance_m)
     if result is None:
         return
-    region_feat, count, _area_km2, _area_lineage = result
     yield IndicatorResultRow(
-        feature_id=region_feat.id,
-        value=count,
+        feature_id=result.region.id,
+        value=result.intersections,
         quality_flag="ok",
         lineage_json={
-            "intersection_count_tolerance_m": params.intersection_count_tolerance_m
+            "intersection_count_tolerance_m": params.intersection_count_tolerance_m,
+            **result.count_lineage,
         },
     )
 
@@ -414,6 +477,7 @@ def compute_intersection_count(
     inputs={
         "region": FeatureInput(feature_type_slug="region"),
         "network": FeatureInput(feature_type_slug="network"),
+        **_REGION_COUNT_CELL_INPUTS,
     },
     parameters=IntersectionCountParams,
 )
@@ -422,25 +486,17 @@ def compute_intersections_per_sqkm(
     inputs: dict[str, Any],
     params: IntersectionCountParams,
 ) -> Iterable[IndicatorResultRow]:
-    result = _count_region_intersections(
-        inputs,
-        params.intersection_count_tolerance_m,
-        None if ctx is None else ctx.shared_artifacts,
-        _intersection_rule(ctx),
-        _region_area_rule(ctx),
-    )
-    if result is None:
-        return
-    region_feat, count, area_km2, area_lineage = result
-    if area_km2 <= 0:
+    result = _count_for(ctx, inputs, params.intersection_count_tolerance_m)
+    if result is None or result.area_km2 <= 0:
         return
     yield IndicatorResultRow(
-        feature_id=region_feat.id,
-        value=count / area_km2,
+        feature_id=result.region.id,
+        value=result.intersections / result.area_km2,
         quality_flag="ok",
         lineage_json={
             "intersection_count_tolerance_m": params.intersection_count_tolerance_m,
-            **area_lineage,
+            **result.area_lineage,
+            **result.count_lineage,
         },
     )
 
