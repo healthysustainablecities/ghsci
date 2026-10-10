@@ -91,6 +91,27 @@
       "title": "BoundaryLayer",
       "type": "object"
     },
+    "ReportBasemap": {
+      "additionalProperties": false,
+      "description": "A map's imagery, frozen (``ghsci.reports.basemap.freeze``): a JPEG of\nexactly the map's window, and its credit.",
+      "properties": {
+        "attribution": {
+          "title": "Attribution",
+          "type": "string"
+        },
+        "jpeg": {
+          "format": "base64url",
+          "title": "Jpeg",
+          "type": "string"
+        }
+      },
+      "required": [
+        "jpeg",
+        "attribution"
+      ],
+      "title": "ReportBasemap",
+      "type": "object"
+    },
     "ReportCitations": {
       "additionalProperties": false,
       "description": "The data sources the report cites, as printed (legacy's region config\n``citation`` fields).",
@@ -245,6 +266,17 @@
       "additionalProperties": false,
       "description": "One of the report's maps: its cells as a text-free SVG\n(``figures.report_map``) and what its colour bar needs.",
       "properties": {
+        "basemap": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReportBasemap"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "criteria": {
           "anyOf": [
             {
@@ -401,6 +433,17 @@
       "additionalProperties": false,
       "description": "The study-region map: its layers as a text-free SVG\n(``figures.study_region_map``).",
       "properties": {
+        "basemap": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReportBasemap"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "extent": {
           "maxItems": 4,
           "minItems": 4,
@@ -649,7 +692,7 @@
       "$ref": "#/$defs/ReportingConfig"
     },
     "schema_version": {
-      "default": 3,
+      "default": 4,
       "title": "Schema Version",
       "type": "integer"
     },

@@ -18,6 +18,7 @@ These are presentation rules, not analysis.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 from collections.abc import Callable, Iterable, Sequence
@@ -29,7 +30,12 @@ from typing import Any
 import numpy as np
 import shapely
 
-from ghsci.reports.context import ReportContext, ReportMap, ReportStudyRegion
+from ghsci.reports.context import (
+    ReportBasemap,
+    ReportContext,
+    ReportMap,
+    ReportStudyRegion,
+)
 
 #: matplotlib's default ``MaxNLocator`` steps (``MaxNLocator(nbins)``) and the
 #: ``AutoLocator`` steps a colour bar uses when given no locator.
@@ -816,7 +822,17 @@ def report_files(context: ReportContext) -> dict[str, bytes]:
         files[map_file(name)] = drawn.svg.encode()
     if context.study_region is not None:
         files[STUDY_REGION_SVG] = context.study_region.svg.encode()
+    for imagery in [m.basemap for m in context.maps.values()] + [
+        context.study_region.basemap if context.study_region else None
+    ]:
+        if imagery is not None:
+            files[basemap_file(imagery)] = imagery.jpeg
     return files
+
+
+def basemap_file(imagery: ReportBasemap) -> str:
+    """Named by content: maps sharing a window share one file."""
+    return f"figures/basemap-{hashlib.sha256(imagery.jpeg).hexdigest()[:16]}.jpg"
 
 
 def map_file(name: str) -> str:
@@ -868,6 +884,7 @@ __all__ = [
     "STUDY_REGION_SVG",
     "SVG_GRID",
     "access_profile_svg",
+    "basemap_file",
     "batlow",
     "batlow_hex",
     "colour_index",

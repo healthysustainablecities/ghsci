@@ -18,7 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ghsci.settings.reporting import ReportingConfig
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 _CONFIG = ConfigDict(extra="forbid", frozen=True)
 
@@ -86,6 +86,18 @@ class AccessBar(BaseModel):
     p75: float
 
 
+class ReportBasemap(BaseModel):
+    """A map's imagery, frozen (``ghsci.reports.basemap.freeze``): a JPEG of
+    exactly the map's window, and its credit."""
+
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, ser_json_bytes="base64", val_json_bytes="base64"
+    )
+
+    jpeg: bytes
+    attribution: str
+
+
 MapName = Literal[
     "walkability",
     "population_density",
@@ -109,6 +121,8 @@ class ReportMap(BaseModel):
     data_max: float
     criteria: float | None = None
     """A threshold map's target (25-city reference), marked on its colour bar."""
+    basemap: ReportBasemap | None = None
+    """Greyscale imagery under the cells; none draws them on white."""
 
 
 class ReportStudyRegion(BaseModel):
@@ -122,6 +136,8 @@ class ReportStudyRegion(BaseModel):
     """The window drawn, in the project's metres."""
     width_m: float
     """The study region's width, which sizes the scale bar."""
+    basemap: ReportBasemap | None = None
+    """Colour imagery under the layers; none draws them on white."""
 
 
 class ReportContext(BaseModel):
@@ -163,6 +179,7 @@ __all__ = [
     "AccessBar",
     "AccessDestination",
     "MapName",
+    "ReportBasemap",
     "ReportMap",
     "ReportStudyRegion",
     "ReportCitations",
