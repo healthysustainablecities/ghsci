@@ -45,6 +45,9 @@ class CitySummaryResponse(BaseModel):
 
     computed_at: datetime | None = None
     """When the newest of these results was computed: the summary's date."""
+    methodology: str | None = None
+    """The methodology the results were built with; two cities' figures
+    compare only under the same one."""
     figures: list[CityFigure]
 
 
@@ -52,6 +55,7 @@ def city_figures(
     items: Iterable[IndicatorListItem],
     values_for: Callable[[UUID], dict[FeatureId, float | None]],
     scope: set[FeatureId] | None,
+    methodology: str | None = None,
 ) -> CitySummaryResponse:
     """The computed numeric region results, each at the region in ``scope``
     (the analysis region; ``None`` = no scope recorded, every region counts).
@@ -95,7 +99,11 @@ def city_figures(
         )
         if item.completed_at is not None:
             computed.append(item.completed_at)
-    return CitySummaryResponse(computed_at=max(computed, default=None), figures=figures)
+    return CitySummaryResponse(
+        computed_at=max(computed, default=None),
+        methodology=methodology,
+        figures=figures,
+    )
 
 
 __all__ = ["CityFigure", "CityReference", "CitySummaryResponse", "city_figures"]

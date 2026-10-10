@@ -2623,6 +2623,8 @@ export interface components {
         CitySummaryResponse: {
             /** Computed At */
             computed_at?: string | null;
+            /** Methodology */
+            methodology?: string | null;
             /** Figures */
             figures: components["schemas"]["CityFigure"][];
         };
@@ -3202,6 +3204,8 @@ export interface components {
             ingested: boolean;
             /** Network Mode */
             network_mode: string;
+            /** Methodology */
+            methodology?: string | null;
         };
         /**
          * IndicatorValueSummaryResponse

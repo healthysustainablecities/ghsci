@@ -285,6 +285,9 @@ def test_the_indicator_listing_reflects_what_was_computed(
     before = workflow_client.get(f"/api/v1/projects/{pid}/indicators").json()
     assert before["ingested"] is True
     assert before["network_mode"] == _NETWORK_PROFILE
+    # The built configuration's methodology (here the default): what makes two
+    # cities comparable.
+    assert before["methodology"] == "legacy_v4_16"
     by_slug = {i["slug"]: i for i in before["items"]}
     assert "population_per_sqkm" in by_slug
     assert not any(i["computed"] for i in before["items"])

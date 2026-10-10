@@ -7,6 +7,7 @@ import { queryKeys } from '#lib/api/queryKeys.js';
 import { unwrap } from '#lib/api/submit.js';
 import type { components } from '#lib/api/schema.js';
 
+export type CitySummary = components['schemas']['CitySummaryResponse'];
 export type CityFigure = components['schemas']['CityFigure'];
 
 /** `version` identifies the published region results (their result-set ids, from
@@ -22,6 +23,27 @@ export function citySummaryQuery(projectId: () => string, version: () => string 
 				await api.GET('/api/v1/projects/{project_id}/city-summary', {
 					params: { path: { project_id: projectId() } }
 				})
+			)
+	}));
+}
+
+/** Several projects' city summaries, in `projectIds` order, for the comparison.
+ *  A project this user cannot read, or one mid-run, is null: its column shows
+ *  no figures rather than failing the rest. */
+export function cityCompareQuery(projectIds: () => string[]) {
+	return createQuery(() => ({
+		queryKey: queryKeys.cityCompare(projectIds()),
+		enabled: browser && projectIds().length > 0,
+		queryFn: () =>
+			Promise.all(
+				projectIds().map(
+					async (projectId) =>
+						(
+							await api.GET('/api/v1/projects/{project_id}/city-summary', {
+								params: { path: { project_id: projectId } }
+							})
+						).data ?? null
+				)
 			)
 	}));
 }
