@@ -52,9 +52,10 @@ interface AnalysisResultsController {
 	readonly frame: ResultFrame | null;
 	readonly grainLayer: LayerManifestEntry | null;
 	readonly bakedAttribute: string | null;
-	/** True when the selected metric cannot be painted faithfully: it is not in the
-	 *  tiles and the grid is too big to join, or blocks are on screen. */
-	readonly paintUnavailable: boolean;
+	/** Why the selected metric cannot be painted faithfully, or null when it can:
+	 *  `tiles` — it is not in the tiles and the grid is too big to join; `zoom` —
+	 *  overview blocks are on screen while its values are per cell. */
+	readonly paintBlockedBy: 'zoom' | 'tiles' | null;
 	readonly switching: boolean;
 	readonly emptyBelow: number | null;
 	readonly paintedGrain: 'grid_cell';
@@ -193,8 +194,12 @@ export function createAnalysisResultsController(
 	/** Nothing faithful to paint, so the map paints no-data: the metric is not in
 	 *  the tiles, or the tiles show overview blocks and one member cell's value
 	 *  would stand for a whole block. */
-	const paintUnavailable = $derived(
-		notInTiles || (!bakedAttribute && isAggregateAtZoom(grainLayer?.native_min_zoom, mapZoom))
+	const paintBlockedBy = $derived<'zoom' | 'tiles' | null>(
+		notInTiles
+			? 'tiles'
+			: !bakedAttribute && isAggregateAtZoom(grainLayer?.native_min_zoom, mapZoom)
+				? 'zoom'
+				: null
 	);
 	const indicatorStatus = $derived.by(() => {
 		const statuses = [manifest()?.map_indicators.status, manifest()?.city_indicators.status];
@@ -241,8 +246,8 @@ export function createAnalysisResultsController(
 		get grainLayer() {
 			return grainLayer;
 		},
-		get paintUnavailable() {
-			return paintUnavailable;
+		get paintBlockedBy() {
+			return paintBlockedBy;
 		},
 		get bakedAttribute() {
 			return bakedAttribute;

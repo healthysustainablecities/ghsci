@@ -11,7 +11,8 @@
 		columns = null,
 		regionLoading = false,
 		visible = true,
-		paintUnavailable = false
+		paintUnavailable = false,
+		zoomRequest = null
 	}: {
 		pending?: boolean;
 		metricLabel?: string;
@@ -20,6 +21,7 @@
 		regionLoading?: boolean;
 		visible?: boolean;
 		paintUnavailable?: boolean;
+		zoomRequest?: { zoom: number } | null;
 	} = $props();
 </script>
 
@@ -32,4 +34,5 @@
 	data-region-loading={regionLoading ? 'true' : 'false'}
 	data-visible={visible ? 'true' : 'false'}
 	data-paint-unavailable={paintUnavailable ? 'true' : 'false'}
+	data-zoom-request={zoomRequest?.zoom ?? ''}
 ></div>

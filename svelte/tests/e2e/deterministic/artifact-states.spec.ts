@@ -217,6 +217,8 @@ test('a metric missing from a tiled grid is shown by its summary alone', async (
 	const unbaked = requests.filter((request) => request.includes(UNBAKED_METRIC.resultSetId));
 	expect(unbaked.every((request) => request.includes('format=summary'))).toBe(true);
 	expect(requests.some((request) => request.includes('/feature-ids'))).toBe(false);
+	// Nothing is painted, and the map says why; there is nothing to do but wait.
+	await expect(page.getByRole('status').filter({ hasText: 'Not on the map yet' })).toBeVisible();
 });
 
 test('a grid small enough to join paints a metric its tiles lack', async ({ page }) => {
@@ -235,10 +237,17 @@ test('a grid small enough to join paints a metric its tiles lack', async ({ page
 		)
 	).toBe(true);
 
+	// Overview blocks cannot carry per-cell values, so the map says so and the
+	// chip is the way to the zoom where they show.
+	const chip = page.getByRole('button', { name: 'Zoom in to see this indicator' });
+	const idles = await mapIdles(page);
+	await chip.click();
+	await expect.poll(() => mapIdles(page)).toBeGreaterThan(idles);
+	await expect(chip).toHaveCount(0);
+
 	// At native zoom every cell reports a joined value, and it is that CELL's:
 	// the fixture gives cell i 25(i+1) joined and 10(i+1) baked, so the same
 	// pointer position must read exactly 2.5 times the baked value.
-	await zoomToNativeCells(page);
 	const points = await probes(page);
 	const joined = await hoverAt(page, UNBAKED_METRIC.name, points);
 	expect(distinct(joined)).toEqual([25, 50, 75, 100]);
