@@ -115,9 +115,9 @@ updated evidence.
 Analysis's budget was raised from 180 KiB to 184 KiB on 2026-10-07. Feature work
 had grown its initial graph to 184,410 B (180.1 KiB), 90 B over, which blocked
 every deploy; the cap was raised by decision rather than the graph trimmed.
-It was raised again, to 192 KiB, on 2026-10-10: the report download in the
-Download tool (#612) brought the graph to 183.5 KiB, half a KiB under the cap,
-so the next feature would have blocked deploys the same way. Raised by decision
+It was raised again, to 192 KiB, on 2026-10-10: the graph had reached 183.5 KiB,
+half a KiB under the cap, so the next feature (the report download, #612) would
+have blocked deploys the same way. Raised by decision
 again, ahead of the breach this time.
 
 ### Activation-boundary result
