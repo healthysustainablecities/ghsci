@@ -2,14 +2,21 @@
 	// The city's whole-city figures, once results are published: one tile per
 	// figure, grouped by the catalog's topics. Access shares carry the 25-city
 	// median the spatial report draws them against, from the same reference.
+	// `share` adds the city card (`CityCardShare`).
 	import { topicIcon } from '#lib/components/indicators/families.js';
+	import CityCardShare from './CityCardShare.svelte';
 	import { formatDate, formatNumber } from '#lib/utils.js';
 	import type { CityTile } from './citySummary.js';
 
 	let {
 		sections,
-		computedAt = null
-	}: { sections: { label: string; tiles: CityTile[] }[]; computedAt?: string | null } = $props();
+		computedAt = null,
+		share = null
+	}: {
+		sections: { label: string; tiles: CityTile[] }[];
+		computedAt?: string | null;
+		share?: { projectId: string; name: string } | null;
+	} = $props();
 
 	const format = (value: number) =>
 		formatNumber(value, { maximumFractionDigits: Math.abs(value) >= 100 ? 0 : 1 });
@@ -17,12 +24,17 @@
 </script>
 
 <section aria-labelledby="city-summary-title" class="space-y-5" data-testid="city-summary">
-	<div class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-		<h2 id="city-summary-title" class="text-base font-semibold">City summary</h2>
-		{#if computedAt}
-			<p class="text-muted-foreground text-xs">
-				Whole-city figures · computed {formatDate(computedAt)}
-			</p>
+	<div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+		<div>
+			<h2 id="city-summary-title" class="text-base font-semibold">City summary</h2>
+			{#if computedAt}
+				<p class="text-muted-foreground mt-0.5 text-xs">
+					Whole-city figures · computed {formatDate(computedAt)}
+				</p>
+			{/if}
+		</div>
+		{#if share}
+			<CityCardShare {...share} />
 		{/if}
 	</div>
 	{#each sections as section (section.label)}

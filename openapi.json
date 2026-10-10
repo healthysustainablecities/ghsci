@@ -3473,6 +3473,66 @@
         }
       }
     },
+    "/api/v1/projects/{project_id}/city-card": {
+      "get": {
+        "tags": [
+          "indicators"
+        ],
+        "summary": "Get City Card",
+        "description": "The city's shareable card (``ghsci.reports.card``): the city summary's\nheadline figures and the study area's outline, as PNG or PDF.\n\n- 404 ``not_found`` for an unknown project, or one with no whole-city\n  results yet.\n- 409 ``pipeline_running`` while a run holds the project DB.",
+        "operationId": "get_city_card_api_v1_projects__project_id__city_card_get",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "png",
+                "pdf"
+              ],
+              "type": "string",
+              "default": "png",
+              "title": "Format"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "image/png": {},
+              "application/pdf": {}
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{project_id}/indicator-results": {
       "delete": {
         "tags": [

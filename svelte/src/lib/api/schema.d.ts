@@ -1701,6 +1701,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{project_id}/city-card": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get City Card
+         * @description The city's shareable card (``ghsci.reports.card``): the city summary's
+         *     headline figures and the study area's outline, as PNG or PDF.
+         *
+         *     - 404 ``not_found`` for an unknown project, or one with no whole-city
+         *       results yet.
+         *     - 409 ``pipeline_running`` while a run holds the project DB.
+         */
+        get: operations["get_city_card_api_v1_projects__project_id__city_card_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{project_id}/indicator-results": {
         parameters: {
             query?: never;
@@ -7037,6 +7062,40 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CitySummaryResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_city_card_api_v1_projects__project_id__city_card_get: {
+        parameters: {
+            query?: {
+                format?: "png" | "pdf";
+            };
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/png": unknown;
+                    "application/pdf": unknown;
                 };
             };
             /** @description Validation Error */
