@@ -209,8 +209,13 @@ Add the line on the day the build ships, not later.
   Its eleventh rule: a place type that no sample point can reach has no access score. Where
   legacy GHSCI finds no convenience store within walking distance of any sample point, the
   score is missing for every point rather than 0, and the daily living score adds the scores
-  that exist. Las Palmas reaches every place type, so nothing moves there; the grid and city
-  levels keep scoring such a place type 0 for now.
+  that exist. Las Palmas reaches every place type, so nothing moves there.
+  Its twelfth rule: the access figure of a map square is the share of its walking sample
+  points that reach the place type, as in legacy GHSCI, and not one point per square (which
+  could only read 0 or 100). Las Palmas gives legacy's figure in 3,034 to 3,068 of legacy's
+  3,068 squares for each of the nine place types (2,646 to 2,834 before), and the
+  population-weighted city figures move from 0.4 to 2.2 points below legacy's to within
+  0.26 points of it.
   The grid chosen in Settings › Aggregation decides the version. Existing projects are
   unchanged; a project on it rebuilds its street network on its next run.
 

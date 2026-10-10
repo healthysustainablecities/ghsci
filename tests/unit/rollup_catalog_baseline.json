@@ -265,7 +265,7 @@
       "applies_to": [],
       "category": "accessibility",
       "computation_kind": "direct",
-      "description": "Per-cell access score at one representative street-access point (point_on_surface of cell \u2229 analysis region), routed over the pedestrian network in one fused pass. Binary scoring (the published GHSCI method, default): 100 within 500 m, else 0 \u2014 NOT a percentage; the population share lives in the regional pop_pct_* twin. Soft-threshold scoring (Higgs et al. 2019 sigmoid, scoring='soft_threshold') is continuous on the same 0\u2013100 scale. Unreachable and no-destination cells are explicit zeroes.",
+      "description": "Per-cell access score at one representative street-access point (point_on_surface of cell \u2229 analysis region), routed over the pedestrian network in one fused pass. Binary scoring (the published GHSCI method, default): 100 within 500 m, else 0 \u2014 NOT a percentage; the population share lives in the regional pop_pct_* twin. Soft-threshold scoring (Higgs et al. 2019 sigmoid, scoring='soft_threshold') is continuous on the same 0\u2013100 scale. Unreachable and no-destination cells are explicit zeroes. Under methodology legacy_v4_16 the value is instead legacy GHSCI's: 100 \u00d7 the mean of the access scores of the sample points in the cell, over the cells that hold one; a category no sample point reaches has no value.",
       "materializations_json": {
         "kinds": []
       },
@@ -317,7 +317,7 @@
       "applies_to": [],
       "category": "accessibility",
       "computation_kind": "direct",
-      "description": "Per-cell access score at one representative street-access point (point_on_surface of cell \u2229 analysis region), routed over the pedestrian network in one fused pass. Binary scoring (the published GHSCI method, default): 100 within 500 m, else 0 \u2014 NOT a percentage; the population share lives in the regional pop_pct_* twin. Soft-threshold scoring (Higgs et al. 2019 sigmoid, scoring='soft_threshold') is continuous on the same 0\u2013100 scale. Unreachable and no-destination cells are explicit zeroes.",
+      "description": "Per-cell access score at one representative street-access point (point_on_surface of cell \u2229 analysis region), routed over the pedestrian network in one fused pass. Binary scoring (the published GHSCI method, default): 100 within 500 m, else 0 \u2014 NOT a percentage; the population share lives in the regional pop_pct_* twin. Soft-threshold scoring (Higgs et al. 2019 sigmoid, scoring='soft_threshold') is continuous on the same 0\u2013100 scale. Unreachable and no-destination cells are explicit zeroes. Under methodology legacy_v4_16 the value is instead legacy GHSCI's: 100 \u00d7 the mean of the access scores of the sample points in the cell, over the cells that hold one; a category no sample point reaches has no value.",
       "materializations_json": {
         "kinds": []
       },
@@ -389,7 +389,7 @@
       "applies_to": [],
       "category": "accessibility",
       "computation_kind": "direct",
-      "description": "Per-cell access score at one representative street-access point (point_on_surface of cell \u2229 analysis region), routed over the pedestrian network in one fused pass. Binary scoring (the published GHSCI method, default): 100 within 500 m, else 0 \u2014 NOT a percentage; the population share lives in the regional pop_pct_* twin. Soft-threshold scoring (Higgs et al. 2019 sigmoid, scoring='soft_threshold') is continuous on the same 0\u2013100 scale. Unreachable and no-destination cells are explicit zeroes.",
+      "description": "Per-cell access score at one representative street-access point (point_on_surface of cell \u2229 analysis region), routed over the pedestrian network in one fused pass. Binary scoring (the published GHSCI method, default): 100 within 500 m, else 0 \u2014 NOT a percentage; the population share lives in the regional pop_pct_* twin. Soft-threshold scoring (Higgs et al. 2019 sigmoid, scoring='soft_threshold') is continuous on the same 0\u2013100 scale. Unreachable and no-destination cells are explicit zeroes. Under methodology legacy_v4_16 the value is instead legacy GHSCI's: 100 \u00d7 the mean of the access scores of the sample points in the cell, over the cells that hold one; a category no sample point reaches has no value.",
       "materializations_json": {
         "kinds": []
       },
@@ -441,7 +441,7 @@
       "applies_to": [],
       "category": "accessibility",
       "computation_kind": "direct",
-      "description": "Per-cell access score at one representative street-access point (point_on_surface of cell \u2229 analysis region), routed over the pedestrian network in one fused pass. Binary scoring (the published GHSCI method, default): 100 within 500 m, else 0 \u2014 NOT a percentage; the population share lives in the regional pop_pct_* twin. Soft-threshold scoring (Higgs et al. 2019 sigmoid, scoring='soft_threshold') is continuous on the same 0\u2013100 scale. Unreachable and no-destination cells are explicit zeroes.",
+      "description": "Per-cell access score at one representative street-access point (point_on_surface of cell \u2229 analysis region), routed over the pedestrian network in one fused pass. Binary scoring (the published GHSCI method, default): 100 within 500 m, else 0 \u2014 NOT a percentage; the population share lives in the regional pop_pct_* twin. Soft-threshold scoring (Higgs et al. 2019 sigmoid, scoring='soft_threshold') is continuous on the same 0\u2013100 scale. Unreachable and no-destination cells are explicit zeroes. Under methodology legacy_v4_16 the value is instead legacy GHSCI's: 100 \u00d7 the mean of the access scores of the sample points in the cell, over the cells that hold one; a category no sample point reaches has no value.",
       "materializations_json": {
         "kinds": []
       },
@@ -493,7 +493,7 @@
       "applies_to": [],
       "category": "accessibility",
       "computation_kind": "direct",
-      "description": "Per-cell access score at one representative street-access point (point_on_surface of cell \u2229 analysis region), routed over the pedestrian network in one fused pass. Binary scoring (the published GHSCI method, default): 100 within 500 m, else 0 \u2014 NOT a percentage; the population share lives in the regional pop_pct_* twin. Soft-threshold scoring (Higgs et al. 2019 sigmoid, scoring='soft_threshold') is continuous on the same 0\u2013100 scale. Unreachable and no-destination cells are explicit zeroes.",
+      "description": "Per-cell access score at one representative street-access point (point_on_surface of cell \u2229 analysis region), routed over the pedestrian network in one fused pass. Binary scoring (the published GHSCI method, default): 100 within 500 m, else 0 \u2014 NOT a percentage; the population share lives in the regional pop_pct_* twin. Soft-threshold scoring (Higgs et al. 2019 sigmoid, scoring='soft_threshold') is continuous on the same 0\u2013100 scale. Unreachable and no-destination cells are explicit zeroes. Under methodology legacy_v4_16 the value is instead legacy GHSCI's: 100 \u00d7 the mean of the access scores of the sample points in the cell, over the cells that hold one; a category no sample point reaches has no value.",
       "materializations_json": {
         "kinds": []
       },
@@ -545,7 +545,7 @@
       "applies_to": [],
       "category": "accessibility",
       "computation_kind": "direct",
-      "description": "Per-cell access score at one representative street-access point (point_on_surface of cell \u2229 analysis region), routed over the pedestrian network in one fused pass. Binary scoring (the published GHSCI method, default): 100 within 500 m, else 0 \u2014 NOT a percentage; the population share lives in the regional pop_pct_* twin. Soft-threshold scoring (Higgs et al. 2019 sigmoid, scoring='soft_threshold') is continuous on the same 0\u2013100 scale. Unreachable and no-destination cells are explicit zeroes.",
+      "description": "Per-cell access score at one representative street-access point (point_on_surface of cell \u2229 analysis region), routed over the pedestrian network in one fused pass. Binary scoring (the published GHSCI method, default): 100 within 500 m, else 0 \u2014 NOT a percentage; the population share lives in the regional pop_pct_* twin. Soft-threshold scoring (Higgs et al. 2019 sigmoid, scoring='soft_threshold') is continuous on the same 0\u2013100 scale. Unreachable and no-destination cells are explicit zeroes. Under methodology legacy_v4_16 the value is instead legacy GHSCI's: 100 \u00d7 the mean of the access scores of the sample points in the cell, over the cells that hold one; a category no sample point reaches has no value.",
       "materializations_json": {
         "kinds": []
       },
@@ -597,7 +597,7 @@
       "applies_to": [],
       "category": "accessibility",
       "computation_kind": "direct",
-      "description": "Per-cell access score at one representative street-access point (point_on_surface of cell \u2229 analysis region), routed over the pedestrian network in one fused pass. Binary scoring (the published GHSCI method, default): 100 within 500 m, else 0 \u2014 NOT a percentage; the population share lives in the regional pop_pct_* twin. Soft-threshold scoring (Higgs et al. 2019 sigmoid, scoring='soft_threshold') is continuous on the same 0\u2013100 scale. Unreachable and no-destination cells are explicit zeroes.",
+      "description": "Per-cell access score at one representative street-access point (point_on_surface of cell \u2229 analysis region), routed over the pedestrian network in one fused pass. Binary scoring (the published GHSCI method, default): 100 within 500 m, else 0 \u2014 NOT a percentage; the population share lives in the regional pop_pct_* twin. Soft-threshold scoring (Higgs et al. 2019 sigmoid, scoring='soft_threshold') is continuous on the same 0\u2013100 scale. Unreachable and no-destination cells are explicit zeroes. Under methodology legacy_v4_16 the value is instead legacy GHSCI's: 100 \u00d7 the mean of the access scores of the sample points in the cell, over the cells that hold one; a category no sample point reaches has no value.",
       "materializations_json": {
         "kinds": []
       },
@@ -649,7 +649,7 @@
       "applies_to": [],
       "category": "accessibility",
       "computation_kind": "direct",
-      "description": "Per-cell access score at one representative street-access point (point_on_surface of cell \u2229 analysis region), routed over the pedestrian network in one fused pass. Binary scoring (the published GHSCI method, default): 100 within 500 m, else 0 \u2014 NOT a percentage; the population share lives in the regional pop_pct_* twin. Soft-threshold scoring (Higgs et al. 2019 sigmoid, scoring='soft_threshold') is continuous on the same 0\u2013100 scale. Unreachable and no-destination cells are explicit zeroes.",
+      "description": "Per-cell access score at one representative street-access point (point_on_surface of cell \u2229 analysis region), routed over the pedestrian network in one fused pass. Binary scoring (the published GHSCI method, default): 100 within 500 m, else 0 \u2014 NOT a percentage; the population share lives in the regional pop_pct_* twin. Soft-threshold scoring (Higgs et al. 2019 sigmoid, scoring='soft_threshold') is continuous on the same 0\u2013100 scale. Unreachable and no-destination cells are explicit zeroes. Under methodology legacy_v4_16 the value is instead legacy GHSCI's: 100 \u00d7 the mean of the access scores of the sample points in the cell, over the cells that hold one; a category no sample point reaches has no value.",
       "materializations_json": {
         "kinds": []
       },
@@ -2126,6 +2126,12 @@
         "depends_on_slug": "pct_access_500m_pt_osm_any_score",
         "metadata_json": {},
         "weight": null
+      },
+      {
+        "dependency_role": "sp_pt_any",
+        "depends_on_slug": "sp_access_pt_any_score",
+        "metadata_json": {},
+        "weight": null
       }
     ],
     "pop_daily_living": [
@@ -2766,6 +2772,20 @@
         "metadata_json": {},
         "observation_attribute_key": null,
         "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "sp_access_pt_any_score",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "sp_pt_any",
+        "input_kind": "indicator_result",
+        "metadata_json": {
+          "grouped_by": "grid_cell"
+        },
+        "observation_attribute_key": null,
+        "required": false
       }
     ],
     "pct_access_500m_pt_gtfs_any_score": [

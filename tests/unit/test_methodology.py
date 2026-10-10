@@ -147,6 +147,7 @@ def test_legacy_v4_16_is_legacy_v0_plus_the_rules_aligned_so_far() -> None:
         "large_open_space_strict": True,
         "gtfs_headway_model": "legacy",
         "absent_category_score": "nan",
+        "grid_access_from_sample_points": True,
     }
     assert resolve_methodology("v1").population_border_cells == "share"
     # ghsci's own street-network build and intersection rule in every other version.
@@ -169,6 +170,7 @@ def test_legacy_v4_16_is_legacy_v0_plus_the_rules_aligned_so_far() -> None:
         assert policy.large_open_space_strict is False
         assert policy.gtfs_headway_model == "gtfs_kit"
         assert policy.absent_category_score == "zero"
+        assert policy.grid_access_from_sample_points is False
 
 
 def test_trunk_origins_are_excluded_only_where_the_network_records_highways() -> None:

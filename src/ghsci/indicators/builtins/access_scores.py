@@ -71,20 +71,29 @@ def _score_kernel(
             nulls=[True] * d.size,
             null_lineage_json={"reason": "category_unreachable_everywhere"},
         )
-    # None / non-finite / negative -> 0.0 under both methods.
+    return IndicatorResultBatch(
+        feature_ids=list(distances), values=score_array(d, params).tolist()
+    )
+
+
+def score_array(d: Any, params: AccessScoreParams) -> Any:
+    """The 0-1 access score of each distance in ``d`` (NaN, infinite or negative
+    distances score 0.0) under ``params.scoring``. One function for the sample-point
+    scores and for the grid access that averages them, so the two cannot drift."""
+    import numpy as np
+
     usable = np.isfinite(d) & (d >= 0)
     if params.scoring == "binary":
-        scores = np.where(usable & (d <= params.threshold_m), 1.0, 0.0)
-    else:
-        with np.errstate(invalid="ignore"):
-            exponent = params.slope * (d - params.threshold_m) / params.threshold_m
-        scored = usable & ~(exponent > 700)  # exp() would overflow: score 0.0
-        scores = np.zeros(d.size)
-        # math.exp per value, as soft_threshold_score calls it: numpy's exp
-        # is not the platform's in the last bit.
-        exp = np.array(list(map(math.exp, exponent[scored].tolist())), dtype=float)
-        scores[scored] = 1.0 / (1.0 + exp)
-    return IndicatorResultBatch(feature_ids=list(distances), values=scores.tolist())
+        return np.where(usable & (d <= params.threshold_m), 1.0, 0.0)
+    with np.errstate(invalid="ignore"):
+        exponent = params.slope * (d - params.threshold_m) / params.threshold_m
+    scored = usable & ~(exponent > 700)  # exp() would overflow: score 0.0
+    scores = np.zeros(d.size)
+    # math.exp per value, as soft_threshold_score calls it: numpy's exp
+    # is not the platform's in the last bit.
+    exp = np.array(list(map(math.exp, exponent[scored].tolist())), dtype=float)
+    scores[scored] = 1.0 / (1.0 + exp)
+    return scores
 
 
 # Manifest used to instantiate each Family-1 indicator. Keeping the

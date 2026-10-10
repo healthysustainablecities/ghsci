@@ -228,8 +228,9 @@
 				hectares. How often a bus or tram stop is served is counted as legacy GHSCI counts it: from
 				the number of departures in the time window, with its last minute left out. A place type
 				that nobody can reach, say a city with no convenience store in reach of any point, gets no
-				access score at all, not a score of zero. A very large region is refused for now: choose
-				another grid for it.
+				access score at all, not a score of zero. The access figure of a map square is the share of
+				its walking sample points that reach the place type, as in legacy GHSCI, not a single point.
+				A very large region is refused for now: choose another grid for it.
 			{:else if method === 'legacy_v0'}
 				This project uses the GHSCI method: exact population counts (a grid cell cut by the edge of
 				your study area counts only the people living inside it), and GHSCI's own street network and

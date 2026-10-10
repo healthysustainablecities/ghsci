@@ -129,8 +129,9 @@ class ProjectConfig(BaseModel):
     starts and ends at one node, and distances to the nearest destination are
     measured as legacy measures them, destinations and areas of open space
     are made from OSM the way legacy's import presents it, a transit stop's
-    headway is counted as legacy counts it, and an access score is NaN for a
-    category no sample point reaches, all as in legacy.
+    headway is counted as legacy counts it, an access score is NaN for a
+    category no sample point reaches, and a grid cell's access is the mean of
+    its sample points' scores, all as in legacy.
     ``legacy_v0`` reproduces ghsci's pre-review pipeline exactly (the default
     until 2026-10) and is frozen by parity fixtures. ``v1`` switches on the
     reviewed corrections (symmetric charged connectors with a snap cap, offset

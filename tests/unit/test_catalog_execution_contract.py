@@ -215,7 +215,7 @@ def test_catalog_pushdown_coverage_does_not_erode() -> None:
     assert counts == {
         # +2: the regional walking-threshold shares (S5.3); +1: the regional
         # above-the-25-city-median share (S5.2).
-        "rollup_pushdown": 20,
+        "rollup_pushdown": 21,
         "feature_spatial_pushdown": 35,
         "feature_points_pushdown": 19,
         "feature_rows_flat": 27,
