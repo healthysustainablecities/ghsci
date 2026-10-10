@@ -25,6 +25,7 @@ from typing import Any
 from ghsci._hashing import canonical_digest
 from ghsci._params import validate_params
 from ghsci.indicators._abort import IndicatorAbortedError
+from ghsci.indicators._analysed_cells import analysed_cell_ids, restrict_to_cells
 from ghsci.indicators._artifact_cache import RunScopedArtifactCache
 from ghsci.indicators._ephemeral import (
     EPHEMERAL_LINEAGE_KEY,
@@ -350,6 +351,20 @@ class IndicatorWorker:
                 kernel_rows, output_mode = _materialize_kernel_output(
                     spec, kernel(ctx, kernel_inputs, params)
                 )
+                if (
+                    policy.grid_cell_min_inside is not None
+                    and spec.result_grain == "grid_cell"
+                ):
+                    # Legacy keeps a grid cell in its summaries only when enough of it
+                    # lies inside the region; the rest carry no indicator of any kind.
+                    kernel_rows = restrict_to_cells(
+                        kernel_rows,
+                        analysed_cell_ids(
+                            self._backend,
+                            min_inside=policy.grid_cell_min_inside,
+                            scenario_id=scenario_id,
+                        ),
+                    )
                 recorder = current_task_performance()
                 if recorder is not None:
                     recorder.increment(f"result_mode_{output_mode}")

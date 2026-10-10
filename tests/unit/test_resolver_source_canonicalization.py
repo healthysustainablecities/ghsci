@@ -424,6 +424,34 @@ def test_resample_m_reaches_the_loader_with_the_projects_metric_crs(
     assert "resample_crs" not in params
 
 
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("methodology", "expected"),
+    [("legacy_v0", False), ("v1", False), ("legacy_v4_16", True)],
+)
+def test_the_grid_loader_stamps_the_planar_share_only_under_a_methodology_that_asks(
+    project_backend: Any, methodology: str, expected: bool
+) -> None:
+    """A key added to every project's grid params would change every project's ingestion
+    key, so the stamp is asked for only where the methodology drops cells by their share
+    inside the region (``grid_cell_min_inside``)."""
+    cfg = make_project_config(
+        osm=make_osm_source(),
+        population=make_population_source(
+            params={
+                "source_path": "pop.tif",
+                "validate_as_cog": False,
+                "value_semantics": "count",
+            }
+        ),
+        methodology=methodology,
+    )
+    params = resolve_apply_args(cfg, project_backend).params_by_role["raster_grid"]
+    assert params.get("analysis_planar_fraction", False) is expected
+    assert ("analysis_planar_fraction" in params) is expected
+
+
+@pytest.mark.unit
 def test_legacy_grid_reaches_the_loader_as_legacys_resampled_whole_people_grid(
     project_backend: Any,
 ) -> None:

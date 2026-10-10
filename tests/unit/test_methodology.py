@@ -149,6 +149,7 @@ def test_legacy_v4_16_is_legacy_v0_plus_the_rules_aligned_so_far() -> None:
         "gtfs_default_time_window": ("07:00:00", "19:00:00"),
         "absent_category_score": "nan",
         "grid_access_from_sample_points": True,
+        "grid_cell_min_inside": 0.1,
     }
     assert resolve_methodology("v1").population_border_cells == "share"
     # ghsci's own street-network build and intersection rule in every other version.
@@ -172,6 +173,7 @@ def test_legacy_v4_16_is_legacy_v0_plus_the_rules_aligned_so_far() -> None:
         assert policy.gtfs_headway_model == "gtfs_kit"
         assert policy.gtfs_default_time_window is None
         assert policy.absent_category_score == "zero"
+        assert policy.grid_cell_min_inside is None
         assert policy.grid_access_from_sample_points is False
 
 

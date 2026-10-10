@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ghsci._hashing import sha256_file
 from ghsci.loaders.builtins import _upstreams
@@ -38,6 +38,7 @@ from ghsci.loaders.builtins._raster_grid_canonical import (
     emit_canonical_grid_columnar,
 )
 from ghsci.loaders.builtins._raster_grid_core import iterate_pixels_vectorized
+from ghsci.loaders.builtins._raster_grid_membership import stamp_planar_fractions
 from ghsci.loaders.builtins._raster_grid_resample import resampled_source
 from ghsci.loaders.builtins._raster_grid_strategies import (
     emit_metric_regular_grid,
@@ -198,7 +199,9 @@ class RasterGridLoaderParams(BaseModel):
     boundary treatment is fractional and automatic: every emitted cell carries
     ``attributes_json["analysis_region_overlap_fraction"]`` and contributes its
     population in proportion to it. Do not reach for this field expecting the old
-    all-or-nothing 10% membership test; that test is gone."""
+    all-or-nothing 10% membership test. Legacy GHSCI's is the methodology's
+    ``grid_cell_min_inside``, which leaves a cell ingested but drops it from the
+    grid indicators."""
 
     threshold: Threshold = Threshold()
     """Minimum-value filter on the cell's stamped value (the
@@ -222,6 +225,18 @@ class RasterGridLoaderParams(BaseModel):
     """Resolver-injected: the project's ``metric_crs``, the CRS ``resample_m``
     resamples into. ``None`` falls back to the analysis region's auto-picked UTM
     zone (``resolve_metric_crs``), which is the CRS the buffer is built in then."""
+
+    analysis_planar_fraction: bool = Field(
+        default=False,
+        # Left out of every dump while off, so the stored parameters and the
+        # fingerprint of every project that does not ask for it stay as they were.
+        exclude_if=lambda value: not value,
+    )
+    """Stamp each cell with ``analysis_region_planar_fraction``: the share of its planar
+    area, in the CRS the grid is built in, that lies inside the analysis region (see
+    ``_raster_grid_membership``). The geodesic ``analysis_region_area_fraction`` stays as
+    it is. The resolver sets it from ``grid_cell_min_inside`` of the methodology, which
+    drops the cells under that share (legacy GHSCI: 10 %) from every grid indicator."""
 
     grid_method: Literal["raster_pixels", "metric_regular", "canonical"] = (
         "raster_pixels"
@@ -924,6 +939,13 @@ class RasterGridLoader:
                 )
             if resample_audit is not None:
                 details_json["resample"] = resample_audit
+        if params.analysis_planar_fraction:
+            stamp_planar_fractions(
+                [cell.attributes_json for cell in cells],
+                [bytes.fromhex(cell.geometry_wkb_hex) for cell in cells],
+                analysis_region_polygon_4326,
+                self._lattice_crs(params, analysis_region_polygon_4326),
+            )
         details_json["population_source"] = self._population_source(
             params, ctx.source_content_sha256
         )
@@ -1067,10 +1089,44 @@ class RasterGridLoader:
                 )
             if resample_audit is not None:
                 batch.details_json["resample"] = resample_audit
+        if params.analysis_planar_fraction:
+            stamp_planar_fractions(
+                batch.features.attributes_json,
+                batch.features.geometry_wkb,
+                analysis_region_polygon_4326,
+                self._lattice_crs(params, analysis_region_polygon_4326),
+            )
         batch.details_json["population_source"] = self._population_source(
             params, ctx.source_content_sha256
         )
         return batch
+
+    @staticmethod
+    def _lattice_crs(params: RasterGridLoaderParams, analysis_polygon_4326: Any) -> str:
+        """The metric CRS the grid's cells are straight-sided boxes in.
+
+        ``resample_crs`` (the project's ``metric_crs``) when the raster is resampled,
+        ``grid_crs`` for a fishnet, the lattice's own CRS for a canonical grid, and the
+        source raster's own for native pixels (a raster a project supplies already
+        resampled into its CRS, as legacy's chain writes it). A geographic raster has no
+        metric pixels: the project's CRS, else the region's UTM zone."""
+        import rasterio
+        from pyproj import CRS
+
+        from ghsci.roi._geometry import resolve_metric_crs
+
+        if params.grid_method == "canonical":
+            assert params.active_grid_name is not None  # params validator guarantees it
+            return str(
+                CRS.from_user_input(get_grid(params.active_grid_name).crs).to_string()
+            )
+        if params.grid_method == "metric_regular":
+            return resolve_metric_crs(analysis_polygon_4326, params.grid_crs)
+        if params.resample_m is None and params.source_path is not None:
+            with rasterio.open(params.source_path) as src:
+                if src.crs is not None and src.crs.is_projected:
+                    return str(src.crs.to_string())
+        return resolve_metric_crs(analysis_polygon_4326, params.resample_crs)
 
     def _validated_region_inputs(
         self,

@@ -334,6 +334,25 @@ class MethodologyPolicy:
 
     Read by the grid access kernels (``grid_accessibility``);
     ``legacy_v4_16`` sets it."""
+    grid_cell_min_inside: float | None
+    """The smallest share of a grid cell's PLANAR area (in the grid's own metric CRS)
+    that must lie inside the study region for the cell to be analysed.
+
+    ``None``: every cell that touches the region is analysed, and the cities' figures
+    weight a border cell by its share. ``0.1``: legacy GHSCI's rule
+    (``_12_aggregation``: ``HAVING SUM(ST_Area(ST_Intersection(cell, region))) /
+    ST_Area(cell) >= 0.1``): a cell with less than a tenth inside carries no grid
+    indicator, so it is in no regional figure either. The cell still counts in the
+    region's population and area, which sum every cell that touches the region
+    (``population_border_cells``). In Las Palmas 171 of the 4,142 cells that touch the
+    region are under 10 % inside, 12 of them with sample points. The share is measured
+    in the CRS the grid was built in: in another projection the same cell reads up to
+    0.002 apart, enough to move a cell across the line.
+
+    Read by the indicator worker, which drops those cells' rows from every grid-cell
+    indicator, and by the resolver, which has the grid loader stamp
+    ``analysis_region_planar_fraction`` on each cell; ``legacy_v4_16`` sets it to
+    ``0.1``."""
 
 
 _POLICIES: dict[str, MethodologyPolicy] = {
@@ -367,6 +386,7 @@ _POLICIES: dict[str, MethodologyPolicy] = {
         gtfs_default_time_window=None,
         absent_category_score="zero",
         grid_access_from_sample_points=False,
+        grid_cell_min_inside=None,
     ),
     "v1": MethodologyPolicy(
         version="v1",
@@ -413,6 +433,7 @@ _POLICIES: dict[str, MethodologyPolicy] = {
         gtfs_default_time_window=None,
         absent_category_score="zero",
         grid_access_from_sample_points=False,
+        grid_cell_min_inside=None,
     ),
     # Legacy GHSCI 4.16, built from legacy_v0 one measured rule at a time (see the
     # module docstring). Aligned so far: the region's population counts border
@@ -454,6 +475,7 @@ _POLICIES: dict[str, MethodologyPolicy] = {
         gtfs_default_time_window=("07:00:00", "19:00:00"),
         absent_category_score="nan",
         grid_access_from_sample_points=True,
+        grid_cell_min_inside=0.1,
     ),
 }
 

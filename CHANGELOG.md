@@ -221,8 +221,13 @@ Add the line on the day the build ships, not later.
   picker opens on it. A window the project sets is used as set, and the other versions keep
   the morning peak. Las Palmas with no window chosen: 817 of 817 stop headways equal legacy's
   (334 before), and the stops served every 30 and every 20 minutes are legacy's, stop for stop.
+  Its fourteenth rule: a map square counts only if at least a tenth of it lies inside the
+  study area, as in legacy GHSCI. A square with less has no figures and weighs nothing in the
+  city's; it still counts in the area's population, as in legacy. In Las Palmas 12 squares
+  that legacy leaves out no longer carry figures, and the access and walkability map layers
+  have exactly legacy's 3,068 squares, no more and no fewer.
   The grid chosen in Settings › Aggregation decides the version. Existing projects are
-  unchanged; a project on it rebuilds its street network on its next run.
+  unchanged; a project on it rebuilds its street network and population grid on its next run.
 
 - The distance and access score of every sample point to a large public open space (more than
   1.5 ha) and to a stop with service every 30 or every 20 minutes are computed again, as in
