@@ -8,10 +8,10 @@
 	// the workflow panel's, and repeating it here would say everything twice.
 	// Once the set publishes the same cards open into their metrics, searchable,
 	// and a click maps one.
-	import type { Component } from 'svelte';
 	import { SvelteSet } from 'svelte/reactivity';
-	import { Boxes, Building2, Check, Footprints, LayoutGrid, MapPin, Search } from '@lucide/svelte';
+	import { Check, Search } from '@lucide/svelte';
 	import FamilyCard from '#lib/components/indicators/FamilyCard.svelte';
+	import { topicIcon } from '#lib/components/indicators/families.js';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import { conditionTextClass } from '#lib/components/ui/status-pill/index.js';
 	import { metricsByTopic } from '#lib/components/analysis/indicatorModel.js';
@@ -22,16 +22,6 @@
 	let { workspace }: { workspace: AnalysisWorkspace } = $props();
 	let search = $state('');
 	const collapsed = new SvelteSet<string>();
-
-	// Keyed by the catalog's topic labels (backend `TOPICS`); anything new gets the
-	// neutral glyph rather than no card.
-	const TOPIC_ICONS: Record<string, Component> = {
-		'Access to destinations': MapPin,
-		Walkability: Footprints,
-		'Density and street connectivity': LayoutGrid,
-		'City profile': Building2
-	};
-	const topicIcon = (label: string): Component => TOPIC_ICONS[label] ?? Boxes;
 
 	const groups = $derived(metricsByTopic(workspace.metrics, search));
 

@@ -675,3 +675,18 @@ def test_export_geojson(tmp_path: Path) -> None:
         assert fc["features"][0]["geometry"]["type"] == "Polygon"
     finally:
         backend.close()
+
+
+@pytest.mark.integration
+def test_city_summary_before_any_run_is_empty(backend: Any) -> None:
+    # Nothing ingested, nothing computed: the Overview shows no city summary.
+    pid = ProjectId(uuid4())
+    _seed_result_set(backend, pid)
+    client = TestClient(create_app(backend))
+
+    resp = client.get(f"/api/v1/projects/{pid}/city-summary")
+    assert resp.status_code == 200, resp.text
+    assert resp.json() == {"computed_at": None, "figures": []}
+
+    unknown = client.get(f"/api/v1/projects/{uuid4()}/city-summary")
+    assert unknown.status_code == 404
