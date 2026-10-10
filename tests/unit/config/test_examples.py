@@ -39,8 +39,8 @@ def test_example_config_carries_no_install_absolute_path() -> None:
     install_root = str(Path(ghsci.__file__).resolve().parent)
     assert install_root not in dump
     assert (sysconfig.get_paths()["purelib"] or "site-packages") not in dump
-    # region, population, GTFS, and the report's two boundary layers
-    assert dump.count("package://ghsci.loaders.data/") == 5
+    # region, population, GTFS, the report's two boundary layers and photographs
+    assert dump.count("package://ghsci.loaders.data/") == 7
 
 
 @pytest.mark.unit
@@ -128,7 +128,7 @@ def test_las_palmas_example_is_apply_ready() -> None:
 @pytest.mark.unit
 def test_example_assets_are_the_sandbox_allowlist() -> None:
     """The allowlist contains exactly the example's bundled file inputs,
-    the report's boundary layers included.
+    the report's boundary layers and photographs included.
 
     OSM is provider-selected and therefore must not broaden the local-file
     sandbox allowlist.
@@ -147,7 +147,9 @@ def test_example_assets_are_the_sandbox_allowlist() -> None:
     assert resolved(cfg.sources.gtfs[0].params["source_path"]) in allowlist
     for layer in cfg.reporting.boundary_layers.values():
         assert resolved(layer.path) in allowlist
-    assert len(allowlist) == 5
+    for image in (cfg.reporting.cover_image, cfg.reporting.introduction_image):
+        assert image is not None and resolved(image.path) in allowlist
+    assert len(allowlist) == 7
 
 
 @pytest.mark.unit
