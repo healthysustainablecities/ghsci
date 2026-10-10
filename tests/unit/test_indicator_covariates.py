@@ -141,7 +141,7 @@ def _all_specs() -> list[Any]:
     return indicator_registry.all_specs()
 
 
-def test_final_unified_catalog_count_is_66() -> None:
+def test_final_unified_catalog_count_is_70() -> None:
     """The unified catalog: 34 (post-Phase-1) + 14 grid/city promotions
     (Phase 2) + 4 region covariates (Phase 3) + 3 legacy-parity adds
     (``region_population``, ``region_area_sqkm``, ``grid_sample_point_count``)
@@ -151,9 +151,12 @@ def test_final_unified_catalog_count_is_66() -> None:
     sample-point distances and three scores restored by S2.6 (large open space, stops
     with service every 30 and every 20 minutes) = 62. S3.6 adds the four grid columns
     of the population grid that legacy kept (``grid_area_sqkm``, ``grid_population``,
-    ``grid_intersection_count``, ``grid_intersections_per_sqkm``) = 66."""
+    ``grid_intersection_count``, ``grid_intersections_per_sqkm``) = 66. S4.2 adds the
+    four unweighted regional means of the ``local_*`` grid indicators
+    (``mean_nh_pop_density``, ``mean_nh_intersection_density``, ``mean_daily_living``,
+    ``mean_walkability``) = 70."""
     specs = _all_specs()
-    assert len(specs) == 66
+    assert len(specs) == 70
     assert not [s for s in specs if "__legacy" in s.slug]
 
 

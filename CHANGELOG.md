@@ -10,6 +10,13 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
+- The city has the plain average of its map squares as well as the one weighted by where
+  people live, for neighbourhood population density, neighbourhood street connectivity,
+  daily living amenities and walkability (legacy GHSCI's city table holds both). They
+  appear in the city summary and the metric picker as "… simple average". New for every
+  project; nothing that existed moves. A project's indicators run once more after this
+  deploy to compute them.
+
 - The map grid has the cell's own area, population, intersection count and intersection
   density as maps, next to the city figures of the same names (legacy GHSCI's population
   grid keeps all four). They are new for every project and every methodology; nothing

@@ -12,7 +12,9 @@ Each chain (a sample_point base indicator) rolls up to a ``grid_cell`` mean and 
 ``region`` population-weighted mean. Sample-point bases (access scores, composites,
 density producers) and the non-rollup direct indicators (``population_per_sqkm``,
 ``pop_per_sqkm``, covariates) stay authored in their own modules — a rollup
-changes only the *grain*, never the quantity.
+changes only the *grain*, never the quantity (a region rollup with ``weighting="none"``
+is the plain mean of the grid cells, a different quantity from the population-weighted
+one, and so a metric family of its own).
 """
 
 from __future__ import annotations
@@ -93,6 +95,12 @@ class Rollup(BaseModel):
     grid_alias: str = "sp_scores"
     """input alias for a ``grid_cell`` rollup (``sp_density`` for the density
     producers, matching the former Family 2-gc table). Unused for region rollups."""
+    weighting: Literal["population", "none"] = "population"
+    """How a ``region`` rollup combines its grid cells: ``population`` (the cell's
+    people, the default) or ``none`` — every cell with a value counts once. Legacy
+    GHSCI's city table holds both, the second under the grid's own names
+    (``extra_unweighted_vars``). A ``none`` rollup is its own metric family
+    (``metric_family`` = its slug): it is a different quantity from the weighted one."""
 
 
 def _build(r: Rollup) -> tuple[dict[str, Any], KernelBody]:
@@ -128,6 +136,27 @@ def _build(r: Rollup) -> tuple[dict[str, Any], KernelBody]:
                 r.grid_alias: IndicatorResultInput(
                     dependency_indicator_slug=r.base_slug,
                     grouped_by="grid_cell",
+                    aggregation="mean",
+                ),
+            },
+        )
+        return kwargs, aggregated_mean_passthrough
+
+    if r.weighting == "none":
+        # region: plain mean of the grid cells that have a value (legacy
+        # ``gdf_grid[extra_unweighted_vars].mean()``, pandas skipping NaN).
+        kwargs = dict(
+            **{**common, "aggregation_method": "mean"},
+            description=(
+                f"Per-region mean of upstream {r.base_slug!r} over the grid cells that "
+                "have a value, each cell counted once whatever its population — the "
+                "unweighted twin of the population-weighted regional figure."
+            ),
+            metric_family=r.slug,
+            inputs={
+                "cell_value": IndicatorResultInput(
+                    dependency_indicator_slug=r.base_slug,
+                    grouped_by="region",
                     aggregation="mean",
                 ),
             },
@@ -321,6 +350,44 @@ _OTHER: tuple[Rollup, ...] = (
         slug="pop_nh_intersection_density",
         name="Population-weighted regional neighbourhood intersection density",
         unit="intersections_per_km2",
+    ),
+    # Legacy GHSCI's city table also holds the plain (unweighted) mean of the four
+    # ``local_*`` grid columns (``extra_unweighted_vars``), under the grid's names.
+    # ghsci slugs are unique across grains, so they are named like the weighted
+    # figures (``pop_*``) with ``mean_`` for ``pop_``.
+    Rollup(
+        base_slug="local_nh_population_density",
+        to_grain="region",
+        slug="mean_nh_pop_density",
+        name="Regional mean neighbourhood population density",
+        unit="people_per_km2",
+        weighting="none",
+    ),
+    Rollup(
+        base_slug="local_nh_intersection_density",
+        to_grain="region",
+        slug="mean_nh_intersection_density",
+        name="Regional mean neighbourhood intersection density",
+        unit="intersections_per_km2",
+        weighting="none",
+    ),
+    Rollup(
+        base_slug="local_daily_living",
+        to_grain="region",
+        slug="mean_daily_living",
+        name="Regional mean daily living score",
+        unit="index",
+        valid_min=None,
+        weighting="none",
+    ),
+    Rollup(
+        base_slug="local_walkability",
+        to_grain="region",
+        slug="mean_walkability",
+        name="Regional mean walkability",
+        unit="index",
+        valid_min=None,
+        weighting="none",
     ),
     # Legacy GHSCI's report shares: the population living in neighbourhoods that
     # meet the 25-city walking thresholds, or whose walkability is above the
