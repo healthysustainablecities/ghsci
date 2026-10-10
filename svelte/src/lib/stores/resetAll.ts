@@ -21,8 +21,8 @@ import { projectStore } from './project.svelte';
 // one user's data to the next.
 //
 // Device-level chrome is deliberately NOT listed and deliberately survives sign-
-// out: `ghsci_theme` (light/dark appearance) and Paraglide's `PARAGLIDE_LOCALE`
-// carry no user data, and wiping them would reset the browser's look on every
+// out: `ghsci_theme` (light/dark appearance) and the language choice
+// (`ghsci_ui_language`, also saved on the account) carry no user data, and wiping them would reset the browser's look on every
 // sign-out of a shared machine.
 export const PERSISTED_KEYS = [
 	'ghsci_current_project_id',

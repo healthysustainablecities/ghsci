@@ -10,6 +10,7 @@
 // GET fired before the app decides what to do). The root layout calls
 // `hydrate()` once the app is mounted.
 
+import { adoptAccountLanguage } from '#lib/i18n/locale.js';
 import { api } from '#lib/api/client.js';
 
 // Mirrors the API's UserOut. `role` is a plain string (the server is the
@@ -21,6 +22,8 @@ type AuthUser = {
 	display_name: string | null;
 	role: string;
 	mfa_required: boolean;
+	/** The app language the user chose; null follows the browser. */
+	ui_language?: string | null;
 };
 
 // `disabled` is distinct from `anonymous` and load-bearing: a deployment
@@ -76,6 +79,7 @@ class AuthStore {
 			}
 			this.user = data as AuthUser;
 			this.phase = data.mfa_required ? 'pending_mfa' : 'authenticated';
+			adoptAccountLanguage(data.ui_language);
 		} catch {
 			if (gen !== this.generation) return;
 			this.user = null;
@@ -92,6 +96,7 @@ class AuthStore {
 		this.hydrating = false;
 		this.user = user;
 		this.phase = user.mfa_required ? 'pending_mfa' : 'authenticated';
+		adoptAccountLanguage(user.ui_language);
 	}
 
 	/** Local sign-out state; the cookie is cleared by the server on

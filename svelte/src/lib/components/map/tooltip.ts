@@ -8,6 +8,8 @@
 // (plain string otherwise), `title` defaults to the renderer's fallback (the layer
 // name), and `key` resolves dotted paths — so adding a field is one line.
 
+import { formatNumber } from '#lib/utils.js';
+
 export type FeatureProps = Record<string, unknown>;
 
 /** One label/value row. `key` resolves a (possibly dotted) path in the feature's
@@ -56,10 +58,10 @@ const isEmpty = (v: unknown): boolean =>
 /** Opt-in value formatters for the common cases. A field with no `format` falls
  *  back to plain string coercion (and is skipped entirely when empty). */
 export const fmt = {
-	int: (v: unknown) => Number(v).toLocaleString(),
+	int: (v: unknown) => formatNumber(Number(v)),
 	/** A count: rounded to a whole number with locale grouping — e.g. a grid cell's
 	 *  population (the vectorised raster value can be fractional). */
-	count: (v: unknown) => Math.round(Number(v)).toLocaleString(),
+	count: (v: unknown) => formatNumber(Math.round(Number(v))),
 	km2: (v: unknown) => `${Number(v).toFixed(1)} km²`,
 	ha: (v: unknown) => `${Number(v).toFixed(1)} ha`,
 	minutes: (v: unknown) => `${Math.round(Number(v))} min`,

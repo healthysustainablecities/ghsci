@@ -1,4 +1,5 @@
 import createClient from 'openapi-fetch';
+import { getLocale } from '#lib/paraglide/runtime.js';
 import type { paths } from './schema';
 import { isAuthPath, loginUrl } from '#lib/nav/authPaths.js';
 
@@ -57,7 +58,13 @@ function applyAuthPolicy(response: Response, requestUrl: string | URL): Response
 	return response;
 }
 
+// Every request says which language the app is in, so the server answers in it
+// (indicator names, errors) and can pick documents' language.
 api.use({
+	onRequest({ request }) {
+		request.headers.set('Accept-Language', getLocale());
+		return request;
+	},
 	onResponse({ response, request }) {
 		return applyAuthPolicy(response, request.url);
 	}
@@ -67,7 +74,9 @@ api.use({
  *  (currently framed binary indicator columns). Session cookies still ride on
  *  native fetch; this wrapper gives those requests the exact same 401 policy. */
 export async function apiFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
-	const response = await fetch(input, init);
+	const headers = new Headers(init?.headers);
+	headers.set('Accept-Language', getLocale());
+	const response = await fetch(input, { ...init, headers });
 	const requestUrl = input instanceof Request ? input.url : input;
 	return applyAuthPolicy(response, requestUrl);
 }

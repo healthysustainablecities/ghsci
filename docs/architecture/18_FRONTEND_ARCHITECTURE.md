@@ -132,7 +132,7 @@ The web app authors **one current project at a time**. `projectStore` is a runes
 Light / dark / system, default system, implemented in `src/lib/stores/theme.svelte.ts` (key `ghsci_theme`). Three decisions worth not re-deriving:
 
 - **The pre-paint guard is an external script, `static/theme.js`, and must stay external.** The CSP is `script-src 'self'` in hash mode, and SvelteKit hashes only its own bootstrap — an inline no-flash script in `app.html` is blocked. A CI smoke check (`test -f build/theme.js`) pins it into the build, because if it vanished the SPA fallback would answer `/theme.js` with the HTML shell and `nosniff` would refuse to run it: no error, just a white flash for every dark-mode user. Note the script is injected *before* SvelteKit's CSP `<meta>`, so the meta never governs it. Its gates are that build check and the deterministic e2e tier, which runs in CI on the production build with the meta CSP enforced.
-- **The theme is device-level, not account data.** It is deliberately absent from `resetAll`'s `PERSISTED_KEYS` and survives sign-out, the same standing as Paraglide's `PARAGLIDE_LOCALE` as a cache. Server-side per-user sync is an explicit non-goal, with one exception: the app language is saved to the account too (`auth_user.ui_language`, `PATCH /api/v1/auth/me/preferences`), because generated documents and other devices need it; the browser copy only paints the first screen.
+- **The theme is device-level, not account data.** It is deliberately absent from `resetAll`'s `PERSISTED_KEYS` and survives sign-out, the same standing as the language choice `ghsci_ui_language`. Server-side per-user sync is an explicit non-goal, with one exception: the app language is saved to the account too (`auth_user.ui_language`, `PATCH /api/v1/auth/me/preferences`), because generated documents and other devices need it; the browser copy only paints the first screen.
 - **`static/` is not hashed**, so an updated `theme.js` sits behind Starlette's ETag/heuristic freshness for a window after deploy. Accepted: the file's contract (key, values, `system` fallback) is stable, so a stale copy paired with a new build still resolves sanely.
 
 Surfaces that can't read the CSS tokens take the resolved theme explicitly: the MapLibre basemap (`defaultBasemapStyleFor`), the map data-layer paint builders (a `theme` parameter — the paint modules stay Svelte-free so their unit tests run in the node project), CodeMirror (a `Compartment` swap), and svelte-sonner (which gets `resolved`, never `"system"`).
@@ -308,6 +308,15 @@ browser). `GET /api/v1/catalog/languages` serves the ones a user may choose,
 each named in its own language. The server matches an `Accept-Language` header
 with `ghsci.i18n.languages.negotiate`: likely subtags, then CLDR parents, so
 `es-MX` finds `es-419` and `zh-TW` finds `zh-Hant`.
+
+The app picks its language in this order (`#lib/i18n/locale.ts`, two custom
+Paraglide strategies): the user's choice (`ghsci_ui_language` on the device,
+adopted from the account by `authStore`), then the browser's languages matched
+against the **released** ones only, then English. Neither strategy stores what
+it resolved, so "follow the browser" stays live instead of freezing into a
+choice on the first visit. The build inlines `languages.json` and refuses one
+that disagrees with `project.inlang/settings.json`. Every API request carries
+`Accept-Language` with the app's language.
 
 ## Accessibility
 

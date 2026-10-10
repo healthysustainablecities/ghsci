@@ -117,7 +117,7 @@ export class ThemeStore {
 		// Multi-tab sync. Order matters: `key === null` (another tab called
 		// clear()) must be handled BEFORE the key filter would swallow it, and
 		// every other key must be ignored — without that guard an unrelated write
-		// (ghsci_map_prefs, PARAGLIDE_LOCALE, …) would fall through and silently
+		// (ghsci_map_prefs, ghsci_ui_language, …) would fall through and silently
 		// reset an explicit theme choice. Never writes back.
 		const onStorage = (e: StorageEvent): void => {
 			if (e.storageArea && e.storageArea !== localStorage) return;

@@ -5,6 +5,7 @@ import { paraglideVitePlugin } from '@inlang/paraglide-js';
 import { playwright } from '@vitest/browser-playwright';
 import devtoolsJson from 'vite-plugin-devtools-json';
 import { defineConfig } from 'vitest/config';
+import { readFileSync } from 'node:fs';
 
 // 127.0.0.1, NOT localhost: `make dev` starts uvicorn on --host 127.0.0.1, and Node
 // resolves `localhost` to ::1 first. Any unrelated process on [::1]:8000 — a container
@@ -12,17 +13,37 @@ import { defineConfig } from 'vitest/config';
 // reads THAT server's database while your own API answers on IPv4, unused.
 const apiProxyTarget = process.env.GHSCI_API_PROXY_TARGET ?? 'http://127.0.0.1:8000';
 
+// The app's languages and their review status: ONE list, the server's
+// (`src/ghsci/i18n/languages.json`), inlined as `__UI_LANGUAGES__`. Read here
+// rather than imported, because Vite's dev server does not serve files outside
+// this project. The build refuses a language list that disagrees with the
+// message catalogue (`project.inlang/settings.json`).
+const uiLanguages: { tag: string; status: string }[] = JSON.parse(
+	readFileSync(new URL('../src/ghsci/i18n/languages.json', import.meta.url), 'utf-8')
+);
+const catalogueLocales: string[] = JSON.parse(
+	readFileSync(new URL('./project.inlang/settings.json', import.meta.url), 'utf-8')
+).locales;
+if (uiLanguages.map((l) => l.tag).join() !== catalogueLocales.join()) {
+	throw new Error(
+		`languages.json (${uiLanguages.map((l) => l.tag)}) and project.inlang locales (${catalogueLocales}) must list the same languages in the same order`
+	);
+}
+
 export default defineConfig({
+	define: { __UI_LANGUAGES__: JSON.stringify(uiLanguages) },
 	plugins: [
-		// i18n: compile inlang messages → #lib/paraglide on dev/build. Locale is
-		// resolved client-side (localStorage → cookie → baseLocale) — no URL
-		// strategy and no server reroute hook, which a client-only SPA (ssr=false)
-		// could not run anyway. Add a 2nd locale by dropping messages/<locale>.json
-		// and listing it in project.inlang/settings.json.
+		// i18n: compile inlang messages → #lib/paraglide on dev/build. The locale is
+		// resolved client-side: the user's choice, then the browser's languages
+		// matched against the released ones, then English (`#lib/i18n/locale.ts`
+		// defines the two custom strategies). No URL strategy and no server reroute
+		// hook, which a client-only SPA (ssr=false) could not run anyway. A new
+		// language is its messages/<locale>.json plus an entry in both
+		// project.inlang/settings.json and languages.json.
 		paraglideVitePlugin({
 			project: './project.inlang',
 			outdir: './src/lib/paraglide',
-			strategy: ['localStorage', 'cookie', 'baseLocale']
+			strategy: ['custom-choice', 'custom-browser', 'baseLocale']
 		}),
 		tailwindcss(),
 		sveltekit({

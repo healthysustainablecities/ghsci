@@ -18,6 +18,7 @@
 	import LayerSymbol from './LayerSymbol.svelte';
 	import LayerStyleMenu from './LayerStyleMenu.svelte';
 	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
+	import { formatNumber } from '#lib/utils.js';
 
 	type VisibleLayer = LayerManifestEntry & { visible: boolean };
 
@@ -94,7 +95,7 @@
 							<span class="text-foreground min-w-0 truncate font-medium leading-5">{label}</span>
 						</span>
 						<span class="text-muted-foreground shrink-0 font-mono text-xs tabular-nums">
-							{layer.count.toLocaleString()}
+							{formatNumber(layer.count)}
 						</span>
 						<!-- Always rendered, only revealed on hover/focus: reserving the slot is what
 							 keeps the count column from moving, and keeping it focusable is what keeps

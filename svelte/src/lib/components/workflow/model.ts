@@ -2,6 +2,7 @@
 // #lib/components/ui/status-pill; this module owns only the view types and the
 // one rule for WHICH axis a phase row is showing.
 import type { Component } from 'svelte';
+import { getLocale } from '#lib/paraglide/runtime.js';
 import {
 	type Condition,
 	freshnessLabel,
@@ -252,7 +253,7 @@ export function runTimes(run: Timed): string | undefined {
 	const clock = (value: string | null | undefined): string | null => {
 		if (!value) return null;
 		const parsed = new Date(value);
-		return Number.isNaN(parsed.getTime()) ? null : parsed.toLocaleTimeString();
+		return Number.isNaN(parsed.getTime()) ? null : parsed.toLocaleTimeString(getLocale());
 	};
 	const started = clock(run.startedAt);
 	if (!started) return undefined;

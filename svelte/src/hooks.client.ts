@@ -1,4 +1,8 @@
 import type { HandleClientError } from '@sveltejs/kit/hooks';
+import { registerLocaleStrategies } from '#lib/i18n/locale.js';
+
+// Before anything renders a message: how the app picks its language.
+registerLocaleStrategies();
 
 // SvelteKit 3 hands every <svelte:boundary> the App.Error this returns, not the
 // thrown value, and without a hook that is a bare "Internal Error". Keep the
