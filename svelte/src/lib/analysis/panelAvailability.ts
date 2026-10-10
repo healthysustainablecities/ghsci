@@ -8,7 +8,9 @@ export const panelAvailability = {
 		workspace.indicatorProgress !== null || workspace.metrics.length > 0,
 	layers: (workspace: AnalysisWorkspace) => workspace.layers.length > 0,
 	download: (workspace: AnalysisWorkspace) =>
-		workspace.metrics.length > 0 || workspace.layers.length > 0
+		workspace.metrics.length > 0 ||
+		workspace.layers.length > 0 ||
+		workspace.reports.items.length > 0
 };
 
 export function hasAvailablePanel(workspace: AnalysisWorkspace): boolean {

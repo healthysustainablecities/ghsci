@@ -13,8 +13,10 @@ Each rendering is recorded through the `report_run` port (both editions:
 `0008_reports.sql`'s tables). The `report_generation` workflow phase renders
 them (`phase.py`; see "Triggering reports"), the workspace lists them and
 `GET /api/v1/projects/{id}/reports/{report_run_id}` downloads one (see
-"Downloading reports"). The UI is not built yet. Nor are the `@report`
-decorator, the report registry and report catalog-sync described below. Treat the code references below as the intended
+"Downloading reports"); the Analysis page's Download tool offers one link per
+language and, when the report is out of date, missing or failed, makes it again
+(the report step alone). Not built: the `@report` decorator, the report
+registry and report catalog-sync described below. Treat the code references below as the intended
 layout, not current files.
 
 **The city card** (`card.py`, `templates/card/`) is the one other Typst
@@ -292,7 +294,7 @@ OpenLineage `START` and terminal events like the other phases.
 own verdict (current, stale, running, failed, or missing with
 `missing_report`). It is not part of `overall_status`, which describes the map
 and the results: a report out of date is updated from the report itself
-(target `report_generation`, which runs only the stale phases). The workspace
+(the Download tool's "Update report": the report step alone). The workspace
 manifest's `reports` lists the current publication's renderings, one per
 language (`report_id`, `language`, `download_url`), read from its tasks in the
 control plane, so the list survives a run holding the project database and is

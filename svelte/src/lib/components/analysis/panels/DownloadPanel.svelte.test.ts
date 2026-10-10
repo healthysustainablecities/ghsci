@@ -14,8 +14,19 @@ const workspace = {
 	indicatorProgress: null,
 	upcomingTopics: [],
 	selectFamily: () => {},
-	layers: [{ type_slug: 'network', name: 'Street network', count: 37559 } as VisibleLayer]
+	layers: [{ type_slug: 'network', name: 'Street network', count: 37559 } as VisibleLayer],
+	reports: { status: 'absent', items: [] } as AnalysisWorkspace['reports'],
+	updateReport: () => {}
 } satisfies AnalysisWorkspace;
+
+const report = (language: string) => ({
+	report_id: `run-${language}`,
+	name: 'Spatial indicators for healthy and sustainable cities',
+	language,
+	format: 'pdf',
+	download_url: `/api/v1/projects/p1/reports/run-${language}`,
+	completed_at: '2026-10-10T12:00:00Z'
+});
 
 test('downloads the ticked layers, one file each, in the chosen format', async () => {
 	const clicked: string[] = [];
@@ -47,4 +58,49 @@ test('nothing ticked, nothing to download', async () => {
 		workspace: { ...workspace, selectedFamilyKey: null }
 	});
 	await expect.element(screen.getByRole('button', { name: 'Download 0 layers' })).toBeDisabled();
+});
+
+test('the report is a download link per language', async () => {
+	const screen = await render(DownloadPanel, {
+		workspace: {
+			...workspace,
+			reports: { status: 'available', items: [report('en'), report('es')] }
+		}
+	});
+
+	const english = screen.getByRole('link', { name: /English/ });
+	await expect.element(english).toHaveAttribute('href', '/api/v1/projects/p1/reports/run-en');
+	await expect.element(english).toHaveAttribute('download');
+	await expect.element(screen.getByRole('link', { name: /Spanish/ })).toBeVisible();
+	await expect
+		.element(screen.getByRole('button', { name: 'Update report' }))
+		.not.toBeInTheDocument();
+});
+
+test('an out-of-date report keeps its links and offers an update', async () => {
+	const updateReport = vi.fn();
+	const screen = await render(DownloadPanel, {
+		workspace: { ...workspace, reports: { status: 'stale', items: [report('en')] }, updateReport }
+	});
+
+	await expect.element(screen.getByRole('link', { name: /English/ })).toBeVisible();
+	await expect.element(screen.getByText(/Out of date/)).toBeVisible();
+	await screen.getByRole('button', { name: 'Update report' }).click();
+	expect(updateReport).toHaveBeenCalledOnce();
+});
+
+test('results without a report offer to make one', async () => {
+	const screen = await render(DownloadPanel, { workspace });
+
+	await expect.element(screen.getByText('Not made yet.')).toBeVisible();
+	await expect.element(screen.getByRole('button', { name: 'Make the report' })).toBeVisible();
+});
+
+test('a report being made offers nothing to click', async () => {
+	const screen = await render(DownloadPanel, {
+		workspace: { ...workspace, reports: { status: 'updating', items: [] } }
+	});
+
+	await expect.element(screen.getByText('Being made…')).toBeVisible();
+	await expect.element(screen.getByRole('button', { name: /report/ })).not.toBeInTheDocument();
 });

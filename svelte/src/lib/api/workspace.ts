@@ -9,6 +9,7 @@ import type { components } from '#lib/api/schema.js';
 export type ProjectWorkspaceManifest = components['schemas']['ProjectWorkspaceManifest'];
 export type ArtifactStatus = components['schemas']['WorkspaceLayerArtifacts']['status'];
 export type WorkspaceIndicatorDescriptor = components['schemas']['WorkspaceIndicatorDescriptor'];
+export type WorkspaceReports = components['schemas']['WorkspaceReportArtifacts'];
 
 /** The lightweight project capability boundary. Detailed artifact queries are
  * enabled by this manifest rather than probed independently by every route. */

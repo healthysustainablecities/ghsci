@@ -1,10 +1,11 @@
 <script lang="ts">
-	// Panel: take results away. Tick indicators and input layers, choose a format,
-	// download — one file per layer, served by the export endpoints as attachments,
-	// so plain same-origin links do the work and nothing is buffered here.
+	// Panel: take results away. The report, one PDF per language, is a plain link
+	// each. Below it, tick indicators and input layers, choose a format, download —
+	// one file per layer, served by the export endpoints as attachments, so plain
+	// same-origin links do the work and nothing is buffered here.
 	import { untrack } from 'svelte';
 	import { SvelteSet } from 'svelte/reactivity';
-	import { Download } from '@lucide/svelte';
+	import { Download, FileText } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
 	import * as RadioGroup from '#lib/components/ui/radio-group/index.js';
@@ -33,6 +34,27 @@
 			.map((layer) => `/api/v1/projects/${workspace.projectId}/layers/${layer.type_slug}/export`)
 	]);
 
+	const languages = new Intl.DisplayNames(['en'], { type: 'language' });
+	function languageName(tag: string): string {
+		try {
+			return languages.of(tag) ?? tag;
+		} catch {
+			return tag; // not a well-formed tag
+		}
+	}
+	// What the report section says, and offers, when the PDFs are not current.
+	const reportNote = $derived.by(() => {
+		const status = workspace.reports.status;
+		if (status === 'stale')
+			return { text: 'Out of date: a setting changed since it was made.', action: 'Update report' };
+		if (status === 'failed')
+			return { text: 'The last attempt to make it stopped.', action: 'Try again' };
+		if (status === 'updating') return { text: 'Being made…', action: null };
+		if (status === 'absent' && workspace.metrics.length)
+			return { text: 'Not made yet.', action: 'Make the report' };
+		return null;
+	});
+
 	function toggle(set: SvelteSet<string>, key: string, on: boolean): void {
 		if (on) set.add(key);
 		else set.delete(key);
@@ -59,6 +81,37 @@
 {/snippet}
 
 <div class="min-w-0 space-y-3" data-testid="download-panel">
+	{#if workspace.reports.items.length || reportNote}
+		<section class="space-y-1">
+			{@render heading('Report')}
+			<ul>
+				{#each workspace.reports.items as report (report.report_id)}
+					<li>
+						<a
+							href={report.download_url}
+							download
+							class="hover:bg-accent flex items-center gap-3 rounded-md px-1.5 py-1.5 text-sm"
+						>
+							<FileText class="text-muted-foreground size-4 shrink-0" aria-hidden="true" />
+							<span class="min-w-0 flex-1 truncate">{languageName(report.language)}</span>
+							<span class="text-muted-foreground shrink-0 text-xs">PDF</span>
+						</a>
+					</li>
+				{/each}
+			</ul>
+			{#if reportNote}
+				<div class="flex items-center gap-2 px-1">
+					<p class="text-muted-foreground flex-1 text-[11px]">{reportNote.text}</p>
+					{#if reportNote.action}
+						<Button variant="outline" size="sm" onclick={() => workspace.updateReport()}>
+							{reportNote.action}
+						</Button>
+					{/if}
+				</div>
+			{/if}
+		</section>
+	{/if}
+
 	{#if workspace.metrics.length}
 		<section class="space-y-1">
 			{@render heading('Indicators')}
