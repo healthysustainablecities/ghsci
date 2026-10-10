@@ -35,6 +35,7 @@ from ghsci.indicators.idl import (
     IndicatorResultInput,
     ObservationInput,
 )
+from ghsci.indicators.methodology import MethodologyPolicy
 from ghsci.indicators.registry import IndicatorRegistry
 from ghsci.performance import current_task_performance
 from ghsci.storage.ids import ScenarioId
@@ -253,6 +254,12 @@ def consumed_weight_aliases(spec: IndicatorSpec) -> set[str]:
     return skip
 
 
+def _keeps_null_weights(policy: MethodologyPolicy | None) -> bool:
+    """Whether a cell with no value still counts in a weighted mean's denominator
+    (legacy GHSCI's ``pop_est.sum()``), by the run's methodology."""
+    return policy is not None and policy.regional_mean_missing_cells == "count_weight"
+
+
 class InputResolver:
     """Resolve declared inputs through repository ports. Stateless across calls
     except for the optional run-scoped read cache; the worker owns one per run.
@@ -298,6 +305,7 @@ class InputResolver:
         scenario_id: ScenarioId | None,
         network_mode: str | None = None,
         unavailable_upstreams: set[str] | None = None,
+        policy: MethodologyPolicy | None = None,
     ) -> dict[str, _ResolvedInput]:
         """Resolve every declared input through the project backend's repository
         ports.
@@ -319,6 +327,10 @@ class InputResolver:
         unavailable *required* dependency raises (the planner/skip-cascade should
         have prevented scheduling — consuming a frozen prior result would
         silently mix data epochs).
+
+        ``policy`` is the run's methodology. The one thing it changes here is how a
+        ``weighted_mean`` weighs its cells (``population_border_cells``,
+        ``regional_mean_missing_cells``); ``None`` is the default methodology.
         """
         unavailable = unavailable_upstreams or set()
         weight_alias_skip = consumed_weight_aliases(spec)
@@ -345,6 +357,7 @@ class InputResolver:
                     scenario_id=scenario_id,
                     network_mode=network_mode,
                     unavailable=unavailable,
+                    policy=policy,
                 )
             else:
                 raise IndicatorWorkerError(
@@ -682,6 +695,7 @@ class InputResolver:
         scenario_id: ScenarioId | None,
         network_mode: str | None,
         unavailable: set[str],
+        policy: MethodologyPolicy | None = None,
     ) -> _ResolvedInput:
         """Another indicator's current succeeded result_set (composites)."""
         if input_obj.dependency_indicator_slug in unavailable:
@@ -749,6 +763,7 @@ class InputResolver:
                 upstream_rs=upstream_rs,
                 child_type_slug=child_type_slug,
                 scenario_id=scenario_id,
+                policy=policy,
             )
         # SQL-pushdown fast path (Slice 2): when the input declares both
         # ``grouped_by`` AND ``aggregation``, skip the full row
@@ -774,13 +789,16 @@ class InputResolver:
                 # ObservationInput named via weight_input; the coverage multiplier,
                 # when declared, from a sibling FeatureAttributeInput.
                 weight_key, weight_type = self._weight_source(spec, alias, input_obj)
-                multiplier_key = self._multiplier_source(spec, alias, input_obj)
+                multiplier_key = self._multiplier_source(
+                    spec, alias, input_obj, policy=policy
+                )
                 agg_map = self._backend.indicator_result.aggregate_weighted_by_parent(
                     upstream_rs.id,
                     parent_type_slug=input_obj.grouped_by,
                     weight_attribute_key=weight_key,
                     weight_feature_type_slug=weight_type,
                     weight_multiplier_feature_attribute=multiplier_key,
+                    keep_null_weights=_keeps_null_weights(policy),
                 )
                 database_digests["weights"] = self._cached(
                     ("digest_obs_rows", weight_key, weight_type),
@@ -844,6 +862,7 @@ class InputResolver:
                 input_obj=input_obj,
                 value_grouped=value_grouped,
                 scenario_id=scenario_id,
+                policy=policy,
             )
             return _ResolvedInput(
                 data=agg_data,
@@ -903,6 +922,7 @@ class InputResolver:
         upstream_rs: Any,
         child_type_slug: str,
         scenario_id: ScenarioId | None,
+        policy: MethodologyPolicy | None = None,
     ) -> _ResolvedInput:
         """Serve an ``IndicatorResultInput`` whose upstream kept no rows.
 
@@ -1008,6 +1028,7 @@ class InputResolver:
                 input_obj=input_obj,
                 value_grouped=value_grouped,
                 scenario_id=scenario_id,
+                policy=policy,
             )
             return _ResolvedInput(
                 data=agg_data,
@@ -1109,15 +1130,24 @@ class InputResolver:
         return weight_obs.attribute_key, weight_obs.feature_type_slug
 
     def _multiplier_source(
-        self, spec: IndicatorSpec, alias: str, input_obj: IndicatorResultInput
+        self,
+        spec: IndicatorSpec,
+        alias: str,
+        input_obj: IndicatorResultInput,
+        *,
+        policy: MethodologyPolicy | None = None,
     ) -> str | None:
         """The ``attributes_json`` key of the sibling ``FeatureAttributeInput`` scaling
-        the weight, or ``None`` when no multiplier is declared.
+        the weight, or ``None`` when no multiplier is declared, or when the methodology
+        counts a border cell whole (``population_border_cells="whole"``): legacy GHSCI
+        weighs a cell by all its people, not by the share inside the region.
 
         The decorator already enforces this contract at authoring time; the re-check
         exists so a hand-built spec that bypassed ``@indicator`` fails with a worker
         error rather than an ``AttributeError`` deep in the pushdown."""
         if input_obj.weight_multiplier_input is None:
+            return None
+        if policy is not None and policy.population_border_cells == "whole":
             return None
         multiplier = spec.inputs.get(input_obj.weight_multiplier_input)
         if multiplier is None or not isinstance(multiplier, FeatureAttributeInput):
@@ -1136,6 +1166,7 @@ class InputResolver:
         input_obj: IndicatorResultInput,
         value_grouped: dict[Any, list[Any]],
         scenario_id: ScenarioId | None,
+        policy: MethodologyPolicy | None = None,
     ) -> tuple[dict[Any, float], list[Any], dict[Any, float | None]]:
         """Collapse ``dict[parent, list[row]]`` to ``dict[parent, float]`` for
         the scenario path, reusing the same aggregation kernels the Family-4/5
@@ -1159,7 +1190,9 @@ class InputResolver:
 
         if input_obj.aggregation == "weighted_mean":
             weight_key, weight_type = self._weight_source(spec, alias, input_obj)
-            multiplier_key = self._multiplier_source(spec, alias, input_obj)
+            multiplier_key = self._multiplier_source(
+                spec, alias, input_obj, policy=policy
+            )
             weight_rows = self._cached(
                 ("obs_rows", weight_key, weight_type, str(scenario_id)),
                 lambda: self._backend.observation.list_current_observations(
@@ -1192,6 +1225,7 @@ class InputResolver:
                         weight_grouped,
                         None if multiplier_key is None else multipliers,
                         multiplier_attribute_key=multiplier_key or "",
+                        keep_null_weights=_keeps_null_weights(policy),
                     )
                 },
                 weight_rows,

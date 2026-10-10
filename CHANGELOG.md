@@ -226,6 +226,12 @@ Add the line on the day the build ships, not later.
   city's; it still counts in the area's population, as in legacy. In Las Palmas 12 squares
   that legacy leaves out no longer carry figures, and the access and walkability map layers
   have exactly legacy's 3,068 squares, no more and no fewer.
+  Its fifteenth rule: the city's figures (the share of people near a shop or a stop, the
+  walkability and density averages) weigh each map square by everyone who lives in it, as in
+  legacy GHSCI, not by the part of them inside the study area, and a square with no figure
+  keeps its people in the total. Las Palmas: the convenience, bus-stop and any-transit shares
+  equal legacy's to 14 decimals (0.07 to 0.26 points off before); the others are within 0.07
+  points, which is the squares' own figures.
   The grid chosen in Settings › Aggregation decides the version. Existing projects are
   unchanged; a project on it rebuilds its street network and population grid on its next run.
 

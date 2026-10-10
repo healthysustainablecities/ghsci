@@ -699,3 +699,149 @@ def test_baseline_sql_and_scenario_python_agree_exactly(project_backend: Any) ->
     assert set(sql_out) == set(python_out)
     for parent_id, sql_value in sql_out.items():
         assert sql_value == pytest.approx(python_out[parent_id], rel=1e-12)
+
+
+# ---------------------------------------------------------------------------
+# keep_null_weights: legacy GHSCI's denominator
+# ---------------------------------------------------------------------------
+
+
+def _seed_valued_and_valueless(
+    pb: Any, values: list[float | None], weights: list[float | None]
+) -> tuple[Any, list[Any], list[Any]]:
+    rs, parents, child_ids = _seed_containment(
+        pb, child_attributes=[{_OVERLAP: 1.0}] * 4
+    )
+    pb.indicator_result.write_indicator_results(
+        rs.id, _result_rows(rs.id, child_ids, values)
+    )
+    pb.indicator_result.complete_result_set(
+        rs.id, status="succeeded", completed_at=_NOW
+    )
+    _seed_weight_observations(pb, child_ids, weights)
+    return rs, parents, child_ids
+
+
+def _weighted(pb: Any, rs: Any, **kwargs: Any) -> dict[Any, float]:
+    return pb.indicator_result.aggregate_weighted_by_parent(
+        rs.id,
+        parent_type_slug="grid_cell",
+        weight_attribute_key="population_total",
+        weight_feature_type_slug="sample_point",
+        **kwargs,
+    )
+
+
+@pytest.mark.contract
+def test_a_valueless_child_counts_in_the_denominator_only_when_asked(
+    project_backend: Any,
+) -> None:
+    """Legacy: ``(pop_est * value).sum() / pop_est.sum()``. Child 1 has 900 people and no
+    value: left out (the default) the mean is 0.2·100/100 = 0.2; kept in the denominator,
+    0.2·100/(100 + 900) = 0.02. The other parent has no valueless child and is the same."""
+    pb = project_backend
+    rs, parents, _ = _seed_valued_and_valueless(
+        pb, [0.2, None, 0.6, 0.8], [100.0, 900.0, 100.0, 100.0]
+    )
+    left_out = _weighted(pb, rs)
+    kept = _weighted(pb, rs, keep_null_weights=True)
+    assert left_out[parents[0].id] == pytest.approx(0.2)
+    assert kept[parents[0].id] == pytest.approx(0.02)
+    assert left_out[parents[1].id] == kept[parents[1].id] == pytest.approx(0.7)
+
+
+@pytest.mark.contract
+def test_a_parent_whose_children_all_lack_a_value_has_no_row_either_way(
+    project_backend: Any,
+) -> None:
+    """Legacy: an all-NaN column gives NaN, not zero."""
+    pb = project_backend
+    rs, parents, _ = _seed_valued_and_valueless(
+        pb, [None, None, 0.6, 0.8], [100.0, 900.0, 100.0, 100.0]
+    )
+    for keep in (False, True):
+        out = _weighted(pb, rs, keep_null_weights=keep)
+        assert parents[0].id not in out
+        assert out[parents[1].id] == pytest.approx(0.7)
+
+
+@pytest.mark.contract
+def test_a_valueless_child_with_no_population_raises_only_when_it_counts(
+    project_backend: Any,
+) -> None:
+    """Kept in the denominator, a child is a participant like any other: its missing
+    population is an error, not a zero."""
+    pb = project_backend
+    rs, _, child_ids = _seed_containment(pb, child_attributes=[{_OVERLAP: 1.0}] * 4)
+    pb.indicator_result.write_indicator_results(
+        rs.id, _result_rows(rs.id, child_ids, [0.2, None, 0.6, 0.8])
+    )
+    pb.indicator_result.complete_result_set(
+        rs.id, status="succeeded", completed_at=_NOW
+    )
+    _seed_weight_observations(
+        pb, [child_ids[0], child_ids[2], child_ids[3]], [100.0, 100.0, 100.0]
+    )
+    assert _weighted(pb, rs)  # the valueless child is nobody's business
+    with pytest.raises(PreconditionFailedError, match="no population observation"):
+        _weighted(pb, rs, keep_null_weights=True)
+
+
+@pytest.mark.contract
+def test_whole_weights_are_the_plain_sum_with_no_multiplier(
+    project_backend: Any,
+) -> None:
+    """Legacy weighs a cell by all its people: no multiplier, whatever the cell's share."""
+    pb = project_backend
+    rs, parents, child_ids = _seed_containment(
+        pb, child_attributes=[{_OVERLAP: m} for m in (1.0, 0.25, 0.6, 1.0)]
+    )
+    pb.indicator_result.write_indicator_results(
+        rs.id, _result_rows(rs.id, child_ids, [0.2, 0.4, 0.6, 0.8])
+    )
+    pb.indicator_result.complete_result_set(
+        rs.id, status="succeeded", completed_at=_NOW
+    )
+    _seed_weight_observations(pb, child_ids, [100.0, 300.0, 250.0, 50.0])
+    whole = _weighted(pb, rs)
+    shared = _weighted(pb, rs, weight_multiplier_feature_attribute=_OVERLAP)
+    assert whole[parents[0].id] == pytest.approx((0.2 * 100 + 0.4 * 300) / 400)
+    assert shared[parents[0].id] == pytest.approx((0.2 * 100 + 0.4 * 75) / 175)
+
+
+@pytest.mark.contract
+def test_baseline_sql_and_scenario_python_agree_exactly_with_valueless_children(
+    project_backend: Any,
+) -> None:
+    from ghsci.indicators.builtins._kernels import grouped_population_weighted_mean
+
+    pb = project_backend
+    values: list[float | None] = [0.2, None, 0.6, float("nan")]
+    weights = [100.0, 900.0, 250.0, 50.0]
+    rs, parents, child_ids = _seed_valued_and_valueless(pb, values, weights)
+    sql_out = _weighted(pb, rs, keep_null_weights=True)
+
+    class _Row:
+        def __init__(self, fid: Any, v: float | None) -> None:
+            self.feature_id = fid
+            self.value_numeric = v
+
+    grouped_values = {
+        parents[0].id: [_Row(child_ids[i], values[i]) for i in (0, 1)],
+        parents[1].id: [_Row(child_ids[i], values[i]) for i in (2, 3)],
+    }
+    grouped_weights = {
+        parents[0].id: [_Row(child_ids[i], weights[i]) for i in (0, 1)],
+        parents[1].id: [_Row(child_ids[i], weights[i]) for i in (2, 3)],
+    }
+    python_out = {
+        row.feature_id: row.value
+        for row in grouped_population_weighted_mean(
+            grouped_values, grouped_weights, None, keep_null_weights=True
+        )
+    }
+    assert set(sql_out) == set(python_out) == {parents[0].id, parents[1].id}
+    for parent_id, sql_value in sql_out.items():
+        assert sql_value == pytest.approx(python_out[parent_id], rel=1e-12)
+    assert sql_out[parents[0].id] == pytest.approx(0.02)
+    assert sql_out[parents[1].id] == pytest.approx(0.6 * 250 / 300)

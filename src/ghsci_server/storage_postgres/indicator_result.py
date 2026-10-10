@@ -1148,6 +1148,7 @@ class PostgresIndicatorResultRepository:
         weight_attribute_key: str,
         weight_feature_type_slug: str,
         weight_multiplier_feature_attribute: str | None = None,
+        keep_null_weights: bool = False,
         relationship_kind: str = "spatial_containment",
         scenario_id: Any = None,
     ) -> dict[Any, float]:
@@ -1187,6 +1188,11 @@ class PostgresIndicatorResultRepository:
             if weight_multiplier_feature_attribute is not None
             else []
         )
+        # ``keep_null_weights`` (legacy's denominator): a child with no value stays in
+        # the participating set, flagged, so its weight reaches the denominator and
+        # its numerator term is left out. Off, the set is the valued children only,
+        # and the statement is what it always was.
+        has_value = f"ir.value_numeric IS NOT NULL AND {_FINITE}"
         invalid = (
             "weight IS NULL "
             "OR NOT (weight > '-Infinity'::float8 AND weight < 'Infinity'::float8) "
@@ -1208,7 +1214,12 @@ class PostgresIndicatorResultRepository:
                 "  SELECT ir.feature_id AS child_id, "
                 "         fr.parent_feature_id AS parent_id, "
                 "         ir.value_numeric AS value, "
-                "         obs.value_numeric AS weight, "
+                + (
+                    f"         ({has_value}) AS has_value, "
+                    if keep_null_weights
+                    else ""
+                )
+                + "         obs.value_numeric AS weight, "
                 f"        {multiplier_expr} AS multiplier "
                 "  FROM indicator_result ir "
                 "  JOIN feature child "
@@ -1226,9 +1237,8 @@ class PostgresIndicatorResultRepository:
                 "   AND obs.feature_id = ir.feature_id "
                 "   AND obs.attribute_key = %s AND obs.is_current "
                 "  WHERE ir.project_id = %s AND ir.result_set_id = %s "
-                "    AND ir.value_numeric IS NOT NULL "
-                f"    AND {_FINITE} "
-                "    AND fr.is_current AND fr.scenario_id IS NULL "
+                + ("" if keep_null_weights else f"    AND {has_value} ")
+                + "    AND fr.is_current AND fr.scenario_id IS NULL "
                 "    AND fr.relationship_kind = %s "
                 "    AND parent.is_current AND parent.type_slug = %s "
                 ") "
@@ -1236,8 +1246,13 @@ class PostgresIndicatorResultRepository:
                 # the planner presort the input that way; stating it keeps the
                 # sums deterministic whatever plan the planner picks.
                 "SELECT parent_id, "
-                "       SUM(value * weight * multiplier ORDER BY child_id) "
-                "       / NULLIF(SUM(weight * multiplier ORDER BY child_id), 0) "
+                + (
+                    "       SUM(CASE WHEN has_value THEN value * weight * multiplier END "
+                    "ORDER BY child_id) "
+                    if keep_null_weights
+                    else "       SUM(value * weight * multiplier ORDER BY child_id) "
+                )
+                + "       / NULLIF(SUM(weight * multiplier ORDER BY child_id), 0) "
                 "         AS weighted_mean, "
                 "       (array_agg(child_id ORDER BY child_id) "
                 f"        FILTER (WHERE {invalid}))[1] AS invalid_child_id, "
