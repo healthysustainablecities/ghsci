@@ -21,7 +21,12 @@ from ghsci.api import create_app
 from ghsci.orchestration import FileLineageEmitter, InMemoryLineageEmitter
 from ghsci.testing import make_project_config
 from tests._support.duckdb_backend import duckdb_backend
-from tests.e2e.conftest import run_workflow, seed_draft, workflow_config
+from tests.e2e.conftest import phase_of, run_workflow, seed_draft, workflow_config
+from tests.e2e.test_indicator_run_endpoint import (
+    _INDICATORS,
+    _ingest,
+    _seed_population_observations,
+)
 
 
 def _emitted(tmp_path: Path) -> list[dict]:
@@ -94,6 +99,30 @@ def test_a_workflow_phase_emits_start_then_complete_lineage(
     assert start["run"]["facets"]["ghsci_apply"]["project_id"] == pid
     assert start["job"]["namespace"] == "ghsci"
     assert start["job"]["name"] == f"data_preparation.{pid}"
+
+
+@pytest.mark.e2e
+def test_an_indicator_phase_emits_lineage_under_its_own_job(
+    workflow_client: TestClient, tmp_path: Path, stub_apply_chain: Any
+) -> None:
+    """Indicator computation runs through the same orchestrator as data
+    preparation, and its events used to carry that phase's job name."""
+    pid = str(uuid4())
+    _ingest(workflow_client, pid, tmp_path)
+    _seed_population_observations(workflow_client, pid, stub_apply_chain)
+
+    state = run_workflow(workflow_client, pid, **_INDICATORS)
+
+    assert state["status"] == "succeeded", state
+    phase_id = phase_of(state, "indicator_computation")["id"]
+    assert [
+        (e["eventType"], e["job"]["name"])
+        for e in _emitted(tmp_path)
+        if e["run"]["runId"] == phase_id
+    ] == [
+        ("START", f"indicator_computation.{pid}"),
+        ("COMPLETE", f"indicator_computation.{pid}"),
+    ]
 
 
 @pytest.mark.e2e
