@@ -56,7 +56,7 @@ def test_uploaded_report_files_are_tracked_as_config_paths() -> None:
     """Ownership transfer and the uploads cutover move every file a config names."""
     config = las_palmas_template().model_dump(mode="json")
     paths = {value for _, _, value in iter_config_paths(config["reporting"])}
-    assert len(paths) == 2  # the two boundary layers
+    assert len(paths) == 4  # the two boundary layers and the two photographs
 
 
 def test_the_example_round_trips_through_yaml() -> None:

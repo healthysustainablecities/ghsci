@@ -38,6 +38,12 @@ LAS_PALMAS_GTFS_ZIP = "las_palmas_gtfs_guaguas_20230222.zip"
 LAS_PALMAS_RAW_BOUNDARY_GEOJSON = "las_palmas_region_boundary.geojson"
 LAS_PALMAS_URBAN_CENTRE_GPKG = "las_palmas_urban_centre.gpkg"
 
+#: The example report's two photographs, blob-identical to legacy's example
+#: images (``process/data/examples/ES_Las_Palmas_2025/images/``, MIT licence),
+#: credited as legacy credits them (``settings/examples.py``).
+LAS_PALMAS_REPORT_COVER_JPG = "las_palmas_report_cover.jpg"
+LAS_PALMAS_REPORT_INTRODUCTION_JPG = "las_palmas_report_introduction.jpg"
+
 
 def bundled_data_path(name: str) -> Path:
     """Absolute filesystem path of a file shipped in ``ghsci.loaders.data``.
@@ -74,6 +80,8 @@ _LOCATOR_ASSET_NAMES = frozenset(
         LAS_PALMAS_GTFS_ZIP,
         LAS_PALMAS_RAW_BOUNDARY_GEOJSON,
         LAS_PALMAS_URBAN_CENTRE_GPKG,
+        LAS_PALMAS_REPORT_COVER_JPG,
+        LAS_PALMAS_REPORT_INTRODUCTION_JPG,
     }
 )
 
@@ -130,5 +138,7 @@ def example_asset_paths() -> frozenset[Path]:
             LAS_PALMAS_GTFS_ZIP,
             LAS_PALMAS_RAW_BOUNDARY_GEOJSON,
             LAS_PALMAS_URBAN_CENTRE_GPKG,
+            LAS_PALMAS_REPORT_COVER_JPG,
+            LAS_PALMAS_REPORT_INTRODUCTION_JPG,
         )
     )

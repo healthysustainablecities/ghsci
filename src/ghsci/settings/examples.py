@@ -24,6 +24,8 @@ from ghsci.bundled_data import (
     LAS_PALMAS_POP_TIF,
     LAS_PALMAS_RAW_BOUNDARY_GEOJSON,
     LAS_PALMAS_REGION_GEOJSON,
+    LAS_PALMAS_REPORT_COVER_JPG,
+    LAS_PALMAS_REPORT_INTRODUCTION_JPG,
     LAS_PALMAS_URBAN_CENTRE_GPKG,
     bundled_data_locator,
 )
@@ -40,7 +42,12 @@ from ghsci.settings.project_config import (
     ProjectConfig,
 )
 from ghsci.settings.region import RegionFromFile
-from ghsci.settings.reporting import BoundaryLayer, ReportingConfig, ReportLanguage
+from ghsci.settings.reporting import (
+    BoundaryLayer,
+    ReportImage,
+    ReportingConfig,
+    ReportLanguage,
+)
 from ghsci.settings.sources import ProjectSources, SourceSelection
 from ghsci.settings.street_network import StreetNetworkConfig
 from ghsci.settings.threshold import Threshold
@@ -94,9 +101,10 @@ def las_palmas_template(*, codename: str = LAS_PALMAS_CODENAME) -> ProjectConfig
 
     - **Report** = legacy's example report text (its ``reporting:`` block, with
       "region configuration file" read as the project's report settings) in
-      English, Spanish and Catalan, marked as an example; the study-region map
-      draws the municipal boundary and the GHS urban centre the region was cut
-      from, with the citations of the published study.
+      English, Spanish and Catalan, marked as an example, with legacy's two
+      example photographs and their credits; the study-region map draws the
+      municipal boundary and the GHS urban centre the region was cut from, with
+      the citations of the published study.
 
     ``accessibility`` / ``poi`` keep backend defaults.
     """
@@ -231,6 +239,29 @@ def _las_palmas_reporting() -> ReportingConfig:
             "ca": ReportLanguage(name="Las Palmas de Gran Canaria", country="Espanya"),
         },
         example=True,
+        cover_image=ReportImage(
+            path=bundled_data_locator(LAS_PALMAS_REPORT_COVER_JPG),
+            credit=(
+                "Feature inspiring healthy, sustainable urban design from your city, "
+                "crediting the source, e.g.: Carl Higgs, Bing Image Creator, 2023"
+            ),
+            description=(
+                "Example image of a vibrant, walkable, urban neighbourhood with diverse "
+                "people using active modes of transport and a tram (replace with a "
+                "photograph, customised in region configuration)"
+            ),
+        ),
+        introduction_image=ReportImage(
+            path=bundled_data_locator(LAS_PALMAS_REPORT_INTRODUCTION_JPG),
+            credit=(
+                "Feature inspiring healthy, sustainable urban design from your city, "
+                "crediting the source, e.g.: Eugen Resendiz, Bing Image Creator, 2023"
+            ),
+            description=(
+                "Example image of a vibrant, walkable, urban area (replace with a "
+                "photograph or your own image, customised in region configuration)"
+            ),
+        ),
         boundary_layers={
             "administrative": BoundaryLayer(
                 path=bundled_data_locator(LAS_PALMAS_RAW_BOUNDARY_GEOJSON),
