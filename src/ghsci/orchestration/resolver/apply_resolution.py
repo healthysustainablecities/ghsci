@@ -324,11 +324,18 @@ def _shape_apply_args(
     # Edge-effect-mitigation buffer (legacy ``study_buffer``): always pass the
     # configured buffer (the loader default is the legacy 1600, so omitting it
     # would NOT mean "no buffer"). Only forward a buffer_crs when actually
-    # buffering and a metric CRS is set.
+    # buffering (or measuring the region's area, below) and a metric CRS is set.
     region_params["buffer_m"] = project_config.region.buffer_m
-    if project_config.region.buffer_m > 0:
+    # The region's area is measured in the project's metric CRS under a methodology that
+    # asks (legacy's ``ST_Area`` in the project CRS), with or without a buffer. Sent only
+    # then, so every other project's region params stay as they were.
+    planar_area = policy.region_area == "planar"
+    if planar_area:
+        region_params["planar_area"] = True
+    if project_config.region.buffer_m > 0 or planar_area:
         if project_config.metric_crs is not None:
             region_params["buffer_crs"] = project_config.metric_crs.id
+    if project_config.region.buffer_m > 0:
         # The corner shape follows the project's science version. Forwarded only when
         # it is not the loader's default, so every other project's region params stay
         # as they were.

@@ -21,6 +21,7 @@ parameters_fields:
     geojson,
     kind,
     place,
+    planar_area,
     wkt,
   ]
 expectation_set: RegionExpectations
@@ -92,6 +93,7 @@ described here but are not yet on the model or in the front matter.
 | `buffer_m` | `float` | `1600.0` | optional | Implemented | Edge-effect-mitigation buffer (metres) for **data acquisition** (default `1600`, the legacy `study_buffer`; `0` disables). The resolver sets this from `ProjectConfig.region.buffer_m`. `0` emits only the analysis `project_region`. When `> 0`, `derive` also emits a second `project_region_buffered` feature — the analysis region buffered by this distance in `buffer_crs` — which acquisition loaders (network / POIs / open-space / sample-points) select via their `region_record_ref`. The analysis region (population grid, indicators, area, reporting) stays unbuffered. |
 | `buffer_crs` | `str \| None` | `None` | optional | Implemented | Metric CRS the buffer is computed in (the resolver passes the project's `metric_crs`). `None` auto-picks the UTM zone from the region centroid. |
 | `buffer_quad_segs` | `int` | `16` | optional | Implemented | Segments per quarter circle of the buffer's rounded corners (`>= 1`). 16 is shapely's default. The `legacy_v4_16` methodology has the resolver pass 8, which is how PostGIS's `ST_Buffer` (legacy GHSCI's) draws them. Left out of the dump while it is the default. |
+| `planar_area` | `bool` | `False` | optional | Implemented | Stamp the analysis region with its area in the metric CRS (`buffer_crs`, else an auto-picked UTM zone): `planar_area_km2` and `planar_area_crs`, the area legacy GHSCI takes of its study region (`ST_Area(geom) / 10^6`). The `legacy_v4_16` methodology has the resolver set it (`region_area`). Left out of the dump, the fingerprint and the feature while it is off. |
 | `place` | `ghsci.roi.PlaceSpec \| None` | `None` | `kind="place"` | Implemented | The geocoding request: a `query` place-name string, optional `country_code` (ISO 3166-1 alpha-2 bias), `which_result` (1-based disambiguation index, osmnx convention — **ignored when a pin is present**, since `/lookup` returns one row), and `osm_type` + `osm_id` (pin an exact OSM boundary for reproducible re-resolution — both or neither). The web picker always resolves through the pin, so a region it saves never depends on ranking. |
 | `wkt` | `ghsci.roi.WKTSpec \| None` | `None` | `kind="wkt"` | Implemented | Inline WKT geometry (`wkt`) with optional source `crs` (default `EPSG:4326`); resolved and reprojected to EPSG:4326. |
 | `geojson` | `ghsci.roi.GeoJSONSpec \| None` | `None` | `kind="geojson"` | Implemented | Inline GeoJSON geometry, Feature, or FeatureCollection. GeoJSON is interpreted as EPSG:4326 per RFC 7946. |

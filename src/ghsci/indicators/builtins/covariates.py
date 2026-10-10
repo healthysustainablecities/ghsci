@@ -89,6 +89,11 @@ from ghsci.spatial.network_io import (
     require_target_crs,
 )
 
+# Stamped on the analysis region by the region loader under ``planar_area``.
+PLANAR_AREA_ATTRIBUTE = "planar_area_km2"
+PLANAR_AREA_CRS_ATTRIBUTE = "planar_area_crs"
+_GEODESIC_AREA_METHOD = "geodesic_area_via_pyproj_Geod_WGS84"
+
 # Region features are canonical EPSG:4326 (per 06_CANONICAL_DATA_MODEL.md);
 # reprojected into the network metric CRS for the node/sample-point clip.
 # ``_CURATED_CRS`` is reused from the accessibility producer config.
@@ -120,10 +125,26 @@ def _unbuffered_region(region_rows: list[Any]) -> Any | None:
     )
 
 
-def _region_polygon_and_area_km2(region_feat: Any) -> tuple[Any, float]:
-    """``(EPSG:4326 polygon, geodesic area in km²)`` for a region feature."""
-    polygon = shapely.wkb.loads(bytes.fromhex(region_feat.geometry_wkb_hex))
-    return polygon, geodesic_area_km2(polygon)
+def _region_area_rule(ctx: IndicatorContext | None) -> str:
+    """The methodology's ``region_area`` (``"geodesic"`` without a context)."""
+    return getattr(getattr(ctx, "methodology", None), "region_area", "geodesic")
+
+
+def _region_area_km2(
+    region_feat: Any, polygon: Any, region_area: str = "geodesic"
+) -> tuple[float, dict[str, str]]:
+    """``(area in km², the lineage that says how it was measured)`` of a region.
+
+    ``"planar"`` reads the area the region loader stamped in the metric CRS
+    (``planar_area_km2``, legacy's ``ST_Area(geom) / 10^6``); a region without one (stored
+    before the methodology asked) is measured on the ellipsoid, and the lineage says so."""
+    attrs = region_feat.attributes_json or {}
+    if region_area == "planar" and attrs.get(PLANAR_AREA_ATTRIBUTE) is not None:
+        return float(attrs[PLANAR_AREA_ATTRIBUTE]), {
+            "method": "planar_area_in_metric_crs",
+            "area_crs": str(attrs.get(PLANAR_AREA_CRS_ATTRIBUTE)),
+        }
+    return geodesic_area_km2(polygon), {"method": _GEODESIC_AREA_METHOD}
 
 
 def _region_population_total(
@@ -219,7 +240,10 @@ def compute_pop_per_sqkm(
     region_feat = _unbuffered_region(inputs["region"])
     if region_feat is None:
         return
-    _polygon, area_km2 = _region_polygon_and_area_km2(region_feat)
+    polygon = shapely.wkb.loads(bytes.fromhex(region_feat.geometry_wkb_hex))
+    area_km2, area_lineage = _region_area_km2(
+        region_feat, polygon, _region_area_rule(ctx)
+    )
     if area_km2 <= 0:
         return
     border_cells = ctx.methodology.population_border_cells
@@ -228,7 +252,7 @@ def compute_pop_per_sqkm(
         return
     density = total / area_km2
     lineage: dict[str, str] = {
-        "method": "geodesic_area_via_pyproj_Geod_WGS84",
+        **area_lineage,
         **population_boundary_lineage(border_cells),
     }
     if ctx.methodology.population_density_integer:
@@ -293,8 +317,9 @@ def _count_region_intersections(
     tolerance_m: float | None,
     shared_artifacts: RunScopedArtifactCache | None = None,
     intersection_candidates: str = "stored_street_count",
-) -> tuple[Any, int, float] | None:
-    """``(region_feature, intersection_count_inside_region, area_km2)`` or None.
+    region_area: str = "geodesic",
+) -> tuple[Any, int, float, dict[str, str]] | None:
+    """``(region_feature, intersection_count_inside_region, area_km2, area_lineage)`` or None.
 
     Derives the intersection locations (:func:`_network_intersection_points`), then
     geometrically clips to the unbuffered analysis region: reproject the region
@@ -309,7 +334,8 @@ def _count_region_intersections(
     region_feat = _unbuffered_region(inputs["region"])
     if region_feat is None:
         return None
-    polygon4326, area_km2 = _region_polygon_and_area_km2(region_feat)
+    polygon4326 = shapely.wkb.loads(bytes.fromhex(region_feat.geometry_wkb_hex))
+    area_km2, area_lineage = _region_area_km2(region_feat, polygon4326, region_area)
     found = _network_intersection_points(
         inputs, tolerance_m, shared_artifacts, intersection_candidates
     )
@@ -321,7 +347,7 @@ def _count_region_intersections(
     count = int(
         np.count_nonzero(shapely.contains_xy(region_metric, points[:, 0], points[:, 1]))
     )
-    return region_feat, count, area_km2
+    return region_feat, count, area_km2, area_lineage
 
 
 @indicator(
@@ -358,7 +384,7 @@ def compute_intersection_count(
     )
     if result is None:
         return
-    region_feat, count, _area_km2 = result
+    region_feat, count, _area_km2, _area_lineage = result
     yield IndicatorResultRow(
         feature_id=region_feat.id,
         value=count,
@@ -374,7 +400,8 @@ def compute_intersection_count(
     name="Regional intersection density",
     description=(
         "Street-intersection density per km² within the unbuffered analysis "
-        "region: intersection count / region geodesic area."
+        "region: intersection count / region area (geodesic, or planar in the "
+        "project's metric CRS under a methodology that asks)."
     ),
     category="urban_form",
     version="1",
@@ -400,10 +427,11 @@ def compute_intersections_per_sqkm(
         params.intersection_count_tolerance_m,
         None if ctx is None else ctx.shared_artifacts,
         _intersection_rule(ctx),
+        _region_area_rule(ctx),
     )
     if result is None:
         return
-    region_feat, count, area_km2 = result
+    region_feat, count, area_km2, area_lineage = result
     if area_km2 <= 0:
         return
     yield IndicatorResultRow(
@@ -412,7 +440,7 @@ def compute_intersections_per_sqkm(
         quality_flag="ok",
         lineage_json={
             "intersection_count_tolerance_m": params.intersection_count_tolerance_m,
-            "method": "geodesic_area_via_pyproj_Geod_WGS84",
+            **area_lineage,
         },
     )
 
@@ -586,7 +614,7 @@ def compute_urban_sample_point_count(
     sample_points = inputs["sample_points"]
     if not len(sample_points):
         return
-    polygon4326, _area_km2 = _region_polygon_and_area_km2(region_feat)
+    polygon4326 = shapely.wkb.loads(bytes.fromhex(region_feat.geometry_wkb_hex))
     region_metric = _reproject(polygon4326, src_crs=_CURATED_CRS, dst_crs=net_crs)
     shapely.prepare(region_metric)
     count = int(
@@ -611,8 +639,9 @@ def compute_urban_sample_point_count(
     slug="region_area_sqkm",
     name="Regional area",
     description=(
-        "Geodesic area of the unbuffered analysis region in km² "
-        "(``pyproj.Geod`` over the WGS84 polygon; legacy ``Area (sqkm)``)."
+        "Area of the unbuffered analysis region in km²: geodesic (``pyproj.Geod`` "
+        "over the WGS84 polygon), or planar in the project's metric CRS under a "
+        "methodology that asks (legacy ``Area (sqkm)``)."
     ),
     category="urban_form",
     version="1",
@@ -634,14 +663,15 @@ def compute_region_area_sqkm(
     region_feat = _unbuffered_region(inputs["region"])
     if region_feat is None:
         return
-    _polygon, area_km2 = _region_polygon_and_area_km2(region_feat)
+    polygon = shapely.wkb.loads(bytes.fromhex(region_feat.geometry_wkb_hex))
+    area_km2, lineage = _region_area_km2(region_feat, polygon, _region_area_rule(ctx))
     if area_km2 <= 0:
         return
     yield IndicatorResultRow(
         feature_id=region_feat.id,
         value=area_km2,
         quality_flag="ok",
-        lineage_json={"method": "geodesic_area_via_pyproj_Geod_WGS84"},
+        lineage_json=lineage,
     )
 
 

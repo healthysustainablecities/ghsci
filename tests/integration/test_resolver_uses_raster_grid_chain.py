@@ -112,6 +112,9 @@ def _project_config(raster_path: Path) -> ProjectConfig:
         # intentionally coarse 0.05-degree pixels. Pin that strategy instead
         # of inheriting the product's 100 m metric-grid default.
         aggregation=NativeGridAggregation(method="raster_pixels"),
+        # The synthetic raster is at 0-0.5 degrees E: UTM zone 31. The default methodology
+        # measures the region's area in this CRS, which must cover it.
+        metric_crs=CRSReference(id="EPSG:32631"),
         population=make_population_source(
             params={
                 "source_path": str(raster_path),
@@ -1354,7 +1357,11 @@ def test_no_buffer_keeps_acquisition_loaders_on_analysis_region(
     assert (
         region_params["buffer_m"] == 0.0
     )  # passed explicitly (loader default is 1600)
-    assert "buffer_crs" not in region_params
+    # Nothing to buffer, so no corner shape; the default methodology (legacy_v4_16)
+    # measures the region's area in the metric CRS, buffer or not, so it is sent for that.
+    assert "buffer_quad_segs" not in region_params
+    assert region_params["planar_area"] is True
+    assert region_params["buffer_crs"] == "EPSG:32633"
 
     for slot in ("network", "sample_points", "poi", "open_space"):
         assert (

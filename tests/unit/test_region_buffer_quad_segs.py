@@ -239,7 +239,8 @@ def test_the_resolver_forwards_the_corner_shape_only_where_a_methodology_sets_it
     project_backend: Any, methodology: str, quad_segs: int | None, buffer_m: float
 ) -> None:
     """``legacy_v0`` and ``v1`` hand the region loader the params they always did;
-    ``legacy_v4_16`` adds the corner shape, and only when there is a buffer to draw."""
+    ``legacy_v4_16`` adds the corner shape, and only when there is a buffer to draw, and
+    asks for the region's planar area (S4.3), which needs the metric CRS buffer or not."""
     cfg = make_project_config(
         osm=make_osm_source(),
         population=make_population_source(
@@ -254,8 +255,10 @@ def test_the_resolver_forwards_the_corner_shape_only_where_a_methodology_sets_it
         "buffer_m": buffer_m,
         "kind": "bounds",
     }
-    if buffer_m > 0:
+    if buffer_m > 0 or methodology == "legacy_v4_16":
         expected["buffer_crs"] = _METRIC_CRS
-        if quad_segs is not None:
-            expected["buffer_quad_segs"] = quad_segs
+    if methodology == "legacy_v4_16":
+        expected["planar_area"] = True
+    if buffer_m > 0 and quad_segs is not None:
+        expected["buffer_quad_segs"] = quad_segs
     assert {k: v for k, v in region.items() if k != "feature_type_id"} == expected

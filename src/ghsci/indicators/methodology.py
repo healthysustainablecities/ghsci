@@ -375,6 +375,19 @@ class MethodologyPolicy:
     Read by the input resolver, which hands it to the weighted-mean aggregation
     (``aggregate_weighted_by_parent`` and its Python twin);
     ``legacy_v4_16`` sets it to ``"count_weight"``."""
+    region_area: Literal["geodesic", "planar"]
+    """What the analysis region's area is, which divides the region's population and
+    intersection count into the city densities (``pop_per_sqkm``, ``intersections_per_sqkm``)
+    and is reported as ``region_area_sqkm``.
+
+    ``"geodesic"``: the area of the polygon on the WGS84 ellipsoid. ``"planar"``: the area in
+    the project's metric CRS, as legacy GHSCI measures it (``_04``: ``ST_Area(geom) / 10^6``
+    of the study region in the project CRS); the region loader measures it from the polygon
+    it stores and stamps it, since a kernel does not know the CRS. In an equal-area CRS
+    (EPSG:5635) the two differ by 6e-7 in Las Palmas; in a UTM zone by up to 0.1 %. A
+    region stored in EPSG:4326 cannot give legacy's figure to the last digit when legacy
+    built its polygon in the metric CRS: the round trip moves its edge by about a
+    millimetre (5e-10 of Las Palmas' area). Legacy parity only."""
     cell_area: Literal["geodesic", "planar"]
     """What a grid cell's area is, which divides its population and its intersection
     count into the densities (``population_per_sqkm``, the neighbourhood densities of every
@@ -443,6 +456,7 @@ _POLICIES: dict[str, MethodologyPolicy] = {
         grid_access_from_sample_points=False,
         grid_cell_min_inside=None,
         regional_mean_missing_cells="leave_out",
+        region_area="geodesic",
         cell_area="geodesic",
         cell_bounds="footprint",
     ),
@@ -493,6 +507,7 @@ _POLICIES: dict[str, MethodologyPolicy] = {
         grid_access_from_sample_points=False,
         grid_cell_min_inside=None,
         regional_mean_missing_cells="leave_out",
+        region_area="geodesic",
         cell_area="geodesic",
         cell_bounds="footprint",
     ),
@@ -538,6 +553,7 @@ _POLICIES: dict[str, MethodologyPolicy] = {
         grid_access_from_sample_points=True,
         grid_cell_min_inside=0.1,
         regional_mean_missing_cells="count_weight",
+        region_area="planar",
         cell_area="planar",
         cell_bounds="lattice",
     ),
