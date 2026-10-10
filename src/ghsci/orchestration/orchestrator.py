@@ -363,6 +363,7 @@ class Orchestrator:
             task.id for task in plan.tasks if task.node_ref in self._completed_task_keys
         }
         self._run_id = run_row.id
+        self._run_kind = run_row.kind
         self._emit_lineage(RunState.START, running_row.id)
         return running_row
 
@@ -1428,6 +1429,7 @@ class Orchestrator:
                     scenario_id=self._scenario_id,
                     code_version=self._code_version,
                     trace_context=self._trace_context,
+                    job=self._run_kind,
                 )
             )
         except Exception:
