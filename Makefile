@@ -362,7 +362,7 @@ test-validation:
 
 # The report PDFs in every language whose fonts ship, against veraPDF for the
 # two standards they claim, PDF/UA-1 and PDF/A-2a (tests/reports). Needs Java
-# and veraPDF ($$VERAPDF or `verapdf` on PATH): CI's `reports` job installs it;
+# and veraPDF ($$VERAPDF or `verapdf` on PATH): CI's `python` job installs it;
 # locally, `brew install verapdf`.
 test-reports:
 	$(PY) -m pytest -q -m reports tests/reports $(PYTEST_ARGS)

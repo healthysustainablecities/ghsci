@@ -54,19 +54,19 @@ jobs:
             const { owner, repo } = context.repo;
             const LABEL = "ops-alert";
 
-            // The newest FINISHED run that means something: a cancelled or
+            // The FINISHED runs that mean something, newest first: a cancelled or
             // skipped run is no verdict either way.
-            async function newestVerdict(workflow, params) {
+            async function verdicts(workflow, params) {
               const { data } = await github.rest.actions.listWorkflowRuns({
                 owner, repo, workflow_id: workflow, per_page: 30, ...params,
               });
-              return data.workflow_runs.find(
+              return data.workflow_runs.filter(
                 (run) => run.status === "completed" && !["cancelled", "skipped"].includes(run.conclusion),
               );
             }
 
             const checks = [];
-            const main = await newestVerdict("ci.yml", { branch: "main", event: "push" });
+            const [main] = await verdicts("ci.yml", { branch: "main", event: "push" });
             if (main) {
               checks.push({
                 key: "main",
@@ -74,15 +74,23 @@ jobs:
                 detail: `[${main.conclusion}](${main.html_url}) on ${main.head_sha.slice(0, 7)}`,
               });
             }
+            // How many red runs in a row raise the alert. The timing qualification
+            // counts long frames on a GPU-less runner that production shares, so
+            // one red run is load as often as code: 3 of 8 were red in October
+            // 2026, one commit failing and then passing 20 minutes later. A real
+            // regression stays red on the next run too.
+            const redAfter = { "frontend-qualification.yml": 2 };
             // Scheduled or started by hand, as long as it ran main: a manual
             // re-run that proves a fix closes the alert without waiting a week
             // for the next schedule.
             for (const workflow of ["nightly.yml", "network-smoke.yml", "frontend-qualification.yml"]) {
-              const run = await newestVerdict(workflow, { branch: "main" });
+              const runs = await verdicts(workflow, { branch: "main" });
+              const needed = redAfter[workflow] ?? 1;
+              const run = runs[0];
               if (run) {
                 checks.push({
                   key: workflow.replace(".yml", ""),
-                  red: run.conclusion !== "success",
+                  red: runs.length >= needed && runs.slice(0, needed).every((r) => r.conclusion !== "success"),
                   detail: `[${run.conclusion}](${run.html_url}) on ${run.head_sha.slice(0, 7)}`,
                 });
               }
