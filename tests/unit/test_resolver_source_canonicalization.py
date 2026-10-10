@@ -452,6 +452,9 @@ def test_the_grid_loader_stamps_the_planar_share_only_under_a_methodology_that_a
     # ...and so is the cell's area in the grid's CRS (``cell_area``)
     assert params.get("planar_cell_area", False) is expected
     assert ("planar_cell_area" in params) is expected
+    # ...and its exact box, for placing a node or an intersection in it (``cell_bounds``)
+    assert params.get("exact_cell_bounds", False) is expected
+    assert ("exact_cell_bounds" in params) is expected
 
 
 @pytest.mark.unit

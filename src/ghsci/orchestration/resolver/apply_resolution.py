@@ -261,6 +261,9 @@ def _shape_apply_args(
     # And a cell's area as legacy measures it, in that CRS, for the densities.
     if policy.cell_area == "planar":
         raster_grid_params["planar_cell_area"] = True
+    # And the cell's exact box, for placing a node or an intersection in it.
+    if policy.cell_bounds == "lattice":
+        raster_grid_params["exact_cell_bounds"] = True
 
     # Mode B (auto-fetch): resolve the fetch spec's runtime inputs so
     # ``RasterGridLoader.resolve_runtime_params`` can download at loader time.

@@ -681,7 +681,14 @@ class SamplePointLoader:
         cell_geoms_src = np.array(
             [poly for _id, _ref, poly in grid_cells], dtype=object
         )
-        if params.grid_crs != network_crs:
+        exact_boxes = self._exact_cell_boxes(upstreams["raster_grid"], network_crs)
+        if exact_boxes is not None:
+            # The grid loader stamped each cell's own box in this CRS (methodology
+            # ``cell_bounds="lattice"``): legacy's polygon bit for bit, so a point within a
+            # millimetre of an edge goes where legacy's ``ST_Intersects`` puts it, not
+            # where the footprint's projection round trip does.
+            cell_geoms = exact_boxes
+        elif params.grid_crs != network_crs:
             from ghsci.spatial.geo import _transformer
 
             tf = _transformer(params.grid_crs, network_crs)
@@ -945,6 +952,21 @@ class SamplePointLoader:
                 continue
             polygon = decode_wkb_hex(feat.geometry_wkb_hex)
             yield feat.id, feat.source_record_ref, polygon
+
+    @staticmethod
+    def _exact_cell_boxes(grid_result: LoaderRunResult, network_crs: str) -> Any:
+        """The upstream cells' stamped boxes in ``network_crs``, in ``_load_grid_cells``'
+        order, or ``None`` when there are none (or not for every cell)."""
+        from ghsci.spatial.cell_bounds import exact_cell_polygons
+
+        return exact_cell_polygons(
+            [
+                feat.attributes_json
+                for feat in grid_result.applied.get("features", [])
+                if feat.type_slug == "grid_cell"
+            ],
+            network_crs,
+        )
 
     def _load_cell_population(self, grid_result: LoaderRunResult) -> dict[Any, float]:
         """``{grid_cell_id: population_total}`` from the upstream grid's

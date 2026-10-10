@@ -1267,6 +1267,33 @@ def _consolidation_workers(clusters: int) -> int:
     return max(1, min(_CONSOLIDATION_MAX_WORKERS, os.cpu_count() or 1))
 
 
+def _cell_polygons(
+    cells: list[Any], *, grid_cells_crs: str, network_crs: str, exact_bounds: bool
+) -> Any:
+    """The cells as polygons in the network's CRS.
+
+    By default the stored footprints reprojected from EPSG:4326, whose round trip moves
+    an edge by about a millimetre in some projections. With ``exact_bounds`` (the
+    methodology's ``cell_bounds="lattice"``) the cell's own box, stamped by the grid
+    loader in the CRS the grid was built in, when every cell has one in the network's CRS:
+    legacy's polygon bit for bit, so a node or an intersection a millimetre from an edge
+    lands where legacy's ``ST_Intersects`` and ``ST_Contains`` put it. Otherwise the
+    footprints, as before."""
+    if exact_bounds:
+        from ghsci.spatial.cell_bounds import exact_cell_polygons
+
+        exact = exact_cell_polygons(
+            [getattr(feat, "attributes_json", None) for feat in cells], network_crs
+        )
+        if exact is not None:
+            return exact
+    return reproject_many(
+        shapely.from_wkb([feat.geometry_wkb_hex for feat in cells]),
+        src_crs=grid_cells_crs,
+        dst_crs=network_crs,
+    )
+
+
 def _build_density_node_attrs(
     *,
     rx_graph: Any,
@@ -1279,6 +1306,7 @@ def _build_density_node_attrs(
     graph: Any,
     shared_artifacts: RunScopedArtifactCache | None = None,
     intersection_candidates: str = _STORED_STREET_COUNT,
+    exact_cell_bounds: bool = False,
 ) -> tuple[
     dict[int, list[Any]],
     dict[Any, float],
@@ -1329,10 +1357,11 @@ def _build_density_node_attrs(
         return {}, cell_pop_per_sqkm, cell_int_per_sqkm
     # One WKB decode, one PROJ call and one query per tree for the whole grid,
     # with the same predicates the per-cell loop evaluated one cell at a time.
-    polygons = reproject_many(
-        shapely.from_wkb([feat.geometry_wkb_hex for feat in cells]),
-        src_crs=grid_cells_crs,
-        dst_crs=network_crs,
+    polygons = _cell_polygons(
+        cells,
+        grid_cells_crs=grid_cells_crs,
+        network_crs=network_crs,
+        exact_bounds=exact_cell_bounds,
     )
     cell_pos, node_pos = node_tree.query(polygons, predicate="intersects")
     covered = shapely.covers(polygons[cell_pos], node_points[node_pos])
@@ -1398,6 +1427,7 @@ def _density_per_sample(
     params: DensityProducerParams,
     shared_artifacts: RunScopedArtifactCache | None = None,
     intersection_candidates: str = _STORED_STREET_COUNT,
+    exact_cell_bounds: bool = False,
 ) -> _DensityPerSample:
     """``{sample_point_id: (pop_density, intersection_density)}`` — both metrics
     in a single pass, memoized (thread-safely) so the two density producers share
@@ -1412,6 +1442,7 @@ def _density_per_sample(
             params=params,
             shared_artifacts=shared_artifacts,
             intersection_candidates=intersection_candidates,
+            exact_cell_bounds=exact_cell_bounds,
         )
 
     if shared_artifacts is None:
@@ -1423,16 +1454,20 @@ def _density_per_sample(
     # same object. Include both geometry and population identities so scenario
     # overlays cannot cross-hit.
     key = (
-        str(ctx.sentinel.attributes_json.get("artifact_sha256", "")),
-        id(grid_cells),
-        id(cell_pop),
-        params.density_buffer_m,
-        repr(params.intersection_count_tolerance_m),
-        params.sample_point_snap,
-    ) + (
-        ()
-        if intersection_candidates == _STORED_STREET_COUNT
-        else (intersection_candidates,)
+        (
+            str(ctx.sentinel.attributes_json.get("artifact_sha256", "")),
+            id(grid_cells),
+            id(cell_pop),
+            params.density_buffer_m,
+            repr(params.intersection_count_tolerance_m),
+            params.sample_point_snap,
+        )
+        + (
+            ()
+            if intersection_candidates == _STORED_STREET_COUNT
+            else (intersection_candidates,)
+        )
+        + (("exact_cell_bounds",) if exact_cell_bounds else ())
     )
     return shared_artifacts.get_or_compute("density_per_sample", key, compute)
 
@@ -1516,6 +1551,7 @@ def _compute_density_per_sample(
     params: DensityProducerParams,
     shared_artifacts: RunScopedArtifactCache | None = None,
     intersection_candidates: str = _STORED_STREET_COUNT,
+    exact_cell_bounds: bool = False,
 ) -> _DensityPerSample:
     """Cold-cache body of :func:`_density_per_sample`."""
     (
@@ -1533,6 +1569,7 @@ def _compute_density_per_sample(
         graph=ctx.network,
         shared_artifacts=shared_artifacts,
         intersection_candidates=intersection_candidates,
+        exact_cell_bounds=exact_cell_bounds,
     )
 
     buffer_m = params.density_buffer_m
@@ -1641,6 +1678,7 @@ def _density_kernel(
         params=params,
         shared_artifacts=shared_artifacts,
         intersection_candidates=_intersection_rule(kernel_ctx),
+        exact_cell_bounds=getattr(policy, "cell_bounds", "footprint") == "lattice",
     )
     idx = 0 if attribute_kind == "population" else 1
     values = [both[idx] for both in per_sample.values()]

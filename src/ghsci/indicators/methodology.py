@@ -390,6 +390,24 @@ class MethodologyPolicy:
 
     Read by the grid loader, through the resolver, which has it stamp ``area_km2`` from the
     lattice; ``legacy_v4_16`` sets it to ``"planar"``."""
+    cell_bounds: Literal["footprint", "lattice"]
+    """The polygon a node, an intersection or a sample point is placed in a grid cell by.
+
+    ``"footprint"``: the cell as stored, in EPSG:4326, reprojected into the network's CRS.
+    The projection's round trip moves an edge by about 1.4 mm in EPSG:5635, so a node or
+    an intersection within a millimetre of a cell edge can fall in the neighbour. ``"lattice"``:
+    the cell's own box in the grid's CRS, ``c + col * a`` and ``f + row * e`` from the
+    raster's transform exactly as GDAL writes a pixel's corners, which is bit for bit
+    legacy's polygon (``population_100m_2025``, all 10,831 cells), so ``ST_Intersects`` and
+    ``ST_Contains`` agree with legacy's. In Las Palmas two of 11,979 nodes sit within a
+    millimetre of an edge, and they move the neighbourhood density of 17 nodes and 55
+    sample points, and one sample point sits 1.75 mm inside its cell and was given the
+    next one. A grid with no such transform (a fishnet, a canonical lattice, a
+    geographic raster) keeps the footprint. Legacy parity only.
+
+    Read by the grid loader, through the resolver, which has it stamp ``cell_bounds_m``,
+    by the sample-point loader (a point's parent cell) and by the neighbourhood densities;
+    ``legacy_v4_16`` sets it to ``"lattice"``."""
 
 
 _POLICIES: dict[str, MethodologyPolicy] = {
@@ -426,6 +444,7 @@ _POLICIES: dict[str, MethodologyPolicy] = {
         grid_cell_min_inside=None,
         regional_mean_missing_cells="leave_out",
         cell_area="geodesic",
+        cell_bounds="footprint",
     ),
     "v1": MethodologyPolicy(
         version="v1",
@@ -475,6 +494,7 @@ _POLICIES: dict[str, MethodologyPolicy] = {
         grid_cell_min_inside=None,
         regional_mean_missing_cells="leave_out",
         cell_area="geodesic",
+        cell_bounds="footprint",
     ),
     # Legacy GHSCI 4.16, built from legacy_v0 one measured rule at a time (see the
     # module docstring). Aligned so far: the region's population counts border
@@ -519,6 +539,7 @@ _POLICIES: dict[str, MethodologyPolicy] = {
         grid_cell_min_inside=0.1,
         regional_mean_missing_cells="count_weight",
         cell_area="planar",
+        cell_bounds="lattice",
     ),
 }
 
