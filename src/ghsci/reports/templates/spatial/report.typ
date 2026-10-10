@@ -8,7 +8,7 @@
 // Input: sys.inputs.view, a JSON view model built by ghsci.reports.view:
 //   lang, region, dir, fonts, title, author, keywords, keep_words,
 //   texts {element name: string}, images {"page:name" or name: {src, alt}},
-//   figures {name: {src, size, alt, texts, legend}} (see figure-element),
+//   figures {name: {size, layers, texts, legend}} (see figure-element),
 //   hidden [element names], shifts {"page:name" or "name": {dx, dy} in mm}.
 // Strings are inserted as text, never evaluated as markup.
 
@@ -96,15 +96,25 @@
 
 #let stroke-width(size) = if size == 0 { 0.1pt } else { size * 1mm }
 
-// Figure text, centred on its point as matplotlib's ha/va "center" does, lines
-// 1.2 em apart; a backdrop is matplotlib's white box at 40% (pad 0.15 em).
+// Figure text, centred on its point as matplotlib's ha/va "center" does (or
+// hanging from it, or starting at it), lines 1.2 em apart; a backdrop is
+// matplotlib's white box at 40% (pad 0.15 em); a halo its white outline at 50%
+// under the text, a decorative copy.
 #let anchored(t) = context {
-  let lines = box(align(center, text(size: t.size * 1pt, par(leading: 0.2em, t.body))))
+  let side = if t.at("ha", default: "center") == "left" { left } else { center }
+  let set-text(..style) = box(align(side, text(size: t.size * 1pt, ..style, par(leading: 0.2em, t.body))))
+  let lines = set-text()
   let body = if t.backdrop {
     box(fill: white.transparentize(60%), inset: 0.15pt * t.size, lines)
   } else { lines }
   let m = measure(body)
-  place(top + left, dx: t.x * 1pt - m.width / 2, dy: t.y * 1pt - m.height / 2, body)
+  let rise = if t.at("va", default: "center") == "top" { 0pt } else { m.height / 2 }
+  let shift = if side == left { 0pt } else { m.width / 2 }
+  let at(content) = place(top + left, dx: t.x * 1pt - shift, dy: t.y * 1pt - rise, content)
+  if t.at("halo", default: false) {
+    at(pdf.artifact(set-text(stroke: 2pt + white.transparentize(50%))))
+  }
+  at(body)
 }
 
 // matplotlib's legend for the 25-city reference: a framed row, the marker (a
@@ -124,9 +134,10 @@
 }
 
 // A figure. Legacy draws it with matplotlib at twice its size and fpdf2
-// stretches the picture into the element's box; here its shapes (a text-free
-// SVG) and its text are laid out in the figure's own points, then stretched
-// into the box the same way.
+// stretches the picture into the element's box; here its shapes (text-free
+// SVG layers, each a file or inline, in its own box) and its text are laid out
+// in the figure's own points, then stretched into the box the same way. A
+// layer without alternative text is decoration.
 #let figure-element(e, fig, dx, dy) = {
   let (x1, y1, x2, y2) = e.box
   let (w, h) = fig.size
@@ -134,7 +145,14 @@
     // matplotlib's line box: the ascent of "l" and descent of "p" (DejaVu
     // Sans: 0.76 and 0.24 em), lines 1.2 em apart
     set text(stretch: 100%, top-edge: 0.76em, bottom-edge: -0.24em)
-    place(top + left, image(fig.src, width: 100%, height: 100%, fit: "stretch", alt: fig.alt))
+    for layer in fig.layers {
+      let (x, y, w, h) = layer.box
+      let source = if "svg" in layer { bytes(layer.svg) } else { layer.src }
+      let picture = image(source, format: "svg", width: w * 1pt, height: h * 1pt, fit: "stretch",
+        alt: layer.alt)
+      place(top + left, dx: x * 1pt, dy: y * 1pt,
+        if layer.alt == none { pdf.artifact(picture) } else { picture })
+    }
     for t in fig.texts { anchored(t) }
     if fig.at("legend", default: none) != none { legend(fig.legend) }
   })

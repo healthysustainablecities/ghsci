@@ -80,6 +80,10 @@ def test_the_text_is_in_the_pdf(pdfs: dict[str, bytes]) -> None:
     assert "Las Palmas de Gran Canaria" in reader.pages[0].extract_text()
     page7 = " ".join(reader.pages[6].extract_text().split())
     assert "Food market (69.5%)" in page7  # the access profile's labels are text
+    assert {"Low", "Average", "High", "km"} <= set(
+        reader.pages[5].extract_text().split()
+    )
+    assert "target threshold" in " ".join(reader.pages[7].extract_text().split())
     fa = pypdf.PdfReader(io.BytesIO(pdfs["fa"])).pages[0].extract_text()
     assert set("۲۰۲۵") <= set(fa)  # order-free: extractors reorder RTL runs
 

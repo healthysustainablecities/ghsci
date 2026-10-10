@@ -126,7 +126,11 @@ def test_map_svg_is_deterministic_and_merges_colours() -> None:
         _cells(1e-9), extent=extent, width_pt=200, fill_opacity=0.7, boundary=boundary
     )
     assert one == two
-    assert one.count('fill-opacity="0.7"') == 4  # one path per colour
+    assert one.count('<path fill="#') == 4  # one path per colour
+    assert one.count('<g opacity="0.7">') == 1
+    assert one.index("stroke-opacity") < one.index(
+        "<g"
+    )  # the boundary is under the cells
     assert 'viewBox="0 0 200 150"' in one
     assert "<text" not in one
 
@@ -166,3 +170,40 @@ def test_access_profile_svg() -> None:
     assert f'fill="{F.batlow_hex(69.54, 0, 100)}"' in svg
     with pytest.raises(ValueError, match="6 bars"):
         F.access_profile_svg(bars[:5])
+
+
+def test_report_map_colours_cells_as_legacy() -> None:
+    cells = [
+        (shapely.box(100 * i, 0, 100 * i + 100, 100), v)
+        for i, v in enumerate((-9.0, 0.0, 9.0, math.nan))
+    ]
+    walk = F.report_map("walkability", cells, shapely.box(0, 0, 400, 100))
+    assert walk.extent == pytest.approx((-40.0, -10.0, 440.0, 110.0))
+    assert (walk.data_min, walk.data_max) == (-9.0, 9.0)
+    # clipped to -6..6: the lowest and highest batlow colours; NaN not drawn
+    assert F.batlow_hex(-6, -6, 6) in walk.svg and F.batlow_hex(6, -6, 6) in walk.svg
+    assert walk.svg.count('<path fill="#') == 3
+    assert '<g opacity="0.7">' in walk.svg
+    density = F.report_map("population_density", cells[1:3], None, criteria=5700.0)
+    assert (density.data_min, density.data_max, density.criteria) == (0.0, 9.0, 5700.0)
+    assert "<g>" in density.svg  # threshold maps are opaque
+
+
+def test_study_region_map_layers() -> None:
+    region = shapely.box(0, 0, 1000, 800)
+    with_layers = F.study_region_map(
+        region, shapely.box(-200, -100, 600, 500), region.buffer(100)
+    )
+    svg = with_layers.svg
+    assert 'fill="url(#hatch)"' in svg and 'fill-opacity="0.4"' in svg
+    assert svg.count('stroke-width="2"') == 1  # the administrative boundary
+    assert with_layers.width_m == 1000
+    assert with_layers.extent == F.study_region_extent(
+        region.bounds,
+        shapely.total_bounds(
+            [region, region.buffer(100), shapely.box(-200, -100, 600, 500)]
+        ).tolist(),
+    )
+    alone = F.study_region_map(region)
+    assert "url(#hatch)" not in alone.svg and 'stroke-width="2"' in alone.svg
+    assert "<text" not in svg
