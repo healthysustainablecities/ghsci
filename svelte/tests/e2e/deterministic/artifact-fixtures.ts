@@ -50,6 +50,8 @@ export type ArtifactScenario = {
 	/** False: the archive carries no metric (built before the results were), so
 	 *  every grid metric is joined. */
 	tilesBake?: boolean;
+	/** The workspace's rendered reports; none by default. */
+	reports?: { status: 'absent' | 'available' | 'updating' | 'stale' | 'failed'; items: unknown[] };
 	expectedHeading: RegExp;
 };
 
@@ -474,7 +476,7 @@ export async function installArtifactFixture(
 							? [indicator('region')]
 							: []
 				},
-				reports: { status: 'absent', items: [] }
+				reports: scenario.reports ?? { status: 'absent', items: [] }
 			});
 		}
 		if (path.endsWith('/layers')) {

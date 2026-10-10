@@ -14,6 +14,7 @@
 // `bind:checked`.
 import type { Component } from 'svelte';
 import type { LayerManifestEntry } from '#lib/api/layers.js';
+import type { WorkspaceReports } from '#lib/api/workspace.js';
 import type { PickableMetric } from '#lib/components/analysis/indicatorModel.js';
 
 export type VisibleLayer = LayerManifestEntry & { visible: boolean };
@@ -39,6 +40,13 @@ export type AnalysisWorkspace = {
 	// --- input layers --------------------------------------------------------
 	/** Mutated in place by LayerPanel's `bind:checked` — see the note above. */
 	readonly layers: VisibleLayer[];
+
+	// --- reports -------------------------------------------------------------
+	/** The project's rendered reports, one PDF per language, and whether they are
+	 *  up to date (the workspace manifest's `reports`). */
+	readonly reports: Required<WorkspaceReports>;
+	/** Makes the report again from the published results: only the report step. */
+	updateReport(): void;
 };
 
 /** One entry in the Analysis rail.

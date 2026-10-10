@@ -13,6 +13,8 @@ function workspace(overrides: Partial<AnalysisWorkspace>): AnalysisWorkspace {
 		upcomingTopics: [],
 		selectFamily: () => {},
 		layers: [],
+		reports: { status: 'absent', items: [] },
+		updateReport: () => {},
 		...overrides
 	};
 }

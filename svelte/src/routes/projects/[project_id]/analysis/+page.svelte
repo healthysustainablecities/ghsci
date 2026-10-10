@@ -119,7 +119,12 @@
 		selectFamily: results.selectFamily,
 		get layers() {
 			return layerState.layers;
-		}
+		},
+		get reports() {
+			const reports = projectWorkspace.data?.reports;
+			return { status: reports?.status ?? 'absent', items: reports?.items ?? [] };
+		},
+		updateReport: () => void workflow.rerunPhase('report_generation')
 	};
 </script>
 
