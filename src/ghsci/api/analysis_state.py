@@ -45,6 +45,7 @@ AnalysisScope = Literal["map_layers", "indicators", "display_only"]
 AnalysisReasonCode = Literal[
     "missing_map_layers",
     "missing_indicator_results",
+    "missing_report",
     "settings_changed",
     "region_changed",
     "population_source_changed",
@@ -90,6 +91,10 @@ class AnalysisState(BaseModel):
     #: Whether a consumable indicator-result generation exists. Historical result
     #: sets may remain stored after invalidation, but consumers must not use them.
     results: AnalysisComponentState
+    #: The project's reports, the report phase's own verdict. Not part of
+    #: ``overall_status``: the map and the results are what the project's state
+    #: describes, and a report out of date is updated from the report itself.
+    reports: AnalysisComponentState
     overall_status: AnalysisStatus
     reasons: list[AnalysisReasonCode] = []
     active_run_id: str | None = None
@@ -105,14 +110,16 @@ def _model_dict(value: Any) -> Any:
     return value
 
 
-# The two implemented phases, as the wire model names them. The read model is
+# The implemented phases, as the wire model names them. The read model is
 # generic over the registry graph everywhere else; only the wire aliases and
 # their "missing" vocabulary are enumerated here, once.
 _MAP_PHASE = "data_preparation"
 _INDICATOR_PHASE = "indicator_computation"
+_REPORT_PHASE = "report_generation"
 _MISSING_REASON: dict[str, AnalysisReasonCode] = {
     _MAP_PHASE: "missing_map_layers",
     _INDICATOR_PHASE: "missing_indicator_results",
+    _REPORT_PHASE: "missing_report",
 }
 
 
@@ -274,6 +281,7 @@ class AnalysisStateService:
                 map_layers=incomplete,
                 indicators=incomplete,
                 results=incomplete,
+                reports=incomplete,
                 overall_status="incomplete",
                 reasons=["settings_changed"],
                 active_run_id=active.id if active is not None else None,
@@ -285,11 +293,11 @@ class AnalysisStateService:
         revision_free: list[AnalysisFingerprints] = []
 
         def digests(fingerprints: AnalysisFingerprints, phase_key: str) -> str:
-            return (
-                fingerprints.map_layers
-                if phase_key == _MAP_PHASE
-                else fingerprints.indicators
-            )
+            if phase_key == _MAP_PHASE:
+                return fingerprints.map_layers
+            if phase_key == _REPORT_PHASE:
+                return fingerprints.reports
+            return fingerprints.indicators
 
         freshness = derive_freshness(
             registry,
@@ -364,6 +372,7 @@ class AnalysisStateService:
 
         map_state = published_component(_MAP_PHASE)
         indicator_state = published_component(_INDICATOR_PHASE)
+        report_state = published_component(_REPORT_PHASE)
 
         # --- Execution overlay: what is happening right now ------------
         active_id: str | None = None
@@ -386,6 +395,14 @@ class AnalysisStateService:
                     )
             elif executing is not None and executing.phase_key == _INDICATOR_PHASE:
                 indicator_state = _component("running")
+            elif executing is not None and executing.phase_key == _REPORT_PHASE:
+                report_state = _component("running")
+            if (
+                executing is not None
+                and executing.phase_key in (_MAP_PHASE, _INDICATOR_PHASE)
+                and report_state.status == "current"
+            ):
+                report_state = report_state.model_copy(update={"status": "stale"})
         last_failed_phase_run_id: str | None = None
         last_failed_phase: str | None = None
         if (
@@ -429,6 +446,9 @@ class AnalysisStateService:
                 elif culprit.phase_key == _INDICATOR_PHASE:
                     if indicator_state.status != "current":
                         indicator_state = failed
+                elif culprit.phase_key == _REPORT_PHASE:
+                    if report_state.status != "current":
+                        report_state = failed
 
         # --- Results: what the view can paint RIGHT NOW ----------------
         # Presence is checked against the BUILT configuration's travel mode,
@@ -455,6 +475,7 @@ class AnalysisStateService:
             map_layers=map_state,
             indicators=indicator_state,
             results=results_state,
+            reports=report_state,
             overall_status=(
                 "running"
                 if active is not None
@@ -572,11 +593,7 @@ class AnalysisStateService:
             return False
 
     @staticmethod
-    def _overall(
-        map_status: AnalysisStatus,
-        indicator_status: AnalysisStatus,
-        results_status: AnalysisStatus,
-    ) -> AnalysisStatus:
+    def _overall(*component_statuses: AnalysisStatus) -> AnalysisStatus:
         order: tuple[AnalysisStatus, ...] = (
             "running",
             "failed",
@@ -585,7 +602,7 @@ class AnalysisStateService:
             "missing",
         )
         for status in order:
-            if status in (map_status, indicator_status, results_status):
+            if status in component_statuses:
                 return status
         return "current"
 

@@ -54,6 +54,7 @@ from ghsci.storage.interfaces.project_config import (
 from ghsci.storage.interfaces.project_layers_manifest import (
     ProjectLayersManifestRepository,
 )
+from ghsci.storage.interfaces.report_run import ReportRunRepository
 from ghsci.storage.interfaces.run import (
     RunProgressWriter,
     RunRepository,
@@ -113,6 +114,7 @@ class ProjectBackend(Protocol):
     observation: ObservationRepository
     indicator_catalog: IndicatorCatalogRepository
     indicator_result: IndicatorResultRepository
+    report_run: ReportRunRepository
     serving: ServingRepository
     scenario: ScenarioRepository
     # The project-side half of cross-database publication (ADR 0003 D12). It

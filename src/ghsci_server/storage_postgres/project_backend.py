@@ -25,6 +25,7 @@ from ghsci.storage.interfaces.indicator_result import IndicatorResultRepository
 from ghsci.storage.interfaces.ingestion_run import IngestionRunRepository
 from ghsci.storage.interfaces.observation import ObservationRepository
 from ghsci.storage.interfaces.phase_output_marker import PhaseOutputMarkerRepository
+from ghsci.storage.interfaces.report_run import ReportRunRepository
 from ghsci.storage.interfaces.scenario import ScenarioRepository
 from ghsci.storage.interfaces.serving import ServingRepository
 from ghsci.storage.interfaces.source_catalog import SourceCatalogRepository
@@ -83,7 +84,9 @@ class PostgresProjectBackend:
             connections, project_id
         )
         self.loader_manifest = PostgresLoaderManifestRepository(connections, project_id)
-        self.report_run = PostgresReportRunRepository(connections, project_id)
+        self.report_run: ReportRunRepository = PostgresReportRunRepository(
+            connections, project_id
+        )
         self.scenario: ScenarioRepository = PostgresScenarioRepository(
             connections, project_id
         )

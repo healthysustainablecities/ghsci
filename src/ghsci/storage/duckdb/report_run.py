@@ -1,21 +1,12 @@
-"""The reports a project has rendered (migration 0008).
-
-``report_definition`` names a kind of report (``spatial``); ``report_run`` is
-one rendering of it in one language: which task made it, from which config
-snapshot and indicator result sets, and the file it produced (a
-``catalog.file_asset`` row, zone ``report``). The report phase writes a run as
-``running`` before it renders and settles it afterwards; the API lists the
-succeeded ones.
-"""
+"""DuckDB ``ReportRunRepository`` (see the port)."""
 
 from __future__ import annotations
 
 import json
 from datetime import UTC, datetime
-from typing import Any, Literal
+from typing import Any
 
 import duckdb
-from pydantic import BaseModel, ConfigDict
 
 from ghsci.storage.duckdb._shared import (
     aware,
@@ -23,31 +14,7 @@ from ghsci.storage.duckdb._shared import (
     fetch_one_dict,
     json_field,
 )
-
-ReportRunStatus = Literal["running", "succeeded", "failed", "cancelled"]
-
-
-class ReportRun(BaseModel):
-    """One rendering of a report in one language."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    id: str
-    report_slug: str
-    task_run_id: str
-    config_snapshot_id: str
-    language: str
-    status: ReportRunStatus
-    started_at: datetime
-    parameters_json: dict[str, Any] = {}
-    """How it was made: the template, the data generation, the revision."""
-    sources_json: dict[str, Any] = {}
-    """What it was made from, beyond the results (e.g. the frozen imagery)."""
-    indicator_result_set_ids: list[str] = []
-    output_asset_id: str | None = None
-    error: str | None = None
-    completed_at: datetime | None = None
-
+from ghsci.storage.interfaces.report_run import ReportRun, ReportRunStatus
 
 _COLUMNS = (
     "id, report_slug, task_run_id, config_snapshot_id, language, parameters_json, "
@@ -144,4 +111,4 @@ def _run(row: dict[str, Any]) -> ReportRun:
     )
 
 
-__all__ = ["DuckdbReportRunRepository", "ReportRun", "ReportRunStatus"]
+__all__ = ["DuckdbReportRunRepository"]

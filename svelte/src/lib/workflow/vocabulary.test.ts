@@ -37,6 +37,7 @@ const COMPONENT_STATUSES = ['missing', 'current', 'stale', 'running', 'failed', 
 const ALL_REASONS: ReasonCode[] = [
 	'missing_map_layers',
 	'missing_indicator_results',
+	'missing_report',
 	'settings_changed',
 	'region_changed',
 	'population_source_changed',

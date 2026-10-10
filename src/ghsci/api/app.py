@@ -82,6 +82,7 @@ from ghsci.api.routes.project_deletions import router as project_deletions_route
 from ghsci.api.routes.projects import router as projects_router
 from ghsci.api.routes.regions import project_router as project_regions_router
 from ghsci.api.routes.regions import router as regions_router
+from ghsci.api.routes.reports import router as reports_router
 from ghsci.api.routes.system import admission_router
 from ghsci.api.routes.system import router as system_router
 from ghsci.api.routes.templates import router as templates_router
@@ -566,6 +567,7 @@ def create_app(
     app.include_router(analysis_router, dependencies=project_scoped)
     app.include_router(layers_router, dependencies=project_scoped)
     app.include_router(workspace_router, dependencies=project_scoped)
+    app.include_router(reports_router, dependencies=project_scoped)
     app.include_router(system_router, dependencies=system_protected)
 
     # KEEP LAST among normal routes. Any router included below this point would be

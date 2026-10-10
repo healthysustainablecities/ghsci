@@ -38,8 +38,8 @@ from ghsci.reports.context import ReportBasemap, ReportContext
 from ghsci.settings import ProjectConfig
 from ghsci.settings.deployment import ReportingSettings
 from ghsci.spatial._publish import durable_replace
-from ghsci.storage.duckdb.report_run import ReportRun
 from ghsci.storage.ids import IndicatorResultSetId, ReportRunId, RunId, TaskId
+from ghsci.storage.interfaces.report_run import ReportRun
 from ghsci.storage.interfaces.task import TaskWrite
 
 _log = logging.getLogger("ghsci.reports.phase")

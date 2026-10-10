@@ -12,7 +12,7 @@ from uuid import uuid4
 
 import pytest
 
-from ghsci.storage.duckdb.report_run import ReportRun
+from ghsci.storage.interfaces.report_run import ReportRun
 from tests._support.backends import open_backend, open_project
 
 pytestmark = pytest.mark.contract

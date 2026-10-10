@@ -2015,6 +2015,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{project_id}/reports/{report_run_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download Report
+         * @description One rendered report, as its PDF.
+         *
+         *     - 404 ``not_found`` for an unknown project, a report that is not this
+         *       project's or did not finish, or one whose file was pruned.
+         *     - 409 ``pipeline_running`` while a run holds the project DB.
+         */
+        get: operations["download_report_api_v1_projects__project_id__reports__report_run_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/system/capacity": {
         parameters: {
             query?: never;
@@ -2311,7 +2335,7 @@ export interface components {
              * Reason Codes
              * @default []
              */
-            reason_codes: ("missing_map_layers" | "missing_indicator_results" | "settings_changed" | "region_changed" | "population_source_changed" | "indicator_settings_changed" | "upstream_output_changed" | "previous_run_failed")[];
+            reason_codes: ("missing_map_layers" | "missing_indicator_results" | "missing_report" | "settings_changed" | "region_changed" | "population_source_changed" | "indicator_settings_changed" | "upstream_output_changed" | "previous_run_failed")[];
         };
         /** AnalysisState */
         AnalysisState: {
@@ -2320,6 +2344,7 @@ export interface components {
             map_layers: components["schemas"]["AnalysisComponentState"];
             indicators: components["schemas"]["AnalysisComponentState"];
             results: components["schemas"]["AnalysisComponentState"];
+            reports: components["schemas"]["AnalysisComponentState"];
             /**
              * Overall Status
              * @enum {string}
@@ -2329,7 +2354,7 @@ export interface components {
              * Reasons
              * @default []
              */
-            reasons: ("missing_map_layers" | "missing_indicator_results" | "settings_changed" | "region_changed" | "population_source_changed" | "indicator_settings_changed" | "upstream_output_changed" | "previous_run_failed")[];
+            reasons: ("missing_map_layers" | "missing_indicator_results" | "missing_report" | "settings_changed" | "region_changed" | "population_source_changed" | "indicator_settings_changed" | "upstream_output_changed" | "previous_run_failed")[];
             /** Active Run Id */
             active_run_id?: string | null;
             /** Last Failed Phase Run Id */
@@ -3773,7 +3798,7 @@ export interface components {
              */
             condition: "missing" | "current" | "stale" | "running" | "failed" | "incomplete";
             /** Reason Codes */
-            reason_codes?: ("missing_map_layers" | "missing_indicator_results" | "settings_changed" | "region_changed" | "population_source_changed" | "indicator_settings_changed" | "upstream_output_changed" | "previous_run_failed")[];
+            reason_codes?: ("missing_map_layers" | "missing_indicator_results" | "missing_report" | "settings_changed" | "region_changed" | "population_source_changed" | "indicator_settings_changed" | "upstream_output_changed" | "previous_run_failed")[];
             /** Active Workflow Id */
             active_workflow_id?: string | null;
             /** Failed Phase Run Id */
@@ -4701,7 +4726,7 @@ export interface components {
              */
             status: "absent" | "available" | "updating" | "stale" | "failed";
             /** Reason Codes */
-            reason_codes?: ("missing_map_layers" | "missing_indicator_results" | "settings_changed" | "region_changed" | "population_source_changed" | "indicator_settings_changed" | "upstream_output_changed" | "previous_run_failed")[];
+            reason_codes?: ("missing_map_layers" | "missing_indicator_results" | "missing_report" | "settings_changed" | "region_changed" | "population_source_changed" | "indicator_settings_changed" | "upstream_output_changed" | "previous_run_failed")[];
             /** Items */
             items?: components["schemas"]["WorkspaceIndicatorDescriptor"][];
         };
@@ -4745,7 +4770,7 @@ export interface components {
             /** Generation */
             generation?: string | null;
             /** Reason Codes */
-            reason_codes?: ("missing_map_layers" | "missing_indicator_results" | "settings_changed" | "region_changed" | "population_source_changed" | "indicator_settings_changed" | "upstream_output_changed" | "previous_run_failed")[];
+            reason_codes?: ("missing_map_layers" | "missing_indicator_results" | "missing_report" | "settings_changed" | "region_changed" | "population_source_changed" | "indicator_settings_changed" | "upstream_output_changed" | "previous_run_failed")[];
             /** Items */
             items?: components["schemas"]["LayerManifestEntry"][];
         };
@@ -4785,6 +4810,8 @@ export interface components {
             report_id: string;
             /** Name */
             name: string;
+            /** Language */
+            language: string;
             /** Format */
             format: string;
             /** Download Url */
@@ -7503,6 +7530,36 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ProjectWorkspaceManifest"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    download_report_api_v1_projects__project_id__reports__report_run_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                report_run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
