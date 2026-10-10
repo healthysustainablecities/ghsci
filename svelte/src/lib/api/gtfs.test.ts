@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { representativeDateIsAnalysed, resolveServiceDays, timeWindowIsValid } from './gtfs';
+import {
+	defaultTimeWindow,
+	representativeDateIsAnalysed,
+	resolveServiceDays,
+	timeWindowIsValid
+} from './gtfs';
 
 // This mirrors the BACKEND validator (`TimeOfDayWindow` + `TCQSMTimeWindow`). Every case
 // below was run against the real Pydantic models; the verdicts must match exactly.
@@ -68,5 +73,27 @@ describe('service-day resolution mirrors the backend', () => {
 		expect(representativeDateIsAnalysed('20230422', 'weekday_am_peak', null)).toBe(false);
 		// An explicit override wins, exactly as it does on the backend.
 		expect(representativeDateIsAnalysed('20230419', 'saturday_daytime', ['wednesday'])).toBe(true);
+	});
+});
+
+// Mirrors `MethodologyPolicy.gtfs_default_time_window`: legacy GHSCI measured 07:00-19:00,
+// every other methodology keeps the weekday AM peak.
+describe('defaultTimeWindow follows the methodology', () => {
+	it('is legacy GHSCI twelve hours under legacy_v4_16, the project default', () => {
+		expect(defaultTimeWindow('legacy_v4_16')).toEqual({ start: '07:00:00', end: '19:00:00' });
+		expect(defaultTimeWindow(undefined)).toEqual({ start: '07:00:00', end: '19:00:00' });
+	});
+
+	it('is the weekday AM peak under the other methodologies', () => {
+		expect(defaultTimeWindow('legacy_v0')).toBe('weekday_am_peak');
+		expect(defaultTimeWindow('v1')).toBe('weekday_am_peak');
+	});
+
+	it('is a window the backend accepts, covering Monday to Friday', () => {
+		for (const m of ['legacy_v4_16', 'legacy_v0', 'v1']) {
+			const window = defaultTimeWindow(m);
+			expect(timeWindowIsValid(window)).toBe(true);
+			expect(resolveServiceDays(window, null)).not.toContain('saturday');
+		}
 	});
 });

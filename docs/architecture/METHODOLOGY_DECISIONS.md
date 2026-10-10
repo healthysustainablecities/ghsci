@@ -1078,9 +1078,9 @@ not look at gaps:
 
 Consequences against gtfs-kit: a stop with one departure has a headway (the whole window; gtfs-kit has none),
 the window excludes its end (gtfs-kit's includes it: 173 departures at exactly 19:00:00 in Las Palmas), a day's
-headway is rounded, and `frequencies.txt` is read at all. The dates (end exclusive, Monday to Friday) and the
-window are project settings in both models, as legacy's region config set them; the parity project and the built-in
-example set 2025-04-05 to 2025-06-05 and 07:00 to 19:00. The loader takes `headway_model` only under a methodology
+headway is rounded, and `frequencies.txt` is read at all. The dates (end exclusive, Monday to Friday) are project settings in both models, as legacy's region config set
+them (the parity project and the built-in example set 2025-04-05 to 2025-06-05); so is the window, whose default is the
+methodology's (the last entry about GTFS below). The loader takes `headway_model` only under a methodology
 that sets it (`exclude_if`), so the parameters and fingerprints of other projects do not change.
 
 `legacy_no_direction_split` is not legacy parity, and the documentation that said so is corrected: legacy splits by
@@ -1278,3 +1278,42 @@ checked against legacy by a cell-level comparison. A reviewed method (`v1`) keep
 **What would change our mind.** Dropping legacy parity would remove the reason for the rule. A report that needs a value
 for a cell with no sample point (a park, a square) would argue for the routed point in a reviewed method (`v1`), never in
 `legacy_v4_16`.
+
+## A project that chooses no transit window is measured over legacy's twelve hours
+
+**What we do.** The methodology field `gtfs_default_time_window` is `None` in `legacy_v0` and `v1` and
+`("07:00:00", "19:00:00")` in `legacy_v4_16`. When the first GTFS feed of a project declares no `time_window`, the
+resolver sends the methodology's band to the GTFS loader as `{"start": "07:00:00", "end": "19:00:00"}`; a methodology
+with no default sends nothing, and the loader's own default, the weekday AM peak (07:00-10:00), applies as before. The
+editor opens its window picker on the same band (`defaultTimeWindow` in `svelte/src/lib/api/gtfs.ts`), so a feed added
+through the interface carries the window the picker shows. A window the project sets is used as set: a named bucket,
+an explicit band, or the AM peak itself. The dates stay the project's (`date_range`; legacy's region config requires
+them and has no default), and a band measures Monday to Friday, as legacy's `dow` does.
+
+Legacy's default is `GTFS_DEFAULTS['analysis_period'] = ['07:00:00', '19:00:00']` (`ghsci.py`), which a feed's or a
+region's own `analysis_period` replaces (`resolve_gtfs_setting`). The preflight and discovery endpoints keep the AM peak
+as the default of their request: they know no project, and the editor always sends the window it shows.
+
+This closes the question left open by the headway step: the window was a project setting with no legacy default, so a
+project that omitted it measured a quarter of legacy's day.
+
+**Why.** The share of people near a stop with service every 30 or every 20 minutes depends on the hours counted, and the
+headway rule of the previous GTFS entry reproduces legacy only over legacy's hours. In Las Palmas, with no window
+chosen, 334 of 817 stop headways equal legacy's (the other 483 are the AM peak's), and the stops within 30 minutes
+differ by 11 (only ghsci) and 17 (only legacy), within 20 minutes by 20 and 1.
+
+**The alternative.** Keep the AM peak as the default. It is a standard bucket (TCQSM) and a short, busy band, and the
+gtfs-kit model is built around it; a reviewed method (`v1`) keeps it. But `legacy_v4_16` exists to say what legacy
+says, and anyone who wants the peak picks it in the window picker or states it in the configuration.
+
+**Evidence.** Las Palmas 2025 under `legacy_v4_16`, the whole workflow through the resolver with the project's GTFS
+source stating no window (`harness/s1_7b_gate.sh`, report `log/S1.7/pr16`), against `pt_stops_headway`:
+- the commit before: 334 of 817 headways equal legacy's, 701 stops within 30 minutes against legacy's 707 (11 only in
+  ghsci, 17 only in legacy), 494 within 20 against 475 (20 and 1);
+- this commit: 817 of 817 equal (largest difference 0), and the stops within 30 and 20 minutes are legacy's, stop for
+  stop (707 and 475);
+- 8 indicators move against the run before, all of the transit frequency family (the two distances and the two scores of
+  a sample point, the two grid and the two city figures); `legacy_v0` and `v1` with no window store the same results as
+  before, byte for byte.
+
+**What would change our mind.** Dropping legacy parity would remove the reason for the rule.

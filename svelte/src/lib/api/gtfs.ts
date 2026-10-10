@@ -20,6 +20,16 @@ export type GtfsPreflightResponse = components['schemas']['GtfsPreflightResult']
 // hand-written `string | {…}` was already looser than the server accepted.
 export type TimeWindow = components['schemas']['GtfsPreflightBody']['time_window'];
 
+/** The window a project that chose none is measured in: its methodology's default
+ * (`MethodologyPolicy.gtfs_default_time_window`). Legacy GHSCI measured 07:00–19:00, so
+ * `legacy_v4_16` — the project default — does; every other methodology keeps the weekday AM
+ * peak. A window the project sets is never replaced by this. */
+export function defaultTimeWindow(methodology: string | undefined): TimeWindow {
+	return (methodology ?? 'legacy_v4_16') === 'legacy_v4_16'
+		? { start: '07:00:00', end: '19:00:00' }
+		: 'weekday_am_peak';
+}
+
 /** The GTFS `calendar.txt` weekday column names, Monday-first so `DAY_NAMES[i]` indexes
  * by the same convention as the backend's `DAYS_OF_WEEK`. */
 const DAY_NAMES = [
@@ -120,7 +130,7 @@ export function representativeDateIsAnalysed(
  * band (22:00->06:00 — the very bug the backend validator was added to reject), and even a
  * bogus preset name. Apply 422'd on every one of them. Mirror the backend's three rules:
  *
- *  - OMITTED is valid (the backend defaults to `weekday_am_peak`).
+ *  - OMITTED is valid (the backend applies the methodology's default window).
  *  - A NAME must be a real TCQSM bucket.
  *  - A BAND must parse as HH:MM:SS on both bounds AND run forwards — a wrap-around is
  *    rejected because gtfs-kit matches nothing for one, giving every stop a null headway. */

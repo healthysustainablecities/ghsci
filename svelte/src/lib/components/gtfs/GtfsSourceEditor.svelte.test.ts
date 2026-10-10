@@ -130,6 +130,7 @@ beforeEach(() => {
 	projectStore.config.region = { kind: 'bounds', bbox: [-0.5, 51.4, 0.1, 51.6] };
 	// GTFS is optional — a project starts with no feeds (and must stay valid).
 	projectStore.config.sources.gtfs = [];
+	projectStore.config.methodology = 'legacy_v4_16';
 });
 
 async function mount() {
@@ -526,11 +527,7 @@ test('a feed added AFTER the window was set inherits it — else the project can
 	expect(added.params.representative_date).toBe('20240515');
 });
 
-test('a freshly uploaded FIRST feed carries the window the control is displaying', async () => {
-	// Regression (F3). Omitting `time_window` is a valid config — the backend defaults it
-	// — but `readiness.ts` then reports "Some GTFS feeds need attention" for a feed whose
-	// window the control is showing right next to the warning, and it never clears unless
-	// the user actively touches the select. Persist what we display.
+async function uploadFirstFeed() {
 	const screen = await mount();
 	expect(gtfs()).toEqual([]);
 	await screen.getByLabelText('Source', { exact: true }).selectOptions('upload');
@@ -541,9 +538,40 @@ test('a freshly uploaded FIRST feed carries the window the control is displaying
 	});
 	Object.defineProperty(input, 'files', { value: [file], configurable: true });
 	input.dispatchEvent(new Event('change', { bubbles: true }));
-
 	await expect.poll(() => gtfs()?.length).toBe(1);
+	return screen;
+}
+
+test('a freshly uploaded FIRST feed carries the window the control is displaying', async () => {
+	// Regression (F3). Omitting `time_window` is a valid config — the backend defaults it
+	// — but `readiness.ts` then reports "Some GTFS feeds need attention" for a feed whose
+	// window the control is showing right next to the warning, and it never clears unless
+	// the user actively touches the select. Persist what we display. Under the default
+	// methodology that is legacy GHSCI's 07:00–19:00, the window the backend measures a
+	// project with none in.
+	await uploadFirstFeed();
+	expect(gtfs()![0].params.time_window).toEqual({ start: '07:00:00', end: '19:00:00' });
+});
+
+test('the window opens on the AM peak under a methodology that is not legacy GHSCI', async () => {
+	projectStore.config.methodology = 'legacy_v0';
+	await uploadFirstFeed();
 	expect(gtfs()![0].params.time_window).toBe('weekday_am_peak');
+});
+
+test('a window the user picked before any feed exists is kept over the methodology default', async () => {
+	const screen = await mount();
+	await screen.getByLabelText('Analysis window').selectOptions('weekday_midday');
+	await screen.getByLabelText(/representative service date/i).fill('2024-05-15');
+	await screen.getByLabelText('Source', { exact: true }).selectOptions('upload');
+	const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+	const file = new File([new Uint8Array([80, 75, 3, 4])], 'tfl-gtfs.zip', {
+		type: 'application/zip'
+	});
+	Object.defineProperty(input, 'files', { value: [file], configurable: true });
+	input.dispatchEvent(new Event('change', { bubbles: true }));
+	await expect.poll(() => gtfs()?.length).toBe(1);
+	expect(gtfs()![0].params.time_window).toBe('weekday_midday');
 });
 
 test('a discovered feed is re-preflighted against the config it INHERITS, not the one it was found with', async () => {

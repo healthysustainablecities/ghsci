@@ -216,6 +216,11 @@ Add the line on the day the build ships, not later.
   3,068 squares for each of the nine place types (2,646 to 2,834 before), and the
   population-weighted city figures move from 0.4 to 2.2 points below legacy's to within
   0.26 points of it.
+  Its thirteenth rule: a project that chooses no transit analysis window is measured over
+  07:00–19:00, as in legacy GHSCI, and not over the 07:00–10:00 morning peak; the window
+  picker opens on it. A window the project sets is used as set, and the other versions keep
+  the morning peak. Las Palmas with no window chosen: 817 of 817 stop headways equal legacy's
+  (334 before), and the stops served every 30 and every 20 minutes are legacy's, stop for stop.
   The grid chosen in Settings › Aggregation decides the version. Existing projects are
   unchanged; a project on it rebuilds its street network on its next run.
 

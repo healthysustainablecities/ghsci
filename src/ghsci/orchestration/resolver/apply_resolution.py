@@ -667,6 +667,12 @@ def _shape_osm_chain(
                     "entry, or remove it from all entries.",
                     context={"error_code": "gtfs_service_day_invalid"},
                 )
+    # A project that chooses no window is measured in its methodology's default one (legacy:
+    # 07:00-19:00, not the AM peak); a window it sets is used as set. Methodologies without a
+    # default send nothing, so the stored parameters of every other project stay as they were.
+    if "time_window" not in gtfs_params and policy.gtfs_default_time_window:
+        start, end = policy.gtfs_default_time_window
+        gtfs_params["time_window"] = {"start": start, "end": end}
     # Headways counted the way legacy counts them, only under a methodology that asks, so
     # every other project's params (and so its ingestion key) stay as they were.
     if policy.gtfs_headway_model != "gtfs_kit":

@@ -4,6 +4,7 @@
 	import { regionPreviewQuery, type RegionInput } from '#lib/api/queries.js';
 	import { regionPreviewable as previewable } from '#lib/region/previewable.js';
 	import {
+		defaultTimeWindow,
 		discoverVerifiedGtfs,
 		preflightGtfs,
 		type GtfsPreflightResponse,
@@ -387,7 +388,7 @@
 	function inheritedWindowParams(): Record<string, unknown> {
 		const first = feeds[0]?.params as Record<string, unknown> | undefined;
 		// The FIRST feed: persist the window the control is already displaying. Omitting
-		// it is a valid config (the backend defaults to weekday_am_peak) but readiness
+		// it is a valid config (the backend applies the methodology's window) but readiness
 		// then reports "needs attention" for a feed whose window the UI is showing right
 		// next to the warning — so write what we display.
 		if (!first) return { time_window: timeWindow };
@@ -401,8 +402,14 @@
 	// against this window, so the one search where it cannot be seen is the one
 	// where it decides the results. Shown always — and with no feed to write it
 	// into yet, it parks here until `inheritedWindowParams()` puts it on the first.
-	let pendingWindow = $state<TimeWindow>('weekday_am_peak');
-	const timeWindow = $derived(feeds[0]?.params.time_window ?? pendingWindow);
+	let pendingWindow = $state<TimeWindow | undefined>(undefined);
+	// With none chosen, the methodology's own window (legacy GHSCI: 07:00–19:00), the one
+	// the backend measures a feed with no window in, so what is shown is what runs.
+	const timeWindow = $derived(
+		feeds[0]?.params.time_window ??
+			pendingWindow ??
+			defaultTimeWindow(projectStore.config.methodology)
+	);
 
 	function setTimeWindow(next: TimeWindow): void {
 		pendingWindow = next;
