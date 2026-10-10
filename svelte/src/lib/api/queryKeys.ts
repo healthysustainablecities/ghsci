@@ -53,6 +53,11 @@ export const queryKeys = {
 
 	projectIndicators: (projectId: string) => ['project-indicators', projectId] as const,
 	projectIndicatorsAll: () => ['project-indicators'] as const,
+	// `version` names the published region results, so a new generation is a new
+	// key and the old entry is never served for it.
+	citySummary: (projectId: string, version: string) =>
+		['city-summary', projectId, version] as const,
+	cityCompare: (projectIds: readonly string[]) => ['city-compare', ...projectIds] as const,
 
 	projectAssets: (projectId: string) => ['project-assets', projectId] as const,
 	analysisState: (projectId: string) => ['analysis-state', projectId] as const,

@@ -10,5 +10,5 @@ export {
 	type ClassMethod,
 	type Classification
 } from './classification';
-export { choroplethScale, scaleNote, type ChoroplethScale } from './scale';
+export { choroplethScale, type ChoroplethScale } from './scale';
 export { fixedScaleFor } from './fixedScales';

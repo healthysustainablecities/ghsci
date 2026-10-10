@@ -83,13 +83,6 @@
 	const paintedGrain = $derived(results.paintedGrain);
 	const paintedLabel = $derived(results.paintedLabel);
 	const paintedUnit = $derived(results.paintedUnit);
-	const scaleCaveat = $derived(results.scaleCaveat);
-	// Under the legend: when the painted results are not the latest.
-	const INDICATOR_STATUS_NOTES: Partial<Record<typeof results.indicatorStatus, string>> = {
-		updating: 'Updating · showing the last published results',
-		stale: 'Results are out of date',
-		failed: 'Latest update failed · showing published results'
-	};
 	// The single prop every panel receives. GETTERS, not a snapshot: each access
 	// re-reads the `$derived` above, so panels stay reactive without this file
 	// having to own or duplicate their state. Adding a field here is how a future
@@ -326,7 +319,6 @@
 						<GraduatedLegend
 							{scale}
 							label={paintedLabel}
-							note={scaleCaveat}
 							about={painted && {
 								summary: painted.summary,
 								detail: `${painted.paint.unitLabel} · ${painted.paint.grainLabel}`,
@@ -335,11 +327,6 @@
 							visible={results.indicatorVisible}
 							onToggleVisible={() => results.setIndicatorVisible(!results.indicatorVisible)}
 						/>
-						{#if INDICATOR_STATUS_NOTES[results.indicatorStatus]}
-							<p class="text-muted-foreground mt-1.5 text-[10px]" role="status">
-								{INDICATOR_STATUS_NOTES[results.indicatorStatus]}
-							</p>
-						{/if}
 					</div>
 				{/if}
 			</div>

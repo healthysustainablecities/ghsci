@@ -86,11 +86,14 @@ GET    /api/v1/templates/{template_id}                # one template + inspectab
 POST   /api/v1/templates/{template_id}/instantiate    # AUTHENTICATED → a private project
 # Indicators (ingest/indicator split) + results
 GET    /api/v1/projects/{project_id}/indicators       # per-project indicator listing
+GET    /api/v1/projects/{project_id}/city-summary     # whole-city figures + 25-city reference
+GET    /api/v1/projects/{project_id}/city-card        # the same as a shareable card (?format=png|pdf)
 GET    /api/v1/projects/{project_id}/indicator-results/{result_set_id}/values
 GET    /api/v1/projects/{project_id}/indicator-results/{result_set_id}/export
 # Map layers + tiles (project-scoped)
 GET    /api/v1/projects/{project_id}/layers
 GET    /api/v1/projects/{project_id}/layers/{type_slug}/geojson
+GET    /api/v1/projects/{project_id}/layers/{type_slug}/export
 GET    /api/v1/projects/{project_id}/tiles/{type_slug}/{z}/{x}/{y}.mvt
 # Runs / orchestration
 GET    /api/v1/runs/{run_id}                          # (+ /tasks, /tasks/{task_id})
@@ -724,6 +727,8 @@ The ingest/indicator-split trigger and the per-feature result surface are routed
 | Method | Path | Owner doc |
 |---|---|---|
 | `GET` | `/api/v1/projects/{id}/indicators` | `10_INDICATOR_EXECUTION.md` (per-project indicator listing + schedulability) |
+| `GET` | `/api/v1/projects/{id}/city-summary` | `18_FRONTEND_ARCHITECTURE.md` (the Overview's city summary: every published region result at the analysis region, with the 25-city reference `13_REPORTS.md` draws it against) |
+| `GET` | `/api/v1/projects/{id}/city-card` | `13_REPORTS.md` (the city summary's headline figures and the study area's outline as a one-page card; `?format=png\|pdf`; 404 before any whole-city result) |
 | `DELETE` | `/api/v1/projects/{id}/indicator-results` | `10_INDICATOR_EXECUTION.md` (drop every result set for the project). **`DELETE` only — there is no `GET` on this path.** To enumerate result sets, read `GET /api/v1/projects/{id}/indicators`: each entry carries the slug's `result_set_id`. |
 | `GET` | `/api/v1/projects/{id}/indicator-results/{result_set_id}/values` | `10_INDICATOR_EXECUTION.md` (per-feature numeric values; powers the choropleth + distribution) |
 | `GET` | `/api/v1/projects/{id}/indicator-results/{result_set_id}/export` | `10_INDICATOR_EXECUTION.md` (download a result_set as CSV or GeoJSON; `?format=csv\|geojson`) |
@@ -736,6 +741,7 @@ Project-scoped layer manifest, GeoJSON, and MVT tiles (`routes/layers.py`).
 |---|---|---|
 | `GET` | `/api/v1/projects/{id}/layers` | `18_FRONTEND_ARCHITECTURE.md` (layer manifest + data-state/freshness) |
 | `GET` | `/api/v1/projects/{id}/layers/{type_slug}/geojson` | `18_FRONTEND_ARCHITECTURE.md` (one layer as GeoJSON; optional choropleth attribute) |
+| `GET` | `/api/v1/projects/{id}/layers/{type_slug}/export` | `18_FRONTEND_ARCHITECTURE.md` (one input layer whole, as a GeoJSON attachment; the Analysis Download tool) |
 | `GET` | `/api/v1/projects/{id}/tiles/{type_slug}/{z}/{x}/{y}.mvt` | `18_FRONTEND_ARCHITECTURE.md` (Mapbox Vector Tiles for the layer) |
 
 ### Indicator catalog browse — **planned (not yet routed)**

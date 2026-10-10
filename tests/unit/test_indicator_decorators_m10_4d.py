@@ -11,12 +11,14 @@ from __future__ import annotations
 import importlib
 from collections.abc import Iterator
 from dataclasses import dataclass
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
 import pytest
 
 from ghsci.indicators import indicator_registry
+from ghsci.indicators.methodology import resolve_methodology
 
 
 @pytest.fixture(autouse=True)
@@ -232,7 +234,8 @@ def test_family_5_kernel_emits_population_weighted_mean() -> None:
     _all_specs()
     kernel = indicator_registry.get("pop_walkability")
     region = _fid("R")
-    rows = list(kernel(None, {"cell_value": {region: 4.0}}, None))
+    ctx = SimpleNamespace(methodology=resolve_methodology("legacy_v0"))
+    rows = list(kernel(ctx, {"cell_value": {region: 4.0}}, None))
     assert rows[0].feature_id == region
     assert rows[0].value == pytest.approx(4.0)
 

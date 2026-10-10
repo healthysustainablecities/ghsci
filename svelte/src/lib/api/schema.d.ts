@@ -1676,6 +1676,56 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{project_id}/city-summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get City Summary
+         * @description The city's whole-city figures: every published region result at the
+         *     analysis region, with the 25-city reference the report draws it against
+         *     (see ``ghsci.api.city_summary``). Empty before the first indicator run.
+         *
+         *     - 404 ``not_found`` for an unknown project.
+         *     - 409 ``pipeline_running`` while a run holds the project DB.
+         */
+        get: operations["get_city_summary_api_v1_projects__project_id__city_summary_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/city-card": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get City Card
+         * @description The city's shareable card (``ghsci.reports.card``): the city summary's
+         *     headline figures and the study area's outline, as PNG or PDF.
+         *
+         *     - 404 ``not_found`` for an unknown project, or one with no whole-city
+         *       results yet.
+         *     - 409 ``pipeline_running`` while a run holds the project DB.
+         */
+        get: operations["get_city_card_api_v1_projects__project_id__city_card_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{project_id}/indicator-results": {
         parameters: {
             query?: never;
@@ -2574,6 +2624,35 @@ export interface components {
             /** Percentiles */
             percentiles: number[];
         };
+        /** CityFigure */
+        CityFigure: {
+            /** Slug */
+            slug: string;
+            /** Value */
+            value: number;
+            reference?: components["schemas"]["CityReference"] | null;
+        };
+        /**
+         * CityReference
+         * @description The 25-city p25 / p50 / p75 of a city-level access share (percent).
+         */
+        CityReference: {
+            /** P25 */
+            p25: number;
+            /** P50 */
+            p50: number;
+            /** P75 */
+            p75: number;
+        };
+        /** CitySummaryResponse */
+        CitySummaryResponse: {
+            /** Computed At */
+            computed_at?: string | null;
+            /** Methodology */
+            methodology?: string | null;
+            /** Figures */
+            figures: components["schemas"]["CityFigure"][];
+        };
         /** CreateWorkflowRequest */
         CreateWorkflowRequest: {
             /**
@@ -3150,6 +3229,8 @@ export interface components {
             ingested: boolean;
             /** Network Mode */
             network_mode: string;
+            /** Methodology */
+            methodology?: string | null;
         };
         /**
          * IndicatorValueSummaryResponse
@@ -6981,6 +7062,71 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["IndicatorListResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_city_summary_api_v1_projects__project_id__city_summary_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CitySummaryResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_city_card_api_v1_projects__project_id__city_card_get: {
+        parameters: {
+            query?: {
+                format?: "png" | "pdf";
+            };
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/png": unknown;
+                    "application/pdf": unknown;
                 };
             };
             /** @description Validation Error */

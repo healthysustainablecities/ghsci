@@ -17,6 +17,12 @@ them (`phase.py`; see "Triggering reports"), the workspace lists them and
 decorator, the report registry and report catalog-sync described below. Treat the code references below as the intended
 layout, not current files.
 
+**The city card** (`card.py`, `templates/card/`) is the one other Typst
+output: the Overview city summary's headline figures (`api/city_summary.py`)
+and the study area's outline on one 800 × 420 pt page, rendered on request
+(`GET /api/v1/projects/{id}/city-card?format=png|pdf`) with the report's
+shipped fonts, so the card, the summary and the report print the same numbers.
+
 > **No plotting library.** Figures are drawn by the Typst template from
 > text-free SVG (`reports/figures.py`, shapely) and real text, so a report has
 > no rasterised words and no second renderer. Report phrases are keys in the

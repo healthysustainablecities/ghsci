@@ -1374,3 +1374,58 @@ the parity version exists to say what legacy says.
 **What would change our mind.** Dropping legacy parity would remove the reason for the rule. A report that wants the
 people of a border cell whatever its share would argue for the fractional weight in a reviewed method (`v1`), never in
 `legacy_v4_16`.
+
+## A region's population-weighted figures weigh each cell as legacy does
+
+**What we do.** Legacy (`calc_cities_pop_pct_indicators`) computes each regional figure as
+`(pop_est * value).sum() / N` over the grid summary, with `N = pop_est.sum()` over every cell of it, a column of NaN
+giving NaN. Three things differ from ghsci's own weighted mean, which is `SUM(value·w·m) / SUM(w·m)` over the cells that
+have a value, with `w` the cell's population and `m` the share of its people inside the region:
+- the weight is the cell's whole integer population (`pop_est`), not the share inside the region. This is the existing
+  methodology field `population_border_cells = "whole"` (until now only the region's population and density), and the
+  resolver drops the share multiplier from the weighted mean under it;
+- a cell without a value keeps its people in the denominator, and adds nothing to the numerator. New field
+  `regional_mean_missing_cells`: `"leave_out"` in `legacy_v0` and `v1`, `"count_weight"` in `legacy_v4_16`. The aggregate
+  takes it as `keep_null_weights` (the port, the DuckDB and Postgres pushdowns and the Python scenario path, which must
+  agree to the last bit): a child with no value is validated like any other, so its missing population is an error, and a
+  group with no valued child has no row;
+- the cells are S3.1's: 10 % or more inside the region, with a sample point.
+
+A region row now says how its people were counted (`lineage_json`: `population_boundary_method`,
+`boundary_allocation_assumption`, and `cells_without_a_value` under legacy's rule). Cells that have a sample point but
+no row at all in a grid indicator (a `local_*` mean whose points are all NaN) are not in the denominator: ghsci's grid
+indicators leave such a cell out instead of writing a null row, so legacy's `N` would be short of its people. Las
+Palmas has none in the regional indicators; a city whose transit feed covers only part of it might. Writing a null row
+for them belongs to S3.3, which reworks those means.
+
+D7 (city weights) and D8 (a NaN indicator gives NaN) were applied per the plan's recommendation on your "proceed with
+S4.1"; the veto stays open until merge.
+
+**Why.** In Las Palmas the nine access shares were 0.05 to 0.26 points above legacy's and the neighbourhood population
+density 51 people per km² above (18,526.5 against 18,475.6): the weights and the border cells, not the cell values.
+
+**The alternative.** Keep the share of a border cell's people as its weight (`legacy_v0`, `v1`): a regional figure is then
+about the people inside the region, and a border cell's whole population is not. The whole population is legacy's, and
+the cells that have no value dropping out of the denominator makes a regional share a share of the people who were
+measured; legacy's counts everybody. The parity version exists to say what legacy says.
+
+**Evidence.** Las Palmas 2025 under `legacy_v4_16`, the whole workflow through the resolver as shipped
+(`harness/s4_1_gate.sh`, report `log/S4.1/pr18`), against `indicators_region`:
+- every one of legacy's 3,068 summary cells is a ghsci cell with the same whole population, and each of the 13 regional
+  indicators has exactly those cells; `N` is legacy's 367,328;
+- legacy's formula over legacy's own cell values and ghsci's weights gives legacy's regional value for all 13 (relative
+  difference 0): nothing else differs; legacy's formula over ghsci's cell values gives ghsci's stored value (largest
+  relative difference 2.1e-15);
+- the regional value equals legacy's to 4e-14 for the convenience, OSM transit and any transit shares (the values of those
+  three are legacy's in all 3,068 cells; before they were 0.07 to 0.26 points apart). The others differ by 8e-4 to 0.067
+  points (access) and 0.042 people/km² (density), all of it the cell values (the distance residuals of S1.5 to S2.2);
+  before, 0.05 to 0.26 points and 50.9 people/km²;
+- 16 indicators move against the run before, all regional figures; no grid indicator, population, area or density moves.
+  `legacy_v0` and `v1` store the same results as before, byte for byte;
+- the contract tier pins the pushdown on both engines (a valueless child counts only in the denominator, an all-valueless
+  group has no row, a valueless child with no population raises only when it counts, SQL and Python agree), and the worker
+  test runs the three methodologies through the baseline and the scenario path.
+
+**What would change our mind.** Dropping legacy parity would remove the reason for the rule. A report that reads the
+regional share as "of the people we could measure" would argue for leaving valueless cells out, in a reviewed method
+(`v1`), never in `legacy_v4_16`.

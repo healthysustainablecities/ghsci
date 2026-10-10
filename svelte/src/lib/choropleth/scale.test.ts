@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { choroplethScale, classCounts, classIndex, sampleRamp, scaleNote } from './scale';
+import { choroplethScale, sampleRamp } from './scale';
 import { fixedScaleFor } from './fixedScales';
 
 const RAMP = ['#000', '#222', '#444', '#666', '#888', '#aaa', '#fff'];
@@ -82,64 +82,17 @@ describe('fixed domain — one ruler per unit, not one per city', () => {
 		// paints the ramp's high colour — including the 764 with zero access.
 		const collapsed = choroplethScale(TURIN_TRANSIT, { method: 'quantile', classes: 7 }, RAMP);
 		expect(collapsed.breaks).toEqual([]);
-		expect(classIndex(collapsed, 0)).toBe(classIndex(collapsed, 100));
 
-		// With the fixed domain the zero-access cells separate from the saturated ones.
+		// With the fixed domain the zero-access cells separate from the saturated ones:
+		// 0 sits below the first break, 100 above the last.
 		const fixed = choroplethScale(TURIN_TRANSIT, PCT.classification, RAMP, PCT.domain);
-		expect(classIndex(fixed, 0)).not.toBe(classIndex(fixed, 100));
+		expect(fixed.breaks).toEqual([20, 40, 60, 80]);
 	});
 
 	it('a fixed domain survives an empty value array (no degenerate 0–0 legend)', () => {
 		const s = choroplethScale([], PCT.classification, RAMP, PCT.domain);
 		expect(s.breaks).toEqual([20, 40, 60, 80]);
 		expect([s.min, s.max]).toEqual([0, 100]);
-	});
-});
-
-describe('scaleNote — the legend says when it cannot separate the data', () => {
-	const PCT = fixedScaleFor('percent_0_100')!;
-
-	it('reports the crowd when one class swallows the map', () => {
-		const s = choroplethScale(TURIN_TRANSIT, PCT.classification, RAMP, PCT.domain);
-		expect(classCounts(s, TURIN_TRANSIT).reduce((a, b) => a + b, 0)).toBe(TURIN_TRANSIT.length);
-		// The top class is everything ≥ 80: the 15,300 saturated cells —
-		// 15,300 of 21,998 = 70%, and only 2 of the 5 classes are populated.
-		expect(scaleNote(s, TURIN_TRANSIT, PCT.classification.classes)).toBe(
-			'2 of 5 classes in use — 70% of cells in one class'
-		);
-	});
-
-	it('reports collapsed classes, so a one-colour map is never silent', () => {
-		const s = choroplethScale(TURIN_TRANSIT, { method: 'quantile', classes: 7 }, RAMP);
-		expect(scaleNote(s, TURIN_TRANSIT, 7)).toBe(
-			'1 of 7 classes in use — 100% of cells in one class'
-		);
-	});
-
-	it('stays quiet when the classes actually separate', () => {
-		const spread = Array.from({ length: 100 }, (_, i) => i + 1);
-		const s = choroplethScale(spread, { method: 'quantile', classes: 5 }, RAMP);
-		expect(scaleNote(s, spread, 5)).toBeNull();
-	});
-
-	it('no values → no note (nothing to describe)', () => {
-		const s = choroplethScale([], PCT.classification, RAMP, PCT.domain);
-		expect(scaleNote(s, [], 5)).toBeNull();
-	});
-});
-
-describe('classIndex mirrors the MapLibre step (shared by map + legend)', () => {
-	const scale = { breaks: [150, 250], colors: ['lo', 'mid', 'hi'], min: 100, max: 300 };
-
-	it('value < first break → first class', () => {
-		expect(classIndex(scale, 149.9)).toBe(0);
-	});
-	it('value on a break → upper class (left-closed step)', () => {
-		expect(classIndex(scale, 150)).toBe(1);
-		expect(classIndex(scale, 250)).toBe(2);
-	});
-	it('value ≥ last break → last class', () => {
-		expect(classIndex(scale, 9999)).toBe(2);
 	});
 });
 

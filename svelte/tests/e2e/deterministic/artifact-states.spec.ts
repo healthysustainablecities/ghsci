@@ -15,6 +15,9 @@ for (const [name, scenario] of Object.entries(ARTIFACT_SCENARIOS)) {
 		await expect(page.getByRole('heading', { name: scenario.expectedHeading })).toBeVisible();
 		await expect(page.getByRole('heading', { name: 'Deterministic City' })).toBeVisible();
 		await expect(page.locator('[data-role="next-action"]')).toHaveCount(1);
+		// Whole-city results alone are read on the Overview, not the map.
+		const city = scenario.hasComputedResults === true && !scenario.hasRenderableResults;
+		await expect(page.getByRole('heading', { name: 'City summary' })).toHaveCount(city ? 1 : 0);
 
 		await page.goto(`/projects/${FIXTURE_PROJECT_ID}/analysis`);
 		// Zero-capability states have only negative locator assertions, which resolve
@@ -33,6 +36,20 @@ for (const [name, scenario] of Object.entries(ARTIFACT_SCENARIOS)) {
 		);
 	});
 }
+
+test('the Overview compares the city with others, side by side', async ({ page }) => {
+	await installArtifactFixture(page, ARTIFACT_SCENARIOS.current_without_map_results);
+	await page.goto(`/projects/${FIXTURE_PROJECT_ID}`);
+	await page.getByRole('link', { name: 'Compare' }).click();
+
+	await expect(page).toHaveURL(`/compare?projects=${FIXTURE_PROJECT_ID}`);
+	const table = page.getByTestId('city-comparison');
+	await expect(table.getByRole('columnheader', { name: /Deterministic City/ })).toBeVisible();
+	await expect(table.getByRole('rowheader', { name: /Access to fresh food/ })).toBeVisible();
+	await expect(table.getByText('72.5%')).toBeVisible();
+	// One project in the fixture, and it is already in the comparison.
+	await expect(page.getByRole('button', { name: 'Add city' })).toBeDisabled();
+});
 
 test('a tile-baked result never downloads whole-city value columns', async ({ page }) => {
 	const requests: string[] = [];
@@ -83,11 +100,10 @@ for (const scenario of ['current', 'current_tiles'] as const) {
 		const points = await probes(page);
 		expect(distinct(await hoverAt(page, 'Access to fresh food', points))).toEqual([10, 20, 30, 40]);
 
-		// Below it the grid is overview blocks: the legend says so, and no block
-		// presents one member cell's value as its own.
-		await page.keyboard.press('Minus');
-		await page.keyboard.press('Minus');
-		await expect(page.getByText('overview: blocks show averaged values')).toBeVisible();
+		// Below it the grid is overview blocks, and no block presents one member
+		// cell's value as its own.
+		await zoomBy(page, 'Minus');
+		await zoomBy(page, 'Minus');
 		expect(distinct(await hoverAt(page, 'Access to fresh food', points))).toEqual([]);
 	});
 }
@@ -174,12 +190,18 @@ async function hoverAt(page: Page, metric: string, points: Point[]): Promise<(nu
 const distinct = (values: (number | null)[]) =>
 	[...new Set(values.filter((value) => value !== null))].sort((a, b) => a - b);
 
-/** One zoom step in from the framed study area reaches native cells: the legend's
- *  overview note goes. */
+/** One zoom key, then the map's next idle: the camera has landed and its tiles are
+ *  drawn. A settled map fires no idle, so the next one is this zoom's. */
+async function zoomBy(page: Page, key: 'Equal' | 'Minus'): Promise<void> {
+	const idles = await mapIdles(page);
+	await page.keyboard.press(key);
+	await expect.poll(() => mapIdles(page)).toBeGreaterThan(idles);
+}
+
+/** One zoom step in from the framed study area reaches native cells. */
 async function zoomToNativeCells(page: Page): Promise<void> {
 	await page.locator('canvas.maplibregl-canvas').click();
-	await page.keyboard.press('Equal');
-	await expect(page.getByTestId('results-legend')).not.toContainText('overview');
+	await zoomBy(page, 'Equal');
 }
 
 test('a metric missing from a tiled grid is shown by its summary alone', async ({ page }) => {
@@ -189,9 +211,10 @@ test('a metric missing from a tiled grid is shown by its summary alone', async (
 	await expect(page.getByTestId('results-legend')).toBeVisible();
 
 	await pickMetric(page, UNBAKED_METRIC.name);
-	await expect(page.getByTestId('results-legend')).toContainText('not in the map tiles yet');
+	await expect
+		.poll(() => requests.some((request) => request.includes(UNBAKED_METRIC.resultSetId)))
+		.toBe(true);
 	const unbaked = requests.filter((request) => request.includes(UNBAKED_METRIC.resultSetId));
-	expect(unbaked.length).toBeGreaterThan(0);
 	expect(unbaked.every((request) => request.includes('format=summary'))).toBe(true);
 	expect(requests.some((request) => request.includes('/feature-ids'))).toBe(false);
 });
@@ -211,7 +234,6 @@ test('a grid small enough to join paints a metric its tiles lack', async ({ page
 			request.includes(`${UNBAKED_METRIC.resultSetId}/values?format=arrays`)
 		)
 	).toBe(true);
-	await expect(page.getByTestId('results-legend')).not.toContainText('not in the map tiles');
 
 	// At native zoom every cell reports a joined value, and it is that CELL's:
 	// the fixture gives cell i 25(i+1) joined and 10(i+1) baked, so the same

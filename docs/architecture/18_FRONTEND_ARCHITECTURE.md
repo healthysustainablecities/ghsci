@@ -53,10 +53,11 @@ demoted to a *resume hint* consumed only by `/`.
 ```text
 /                                       project picker (redirects to the
                                         pointer'd project when one exists)
-/projects/{id}                          Overview — status, readiness, next action
+/projects/{id}                          Overview — status, readiness, next action, city summary
 /projects/{id}/analysis                 Analysis — the workspace (see below)
 /projects/{id}/data                     raw-source inventory (ingested assets)
 /projects/{id}/settings/<slug>          project config, one section per slug
+/compare?projects=<id>,<id>             cities' whole-city figures side by side
 /preferences                            user preferences (theme, map styling)
 ```
 

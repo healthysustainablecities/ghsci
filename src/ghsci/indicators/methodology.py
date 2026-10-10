@@ -115,7 +115,12 @@ class MethodologyPolicy:
     cells' people who live outside the region (1.1 % more in Las Palmas) and grows
     with the cell size, so it is the legacy-parity rule only
     (``docs/architecture/METHODOLOGY_DECISIONS.md``, "A region's population
-    counts its border cells by share")."""
+    counts its border cells by share").
+
+    The same choice weights the regional population-weighted means (``pop_pct_*``,
+    ``pop_walkability``, ...): a cell that has a value weighs all its people under
+    ``"whole"`` (legacy's ``pop_est``) and only the share inside the region under
+    ``"share"``."""
     population_density_integer: bool
     """Report the region's population density (``pop_per_sqkm``) as a whole number,
     rounded half to even, as legacy GHSCI stores "Population per sqkm" in an
@@ -353,6 +358,23 @@ class MethodologyPolicy:
     indicator, and by the resolver, which has the grid loader stamp
     ``analysis_region_planar_fraction`` on each cell; ``legacy_v4_16`` sets it to
     ``0.1``."""
+    regional_mean_missing_cells: Literal["leave_out", "count_weight"]
+    """What a grid cell with no value for an indicator does to the region's
+    population-weighted mean of it.
+
+    ``"leave_out"``: the cell is left out of the numerator and of the denominator, so
+    the mean is over the people in the cells that have a value. ``"count_weight"``:
+    legacy GHSCI's (``calc_cities_pop_pct_indicators``: ``(pop_est * value).sum() / N``
+    with ``N = pop_est.sum()`` over every cell of the grid summary, and a NaN-only
+    column giving NaN): the cell's people stay in the denominator, so the mean is over
+    all the people of the grid, and a cell without a value counts as nobody who has the
+    thing measured. Las Palmas has no such cell in the regional indicators, so nothing
+    moves there; a city whose transit feed covers only part of it would. Legacy parity
+    only.
+
+    Read by the input resolver, which hands it to the weighted-mean aggregation
+    (``aggregate_weighted_by_parent`` and its Python twin);
+    ``legacy_v4_16`` sets it to ``"count_weight"``."""
 
 
 _POLICIES: dict[str, MethodologyPolicy] = {
@@ -387,6 +409,7 @@ _POLICIES: dict[str, MethodologyPolicy] = {
         absent_category_score="zero",
         grid_access_from_sample_points=False,
         grid_cell_min_inside=None,
+        regional_mean_missing_cells="leave_out",
     ),
     "v1": MethodologyPolicy(
         version="v1",
@@ -434,6 +457,7 @@ _POLICIES: dict[str, MethodologyPolicy] = {
         absent_category_score="zero",
         grid_access_from_sample_points=False,
         grid_cell_min_inside=None,
+        regional_mean_missing_cells="leave_out",
     ),
     # Legacy GHSCI 4.16, built from legacy_v0 one measured rule at a time (see the
     # module docstring). Aligned so far: the region's population counts border
@@ -476,6 +500,7 @@ _POLICIES: dict[str, MethodologyPolicy] = {
         absent_category_score="nan",
         grid_access_from_sample_points=True,
         grid_cell_min_inside=0.1,
+        regional_mean_missing_cells="count_weight",
     ),
 }
 

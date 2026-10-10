@@ -1,0 +1,109 @@
+"""The city's whole-city figures, for the Overview's city summary.
+
+Every published region-grain result, read at the analysis region, beside the
+25-city reference the spatial report draws it against. The report
+(``reports.build``) reads the same published results from the generation
+snapshot and the same bundled reference, so the summary and the report print
+the same numbers. Labels, units and topics are the portal metric catalog's
+(``/catalog/metrics``), which the client already holds.
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Callable, Iterable
+from datetime import datetime
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict
+
+from ghsci.api.indicator_service import IndicatorListItem
+from ghsci.indicators.builtins.walkability_benchmark import load_25city_reference
+from ghsci.storage.ids import FeatureId
+
+
+class CityReference(BaseModel):
+    """The 25-city p25 / p50 / p75 of a city-level access share (percent)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    p25: float
+    p50: float
+    p75: float
+
+
+class CityFigure(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    slug: str
+    value: float
+    reference: CityReference | None = None
+
+
+class CitySummaryResponse(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    computed_at: datetime | None = None
+    """When the newest of these results was computed: the summary's date."""
+    methodology: str | None = None
+    """The methodology the results were built with; two cities' figures
+    compare only under the same one."""
+    figures: list[CityFigure]
+
+
+def city_figures(
+    items: Iterable[IndicatorListItem],
+    values_for: Callable[[UUID], dict[FeatureId, float | None]],
+    scope: set[FeatureId] | None,
+    methodology: str | None = None,
+) -> CitySummaryResponse:
+    """The computed numeric region results, each at the region in ``scope``
+    (the analysis region; ``None`` = no scope recorded, every region counts).
+    A result with no finite value there is left out."""
+    access = load_25city_reference().access
+    figures: list[CityFigure] = []
+    computed: list[datetime] = []
+    for item in items:
+        if not (
+            item.computed
+            and item.result_grain == "region"
+            and item.value_type == "numeric"
+            and item.result_set_id is not None
+        ):
+            continue
+        value = next(
+            (
+                v
+                for fid, v in sorted(values_for(item.result_set_id).items())
+                if (scope is None or fid in scope)
+                and v is not None
+                and math.isfinite(v)
+            ),
+            None,
+        )
+        if value is None:
+            continue
+        reference = access.get(item.slug)
+        figures.append(
+            CityFigure(
+                slug=item.slug,
+                value=value,
+                reference=(
+                    CityReference(
+                        p25=reference.p25, p50=reference.p50, p75=reference.p75
+                    )
+                    if reference
+                    else None
+                ),
+            )
+        )
+        if item.completed_at is not None:
+            computed.append(item.completed_at)
+    return CitySummaryResponse(
+        computed_at=max(computed, default=None),
+        methodology=methodology,
+        figures=figures,
+    )
+
+
+__all__ = ["CityFigure", "CityReference", "CitySummaryResponse", "city_figures"]

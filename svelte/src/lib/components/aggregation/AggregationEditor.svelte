@@ -231,8 +231,10 @@
 				access score at all, not a score of zero. The access figure of a map square is the share of
 				its walking sample points that reach the place type, as in legacy GHSCI, not a single point.
 				A map square is kept only if at least a tenth of it lies inside your study area, as in
-				legacy GHSCI: squares with less have no figures and weigh nothing in the city's. A very
-				large region is refused for now: choose another grid for it.
+				legacy GHSCI: squares with less have no figures and weigh nothing in the city's. The city's
+				figures weigh each square by everyone who lives in it, as legacy GHSCI does, not by the part
+				of them inside your study area. A very large region is refused for now: choose another grid
+				for it.
 			{:else if method === 'legacy_v0'}
 				This project uses the GHSCI method: exact population counts (a grid cell cut by the edge of
 				your study area counts only the people living inside it), and GHSCI's own street network and

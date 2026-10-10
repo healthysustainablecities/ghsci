@@ -238,6 +238,7 @@ class IndicatorWorker:
                     scenario_id=scenario_id,
                     network_mode=network_mode,
                     unavailable_upstreams=unavailable_upstreams,
+                    policy=policy,
                 )
             with task_performance_phase("fingerprint_inputs"):
                 fingerprint = compute_input_fingerprint(
@@ -309,6 +310,7 @@ class IndicatorWorker:
                     scenario_id=scenario_id,
                     network_mode=network_mode,
                     unavailable_upstreams=unavailable_upstreams,
+                    policy=policy,
                 )
 
         with task_performance_phase("open_result_set"):
@@ -526,6 +528,7 @@ class IndicatorWorker:
             scenario_id=scenario_id,
             network_mode=network_mode,
             unavailable_upstreams=unavailable_upstreams,
+            policy=policy,
         )
         ctx = self._build_context(
             spec,

@@ -43,6 +43,11 @@ The rules, in full:
 - A participating child with a missing, non-numeric, non-finite, negative or
   greater-than-one **multiplier** raises. A coverage fraction outside [0, 1] is a bug
   in grid construction, not a weight.
+- Legacy GHSCI's mean (``regional_mean_missing_cells="count_weight"``) differs in the
+  denominator: a child with a null or non-finite value is validated like a participant
+  and its weight stays in ``Σw``, but it adds nothing to the numerator; a group with no
+  valued child still yields no row. And with ``population_border_cells="whole"`` no
+  multiplier is applied: a cell weighs all its people.
 - A methodology can leave a border cell without a value: under ``grid_cell_min_inside`` a
   cell with too little of its area inside the region has no grid indicator at all
   (``_analysed_cells``), so it is a child without a value and does not participate.
@@ -80,6 +85,25 @@ that weights by population. The assumption is named for what it is: population i
 to be spread evenly within a SOURCE PIXEL, the finest support the data has. Under
 ``metric_regular`` the pixels have been redistributed into the fishnet before this
 point, so the share is measured on the source again, at the grid build."""
+
+
+def population_boundary_lineage(
+    border_cells: str, *, missing_cells: str = "leave_out"
+) -> dict[str, str]:
+    """What a region-grain row's people counted of the cells the boundary cuts, and of
+    the cells with no value (``population_border_cells``, ``regional_mean_missing_cells``
+    of the methodology)."""
+    lineage = (
+        {
+            "population_boundary_method": "whole_cells_touching_region",
+            "boundary_allocation_assumption": "none_border_cells_counted_whole",
+        }
+        if border_cells == "whole"
+        else dict(BOUNDARY_APPORTIONING_LINEAGE)
+    )
+    if missing_cells == "count_weight":
+        lineage["cells_without_a_value"] = "people_kept_in_the_denominator"
+    return lineage
 
 
 def validated_population_weight(
@@ -165,6 +189,7 @@ def effective_population_weight(
 __all__ = [
     "ANALYSIS_REGION_OVERLAP_ATTRIBUTE",
     "BOUNDARY_APPORTIONING_LINEAGE",
+    "population_boundary_lineage",
     "effective_population_weight",
     "validated_multiplier",
     "validated_population_weight",

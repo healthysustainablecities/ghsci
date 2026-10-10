@@ -41,7 +41,7 @@ from ghsci.storage.ids import (
     RunId,
     ScenarioId,
 )
-from ghsci.storage.interfaces.run import RunStatus
+from ghsci.storage.interfaces.run import RunKind, RunStatus
 
 if TYPE_CHECKING:
     from ghsci.settings.deployment import DeploymentConfig
@@ -117,14 +117,14 @@ def make_run_event(
     scenario_id: ScenarioId | None,
     code_version: str,
     trace_context: str | None = None,
-    job: str = "data_preparation",
+    job: RunKind,
 ) -> RunEvent:
     """Build a run-level OpenLineage ``RunEvent`` with the architecture's standard
     facets (``parent`` for upstream trace linkage, ``ghsci_apply`` for project +
     snapshot + scenario context). Facets are plain custom-facet dicts, which the
     classic ``Run.facets`` dict carries verbatim; ``Serde`` omits ``None`` values
     on serialization per the spec, while the in-memory event object keeps them.
-    ``job`` names the phase (the job is ``<job>.<project_id>``)."""
+    ``job`` is the run's kind (the job is ``<job>.<project_id>``)."""
     producer = f"{_NAMESPACE}/{code_version}"
     facets: dict[str, Any] = {
         "ghsci_apply": {
