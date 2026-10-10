@@ -318,6 +318,28 @@ choice on the first visit. The build inlines `languages.json` and refuses one
 that disagrees with `project.inlang/settings.json`. Every API request carries
 `Accept-Language` with the app's language.
 
+**Keeping the catalogue whole.** Three checks, all in CI:
+
+- **No new hard-coded text.** `eslint-rules/no-raw-text.js` flags words written
+  straight into a template or into a shown attribute (`title`, `aria-label`,
+  `placeholder`, `alt`, …). The strings that predate it are frozen in
+  `eslint-suppressions.json` (ESLint bulk suppressions), so only new text has to
+  be a message. Migrating a file's strings leaves stale entries, which ESLint
+  refuses until `npx eslint --prune-suppressions` drops them: the count only
+  goes down.
+- **A sound catalogue.** `scripts/i18n.mjs` (`npm run i18n` prints each
+  language's coverage) checks that every translation translates an English
+  message and keeps its placeholders, that no English message is unused, and
+  that the status `languages.json` declares is one the reviews support.
+- **Review per string.** A translation's approval lives beside it, in
+  `messages/<tag>.review.json` (`approved` or `draft`; no entry is a draft).
+  A language may be `beta` with 80% of the English messages approved and
+  `stable` with all of them. Drafts, including machine translations, never count.
+
+Domain terms and their approved translations are kept in
+`src/ghsci/i18n/glossary.csv`, shared with the report; the Spanish column is
+seeded from the report's validated catalogue.
+
 ## Accessibility
 
 **WCAG 2.2 AA target.** Specific commitments:

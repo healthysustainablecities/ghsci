@@ -1,0 +1,407 @@
+{
+  "src/lib/components/admin/AccessRequestsPanel.svelte": {
+    "ghsci/no-raw-text": {
+      "count": 5
+    }
+  },
+  "src/lib/components/admin/InvitationsPanel.svelte": {
+    "ghsci/no-raw-text": {
+      "count": 19
+    }
+  },
+  "src/lib/components/admin/IssuedInviteLinks.svelte": {
+    "ghsci/no-raw-text": {
+      "count": 9
+    }
+  },
+  "src/lib/components/admin/RecentMfaDialog.svelte": {
+    "ghsci/no-raw-text": {
+      "count": 3
+    }
+  },
+  "src/lib/components/admin/SystemMaintenancePanel.svelte": {
+    "ghsci/no-raw-text": {
+      "count": 22
+    }
+  },
+  "src/lib/components/admin/UserDeletionProgress.svelte": {
+    "ghsci/no-raw-text": {
+      "count": 4
+    }
+  },
+  "src/lib/components/admin/UserDetail.svelte": {
+    "ghsci/no-raw-text": {
+      "count": 21
+    }
+  },
+  "src/lib/components/admin/UserProjects.svelte": {
+    "ghsci/no-raw-text": {
+      "count": 4
+    }
+  },
+  "src/lib/components/admin/UserSummaryCards.svelte": {
+    "ghsci/no-raw-text": {
+      "count": 2
+    }
+  },
+  "src/lib/components/admin/UsersPanel.svelte": {
+    "ghsci/no-raw-text": {
+      "count": 36
+    }
+  },
+  "src/lib/components/aggregation/AggregationEditor.svelte": {
+    "ghsci/no-raw-text": {
+      "count": 15
+    }
+  },
+  "src/lib/components/analysis/AnalysisRail.svelte": {
+    "ghsci/no-raw-text": {
+      "count": 1
+    }
+  },
+  "src/lib/components/analysis/AnalysisRailImplementation.svelte": {
+    "ghsci/no-raw-text": {
+      "count": 2
+    }
+  },
+  "src/lib/components/analysis/RunFailureImplementation.svelte": {
+    "ghsci/no-raw-text": {
+      "count": 6
+    }
+  },
+  "src/lib/components/analysis/panels/DownloadPanel.svelte": {
+    "ghsci/no-raw-text": {
+      "count": 5
+    }
+  },
+  "src/lib/components/analysis/panels/IndicatorsPanel.svelte": {
+    "ghsci/no-raw-text": {
+      "count": 7
+    }
+  },
+  "src/lib/components/auth/ProviderButtons.svelte": {
+    "ghsci/no-raw-text": {
+      "count": 1
+    }
+  },
+  "src/lib/components/auth/RequestAccessForm.svelte": {
+    "ghsci/no-raw-text": {
+      "count": 6
+    }
+  },
+  "src/lib/components/config/ConfigForm.svelte": {
+    "ghsci/no-raw-text": {
+      "count": 1
+    }
+  },
+  "src/lib/components/config/ConfigSection.svelte": {
+    "ghsci/no-raw-text": {
+      "count": 1
+    }
+  },
+  "src/lib/components/country/CountryCodeCombobox.svelte": {
+    "ghsci/no-raw-text": {
+      "count": 4
+    }
+  },
+  "src/lib/components/gtfs/GtfsAnalysisWindowControl.svelte": {
+    "ghsci/no-raw-text": {
+      "count": 12
+    }
+  },
+  "src/lib/components/gtfs/GtfsDiscoveryPanel.svelte": {
+    "ghsci/no-raw-text": {
+      "count": 18
+    }
+  },
+  "src/lib/components/gtfs/GtfsFeedCard.svelte": {
+    "ghsci/no-raw-text": {
+      "count": 15
+    }
+  },
+  "src/lib/components/gtfs/GtfsFeedList.svelte": {
+    "ghsci/no-raw-text": {
+      "count": 1
+    }
+  },
+  "src/lib/components/gtfs/GtfsPreflightStatus.svelte": {
+    "ghsci/no-raw-text": {
+      "count": 15
+    }
+  },
+  "src/lib/components/gtfs/GtfsServiceDateControl.svelte": {
+    "ghsci/no-raw-text": {
+      "count": 2
+    }
+  },
+  "src/lib/components/gtfs/GtfsSourceModeControl.svelte": {
+    "ghsci/no-raw-text": {
+      "count": 1
+    }
+  },
+  "src/lib/components/gtfs/GtfsUploadPanel.svelte": {
+    "ghsci/no-raw-text": {
+      "count": 2
+    }
+  },
+  "src/lib/components/indicators/IndicatorComputeCheckbox.svelte": {
+    "ghsci/no-raw-text": {
+      "count": 2
+    }
+  },
+  "src/lib/components/indicators/IndicatorConfigRow.svelte": {
+    "ghsci/no-raw-text": {
+      "count": 2
+    }
+  },
+  "src/lib/components/indicators/IndicatorConfigSection.svelte": {
+    "ghsci/no-raw-text": {
+      "count": 1
+    }
+  },
+  "src/lib/components/indicators/IndicatorParamForm.svelte": {
+    "ghsci/no-raw-text": {
+      "count": 3
+    }
+  },
+  "src/lib/components/layers/LayerStyleMenu.svelte": {
+    "ghsci/no-raw-text": {
+      "count": 5
+    }
+  },
+  "src/lib/components/map/BaseMap.svelte": {
+    "ghsci/no-raw-text": {
+      "count": 8
+    }
+  },
+  "src/lib/components/nav/AccountMenu.svelte": {
+    "ghsci/no-raw-text": {
+      "count": 3
+    }
+  },
+  "src/lib/components/nav/AppTopBar.svelte": {
+    "ghsci/no-raw-text": {
+      "count": 11
+    }
+  },
+  "src/lib/components/network/StreetNetworkEditor.svelte": {
+    "ghsci/no-raw-text": {
+      "count": 30
+    }
+  },
+  "src/lib/components/osm/OsmSourceEditor.svelte": {
+    "ghsci/no-raw-text": {
+      "count": 4
+    }
+  },
+  "src/lib/components/population/PopulationSourceEditor.svelte": {
+    "ghsci/no-raw-text": {
+      "count": 15
+    }
+  },
+  "src/lib/components/preferences/AppearancePreferences.svelte": {
+    "ghsci/no-raw-text": {
+      "count": 3
+    }
+  },
+  "src/lib/components/preferences/ChoroplethPreferences.svelte": {
+    "ghsci/no-raw-text": {
+      "count": 5
+    }
+  },
+  "src/lib/components/preferences/ClassificationSelect.svelte": {
+    "ghsci/no-raw-text": {
+      "count": 4
+    }
+  },
+  "src/lib/components/preferences/MapBehaviorPreferences.svelte": {
+    "ghsci/no-raw-text": {
+      "count": 3
+    }
+  },
+  "src/lib/components/preferences/MapPreferences.svelte": {
+    "ghsci/no-raw-text": {
+      "count": 3
+    }
+  },
+  "src/lib/components/preferences/PaletteSelect.svelte": {
+    "ghsci/no-raw-text": {
+      "count": 3
+    }
+  },
+  "src/lib/components/project/ProjectCreateForm.svelte": {
+    "ghsci/no-raw-text": {
+      "count": 10
+    }
+  },
+  "src/lib/components/project/ProjectList.svelte": {
+    "ghsci/no-raw-text": {
+      "count": 4
+    }
+  },
+  "src/lib/components/project/ProjectSelector.svelte": {
+    "ghsci/no-raw-text": {
+      "count": 7
+    }
+  },
+  "src/lib/components/project/TemplateCatalog.svelte": {
+    "ghsci/no-raw-text": {
+      "count": 5
+    }
+  },
+  "src/lib/components/project/home/CityCardShare.svelte": {
+    "ghsci/no-raw-text": {
+      "count": 8
+    }
+  },
+  "src/lib/components/project/home/CityReportMenu.svelte": {
+    "ghsci/no-raw-text": {
+      "count": 3
+    }
+  },
+  "src/lib/components/project/home/CitySummary.svelte": {
+    "ghsci/no-raw-text": {
+      "count": 8
+    }
+  },
+  "src/lib/components/project/home/ProjectOverviewHero.svelte": {
+    "ghsci/no-raw-text": {
+      "count": 2
+    }
+  },
+  "src/lib/components/project/home/ProjectPlaceCard.svelte": {
+    "ghsci/no-raw-text": {
+      "count": 3
+    }
+  },
+  "src/lib/components/project/home/ProjectRegionPreview.svelte": {
+    "ghsci/no-raw-text": {
+      "count": 1
+    }
+  },
+  "src/lib/components/region/RegionFacts.svelte": {
+    "ghsci/no-raw-text": {
+      "count": 1
+    }
+  },
+  "src/lib/components/widgets/MapPreview.svelte": {
+    "ghsci/no-raw-text": {
+      "count": 1
+    }
+  },
+  "src/lib/components/workflow/WorkflowInspectorImplementation.svelte": {
+    "ghsci/no-raw-text": {
+      "count": 7
+    }
+  },
+  "src/lib/components/workflow/WorkflowStatusBar.svelte": {
+    "ghsci/no-raw-text": {
+      "count": 7
+    }
+  },
+  "src/routes/(auth)/invite/+page.svelte": {
+    "ghsci/no-raw-text": {
+      "count": 5
+    }
+  },
+  "src/routes/(auth)/login/+page.svelte": {
+    "ghsci/no-raw-text": {
+      "count": 15
+    }
+  },
+  "src/routes/+page.svelte": {
+    "ghsci/no-raw-text": {
+      "count": 2
+    }
+  },
+  "src/routes/admin/+layout.svelte": {
+    "ghsci/no-raw-text": {
+      "count": 3
+    }
+  },
+  "src/routes/admin/system/+page.svelte": {
+    "ghsci/no-raw-text": {
+      "count": 1
+    }
+  },
+  "src/routes/compare/+page.svelte": {
+    "ghsci/no-raw-text": {
+      "count": 12
+    }
+  },
+  "src/routes/preferences/+page.svelte": {
+    "ghsci/no-raw-text": {
+      "count": 5
+    }
+  },
+  "src/routes/projects/[project_id]/+layout.svelte": {
+    "ghsci/no-raw-text": {
+      "count": 2
+    }
+  },
+  "src/routes/projects/[project_id]/+page.svelte": {
+    "ghsci/no-raw-text": {
+      "count": 1
+    }
+  },
+  "src/routes/projects/[project_id]/analysis/+page.svelte": {
+    "ghsci/no-raw-text": {
+      "count": 9
+    }
+  },
+  "src/routes/projects/[project_id]/data/+page.svelte": {
+    "ghsci/no-raw-text": {
+      "count": 28
+    }
+  },
+  "src/routes/projects/[project_id]/settings/aggregation/+page.svelte": {
+    "ghsci/no-raw-text": {
+      "count": 2
+    }
+  },
+  "src/routes/projects/[project_id]/settings/config/+page.svelte": {
+    "ghsci/no-raw-text": {
+      "count": 5
+    }
+  },
+  "src/routes/projects/[project_id]/settings/general/+page.svelte": {
+    "ghsci/no-raw-text": {
+      "count": 17
+    }
+  },
+  "src/routes/projects/[project_id]/settings/gtfs/+page.svelte": {
+    "ghsci/no-raw-text": {
+      "count": 1
+    }
+  },
+  "src/routes/projects/[project_id]/settings/indicators/+page.svelte": {
+    "ghsci/no-raw-text": {
+      "count": 5
+    }
+  },
+  "src/routes/projects/[project_id]/settings/maintenance/+page.svelte": {
+    "ghsci/no-raw-text": {
+      "count": 29
+    }
+  },
+  "src/routes/projects/[project_id]/settings/network/+page.svelte": {
+    "ghsci/no-raw-text": {
+      "count": 2
+    }
+  },
+  "src/routes/projects/[project_id]/settings/open-space/+page.svelte": {
+    "ghsci/no-raw-text": {
+      "count": 2
+    }
+  },
+  "src/routes/projects/[project_id]/settings/osm/+page.svelte": {
+    "ghsci/no-raw-text": {
+      "count": 1
+    }
+  },
+  "src/routes/projects/[project_id]/settings/population/+page.svelte": {
+    "ghsci/no-raw-text": {
+      "count": 1
+    }
+  }
+}
