@@ -16,7 +16,7 @@ place name ──▶ region ──▶ population grid ──▶ OSM extract ─�
                                                     │              │
                                               destinations    sample points
                                                     └──────┬───────┘
-                                                    62 indicators ──▶ maps + values
+                                                    66 indicators ──▶ maps + values
 ```
 
 ---
@@ -25,7 +25,7 @@ place name ──▶ region ──▶ population grid ──▶ OSM extract ─�
 
 **Working full-stack application, in closed beta.** A FastAPI service with a
 durable server-owned workflow (survives a closed tab, resumes after a restart), a
-62-slug indicator catalog, and a SvelteKit frontend. The population,
+66-slug indicator catalog, and a SvelteKit frontend. The population,
 OpenStreetMap, network, transit and accessibility pipelines run end to end — from
 a place-name search to ingested map layers and computed indicators.
 

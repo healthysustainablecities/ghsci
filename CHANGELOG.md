@@ -10,6 +10,12 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
+- The map grid has the cell's own area, population, intersection count and intersection
+  density as maps, next to the city figures of the same names (legacy GHSCI's population
+  grid keeps all four). They are new for every project and every methodology; nothing
+  that existed moves. A project's indicators run once more after this deploy to compute
+  them.
+
 - A stopped run explains itself in plain words. With sign-in on, the failure card in
   the workflow panel could not load the failure's details (its request was refused
   for the project's own owner) and only said "The last run did not complete", while

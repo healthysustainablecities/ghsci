@@ -216,9 +216,13 @@ def test_catalog_pushdown_coverage_does_not_erode() -> None:
         # +2: the regional walking-threshold shares (S5.3); +1: the regional
         # above-the-25-city-median share (S5.2).
         "rollup_pushdown": 21,
-        "feature_spatial_pushdown": 35,
+        # +3 (S3.6): the cells ``grid_area_sqkm`` and the two ``grid_intersection_*``
+        # indicators read for their area, bounds and footprint.
+        "feature_spatial_pushdown": 38,
         "feature_points_pushdown": 19,
-        "feature_rows_flat": 27,
+        # +2 (S3.6): the network sentinel the two ``grid_intersection_*`` indicators
+        # read, flat like the regional intersection indicators'.
+        "feature_rows_flat": 29,
         # +3: ``all_cities_walkability`` reads its three grid components as
         # pushed-down value maps; +2: the two walking-threshold flags read theirs;
         # +1: the above-median flag reads ``all_cities_walkability``.
@@ -233,7 +237,8 @@ def test_catalog_pushdown_coverage_does_not_erode() -> None:
         # Includes ``pop_per_sqkm`` and ``region_population``: their grouped
         # overlap attribute is the containment set, so the population is
         # looked up by cell and needs no grouping of its own.
-        "observation_values_pushdown": 5,
+        # ... and ``grid_population`` (S3.6).
+        "observation_values_pushdown": 6,
         "feature_count_pushdown": 1,
         "feature_ids_pushdown": 1,
     }, (

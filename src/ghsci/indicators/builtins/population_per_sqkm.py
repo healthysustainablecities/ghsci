@@ -26,10 +26,32 @@ from ghsci.indicators.decorator import indicator
 from ghsci.indicators.idl import (
     FeatureInput,
     IndicatorContext,
+    IndicatorResultBatch,
     IndicatorResultRow,
     ObservationInput,
 )
 from ghsci.roi._geometry import geodesic_area_km2
+
+
+def _area_method(ctx: IndicatorContext) -> str:
+    return (
+        "planar_area_in_grid_crs"
+        if ctx.methodology.cell_area == "planar"
+        else "geodesic_area_via_pyproj_Geod_WGS84"
+    )
+
+
+def cell_area_km2(cell: Any) -> float:
+    """A grid cell's area in km². ``RasterGridLoader`` stashes ``area_km2`` on
+    ``attributes_json`` at emit time (planar in the grid's CRS under a methodology
+    whose ``cell_area`` asks, geodesic otherwise), so the kernel reads the cached
+    value instead of paying a per-row ``Geod.geometry_area_perimeter`` call. Cells
+    written by older loader versions (no cached area) fall back to the geodesic
+    computation for parity."""
+    cached = (cell.attributes_json or {}).get("area_km2")
+    if cached is not None:
+        return float(cached)
+    return geodesic_area_km2(shapely.wkb.loads(bytes.fromhex(cell.geometry_wkb_hex)))
 
 
 @indicator(
@@ -80,22 +102,10 @@ def compute_population_per_sqkm(
     captures which cells were absent. Cells with zero area are
     skipped (degenerate input — shouldn't happen but defensive).
     """
-    # Build feature_id → area (km²) map. Per Slice 5 of the profiling
-    # plan, ``RasterGridLoader`` now stashes ``area_km2`` on
-    # ``attributes_json`` at emit time — the kernel reads the cached
-    # value instead of paying a per-row ``Geod.geometry_area_perimeter``
-    # call. Cells written by older loader versions (no cached area) fall
-    # back to the geodesic computation for parity.
-    area_km2_by_feature: dict[Any, float] = {}
-    for cell in inputs["cells"]:
-        cached = (cell.attributes_json or {}).get("area_km2")
-        if cached is not None:
-            area_km2 = float(cached)
-        else:
-            polygon = shapely.wkb.loads(bytes.fromhex(cell.geometry_wkb_hex))
-            area_km2 = geodesic_area_km2(polygon)
-        if area_km2 > 0:
-            area_km2_by_feature[cell.id] = area_km2
+    # feature_id → area (km²); zero-area cells (degenerate input) are skipped.
+    area_km2_by_feature = {
+        cell.id: area for cell in inputs["cells"] if (area := cell_area_km2(cell)) > 0
+    }
 
     # ``inputs["pop"]`` is dict[feature_id, value] from the projection
     # pushdown, so emission follows dict order rather than observation-row
@@ -122,14 +132,91 @@ def compute_population_per_sqkm(
             value=density,
             quality_flag="ok",
             lineage_json={
-                "method": (
-                    "planar_area_in_grid_crs"
-                    if ctx.methodology.cell_area == "planar"
-                    else "geodesic_area_via_pyproj_Geod_WGS84"
-                ),
+                "method": _area_method(ctx),
                 "observation_attribute_key": "population_total",
             },
         )
 
 
-__all__ = ["compute_population_per_sqkm"]
+@indicator(
+    slug="grid_area_sqkm",
+    name="Grid cell area",
+    description=(
+        "Area of each grid cell in km²: the cell's own area, planar in the grid's "
+        "CRS under a methodology whose ``cell_area`` asks (legacy ``area_sqkm``), "
+        "geodesic otherwise. The grid-grain twin of ``region_area_sqkm``."
+    ),
+    category="urban_form",
+    metric_family="region_area_sqkm",
+    version="1",
+    computation_kind="direct",
+    result_grain="grid_cell",
+    value_type="numeric",
+    unit="km2",
+    valid_min=0.0,
+    aggregation_method="sum",
+    inputs={
+        "cells": FeatureInput(feature_type_slug="grid_cell", projection="spatial"),
+    },
+)
+def compute_grid_area_sqkm(
+    ctx: IndicatorContext,
+    inputs: dict[str, Any],
+    params: Any,
+) -> Iterable[IndicatorResultRow]:
+    method = _area_method(ctx)
+    for cell in inputs["cells"]:
+        area = cell_area_km2(cell)
+        if area > 0:
+            yield IndicatorResultRow(
+                feature_id=cell.id,
+                value=area,
+                quality_flag="ok",
+                lineage_json={"method": method},
+            )
+
+
+@indicator(
+    slug="grid_population",
+    name="Grid cell population",
+    description=(
+        "Modelled population of each grid cell: its ``population_total`` "
+        "observation (legacy ``pop_est``). The grid-grain twin of "
+        "``region_population``; a cell with no population observation is omitted."
+    ),
+    category="population",
+    metric_family="region_population",
+    version="1",
+    computation_kind="direct",
+    result_grain="grid_cell",
+    value_type="numeric",
+    unit="people",
+    valid_min=0.0,
+    aggregation_method="sum",
+    inputs={
+        "pop": ObservationInput(
+            attribute_key="population_total",
+            feature_type_slug="grid_cell",
+            projection="values",
+        ),
+    },
+)
+def compute_grid_population(
+    ctx: IndicatorContext,
+    inputs: dict[str, Any],
+    params: Any,
+) -> IndicatorResultBatch:
+    # ``projection="values"`` already dropped the NULLs in SQL.
+    return IndicatorResultBatch(
+        feature_ids=list(inputs["pop"]),
+        values=list(inputs["pop"].values()),
+        lineage_json={"observation_attribute_key": "population_total"},
+    )
+
+
+__all__ = [
+    "cell_area_km2",
+    "compute_grid_area_sqkm",
+    "compute_grid_population",
+    "compute_population_per_sqkm",
+]

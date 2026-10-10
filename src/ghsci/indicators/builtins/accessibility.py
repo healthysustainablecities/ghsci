@@ -1294,6 +1294,20 @@ def _cell_polygons(
     )
 
 
+def cell_intersection_counts(points: Any, polygons: Any) -> Any:
+    """Intersection POINTS in each polygon, as an int array: legacy ``ST_Contains``
+    (boundary-exclusive, so a centroid on a shared edge is in neither cell and is
+    not double-counted), not nodes flagged by snapping. Shared by the
+    neighbourhood densities and the per-cell ``grid_intersection_*`` indicators."""
+    import numpy as np
+    from shapely.strtree import STRtree
+
+    tree = STRtree(np.asarray(shapely.points(np.asarray(points).reshape(-1, 2))))
+    return np.bincount(
+        tree.query(polygons, predicate="contains")[0], minlength=len(polygons)
+    )
+
+
 def _build_density_node_attrs(
     *,
     rx_graph: Any,
@@ -1346,9 +1360,6 @@ def _build_density_node_attrs(
     node_indices = np.asarray(rx_graph.node_indices(), dtype=np.int64)
     node_points = np.asarray(shapely.points(np.asarray(kdtree.data)[node_indices]))
     node_tree = STRtree(node_points)
-    intersection_tree = STRtree(
-        np.asarray(shapely.points(np.asarray(intersection_pts).reshape(-1, 2)))
-    )
 
     cells = [
         feat for feat in grid_cells if getattr(feat, "type_slug", None) == "grid_cell"
@@ -1366,13 +1377,7 @@ def _build_density_node_attrs(
     cell_pos, node_pos = node_tree.query(polygons, predicate="intersects")
     covered = shapely.covers(polygons[cell_pos], node_points[node_pos])
     cell_pos, node_pos = cell_pos[covered], node_pos[covered]
-    # Count intersection POINTS in the cell (legacy ST_Contains — boundary-
-    # exclusive, so a shared-boundary centroid is not double-counted), not
-    # nodes flagged by snapping.
-    int_counts = np.bincount(
-        intersection_tree.query(polygons, predicate="contains")[0],
-        minlength=len(cells),
-    )
+    int_counts = cell_intersection_counts(intersection_pts, polygons)
     for feat, in_cell_int_count in zip(cells, int_counts.tolist(), strict=True):
         attrs = getattr(feat, "attributes_json", None) or {}
         area_km2 = attrs.get("area_km2")

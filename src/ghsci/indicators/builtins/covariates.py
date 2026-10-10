@@ -66,10 +66,13 @@ from ghsci.indicators.builtins._accessibility_config import (
 )
 from ghsci.indicators.builtins._accessibility_core import _reproject
 from ghsci.indicators.builtins.accessibility import (
+    _cell_polygons,
     _intersection_points,
     _intersection_rule,
     _routing_structures,
+    cell_intersection_counts,
 )
+from ghsci.indicators.builtins.population_per_sqkm import cell_area_km2
 from ghsci.indicators.decorator import indicator
 from ghsci.indicators.idl import (
     FeatureAttributeInput,
@@ -244,32 +247,17 @@ def compute_pop_per_sqkm(
 # ---- intersection_count / intersections_per_sqkm --------------------
 
 
-def _count_region_intersections(
+def _network_intersection_points(
     inputs: dict[str, Any],
     tolerance_m: float | None,
-    shared_artifacts: RunScopedArtifactCache | None = None,
-    intersection_candidates: str = "stored_street_count",
-) -> tuple[Any, int, float] | None:
-    """``(region_feature, intersection_count_inside_region, area_km2)`` or None.
-
-    Loads the (buffered) routing graph from the network sentinel, derives the
-    intersection locations via the shared ``_intersection_points`` (same
-    tolerance the density producer uses — consolidated cluster centroids
-    counted directly, legacy semantics, never snapped to nodes), then
-    geometrically clips to the unbuffered analysis region: reproject the
-    region polygon into the network metric CRS and count only points inside
-    it.
-
-    Deliberate improvement over legacy v0 (not a parity gap): legacy summed
-    per-grid-cell counts over every cell *intersecting* the study region,
-    which also counts intersections that lie in the outside portion of
-    boundary-straddling cells. v2 counts exactly the consolidated
-    intersection points inside the analysis region — the quantity the
-    covariate claims to measure."""
-    region_feat = _unbuffered_region(inputs["region"])
-    if region_feat is None:
-        return None
-    polygon4326, area_km2 = _region_polygon_and_area_km2(region_feat)
+    shared_artifacts: RunScopedArtifactCache | None,
+    intersection_candidates: str,
+) -> tuple[Any, str] | None:
+    """``(points, network_crs)``: the intersection locations (an ``(n, 2)`` array) of
+    the project's network and the metric CRS they are in, or ``None`` without a
+    network. The shared ``_intersection_points`` (same tolerance the density producer
+    uses — consolidated cluster centroids counted directly, legacy semantics, never
+    snapped to nodes), so the region and per-cell counts and the densities agree."""
     sentinel = next((f for f in inputs["network"] if f.type_slug == "network"), None)
     if sentinel is None:
         return None
@@ -297,9 +285,38 @@ def _count_region_intersections(
         shared_artifacts=shared_artifacts,
         intersection_candidates=intersection_candidates,
     )
-    region_metric = _reproject(
-        polygon4326, src_crs=_CURATED_CRS, dst_crs=network.target_crs
+    return points, network.target_crs
+
+
+def _count_region_intersections(
+    inputs: dict[str, Any],
+    tolerance_m: float | None,
+    shared_artifacts: RunScopedArtifactCache | None = None,
+    intersection_candidates: str = "stored_street_count",
+) -> tuple[Any, int, float] | None:
+    """``(region_feature, intersection_count_inside_region, area_km2)`` or None.
+
+    Derives the intersection locations (:func:`_network_intersection_points`), then
+    geometrically clips to the unbuffered analysis region: reproject the region
+    polygon into the network metric CRS and count only points inside it.
+
+    Deliberate improvement over legacy v0 (not a parity gap): legacy summed
+    per-grid-cell counts over every cell *intersecting* the study region,
+    which also counts intersections that lie in the outside portion of
+    boundary-straddling cells. v2 counts exactly the consolidated
+    intersection points inside the analysis region — the quantity the
+    covariate claims to measure."""
+    region_feat = _unbuffered_region(inputs["region"])
+    if region_feat is None:
+        return None
+    polygon4326, area_km2 = _region_polygon_and_area_km2(region_feat)
+    found = _network_intersection_points(
+        inputs, tolerance_m, shared_artifacts, intersection_candidates
     )
+    if found is None:
+        return None
+    points, network_crs = found
+    region_metric = _reproject(polygon4326, src_crs=_CURATED_CRS, dst_crs=network_crs)
     shapely.prepare(region_metric)
     count = int(
         np.count_nonzero(shapely.contains_xy(region_metric, points[:, 0], points[:, 1]))
@@ -396,6 +413,127 @@ def compute_intersections_per_sqkm(
         lineage_json={
             "intersection_count_tolerance_m": params.intersection_count_tolerance_m,
             "method": "geodesic_area_via_pyproj_Geod_WGS84",
+        },
+    )
+
+
+# ---- grid_intersection_count / grid_intersections_per_sqkm ----------
+
+
+def _grid_intersection_counts(
+    ctx: IndicatorContext,
+    inputs: dict[str, Any],
+    params: IntersectionCountParams,
+) -> tuple[list[Any], Any] | None:
+    """``(grid_cells, intersections_in_each)`` or ``None`` without a network or a cell.
+
+    The count the neighbourhood densities average (``cell_intersection_counts``:
+    legacy ``ST_Contains``, boundary-exclusive), in the cell polygons they use —
+    the exact lattice box under a methodology whose ``cell_bounds`` asks."""
+    cells = list(inputs["grid_cells"])
+    found = _network_intersection_points(
+        inputs,
+        params.intersection_count_tolerance_m,
+        ctx.shared_artifacts,
+        _intersection_rule(ctx),
+    )
+    if found is None or not cells:
+        return None
+    points, network_crs = found
+    polygons = _cell_polygons(
+        cells,
+        grid_cells_crs=_CURATED_CRS,
+        network_crs=network_crs,
+        exact_bounds=ctx.methodology.cell_bounds == "lattice",
+    )
+    return cells, cell_intersection_counts(points, polygons)
+
+
+_GRID_INTERSECTION_INPUTS: dict[str, Any] = {
+    "grid_cells": FeatureInput(feature_type_slug="grid_cell", projection="spatial"),
+    "network": FeatureInput(feature_type_slug="network"),
+}
+
+
+@indicator(
+    slug="grid_intersection_count",
+    name="Intersection count per grid cell",
+    description=(
+        "Number of consolidated street intersections inside each grid cell (legacy "
+        "``intersection_count`` of the population grid) — the grid-grain twin of "
+        "``intersection_count``. Cells with no intersection emit ``0``."
+    ),
+    category="urban_form",
+    metric_family="intersection_count",
+    version="1",
+    computation_kind="direct",
+    result_grain="grid_cell",
+    value_type="numeric",
+    unit="count",
+    valid_min=0.0,
+    aggregation_method="sum",
+    inputs=_GRID_INTERSECTION_INPUTS,
+    parameters=IntersectionCountParams,
+)
+def compute_grid_intersection_count(
+    ctx: IndicatorContext,
+    inputs: dict[str, Any],
+    params: IntersectionCountParams,
+) -> IndicatorResultBatch:
+    found = _grid_intersection_counts(ctx, inputs, params)
+    if found is None:
+        return IndicatorResultBatch(feature_ids=[], values=[])
+    cells, counts = found
+    return IndicatorResultBatch(
+        feature_ids=[cell.id for cell in cells],
+        values=counts.tolist(),
+        lineage_json={
+            "intersection_count_tolerance_m": params.intersection_count_tolerance_m
+        },
+    )
+
+
+@indicator(
+    slug="grid_intersections_per_sqkm",
+    name="Intersection density per grid cell",
+    description=(
+        "Street-intersection density of each grid cell in intersections/km² (legacy "
+        "``intersections_per_sqkm`` of the population grid): the cell's intersection "
+        "count divided by its area — the grid-grain twin of ``intersections_per_sqkm``."
+    ),
+    category="urban_form",
+    metric_family="intersections_per_sqkm",
+    version="1",
+    computation_kind="direct",
+    result_grain="grid_cell",
+    value_type="numeric",
+    unit="intersections_per_km2",
+    valid_min=0.0,
+    # Equal-area cells: a block's density is the plain mean of its cells' (as
+    # ``population_per_sqkm``).
+    aggregation_method="mean",
+    inputs=_GRID_INTERSECTION_INPUTS,
+    parameters=IntersectionCountParams,
+)
+def compute_grid_intersections_per_sqkm(
+    ctx: IndicatorContext,
+    inputs: dict[str, Any],
+    params: IntersectionCountParams,
+) -> IndicatorResultBatch:
+    found = _grid_intersection_counts(ctx, inputs, params)
+    if found is None:
+        return IndicatorResultBatch(feature_ids=[], values=[])
+    ids, values = [], []
+    for cell, count in zip(*found, strict=True):
+        area_km2 = cell_area_km2(cell)
+        if area_km2 > 0:
+            ids.append(cell.id)
+            values.append(count / area_km2)
+    return IndicatorResultBatch(
+        feature_ids=ids,
+        values=values,
+        lineage_json={
+            "intersection_count_tolerance_m": params.intersection_count_tolerance_m
         },
     )
 
@@ -610,6 +748,8 @@ def compute_grid_sample_point_count(
 
 __all__ = [
     "IntersectionCountParams",
+    "compute_grid_intersection_count",
+    "compute_grid_intersections_per_sqkm",
     "compute_grid_sample_point_count",
     "compute_intersection_count",
     "compute_intersections_per_sqkm",

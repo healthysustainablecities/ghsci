@@ -1532,3 +1532,44 @@ fell in. For the parity version the question is what legacy does.
 
 **What would change our mind.** Dropping legacy parity would remove the reason for the rule. Reproducing the floor
 origins needs legacy's GEOS overlay and PROJ build; the physical row order of its tables cannot be reproduced at all.
+
+## The grid cell's own area, population and intersections are indicators
+
+**What we do.** Under every methodology, four indicators at the grid-cell grain carry what legacy's population grid keeps
+on each cell (`_04_create_population_grid`): `grid_area_sqkm` (`area_sqkm`), `grid_population` (`pop_est`),
+`grid_intersection_count` (`intersection_count`) and `grid_intersections_per_sqkm` (`intersections_per_sqkm`). Each
+joins the metric family of its city figure (`region_area_sqkm`, `region_population`, `intersection_count`,
+`intersections_per_sqkm`), the way `grid_sample_point_count` joins `urban_sample_point_count`, so the picker shows one
+metric with a map grid and a whole-city figure and needs no new editorial copy.
+- the area is the one the grid loader stamped on the cell (planar in the grid's CRS under `legacy_v4_16`, S3.5; geodesic
+  otherwise) and the population is the cell's `population_total`;
+- the intersection count is the number of consolidated intersection points the cell contains (`ST_Contains`, so a point
+  on a shared edge is in neither cell; `0` for a cell with none, as legacy's `LEFT JOIN` gives); the density is that
+  count over the cell's area. The points, the tolerance, the candidate rule and the cell polygons (the exact lattice box
+  under `legacy_v4_16`, S3.3) are the neighbourhood densities': one function (`cell_intersection_counts`) counts for
+  both, and the points are memoised for the run, so the intersections are not consolidated twice;
+- the sums (`aggregation_method="sum"`) give a zoomed-out block its total; the density is the mean of the block's
+  equal-area cells, as `population_per_sqkm`'s is.
+
+No plan decision is involved. The cost is four results per cell (about 16,000 rows in Las Palmas) and one pass over the
+cells and the intersection points; a project that does not want them lists the slugs in `indicators.disabled`.
+
+**Why.** Legacy's summary table has these four columns, so the parity check of the grid compares them, and the step that
+gives each of legacy's per-cell figures an indicator is the last before the regional figures built on them (S4).
+
+**The alternative.** Leave them as inputs only: the area is on the cell and the population is an observation, and
+`grid_intersection_count` is what `local_nh_intersection_density` already averages. That stores nothing new, at the price
+of figures the portal cannot map or export and a parity check that has to recompute them.
+
+**Evidence.** Las Palmas 2025 under `legacy_v4_16`, the whole workflow through the resolver as shipped
+(`harness/s3_6_gate.sh`, report `log/S3.6/pr21`), against legacy's tables:
+- on the 3,068 cells of `indicators_100m_2025` all four have a row and equal legacy's value: the area, the density and
+  the count bit for bit, the population as the same whole number;
+- on all 3,971 cells ghsci holds a row for, against legacy's whole population grid (`population_100m_2025`, 10,831
+  cells): the same, 3,971 of 3,971 in each of the four (993 of the 3,068 summary cells hold no intersection, and 0);
+- the four are the only new indicators, no existing indicator moves against the run before; `legacy_v0` and `v1` store the
+  same results as before plus the four, all equal within 1e-12;
+- 18 of 18 mutants caught.
+
+**What would change our mind.** If projects that never map these cells find the extra results costly, the pair that needs
+the network can be left to the regional figures; the area and the population are the cell's own and cost nothing.
