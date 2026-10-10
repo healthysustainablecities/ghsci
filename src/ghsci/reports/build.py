@@ -1,0 +1,277 @@
+"""A project's published results -> its report's ``ReportContext``.
+
+Every value the report prints is ghsci's own, read from the published
+generation snapshot (``analytics.snapshots``): the city-level shares, the access
+profile, the five maps' cells, the study region. The project's settings supply
+the names, narrative, photographs, sources and boundary layers; the bundled
+25-city reference supplies the comparison values and thresholds (legacy GHSCI's
+published constants, S5.4). Legacy's results never enter here.
+
+Nothing here fetches: the maps' imagery comes from ``imagery``, which the report
+phase gives (frozen from the deployment's source, ``reports.basemap``).
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Callable
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import shapely
+
+from ghsci.analytics.snapshots import GenerationSnapshot
+from ghsci.bundled_data import resolve_source_locator
+from ghsci.catalog.resolution import resolve_source_selection
+from ghsci.indicators.builtins.walkability_benchmark import load_25city_reference
+from ghsci.reports import figures as F
+from ghsci.reports.context import (
+    AccessBar,
+    AccessDestination,
+    MapName,
+    ReportBasemap,
+    ReportCitations,
+    ReportContext,
+    ReportMap,
+    ReportPicture,
+    ReportStats,
+)
+from ghsci.roi._geometry import resolve_metric_crs
+from ghsci.settings import ProjectConfig
+from ghsci.settings.reporting import ReportImage
+
+Imagery = Callable[[tuple[float, float, float, float], str, bool], ReportBasemap | None]
+"""``(extent, crs, greyscale)`` -> the frozen imagery, or None without it."""
+
+#: The access profile's bars, in legacy's order (``indicators.yml`` :134-170):
+#: each destination and the city-level share it draws.
+ACCESS: tuple[tuple[AccessDestination, str], ...] = (
+    ("food_market", "pop_pct_access_500m_fresh_food_market_score"),
+    ("convenience_store", "pop_pct_access_500m_convenience_score"),
+    ("any_public_open_space", "pop_pct_access_500m_public_open_space_any_score"),
+    ("large_public_open_space", "pop_pct_access_500m_public_open_space_large_score"),
+    ("public_transport_stop", "pop_pct_access_500m_pt_any_score"),
+    (
+        "public_transport_with_regular_service",
+        "pop_pct_access_500m_pt_gtfs_freq_20_score",
+    ),
+)
+#: Each map and the grid indicator it shows. Public transport falls back to any
+#: stop where the city has no frequent-service share (legacy ``_utils.py``
+#: :834-860).
+MAPS: dict[MapName, str] = {
+    "walkability": "all_cities_walkability",
+    "population_density": "local_nh_population_density",
+    "intersection_density": "local_nh_intersection_density",
+    "public_transport": "pct_access_500m_pt_gtfs_freq_20_score",
+    "public_open_space": "pct_access_500m_public_open_space_large_score",
+}
+_PT_ANY = "pct_access_500m_pt_any_score"
+_SHARES = (
+    "pop_pct_all_cities_walkability_above_median",
+    "pop_pct_nh_population_density_meets_threshold",
+    "pop_pct_nh_intersection_density_meets_threshold",
+)
+
+
+def build_context(
+    snapshot: GenerationSnapshot,
+    project: ProjectConfig,
+    *,
+    imagery: Imagery | None = None,
+) -> ReportContext:
+    """The report context of ``project``'s published ``snapshot``."""
+    region_wgs84, cells_wgs84, results = _read(snapshot)
+    crs = resolve_metric_crs(
+        region_wgs84, project.metric_crs.id if project.metric_crs else None
+    )
+    to_metric = _projector(crs)
+    region = to_metric(region_wgs84)
+    region_values = {slug: values.get(_REGION_KEY) for slug, values in results.items()}
+    reference = load_25city_reference()
+
+    frequent = (
+        region_values.get("pop_pct_access_500m_pt_gtfs_freq_20_score") is not None
+    )
+    maps: dict[MapName, ReportMap] = {}
+    cells = {
+        feature_id: to_metric(geometry) for feature_id, geometry in cells_wgs84.items()
+    }
+    for name, slug in MAPS.items():
+        if name == "public_transport" and not frequent:
+            slug = _PT_ANY
+        values = results.get(slug, {})
+        valued = [(cells[i], float(v)) for i, v in sorted(values.items()) if i in cells]
+        if not valued:
+            continue
+        threshold = reference.thresholds.get(slug)
+        drawn = F.report_map(
+            name, valued, region, threshold.criteria if threshold else None
+        )
+        if imagery is not None:
+            drawn = drawn.model_copy(
+                update={"basemap": imagery(drawn.extent, crs, True)}
+            )
+        maps[name] = drawn
+
+    reporting = project.reporting
+    layers = {
+        kind: to_metric_layer(layer.path, layer.where, crs)
+        for kind, layer in reporting.boundary_layers.items()
+    }
+    study_region = F.study_region_map(
+        region, layers.get("urban"), layers.get("administrative")
+    )
+    if imagery is not None:
+        frozen = imagery(study_region.extent, crs, False)
+        study_region = study_region.model_copy(update={"basemap": frozen})
+
+    population = resolve_source_selection(project.sources.population).metadata
+    osm = resolve_source_selection(project.sources.osm).metadata
+    boundary_citations = [reporting.boundary_citation] + [
+        layer.citation for layer in reporting.boundary_layers.values()
+    ]
+    thresholds = reference.thresholds
+    return ReportContext(
+        created_at=datetime.fromisoformat(
+            str(snapshot.manifest["created_at"]).replace("Z", "+00:00")
+        ),
+        city_name=project.name,
+        country_code=project.country.code if project.country else None,
+        year=project.target_year,
+        reporting=reporting,
+        authors=list(project.documentation.authors),
+        cover_image=_picture(reporting.cover_image),
+        introduction_image=_picture(reporting.introduction_image),
+        population_name=population.title or "",
+        citations=ReportCitations(
+            population="; ".join(population.citations),
+            # the boundary's citation and the boundary layers', each once, as
+            # legacy joins them (ghsci.py :3083-3099)
+            boundaries="; ".join(dict.fromkeys(c for c in boundary_citations if c)),
+            osm="; ".join(osm.citations),
+        ),
+        boundary_sources=[
+            reporting.boundary_layers[kind].source
+            for kind in ("administrative", "urban")
+            if kind in reporting.boundary_layers
+        ],
+        stats=ReportStats(
+            walkability_above_median=region_values.get(_SHARES[0]),
+            population_density_meets=region_values.get(_SHARES[1]),
+            intersection_density_meets=region_values.get(_SHARES[2]),
+            public_transport=region_values.get(
+                "pop_pct_access_500m_pt_gtfs_freq_20_score"
+                if frequent
+                else "pop_pct_access_500m_pt_any_score"
+            ),
+            public_transport_frequent=frequent,
+            large_open_space=region_values.get(
+                "pop_pct_access_500m_public_open_space_large_score"
+            ),
+            population_density_threshold=thresholds[
+                "local_nh_population_density"
+            ].criteria,
+            intersection_density_threshold=thresholds[
+                "local_nh_intersection_density"
+            ].criteria,
+        ),
+        maps=maps,
+        study_region=study_region,
+        access_profile=[
+            AccessBar(
+                destination=destination,
+                value=region_values.get(slug),
+                p25=reference.access[slug].p25,
+                p50=reference.access[slug].p50,
+                p75=reference.access[slug].p75,
+            )
+            for destination, slug in ACCESS
+        ],
+    )
+
+
+_REGION_KEY = "region"
+
+
+def _read(
+    snapshot: GenerationSnapshot,
+) -> tuple[Any, dict[str, Any], dict[str, dict[str, float]]]:
+    """The analysis region (WGS 84), the grid cells it covers by id (WGS 84),
+    and the results the report needs by slug: grid values by cell id, and the
+    region's under ``_REGION_KEY``. Cells and the region are the snapshot's
+    reporting scope when it has one."""
+    slugs = sorted({*MAPS.values(), _PT_ANY, *_SHARES, *(slug for _, slug in ACCESS)})
+    with snapshot.session() as con:
+        scoped = "scope" in {r[0] for r in con.execute("SHOW TABLES").fetchall()}
+
+        def ids(grain: str) -> str:
+            return (
+                f"id IN (SELECT feature_id FROM scope WHERE type_slug = '{grain}')"
+                if scoped
+                else "TRUE"
+            )
+
+        rows = con.execute(
+            f"SELECT id, ST_AsWKB(geometry) FROM region WHERE {ids('region')} ORDER BY id"  # noqa: S608
+        ).fetchall()
+        if not rows:
+            raise ValueError(
+                f"snapshot {snapshot.data_generation} has no analysis region"
+            )
+        region_id = str(rows[0][0])
+        region = shapely.from_wkb(bytes(rows[0][1]))
+        cells = {
+            str(i): shapely.from_wkb(bytes(g))
+            for i, g in con.execute(
+                f"SELECT id, ST_AsWKB(geometry) FROM grid_cell WHERE {ids('grid_cell')}"  # noqa: S608
+            ).fetchall()
+        }
+        placeholders = ", ".join("?" for _ in slugs)
+        found = con.execute(
+            "SELECT feature_id, indicator_slug, value_numeric FROM indicator_results "  # noqa: S608
+            f"WHERE indicator_slug IN ({placeholders}) AND value_numeric IS NOT NULL",
+            slugs,
+        ).fetchall()
+    results: dict[str, dict[str, float]] = {}
+    for feature_id, slug, value in found:
+        if isinstance(value, float) and math.isnan(value):
+            continue
+        key = _REGION_KEY if str(feature_id) == region_id else str(feature_id)
+        results.setdefault(slug, {})[key] = float(value)
+    return region, cells, results
+
+
+def _projector(crs: str) -> Callable[[Any], Any]:
+    from pyproj import Transformer
+
+    transformer = Transformer.from_crs("EPSG:4326", crs, always_xy=True)
+
+    def project(geometry: Any) -> Any:
+        return shapely.transform(
+            geometry,
+            lambda xy: np.column_stack(transformer.transform(xy[:, 0], xy[:, 1])),
+        )
+
+    return project
+
+
+def to_metric_layer(path: str, where: str | None, crs: str) -> Any:
+    """A boundary layer's features (``where`` filters them, as legacy's
+    ``-where``), dissolved, in ``crs``."""
+    import pyogrio
+
+    frame = pyogrio.read_dataframe(str(resolve_source_locator(path)), where=where)
+    return shapely.union_all(frame.to_crs(crs).geometry.to_numpy())
+
+
+def _picture(image: ReportImage | None) -> ReportPicture | None:
+    if image is None:
+        return None
+    data = Path(str(resolve_source_locator(image.path))).read_bytes()
+    return ReportPicture(image=data, credit=image.credit, description=image.description)
+
+
+__all__ = ["ACCESS", "MAPS", "Imagery", "build_context", "to_metric_layer"]

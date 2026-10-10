@@ -10,6 +10,8 @@ it (``ghsci.py`` ``get_phrases`` :2980-3148, ``get_citations`` :3732-3782;
 - R-03 / R-11: figure numbers in the report's own digits and separators;
 - R-04: a context heading whose text is empty is not printed;
 - R-08: no double full stop after an author list that ends in one;
+- R-09: the density thresholds the sentences name are the context's (the
+  25-city reference), not constants;
 - R-13: the PDF's title is in the report's language;
 - R-15: the credits' year is the year the results were published;
 - R-16: the maps' imagery is frozen with the results (``basemap.freeze``),
@@ -189,7 +191,7 @@ def build_view(context: ReportContext, tag: str) -> dict[str, Any]:
             # legacy prints its request for a photograph in the empty space
             texts[alt_element] = cat.t("hero_alt")
             continue
-        images[element] = {"src": picture.file, "alt": _alt(picture, city)}
+        images[element] = {"src": F.picture_file(picture), "alt": _alt(picture, city)}
         texts[credit] = picture.credit
         hidden.append(alt_element)
 
@@ -591,6 +593,9 @@ def _stat_sentences(
     def pct(value: float | None) -> str:
         return cat.percent(value or 0.0)
 
+    def threshold(value: float | None) -> str:  # R-09: the reference's, not a constant
+        return "" if value is None else cat.number(value, "#,000")
+
     density_units = cat.t("density_units")
     pt_key = (
         "percentage_of_population_with_access_to_public_transport_with_service_frequency_of_20_minutes_or_less"
@@ -609,14 +614,14 @@ def _stat_sentences(
         "Mean 1000 m neighbourhood population per km²": cat.t(
             "optimal_range_mean_1000_m_neighbourhood_population_per_km",
             percent=pct(s.population_density_meets),
-            n=cat.number(5700, "#,000"),
+            n=threshold(s.population_density_threshold),
             per_unit=density_units,
             city_name=words["city_name"],
         ),
         "Mean 1000 m neighbourhood street intersections per km²": cat.t(
             "optimal_range_mean_1000_m_neighbourhood_street_intersections_per_km",
             percent=pct(s.intersection_density_meets),
-            n=cat.number(100, "#,000"),
+            n=threshold(s.intersection_density_threshold),
             per_unit=density_units,
             city_name=words["city_name"],
         ),

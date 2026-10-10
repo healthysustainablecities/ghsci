@@ -333,7 +333,7 @@
     },
     "ReportPicture": {
       "additionalProperties": false,
-      "description": "A photograph, as a file inside the report's compile root.",
+      "description": "A photograph (JPEG or PNG), carried in the context itself.",
       "properties": {
         "credit": {
           "default": "",
@@ -345,13 +345,14 @@
           "title": "Description",
           "type": "string"
         },
-        "file": {
-          "title": "File",
+        "image": {
+          "format": "base64url",
+          "title": "Image",
           "type": "string"
         }
       },
       "required": [
-        "file"
+        "image"
       ],
       "title": "ReportPicture",
       "type": "object"
@@ -371,6 +372,18 @@
           ],
           "default": null,
           "title": "Intersection Density Meets"
+        },
+        "intersection_density_threshold": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Intersection Density Threshold"
         },
         "large_open_space": {
           "anyOf": [
@@ -395,6 +408,18 @@
           ],
           "default": null,
           "title": "Population Density Meets"
+        },
+        "population_density_threshold": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Population Density Threshold"
         },
         "public_transport": {
           "anyOf": [
@@ -692,7 +717,7 @@
       "$ref": "#/$defs/ReportingConfig"
     },
     "schema_version": {
-      "default": 4,
+      "default": 5,
       "title": "Schema Version",
       "type": "integer"
     },
@@ -700,8 +725,10 @@
       "$ref": "#/$defs/ReportStats",
       "default": {
         "intersection_density_meets": null,
+        "intersection_density_threshold": null,
         "large_open_space": null,
         "population_density_meets": null,
+        "population_density_threshold": null,
         "public_transport": null,
         "public_transport_frequent": true,
         "walkability_above_median": null
