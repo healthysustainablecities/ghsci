@@ -16,9 +16,10 @@ file.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
-import shutil
+import subprocess
 import sys
 import tempfile
 from collections.abc import Mapping
@@ -26,12 +27,37 @@ from importlib import resources
 from pathlib import Path
 from typing import Any, Literal
 
+from ghsci._hashing import tagged_digest
+
+#: The render subprocess's limits. Measured on the deployment box: a 12-page
+#: report renders in 0.4 s with 83 MB resident and 1.25 GB of address space
+#: (Typst's thread pools reserve far more than they touch), hence a generous cap
+#: that still stops a runaway.
+RENDER_TIMEOUT_S = 60
+RENDER_ADDRESS_SPACE = 4 * 1024**3
+
+
+class RenderFailed(RuntimeError):
+    """The render subprocess failed, ran out of time or of memory."""
+
+
 #: PDF/UA-1 (accessible, tagged) and PDF/A-2a (archival) in the same file.
 PDF_STANDARDS: tuple[Literal["ua-1"], Literal["a-2a"]] = ("ua-1", "a-2a")
 
 
 def _package_dir(*parts: str) -> Path:
     return Path(str(resources.files(__package__).joinpath(*parts)))
+
+
+def _copy_contents(source: Path, target: Path) -> None:
+    """Copy a directory's files, not their permissions: an installed package is
+    read-only to the service user, and the report's own files are written into
+    the copy (``shutil.copytree`` would carry the read-only modes over)."""
+    for path in sorted(source.rglob("*")):
+        if path.is_file():
+            destination = target / path.relative_to(source)
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_bytes(path.read_bytes())
 
 
 def render_pdf(
@@ -52,7 +78,7 @@ def render_pdf(
 
     with tempfile.TemporaryDirectory(prefix="ghsci-report-") as tmp:
         root = Path(tmp)
-        shutil.copytree(_package_dir("templates", template), root, dirs_exist_ok=True)
+        _copy_contents(_package_dir("templates", template), root)
         for relative, data in (files or {}).items():
             target = (root / relative).resolve()
             if root.resolve() not in target.parents:
@@ -73,7 +99,86 @@ def render_pdf(
         return pdf
 
 
+def report_revision(
+    view: Mapping[str, Any], files: Mapping[str, bytes], *, template: str = "spatial"
+) -> str:
+    """Twelve hex characters naming a rendered PDF by everything it is made of:
+    the view (the context in one language), the report's files, the shipped
+    template and fonts, and the Typst version. An unchanged report keeps its
+    name, so it is not rendered again."""
+    from importlib.metadata import version
+
+    shipped = {
+        f"{base.name}/{path.relative_to(base)}": hashlib.sha256(
+            path.read_bytes()
+        ).hexdigest()
+        for base in (_package_dir("templates", template), _package_dir("fonts"))
+        for path in sorted(base.rglob("*"))
+        if path.is_file()
+    }
+    supplied = {name: hashlib.sha256(data).hexdigest() for name, data in files.items()}
+    return tagged_digest("report", dict(view), supplied, shipped, version("typst"))[:12]
+
+
+def render_in_subprocess(
+    view: Mapping[str, Any],
+    files: Mapping[str, bytes],
+    out: Path,
+    *,
+    timeout_s: float = RENDER_TIMEOUT_S,
+) -> None:
+    """Render ``view`` to ``out`` in a child process (``python -m
+    ghsci.reports.render``): killed after ``timeout_s``, its address space
+    capped, and ``out`` present only if it completed."""
+    partial = Path(f"{out}.partial")
+    with tempfile.TemporaryDirectory(prefix="ghsci-report-input-") as tmp:
+        root = Path(tmp)
+        (root / "view.json").write_text(json.dumps(view, ensure_ascii=False), "utf-8")
+        args = []
+        for number, (relative, data) in enumerate(sorted(files.items())):
+            source = root / f"file-{number}"
+            source.write_bytes(data)
+            args.append(f"{relative}={source}")
+        command = [
+            sys.executable,
+            "-m",
+            "ghsci.reports.render",
+            str(root / "view.json"),
+            str(out),
+        ]
+        try:
+            completed = subprocess.run(  # noqa: S603 - our own module, our arguments
+                [*command, *args],
+                capture_output=True,
+                text=True,
+                timeout=timeout_s,
+                check=False,
+            )
+        except subprocess.TimeoutExpired as error:
+            partial.unlink(missing_ok=True)
+            raise RenderFailed(
+                f"report render timed out after {timeout_s} s"
+            ) from error
+    if completed.returncode != 0:
+        partial.unlink(missing_ok=True)
+        raise RenderFailed(
+            f"report render failed (exit {completed.returncode}): {completed.stderr[-2_000:]}"
+        )
+
+
+def _limit_address_space() -> None:
+    try:
+        import resource
+
+        resource.setrlimit(
+            resource.RLIMIT_AS, (RENDER_ADDRESS_SPACE, RENDER_ADDRESS_SPACE)
+        )
+    except (ImportError, ValueError, OSError):  # not on this platform (macOS refuses)
+        pass
+
+
 def main(argv: list[str]) -> int:
+    _limit_address_space()
     view_path, out, *extra = argv
     files = {}
     for item in extra:

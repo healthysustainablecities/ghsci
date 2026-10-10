@@ -139,3 +139,52 @@ def test_cjk_needs_the_deployments_fonts(tag: str) -> None:
     empty boxes."""
     with pytest.raises(typst.TypstError, match="could not be displayed"):
         render(las_palmas_context(), tag)
+
+
+def test_a_read_only_install_renders(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The service user cannot write the installed template: the compile root
+    must not inherit its read-only modes."""
+    import shutil
+    import stat
+
+    installed = tmp_path / "site-packages"
+    shutil.copytree(Path(R.__file__).parent, installed)
+    for path in [installed, *installed.rglob("*")]:
+        path.chmod(path.stat().st_mode & ~(stat.S_IWUSR | stat.S_IWGRP | stat.S_IWOTH))
+    monkeypatch.setattr(R, "_package_dir", lambda *parts: installed.joinpath(*parts))
+    try:
+        assert render(las_palmas_context(), "en").startswith(b"%PDF-")
+    finally:
+        for path in [installed, *installed.rglob("*")]:
+            path.chmod(path.stat().st_mode | stat.S_IWUSR)
+
+
+def test_a_render_in_a_subprocess_writes_only_a_complete_pdf(tmp_path: Path) -> None:
+    context = las_palmas_context()
+    out = tmp_path / "report.pdf"
+    R.render_in_subprocess(build_view(context, "en"), report_files(context), out)
+    assert out.read_bytes() == render(context, "en")  # the same bytes as in process
+    late = tmp_path / "late.pdf"
+    with pytest.raises(R.RenderFailed, match="timed out"):
+        R.render_in_subprocess(
+            build_view(context, "en"), report_files(context), late, timeout_s=0.01
+        )
+    assert not late.exists() and not Path(f"{late}.partial").exists()
+    broken = tmp_path / "broken.pdf"
+    with pytest.raises(R.RenderFailed, match="exit"):
+        R.render_in_subprocess({"timestamp": 0}, {}, broken)
+    assert not broken.exists()
+
+
+def test_a_report_is_named_by_what_it_is_made_of() -> None:
+    context = las_palmas_context()
+    view, files = build_view(context, "en"), report_files(context)
+    revision = R.report_revision(view, files)
+    assert len(revision) == 12 and revision == R.report_revision(
+        build_view(context, "en"), files
+    )
+    assert R.report_revision(build_view(context, "es"), files) != revision
+    assert R.report_revision(view | {"title": "other"}, files) != revision
+    assert R.report_revision(view, files | {"figures/x.svg": b"<svg/>"}) != revision
