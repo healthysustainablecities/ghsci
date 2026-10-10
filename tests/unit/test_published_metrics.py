@@ -140,7 +140,7 @@ def test_every_published_grain_carries_a_derived_basis_note() -> None:
 
 @pytest.mark.unit
 def test_region_rollups_are_reported_as_population_weighted() -> None:
-    """The City summary's method line must match how the number was actually formed.
+    """A grain's method line must match how the number was actually formed.
 
     Every ``pop_*`` region rollup is a coverage-weighted population mean, so its
     basis note has to say so — that sentence is what replaces a raw row count in the

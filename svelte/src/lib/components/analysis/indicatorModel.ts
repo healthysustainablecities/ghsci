@@ -6,10 +6,8 @@
 // sets and with different predicates — so a computed non-numeric metric could list
 // in the picker and then silently do nothing when clicked.
 //
-// The two slots below mirror the two portal grains, which have different ROLES
-// rather than being alternatives: `grid_cell` paints the choropleth, `region` is
-// the city figure in the City summary tab. That is why there is no "options" list
-// and no default-grain helper — a metric paints, or reports a city number, or both.
+// The map paints the `grid_cell` grain only. A metric's `region` grain is a
+// whole-city figure with nothing to paint, so it is not part of this list.
 import type { WorkspaceIndicatorDescriptor } from '#lib/api/workspace.js';
 import type { PublishedMetric } from '#lib/api/metrics.js';
 
@@ -23,7 +21,7 @@ type MetricSurface = {
 	 *  families read "% with access" at region grain but "access score
 	 *  (0–100)" at grid grain — one phrase cannot describe both. */
 	unitLabel: string;
-	/** How this figure was formed, in words — the City summary's method line. */
+	/** How this figure was formed, in words. */
 	basisNote: string;
 };
 
@@ -33,17 +31,13 @@ export type PickableMetric = {
 	summary: string;
 	unitLabel: string;
 	topicLabel: string;
-	/** The choropleth surface, when computed and numeric. Null for city-only metrics. */
-	paint: MetricSurface | null;
-	/** The city figure, when computed and numeric. Null when the metric has none. */
-	kpi: MetricSurface | null;
+	/** The choropleth surface; a metric without one is not pickable. */
+	paint: MetricSurface;
 };
 
-/** Join the published catalog to this project's workspace artifacts.
- *
- *  Keeps a metric when either slot resolved: a city-only metric (city population,
- *  street intersections) is pickable and simply paints nothing. Drops a metric whose
- *  results are absent or non-numeric — the check that was missing from the picker. */
+/** Join the published catalog to this project's workspace artifacts: the metrics
+ *  the map can paint. Drops a metric whose grid result is absent or non-numeric,
+ *  and every whole-city-only metric (city population, street intersections). */
 export function buildPickableMetrics(
 	metrics: readonly PublishedMetric[],
 	items: readonly WorkspaceIndicatorDescriptor[]
@@ -63,25 +57,24 @@ export function buildPickableMetrics(
 
 	const pickable: PickableMetric[] = [];
 	for (const metric of metrics) {
-		const paint = metric.grains.find((g) => g.grain === 'grid_cell');
-		const kpi = metric.grains.find((g) => g.grain === 'region');
-		const resolved: PickableMetric = {
+		const grain = metric.grains.find((g) => g.grain === 'grid_cell');
+		const paint = grain ? surface(grain) : null;
+		if (!paint) continue;
+		pickable.push({
 			key: metric.key,
 			label: metric.label,
 			summary: metric.summary,
 			unitLabel: metric.unit_label,
 			topicLabel: metric.topic_label,
-			paint: paint ? surface(paint) : null,
-			kpi: kpi ? surface(kpi) : null
-		};
-		if (resolved.paint || resolved.kpi) pickable.push(resolved);
+			paint
+		});
 	}
 	// Catalog order is the backend's (topic, then label) — preserved, not re-sorted.
 	return pickable;
 }
 
 /** The picker's topics with how many metrics each will offer once a running
- *  indicator set publishes: a metric counts when any of its grains is among the
+ *  indicator set publishes: a metric counts when its map grain is among the
  *  scheduled slugs, so a project without transit data is not promised transit
  *  metrics. Catalog order (topic, then label) is kept. */
 export function upcomingTopics(
@@ -90,7 +83,8 @@ export function upcomingTopics(
 ): { label: string; count: number }[] {
 	const counts = new Map<string, number>();
 	for (const metric of metrics) {
-		if (!metric.grains.some((grain) => scheduled.has(grain.slug))) continue;
+		if (!metric.grains.some((grain) => grain.grain === 'grid_cell' && scheduled.has(grain.slug)))
+			continue;
 		counts.set(metric.topic_label, (counts.get(metric.topic_label) ?? 0) + 1);
 	}
 	return [...counts].map(([label, count]) => ({ label, count }));

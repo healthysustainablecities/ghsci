@@ -125,7 +125,7 @@ test.describe('Analysis workspace', () => {
 		await page.goto(`/projects/${project.id}/analysis`);
 		await waitForMapReady(page);
 
-		for (const name of ['City summary', 'Input layers']) {
+		for (const name of ['Indicators', 'Input layers', 'Download']) {
 			await expect(page.getByRole('button', { name })).toBeInViewport();
 		}
 	});
@@ -165,7 +165,7 @@ test.describe('Analysis workspace', () => {
 		expect(label).not.toBe('');
 		await row.click();
 
-		await expect(page.getByTestId('selected-indicator')).toContainText(label);
+		await expect(row).toHaveAttribute('aria-pressed', 'true');
 		// Wait on the legend, which names the PAINTED frame, not on a fixed timeout: it
 		// flips to the new metric only once its values have arrived and painted, and
 		// how long that takes depends on the fixture project.
@@ -342,8 +342,8 @@ test.describe('Analysis workspace', () => {
 
 		// Put the rail somewhere non-default first, so "restored" means something
 		// more than "happens to match the defaults".
-		await page.getByRole('button', { name: 'City summary' }).click();
-		await expect(page.getByRole('region', { name: 'City summary' })).toBeVisible();
+		await page.getByRole('button', { name: 'Download' }).click();
+		await expect(page.getByRole('region', { name: 'Download' })).toBeVisible();
 		const railBefore = await page.evaluate(() => localStorage.getItem('ghsci_analysis_panels'));
 
 		await page.getByRole('button', { name: 'Help' }).click();
@@ -362,7 +362,7 @@ test.describe('Analysis workspace', () => {
 		await expect
 			.poll(() => page.evaluate(() => localStorage.getItem('ghsci_analysis_panels')))
 			.toBe(railBefore);
-		await expect(page.getByRole('region', { name: 'City summary' })).toBeVisible();
+		await expect(page.getByRole('region', { name: 'Download' })).toBeVisible();
 
 		const runs = mutations.filter((m) => /\/(apply|analysis\/run|indicators\/run)/.test(m));
 		expect(runs, 'a tour must never launch a run').toEqual([]);

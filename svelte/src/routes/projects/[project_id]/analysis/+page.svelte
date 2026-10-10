@@ -84,6 +84,12 @@
 	const paintedLabel = $derived(results.paintedLabel);
 	const paintedUnit = $derived(results.paintedUnit);
 	const scaleCaveat = $derived(results.scaleCaveat);
+	// Under the legend: when the painted results are not the latest.
+	const INDICATOR_STATUS_NOTES: Partial<Record<typeof results.indicatorStatus, string>> = {
+		updating: 'Updating · showing the last published results',
+		stale: 'Results are out of date',
+		failed: 'Latest update failed · showing published results'
+	};
 	// The single prop every panel receives. GETTERS, not a snapshot: each access
 	// re-reads the `$derived` above, so panels stay reactive without this file
 	// having to own or duplicate their state. Adding a field here is how a future
@@ -108,18 +114,6 @@
 		get selectedFamilyKey() {
 			return results.selectedFamilyKey;
 		},
-		get selectedMetric() {
-			return results.selectedMetric;
-		},
-		get selectedItem() {
-			return results.selectedItem;
-		},
-		get indicatorStatus() {
-			return results.indicatorStatus;
-		},
-		get hasCityIndicators() {
-			return results.hasCityIndicators;
-		},
 		get indicatorProgress() {
 			const phase = indicatorPhase;
 			return phase?.status === 'running' && phase.tasksTotal
@@ -130,13 +124,6 @@
 			return upcomingTopics(upcomingCatalog.data?.items ?? [], scheduledIndicators);
 		},
 		selectFamily: results.selectFamily,
-		get indicatorVisible() {
-			return results.indicatorVisible;
-		},
-		setIndicatorVisible: results.setIndicatorVisible,
-		get cityValue() {
-			return results.cityValue;
-		},
 		get layers() {
 			return layerState.layers;
 		}
@@ -241,7 +228,7 @@
 			<div
 				class="relative min-h-0 w-full min-w-0 flex-1"
 				data-tour={TOUR_ANCHORS.map}
-				{...{ [TOUR_RESULTS_ATTR]: pickableMetrics.some((m) => m.paint) }}
+				{...{ [TOUR_RESULTS_ATTR]: pickableMetrics.length > 0 }}
 			>
 				<!-- A failure explains itself WITHOUT taking the surface: the map keeps
 					 working while the banner names what broke and routes to the full
@@ -324,18 +311,35 @@
 						<LoadingState message="Loading…" />
 					</div>
 				{/if}
-				<!-- Floating legend over the map (Felt/Kepler style); non-interactive so it
-						 never steals map drags. Shown only when a frame is painted; describes that
-						 committed frame (paintedLabel) and dims in sync with the map while a newer
-						 metric is loading. Goes with the surface when it is hidden — a colour
-						 ramp keyed to nothing on screen is worse than no legend. -->
-				{#if frame && results.indicatorVisible}
+				<!-- Floating legend over the map (Felt/Kepler style). Shown once a frame is
+						 painted; describes that committed frame (paintedLabel) and dims in sync
+						 with the map while a newer metric is loading. It carries the layer's ⓘ
+						 and eye, so it stays when the surface is hidden — it is how the surface
+						 comes back. -->
+				{#if frame}
+					{@const painted = results.paintedMetric}
 					<div
 						data-testid="results-legend"
-						class="bg-background/85 pointer-events-none absolute bottom-4 left-4 z-10 w-56 rounded-lg border p-2.5 shadow-md backdrop-blur transition-opacity"
+						class="bg-background/85 absolute bottom-4 left-4 z-10 w-56 rounded-lg border p-2.5 shadow-md backdrop-blur transition-opacity"
 						class:opacity-50={switching}
 					>
-						<GraduatedLegend {scale} label={paintedLabel} note={scaleCaveat} />
+						<GraduatedLegend
+							{scale}
+							label={paintedLabel}
+							note={scaleCaveat}
+							about={painted && {
+								summary: painted.summary,
+								detail: `${painted.paint.unitLabel} · ${painted.paint.grainLabel}`,
+								basis: painted.paint.basisNote
+							}}
+							visible={results.indicatorVisible}
+							onToggleVisible={() => results.setIndicatorVisible(!results.indicatorVisible)}
+						/>
+						{#if INDICATOR_STATUS_NOTES[results.indicatorStatus]}
+							<p class="text-muted-foreground mt-1.5 text-[10px]" role="status">
+								{INDICATOR_STATUS_NOTES[results.indicatorStatus]}
+							</p>
+						{/if}
 					</div>
 				{/if}
 			</div>

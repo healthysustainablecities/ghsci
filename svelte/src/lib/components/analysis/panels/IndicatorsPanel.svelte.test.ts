@@ -2,29 +2,24 @@ import { render } from 'vitest-browser-svelte';
 import { expect, test, vi } from 'vitest';
 import IndicatorsPanel from './IndicatorsPanel.svelte';
 import type { AnalysisWorkspace } from '#lib/analysis/workspace.js';
+import type { PickableMetric } from '#lib/components/analysis/indicatorModel.js';
 
 function workspace(overrides: Partial<AnalysisWorkspace>): AnalysisWorkspace {
 	return {
 		projectId: 'p1',
 		metrics: [],
 		selectedFamilyKey: null,
-		selectedMetric: null,
-		selectedItem: null,
-		indicatorStatus: 'available',
-		hasCityIndicators: false,
 		indicatorProgress: null,
 		upcomingTopics: [],
 		selectFamily: () => {},
-		indicatorVisible: true,
-		setIndicatorVisible: () => {},
-		cityValue: null,
 		layers: [],
 		...overrides
-	} as AnalysisWorkspace;
+	};
 }
 
+// The panel reads copy and topic only; the map surface is the page's business.
 const metric = (key: string, topic: string, summary = '') =>
-	({ key, label: key, summary, unitLabel: '', topicLabel: topic, paint: null, kpi: null }) as const;
+	({ key, label: key, summary, unitLabel: '', topicLabel: topic }) as unknown as PickableMetric;
 
 test('while computing, topics are a preview with nothing to open', async () => {
 	const screen = await render(IndicatorsPanel, {

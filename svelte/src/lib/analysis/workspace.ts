@@ -14,13 +14,12 @@
 // `bind:checked`.
 import type { Component } from 'svelte';
 import type { LayerManifestEntry } from '#lib/api/layers.js';
-import type { ArtifactStatus, WorkspaceIndicatorDescriptor } from '#lib/api/workspace.js';
 import type { PickableMetric } from '#lib/components/analysis/indicatorModel.js';
 
 export type VisibleLayer = LayerManifestEntry & { visible: boolean };
 
 export type AnalysisWorkspace = {
-	/** The open project — panels that deep-link or export need it. */
+	/** The open project — the Download tool builds its links from it. */
 	readonly projectId: string;
 
 	// --- indicator selection -------------------------------------------------
@@ -29,14 +28,6 @@ export type AnalysisWorkspace = {
 	readonly metrics: PickableMetric[];
 	/** Metric key currently selected, or null before the first resolve. */
 	readonly selectedFamilyKey: string | null;
-	/** The selected metric, or null — carries its copy and its two surfaces. */
-	readonly selectedMetric: PickableMetric | null;
-	/** The catalog item actually painted — carries grain, unit, result_set_id. */
-	readonly selectedItem: WorkspaceIndicatorDescriptor | null;
-	/** The state of the published indicator collection. Published items remain
-	 *  readable while a private replacement generation is updating. */
-	readonly indicatorStatus: ArtifactStatus;
-	readonly hasCityIndicators: boolean;
 	/** Indicators computed so far while an indicator run is in flight, else null.
 	 *  Results publish together at the end; this is what the rail shows meanwhile. */
 	readonly indicatorProgress: { done: number; total: number } | null;
@@ -44,23 +35,6 @@ export type AnalysisWorkspace = {
 	 *  will offer once the set publishes. Empty until the scheduled steps load. */
 	readonly upcomingTopics: { label: string; count: number }[];
 	selectFamily(key: string | null): void;
-	/** Whether the indicator surface is painted. The selected indicator and its
-	 *  visibility are separate facts — hiding it is how you read the input layers
-	 *  it was computed from without losing your place in the catalog. */
-	readonly indicatorVisible: boolean;
-	setIndicatorVisible(visible: boolean): void;
-
-	// --- the readout ---------------------------------------------------------
-	/** The selected metric's city figure, READ from its stored region-grain result —
-	 *  never recomputed here. Null when the metric has no city figure, or its result
-	 *  has not arrived. `basisNote` states how the pipeline formed it, which is what
-	 *  the City summary shows in place of a row count. */
-	readonly cityValue: {
-		value: number;
-		label: string;
-		unitLabel: string;
-		basisNote: string;
-	} | null;
 
 	// --- input layers --------------------------------------------------------
 	/** Mutated in place by LayerPanel's `bind:checked` — see the note above. */

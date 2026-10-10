@@ -21,13 +21,15 @@ for (const [name, scenario] of Object.entries(ARTIFACT_SCENARIOS)) {
 		// immediately. Wait for route settlement explicitly before the fixture runs
 		// its post-test accessibility audit.
 		await expect(page).toHaveTitle('GHSCI — Analysis');
-		const hasIndicators = scenario.hasRenderableResults || scenario.hasComputedResults === true;
-		await expect(page.getByTestId('selected-indicator')).toHaveCount(hasIndicators ? 1 : 0);
-		await expect(page.getByRole('button', { name: 'City summary' })).toHaveCount(
-			scenario.hasComputedResults && !scenario.hasRenderableResults ? 1 : 0
+		// Whole-city results alone paint nothing, so they offer no Indicators tool.
+		await expect(page.getByRole('button', { name: 'Indicators' })).toHaveCount(
+			scenario.hasRenderableResults ? 1 : 0
 		);
 		await expect(page.getByRole('button', { name: 'Input layers' })).toHaveCount(
 			scenario.hasLayers ? 1 : 0
+		);
+		await expect(page.getByRole('button', { name: 'Download' })).toHaveCount(
+			scenario.hasLayers || scenario.hasRenderableResults ? 1 : 0
 		);
 	});
 }
@@ -277,15 +279,15 @@ test('switching metric cancels the request for the metric left behind', async ({
 });
 
 test('the analysis rail is a toolbar of disclosure buttons', async ({ page }) => {
-	await installArtifactFixture(page, ARTIFACT_SCENARIOS.current_without_map_results);
+	await installArtifactFixture(page, ARTIFACT_SCENARIOS.current);
 	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/analysis`);
 
 	const tools = page.getByRole('toolbar', { name: 'Analysis tools' });
 	await expect(tools).toMatchAriaSnapshot(`
 		- toolbar "Analysis tools":
 		  - button "Indicators" [expanded]
-		  - button "City summary" [expanded=false]
 		  - button "Input layers" [expanded=false]
+		  - button "Download" [expanded=false]
 	`);
 	// The panel is named by the tool that opened it.
 	await expect(page.getByRole('region', { name: 'Indicators' })).toBeVisible();
@@ -293,15 +295,15 @@ test('the analysis rail is a toolbar of disclosure buttons', async ({ page }) =>
 	// One tab stop: the arrow keys move between the tools, and Enter opens one.
 	await page.getByRole('button', { name: 'Indicators' }).focus();
 	await page.keyboard.press('ArrowDown');
-	await expect(page.getByRole('button', { name: 'City summary' })).toBeFocused();
+	await expect(page.getByRole('button', { name: 'Input layers' })).toBeFocused();
 	await page.keyboard.press('Enter');
 	await expect(tools).toMatchAriaSnapshot(`
 		- toolbar "Analysis tools":
 		  - button "Indicators" [expanded=false]
-		  - button "City summary" [expanded]
-		  - button "Input layers" [expanded=false]
+		  - button "Input layers" [expanded]
+		  - button "Download" [expanded=false]
 	`);
-	await expect(page.getByRole('region', { name: 'City summary' })).toBeVisible();
+	await expect(page.getByRole('region', { name: 'Input layers' })).toBeVisible();
 });
 
 test('the basemap menu is a keyboard menu of radio items', async ({ page }) => {

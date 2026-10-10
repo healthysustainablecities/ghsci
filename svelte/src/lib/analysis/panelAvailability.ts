@@ -6,8 +6,9 @@ import type { AnalysisWorkspace } from '#lib/analysis/workspace.js';
 export const panelAvailability = {
 	indicators: (workspace: AnalysisWorkspace) =>
 		workspace.indicatorProgress !== null || workspace.metrics.length > 0,
-	'city-summary': (workspace: AnalysisWorkspace) => workspace.hasCityIndicators,
-	layers: (workspace: AnalysisWorkspace) => workspace.layers.length > 0
+	layers: (workspace: AnalysisWorkspace) => workspace.layers.length > 0,
+	download: (workspace: AnalysisWorkspace) =>
+		workspace.metrics.length > 0 || workspace.layers.length > 0
 };
 
 export function hasAvailablePanel(workspace: AnalysisWorkspace): boolean {

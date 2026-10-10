@@ -25,7 +25,6 @@
 	import { analysisPanelRegistry } from '#lib/analysis/panels.js';
 	import { analysisPanels } from '#lib/stores/analysisPanels.svelte.js';
 	import type { AnalysisWorkspace } from '#lib/analysis/workspace.js';
-	import SelectedIndicator from '#lib/components/analysis/SelectedIndicator.svelte';
 	import * as Toolbar from '#lib/components/ui/toolbar/index.js';
 	import { TOUR_ANCHORS } from '#lib/onboarding/tourAnchors.js';
 
@@ -142,21 +141,14 @@
 
 		{#if open && activePanel}
 			{@const ActivePanel = activePanel.component}
-			<div class="flex min-h-0 w-full flex-1 flex-col sm:w-80 sm:flex-none">
-				{#if workspace.metrics.length}
-					<div class="min-w-0 shrink-0 border-b p-3">
-						<SelectedIndicator {workspace} />
-					</div>
-				{/if}
-				<div
-					id={panelId}
-					class="min-w-0 flex-1 overflow-y-auto p-3"
-					role="region"
-					aria-labelledby={toolId(activePanel.id)}
-					data-tour={TOUR_ANCHORS.panel}
-				>
-					<ActivePanel {workspace} />
-				</div>
+			<div
+				id={panelId}
+				class="min-h-0 w-full min-w-0 flex-1 overflow-y-auto p-3 sm:w-80 sm:flex-none"
+				role="region"
+				aria-labelledby={toolId(activePanel.id)}
+				data-tour={TOUR_ANCHORS.panel}
+			>
+				<ActivePanel {workspace} />
 			</div>
 		{/if}
 	</aside>
