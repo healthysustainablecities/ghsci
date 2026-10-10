@@ -40,6 +40,126 @@
       "value_type": "numeric",
       "version": "1"
     },
+    "grid_area_sqkm": {
+      "aggregation_method": "sum",
+      "applies_to": [],
+      "category": "urban_form",
+      "computation_kind": "direct",
+      "description": "Area of each grid cell in km\u00b2: the cell's own area, planar in the grid's CRS under a methodology whose ``cell_area`` asks (legacy ``area_sqkm``), geodesic otherwise. The grid-grain twin of ``region_area_sqkm``.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Grid cell area",
+      "parameters_json": {},
+      "result_grain": "grid_cell",
+      "status": "active",
+      "unit": "km2",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "grid_intersection_count": {
+      "aggregation_method": "sum",
+      "applies_to": [],
+      "category": "urban_form",
+      "computation_kind": "direct",
+      "description": "Number of consolidated street intersections inside each grid cell (legacy ``intersection_count`` of the population grid) \u2014 the grid-grain twin of ``intersection_count``. Cells with no intersection emit ``0``.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Intersection count per grid cell",
+      "parameters_json": {
+        "additionalProperties": false,
+        "description": "Tolerance for the region intersection covariates.\n\n``intersection_count_tolerance_m`` matches the density producer's default\n(legacy ``network.intersection_tolerance`` = 12 m \u2192 ``ox.consolidate_\nintersections`` cluster centroids counted directly, never snapped to\nnodes), so the covariate count matches the published reference. ``None``\n(opt-in) counts every degree\u22653 node. Seeded from\n``street_network.intersection_count_tolerance_m``; a per-slug\n``indicators.overrides`` entry wins.",
+        "properties": {
+          "intersection_count_tolerance_m": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": 12.0,
+            "title": "Intersection Count Tolerance M"
+          }
+        },
+        "title": "IntersectionCountParams",
+        "type": "object"
+      },
+      "result_grain": "grid_cell",
+      "status": "active",
+      "unit": "count",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "grid_intersections_per_sqkm": {
+      "aggregation_method": "mean",
+      "applies_to": [],
+      "category": "urban_form",
+      "computation_kind": "direct",
+      "description": "Street-intersection density of each grid cell in intersections/km\u00b2 (legacy ``intersections_per_sqkm`` of the population grid): the cell's intersection count divided by its area \u2014 the grid-grain twin of ``intersections_per_sqkm``.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Intersection density per grid cell",
+      "parameters_json": {
+        "additionalProperties": false,
+        "description": "Tolerance for the region intersection covariates.\n\n``intersection_count_tolerance_m`` matches the density producer's default\n(legacy ``network.intersection_tolerance`` = 12 m \u2192 ``ox.consolidate_\nintersections`` cluster centroids counted directly, never snapped to\nnodes), so the covariate count matches the published reference. ``None``\n(opt-in) counts every degree\u22653 node. Seeded from\n``street_network.intersection_count_tolerance_m``; a per-slug\n``indicators.overrides`` entry wins.",
+        "properties": {
+          "intersection_count_tolerance_m": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": 12.0,
+            "title": "Intersection Count Tolerance M"
+          }
+        },
+        "title": "IntersectionCountParams",
+        "type": "object"
+      },
+      "result_grain": "grid_cell",
+      "status": "active",
+      "unit": "intersections_per_km2",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "grid_population": {
+      "aggregation_method": "sum",
+      "applies_to": [],
+      "category": "population",
+      "computation_kind": "direct",
+      "description": "Modelled population of each grid cell: its ``population_total`` observation (legacy ``pop_est``). The grid-grain twin of ``region_population``; a cell with no population observation is omitted.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Grid cell population",
+      "parameters_json": {},
+      "result_grain": "grid_cell",
+      "status": "active",
+      "unit": "people",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
     "grid_sample_point_count": {
       "aggregation_method": "sum",
       "applies_to": [],
@@ -2449,6 +2569,86 @@
         "input_kind": "indicator_result",
         "metadata_json": {},
         "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "grid_area_sqkm": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "cells",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "grid_intersection_count": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "grid_cells",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "grid_intersections_per_sqkm": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "grid_cells",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      },
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "network",
+        "filters_json": {},
+        "input_alias": "network",
+        "input_kind": "feature",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "grid_population": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": null,
+        "feature_type_slug": "grid_cell",
+        "filters_json": {},
+        "input_alias": "pop",
+        "input_kind": "observation",
+        "metadata_json": {},
+        "observation_attribute_key": "population_total",
         "required": true
       }
     ],

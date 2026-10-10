@@ -50,7 +50,9 @@ def test_population_loader_chain_schedules_only_population_per_sqkm(
     covariates are schedulable from that chain: ``population_per_sqkm`` and
     ``pop_per_sqkm`` (grid_cell + ``population_total``), ``region_area_sqkm``
     (region feature only), and ``region_population`` (region + ``population_total``
-    + the ``analysis_region_overlap_fraction`` cell attribute). ``grid_sample_point_count``
+    + the ``analysis_region_overlap_fraction`` cell attribute); the grid's own
+    ``grid_area_sqkm`` and ``grid_population`` need only the cells and their
+    population. ``grid_sample_point_count``
     and every accessibility indicator need network / sample_point / poi / open_space /
     pt_stop data the population chain doesn't produce.
     """
@@ -65,6 +67,8 @@ def test_population_loader_chain_schedules_only_population_per_sqkm(
         params_by_role={"raster_grid": {"attribute_key": "population_total"}},
     )
     assert sorted(slugs) == [
+        "grid_area_sqkm",
+        "grid_population",
         "pop_per_sqkm",
         "population_per_sqkm",
         "region_area_sqkm",
@@ -265,12 +269,14 @@ def test_filter_returns_topological_order(empty_backend: Any) -> None:
         params_by_role={"raster_grid": {"attribute_key": "population_total"}},
     )
     # The population/region directs (population_per_sqkm, pop_per_sqkm,
-    # region_area_sqkm, region_population) have no IndicatorResultInput
+    # region_area_sqkm, region_population, grid_area_sqkm, grid_population) have no IndicatorResultInput
     # dependencies, so their relative order is unconstrained. With more loaders in
     # the chain, this would be the place to assert e.g. sp_access_pt_any_score
     # appears after sp_access_pt_osm_any_score and sp_access_pt_gtfs_any_score
     # (composite Family 3.1). The population chain doesn't exercise that path.
     assert sorted(slugs) == [
+        "grid_area_sqkm",
+        "grid_population",
         "pop_per_sqkm",
         "population_per_sqkm",
         "region_area_sqkm",

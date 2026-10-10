@@ -78,9 +78,22 @@ def test_tagged_base_and_untagged_rollups_are_one_family() -> None:
     assert "sp_local_nh_avg_intersection_density" not in families
 
 
-def test_region_only_covariate_is_a_singleton_family() -> None:
-    fam = _by_key()["intersection_count"]
-    assert [m.grain for m in fam.grains] == ["region"]
+def test_the_population_grid_columns_join_their_region_figures() -> None:
+    """Legacy keeps area, population, intersection count and intersection density on
+    each grid cell as well as on the city (S3.6). The grid slug joins the region
+    slug's family by the explicit tag, so the picker shows one metric with a map grid
+    and a whole-city figure and no new editorial copy is needed."""
+    families = _by_key()
+    for key, grid_slug in {
+        "region_area_sqkm": "grid_area_sqkm",
+        "region_population": "grid_population",
+        "intersection_count": "grid_intersection_count",
+        "intersections_per_sqkm": "grid_intersections_per_sqkm",
+    }.items():
+        assert [(m.grain, m.slug) for m in families[key].grains] == [
+            ("grid_cell", grid_slug),
+            ("region", key),
+        ]
 
 
 def test_families_partition_the_catalog() -> None:
