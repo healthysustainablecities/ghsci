@@ -253,6 +253,12 @@ def _shape_apply_args(
     ):
         raster_grid_params["resample_crs"] = project_config.metric_crs.id
 
+    # A methodology that drops the cells under some share inside the region needs that
+    # share measured as legacy measures it, in the grid's own CRS. Left out otherwise, so
+    # the stored parameters and ingestion key of every other project stay as they were.
+    if policy.grid_cell_min_inside is not None:
+        raster_grid_params["analysis_planar_fraction"] = True
+
     # Mode B (auto-fetch): resolve the fetch spec's runtime inputs so
     # ``RasterGridLoader.resolve_runtime_params`` can download at loader time.
     if isinstance(raster_grid_params.get("fetch"), dict):

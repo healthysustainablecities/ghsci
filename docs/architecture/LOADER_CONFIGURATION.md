@@ -112,6 +112,7 @@ pixels, a project-local metric fishnet, and the governed canonical lattice.
 | `round_value` | bool | `False` | raster pixels only; allocated grids reject rounding. From `population.round_value`; `true` for `legacy_grid` |
 | `resample_m` | float \| None | `None` | raster pixels only, counts only: resample with GDAL `sum` onto this cell size in `resample_crs` first (legacy GHSCI's grid; from `aggregation.resample_m`) |
 | `resample_crs` | str \| None | `None` | resolver-injected `metric_crs`; unset → the region's local UTM CRS |
+| `analysis_planar_fraction` | bool | `False` | resolver-owned from the methodology (`grid_cell_min_inside`): stamp `analysis_region_planar_fraction` on each cell |
 | `grid_method` | Literal | threaded from `aggregation.method`; the default `legacy_grid` threads as `"raster_pixels"` with `resample_m: 100` and `round_value: true` | `"canonical"` for the Standard grid; `"metric_regular"` for a custom fishnet |
 | `active_grid_name` | str \| None | `None` | required for canonical, e.g. `"g1_mollweide_100m"` |
 | `dataset_id` | str \| None | `None` | certified preset identity; custom sources use `custom:<lowercase SHA-256>` |

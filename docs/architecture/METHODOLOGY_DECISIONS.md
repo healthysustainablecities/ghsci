@@ -1317,3 +1317,60 @@ source stating no window (`harness/s1_7b_gate.sh`, report `log/S1.7/pr16`), agai
   before, byte for byte.
 
 **What would change our mind.** Dropping legacy parity would remove the reason for the rule.
+
+## A grid cell is analysed when a tenth of it lies inside the region
+
+**What we do.** The methodology field `grid_cell_min_inside` is `None` in `legacy_v0` and `v1` and `0.1` in
+`legacy_v4_16`. Legacy (`_12_aggregation`) builds its grid summary from the cells with
+`SUM(ST_Area(ST_Intersection(cell, region))) / ST_Area(cell) >= 0.1` that also hold a sample point. A cell under that
+share still touches the region, so it stays in the region's population and area, which sum every cell that touches it
+(`population_border_cells`), but it has no grid indicator and, having none, no weight in a regional figure.
+- the grid loader measures the share, in the CRS the grid is built in, and stamps it on each cell as
+  `analysis_region_planar_fraction` (loader parameter `analysis_planar_fraction`, set by the resolver only under a
+  methodology that asks, so the parameters and ingestion key of other projects do not change). The CRS is the project's
+  `metric_crs` when the raster is resampled, the source raster's own when a project supplies it already resampled, the
+  fishnet's or the canonical lattice's otherwise; the cells and the region, stored in EPSG:4326, are put back into it
+  vertex by vertex, which is how legacy's own geometries were made;
+- the indicator worker drops the rows of the cells under the share from every grid-cell indicator before they are
+  stored, ephemeral intermediates included, so a new grid indicator follows the rule without knowing it exists; the
+  indicators built on a grid indicator, and the regional rollups, which take the cells that have a value, follow. A cell
+  a scenario adds has only the geodesic share its derivation stamps, and that stands in; a cell with no share at all is
+  kept, and the run says so (unknown is not small, and dropping data on no information is the worse mistake);
+- "at least one sample point" is not part of this rule: the kernels that read the points already leave a cell with none
+  empty. `grid_sample_point_count` (zeros for empty cells, S3.4) and `population_per_sqkm` (a density for every populated
+  cell, S3.5) keep their own cell sets for now, restricted to the cells at or above a tenth.
+
+The geodesic `analysis_region_area_fraction` the loader already stamps is not this share. It is a ratio of areas on the
+ellipsoid; in Las Palmas it differs from legacy's planar ratio by up to 0.0018 (114 of 4,142 cells by more than 1e-4), and
+the planar ratio itself reads up to 0.0007 apart in another datum's UTM zone, because the lattice and the region are
+shifted against each other by the datum shift. Neither can say which side of 10 % a border cell is on.
+
+D7 (city membership) was applied per the plan's recommendation on your "proceed with S3.1"; the veto stays open until
+merge. The weights of the regional figures (the whole integer population, S4.1) are not in this step.
+
+**Why.** In Las Palmas 171 of the 4,142 cells that touch the region are under 10 % inside, 12 of them with sample
+points (986 of the 379,235 people live in the 171). Those 12 cells had grid values ghsci published and legacy does not,
+and counted, a little, in the city's figures.
+
+**The alternative.** Keep every touching cell, weighted by its share (`legacy_v0`, `v1`): a cell with 5 % inside brings 5 %
+of its people, which is the better estimate of the region's figure and needs no threshold. The threshold is legacy's, and
+the parity version exists to say what legacy says.
+
+**Evidence.** Las Palmas 2025 under `legacy_v4_16`, the whole workflow through the resolver as shipped
+(`harness/s3_1_gate.sh`, report `log/S3.1/pr17`), against legacy's tables:
+- legacy's own SQL, replayed on its tables, gives exactly the 3,068 cells of `indicators_100m_2025` (3,971 are at least
+  10 % inside, 3,068 of them hold a point);
+- the stamped planar share equals legacy's for all 4,142 cells that touch the region (largest difference 4.7e-11), and the
+  3,971 cells at or above 10 % are legacy's;
+- no cell under 10 % has a row of any grid indicator; the nine grid access indicators, the four `local_*` means, the
+  daily living, walkability and the two all-cities walkability indicators have exactly legacy's 3,068 cells (before, 12
+  more); `grid_sample_point_count` and `population_per_sqkm` have the 3,971 cells at or above 10 % (S3.4 and S3.5 take
+  the 903 without a point);
+- 35 indicators move against the run before: the 19 grid indicators and 16 regional figures. The region's population
+  (379,235), area and densities do not move. The nine access shares move by at most 0.003 points (the 12 cells weigh
+  little); the 0.05 to 0.26 points between them and legacy's is the weighting and the cells' people, S4.1;
+- `legacy_v0` and `v1` store the same results as before, byte for byte.
+
+**What would change our mind.** Dropping legacy parity would remove the reason for the rule. A report that wants the
+people of a border cell whatever its share would argue for the fractional weight in a reviewed method (`v1`), never in
+`legacy_v4_16`.

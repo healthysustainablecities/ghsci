@@ -43,6 +43,9 @@ The rules, in full:
 - A participating child with a missing, non-numeric, non-finite, negative or
   greater-than-one **multiplier** raises. A coverage fraction outside [0, 1] is a bug
   in grid construction, not a weight.
+- A methodology can leave a border cell without a value: under ``grid_cell_min_inside`` a
+  cell with too little of its area inside the region has no grid indicator at all
+  (``_analysed_cells``), so it is a child without a value and does not participate.
 - Non-participating cells are never inspected. A cell out in the acquisition buffer has
   no edge and no value; its data is nobody's business.
 - A group whose effective denominator is zero yields no row.
