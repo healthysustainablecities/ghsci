@@ -225,7 +225,7 @@
       "applies_to": [],
       "category": "urban_form",
       "computation_kind": "direct",
-      "description": "Street-intersection density per km\u00b2 within the unbuffered analysis region: intersection count / region geodesic area.",
+      "description": "Street-intersection density per km\u00b2 within the unbuffered analysis region: intersection count / region area (geodesic, or planar in the project's metric CRS under a methodology that asks).",
       "materializations_json": {
         "kinds": []
       },
@@ -1261,7 +1261,7 @@
       "applies_to": [],
       "category": "urban_form",
       "computation_kind": "direct",
-      "description": "Geodesic area of the unbuffered analysis region in km\u00b2 (``pyproj.Geod`` over the WGS84 polygon; legacy ``Area (sqkm)``).",
+      "description": "Area of the unbuffered analysis region in km\u00b2: geodesic (``pyproj.Geod`` over the WGS84 polygon), or planar in the project's metric CRS under a methodology that asks (legacy ``Area (sqkm)``).",
       "materializations_json": {
         "kinds": []
       },

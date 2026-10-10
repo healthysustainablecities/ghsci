@@ -62,6 +62,18 @@ def geodesic_area_km2(geom: Any) -> float:
     )
 
 
+def planar_area_km2(geom: Any, crs: str | None = None) -> tuple[float, str]:
+    """``(area in km², the CRS it was measured in)`` of an EPSG:4326 geometry, projected
+    into the metric CRS ``crs`` (an auto-picked UTM zone when ``None``): the planar
+    ``ST_Area(geom) / 10^6`` legacy GHSCI takes of its study region in the project CRS.
+    Measures the polygon whose vertices it is handed, as :func:`geodesic_area_km2`."""
+    from ghsci.spatial.geo import reproject
+
+    metric_crs = resolve_metric_crs(geom, crs)
+    projected = reproject(geom, src_crs="EPSG:4326", dst_crs=metric_crs)
+    return projected.area / 1e6, metric_crs
+
+
 def _consistently_wound(geom: Any) -> Any:
     """``geom`` with every exterior ring counter-clockwise and every hole clockwise.
 
@@ -832,6 +844,7 @@ __all__ = [
     "geodesic_polygonal_area_km2",
     "geometry_from_geojson",
     "geometry_from_wkt",
+    "planar_area_km2",
     "read_polygon_from_file_with_provenance",
     "reproject_to_4326",
     "to_4326_densified",

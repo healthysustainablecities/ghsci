@@ -1619,3 +1619,51 @@ portal, the unweighted ones can be hidden from the picker without changing what 
 
 **What would change our mind.** Reproducing the floor origins needs legacy's GEOS overlay and PROJ build. If the two rows
 of one metric confuse readers in the portal, hide the unweighted ones from the picker.
+
+## The study region's area is the planar one, in the metric CRS
+
+**What we do.** The methodology field `region_area` is `"geodesic"` in `legacy_v0` and `v1` and `"planar"` in
+`legacy_v4_16`. Legacy (`_04`) takes `area_sqkm = ST_Area(u.geom) / 10^6` of the study region in the project CRS and
+divides by it for the city's `Population per sqkm` (an integer column) and `Intersections per sqkm`. ghsci measured the
+stored polygon on the WGS84 ellipsoid (`region_area_sqkm`, `pop_per_sqkm`, `intersections_per_sqkm`).
+- the region loader takes a new parameter `planar_area` (set by the resolver only under a methodology that asks, so other
+  projects' parameters, fingerprint and ingestion key do not change) and stamps the analysis region (not the buffered one)
+  with `planar_area_km2` and `planar_area_crs`: the area of the stored polygon projected into `buffer_crs`, which is the
+  project's `metric_crs` (an auto-picked UTM zone when there is none), the same CRS the buffer is drawn in. The resolver
+  now sends `buffer_crs` under this methodology with or without a buffer;
+- the three region kernels read the stamp under `region_area = "planar"`; a region stored before the methodology asked has
+  none and is measured on the ellipsoid, and the lineage (`method`, `area_crs`) says which it was. The cell's area
+  (`cell_area`, S3.5) is the same rule at the grid grain.
+
+What stays between ghsci and legacy, and why. The area is not legacy's to the last bit: the stored EPSG:4326 region is a
+round trip of legacy's EPSG:5635 polygon, and 5635 -> 4326 -> 5635 does not return its own coordinates. The REGCAN95
+pipeline moves each vertex by up to 1.3 mm, and PostGIS 3.5.2 (PROJ 7.2.1) does the same to legacy's own polygon, with the
+same +1.880e-08 km² (5.05e-10 of 37.21 km²). Legacy built its polygon in the metric CRS (the boundary clipped by the
+urban region); a region a user supplies in EPSG:4326 and legacy transforms once would not have this gap, and a region
+supplied in the metric CRS itself is the case where reading the source geometry would reach legacy's figure. The intersection
+count the density divides is S4.4's.
+
+No plan decision beyond D15 is involved. D15 was applied per the plan's recommendation on your "proceed with S4.3"; the
+veto stays open until merge.
+
+**Why.** `region_area_sqkm` read 6.07e-7 away from legacy's `Area (sqkm)` and every density built on it with it; an
+integer density hides that, but `intersections_per_sqkm`, `region_population / area` and anything a user computes from the
+area do not. In a UTM zone, where the scale is not 1, the gap would be a tenth of a per cent.
+
+**The alternative.** Keep the ellipsoidal area. It is the true area of the region and does not depend on the CRS the
+user picked; for a UTM project, legacy's number is the one that is wrong. A reviewed method (`v1`) keeps it; the parity
+version says what legacy says.
+
+**Evidence.** Las Palmas 2025 under `legacy_v4_16`, the whole workflow through the resolver as shipped
+(`harness/s4_3_gate.sh`, report `log/S4.3/pr23`), against `indicators_region`:
+- `region_area_sqkm` is the stamped area in EPSG:5635 and is the pyproj area of the stored polygon bit for bit; it is
+  37.21063115066331 against legacy's 37.210631131866144, 5.05e-10 relative (6.07e-7 before);
+- `pop_per_sqkm` is legacy's 10,192 (as before); `intersections_per_sqkm` is its own count over the planar area, bit for
+  bit; with legacy's count (4,415, S4.4) over ghsci's area it is 118.64888779 against legacy's 118.64888785, the same
+  5.05e-10;
+- the area and `intersections_per_sqkm` are the only indicators that move; `legacy_v0` and `v1` store the same results as
+  before, byte for byte;
+- 17 of 17 mutants caught.
+
+**What would change our mind.** Dropping legacy parity would remove the reason for the rule. A user who sets a UTM
+`metric_crs` and wants true densities would argue for the ellipsoidal area as the default of a reviewed method.

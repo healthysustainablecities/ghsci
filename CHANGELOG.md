@@ -10,6 +10,12 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
+- The city's area, and the densities per km² that divide by it, are measured as legacy
+  GHSCI measures them: flat, in the project's metric CRS, instead of on the ellipsoid
+  (6e-7 apart for Las Palmas, in an equal-area CRS; up to 0.1 % in a UTM zone). This is
+  the default method; a project on another grid (Settings › Aggregation) keeps the
+  ellipsoid. Every project's region and city indicators run once more after this deploy.
+
 - The city has the plain average of its map squares as well as the one weighted by where
   people live, for neighbourhood population density, neighbourhood street connectivity,
   daily living amenities and walkability (legacy GHSCI's city table holds both). They

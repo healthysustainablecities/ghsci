@@ -414,7 +414,8 @@ _RESOLVED_ROWS: dict[str, dict[str, dict[str, Any]]] = {
             "builder_backend": "legacy_osmnx_xml",
             "legacy_fold": {"dangle_prune_m": 15.0, "version": "legacy-fold-v1"},
         },
-        "region": _REGION_PARAMS,
+        # The region is measured in the metric CRS (``region_area``), buffer or not.
+        "region": {**_REGION_PARAMS, "buffer_crs": "EPSG:32633", "planar_area": True},
         "sample_points": {
             **_SAMPLE_PARAMS,
             "dedup_coincident": True,

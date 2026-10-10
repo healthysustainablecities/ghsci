@@ -54,6 +54,7 @@ from ghsci.roi._geometry import (
     DEFAULT_BUFFER_QUAD_SEGS,
     LEGACY_STUDY_BUFFER_M,
     buffer_polygon,
+    planar_area_km2,
 )
 from ghsci.storage.ids import FeatureTypeId
 from ghsci.storage.interfaces.feature import FeatureWrite
@@ -170,8 +171,9 @@ class RegionLoaderParams(BaseModel):
     ``ProjectConfig.region.buffer_m``."""
 
     buffer_crs: str | None = None
-    """Metric CRS the buffer is computed in (the resolver passes the project's
-    ``metric_crs``). ``None`` → an auto-picked UTM zone."""
+    """Metric CRS the buffer (and, with ``planar_area``, the region's area) is computed in
+    (the resolver passes the project's ``metric_crs``). ``None`` → an auto-picked UTM
+    zone."""
 
     buffer_quad_segs: int = Field(
         default=DEFAULT_BUFFER_QUAD_SEGS,
@@ -184,6 +186,17 @@ class RegionLoaderParams(BaseModel):
     """Segments per quarter circle of the buffer's rounded corners. The default (16)
     is shapely's; PostGIS draws 8, so ``legacy_v4_16`` has the resolver pass 8 to cut
     the same region legacy GHSCI did."""
+
+    planar_area: bool = Field(
+        default=False,
+        # Left out of every dump while off, so the stored parameters and the fingerprint
+        # of every project that does not set it stay byte-identical.
+        exclude_if=lambda value: not value,
+    )
+    """Stamp the analysis region with its area in the metric CRS (``buffer_crs``, else an
+    auto-picked UTM zone): ``planar_area_km2`` and ``planar_area_crs``, the area legacy
+    GHSCI takes of its study region (``ST_Area(geom) / 10^6``). The resolver sets this
+    under a methodology whose ``region_area`` is ``"planar"``."""
 
     @model_validator(mode="after")
     def _consistent_kind(self) -> RegionLoaderParams:
@@ -286,6 +299,8 @@ class RegionLoader:
         quad_segs = params.get("buffer_quad_segs", DEFAULT_BUFFER_QUAD_SEGS)
         if quad_segs != DEFAULT_BUFFER_QUAD_SEGS:
             material["buffer_quad_segs"] = quad_segs
+        if params.get("planar_area"):
+            material["planar_area"] = True
 
         file_spec = params.get("file")
         file_path = (
@@ -413,6 +428,11 @@ class RegionLoader:
                 # Reuse the run's start time so feature.valid_from matches the
                 # ingestion_run's timestamp (per 06_CANONICAL_DATA_MODEL.md).
                 valid_from=ctx.started_at,
+            )
+
+        if params.planar_area:
+            attrs["planar_area_km2"], attrs["planar_area_crs"] = planar_area_km2(
+                roi.geometry, params.buffer_crs
             )
 
         # The analysis region (unbuffered): population grid, indicators, area.
