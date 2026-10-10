@@ -37,6 +37,20 @@ for (const [name, scenario] of Object.entries(ARTIFACT_SCENARIOS)) {
 	});
 }
 
+test('the Overview compares the city with others, side by side', async ({ page }) => {
+	await installArtifactFixture(page, ARTIFACT_SCENARIOS.current_without_map_results);
+	await page.goto(`/projects/${FIXTURE_PROJECT_ID}`);
+	await page.getByRole('link', { name: 'Compare' }).click();
+
+	await expect(page).toHaveURL(`/compare?projects=${FIXTURE_PROJECT_ID}`);
+	const table = page.getByTestId('city-comparison');
+	await expect(table.getByRole('columnheader', { name: /Deterministic City/ })).toBeVisible();
+	await expect(table.getByRole('rowheader', { name: /Access to fresh food/ })).toBeVisible();
+	await expect(table.getByText('72.5%')).toBeVisible();
+	// One project in the fixture, and it is already in the comparison.
+	await expect(page.getByRole('button', { name: 'Add city' })).toBeDisabled();
+});
+
 test('a tile-baked result never downloads whole-city value columns', async ({ page }) => {
 	const requests: string[] = [];
 	await installArtifactFixture(page, ARTIFACT_SCENARIOS.current, requests);

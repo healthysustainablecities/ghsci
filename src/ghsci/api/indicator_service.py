@@ -70,6 +70,9 @@ class IndicatorListResponse(BaseModel):
     (the last successful ingest's ``street_network.profile``; before any
     ingest, the draft's profile — or the config default — fresh data preparation
     would use)."""
+    methodology: str | None = None
+    """The methodology the last successful ingest was built with; None before
+    any ingest. Two projects' results compare only under the same one."""
 
 
 def _draft_profile_or_default(draft: dict[str, object] | None) -> str:
@@ -129,10 +132,12 @@ def build_indicator_list(
 
     ingested = built_snapshot_id is not None
     network_mode: str
+    methodology: str | None = None
     if built_snapshot_id is not None:
         snapshot = repo.get_snapshot(ConfigSnapshotId(UUID(built_snapshot_id)))
         config = project_config_from_stored_json(snapshot.config_json)
         network_mode = config.street_network.profile
+        methodology = config.methodology
     else:
         network_mode = _draft_profile_or_default(repo.get_draft(project_id))
 
@@ -186,6 +191,7 @@ def build_indicator_list(
         items=items,
         ingested=ingested,
         network_mode=network_mode,
+        methodology=methodology,
     )
 
 

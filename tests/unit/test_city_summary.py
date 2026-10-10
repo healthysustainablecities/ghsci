@@ -51,7 +51,10 @@ def test_region_results_at_the_analysis_region_with_the_reports_reference() -> N
     }
 
     summary = city_figures(
-        [access, population, grid, unpublished, empty], values.__getitem__, {_REGION}
+        [access, population, grid, unpublished, empty],
+        values.__getitem__,
+        {_REGION},
+        "legacy_v4_16",
     )
 
     assert [(f.slug, f.value) for f in summary.figures] == [
@@ -69,6 +72,7 @@ def test_region_results_at_the_analysis_region_with_the_reports_reference() -> N
     )
     assert summary.figures[1].reference is None
     assert summary.computed_at == datetime(2026, 10, 9, tzinfo=UTC)
+    assert summary.methodology == "legacy_v4_16"
 
 
 @pytest.mark.unit

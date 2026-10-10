@@ -57,6 +57,7 @@ demoted to a *resume hint* consumed only by `/`.
 /projects/{id}/analysis                 Analysis — the workspace (see below)
 /projects/{id}/data                     raw-source inventory (ingested assets)
 /projects/{id}/settings/<slug>          project config, one section per slug
+/compare?projects=<id>,<id>             cities' whole-city figures side by side
 /preferences                            user preferences (theme, map styling)
 ```
 

@@ -686,7 +686,7 @@ def test_city_summary_before_any_run_is_empty(backend: Any) -> None:
 
     resp = client.get(f"/api/v1/projects/{pid}/city-summary")
     assert resp.status_code == 200, resp.text
-    assert resp.json() == {"computed_at": None, "figures": []}
+    assert resp.json() == {"computed_at": None, "methodology": None, "figures": []}
 
     unknown = client.get(f"/api/v1/projects/{uuid4()}/city-summary")
     assert unknown.status_code == 404

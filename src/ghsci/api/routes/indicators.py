@@ -177,6 +177,7 @@ def _city_summary(
             IndicatorResultSetId(rsid)
         ),
         scope,
+        listing.methodology,
     )
 
 

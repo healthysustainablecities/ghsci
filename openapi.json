@@ -5817,6 +5817,17 @@
             ],
             "title": "Computed At"
           },
+          "methodology": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Methodology"
+          },
           "figures": {
             "items": {
               "$ref": "#/components/schemas/CityFigure"
@@ -7295,6 +7306,17 @@
           "network_mode": {
             "type": "string",
             "title": "Network Mode"
+          },
+          "methodology": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Methodology"
           }
         },
         "additionalProperties": false,
