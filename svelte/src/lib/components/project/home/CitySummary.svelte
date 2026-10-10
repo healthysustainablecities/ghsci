@@ -1,101 +1,229 @@
 <script lang="ts">
-	// The city's whole-city figures, once results are published: one tile per
-	// figure, grouped by the catalog's topics. Access shares carry the 25-city
-	// median the spatial report draws them against, from the same reference.
-	// `project` adds its actions: compare with other cities, share the city card,
-	// and download the report when one is published (`reports`).
+	// The city's whole-city figures, once results are published. A topic whose
+	// shares carry the 25-city reference (the access shares) reads as a ranking:
+	// each share against the middle half of the 25 cities and their median, and the
+	// quartile it reaches. Standouts restate those placements as sentences, and
+	// every other topic is a compact card of figures. The project card above holds
+	// the actions (compare, share, report).
 	import { topicIcon } from '#lib/components/indicators/families.js';
-	import { Columns3 } from '@lucide/svelte';
-	import { Button } from '#lib/components/ui/button/index.js';
-	import type { WorkspaceReports } from '#lib/api/workspace.js';
-	import CityCardShare from './CityCardShare.svelte';
-	import CityReportMenu from './CityReportMenu.svelte';
-	import { formatDate, formatNumber } from '#lib/utils.js';
-	import type { CityTile } from './citySummary.js';
+	import { cn, formatDate, formatNumber } from '#lib/utils.js';
+	import { RANK_LABELS, RANKS, type CitySection, type CityTile, type Rank } from './citySummary.js';
 
 	let {
 		sections,
-		computedAt = null,
-		project = null,
-		reports = null
+		computedAt = null
 	}: {
-		sections: { label: string; tiles: CityTile[] }[];
+		sections: CitySection[];
 		computedAt?: string | null;
-		project?: { projectId: string; name: string } | null;
-		reports?: WorkspaceReports | null;
 	} = $props();
 
+	// Shares to a tenth, always shown ("98.0%" beside "87.9%"); other figures by
+	// size, small scores to a hundredth so walkability 0.79 does not read 0.8.
 	const format = (value: number) =>
-		formatNumber(value, { maximumFractionDigits: Math.abs(value) >= 100 ? 0 : 1 });
+		formatNumber(value, {
+			maximumFractionDigits: Math.abs(value) >= 100 ? 0 : Math.abs(value) >= 10 ? 1 : 2
+		});
+	const share = (value: number) =>
+		formatNumber(value, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 	const percent = (value: number) => `${Math.min(100, Math.max(0, value))}%`;
+	const shown = (tile: CityTile) => (tile.share ? `${share(tile.value)}%` : format(tile.value));
+	// A ranking reads best ranked shares first (in catalog order), then the shares
+	// with no reference, then the scores that are not shares at all.
+	const order = (tile: CityTile) => (tile.rank ? 0 : tile.share ? 1 : 2);
+	const ranking = (section: CitySection) => [...section.tiles].sort((a, b) => order(a) - order(b));
+
+	// Blue for at or above the median, orange below it; each quartile also differs
+	// in lightness, so the two sides never rest on hue alone.
+	const BAR: Record<Rank, string> = {
+		top: 'bg-blue-700 dark:bg-blue-400',
+		above: 'bg-blue-400 dark:bg-blue-300',
+		below: 'bg-orange-300 dark:bg-orange-300',
+		bottom: 'bg-orange-600 dark:bg-orange-500'
+	};
+	const PILL: Record<Rank, string> = {
+		top: 'bg-blue-100 text-blue-900 dark:bg-blue-950 dark:text-blue-200',
+		above: 'bg-blue-50 text-blue-700 dark:bg-blue-950/50 dark:text-blue-300',
+		below: 'bg-orange-50 text-orange-800 dark:bg-orange-950/50 dark:text-orange-200',
+		bottom: 'bg-orange-100 text-orange-900 dark:bg-orange-950 dark:text-orange-100'
+	};
+
+	const ranked = $derived(sections.filter((section) => section.tiles.some((tile) => tile.rank)));
+	const others = $derived(sections.filter((section) => !ranked.includes(section)));
+	const standouts = $derived(
+		ranked
+			.flatMap((section) => section.tiles)
+			.filter((tile) => tile.rank && tile.reference)
+			.sort((a, b) => RANKS.indexOf(a.rank!) - RANKS.indexOf(b.rank!))
+	);
+
+	function standoutText(tile: CityTile): string {
+		const reference = tile.reference!;
+		const base = `${share(tile.value)}%, 25-city median ${share(reference.p50)}%`;
+		return tile.rank === 'top' ? `${base}; top quarter from ${share(reference.p75)}%` : base;
+	}
 </script>
 
-<section aria-labelledby="city-summary-title" class="space-y-5" data-testid="city-summary">
-	<div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-		<div>
-			<h2 id="city-summary-title" class="text-base font-semibold">City summary</h2>
-			{#if computedAt}
-				<p class="text-muted-foreground mt-0.5 text-xs">
-					Computed {formatDate(computedAt)}
-				</p>
-			{/if}
-		</div>
-		{#if project}
-			<div class="flex gap-2">
-				<Button
-					variant="outline"
-					size="sm"
-					href={`/compare?projects=${encodeURIComponent(project.projectId)}`}
-				>
-					<Columns3 />
-					Compare
-				</Button>
-				{#if reports?.items?.length}
-					<CityReportMenu {reports} />
-				{/if}
-				<CityCardShare {...project} />
-			</div>
+<section aria-labelledby="city-summary-title" class="space-y-4" data-testid="city-summary">
+	<div class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+		<h2 id="city-summary-title" class="text-base font-semibold">City summary</h2>
+		{#if computedAt}
+			<p class="text-muted-foreground text-xs">Computed {formatDate(computedAt)}</p>
 		{/if}
 	</div>
-	{#each sections as section (section.label)}
-		{@const Icon = topicIcon(section.label)}
-		<div class="space-y-2.5">
-			<h3 class="flex items-center gap-2 text-sm font-semibold">
-				<Icon class="text-muted-foreground size-4" aria-hidden="true" />
-				{section.label}
-			</h3>
-			<ul class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4" aria-label={section.label}>
-				{#each section.tiles as tile (tile.key)}
-					<li class="bg-card text-card-foreground flex flex-col rounded-xl border p-4 shadow-sm">
-						<p class="text-muted-foreground text-xs">{tile.label}</p>
-						<p class="mt-1 flex flex-wrap items-baseline gap-x-1.5">
-							<span class="text-2xl font-semibold tabular-nums">{format(tile.value)}</span>
-							<span class="text-muted-foreground text-xs">{tile.unit}</span>
-						</p>
-						<p class="text-muted-foreground mt-1 mb-3 line-clamp-2 text-xs">{tile.summary}</p>
-						{#if tile.reference}
-							{@const median = tile.reference.p50}
-							<div
-								class="bg-muted relative mt-auto h-1.5 rounded-full"
-								role="img"
-								aria-label={`${format(tile.value)}%, against a 25-city median of ${format(median)}%`}
+
+	<div class="flex flex-wrap items-start gap-4">
+		{#each ranked as section, index (section.label)}
+			<!-- `rankings` is where the project card's summary jumps to: the first table. -->
+			<section
+				id={index === 0 ? 'rankings' : undefined}
+				aria-label={section.label}
+				class="bg-card text-card-foreground min-w-0 flex-[2_1_40rem] rounded-2xl border p-5 shadow-sm"
+			>
+				<div class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-2">
+					<div>
+						<h3 class="text-sm font-semibold">{section.label}</h3>
+						<p class="text-muted-foreground text-xs">Each share against 25 reference cities</p>
+					</div>
+					<div class="text-muted-foreground flex flex-wrap gap-x-4 gap-y-1 text-xs">
+						<span class="flex items-center gap-1.5">
+							<span class="bg-muted-foreground/20 h-2 w-3.5" aria-hidden="true"></span>
+							Middle half of the 25 cities
+						</span>
+						<span class="flex items-center gap-1.5">
+							<span class="bg-foreground h-3 w-0.5" aria-hidden="true"></span>
+							25-city median
+						</span>
+					</div>
+				</div>
+				<!-- No sideways scroll on a phone: a row stacks there, the label and value
+					 over the bar and the placing. -->
+				<div class="mt-3">
+					<ul aria-label={section.label}>
+						{#each ranking(section) as tile (tile.key)}
+							<li
+								class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 border-t py-2 first:border-t-0 sm:grid-cols-[minmax(9rem,1.3fr)_4rem_minmax(0,2fr)_7rem]"
 							>
-								<div
-									class="bg-muted-foreground/45 absolute inset-y-0 left-0 rounded-full"
-									style:width={percent(tile.value)}
-								></div>
-								<div
-									class="bg-foreground absolute -top-1 h-3.5 w-0.5 -translate-x-1/2 rounded-full"
-									style:left={percent(median)}
-								></div>
+								<span class="text-sm">{tile.label}</span>
+								<span class="text-right text-sm font-semibold tabular-nums">{shown(tile)}</span>
+								{#if tile.share}
+									{@const reference = tile.reference}
+									<div
+										class="bg-muted relative h-2.5 rounded-full"
+										role="img"
+										aria-label={reference
+											? `${share(tile.value)}%, against a 25-city median of ${share(reference.p50)}%`
+											: `${share(tile.value)}%`}
+									>
+										{#if reference}
+											<div
+												class="bg-muted-foreground/20 absolute inset-y-0"
+												style:left={percent(reference.p25)}
+												style:width={percent(reference.p75 - reference.p25)}
+											></div>
+										{/if}
+										<div
+											class={cn(
+												'absolute inset-y-0.5 left-0 rounded-full',
+												tile.rank ? BAR[tile.rank] : 'bg-muted-foreground/40'
+											)}
+											style:width={percent(tile.value)}
+										></div>
+										{#if reference}
+											<div
+												class="bg-foreground absolute -inset-y-1 w-0.5 -translate-x-1/2 rounded-full"
+												style:left={percent(reference.p50)}
+											></div>
+										{/if}
+									</div>
+								{:else}
+									<span class="text-muted-foreground text-xs">{tile.unit}</span>
+								{/if}
+								{#if tile.rank}
+									<span
+										class={cn(
+											'justify-self-start rounded-full px-2 py-0.5 text-xs font-semibold whitespace-nowrap',
+											PILL[tile.rank]
+										)}
+									>
+										{RANK_LABELS[tile.rank]}
+									</span>
+								{:else if tile.share}
+									<span class="text-muted-foreground text-xs">No reference</span>
+								{:else}
+									<span></span>
+								{/if}
+							</li>
+						{/each}
+					</ul>
+				</div>
+			</section>
+		{/each}
+
+		{#if standouts.length}
+			<section
+				aria-labelledby="standouts-title"
+				class="bg-card text-card-foreground min-w-0 flex-[1_1_20rem] rounded-2xl border p-5 shadow-sm"
+			>
+				<h3 id="standouts-title" class="text-sm font-semibold">Standouts</h3>
+				<p class="text-muted-foreground text-xs">Where the city sits among 25 reference cities</p>
+				<ul class="mt-2">
+					{#each standouts as tile (tile.key)}
+						<li class="flex items-center gap-3 border-t py-2.5 first:border-t-0">
+							<span
+								class={cn(
+									'w-24 shrink-0 rounded-lg px-1.5 py-1 text-center text-[11px] leading-tight font-semibold',
+									PILL[tile.rank!]
+								)}
+							>
+								{RANK_LABELS[tile.rank!]}
+							</span>
+							<span class="min-w-0">
+								<span class="block text-sm font-medium">{tile.label}</span>
+								<span class="text-muted-foreground block text-xs tabular-nums">
+									{standoutText(tile)}
+								</span>
+							</span>
+						</li>
+					{/each}
+				</ul>
+			</section>
+		{/if}
+
+		{#each others as section (section.label)}
+			{@const Icon = topicIcon(section.label)}
+			<section
+				aria-label={section.label}
+				class="bg-card text-card-foreground min-w-0 flex-[1_1_18rem] rounded-2xl border p-5 shadow-sm"
+			>
+				<h3 class="flex items-center gap-2 text-sm font-semibold">
+					<Icon class="text-muted-foreground size-4" aria-hidden="true" />
+					{section.label}
+				</h3>
+				<ul class="mt-2" aria-label={section.label}>
+					{#each section.tiles as tile (tile.key)}
+						<li class="border-t py-2 first:border-t-0">
+							<div class="flex items-baseline justify-between gap-3">
+								<span class="text-sm">{tile.label}</span>
+								<span class="shrink-0 text-right">
+									<span class="text-sm font-semibold tabular-nums">{shown(tile)}</span>
+									{#if !tile.share}
+										<span class="text-muted-foreground text-xs">{tile.unit}</span>
+									{/if}
+								</span>
 							</div>
-							<p class="text-muted-foreground mt-1.5 text-[11px]">
-								25-city median {format(median)}%
-							</p>
-						{/if}
-					</li>
-				{/each}
-			</ul>
-		</div>
-	{/each}
+							<p class="text-muted-foreground line-clamp-2 text-xs">{tile.summary}</p>
+							{#if tile.share}
+								<div class="bg-muted mt-1.5 h-1.5 overflow-hidden rounded-full" aria-hidden="true">
+									<div
+										class="h-full rounded-full bg-sky-500"
+										style:width={percent(tile.value)}
+									></div>
+								</div>
+							{/if}
+						</li>
+					{/each}
+				</ul>
+			</section>
+		{/each}
+	</div>
 </section>

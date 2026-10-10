@@ -57,13 +57,10 @@
 	} = $props();
 </script>
 
-<section
-	class="bg-card text-card-foreground rounded-xl border p-5 shadow-sm"
-	data-testid="project-state"
-	aria-labelledby="project-state-title"
->
+<!-- Plain, not a card of its own: it sits inside the project card. -->
+<section data-testid="project-state" aria-labelledby="project-state-title">
 	<div class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-		<h2 id="project-state-title" class="text-base font-semibold">{title}</h2>
+		<h2 id="project-state-title" class="text-sm font-semibold">{title}</h2>
 		{#if note}
 			<p class="text-muted-foreground text-xs tabular-nums">{note}</p>
 		{/if}
@@ -137,17 +134,19 @@
 	{/if}
 
 	{#if stages.length}
-		<!-- One divided strip, not a row of floating cards: the two outputs are
-			 parts of one project state, and three bordered boxes said otherwise. -->
-		<div class="mt-4 grid gap-px border-t pt-4 sm:grid-cols-2 sm:gap-6">
+		<!-- One divided list, not a row of floating cards: the two outputs are
+			 parts of one project state, and bordered boxes said otherwise. -->
+		<div class="mt-3 border-t pt-1">
 			{#each stages as stage (stage.label)}
 				<a
 					href={stage.href}
-					class="group/stage hover:bg-accent -mx-2 flex items-center justify-between gap-3 rounded-lg px-2 py-2 transition-colors"
+					class="group/stage hover:bg-accent -mx-2 flex items-center justify-between gap-3 rounded-lg px-2 py-1.5 transition-colors"
 				>
-					<span class="min-w-0">
-						<span class="text-muted-foreground block text-xs font-medium">{stage.label}</span>
-						<span class="mt-0.5 flex items-center gap-1.5">
+					<span class="flex min-w-0 items-center gap-3">
+						<span class="text-muted-foreground w-24 shrink-0 text-xs font-medium"
+							>{stage.label}</span
+						>
+						<span class="flex min-w-0 items-center gap-1.5">
 							<span
 								class={cn('size-2 shrink-0 rounded-full', conditionDotClass(stage.condition))}
 								aria-hidden="true"

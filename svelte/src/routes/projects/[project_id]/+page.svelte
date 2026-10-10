@@ -9,8 +9,13 @@
 	import { isWorkflowTerminal, projectWorkflowStateQuery } from '#lib/api/workflow.js';
 	import { featureCollectionBounds } from '#lib/components/map/bounds.js';
 	import CitySummary from '#lib/components/project/home/CitySummary.svelte';
-	import { citySections } from '#lib/components/project/home/citySummary.js';
+	import {
+		citySections,
+		headlineFigures,
+		rankCounts
+	} from '#lib/components/project/home/citySummary.js';
 	import ProjectOverviewHero from '#lib/components/project/home/ProjectOverviewHero.svelte';
+	import ProjectPlaceCard from '#lib/components/project/home/ProjectPlaceCard.svelte';
 	import ProjectStateBlock, {
 		type SetupStep,
 		type StageSummary
@@ -76,6 +81,11 @@
 	const cityFigures = $derived(
 		citySections(catalog.data?.items ?? [], citySummary.data?.figures ?? [])
 	);
+	// What the project card leads with, and where the city sits among the 25.
+	const headline = $derived(
+		cityFigures.length ? headlineFigures(citySummary.data?.figures ?? []) : []
+	);
+	const ranks = $derived(rankCounts(cityFigures));
 
 	const cfg = $derived(projectStore.config);
 	const analysis = $derived(analysisState.data);
@@ -327,39 +337,39 @@
 <svelte:head><title>{cfg.name || 'Project'} — GHSCI</title></svelte:head>
 
 <ProjectOverviewHero
-	name={cfg.name}
-	{meta}
-	condition={state.condition}
-	conditionLabel={state.conditionLabel}
-	action={state.action}
-	editHref={settingsHref(projectStore.id, 'region')}
 	{hasRegion}
 	{regionGeometry}
 	{bufferGeometry}
 	bbox={heroBbox}
 	loading={previewLoading}
-/>
-
-<div class="mx-auto w-full max-w-5xl space-y-6 px-6 pb-10">
-	{#if cfg.description}
-		<p class="text-muted-foreground max-w-2xl text-sm">{cfg.description}</p>
-	{/if}
-
-	<ProjectStateBlock
-		title={state.title}
-		detail={state.detail ?? ''}
-		note={state.note ?? ''}
-		reasons={state.reasons ?? []}
-		steps={state.steps ?? []}
-		stages={readiness.complete && stateKnown ? stages : []}
-	/>
-
-	{#if cityFigures.length}
-		<CitySummary
-			sections={cityFigures}
-			computedAt={citySummary.data?.computed_at}
-			project={{ projectId: projectStore.id, name: cfg.name }}
-			reports={workspace.data?.reports}
+>
+	<ProjectPlaceCard
+		name={cfg.name}
+		{meta}
+		description={cfg.description ?? ''}
+		condition={state.condition}
+		conditionLabel={state.conditionLabel}
+		action={state.action}
+		editHref={settingsHref(projectStore.id, 'region')}
+		figures={headline}
+		{ranks}
+		project={cityFigures.length ? { projectId: projectStore.id, name: cfg.name } : null}
+		reports={workspace.data?.reports}
+	>
+		<ProjectStateBlock
+			title={state.title}
+			detail={state.detail ?? ''}
+			note={state.note ?? ''}
+			reasons={state.reasons ?? []}
+			steps={state.steps ?? []}
+			stages={readiness.complete && stateKnown ? stages : []}
 		/>
-	{/if}
-</div>
+	</ProjectPlaceCard>
+</ProjectOverviewHero>
+
+{#if cityFigures.length}
+	<!-- Rises into the hero's fade on a wide screen, as the card does. -->
+	<div class="relative mx-auto w-full max-w-[1320px] px-4 pb-10 lg:-mt-10 lg:px-6">
+		<CitySummary sections={cityFigures} computedAt={citySummary.data?.computed_at} />
+	</div>
+{/if}
