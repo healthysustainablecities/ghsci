@@ -38,6 +38,7 @@ NOW = datetime(2026, 7, 27, 9, 30, tzinfo=UTC)
 CONFIG = make_project_config()
 DATA = "data_preparation"
 INDICATORS = "indicator_computation"
+REPORTS = "report_generation"
 
 
 def _impl() -> dict[str, Any]:
@@ -114,6 +115,7 @@ def _service(
     *,
     stored_results: set[str] | None = None,
     draft: dict[str, Any] | None = None,
+    reports: bool = False,
 ) -> AnalysisStateService:
     backend = _Backend(
         draft=draft if draft is not None else CONFIG.model_dump(mode="json"),
@@ -124,7 +126,9 @@ def _service(
         workflow_outputs=plane.phase_output,
         workflow_repository=plane.workflow,
         phase_registry=build_default_registry(
-            data_preparation=_impl(), indicator_computation=_impl()
+            data_preparation=_impl(),
+            indicator_computation=_impl(),
+            report_generation=_impl() if reports else None,
         ),
     )
 
@@ -471,3 +475,86 @@ def test_the_read_model_survives_an_unavailable_project_database(plane: Any) -> 
     assert state.map_layers.status == "current"
     assert state.indicators.status == "current"
     assert state.results.status == "missing"
+
+
+def _analysed(plane: Any, service: AnalysisStateService) -> tuple[Any, Any]:
+    desired = _desired(service)
+    workflow = _workflow(plane)
+    _publish(plane, workflow.id, DATA, desired.map_layers, position=100)
+    _publish(plane, workflow.id, INDICATORS, desired.indicators, position=200)
+    return desired, workflow
+
+
+def test_reports_rendered_from_the_current_results_are_current(plane: Any) -> None:
+    service = _service(plane, stored_results={"walkability"}, reports=True)
+    desired, workflow = _analysed(plane, service)
+    _publish(plane, workflow.id, REPORTS, desired.reports, position=300)
+
+    state = service.get_state(PROJECT_ID)
+
+    assert state.reports.status == "current"
+    assert state.overall_status == "current"
+
+
+def test_a_report_never_rendered_leaves_the_analysis_current(plane: Any) -> None:
+    """A project analysed before the report phase existed: its report is
+    missing, its map and results are not out of date for it."""
+    service = _service(plane, stored_results={"walkability"}, reports=True)
+    _analysed(plane, service)
+
+    state = service.get_state(PROJECT_ID)
+
+    assert state.reports.status == "missing"
+    assert state.reports.reason_codes == ["missing_report"]
+    assert state.overall_status == "current" and state.reasons == []
+
+
+def test_editing_the_report_stales_only_the_report(plane: Any) -> None:
+    service = _service(plane, stored_results={"walkability"}, reports=True)
+    _, workflow = _analysed(plane, service)
+    _publish(plane, workflow.id, REPORTS, "an-earlier-narrative", position=300)
+
+    state = service.get_state(PROJECT_ID)
+
+    assert state.reports.status == "stale"
+    assert state.reports.reason_codes == ["settings_changed"]
+    assert state.overall_status == "current" and state.reasons == []
+
+
+def test_a_running_report_phase_is_reported_as_running(plane: Any) -> None:
+    service = _service(plane, stored_results={"walkability"}, reports=True)
+    desired, workflow = _analysed(plane, service)
+    _publish(plane, workflow.id, REPORTS, desired.reports, position=300)
+    active = _workflow(plane, status="running")
+    _phase(plane, active.id, REPORTS, status="running", position=300)
+
+    assert service.get_state(PROJECT_ID).reports.status == "running"
+
+
+def test_a_rebuild_makes_the_current_report_out_of_date(plane: Any) -> None:
+    service = _service(plane, stored_results={"walkability"}, reports=True)
+    desired, workflow = _analysed(plane, service)
+    _publish(plane, workflow.id, REPORTS, desired.reports, position=300)
+    active = _workflow(plane, status="running")
+    _phase(plane, active.id, INDICATORS, status="running", position=200)
+
+    assert service.get_state(PROJECT_ID).reports.status == "stale"
+
+
+def test_a_failed_report_phase_fails_the_report(plane: Any) -> None:
+    service = _service(plane, stored_results={"walkability"}, reports=True)
+    desired, workflow = _analysed(plane, service)
+    failed = _workflow(plane, status="failed")
+    _phase(
+        plane,
+        failed.id,
+        REPORTS,
+        status="failed",
+        position=300,
+        desired_fingerprint=desired.reports,
+    )
+
+    state = service.get_state(PROJECT_ID)
+
+    assert state.reports.status == "failed"
+    assert state.last_failed_phase == REPORTS

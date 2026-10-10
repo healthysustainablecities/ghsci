@@ -87,6 +87,8 @@ class WorkspaceReportDescriptor(BaseModel):
 
     report_id: str
     name: str
+    language: str
+    """BCP 47 tag of the report's language."""
     format: str
     download_url: str
     completed_at: datetime
@@ -317,10 +319,6 @@ def build_workspace_manifest(
     city_items = [item for item in descriptors if item.result_grain == "region"]
     result_status = _artifact_status(state.results)
 
-    # No report artifact repository is published in v1. Phase capability below
-    # says why the tool is unsupported; an empty collection says no file exists.
-    report_status: ArtifactStatus = "absent"
-
     def indicator_artifacts(
         items: list[WorkspaceIndicatorDescriptor],
     ) -> WorkspaceIndicatorArtifacts:
@@ -360,8 +358,60 @@ def build_workspace_manifest(
         ),
         map_indicators=indicator_artifacts(map_items),
         city_indicators=indicator_artifacts(city_items),
-        reports=WorkspaceReportArtifacts(status=report_status),
+        reports=_reports(
+            control_plane=control_plane,
+            project_id=project_id,
+            component=state.reports,
+        ),
     )
+
+
+def _reports(
+    *, control_plane: Any, project_id: ProjectId, component: AnalysisComponentState
+) -> WorkspaceReportArtifacts:
+    """The reports the current report publication rendered, one per language,
+    read from its tasks (each names its ``report_run``), so the list needs no
+    project database and survives a run holding it.
+
+    They stay listed while out of date or while a run replaces them, as the
+    layers do; ``status`` says which."""
+    from ghsci.reports.phase import TEMPLATE_NAME
+
+    status = _artifact_status(component)
+    current = next(
+        (
+            state
+            for state in control_plane.phase_output.list_current(str(project_id), "")
+            if state.phase_key == "report_generation"
+        ),
+        None,
+    )
+    output = (
+        control_plane.phase_output.get_output(current.current_output_id)
+        if current is not None
+        else None
+    )
+    tasks = control_plane.workflow.list_tasks(output.phase_run_id) if output else []
+    items = [
+        WorkspaceReportDescriptor(
+            report_id=task.canonical_output_reference,
+            name=TEMPLATE_NAME,
+            language=task.node_ref.rsplit(".", 1)[-1],  # report.<template>.<tag>
+            format="pdf",
+            download_url=(
+                f"/api/v1/projects/{project_id}/reports/"
+                f"{task.canonical_output_reference}"
+            ),
+            completed_at=task.completed_at,
+        )
+        for task in sorted(tasks, key=lambda t: t.node_ref)
+        if task.status == "succeeded"
+        and task.canonical_output_reference is not None
+        and task.completed_at is not None
+    ]
+    if status == "available" and not items:
+        status = "absent"
+    return WorkspaceReportArtifacts(status=status, items=items)
 
 
 __all__ = [

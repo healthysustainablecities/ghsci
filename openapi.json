@@ -4318,6 +4318,58 @@
         }
       }
     },
+    "/api/v1/projects/{project_id}/reports/{report_run_id}": {
+      "get": {
+        "tags": [
+          "reports"
+        ],
+        "summary": "Download Report",
+        "description": "One rendered report, as its PDF.\n\n- 404 ``not_found`` for an unknown project, a report that is not this\n  project's or did not finish, or one whose file was pruned.\n- 409 ``pipeline_running`` while a run holds the project DB.",
+        "operationId": "download_report_api_v1_projects__project_id__reports__report_run_id__get",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "report_run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Report Run Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/system/capacity": {
       "get": {
         "tags": [
@@ -4834,6 +4886,7 @@
               "enum": [
                 "missing_map_layers",
                 "missing_indicator_results",
+                "missing_report",
                 "settings_changed",
                 "region_changed",
                 "population_source_changed",
@@ -4869,6 +4922,9 @@
           "results": {
             "$ref": "#/components/schemas/AnalysisComponentState"
           },
+          "reports": {
+            "$ref": "#/components/schemas/AnalysisComponentState"
+          },
           "overall_status": {
             "type": "string",
             "enum": [
@@ -4887,6 +4943,7 @@
               "enum": [
                 "missing_map_layers",
                 "missing_indicator_results",
+                "missing_report",
                 "settings_changed",
                 "region_changed",
                 "population_source_changed",
@@ -4940,6 +4997,7 @@
           "map_layers",
           "indicators",
           "results",
+          "reports",
           "overall_status"
         ],
         "title": "AnalysisState"
@@ -8639,6 +8697,7 @@
               "enum": [
                 "missing_map_layers",
                 "missing_indicator_results",
+                "missing_report",
                 "settings_changed",
                 "region_changed",
                 "population_source_changed",
@@ -10867,6 +10926,7 @@
               "enum": [
                 "missing_map_layers",
                 "missing_indicator_results",
+                "missing_report",
                 "settings_changed",
                 "region_changed",
                 "population_source_changed",
@@ -11024,6 +11084,7 @@
               "enum": [
                 "missing_map_layers",
                 "missing_indicator_results",
+                "missing_report",
                 "settings_changed",
                 "region_changed",
                 "population_source_changed",
@@ -11149,6 +11210,10 @@
             "type": "string",
             "title": "Name"
           },
+          "language": {
+            "type": "string",
+            "title": "Language"
+          },
           "format": {
             "type": "string",
             "title": "Format"
@@ -11168,6 +11233,7 @@
         "required": [
           "report_id",
           "name",
+          "language",
           "format",
           "download_url",
           "completed_at"

@@ -11,9 +11,10 @@ settings in, the report's `ReportContext` out, every value the project's own.
 Each rendering is recorded through the `report_run` port (both editions:
 `storage/duckdb/report_run.py`, `storage_postgres/report_run.py`, over migration
 `0008_reports.sql`'s tables). The `report_generation` workflow phase renders
-them (`phase.py`; see "Triggering reports"). The download route and the UI are
-not built yet. Nor are the `@report` decorator, the report registry and report
-catalog-sync described below. Treat the code references below as the intended
+them (`phase.py`; see "Triggering reports"), the workspace lists them and
+`GET /api/v1/projects/{id}/reports/{report_run_id}` downloads one (see
+"Downloading reports"). The UI is not built yet. Nor are the `@report`
+decorator, the report registry and report catalog-sync described below. Treat the code references below as the intended
 layout, not current files.
 
 > **No plotting library.** Figures are drawn by the Typst template from
@@ -280,6 +281,22 @@ succeeds having rendered none. The phase's fingerprint (`reports`) is the
 indicators' plus the report's own settings, the project's name and authors, so
 editing the report's text makes only the report out of date. It emits
 OpenLineage `START` and terminal events like the other phases.
+
+**Downloading reports (built).** `AnalysisState.reports` is the report phase's
+own verdict (current, stale, running, failed, or missing with
+`missing_report`). It is not part of `overall_status`, which describes the map
+and the results: a report out of date is updated from the report itself
+(target `report_generation`, which runs only the stale phases). The workspace
+manifest's `reports` lists the current publication's renderings, one per
+language (`report_id`, `language`, `download_url`), read from its tasks in the
+control plane, so the list survives a run holding the project database and is
+kept while out of date or being replaced, as the layers are.
+`GET /api/v1/projects/{id}/reports/{report_run_id}` (project read) serves a
+succeeded run's PDF as an attachment, not gzipped, with an immutable cache
+header (a run's file is named by its inputs and never changes). It answers 404
+for a run that is not this project's or did not finish, for a file that was
+pruned, and for any file outside the project's `reports/` directory; and 409
+while a run holds the project database.
 
 The rest of this section is the original design. In an orchestrator-driven apply (`12_ORCHESTRATION.md`), reports are **leaf tasks** in the DAG: their dependencies are the indicator compute tasks that produce their `IndicatorResultInput`s. A project config snapshot's intent declares which reports to render and in which languages; the orchestrator expands `(report_slug, language)` pairs into individual tasks at apply time.
 

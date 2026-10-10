@@ -1,12 +1,13 @@
 """Tier 5 — the report phase, driven through the workflow API after a stubbed
 ingest and a real indicator phase: one PDF per configured language, recorded as
-a ``report_run`` and a ``report`` file asset, and the phase published."""
+a ``report_run`` and a ``report`` file asset, the phase published, and the PDF
+listed by the workspace and downloaded through its own route."""
 
 from __future__ import annotations
 
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 from uuid import UUID, uuid4
 
 import pytest
@@ -54,7 +55,11 @@ def test_a_report_is_rendered_from_the_published_results(
     assert run.language == "en" and run.output_asset_id is not None
     asset = project.file_asset.get(FileAssetId(UUID(run.output_asset_id)))
     assert asset.zone == "report"
-    assert Path(urlparse(asset.storage_uri).path).read_bytes().startswith(b"%PDF-")
+    assert (
+        Path(unquote(urlparse(asset.storage_uri).path))
+        .read_bytes()
+        .startswith(b"%PDF-")
+    )
     phase_id = phase_of(state, "report_generation")["id"]
     assert [
         (e["eventType"], e["job"]["name"])
@@ -64,6 +69,51 @@ def test_a_report_is_rendered_from_the_published_results(
         ("START", f"report_generation.{pid}"),
         ("COMPLETE", f"report_generation.{pid}"),
     ]
+
+    reports = workflow_client.get(f"/api/v1/projects/{pid}/workspace").json()["reports"]
+    assert reports["status"] == "available"
+    (item,) = reports["items"]
+    assert (item["report_id"], item["language"], item["format"]) == (
+        run.id,
+        "en",
+        "pdf",
+    )
+    download = workflow_client.get(item["download_url"])
+    assert download.status_code == 200
+    assert download.headers["content-type"] == "application/pdf"
+    assert download.headers["cache-control"] == "private, max-age=31536000, immutable"
+    assert unquote(download.headers["content-disposition"]).endswith(
+        "Mini - spatial report - en.pdf"
+    )
+    assert download.content.startswith(b"%PDF-")
+    # not gzipped: the length is the file's, for a download's progress
+    assert int(download.headers["content-length"]) == len(download.content)
+
+    # refused: an unknown report, a run naming a file outside the reports, a
+    # pruned file
+    assert (
+        workflow_client.get(f"/api/v1/projects/{pid}/reports/{uuid4()}").status_code
+        == 404
+    )
+    outside = tmp_path / "elsewhere.pdf"
+    outside.write_bytes(b"%PDF- not a report")
+    forged = project.file_asset.register_file_asset(
+        source_id=None,
+        ingestion_run_id=None,
+        zone="report",
+        storage_uri=outside.resolve().as_uri(),
+        format="pdf",
+    )
+    other = run.model_copy(
+        update={"id": str(uuid4()), "output_asset_id": str(forged.id)}
+    )
+    project.report_run.record_run(other)
+    assert (
+        workflow_client.get(f"/api/v1/projects/{pid}/reports/{other.id}").status_code
+        == 404
+    )
+    Path(unquote(urlparse(asset.storage_uri).path)).unlink()
+    assert workflow_client.get(item["download_url"]).status_code == 404
 
 
 def test_a_project_without_reports_publishes_an_empty_phase(

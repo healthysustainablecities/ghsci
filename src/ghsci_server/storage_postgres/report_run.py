@@ -16,8 +16,8 @@ from uuid import UUID
 
 from psycopg.types.json import Jsonb
 
-from ghsci.storage.duckdb.report_run import ReportRun, ReportRunStatus
 from ghsci.storage.ids import ProjectId
+from ghsci.storage.interfaces.report_run import ReportRun, ReportRunStatus
 from ghsci_server.storage_postgres._connection import PostgresConnections
 from ghsci_server.storage_postgres._rows import dict_cursor
 

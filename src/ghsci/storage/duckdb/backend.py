@@ -81,6 +81,7 @@ if TYPE_CHECKING:
     from ghsci.storage.interfaces.phase_output_marker import (
         PhaseOutputMarkerRepository,
     )
+    from ghsci.storage.interfaces.report_run import ReportRunRepository
     from ghsci.storage.interfaces.run import RunRepository
     from ghsci.storage.interfaces.task import TaskRepository
 
@@ -226,7 +227,7 @@ class DuckdbProjectBackend:
         # no-op path's rehydration source.
         self.loader_manifest = DuckdbLoaderManifestRepository(connection)
         # The reports this project has rendered (migration 0008).
-        self.report_run = DuckdbReportRunRepository(connection)
+        self.report_run: ReportRunRepository = DuckdbReportRunRepository(connection)
 
         # Feature + Observation + FeatureRelationship overlay reads
         # need ScenarioRepository.

@@ -204,6 +204,7 @@ export type ReasonCode = components['schemas']['AnalysisComponentState']['reason
 export const REASONS: Record<ReasonCode, string> = {
 	missing_map_layers: 'The input layers have not been built yet',
 	missing_indicator_results: 'No indicator results have been computed yet',
+	missing_report: 'The report has not been made yet',
 	settings_changed: 'A project setting changed',
 	region_changed: 'The study area changed',
 	population_source_changed: 'The population data was updated',
