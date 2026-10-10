@@ -800,6 +800,10 @@ test('a grid too big to join fetches an unbaked metric as a summary and paints n
 	await expect
 		.element(screen.getByTestId('results-map'))
 		.toHaveAttribute('data-paint-unavailable', 'true');
+	// Painted as no-data, and the map says why.
+	await expect
+		.element(screen.getByText('Not on the map yet · it appears after the next update'))
+		.toBeVisible();
 	expect(fetchSummary).toHaveBeenCalled();
 	expect(fetchColumns).not.toHaveBeenCalled();
 });

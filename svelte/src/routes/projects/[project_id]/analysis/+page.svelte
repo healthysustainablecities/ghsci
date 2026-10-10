@@ -10,6 +10,7 @@
 	//
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
+	import { Clock, ZoomIn } from '@lucide/svelte';
 	import { createAnalysisWorkflowController } from '#lib/analysis/workflowController.svelte.js';
 	import { createAnalysisResultsController } from '#lib/analysis/resultsController.svelte.js';
 	import { createAnalysisLayersController } from '#lib/analysis/layersController.svelte.js';
@@ -76,7 +77,9 @@
 	const frame = $derived(results.frame);
 	const grainLayer = $derived(results.grainLayer);
 	const bakedAttribute = $derived(results.bakedAttribute);
-	const paintUnavailable = $derived(results.paintUnavailable);
+	const paintBlockedBy = $derived(results.paintBlockedBy);
+	// The chip's "Zoom in" asks the map to zoom to where cells carry the metric.
+	let zoomRequest = $state<{ zoom: number } | null>(null);
 	const scale = $derived(results.scale);
 	const switching = $derived(results.switching);
 	const emptyBelow = $derived(results.emptyBelow);
@@ -272,7 +275,8 @@
 						{grainLayer}
 						columns={frame?.columns ?? null}
 						{bakedAttribute}
-						{paintUnavailable}
+						paintUnavailable={paintBlockedBy !== null}
+						{zoomRequest}
 						{scale}
 						grain={paintedGrain}
 						hideBelowValue={emptyBelow}
@@ -307,6 +311,32 @@
 				{#if switching}
 					<div class="pointer-events-none absolute inset-0 z-10">
 						<LoadingState message="Loading…" />
+					</div>
+				{/if}
+				<!-- Why the map paints nothing for the chosen indicator, when it cannot
+					 (Felt's and Mapbox Studio's "zoom in to see this layer"): a chip at the
+					 top of the map, clear of the city, gone as soon as the map can paint.
+					 At overview zoom the whole chip is the way out. -->
+				{#if frame && results.indicatorVisible && paintBlockedBy && !switching}
+					<div class="absolute top-4 left-1/2 z-10 -translate-x-1/2" data-testid="map-blocked">
+						{#if paintBlockedBy === 'zoom'}
+							<button
+								type="button"
+								onclick={() => (zoomRequest = { zoom: grainLayer?.native_min_zoom ?? 0 })}
+								class="bg-background/90 hover:bg-accent focus-visible:ring-ring flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-sm whitespace-nowrap shadow-md backdrop-blur transition-colors outline-none focus-visible:ring-2"
+							>
+								<ZoomIn class="text-muted-foreground size-4" aria-hidden="true" />
+								Zoom in to see this indicator
+							</button>
+						{:else}
+							<p
+								role="status"
+								class="bg-background/90 flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-sm whitespace-nowrap shadow-md backdrop-blur"
+							>
+								<Clock class="text-muted-foreground size-4" aria-hidden="true" />
+								Not on the map yet · it appears after the next update
+							</p>
+						{/if}
 					</div>
 				{/if}
 				<!-- Floating legend over the map (Felt/Kepler style). Shown once a frame is
