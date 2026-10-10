@@ -97,12 +97,15 @@ def _basis(spec: IndicatorSpec) -> str:
     """How this slug's figure was formed — the key into ``BASIS_NOTES``.
 
     Derived, not declared: a weighted aggregate edge means people were the weight,
-    a plain grouped edge means the finer features were averaged evenly, and neither
-    means the quantity was measured over the feature itself. Three outcomes behind
-    a closed enum, so the wording table does not grow when the catalog does."""
+    a plain grouped edge means the finer features were averaged evenly (the map
+    squares of a city, or the sample points of a map square), and neither means the
+    quantity was measured over the feature itself. Four outcomes behind a closed
+    enum, so the wording table does not grow when the catalog does."""
     edges = [i for i in spec.inputs.values() if isinstance(i, IndicatorResultInput)]
     if any(e.aggregation == "weighted_mean" for e in edges):
         return "per_person"
+    if any(e.grouped_by == "region" for e in edges):
+        return "per_square"
     if any(e.grouped_by is not None for e in edges):
         return "per_cell"
     return "direct"
@@ -122,14 +125,21 @@ def metric_families() -> list[MetricFamily]:
             seen.add(cur)
             cur = parent
 
-    # A rollup inherits the tag of its ROOT, not its own (it has none) and not the
-    # root's slug. Reading ``spec.metric_family or root(slug)`` filed a tagged base
-    # under its tag while its untagged rollups fell back to the root slug — one
-    # concept, two families, and the coarser one keyed by a slug that was not a
-    # member of it. ``accessibility.py`` already documented the intended behaviour.
-    family_of = {
-        slug: (specs[root(slug)].metric_family or root(slug)) for slug in specs
-    }
+    # A rollup inherits the tag of its ROOT, not the root's slug. Reading
+    # ``spec.metric_family or root(slug)`` filed a tagged base under its tag while its
+    # untagged rollups fell back to the root slug — one concept, two families, and the
+    # coarser one keyed by a slug that was not a member of it. ``accessibility.py``
+    # already documented the intended behaviour. A rollup that carries a tag of its OWN
+    # is a different quantity from its base's other rollups (the unweighted regional
+    # mean beside the population-weighted one) and keeps it: two region members would
+    # otherwise share one family.
+    def family_key(slug: str) -> str:
+        own = specs[slug].metric_family
+        if own and _aggregate_parent(specs[slug]) is not None:
+            return own
+        return specs[root(slug)].metric_family or root(slug)
+
+    family_of = {slug: family_key(slug) for slug in specs}
     groups: dict[str, list[str]] = defaultdict(list)
     for slug, family in family_of.items():
         groups[family].append(slug)

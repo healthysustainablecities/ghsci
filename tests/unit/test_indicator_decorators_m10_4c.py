@@ -131,9 +131,10 @@ def test_total_v1_indicator_count_after_accessibility_producers() -> None:
     two walking-threshold flags (S5.3) and the above-the-25-city-median flag
     (S5.2), each with its regional share; the sample-point distances and scores for
     large open space and the two frequent-service stop sets are back (S2.6); the grid
-    cell's area and population come back as indicators (S3.6)."""
+    cell's area and population come back as indicators (S3.6), and the plain regional
+    mean of four grid indicators joins their population-weighted one (S4.2)."""
     slugs = _all_slugs()
-    assert len(slugs) == 57
+    assert len(slugs) == 61
 
 
 # ---- kernel-shape sanity (no worker plumbing) -----------------------

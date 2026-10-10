@@ -92,6 +92,7 @@ GRAIN_LABELS: dict[str, str] = {
 BASIS_NOTES: dict[str, str] = {
     "per_person": "Averaged across the whole city, weighted by where people live.",
     "per_cell": "Averaged across the sample points inside each map square.",
+    "per_square": "Averaged across the map squares of the city, each counted once however many people live in it.",
     # Grain-neutral on purpose: `direct` occurs at both grains (a map square's own
     # population density, and citywide area or intersection counts), so it must not
     # name either one.
@@ -174,10 +175,22 @@ METRIC_LABELS: dict[str, MetricLabel] = {
         unit_label="amenities nearby (0 to 3)",
         topic="access",
     ),
+    "mean_daily_living": MetricLabel(
+        label="Daily living amenities nearby, simple average",
+        summary="The plain average over the city's map squares, whether or not anyone lives there.",
+        unit_label="amenities nearby (0 to 3)",
+        topic="access",
+    ),
     # ── Walkability ───────────────────────────────────────────────────────────
     "sp_walkability_index": MetricLabel(
         label="Walkability",
         summary="Density, street connectivity and daily living combined. 0 is this city's average.",
+        unit_label="relative score",
+        topic="walkability",
+    ),
+    "mean_walkability": MetricLabel(
+        label="Walkability, simple average",
+        summary="The plain average over the city's map squares, whether or not anyone lives there.",
         unit_label="relative score",
         topic="walkability",
     ),
@@ -218,6 +231,18 @@ METRIC_LABELS: dict[str, MetricLabel] = {
     "neighbourhood_intersection_density": MetricLabel(
         label="Neighbourhood street connectivity",
         summary="Street intersections per km² in the surrounding walkable neighbourhood.",
+        unit_label="intersections per km²",
+        topic="density",
+    ),
+    "mean_nh_pop_density": MetricLabel(
+        label="Neighbourhood population density, simple average",
+        summary="The plain average over the city's map squares, whether or not anyone lives there.",
+        unit_label="people per km²",
+        topic="density",
+    ),
+    "mean_nh_intersection_density": MetricLabel(
+        label="Neighbourhood street connectivity, simple average",
+        summary="The plain average over the city's map squares, whether or not anyone lives there.",
         unit_label="intersections per km²",
         topic="density",
     ),

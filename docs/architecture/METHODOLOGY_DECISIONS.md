@@ -1573,3 +1573,49 @@ of figures the portal cannot map or export and a parity check that has to recomp
 
 **What would change our mind.** If projects that never map these cells find the extra results costly, the pair that needs
 the network can be left to the regional figures; the area and the population are the cell's own and cost nothing.
+
+## The city also has the plain mean of its map squares
+
+**What we do.** Under every methodology, four region-grain indicators are the plain mean of a grid indicator over the grid
+cells that have a value, each cell counted once: `mean_nh_pop_density` (of `local_nh_population_density`),
+`mean_nh_intersection_density` (`local_nh_intersection_density`), `mean_daily_living` (`local_daily_living`) and
+`mean_walkability` (`local_walkability`). Legacy's city table holds them beside the population-weighted `pop_*` figures
+(`extra_unweighted_vars`, `gdf_grid[[...]].mean()`, pandas skipping NaN), under the grid's own names.
+- they are rollups of the same table as the weighted ones (`Rollup.weighting="none"`): a plain grouped `mean` of the grid
+  slug at the region, so the baseline is the SQL pushdown (`math.fsum(values) / count`, the same on both engines) and a
+  scenario takes the Python path, with no weight or multiplier input. The cells are the ones the grid indicator has a row
+  for, which are the analysed cells (S3.1);
+- the names are decision D10: `mean_` where the weighted figure has `pop_`, because ghsci slugs are unique across grains and
+  legacy's reuse of the grid names at city level cannot be followed;
+- a plain mean is a different quantity from the weighted one, so each is a metric family of its own (`metric_family` is its
+  slug; a rollup's own tag now wins over its root's) and the portal lists it as "… simple average", with its own wording of
+  how it was formed ("Averaged across the map squares of the city, each counted once however many people live in it"),
+  not as a second city figure of the weighted metric.
+
+D10 was applied per the plan's recommendation on your "proceed with S4.2"; the veto is open until the merge.
+
+**Why.** Legacy's city table has the columns, and a parity check of the city compares them. They answer a different
+question from the weighted figure: a city of mostly empty squares has a low plain mean of a population density, while the
+weighted figure says what the people who live there experience.
+
+**The alternative.** Leave them out and treat the weighted figure as the city's. That is the better summary for people, and
+the simple average is easy to misread next to it; the picker now shows two walkability rows. They are in legacy's output
+and cost almost nothing, so they are computed, and the wording says which is which. If two rows are too many in the
+portal, the unweighted ones can be hidden from the picker without changing what is computed.
+
+**Evidence.** Las Palmas 2025 under `legacy_v4_16`, the whole workflow through the resolver as shipped
+(`harness/s4_2_gate.sh`, report `log/S4.2/pr22`), against `indicators_region`:
+- the four means are over legacy's 3,068 cells; each stored value is `math.fsum(cell values) / count` bit for bit; pandas'
+  `mean()` over legacy's own cell values is legacy's city value bit for bit in all four, and over ghsci's cell values it is
+  ghsci's within 2.2e-16 (the last bit of `mean_daily_living`, where pandas sums pairwise in the table's row order);
+- against legacy's city values: `mean_nh_pop_density` 12,939.07 (legacy 12,939.26, 1.45e-5 relative), `mean_nh_intersection_density`
+  180.2711 (180.2713, 8.5e-7), `mean_daily_living` 1.85351 (1.85353, 1.2e-5), `mean_walkability` -0.67770 (-0.67758, 1.8e-4).
+  The differences are the cell values: 17, 14 and 1 cells differ in the first three (the nine open-space-edge origins of S1.8
+  and the sample point on the 500 m threshold) and every cell's walkability differs by at most 2.7e-4 through the mean and
+  spread of all the city's points; nothing in the mean itself;
+- the four are the only new indicators and no existing indicator moves against the run before; `legacy_v0` and `v1` store the
+  same results as before plus the four, all equal within 1e-12;
+- 15 of 15 mutants caught.
+
+**What would change our mind.** Reproducing the floor origins needs legacy's GEOS overlay and PROJ build. If the two rows
+of one metric confuse readers in the portal, hide the unweighted ones from the picker.

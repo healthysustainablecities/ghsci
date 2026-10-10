@@ -380,6 +380,86 @@
       "value_type": "numeric",
       "version": "1"
     },
+    "mean_daily_living": {
+      "aggregation_method": "mean",
+      "applies_to": [],
+      "category": "aggregation",
+      "computation_kind": "composite",
+      "description": "Per-region mean of upstream 'local_daily_living' over the grid cells that have a value, each cell counted once whatever its population \u2014 the unweighted twin of the population-weighted regional figure.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Regional mean daily living score",
+      "parameters_json": {},
+      "result_grain": "region",
+      "status": "active",
+      "unit": "index",
+      "valid_max": null,
+      "valid_min": null,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "mean_nh_intersection_density": {
+      "aggregation_method": "mean",
+      "applies_to": [],
+      "category": "aggregation",
+      "computation_kind": "composite",
+      "description": "Per-region mean of upstream 'local_nh_intersection_density' over the grid cells that have a value, each cell counted once whatever its population \u2014 the unweighted twin of the population-weighted regional figure.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Regional mean neighbourhood intersection density",
+      "parameters_json": {},
+      "result_grain": "region",
+      "status": "active",
+      "unit": "intersections_per_km2",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "mean_nh_pop_density": {
+      "aggregation_method": "mean",
+      "applies_to": [],
+      "category": "aggregation",
+      "computation_kind": "composite",
+      "description": "Per-region mean of upstream 'local_nh_population_density' over the grid cells that have a value, each cell counted once whatever its population \u2014 the unweighted twin of the population-weighted regional figure.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Regional mean neighbourhood population density",
+      "parameters_json": {},
+      "result_grain": "region",
+      "status": "active",
+      "unit": "people_per_km2",
+      "valid_max": null,
+      "valid_min": 0.0,
+      "value_type": "numeric",
+      "version": "1"
+    },
+    "mean_walkability": {
+      "aggregation_method": "mean",
+      "applies_to": [],
+      "category": "aggregation",
+      "computation_kind": "composite",
+      "description": "Per-region mean of upstream 'local_walkability' over the grid cells that have a value, each cell counted once whatever its population \u2014 the unweighted twin of the population-weighted regional figure.",
+      "materializations_json": {
+        "kinds": []
+      },
+      "metadata_json": {},
+      "name": "Regional mean walkability",
+      "parameters_json": {},
+      "result_grain": "region",
+      "status": "active",
+      "unit": "index",
+      "valid_max": null,
+      "valid_min": null,
+      "value_type": "numeric",
+      "version": "1"
+    },
     "pct_access_500m_convenience_score": {
       "aggregation_method": "weighted_mean",
       "applies_to": [],
@@ -2234,6 +2314,38 @@
         "weight": null
       }
     ],
+    "mean_daily_living": [
+      {
+        "dependency_role": "cell_value",
+        "depends_on_slug": "local_daily_living",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "mean_nh_intersection_density": [
+      {
+        "dependency_role": "cell_value",
+        "depends_on_slug": "local_nh_intersection_density",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "mean_nh_pop_density": [
+      {
+        "dependency_role": "cell_value",
+        "depends_on_slug": "local_nh_population_density",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "mean_walkability": [
+      {
+        "dependency_role": "cell_value",
+        "depends_on_slug": "local_walkability",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
     "pct_access_500m_pt_any_score": [
       {
         "dependency_role": "gtfs",
@@ -2819,6 +2931,70 @@
         "input_kind": "indicator_result",
         "metadata_json": {
           "grouped_by": "grid_cell"
+        },
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "mean_daily_living": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "local_daily_living",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "cell_value",
+        "input_kind": "indicator_result",
+        "metadata_json": {
+          "grouped_by": "region"
+        },
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "mean_nh_intersection_density": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "local_nh_intersection_density",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "cell_value",
+        "input_kind": "indicator_result",
+        "metadata_json": {
+          "grouped_by": "region"
+        },
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "mean_nh_pop_density": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "local_nh_population_density",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "cell_value",
+        "input_kind": "indicator_result",
+        "metadata_json": {
+          "grouped_by": "region"
+        },
+        "observation_attribute_key": null,
+        "required": true
+      }
+    ],
+    "mean_walkability": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "local_walkability",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "cell_value",
+        "input_kind": "indicator_result",
+        "metadata_json": {
+          "grouped_by": "region"
         },
         "observation_attribute_key": null,
         "required": true

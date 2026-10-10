@@ -215,7 +215,8 @@ def test_catalog_pushdown_coverage_does_not_erode() -> None:
     assert counts == {
         # +2: the regional walking-threshold shares (S5.3); +1: the regional
         # above-the-25-city-median share (S5.2).
-        "rollup_pushdown": 21,
+        # +4 (S4.2): the unweighted regional means of the ``local_*`` grid indicators.
+        "rollup_pushdown": 25,
         # +3 (S3.6): the cells ``grid_area_sqkm`` and the two ``grid_intersection_*``
         # indicators read for their area, bounds and footprint.
         "feature_spatial_pushdown": 38,
