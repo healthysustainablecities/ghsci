@@ -237,6 +237,12 @@ Add the line on the day the build ships, not later.
   area and the people per km² of every square equal legacy's to the last digit (3 and 448
   squares before), and the walking neighbourhood densities equal legacy's in 3,036 to 3,039 of
   3,068 squares (none before).
+  Its seventeenth rule: a street node, a street intersection and a walking sample point are
+  put in the map square they fall in by the square's exact outline, as in legacy GHSCI, not by
+  its stored shape, which a projection's round trip moves by a millimetre or two. Las Palmas:
+  the walking neighbourhood densities of all 26,739 sample points equal legacy's to the last
+  digit (26,684 before), and the map squares' densities equal legacy's in every square but the
+  nine that hold one of the sample points that differ at the edge of a park.
   The grid chosen in Settings › Aggregation decides the version. Existing projects are
   unchanged; a project on it rebuilds its street network and population grid on its next run.
 

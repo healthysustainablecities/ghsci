@@ -114,6 +114,7 @@ pixels, a project-local metric fishnet, and the governed canonical lattice.
 | `resample_crs` | str \| None | `None` | resolver-injected `metric_crs`; unset → the region's local UTM CRS |
 | `analysis_planar_fraction` | bool | `False` | resolver-owned from the methodology (`grid_cell_min_inside`): stamp `analysis_region_planar_fraction` on each cell |
 | `planar_cell_area` | bool | `False` | resolver-owned from the methodology (`cell_area`): stamp `area_km2` with the planar area of the lattice cell in the grid's CRS |
+| `exact_cell_bounds` | bool | `False` | resolver-owned from the methodology (`cell_bounds`): stamp `cell_bounds_m` and `cell_bounds_crs`, the cell's exact box in the grid's CRS |
 | `grid_method` | Literal | threaded from `aggregation.method`; the default `legacy_grid` threads as `"raster_pixels"` with `resample_m: 100` and `round_value: true` | `"canonical"` for the Standard grid; `"metric_regular"` for a custom fishnet |
 | `active_grid_name` | str \| None | `None` | required for canonical, e.g. `"g1_mollweide_100m"` |
 | `dataset_id` | str \| None | `None` | certified preset identity; custom sources use `custom:<lowercase SHA-256>` |

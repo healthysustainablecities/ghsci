@@ -252,6 +252,18 @@ class RasterGridLoaderParams(BaseModel):
     lattice with no metric cell (a geographic raster's pixels) keeps the geodesic area. The
     resolver sets it from ``cell_area`` of the methodology."""
 
+    exact_cell_bounds: bool = Field(
+        default=False,
+        # Left out of every dump while off, as ``analysis_planar_fraction`` is.
+        exclude_if=lambda value: not value,
+    )
+    """Stamp each cell with ``cell_bounds_m`` (``[minx, miny, maxx, maxy]``) and
+    ``cell_bounds_crs``: its exact box in the CRS the grid is built in, ``c + col * a``
+    and ``f + row * e`` from the raster's transform, which is what GDAL writes for a
+    pixel (and what legacy GHSCI's population grid holds). Raster pixels only, resampled
+    or native and projected; any other grid keeps no bounds. The resolver sets it from
+    ``cell_bounds`` of the methodology."""
+
     grid_method: Literal["raster_pixels", "metric_regular", "canonical"] = (
         "raster_pixels"
     )
@@ -964,6 +976,12 @@ class RasterGridLoader:
             self._stamp_planar_cell_area(
                 [cell.attributes_json for cell in cells], params
             )
+        if params.exact_cell_bounds:
+            self._stamp_cell_bounds(
+                [cell.attributes_json for cell in cells],
+                params,
+                details_json.get("resample"),
+            )
         details_json["population_source"] = self._population_source(
             params, ctx.source_content_sha256
         )
@@ -1116,6 +1134,12 @@ class RasterGridLoader:
             )
         if params.planar_cell_area:
             self._stamp_planar_cell_area(batch.features.attributes_json, params)
+        if params.exact_cell_bounds:
+            self._stamp_cell_bounds(
+                batch.features.attributes_json,
+                params,
+                batch.details_json.get("resample"),
+            )
         batch.details_json["population_source"] = self._population_source(
             params, ctx.source_content_sha256
         )
@@ -1146,6 +1170,60 @@ class RasterGridLoader:
                     width, height = src.res
                     return (float(width), float(height))
         return None
+
+    @staticmethod
+    def _lattice_transform(
+        params: RasterGridLoaderParams, resample_audit: dict[str, Any] | None
+    ) -> tuple[tuple[float, float, float, float, float, float], str] | None:
+        """``((a, b, c, d, e, f), crs)`` of the raster whose pixels are the cells, or
+        ``None`` when they are not the pixels of a projected, north-up raster."""
+        import rasterio
+
+        if params.grid_method != "raster_pixels":
+            return None
+        if resample_audit is not None:
+            transform = tuple(float(v) for v in resample_audit["transform"])
+            return (
+                (
+                    transform[0],
+                    transform[1],
+                    transform[2],
+                    transform[3],
+                    transform[4],
+                    transform[5],
+                ),
+                str(resample_audit["crs"]),
+            )
+        if params.source_path is None:
+            return None
+        with rasterio.open(params.source_path) as src:
+            if src.crs is None or not src.crs.is_projected:
+                return None
+            t = src.transform
+            return ((t.a, t.b, t.c, t.d, t.e, t.f), str(src.crs.to_string()))
+
+    def _stamp_cell_bounds(
+        self,
+        attributes_json: Sequence[dict[str, Any]],
+        params: RasterGridLoaderParams,
+        resample_audit: dict[str, Any] | None,
+    ) -> None:
+        """``cell_bounds_m`` of every cell from the raster's transform, in place."""
+        lattice = self._lattice_transform(params, resample_audit)
+        if lattice is None:
+            return
+        (a, b, c, d, e, f), crs = lattice
+        if b != 0.0 or d != 0.0 or a <= 0.0 or e >= 0.0:
+            return  # rotated or south-up: the cell is no axis-aligned box in the usual order
+        for attrs in attributes_json:
+            col, row = attrs["col"], attrs["row"]
+            attrs["cell_bounds_m"] = [
+                c + col * a,
+                f + (row + 1) * e,
+                c + (col + 1) * a,
+                f + row * e,
+            ]
+            attrs["cell_bounds_crs"] = crs
 
     def _stamp_planar_cell_area(
         self, attributes_json: Sequence[dict[str, Any]], params: RasterGridLoaderParams

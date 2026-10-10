@@ -1476,3 +1476,59 @@ keeps it; the parity version says what legacy says.
 
 **What would change our mind.** Dropping legacy parity would remove the reason for the rule. A user who sets a UTM
 `metric_crs` and wants true densities would argue for the geodesic area as the default of a reviewed method.
+
+## A node, an intersection and a sample point are placed in a cell by its exact box
+
+**What we do.** The methodology field `cell_bounds` is `"footprint"` in `legacy_v0` and `v1` and `"lattice"` in
+`legacy_v4_16`. Legacy puts a node in a grid cell (`spatial_join_index_to_gdf`), counts an intersection in one
+(`st_contains(h.geom, i.geom)`) and gives a sample point its `grid_id` against the polygons of its population grid, whose
+corners are the lattice's own floats. ghsci stored each cell in EPSG:4326 and reprojected it back, which moves an edge by
+about a millimetre and a half in EPSG:5635: a node or a point within that of an edge went to the neighbour.
+- the grid loader takes a new parameter `exact_cell_bounds` (set by the resolver only under a methodology that asks, so
+  other projects' parameters and ingestion keys do not change) and stamps each cell with `cell_bounds_m`
+  (`[minx, miny, maxx, maxy]`) and `cell_bounds_crs`: `c + col * a` and `f + row * e` of the raster's transform, which is
+  what GDAL writes for a pixel. In Las Palmas this is legacy's polygon bit for bit in all 10,831 cells. It applies to
+  raster pixels, resampled (the transform is in the resample audit) or native and projected; a fishnet, a canonical
+  lattice, a geographic or a rotated raster keep the footprints;
+- the shared helper `spatial/cell_bounds.exact_cell_polygons` returns the boxes when every cell has one in the target CRS
+  (compared as CRSs, not strings) and nothing otherwise. The neighbourhood densities (node to cell, intersection count per
+  cell) and the sample-point loader (a point's parent cell) use it; without boxes they use the footprints as before.
+
+What stays between ghsci and legacy, and why. (1) The 9 origins of the S1.8 open-space edge floor (5 ghsci origins inside
+legacy's areas of open space by 0.2 to 1.4 mm, 4 legacy within 4e-10 m outside ghsci's): they change the points of 8
+cells, the count and means of those, and, through the mean and spread of all the city's points, `local_walkability` of every
+cell by at most 2.7e-4 index points (7.4e-2 in the cells holding a floor origin). (2) Seven sample points whose access
+score is on the 500 m threshold differ from legacy's (S1.5 to S2.1): one cell's daily living score. (3) pandas' `groupby`
+mean is a Kahan sum in the physical row order of legacy's table, which cannot be derived (it differs from the point id's
+order); ghsci's is the correctly rounded `fsum`, independent of order. They differ in the last bit in up to 9 cells
+(2.7e-16 relative). Replaying legacy's mean with Kahan in its physical order reproduces its cells bit for bit (3,066 to 3,068 of
+3,068), which is how this was established; the z-score sum of `sp_walkability_index` likewise is numpy's pairwise sum in
+that order (26,743 of 26,743 bit for bit), and ghsci's own replay of it over its own components agrees to 1.8e-15.
+
+No plan decision is involved: this is the geometry the cells were already meant to have.
+
+**Why.** The neighbourhood densities of 55 sample points differed from legacy's, and so did 19 cells' means and the
+walkability index built on them: two of 11,979 nodes sat within a millimetre of a cell edge, and each moves the density of
+every node within 1,000 m of it (17 nodes); one sample point 1.75 mm inside its cell was given the next, which moved two
+cells' counts and means.
+
+**The alternative.** Keep the footprints. They are the cells as stored and need no extra attribute; a millimetre of
+round trip is far below any data's accuracy, and the neighbour a point was given is as good an estimate as the cell it
+fell in. For the parity version the question is what legacy does.
+
+**Evidence.** Las Palmas 2025 under `legacy_v4_16`, the whole workflow through the resolver as shipped
+(`harness/s3_3_gate.sh`, report `log/S3.3/pr20`), against legacy's tables:
+- legacy's node-level densities are reproduced from its own tables (a scipy Dijkstra of 1,000 m, the distinct cells in
+  nearest-first order, their mean) for all 11,979 nodes; on ghsci's network and cells, with legacy's cell values, 17
+  nodes differed from legacy's table and all 17 trace to 2 nodes in the neighbouring cell (0.7 mm from an edge);
+- `sp_local_nh_avg_pop_density` and `sp_local_nh_avg_intersection_density` are legacy's bit for bit in all 26,739 sample
+  points both sides have (26,702 and 26,684 before);
+- every cell without one of the floor origins has legacy's two neighbourhood-density means within 2.7e-16 relative
+  (3,051 and 3,054 of 3,060 bit for bit), `grid_sample_point_count` differs in 7 cells, all holding a floor origin (9
+  before), and `local_daily_living` differs in one cell, the one with the point at the 500 m threshold;
+- 11 indicators move against the run before, all density family, grid or regional; no sample-point score, population,
+  area or network indicator moves. `legacy_v0` and `v1` store the same results as before, byte for byte;
+- 19 of 19 mutants caught.
+
+**What would change our mind.** Dropping legacy parity would remove the reason for the rule. Reproducing the floor
+origins needs legacy's GEOS overlay and PROJ build; the physical row order of its tables cannot be reproduced at all.
