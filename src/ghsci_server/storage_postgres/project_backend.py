@@ -54,6 +54,7 @@ from ghsci_server.storage_postgres.observation import (
 from ghsci_server.storage_postgres.phase_output_marker import (
     PostgresPhaseOutputMarkerRepository,
 )
+from ghsci_server.storage_postgres.report_run import PostgresReportRunRepository
 from ghsci_server.storage_postgres.scenario import PostgresScenarioRepository
 from ghsci_server.storage_postgres.serving import PostgresServingRepository
 from ghsci_server.storage_postgres.source_catalog import (
@@ -82,6 +83,7 @@ class PostgresProjectBackend:
             connections, project_id
         )
         self.loader_manifest = PostgresLoaderManifestRepository(connections, project_id)
+        self.report_run = PostgresReportRunRepository(connections, project_id)
         self.scenario: ScenarioRepository = PostgresScenarioRepository(
             connections, project_id
         )
