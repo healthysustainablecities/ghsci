@@ -22,6 +22,7 @@ from uuid import uuid4
 
 import pytest
 
+from ghsci.loaders.builtins.gtfs import GtfsLoaderParams, effective_service_days
 from ghsci.orchestration import resolve_apply_args, validate_static_apply_config
 from ghsci.settings import DatasetMetadata, SourceSelection
 from ghsci.storage.ids import ProjectId
@@ -207,6 +208,85 @@ def test_gtfs_headway_model_reaches_the_loader_only_under_a_methodology_that_ask
     )
     gtfs_params = resolve_apply_args(cfg, project_backend).params_by_role["gtfs"]
     assert {k: v for k, v in gtfs_params.items() if k == "headway_model"} == expected
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("methodology", "window", "expected"),
+    [
+        # no window chosen: legacy's twelve hours, nothing at all elsewhere
+        ("legacy_v4_16", None, {"start": "07:00:00", "end": "19:00:00"}),
+        ("legacy_v0", None, None),
+        ("v1", None, None),
+        # a window the project chooses is used as chosen, the AM peak included
+        ("legacy_v4_16", "weekday_am_peak", "weekday_am_peak"),
+        ("legacy_v4_16", "saturday_daytime", "saturday_daytime"),
+        (
+            "legacy_v4_16",
+            {"start": "06:30:00", "end": "20:00:00"},
+            {"start": "06:30:00", "end": "20:00:00"},
+        ),
+        ("legacy_v0", "weekday_midday", "weekday_midday"),
+    ],
+)
+def test_gtfs_window_defaults_to_the_methodologys_and_a_chosen_window_is_kept(
+    project_backend: Any,
+    tmp_path: Path,
+    methodology: str,
+    window: Any,
+    expected: Any,
+) -> None:
+    """Legacy measures headways over 07:00-19:00 unless told otherwise; ghsci's own
+    default is the weekday AM peak. The default is the methodology's, the choice the
+    project's, and a project with no default sends no key (its stored parameters and
+    ingestion key stay as they were)."""
+    feed = tmp_path / "feed.zip"
+    feed.write_bytes(b"fake-gtfs-zip")
+    params: dict[str, Any] = {
+        "source_path": str(feed),
+        "representative_date": "20240515",
+    }
+    if window is not None:
+        params["time_window"] = window
+    cfg = make_project_config(
+        osm=make_osm_source(),
+        population=_uploaded_pop(),
+        methodology=methodology,
+        gtfs=[
+            SourceSelection(
+                loader="gtfs_loader",
+                preset=None,
+                metadata=DatasetMetadata(
+                    title="Test GTFS feed",
+                    attribution="Test agency",
+                    license="CC-BY-4.0",
+                    citations=["Test agency 2024"],
+                ),
+                params=params,
+            )
+        ],
+    )
+    gtfs_params = resolve_apply_args(cfg, project_backend).params_by_role["gtfs"]
+    if expected is None:
+        assert "time_window" not in gtfs_params
+    else:
+        assert gtfs_params["time_window"] == expected
+    if methodology == "legacy_v4_16" and window is None:
+        # the loader accepts the band the resolver sends, and measures Monday to Friday
+        loader_params = GtfsLoaderParams(
+            **{
+                k: v
+                for k, v in gtfs_params.items()
+                if k in GtfsLoaderParams.model_fields
+            }
+        )
+        assert effective_service_days(loader_params) == (
+            "monday",
+            "tuesday",
+            "wednesday",
+            "thursday",
+            "friday",
+        )
 
 
 def _fetch_gtfs_source() -> SourceSelection:

@@ -179,10 +179,14 @@ class GtfsLoaderParams(BaseModel):
 
     time_window: TimeWindow = "weekday_am_peak"
     """The time-of-day band the headway is measured within: a named TCQSM bucket
-    (``weekday_am_peak`` = 07:00–10:00, the default) **or** an explicit
+    (``weekday_am_peak`` = 07:00–10:00, this loader's default) **or** an explicit
     ``{"start": "06:30:00", "end": "20:00:00"}`` band for anything TCQSM does not
     name. A band crossing midnight uses GTFS >24h notation (``22:00:00`` →
-    ``30:00:00``); a wrap-around is rejected — see ``TimeOfDayWindow``."""
+    ``30:00:00``); a wrap-around is rejected — see ``TimeOfDayWindow``.
+
+    A project that sets none is given its methodology's by the resolver
+    (``gtfs_default_time_window``: 07:00–19:00 under ``legacy_v4_16``, legacy GHSCI's
+    ``analysis_period``); a window the project sets is used as set."""
 
     service_days: tuple[DayOfWeek, ...] | None = None
     """Which days of the week the ``date_range`` reduction counts.

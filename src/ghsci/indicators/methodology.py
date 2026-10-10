@@ -295,6 +295,16 @@ class MethodologyPolicy:
 
     Read by the resolver, which hands it to the GTFS loader as ``headway_model``;
     ``legacy_v4_16`` sets it to ``"legacy"``."""
+    gtfs_default_time_window: tuple[str, str] | None
+    """The ``(start, end)`` ``HH:MM:SS`` band a project's transit headways are measured in
+    when the project does not choose a window of its own. ``None``: the loader's own
+    default, the weekday AM peak (07:00-10:00). ``("07:00:00", "19:00:00")``: legacy GHSCI's
+    ``GTFS_DEFAULTS['analysis_period']``, twelve hours, Monday to Friday. Only the DEFAULT
+    moves: a window the project sets, in the editor or in its configuration, is used as set.
+
+    Read by the resolver, which fills the GTFS loader's ``time_window`` from it when the
+    first feed declares none, and by the editor, which opens its window picker on it;
+    ``legacy_v4_16`` sets it to ``("07:00:00", "19:00:00")``."""
     absent_category_score: Literal["zero", "nan"]
     """What a sample-point access score is for a category no sample point reaches.
 
@@ -354,6 +364,7 @@ _POLICIES: dict[str, MethodologyPolicy] = {
         destination_osm_model="ghsci",
         large_open_space_strict=False,
         gtfs_headway_model="gtfs_kit",
+        gtfs_default_time_window=None,
         absent_category_score="zero",
         grid_access_from_sample_points=False,
     ),
@@ -399,6 +410,7 @@ _POLICIES: dict[str, MethodologyPolicy] = {
         destination_osm_model="ghsci",
         large_open_space_strict=False,
         gtfs_headway_model="gtfs_kit",
+        gtfs_default_time_window=None,
         absent_category_score="zero",
         grid_access_from_sample_points=False,
     ),
@@ -439,6 +451,7 @@ _POLICIES: dict[str, MethodologyPolicy] = {
         destination_osm_model="legacy",
         large_open_space_strict=True,
         gtfs_headway_model="legacy",
+        gtfs_default_time_window=("07:00:00", "19:00:00"),
         absent_category_score="nan",
         grid_access_from_sample_points=True,
     ),
