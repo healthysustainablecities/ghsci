@@ -718,6 +718,73 @@ def test_publish_auto_prunes_superseded_result_history(
 
 
 @pytest.mark.integration
+def test_a_loader_only_run_leaves_the_published_results_current(
+    backends: tuple[Any, Any, ProjectId], tmp_path: Path
+) -> None:
+    """Data preparation runs no indicators, so it has no manifest to publish.
+
+    It used to publish an EMPTY generation under its own run id, which moved the
+    serving pointer off the current results: every reader saw no indicators
+    until the indicator phase published, and for good if that phase failed.
+    """
+    from datetime import UTC, datetime
+    from uuid import uuid4 as _uuid4
+
+    from ghsci.indicators import indicator_registry
+    from ghsci.storage.ids import IndicatorResultGenerationId, TaskId
+
+    global_backend, project_backend, project_id = backends
+
+    global_backend.project_config.save_intent(project_id, _project_config())
+    snap = global_backend.project_config.create_snapshot(
+        project_id, _project_config(), source="api", code_version="test"
+    )
+    project_backend.indicator_catalog.sync(indicator_registry.to_manifest())
+    published = project_backend.indicator_result.open_result_set(
+        indicator_slug="population_per_sqkm",
+        task_run_id=TaskId(_uuid4()),
+        scenario_id=None,
+        config_snapshot_id=snap.id,
+        parameters_hash="published",
+        parameters_json={},
+        input_fingerprint="published",
+        code_version="test",
+    )
+    project_backend.indicator_result.complete_result_set(
+        published.id, status="succeeded", completed_at=datetime.now(UTC)
+    )
+    project_backend.indicator_result.publish_generation(
+        generation_id=IndicatorResultGenerationId(_uuid4()),
+        scenario_id=None,
+        network_mode=None,
+        config_snapshot_id=snap.id,
+        result_set_ids=[published.id],
+        published_at=datetime.now(UTC),
+    )
+
+    seeded = seed_real_chain_backend(project_backend)
+    raster = write_population_raster(tmp_path / "pop.tif", **_RASTER_KWARGS)
+    ingest = build_real_orchestrator(
+        global_backend=global_backend,
+        project_backend=project_backend,
+        project_id=project_id,
+        config_snapshot_id=snap.id,
+        seeded=seeded,
+        raster_path=raster,
+        scratch_dir=tmp_path / "scratch-ingest",
+        bbox=_BBOX,
+        with_indicator=False,
+    ).run()
+    assert ingest.status == "succeeded"
+
+    current = project_backend.indicator_result.find_current_succeeded_result_set(
+        indicator_slug="population_per_sqkm", scenario_id=None
+    )
+    assert current is not None
+    assert current.id == published.id
+
+
+@pytest.mark.integration
 def test_successful_loader_run_prunes_stale_tier2_artifacts(
     backends: tuple[Any, Any, ProjectId], tmp_path: Path
 ) -> None:
