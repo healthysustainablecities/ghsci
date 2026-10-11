@@ -167,6 +167,9 @@ def test_topics_are_a_closed_vocabulary_and_every_one_is_used() -> None:
     assert used == topic_labels, (
         f"TOPICS declares headings nothing publishes under: {sorted(topic_labels - used)}"
     )
+    # Each metric carries its topic's key beside the heading it names.
+    heading = dict(TOPICS)
+    assert all(heading[m.topic] == m.topic_label for m in published_metrics())
 
 
 @pytest.mark.unit

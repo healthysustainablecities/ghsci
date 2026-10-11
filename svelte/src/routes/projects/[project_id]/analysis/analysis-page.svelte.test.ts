@@ -1,4 +1,5 @@
 import { render } from 'vitest-browser-svelte';
+import { TOPIC_KEYS } from '#lib/test/topics.js';
 import { beforeEach, expect, test, vi } from 'vitest';
 import { QueryClient } from '@tanstack/svelte-query';
 
@@ -120,6 +121,7 @@ function wireGet(
 			label: string;
 			summary: string;
 			unit_label: string;
+			topic: string;
 			topic_label: string;
 			grains: {
 				grain: string;
@@ -279,6 +281,7 @@ function wireGet(
 					label: it.name as string,
 					summary: `What ${it.name} measures.`,
 					unit_label: 'units',
+					topic: 'access',
 					topic_label: 'Access to destinations',
 					grains: [
 						{
@@ -563,6 +566,7 @@ test('an indicator run keeps this run’s input layers and previews what is comi
 		label: key,
 		summary: `What ${key} measures.`,
 		unit_label: 'units',
+		topic: TOPIC_KEYS[topic],
 		topic_label: topic,
 		grains: [
 			{ grain: 'grid_cell', slug, label: 'Map grid', unit_label: 'units', basis_note: 'Per cell.' }
@@ -884,6 +888,7 @@ test('a metric published at two grains is one entry, and the map paints the grid
 				label: 'Access to a fresh food market',
 				summary: 'People living within a 500 m walk of a fresh food market.',
 				unit_label: '% with access',
+				topic: 'access',
 				topic_label: 'Access to destinations',
 				grains: [
 					{

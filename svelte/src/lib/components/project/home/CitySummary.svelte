@@ -72,7 +72,7 @@
 	</div>
 
 	<div class="flex flex-wrap items-start gap-4">
-		{#each ranked as section, index (section.label)}
+		{#each ranked as section, index (section.topic)}
 			<!-- `rankings` is where the project card's summary jumps to: the first table. -->
 			<section
 				id={index === 0 ? 'rankings' : undefined}
@@ -189,8 +189,8 @@
 			</section>
 		{/if}
 
-		{#each others as section (section.label)}
-			{@const Icon = topicIcon(section.label)}
+		{#each others as section (section.topic)}
+			{@const Icon = topicIcon(section.topic)}
 			<section
 				aria-label={section.label}
 				class="bg-card text-card-foreground min-w-0 flex-[1_1_18rem] rounded-2xl border p-5 shadow-sm"

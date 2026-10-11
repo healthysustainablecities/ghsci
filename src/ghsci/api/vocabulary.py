@@ -166,9 +166,7 @@ def localized_metrics(
                 "label": say(f"metric.{m.key}.label", m.label),
                 "summary": say(f"metric.{m.key}.summary", m.summary),
                 "unit_label": say(f"metric.{m.key}.unit_label", m.unit_label),
-                "topic_label": say(
-                    f"topic.{METRIC_LABELS[m.key].topic}", m.topic_label
-                ),
+                "topic_label": say(f"topic.{m.topic}", m.topic_label),
                 "grains": [grain(m.key, g) for g in m.grains],
             }
         )
@@ -176,7 +174,7 @@ def localized_metrics(
     ]
     return sorted(
         translated,
-        key=lambda m: (topic_rank[METRIC_LABELS[m.key].topic], _collation_key(m.label)),
+        key=lambda m: (topic_rank[m.topic], _collation_key(m.label)),
     )
 
 
