@@ -334,7 +334,11 @@ export async function installArtifactFixture(
 		unhandled: [] as string[]
 	};
 	installed.set(page, record);
+	// A clean slate once per tab, not on every load: a reload must keep what the
+	// test saved (the app reloads itself to change language).
 	await page.addInitScript(() => {
+		if (sessionStorage.getItem('ghsci_fixture_storage')) return;
+		sessionStorage.setItem('ghsci_fixture_storage', 'cleared');
 		localStorage.clear();
 		localStorage.setItem('ghsci_onboarding', JSON.stringify({ welcomeSeen: true }));
 	});
@@ -627,6 +631,15 @@ export async function installArtifactFixture(
 			return rangeRead(route);
 		}
 		if (path === '/api/v1/catalog/enums') return json(route, { countries: [] });
+		// A deployment previewing Spanish (`i18n.preview_languages`), as staging does.
+		if (path === '/api/v1/catalog/languages') {
+			return json(route, {
+				items: [
+					{ tag: 'en', name: 'English', dir: 'ltr', status: 'stable' },
+					{ tag: 'es', name: 'español', dir: 'ltr', status: 'preview' }
+				]
+			});
+		}
 		// The registry's lattices, as `GET /catalog/grids` lists them.
 		if (path === '/api/v1/catalog/grids') {
 			return json(route, {

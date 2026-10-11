@@ -557,6 +557,23 @@ test.describe('the app language', () => {
 		});
 	});
 
+	test('choosing Español in Preferences reloads the app in Spanish', async ({ page }) => {
+		await installArtifactFixture(page, ARTIFACT_SCENARIOS.current);
+		await page.goto('/preferences#language');
+		const picker = page.getByRole('combobox', { name: 'Language of the app' });
+		await expect(picker).toHaveValue('');
+
+		await picker.selectOption('es');
+		await expect(page.locator('html')).toHaveAttribute('lang', 'es');
+		await expect(picker).toHaveValue('es');
+		await expect(picker.locator('option:checked')).toHaveText('Español · Preview');
+
+		// Back to following the browser, which is English here.
+		await picker.selectOption('');
+		await expect(page.locator('html')).toHaveAttribute('lang', 'en');
+		await expect(picker).toHaveValue('');
+	});
+
 	test('a saved choice wins, even for a preview language', async ({ page }) => {
 		await installArtifactFixture(page, ARTIFACT_SCENARIOS.current);
 		// After the fixture's own init script, which clears storage.

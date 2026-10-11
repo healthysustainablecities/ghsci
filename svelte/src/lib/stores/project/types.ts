@@ -103,7 +103,8 @@ export type ProjectDraftConfig = {
 	aggregation?: AggregationCfg;
 	// The PDF report (backend ReportingConfig) and who wrote the study (its
 	// authors are the report's). Edited by the Report settings page; absent =
-	// the backend defaults (the spatial report, in English).
+	// the backend defaults (the spatial report, in English). A new project's
+	// report starts in its creator's language (`projectStore.create`).
 	reporting?: ReportingCfg;
 	documentation?: DocumentationCfg;
 };

@@ -207,5 +207,18 @@
 	"analysis_preparing_data": "Preparing data",
 	"analysis_preparing_data_hint": "Indicators are computed next. Progress by step is in the workflow panel.",
 	"analysis_report_run_updates": "This run will update it.",
-	"analysis_report_run_makes": "This run will make it."
+	"analysis_report_run_makes": "This run will make it.",
+	"language_title": "Language",
+	"language_saved_account": "Saved to your account, so it follows you to other devices.",
+	"language_saved_browser": "Saved in this browser.",
+	"language_label": "Language of the app",
+	"language_description": "Menus, indicator names, units and messages.",
+	"language_browser": "Use browser language · {language}",
+	"language_option_status": "{language} · {status}",
+	"language_beta": "Beta",
+	"language_preview": "Preview",
+	"language_reports_note": "Reports keep the languages each project chose; new projects start with yours.",
+	"language_beta_note": "Beta: reviewed except a few less-used screens, which show in English.",
+	"language_preview_note": "Preview: drafts nobody has reviewed yet, offered on this server for reviewing.",
+	"language_save_failed": "Your language could not be saved. Try again."
 }

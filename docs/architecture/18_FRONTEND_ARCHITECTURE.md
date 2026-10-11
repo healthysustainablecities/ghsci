@@ -318,6 +318,14 @@ choice on the first visit. The build inlines `languages.json` and refuses one
 that disagrees with `project.inlang/settings.json`. Every API request carries
 `Accept-Language` with the app's language.
 
+The user chooses in Preferences › Language: one native select listing
+`/catalog/languages` in their own words, "Use browser language" first, and
+"· Beta" or "· Preview" on a language not fully reviewed. A choice is saved to
+the account when signed in (`authStore.saveLanguage`) and on the device always
+(`chooseLanguage`), then the page reloads into it. A new project's report starts
+in its creator's language (`projectStore.create`), and the Report menu lists the
+viewer's language first.
+
 **Keeping the catalogue whole.** Four checks, all in CI:
 
 - **No new hard-coded text.** `eslint-rules/no-raw-text.js` flags words written

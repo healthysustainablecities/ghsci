@@ -37,8 +37,8 @@
 		<header>
 			<h1 class="text-2xl font-semibold tracking-tight">Preferences</h1>
 			<p class="text-muted-foreground mt-1 text-sm">
-				App-level display settings for this browser. These preferences do not change project
-				configuration, snapshots or computed results.
+				App-level settings, saved in this browser unless a section says otherwise. They do not
+				change project configuration, snapshots or computed results.
 			</p>
 		</header>
 

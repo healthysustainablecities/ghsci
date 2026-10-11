@@ -1,5 +1,6 @@
 import { api } from '#lib/api/client.js';
 import { problemMessage } from '#lib/api/submit.js';
+import { baseLocale, getLocale } from '#lib/paraglide/runtime.js';
 import { untrack } from 'svelte';
 
 import {
@@ -279,6 +280,10 @@ export class ProjectStore {
 				region: { kind: 'place', country_code: countryCode }
 			};
 		}
+		// The report starts in its creator's language: every app language is a
+		// report language, and English, the backend's default, needs no key.
+		const language = getLocale();
+		if (language !== baseLocale) draft.reporting = { languages: { [language]: {} } };
 		const result = await this.saveInitialDraft(id, draft, true); // the user asked for a new project
 		if (!result.ok) return result;
 		this.commitSavedDraft(id, draft);
