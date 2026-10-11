@@ -222,3 +222,39 @@ def test_a_stale_cached_manifest_is_not_served(tmp_path: Path) -> None:
 
         assert body["layers"] == []
         assert body["has_data"] is False
+
+
+@pytest.mark.e2e
+def test_layer_names_follow_the_request_language(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ghsci.settings.deployment import DeploymentConfig, I18nSettings
+
+    monkeypatch.setattr(
+        "ghsci.api.vocabulary._translations",
+        lambda tag: {"layer.grid_cell": "Población"} if tag == "es" else {},
+    )
+    with _seeded(tmp_path) as (client, backend, pid):
+        client.app.state.deployment = DeploymentConfig(  # type: ignore[attr-defined]
+            i18n=I18nSettings(preview_languages=["es"])
+        )
+        version = _publish_prior_build(client, backend, pid)
+        backend.project_layers_manifest.put(
+            project_id=pid,
+            version=version,
+            manifest_json=_materialized_blob(pid, version),
+        )
+        open_running_data_preparation(client.app.state.control_plane, pid)  # type: ignore[attr-defined]
+
+        spanish = client.get(
+            f"/api/v1/projects/{pid}/layers", headers={"Accept-Language": "es"}
+        )
+        english = client.get(f"/api/v1/projects/{pid}/layers")
+        cached = backend.project_layers_manifest.get(pid)
+
+    assert [layer["name"] for layer in spanish.json()["layers"]] == ["Población"]
+    assert spanish.headers["content-language"] == "es"
+    assert [layer["name"] for layer in english.json()["layers"]] == ["Population"]
+    # The materialized manifest is shared by every reader, so it stays English.
+    assert cached is not None
+    assert [layer["name"] for layer in cached["layers"]] == ["Population"]

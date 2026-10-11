@@ -318,7 +318,7 @@ choice on the first visit. The build inlines `languages.json` and refuses one
 that disagrees with `project.inlang/settings.json`. Every API request carries
 `Accept-Language` with the app's language.
 
-**Keeping the catalogue whole.** Three checks, all in CI:
+**Keeping the catalogue whole.** Four checks, all in CI:
 
 - **No new hard-coded text.** `eslint-rules/no-raw-text.js` flags words written
   straight into a template or into a shown attribute (`title`, `aria-label`,
@@ -335,6 +335,11 @@ that disagrees with `project.inlang/settings.json`. Every API request carries
   `messages/<tag>.review.json` (`approved` or `draft`; no entry is a draft).
   A language may be `beta` with 80% of the English messages approved and
   `stable` with all of them. Drafts, including machine translations, never count.
+- **The API's own words** (indicator names, units, topics, layer names, a few
+  error details) translate by key in `src/ghsci/i18n/app/<tag>.json`, reviewed
+  the same way in `app/<tag>.review.json`; English stays in the Python code that
+  owns it. `tests/unit/test_app_vocabulary.py` checks their keys, placeholders
+  and the declared status.
 
 Domain terms and their approved translations are kept in
 `src/ghsci/i18n/glossary.csv`, shared with the report; the Spanish column is

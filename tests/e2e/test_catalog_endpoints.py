@@ -147,3 +147,95 @@ def test_languages_offer_previews_only_where_the_deployment_lists_them(
         "status": "preview",
     }
     assert default.headers["etag"] != preview.headers["etag"]
+
+
+@pytest.mark.e2e
+def test_english_catalogues_are_unchanged_byte_for_byte(client: TestClient) -> None:
+    from ghsci._hashing import canonical_blob
+    from ghsci.catalog import enums_payload
+    from ghsci.indicators.metrics import PublishedMetricsResponse, published_metrics
+
+    # Spanish is a preview language this deployment does not offer.
+    metrics = client.get("/api/v1/catalog/metrics", headers={"Accept-Language": "es"})
+    enums = client.get("/api/v1/catalog/enums?lang=es")
+
+    assert metrics.content == canonical_blob(
+        PublishedMetricsResponse(items=published_metrics()).model_dump(mode="json")
+    )
+    assert enums.content == canonical_blob(enums_payload().model_dump(mode="json"))
+    assert metrics.headers["content-language"] == "en"
+    assert "Accept-Language" in metrics.headers["vary"]
+
+
+@pytest.mark.e2e
+def test_catalogues_answer_in_the_request_language(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ghsci.settings.deployment import DeploymentConfig, I18nSettings
+
+    monkeypatch.setattr(
+        "ghsci.api.vocabulary._translations",
+        lambda tag: (
+            {
+                # Reverses the English order of two access metrics.
+                "metric.sp_access_fresh_food_market_score.label": "Acceso a un mercado",
+                "metric.sp_access_convenience_score.label": "Tienda de conveniencia",
+                "metric.sp_access_fresh_food_market_score.grid_unit_label": "puntuación",
+                "topic.access": "Acceso a destinos",
+                "grain.region": "Toda la ciudad",
+            }
+            if tag == "es"
+            else {}
+        ),
+    )
+    with duckdb_backend(tmp_path) as backend:
+        app = create_app(backend)
+        app.state.deployment = DeploymentConfig(
+            i18n=I18nSettings(preview_languages=["es"])
+        )
+        client = TestClient(app)
+        english = client.get("/api/v1/catalog/metrics")
+        spanish = client.get(
+            "/api/v1/catalog/metrics", headers={"Accept-Language": "es-MX"}
+        )
+        revalidated = client.get(
+            "/api/v1/catalog/metrics",
+            headers={
+                "Accept-Language": "es-MX",
+                "If-None-Match": spanish.headers["etag"],
+            },
+        )
+        countries = client.get("/api/v1/catalog/enums?lang=es").json()["countries"]
+
+    assert spanish.headers["content-language"] == "es"
+    assert "Accept-Language" in spanish.headers["vary"]
+    assert spanish.headers["etag"] != english.headers["etag"]
+    assert revalidated.status_code == 304
+
+    keys = [item["key"] for item in spanish.json()["items"]]
+    english_keys = [item["key"] for item in english.json()["items"]]
+    fresh, convenience = (
+        "sp_access_fresh_food_market_score",
+        "sp_access_convenience_score",
+    )
+    assert english_keys.index(convenience) < english_keys.index(fresh)
+    assert keys.index(fresh) < keys.index(convenience)
+
+    access = next(i for i in spanish.json()["items"] if i["key"] == fresh)
+    assert access["label"] == "Acceso a un mercado"
+    assert access["topic_label"] == "Acceso a destinos"
+    assert (
+        access["summary"]
+        == next(i for i in english.json()["items"] if i["key"] == fresh)["summary"]
+    ), "an untranslated string reads in English"
+    grid, region = access["grains"]
+    assert grid["unit_label"] == "puntuación"
+    assert region["label"] == "Toda la ciudad"
+    assert region["unit_label"] == "% with access"
+
+    names = {c["code"]: c["name"] for c in countries}
+    assert names["ES"] == "España"
+    assert names["DE"] == "Alemania"
+    # Accents only break ties: Bélgica sorts before Belice, not after Bután.
+    order = [c["name"] for c in countries]
+    assert order.index("Bélgica") < order.index("Belice") < order.index("Bután")

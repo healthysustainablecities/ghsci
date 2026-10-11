@@ -1436,7 +1436,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get Enums */
+        /**
+         * Get Enums
+         * @description Country names in the request's language, from CLDR.
+         */
         get: operations["get_enums_api_v1_catalog_enums_get"];
         put?: never;
         post?: never;
@@ -1514,7 +1517,7 @@ export interface paths {
          *     what the pipeline computes.
          *
          *     Ordered by topic then label, so a client renders in array order and owns no
-         *     ranking table of its own.
+         *     ranking table of its own. Copy and order follow the request's language.
          */
         get: operations["list_metrics_api_v1_catalog_metrics_get"];
         put?: never;
@@ -6863,7 +6866,10 @@ export interface operations {
     };
     get_enums_api_v1_catalog_enums_get: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Answer in this language (BCP 47) instead of the user's saved one or Accept-Language. */
+                lang?: string | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -6877,6 +6883,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -6923,7 +6938,10 @@ export interface operations {
     };
     list_metrics_api_v1_catalog_metrics_get: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Answer in this language (BCP 47) instead of the user's saved one or Accept-Language. */
+                lang?: string | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -6937,6 +6955,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PublishedMetricsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -7468,6 +7495,8 @@ export interface operations {
         parameters: {
             query?: {
                 scenario_id?: string | null;
+                /** @description Answer in this language (BCP 47) instead of the user's saved one or Accept-Language. */
+                lang?: string | null;
             };
             header?: never;
             path: {

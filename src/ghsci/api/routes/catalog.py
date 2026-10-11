@@ -18,9 +18,9 @@ from fastapi import APIRouter, Query, Request, Response
 from pydantic import BaseModel
 
 from ghsci.api.etag import etagged_json
+from ghsci.api.vocabulary import LocaleDep, localized_countries, localized_metrics
 from ghsci.catalog import (
     DatasetPreset,
-    EnumsPayload,
     LoaderEntry,
     enums_payload,
     loader_registry,
@@ -38,8 +38,10 @@ router = APIRouter(prefix="/api/v1/catalog", tags=["catalog"])
 _CACHE_CONTROL = "public, max-age=300, must-revalidate"
 
 
-def _etagged(payload: Any, request: Request) -> Response:
-    return etagged_json(payload, request, cache_control=_CACHE_CONTROL)
+def _etagged(payload: Any, request: Request, language: str | None = None) -> Response:
+    return etagged_json(
+        payload, request, cache_control=_CACHE_CONTROL, language=language
+    )
 
 
 @router.get("/presets")
@@ -60,9 +62,11 @@ def list_loaders(request: Request) -> Response:
 
 
 @router.get("/enums")
-def get_enums(request: Request) -> Response:
-    payload: EnumsPayload = enums_payload()
-    return _etagged(payload.model_dump(mode="json"), request)
+def get_enums(request: Request, locale: LocaleDep) -> Response:
+    """Country names in the request's language, from CLDR."""
+    payload = enums_payload().model_dump(mode="json")
+    payload["countries"] = localized_countries(payload["countries"], locale)
+    return _etagged(payload, request, locale)
 
 
 class UiLanguageEntry(BaseModel):
@@ -116,7 +120,7 @@ def list_grids(request: Request) -> Response:
 
 
 @router.get("/metrics", responses={200: {"model": PublishedMetricsResponse}})
-def list_metrics(request: Request) -> Response:
+def list_metrics(request: Request, locale: LocaleDep) -> Response:
     """The **portal metric catalog** — one entry per conceptual indicator, carrying
     the copy a reader needs (label, one-line summary, unit phrase, topic) and the
     grains it is published at.
@@ -129,11 +133,13 @@ def list_metrics(request: Request) -> Response:
     what the pipeline computes.
 
     Ordered by topic then label, so a client renders in array order and owns no
-    ranking table of its own."""
+    ranking table of its own. Copy and order follow the request's language."""
     from ghsci.indicators.metrics import published_metrics
 
-    payload = PublishedMetricsResponse(items=published_metrics())
-    return _etagged(payload.model_dump(mode="json"), request)
+    payload = PublishedMetricsResponse(
+        items=localized_metrics(published_metrics(), locale)
+    )
+    return _etagged(payload.model_dump(mode="json"), request, locale)
 
 
 @router.get("/gtfs-feeds")
