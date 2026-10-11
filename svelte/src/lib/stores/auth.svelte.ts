@@ -99,6 +99,19 @@ class AuthStore {
 		adoptAccountLanguage(user.ui_language);
 	}
 
+	/** Save the app language on the account (null: follow the browser). False
+	 *  when the server refused it or could not be reached. */
+	async saveLanguage(tag: string | null): Promise<boolean> {
+		try {
+			const { error } = await api.PATCH('/api/v1/auth/me/preferences', {
+				body: { ui_language: tag }
+			});
+			return !error;
+		} catch {
+			return false;
+		}
+	}
+
 	/** Local sign-out state; the cookie is cleared by the server on
 	 *  `POST /auth/logout`. */
 	clear(): void {

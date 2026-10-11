@@ -259,6 +259,17 @@ export function catalogEnumsQuery() {
 	}));
 }
 
+/** The app languages this deployment offers, base language first — fixed per
+ *  release and deployment, so cache them long. */
+export function catalogLanguagesQuery() {
+	return createQuery(() => ({
+		queryKey: queryKeys.catalogLanguages(),
+		enabled: browser,
+		staleTime: 60 * 60_000,
+		queryFn: async () => unwrap(await api.GET('/api/v1/catalog/languages'))
+	}));
+}
+
 /** The registered canonical lattices (the aggregation resolution ladder) —
  *  the registry is the single source of truth, so the Aggregation editor's
  *  resolution selector renders from this rather than hardcoding grains.

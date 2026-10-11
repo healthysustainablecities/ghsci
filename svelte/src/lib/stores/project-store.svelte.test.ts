@@ -6,6 +6,12 @@ const { put, get } = vi.hoisted(() => ({ put: vi.fn(), get: vi.fn() }));
 vi.mock('#lib/api/client.js', () => ({
 	api: { PUT: put, GET: get, POST: vi.fn() }
 }));
+// The app's language, which a new project's report starts in.
+const locale = vi.hoisted(() => ({ current: 'en' }));
+vi.mock('#lib/paraglide/runtime.js', async (importOriginal) => ({
+	...(await importOriginal<typeof import('#lib/paraglide/runtime.js')>()),
+	getLocale: () => locale.current
+}));
 
 import { flushSync } from 'svelte';
 import { expectConsoleOutput } from '#lib/test/consoleGuard.js';
@@ -127,6 +133,22 @@ describe('ProjectStore autosave resilience', () => {
 		const { defaultProjectDraft } = await import('#lib/stores/project/defaults.js');
 		expect(defaultProjectDraft().aggregation).toBeUndefined();
 		expect(defaultProjectDraft().methodology).toBeUndefined();
+	});
+
+	it("create() starts the report in its creator's language", async () => {
+		put.mockResolvedValue({ error: undefined, response: { status: 200 } });
+
+		await projectStore.create('In English');
+		// English is the backend's default report language: nothing to record.
+		expect(put.mock.calls[0][1].body.reporting).toBeUndefined();
+
+		locale.current = 'es';
+		try {
+			await projectStore.create('En español');
+		} finally {
+			locale.current = 'en';
+		}
+		expect(put.mock.calls[1][1].body.reporting).toEqual({ languages: { es: {} } });
 	});
 
 	it('projectCodenameFrom normalizes names into the required underscore format', () => {

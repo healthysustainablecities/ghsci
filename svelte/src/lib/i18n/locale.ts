@@ -13,7 +13,12 @@
 // browser" would stop following it. Only an explicit choice is saved.
 //
 // Registered from `hooks.client.ts`, before anything renders a message.
-import { defineCustomClientStrategy, getLocale, locales } from '#lib/paraglide/runtime.js';
+import {
+	baseLocale,
+	defineCustomClientStrategy,
+	getLocale,
+	locales
+} from '#lib/paraglide/runtime.js';
 
 /** This device's copy of the user's choice; absent means "follow the browser".
  *  Device-level, so it survives sign-out like the theme. */
@@ -59,7 +64,8 @@ function candidates(tag: string): string[] {
 		: [tag, `${language}-${script}`];
 }
 
-function storedChoice(): string | undefined {
+/** This device's choice, or undefined when it follows the browser. */
+export function storedChoice(): string | undefined {
 	try {
 		const tag = localStorage.getItem(CHOICE_KEY);
 		return tag && (locales as readonly string[]).includes(tag) ? tag : undefined;
@@ -81,13 +87,30 @@ export function adoptAccountLanguage(tag: string | null | undefined): void {
 	if (getLocale() !== tag) location.reload();
 }
 
+/** The language "follow the browser" gives on this device now. */
+export function browserLanguage(): string {
+	return matchBrowserLanguage(navigator.languages, RELEASED) ?? baseLocale;
+}
+
+/** Make `tag` this device's language (null: follow the browser) and reload into
+ *  it. The account is the caller's to save first (`authStore.saveLanguage`). */
+export function chooseLanguage(tag: string | null): void {
+	try {
+		if (tag) localStorage.setItem(CHOICE_KEY, tag);
+		else localStorage.removeItem(CHOICE_KEY);
+	} catch {
+		// Storage blocked: the account, when signed in, still carries the choice.
+	}
+	location.reload();
+}
+
 export function registerLocaleStrategies(): void {
 	defineCustomClientStrategy('custom-choice', {
 		getLocale: storedChoice,
 		setLocale: () => {}
 	});
 	defineCustomClientStrategy('custom-browser', {
-		getLocale: () => matchBrowserLanguage(navigator.languages, RELEASED),
+		getLocale: browserLanguage,
 		setLocale: () => {}
 	});
 }

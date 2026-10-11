@@ -18,6 +18,7 @@ export const queryKeys = {
 	templates: () => ['templates'] as const,
 	catalogEnums: () => ['catalog', 'enums'] as const,
 	catalogGrids: () => ['catalog', 'grids'] as const,
+	catalogLanguages: () => ['catalog', 'languages'] as const,
 	catalogMetrics: () => ['catalog', 'metrics'] as const,
 	uploadProfiles: () => ['upload-profiles'] as const,
 	configSchema: () => ['config', 'schema'] as const,
