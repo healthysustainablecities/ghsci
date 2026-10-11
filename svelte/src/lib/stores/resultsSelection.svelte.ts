@@ -14,14 +14,6 @@ export class ResultsSelection {
 		this.selectedResultSetId = resultSetId;
 	}
 
-	/** Point the SAME selected metric at a new result_set id — a recompute mints a
-	 *  new id for an unchanged slug, and the values endpoint is keyed by id, so
-	 *  without this the page would keep showing the stale (old) result set. */
-	refreshResultSetId(resultSetId: string): void {
-		if (this.selectedResultSetId === resultSetId) return;
-		this.selectedResultSetId = resultSetId;
-	}
-
 	/** Reset everything (e.g. on project change). */
 	clear(): void {
 		this.selectedSlug = null;
