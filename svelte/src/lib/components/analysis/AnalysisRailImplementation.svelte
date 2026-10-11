@@ -39,20 +39,18 @@
 
 	const open = $derived(analysisPanels.railOpen);
 	const panels = $derived(analysisPanelRegistry.filter((panel) => panel.isAvailable(workspace)));
+	// The chosen tool, or the first one on offer while it is not. Shown, never
+	// saved: a run withdraws tools for a while (data preparation leaves only
+	// Download), and saving the stand-in would replace the reader's choice for good.
 	const activePanel = $derived(
 		panels.find((panel) => panel.id === analysisPanels.activePanelId) ?? panels[0] ?? null
 	);
-	$effect(() => {
-		if (panels.length && !panels.some((panel) => panel.id === analysisPanels.activePanelId)) {
-			analysisPanels.setActivePanel(panels[0].id);
-		}
-	});
 
 	// The tab IS the toggle: re-clicking the open tool closes the panel, any other
 	// tool switches to it and opens. `reveal` writes both fields at once so the
 	// two can never half-apply.
 	function selectTool(id: string): void {
-		if (open && id === analysisPanels.activePanelId) analysisPanels.setRailOpen(false);
+		if (open && id === activePanel?.id) analysisPanels.setRailOpen(false);
 		else analysisPanels.reveal(id);
 	}
 

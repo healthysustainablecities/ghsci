@@ -119,11 +119,19 @@ export function createAnalysisResultsController(
 
 	$effect(() => {
 		if (!selectedItem) {
-			selectFamily(metrics[0]?.key ?? null);
+			// Data preparation withdraws every metric while it re-publishes. The
+			// reader's pick is kept, so the same metric repaints when they return.
+			if (metrics.length) selectFamily(metrics[0].key);
+			else {
+				selection.clear();
+				heldFrame.reset();
+			}
 			return;
 		}
+		// A recompute mints a new id for an unchanged slug, and the values endpoint
+		// is keyed by id; after a withdrawal the slug is gone from the selection too.
 		if (selectedItem.result_set_id !== selection.selectedResultSetId) {
-			selection.refreshResultSetId(selectedItem.result_set_id);
+			selection.selectMetric(selectedItem.slug, selectedItem.result_set_id);
 		}
 	});
 
