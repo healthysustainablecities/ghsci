@@ -3007,7 +3007,33 @@
           "catalog"
         ],
         "summary": "Get Enums",
+        "description": "Country names in the request's language, from CLDR.",
         "operationId": "get_enums_api_v1_catalog_enums_get",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "lang",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Answer in this language (BCP 47) instead of the user's saved one or Accept-Language.",
+              "title": "Lang"
+            },
+            "description": "Answer in this language (BCP 47) instead of the user's saved one or Accept-Language."
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -3016,13 +3042,18 @@
                 "schema": {}
               }
             }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
           }
-        },
-        "security": [
-          {
-            "APIKeyCookie": []
-          }
-        ]
+        }
       }
     },
     "/api/v1/catalog/languages": {
@@ -3083,8 +3114,33 @@
           "catalog"
         ],
         "summary": "List Metrics",
-        "description": "The **portal metric catalog** \u2014 one entry per conceptual indicator, carrying\nthe copy a reader needs (label, one-line summary, unit phrase, topic) and the\ngrains it is published at.\n\nDeliberately narrower than the registry. Each entry is a metric *family* reduced\nto the grains the portal exposes: ``grid_cell`` paints the choropleth,\n``region`` is the city figure. ``sample_point`` is a compute intermediate and is\nabsent, as are the families that exist only at that grain \u2014 the distance\nproducers. Every indicator still runs; this is what the portal *indexes*, not\nwhat the pipeline computes.\n\nOrdered by topic then label, so a client renders in array order and owns no\nranking table of its own.",
+        "description": "The **portal metric catalog** \u2014 one entry per conceptual indicator, carrying\nthe copy a reader needs (label, one-line summary, unit phrase, topic) and the\ngrains it is published at.\n\nDeliberately narrower than the registry. Each entry is a metric *family* reduced\nto the grains the portal exposes: ``grid_cell`` paints the choropleth,\n``region`` is the city figure. ``sample_point`` is a compute intermediate and is\nabsent, as are the families that exist only at that grain \u2014 the distance\nproducers. Every indicator still runs; this is what the portal *indexes*, not\nwhat the pipeline computes.\n\nOrdered by topic then label, so a client renders in array order and owns no\nranking table of its own. Copy and order follow the request's language.",
         "operationId": "list_metrics_api_v1_catalog_metrics_get",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "lang",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Answer in this language (BCP 47) instead of the user's saved one or Accept-Language.",
+              "title": "Lang"
+            },
+            "description": "Answer in this language (BCP 47) instead of the user's saved one or Accept-Language."
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -3095,13 +3151,18 @@
                 }
               }
             }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
           }
-        },
-        "security": [
-          {
-            "APIKeyCookie": []
-          }
-        ]
+        }
       }
     },
     "/api/v1/catalog/gtfs-feeds": {
@@ -4061,6 +4122,24 @@
               ],
               "title": "Scenario Id"
             }
+          },
+          {
+            "name": "lang",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Answer in this language (BCP 47) instead of the user's saved one or Accept-Language.",
+              "title": "Lang"
+            },
+            "description": "Answer in this language (BCP 47) instead of the user's saved one or Accept-Language."
           }
         ],
         "responses": {

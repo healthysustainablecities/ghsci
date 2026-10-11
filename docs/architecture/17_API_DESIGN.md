@@ -172,7 +172,7 @@ All error responses use **`application/problem+json`** with the RFC 9457 shape:
 | `detail` | yes | Human-readable detail of *this* occurrence. |
 | `instance` | optional | URI of the resource where the problem occurred. |
 | `code` | yes (extension) | Stable machine-readable code. Maps 1:1 to typed Python error classes. |
-| `context` | optional (extension) | Extra structured info (typed per error code). |
+| `context` | optional (extension) | Extra structured info (typed per error code). A static `detail` may name these values as `{placeholders}`, so a translated detail places the same values. |
 | `trace_id` | yes (extension) | W3C trace ID — the same value carried in the `traceparent` response header. Enables one-query log lookups. |
 | `request_id` | yes (extension) | Per-request UUID — same as the `X-Request-ID` response header. Human-friendly. |
 | `documentation_url` | optional (extension) | Stable URL to the documentation for this error code (mirrors `type`; convenience for clients that don't dereference URIs). |
@@ -287,6 +287,8 @@ Cache-Control directives per endpoint class:
 | Health / ready | `no-cache` |
 
 `Vary` headers reflect content negotiation: `Vary: Accept, Accept-Encoding, Accept-Language` on negotiable endpoints.
+
+**Language.** The responses that carry reader copy (`/catalog/metrics`, the country names in `/catalog/enums`, a project's layers manifest) answer in the request's language: an explicit `?lang`, then the signed-in user's saved language, then `Accept-Language`, then English, always among the languages the deployment offers (`ghsci.api.vocabulary`). They send `Content-Language` and `Vary: Accept-Language`, and their ETag differs per language. English stays in the Python code that owns it; another language translates it by key in `src/ghsci/i18n/app/<tag>.json`, and a key missing there reads in English. Country names come from CLDR.
 
 Repository-port reads should expose an `etag` / `last_modified` property so the API layer can populate the headers without re-hashing on every request. For long-format result sets, the etag is the `result_set_id` + completion timestamp.
 
@@ -781,12 +783,12 @@ All read-only. ETag + `Cache-Control: public, max-age=300, must-revalidate` (cat
 | `GET` | `/api/v1/catalog/indicators/{slug}` | Full `IndicatorDefinition` incl. typed inputs, parameter JSON Schema, materializations, dependencies | **planned** | Would alias `/api/v1/indicators/{slug}`. |
 | `GET` | `/api/v1/catalog/loaders` | List of `LoaderSpec` (filterable by `family`, `provider`) | **live** | |
 | `GET` | `/api/v1/catalog/languages` | The app languages a user can choose: tag, own name, direction, status (`stable`, `beta`, `preview`) | **live** | `ghsci.i18n.languages`; preview languages only where `i18n.preview_languages` lists them. |
-| `GET` | `/api/v1/catalog/metrics` | List of `MetricFamily` — one conceptual metric across its spatial grains (sample_point / grid_cell / region), each with a preferred display grain | **live** | Consumption view of the `_rollups` model; backs the results explorer's family-picker + grain selector. |
+| `GET` | `/api/v1/catalog/metrics` | List of `MetricFamily` — one conceptual metric across its spatial grains (sample_point / grid_cell / region), each with a preferred display grain | **live** | Consumption view of the `_rollups` model; backs the results explorer's family-picker + grain selector. Copy and order in the request's language. |
 | `GET` | `/api/v1/catalog/reports` | List of `ReportSpec` | **planned** | Would alias `/api/v1/reports`. |
 | `GET` | `/api/v1/catalog/feature-types` | List of registered `feature_type` slugs with `parent_type_slug` | **planned** | Would alias `/api/v1/feature-types`. |
 | `GET` | `/api/v1/catalog/data-sources` | List of registered `data_source` providers (incl. bundled reference benchmarks) | **planned** | Would alias `/api/v1/data-sources`. |
 | `GET` | `/api/v1/catalog/presets` | Catalog-shipped dataset presets (full schema in [`04_CONFIGURATION_MANAGEMENT.md`](04_CONFIGURATION_MANAGEMENT.md)). | **live** | |
-| `GET` | `/api/v1/catalog/enums` | **live** | Single endpoint returning all static-lookup vocabularies: `relationship_kinds`, `value_types`, `quality_flags`, `update_frequencies`, `languages`, `countries`, `crs`. Replaces the per-vocabulary endpoints to keep the frontend's catalog-bootstrap to one round-trip. |
+| `GET` | `/api/v1/catalog/enums` | **live** | Single endpoint returning all static-lookup vocabularies: `relationship_kinds`, `value_types`, `quality_flags`, `update_frequencies`, `languages`, `countries`, `crs`. Replaces the per-vocabulary endpoints to keep the frontend's catalog-bootstrap to one round-trip. Country names and their order in the request's language. |
 | `GET` | `/api/v1/catalog/gtfs-feeds` | **live** | GTFS feeds whose coverage intersects the AOI (`?bbox=west,south,east,north&provider=…`), from an aggregator (`mobilitydatabase` keyless; `transitland` needs an API key). Read-only discovery for the settings feed selector. |
 
 ### Artifacts and downloads
@@ -827,7 +829,7 @@ a readiness failure would kill a healthy API in the middle of an analysis.
 | Rate limiting / quotas | Headers emitted with permissive sentinels; **no enforcement**. | Per-tenant token-bucket via middleware; `429 Too Many Requests` with `Retry-After`. |
 | Webhooks | None. | Outbound notifications on run state changes; HMAC-SHA256-signed delivery; replay-protection via timestamp + nonce; configurable subscriptions per project. |
 | GraphQL / gRPC | Considered and rejected — REST + OpenAPI generates better SDKs for our consumers (frontend TS, notebooks, scripts). | Re-evaluate only if the SDK pattern proves insufficient for a real third-party integration that needs ad-hoc field selection. |
-| Multi-language i18n in error `title` / `detail` | English only. | Localized via `Accept-Language`; coordinated with report l10n catalogs from `13_REPORTS.md`. |
+| Multi-language i18n in error `title` / `detail` | In the request's language where `src/ghsci/i18n/app/<tag>.json` translates the code (`invalid_credentials`, `rate_limited`, `payload_too_large` so far), with `Content-Language`; English otherwise. `code` and `context` are the contract; logs stay English. | Every code a reader sees translated. |
 | Compound filter operators (`filter[field][operator]=value`) | Flat-equals + named range params. | Full operator syntax (`in`, `nin`, `gte`, `lte`, `like`, `not_null`). |
 | Field projection (`?fields=…` for sparse responses) | Not supported. | Add when payload sizes become a concern. |
 | Batch operations (`POST /batch` multiplexing) | Not supported — each operation is its own request. | Add when a real client need emerges (probably never; SDK-side batching covers most cases). |

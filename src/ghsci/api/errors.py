@@ -22,6 +22,8 @@ from ghsci.api.pagination import (
     InvalidCursorError,
     UnsupportedCursorVersionError,
 )
+from ghsci.api.vocabulary import request_locale, translate
+from ghsci.i18n import BASE_LOCALE
 from ghsci.settings.serialization import YamlParseError
 from ghsci.storage.errors import (
     NotFoundError,
@@ -53,7 +55,9 @@ class ProblemError(Exception):
     problem_code: ClassVar[str]
     problem_title: ClassVar[str]
     problem_detail: ClassVar[str | None] = None
-    """Static detail; ``None`` falls back to ``str(self)`` (the exception message)."""
+    """Static detail; ``None`` falls back to ``str(self)`` (the exception message).
+    ``{name}`` placeholders are filled from :meth:`problem_context`, so a
+    translation (``ghsci.api.vocabulary``) can place the same values."""
 
     def problem_context(self) -> dict[str, Any] | None:
         """Per-instance ``context`` object for the problem body (default: none)."""
@@ -459,12 +463,13 @@ class PayloadTooLargeError(ProblemError):
     http_status = 413
     problem_code = "payload_too_large"
     problem_title = "Payload Too Large"
+    problem_detail: ClassVar[str] = (
+        "upload exceeds the {max_bytes}-byte limit for this file type"
+    )
 
     def __init__(self, max_bytes: int) -> None:
         self.max_bytes = max_bytes
-        super().__init__(
-            f"upload exceeds the {max_bytes}-byte limit for this file type"
-        )
+        super().__init__(self.problem_detail.format(max_bytes=max_bytes))
 
     def problem_context(self) -> dict[str, Any] | None:
         return {"max_bytes": self.max_bytes}
@@ -600,16 +605,35 @@ def _problem(
 async def problem_error_handler(request: Request, exc: Exception) -> JSONResponse:
     """One handler for every :class:`ProblemError` subclass — registered against
     the base, so Starlette dispatches each subclass here by MRO. The exception
-    carries its own HTTP mapping (status / code / title / optional context)."""
+    carries its own HTTP mapping (status / code / title / optional context).
+
+    ``title`` and a static ``detail`` are served in the request's language where
+    a catalogue translates them (``ghsci.api.vocabulary``); ``code`` and
+    ``context`` stay the contract, and logs stay English."""
     assert isinstance(exc, ProblemError)
+    code = exc.problem_code
+    context = exc.problem_context()
+
+    def say(language: str) -> tuple[str, str]:
+        title = translate(language, f"error.{code}.title", exc.problem_title)
+        if exc.problem_detail is None:
+            return title, str(exc)
+        key = f"error.{code}.detail"
+        return title, translate(language, key, exc.problem_detail, context)
+
+    locale = request_locale(request, request.query_params.get("lang"))
+    title, detail = say(locale)
+    headers = exc.problem_headers() or {}
+    if (title, detail) != say(BASE_LOCALE):
+        headers = {**headers, "Content-Language": locale}
     return _problem(
         request,
         status=exc.http_status,
-        code=exc.problem_code,
-        title=exc.problem_title,
-        detail=exc.problem_detail if exc.problem_detail is not None else str(exc),
-        context=exc.problem_context(),
-        extra_headers=exc.problem_headers(),
+        code=code,
+        title=title,
+        detail=detail,
+        context=context,
+        extra_headers=headers or None,
     )
 
 

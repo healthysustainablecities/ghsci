@@ -1,0 +1,230 @@
+"""The words the API sends a reader, in the reader's language.
+
+English lives with the code that owns it: indicator copy in
+``ghsci.indicators._metric_labels``, layer names in ``layer_registry``, error
+details on the error classes. Another language translates them by key in
+``src/ghsci/i18n/app/<tag>.json`` (inlang message format, like the web app's
+messages); a key missing there reads in English, so English never needs a
+catalogue of its own. :func:`english` lists every key that can be translated.
+
+Each request is served in :func:`request_locale`: an explicit ``?lang``, then the
+signed-in user's saved language, then ``Accept-Language``, then English, always
+among the languages this deployment offers. The web app sends its own language in
+``Accept-Language`` on every request, and that is the saved one once signed in, so
+a response varies on that header alone.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import unicodedata
+from collections.abc import Mapping
+from functools import cache
+from importlib import resources
+from typing import TYPE_CHECKING, Annotated, Any
+
+from babel import Locale
+from fastapi import Depends, Query, Request
+
+from ghsci.i18n import BASE_LOCALE, fallback_chain
+from ghsci.i18n.languages import negotiate, offered
+
+if TYPE_CHECKING:
+    from ghsci.indicators.metrics import PublishedGrain, PublishedMetric
+
+_PLACEHOLDER = re.compile(r"\{(\w+)\}")
+
+
+def request_locale(request: Request, lang: str | None = None) -> str:
+    """The offered language this request is served in (see the module doc).
+    Never raises: error handlers call it too."""
+    app = request.scope.get("app")
+    deployment = getattr(app.state, "deployment", None) if app is not None else None
+    previews = deployment.i18n.preview_languages if deployment is not None else []
+    tags = [language.tag for language in offered(previews)]
+    # Stashed by the route's session dependency, which runs before this one
+    # (``auth_dependencies.request_identity``, whose module imports this one's).
+    identity = getattr(request.state, "identity", None)
+    saved = identity.user.ui_language if identity is not None else None
+    for choice in (lang, saved, request.headers.get("accept-language")):
+        match = negotiate(choice, tags)
+        if match is not None:
+            return match
+    return BASE_LOCALE
+
+
+async def _locale(
+    request: Request,
+    lang: Annotated[
+        str | None,
+        Query(
+            description="Answer in this language (BCP 47) instead of the user's "
+            "saved one or Accept-Language."
+        ),
+    ] = None,
+) -> str:
+    return request_locale(request, lang)
+
+
+LocaleDep = Annotated[str, Depends(_locale)]
+
+
+@cache
+def _translations(tag: str) -> dict[str, str]:
+    path = resources.files("ghsci.i18n").joinpath("app", f"{tag}.json")
+    if not path.is_file():
+        return {}
+    messages: dict[str, str] = json.loads(path.read_text(encoding="utf-8"))
+    messages.pop("$schema", None)
+    return messages
+
+
+_chain = cache(fallback_chain)
+
+
+def translate(
+    locale: str, key: str, english: str, params: Mapping[str, Any] | None = None
+) -> str:
+    """``key`` in ``locale``, or ``english`` when no language on its CLDR chain
+    has it; ``{placeholders}`` filled from ``params``. An unknown placeholder
+    stays as written: this also runs inside error handlers, which must not fail."""
+    text = english
+    for tag in _chain(locale):
+        found = _translations(tag).get(key)
+        if found is not None:
+            text = found
+            break
+    values = params or {}
+    return _PLACEHOLDER.sub(lambda m: str(values.get(m[1], m[0])), text)
+
+
+@cache
+def english() -> dict[str, str]:
+    """Every key a catalogue may translate, with its English text."""
+    from ghsci.api.auth_errors import AuthRequiredProblem, RateLimitedProblem
+    from ghsci.api.errors import PayloadTooLargeError
+    from ghsci.api.layer_registry import LAYER_REGISTRY
+    from ghsci.indicators._metric_labels import (
+        BASIS_NOTES,
+        GRAIN_LABELS,
+        METRIC_LABELS,
+        TOPICS,
+    )
+
+    words: dict[str, str] = {}
+    for key, copy in METRIC_LABELS.items():
+        words[f"metric.{key}.label"] = copy.label
+        words[f"metric.{key}.summary"] = copy.summary
+        words[f"metric.{key}.unit_label"] = copy.unit_label
+        if copy.grid_unit_label:
+            words[f"metric.{key}.grid_unit_label"] = copy.grid_unit_label
+    words.update({f"topic.{key}": label for key, label in TOPICS})
+    words.update({f"grain.{key}": label for key, label in GRAIN_LABELS.items()})
+    words.update({f"basis.{key}": note for key, note in BASIS_NOTES.items()})
+    words.update(
+        {f"layer.{slug}": style.name for slug, style in LAYER_REGISTRY.items()}
+    )
+    # The errors a reader is shown in their language; the rest stay English.
+    for error in (AuthRequiredProblem, RateLimitedProblem, PayloadTooLargeError):
+        words[f"error.{error.problem_code}.title"] = error.problem_title
+        if error.problem_detail is not None:
+            words[f"error.{error.problem_code}.detail"] = error.problem_detail
+    return words
+
+
+def localized_metrics(
+    items: list[PublishedMetric], locale: str
+) -> list[PublishedMetric]:
+    """The portal metric catalogue in ``locale``, re-sorted by the translated
+    labels within each topic, as English is."""
+    if locale == BASE_LOCALE:
+        return items
+    from ghsci.indicators._metric_labels import BASIS_NOTES, METRIC_LABELS, TOPICS
+
+    basis_of = {note: kind for kind, note in BASIS_NOTES.items()}
+    topic_rank = {key: rank for rank, (key, _) in enumerate(TOPICS)}
+
+    def say(key: str, english_text: str) -> str:
+        return translate(locale, key, english_text)
+
+    def grain(metric: str, g: PublishedGrain) -> PublishedGrain:
+        unit = "unit_label"
+        if g.grain == "grid_cell" and METRIC_LABELS[metric].grid_unit_label:
+            unit = "grid_unit_label"
+        return g.model_copy(
+            update={
+                "label": say(f"grain.{g.grain}", g.label),
+                "unit_label": say(f"metric.{metric}.{unit}", g.unit_label),
+                "basis_note": say(f"basis.{basis_of[g.basis_note]}", g.basis_note),
+            }
+        )
+
+    translated = [
+        m.model_copy(
+            update={
+                "label": say(f"metric.{m.key}.label", m.label),
+                "summary": say(f"metric.{m.key}.summary", m.summary),
+                "unit_label": say(f"metric.{m.key}.unit_label", m.unit_label),
+                "topic_label": say(
+                    f"topic.{METRIC_LABELS[m.key].topic}", m.topic_label
+                ),
+                "grains": [grain(m.key, g) for g in m.grains],
+            }
+        )
+        for m in items
+    ]
+    return sorted(
+        translated,
+        key=lambda m: (topic_rank[METRIC_LABELS[m.key].topic], _collation_key(m.label)),
+    )
+
+
+def localized_layer_names(
+    layers: list[dict[str, Any]], locale: str
+) -> list[dict[str, Any]]:
+    """Manifest layer entries with their ``name`` in ``locale``."""
+    if locale == BASE_LOCALE:
+        return layers
+    return [
+        {
+            **layer,
+            "name": translate(locale, f"layer.{layer['type_slug']}", layer["name"]),
+        }
+        for layer in layers
+    ]
+
+
+def localized_countries(
+    countries: list[dict[str, Any]], locale: str
+) -> list[dict[str, Any]]:
+    """``/catalog/enums`` countries named and sorted for ``locale``, from CLDR."""
+    if locale == BASE_LOCALE:
+        return countries
+    names = Locale.parse(locale, sep="-").territories
+    named = [{**c, "name": names.get(c["code"], c["name"])} for c in countries]
+    return sorted(named, key=lambda c: _collation_key(c["name"]))
+
+
+def _collation_key(text: str) -> tuple[str, str]:
+    """Letters first, then accents and case, as CLDR's root collation orders
+    Latin text: "Åland" sorts with "Aland", not after "Zimbabwe".
+
+    ponytail: no per-language tailoring (Spanish puts ñ after n; here it sorts
+    with n) and other scripts sort by code point. ICU (PyICU) replaces this when
+    a language needs its own order."""
+    letters = "".join(
+        c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c)
+    )
+    return letters.casefold(), text
+
+
+__all__ = [
+    "LocaleDep",
+    "english",
+    "localized_countries",
+    "localized_layer_names",
+    "localized_metrics",
+    "request_locale",
+    "translate",
+]

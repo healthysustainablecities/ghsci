@@ -45,6 +45,7 @@ from ghsci.api.project_db import (
     open_project_backend_or_404,
     project_db_locked,
 )
+from ghsci.api.vocabulary import LocaleDep, localized_layer_names
 from ghsci.launch.run_launcher import resolve_paths
 from ghsci.spatial.pmtiles import REVISION_RE, archive_name, published_archives
 from ghsci.storage.errors import NotFoundError
@@ -162,8 +163,16 @@ def _analysis_data_state(
 async def get_layers_manifest(
     project_id: UUID,
     request: Request,
+    locale: LocaleDep,
     scenario_id: Annotated[UUID | None, Query()] = None,
 ) -> Response:
+    def respond(payload: dict[str, Any]) -> Response:
+        # Layer names in the reader's language; the cached manifest stays English.
+        payload["layers"] = localized_layer_names(payload["layers"], locale)
+        return etagged_json(
+            payload, request, cache_control=_LAYERS_CACHE_CONTROL, language=locale
+        )
+
     def _build() -> Response:
         backend = request.app.state.backend
         plane = getattr(request.app.state, "control_plane", None)
@@ -196,7 +205,7 @@ async def get_layers_manifest(
                     and _cache_shape_ok(cached)
                     and _cached_tile_coverage_ok(request, pid, built, cached)
                 ):
-                    return etagged_json(
+                    return respond(
                         {
                             **cached,
                             "has_data": True,
@@ -206,9 +215,7 @@ async def get_layers_manifest(
                             # A raw dict goes straight to JSON here — unlike the model
                             # construction below, it gets no pydantic serialization.
                             "last_run": last_run_payload.model_dump(mode="json"),
-                        },
-                        request,
-                        cache_control=_LAYERS_CACHE_CONTROL,
+                        }
                     )
             # No prior build (or no cached manifest for it): nothing to show yet.
             manifest = LayersManifestResponse(
@@ -221,11 +228,7 @@ async def get_layers_manifest(
                 data_state="running",
                 last_run=last_run_payload,
             )
-            return etagged_json(
-                manifest.model_dump(mode="json"),
-                request,
-                cache_control=_LAYERS_CACHE_CONTROL,
-            )
+            return respond(manifest.model_dump(mode="json"))
 
         # No rebuild in flight. An indicator/report phase may still hold the
         # project DB (compute_running). Freshness is lock-free (control plane).
@@ -267,9 +270,7 @@ async def get_layers_manifest(
                     "pipeline_running": False,
                     "compute_running": compute_running,
                 }
-                return etagged_json(
-                    payload, request, cache_control=_LAYERS_CACHE_CONTROL
-                )
+                return respond(payload)
             # Cache MISS — this forces the slow (~15-25s) per-project rebuild that
             # holds _GLOBAL_LOCK and slows every concurrent request. Log why, so a
             # perpetual miss (the manifest should serve from cache after the first
@@ -306,11 +307,7 @@ async def get_layers_manifest(
                 data_state=data_state,
                 last_run=last_run,
             )
-            return etagged_json(
-                manifest.model_dump(mode="json"),
-                request,
-                cache_control=_LAYERS_CACHE_CONTROL,
-            )
+            return respond(manifest.model_dump(mode="json"))
 
         # DB is readable (idle, or an in-process compute that shares the API connection
         # via MVCC) and the cache is stale/missing → build on demand, then backfill the
@@ -342,11 +339,7 @@ async def get_layers_manifest(
         # An in-process compute is readable (so we built here) but still in flight —
         # surface it so the UI's badge/notice match the cache-hit path.
         payload["compute_running"] = compute_running
-        return etagged_json(
-            payload,
-            request,
-            cache_control=_LAYERS_CACHE_CONTROL,
-        )
+        return respond(payload)
 
     return await get_db_gate(request).run(_build, label="layers:manifest")
 
