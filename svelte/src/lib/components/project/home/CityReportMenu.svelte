@@ -2,14 +2,28 @@
 	// The project's report, one PDF per language, from the city summary: the same
 	// published files the Analysis Download tool lists, to view in the browser's
 	// own PDF viewer (a new tab) or to save. Making or updating the report is a
-	// run, and runs start from Analysis.
+	// run, and runs start from Analysis. The viewer's own language comes first.
 	import { FileText } from '@lucide/svelte';
 	import type { WorkspaceReports } from '#lib/api/workspace.js';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
+	import { matchBrowserLanguage } from '#lib/i18n/locale.js';
 	import * as m from '#lib/paraglide/messages.js';
+	import { getLocale } from '#lib/paraglide/runtime.js';
 	import { languageName } from '#lib/utils.js';
 
 	let { reports }: { reports: WorkspaceReports } = $props();
+
+	const items = $derived.by(() => {
+		const all = reports.items ?? [];
+		const mine = matchBrowserLanguage(
+			[getLocale()],
+			all.map((report) => report.language)
+		);
+		return [
+			...all.filter((report) => report.language === mine),
+			...all.filter((report) => report.language !== mine)
+		];
+	});
 
 	function open(href: string, view: boolean): void {
 		const link = document.createElement('a');
@@ -44,7 +58,7 @@
 				<DropdownMenu.GroupHeading class="text-muted-foreground px-2 py-1 text-xs font-medium">
 					{view ? m.report_view() : m.report_download()}
 				</DropdownMenu.GroupHeading>
-				{#each reports.items ?? [] as report (report.report_id)}
+				{#each items as report (report.report_id)}
 					{@const language = languageName(report.language)}
 					<DropdownMenu.Item
 						onSelect={() => open(view ? report.view_url : report.download_url, view)}

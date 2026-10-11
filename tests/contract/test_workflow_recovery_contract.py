@@ -489,7 +489,7 @@ def test_a_phase_dying_mid_cancel_settles_cancelled(
 
 def test_the_periodic_sweep_repairs_a_stranded_ready_phase(
     plane: SqliteControlPlane,
-    reconciler: WorkflowReconciler,
+    engine: WorkflowExecutionEngine,
     project: str,
     started: list[str],
 ) -> None:
@@ -497,11 +497,23 @@ def test_the_periodic_sweep_repairs_a_stranded_ready_phase(
     never retry — the phase sat durably `ready` with no executor, the workflow
     reported running forever, and every new workflow request 409ed. The sweep
     now repairs it continuously; the engine's launched-set keeps it away from
-    phases this boot already handed to a launcher."""
+    phases this boot already handed to a launcher, and the grace keeps it away
+    from one another process launched a moment ago."""
+    from ghsci.workflow.recovery import STRANDED_READY_GRACE
+
+    clock = [NOW]
+    reconciler = WorkflowReconciler(
+        workflows=plane.workflow,
+        engine=engine,
+        boot_id=THIS_BOOT,
+        now=lambda: clock[0],
+    )
     workflow, phase, _task = _running_phase_with_task(plane, project)
     # Simulate the stranded state startup leaves behind on a lost claim.
     plane.workflow.reset_phase_for_resume(phase.id)
 
+    assert reconciler.periodically().relaunched_phases == 0
+    clock[0] += STRANDED_READY_GRACE
     report = reconciler.periodically()
 
     assert started == [DATA]
@@ -509,6 +521,63 @@ def test_the_periodic_sweep_repairs_a_stranded_ready_phase(
     workflow_row = plane.workflow.get_workflow(workflow.id)
     assert workflow_row is not None
     assert workflow_row.status == "running"
+
+
+def test_another_boots_sweep_never_relaunches_a_phase_it_just_launched(
+    plane: SqliteControlPlane, project: str
+) -> None:
+    """Two API processes on one control plane (observed 2026-10-11: a second
+    uvicorn beside a --reload one). Boot A promotes a phase and launches it;
+    until A's executor claims it (ready -> running, up to ~6 s) it sits
+    `ready`. Boot B's sweep used to read that as stranded — its launched-set
+    is per process — and launch it again: two dispatches of one phase, the
+    second dying on indicator_result_generation_pkey."""
+    clock = [NOW]
+    registry = build_default_registry(
+        data_preparation=_impl(), indicator_computation=_impl()
+    )
+    launched_by: dict[str, list[str]] = {"a": [], "b": []}
+
+    def engine_for(boot: str) -> WorkflowExecutionEngine:
+        return WorkflowExecutionEngine(
+            workflows=plane.workflow,
+            registry=registry,
+            launch=lambda request: launched_by[boot].append(request.phase.id),
+            boot_id=boot,
+            now=lambda: clock[0],
+        )
+
+    engine_a = engine_for("a")
+    sweep_b = WorkflowReconciler(
+        workflows=plane.workflow,
+        engine=engine_for("b"),
+        boot_id="b",
+        now=lambda: clock[0],
+    )
+    workflow, phase, _task = _running_phase_with_task(plane, project)
+    execute(
+        plane.workflow._con,  # noqa: SLF001
+        "UPDATE phase_runs SET status = 'pending' WHERE id = ?",
+        (phase.id,),
+    )
+    execute(
+        plane.workflow._con,  # noqa: SLF001
+        "UPDATE workflow_runs SET status = 'pending' WHERE id = ?",
+        (workflow.id,),
+    )
+
+    engine_a.advance(workflow.id)
+    assert launched_by["a"] == [phase.id]
+
+    # B's sweep runs every 2 s while A's executor is still starting.
+    for _ in range(5):
+        report = sweep_b.periodically()
+        assert report.relaunched_phases == 0
+        clock[0] += timedelta(seconds=2)
+    assert launched_by["b"] == []
+    stored = plane.workflow.get_phase(phase.id)
+    assert stored is not None
+    assert stored.relaunch_attempts == 0
 
 
 def test_relaunches_are_bounded_and_end_in_a_visible_failure(

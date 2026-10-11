@@ -51,7 +51,7 @@
   },
   "src/lib/components/aggregation/AggregationEditor.svelte": {
     "ghsci/no-raw-text": {
-      "count": 15
+      "count": 14
     }
   },
   "src/lib/components/analysis/AnalysisRail.svelte": {

@@ -58,3 +58,20 @@ test('an out-of-date report still downloads, and says where to update it', async
 		)
 		.toBeVisible();
 });
+
+test("the viewer's own language comes first", async () => {
+	// The app is in English here; the project listed Spanish first.
+	const screen = await render(CityReportMenu, {
+		reports: { status: 'available', items: [report('es'), report('en')] }
+	});
+	await screen.getByRole('button', { name: 'Report' }).click();
+	const view = screen.getByRole('group', { name: 'View' });
+	await expect.element(view.getByRole('menuitem', { name: 'Spanish' })).toBeVisible();
+	const order = (group: typeof view) =>
+		group
+			.getByRole('menuitem')
+			.elements()
+			.map((item) => item.textContent?.trim());
+	expect(order(view)).toEqual(['English', 'Spanish']);
+	expect(order(screen.getByRole('group', { name: 'Download' }))).toEqual(['English', 'Spanish']);
+});

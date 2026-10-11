@@ -1,6 +1,7 @@
 import type { Component } from 'svelte';
 import MapPreferences from './MapPreferences.svelte';
 import AppearancePreferences from './AppearancePreferences.svelte';
+import LanguagePreferences from './LanguagePreferences.svelte';
 
 type PreferenceGroup = {
 	id: string;
@@ -18,5 +19,10 @@ export const PREFERENCE_GROUPS: PreferenceGroup[] = [
 		id: 'appearance',
 		label: 'Appearance',
 		component: AppearancePreferences
+	},
+	{
+		id: 'language',
+		label: 'Language',
+		component: LanguagePreferences
 	}
 ];
