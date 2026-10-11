@@ -8,12 +8,14 @@ import Separator from './dropdown-menu-separator.svelte';
 // rather than wrapped in a file that would only forward props. A GroupHeading
 // inside a group names it (bits-ui wires `aria-labelledby`).
 const Root = DropdownMenuPrimitive.Root;
+const Group = DropdownMenuPrimitive.Group;
 const GroupHeading = DropdownMenuPrimitive.GroupHeading;
 const RadioGroup = DropdownMenuPrimitive.RadioGroup;
 const RadioItem = DropdownMenuPrimitive.RadioItem;
 
 export {
 	Root,
+	Group,
 	GroupHeading,
 	Trigger,
 	Content,

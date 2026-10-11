@@ -152,5 +152,9 @@
 	"region_draw_cancel": "Stop drawing",
 	"region_draw_hint_rectangle": "Click one corner on the map, then the opposite one.",
 	"region_draw_hint_polygon": "Click to place corners; click the first one again to close.",
-	"region_draw_done": "Drawn area applied."
+	"region_draw_done": "Drawn area applied.",
+	"report_view": "View",
+	"report_download": "Download",
+	"report_view_label": "View the report in {language}",
+	"report_download_label": "Download the report in {language}"
 }

@@ -91,6 +91,8 @@ class WorkspaceReportDescriptor(BaseModel):
     """BCP 47 tag of the report's language."""
     format: str
     download_url: str
+    view_url: str
+    """The same PDF, shown in the browser's own viewer rather than saved."""
     completed_at: datetime
 
 
@@ -392,16 +394,18 @@ def _reports(
         else None
     )
     tasks = control_plane.workflow.list_tasks(output.phase_run_id) if output else []
+
+    def url(report_run_id: str) -> str:
+        return f"/api/v1/projects/{project_id}/reports/{report_run_id}"
+
     items = [
         WorkspaceReportDescriptor(
             report_id=task.canonical_output_reference,
             name=TEMPLATE_NAME,
             language=task.node_ref.rsplit(".", 1)[-1],  # report.<template>.<tag>
             format="pdf",
-            download_url=(
-                f"/api/v1/projects/{project_id}/reports/"
-                f"{task.canonical_output_reference}"
-            ),
+            download_url=url(task.canonical_output_reference),
+            view_url=f"{url(task.canonical_output_reference)}?view=true",
             completed_at=task.completed_at,
         )
         for task in sorted(tasks, key=lambda t: t.node_ref)

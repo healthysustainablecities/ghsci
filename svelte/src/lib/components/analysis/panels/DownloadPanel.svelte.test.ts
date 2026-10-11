@@ -25,6 +25,7 @@ const report = (language: string) => ({
 	language,
 	format: 'pdf',
 	download_url: `/api/v1/projects/p1/reports/run-${language}`,
+	view_url: `/api/v1/projects/p1/reports/run-${language}?view=true`,
 	completed_at: '2026-10-10T12:00:00Z'
 });
 
@@ -60,7 +61,7 @@ test('nothing ticked, nothing to download', async () => {
 	await expect.element(screen.getByRole('button', { name: 'Download 0 layers' })).toBeDisabled();
 });
 
-test('the report is a download link per language', async () => {
+test('the report: per language, viewed in a new tab or downloaded', async () => {
 	const screen = await render(DownloadPanel, {
 		workspace: {
 			...workspace,
@@ -68,10 +69,18 @@ test('the report is a download link per language', async () => {
 		}
 	});
 
-	const english = screen.getByRole('link', { name: /English/ });
-	await expect.element(english).toHaveAttribute('href', '/api/v1/projects/p1/reports/run-en');
-	await expect.element(english).toHaveAttribute('download');
-	await expect.element(screen.getByRole('link', { name: /Spanish/ })).toBeVisible();
+	const view = screen.getByRole('link', { name: 'View the report in English' });
+	await expect
+		.element(view)
+		.toHaveAttribute('href', '/api/v1/projects/p1/reports/run-en?view=true');
+	await expect.element(view).toHaveAttribute('target', '_blank');
+	await expect.element(view).not.toHaveAttribute('download');
+	const download = screen.getByRole('link', { name: 'Download the report in English' });
+	await expect.element(download).toHaveAttribute('href', '/api/v1/projects/p1/reports/run-en');
+	await expect.element(download).toHaveAttribute('download');
+	await expect
+		.element(screen.getByRole('link', { name: 'View the report in Spanish' }))
+		.toBeVisible();
 	await expect
 		.element(screen.getByRole('button', { name: 'Update report' }))
 		.not.toBeInTheDocument();
@@ -83,7 +92,9 @@ test('an out-of-date report keeps its links and offers an update', async () => {
 		workspace: { ...workspace, reports: { status: 'stale', items: [report('en')] }, updateReport }
 	});
 
-	await expect.element(screen.getByRole('link', { name: /English/ })).toBeVisible();
+	await expect
+		.element(screen.getByRole('link', { name: 'Download the report in English' }))
+		.toBeVisible();
 	await expect.element(screen.getByText(/Out of date/)).toBeVisible();
 	await screen.getByRole('button', { name: 'Update report' }).click();
 	expect(updateReport).toHaveBeenCalledOnce();

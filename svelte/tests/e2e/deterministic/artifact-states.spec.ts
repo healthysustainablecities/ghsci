@@ -347,6 +347,7 @@ const REPORTS = {
 			language: 'en',
 			format: 'pdf',
 			download_url: `/api/v1/projects/${FIXTURE_PROJECT_ID}/reports/${REPORT_ID}`,
+			view_url: `/api/v1/projects/${FIXTURE_PROJECT_ID}/reports/${REPORT_ID}?view=true`,
 			completed_at: '2026-10-10T12:00:00Z'
 		}
 	]
@@ -359,13 +360,30 @@ test('the report downloads from the Download tool', async ({ page }) => {
 
 	const [download] = await Promise.all([
 		page.waitForEvent('download'),
-		page.getByRole('link', { name: /English/ }).click()
+		page.getByRole('link', { name: 'Download the report in English' }).click()
 	]);
 	// The browser downloads the report's own URL (its name and bytes are the API's,
 	// covered by tests/e2e/test_report_phase.py).
 	expect(new URL(download.url()).pathname).toBe(
 		`/api/v1/projects/${FIXTURE_PROJECT_ID}/reports/${REPORT_ID}`
 	);
+});
+
+test('the report opens in a new tab to read in the browser', async ({ page }) => {
+	await installArtifactFixture(page, { ...ARTIFACT_SCENARIOS.current, reports: REPORTS });
+	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/analysis`);
+	await page.getByRole('button', { name: 'Download' }).click();
+
+	const [tab] = await Promise.all([
+		page.waitForEvent('popup'),
+		page.getByRole('link', { name: 'View the report in English' }).click()
+	]);
+	// inline, so the browser's own PDF viewer shows it (tests/e2e/test_report_phase.py)
+	const opened = new URL(tab.url());
+	expect(`${opened.pathname}${opened.search}`).toBe(
+		`/api/v1/projects/${FIXTURE_PROJECT_ID}/reports/${REPORT_ID}?view=true`
+	);
+	await tab.close();
 });
 
 test('the report downloads from the Overview city summary', async ({ page }) => {
@@ -378,7 +396,7 @@ test('the report downloads from the Overview city summary', async ({ page }) => 
 
 	const [download] = await Promise.all([
 		page.waitForEvent('download'),
-		page.getByRole('menuitem', { name: /English/ }).click()
+		page.getByRole('group', { name: 'Download' }).getByRole('menuitem', { name: 'English' }).click()
 	]);
 	expect(new URL(download.url()).pathname).toBe(
 		`/api/v1/projects/${FIXTURE_PROJECT_ID}/reports/${REPORT_ID}`

@@ -9,26 +9,38 @@ const report = (language: string) => ({
 	language,
 	format: 'pdf',
 	download_url: `/api/v1/projects/p1/reports/r-${language}`,
+	view_url: `/api/v1/projects/p1/reports/r-${language}?view=true`,
 	completed_at: '2026-10-10T12:00:00Z'
 });
 
-test('one PDF per language, by its name, downloading its own URL', async () => {
+test('one PDF per language, to view in a new tab or to download', async () => {
 	const clicked: string[] = [];
 	vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
 		this: HTMLAnchorElement
 	) {
-		clicked.push(new URL(this.href).pathname);
+		const url = new URL(this.href);
+		clicked.push(`${url.pathname}${url.search} ${this.target || 'download'}`);
 	});
 	const reports: WorkspaceReports = { status: 'available', items: [report('en'), report('es')] };
 	const screen = await render(CityReportMenu, { reports });
 
 	await screen.getByRole('button', { name: 'Report' }).click();
-	await expect.element(screen.getByRole('menuitem', { name: /English/ })).toBeVisible();
-	await expect.element(screen.getByRole('menuitem', { name: /Spanish/ })).toBeVisible();
+	const view = screen.getByRole('group', { name: 'View' });
+	const download = screen.getByRole('group', { name: 'Download' });
+	await expect.element(view.getByRole('menuitem', { name: 'English' })).toBeVisible();
+	await expect.element(download.getByRole('menuitem', { name: 'Spanish' })).toBeVisible();
 	expect(screen.getByText(/Out of date/).query()).toBeNull();
 
-	await screen.getByRole('menuitem', { name: /Spanish/ }).click();
-	expect(clicked).toEqual(['/api/v1/projects/p1/reports/r-es']);
+	await view.getByRole('menuitem', { name: 'Spanish' }).click();
+	await screen.getByRole('button', { name: 'Report' }).click();
+	await screen
+		.getByRole('group', { name: 'Download' })
+		.getByRole('menuitem', { name: 'Spanish' })
+		.click();
+	expect(clicked).toEqual([
+		'/api/v1/projects/p1/reports/r-es?view=true _blank',
+		'/api/v1/projects/p1/reports/r-es download'
+	]);
 	vi.restoreAllMocks();
 });
 
@@ -40,5 +52,9 @@ test('an out-of-date report still downloads, and says where to update it', async
 	await expect
 		.element(screen.getByText('Out of date. Update it from Analysis › Download.'))
 		.toBeVisible();
-	await expect.element(screen.getByRole('menuitem', { name: /English/ })).toBeVisible();
+	await expect
+		.element(
+			screen.getByRole('group', { name: 'Download' }).getByRole('menuitem', { name: 'English' })
+		)
+		.toBeVisible();
 });
