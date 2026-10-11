@@ -577,6 +577,7 @@ export async function installArtifactFixture(
 								label: 'Access to fresh food',
 								summary: 'People with a fresh-food destination nearby.',
 								unit_label: '% with access',
+								topic: 'access',
 								topic_label: 'Access to destinations',
 								grains
 							},
@@ -587,6 +588,7 @@ export async function installArtifactFixture(
 											label: TRANSIT.name,
 											summary: TRANSIT.summary,
 											unit_label: '% with access',
+											topic: 'access',
 											topic_label: 'Access to destinations',
 											grains: [
 												{
@@ -603,6 +605,7 @@ export async function installArtifactFixture(
 											label: UNBAKED_METRIC.name,
 											summary: UNBAKED_METRIC.summary,
 											unit_label: '% with access',
+											topic: 'access',
 											topic_label: 'Access to destinations',
 											grains: [
 												{

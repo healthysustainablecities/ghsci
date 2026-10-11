@@ -34,7 +34,7 @@ export type AnalysisWorkspace = {
 	readonly indicatorProgress: { done: number; total: number } | null;
 	/** While indicators compute: the picker's topics, with how many metrics each
 	 *  will offer once the set publishes. Empty until the scheduled steps load. */
-	readonly upcomingTopics: { label: string; count: number }[];
+	readonly upcomingTopics: { topic: string; label: string; count: number }[];
 	selectFamily(key: string | null): void;
 
 	// --- input layers --------------------------------------------------------

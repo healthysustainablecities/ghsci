@@ -3,6 +3,7 @@
 // 25-city reference placed among those cities.
 import type { CityFigure } from '#lib/api/citySummary.js';
 import type { PublishedMetric } from '#lib/api/metrics.js';
+import { cityProfileFirst } from '#lib/components/indicators/families.js';
 
 type CityReference = NonNullable<CityFigure['reference']>;
 
@@ -39,7 +40,7 @@ export type CityTile = {
 	rank: Rank | null;
 };
 
-export type CitySection = { label: string; tiles: CityTile[] };
+export type CitySection = { topic: string; label: string; tiles: CityTile[] };
 
 /** The catalog spells every share's unit with a leading '%' ("% with access",
  *  "% of people"); counts, densities and scores never do. */
@@ -52,13 +53,17 @@ export function citySections(
 	figures: readonly CityFigure[]
 ): CitySection[] {
 	const bySlug = new Map(figures.map((figure) => [figure.slug, figure]));
-	const sections = new Map<string, CityTile[]>([['City profile', []]]);
+	const sections = new Map<string, CitySection>();
 	for (const metric of metrics) {
 		const grain = metric.grains.find((g) => g.grain === 'region');
 		const figure = grain && bySlug.get(grain.slug);
 		if (!grain || !figure) continue;
-		const tiles = sections.get(metric.topic_label) ?? [];
-		tiles.push({
+		const section = sections.get(metric.topic) ?? {
+			topic: metric.topic,
+			label: metric.topic_label,
+			tiles: []
+		};
+		section.tiles.push({
 			key: metric.key,
 			label: metric.label,
 			summary: metric.summary,
@@ -68,11 +73,9 @@ export function citySections(
 			reference: figure.reference,
 			rank: figure.reference ? rankOf(figure.value, figure.reference) : null
 		});
-		sections.set(metric.topic_label, tiles);
+		sections.set(metric.topic, section);
 	}
-	return [...sections]
-		.filter(([, tiles]) => tiles.length)
-		.map(([label, tiles]) => ({ label, tiles }));
+	return cityProfileFirst([...sections.values()]);
 }
 
 /** How many ranked shares reach each quartile; null when none is ranked. */
