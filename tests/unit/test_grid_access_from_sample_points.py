@@ -262,6 +262,28 @@ def test_public_transport_is_the_mean_of_the_per_point_maximum_not_the_maximum_o
     }
 
 
+def test_the_all_origins_grid_of_v1_reads_the_per_point_maximum_too() -> None:
+    """v1's cell is a mean over its street samples, so its transit figure is the mean of
+    the points' maxima: [1, 0] on the one source and [0, 1] on the other is 100, not 50.
+    With no sample point the grid is one point per cell and the maximum of the two stands."""
+    cell = uuid4()
+    v1 = SimpleNamespace(methodology=resolve_methodology("v1"))
+    with_points = grid_access_pt_any(
+        v1,
+        {"osm": {cell: 50.0}, "gtfs": {cell: 50.0}, "sp_pt_any": {cell: 1.0}},
+        None,
+    )
+    assert dict(zip(with_points.feature_ids, with_points.values, strict=True)) == {
+        cell: 100.0
+    }
+    without_points = grid_access_pt_any(
+        v1, {"osm": {cell: 100.0}, "gtfs": {cell: 0.0}}, None
+    )
+    assert dict(
+        zip(without_points.feature_ids, without_points.values, strict=True)
+    ) == {cell: 100.0}
+
+
 def test_only_legacy_v4_16_asks_for_grid_access_from_sample_points() -> None:
     assert {
         v: resolve_methodology(v).grid_access_from_sample_points

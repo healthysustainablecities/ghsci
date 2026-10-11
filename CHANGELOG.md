@@ -10,6 +10,18 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
+- Fixes. A project on the "reviewed corrections" method (`v1`) no longer stops with an error
+  when a kind of place (a stop with a service every 20 minutes, a large park) is absent from
+  the study area: its map squares score 0 for it, as on every other method. On the same
+  method a map square's access to public transport is the average of each street point's
+  better score of the two sources, as it is on the default method, instead of the better of
+  the two squares' averages (which read too low when different points of a square reach
+  different sources); the other methods do not move. Text in the settings and the
+  documentation that said something the code does not do was corrected (the transit window
+  includes its end in the default model, a map square is kept when it touches the study area,
+  the coincident-point setting is decided by the method, and others). The `v1` public
+  transport figure runs once more after this deploy.
+
 - The city's sample-point count is the number of sample points in the map squares the
   analysis keeps, as legacy GHSCI counts them, instead of every point inside the study
   area outline (Las Palmas: 26,722, was 26,744; legacy 26,721). A point in a square with

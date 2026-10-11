@@ -526,6 +526,19 @@ def _accessibility_kernel(
         shared_artifacts=ctx.shared_artifacts,
     )
     if not field.found:
+        if routing.origin_support == "street_samples":
+            # Many origins per cell and no feature id on any of them: the rows are the
+            # cells', as on the found path. (One row per origin, with the origin's
+            # missing id, was refused by the result model: a v1 run crashed.)
+            yield from _score_cells_from_origins(
+                routing,
+                {},
+                params,
+                spec,
+                field.stats,
+                reason="no_destination_in_aoi",
+            )
+            return
         for feature_id, _location in routing.origins:
             yield IndicatorResultRow(
                 feature_id=feature_id,
@@ -615,6 +628,7 @@ def _score_cells_from_origins(
     params: GridAccessibilityParams,
     spec: GridAccessibilitySpec,
     stats: Mapping[str, int] | None = None,
+    reason: str | None = None,
 ) -> Iterable[IndicatorResultRow]:
     """Score every street-sample origin, then aggregate to its covering cell.
 
@@ -680,6 +694,7 @@ def _score_cells_from_origins(
                 "origin_support": "street_samples",
                 "origin_location": "on_network_sample_points",
                 "aggregation": "unweighted_mean_over_cell_origins",
+                **({"reason": reason} if reason else {}),
                 "origins": origins_here,
                 **(
                     {"origins_unconnected": int(unconnected[position])}
@@ -774,7 +789,9 @@ _REGISTERED = register_from_table(
         "Per-cell maximum of the OSM and GTFS public-transport access "
         "scores (same 0–100 score scale as its inputs; see their "
         "descriptions for the binary/soft-threshold semantics). Projects "
-        "without GTFS use OSM alone."
+        "without GTFS use OSM alone. Where a cell's value is a mean over its "
+        "sample points (methodology v1 and legacy_v4_16) it is the mean of "
+        "each point's maximum of the two, not the maximum of the two means."
     ),
     category="accessibility",
     version="2",
@@ -796,9 +813,12 @@ _REGISTERED = register_from_table(
             projection="values",
             required=False,
         ),
-        # Legacy's cell value is the mean of its points' maximum of the two sources
+        # A cell's value is the mean of its points' maximum of the two sources
         # (``sp_access_pt_any_score``), which is not the maximum of the two cell
-        # means. Read only under ``grid_access_from_sample_points``.
+        # means (a cell whose one point reaches only a stop of one source and whose
+        # other reaches only the other's is 100, not 50). Read where the cell's value
+        # is a mean over its sample points: ``grid_access_from_sample_points`` and the
+        # all-origins grid of v1.
         "sp_pt_any": IndicatorResultInput(
             dependency_indicator_slug="sp_access_pt_any_score",
             grouped_by="grid_cell",
@@ -812,8 +832,12 @@ def grid_access_pt_any(
     inputs: dict[str, Any],
     _params: Any,
 ) -> IndicatorResultBatch:
-    if getattr(ctx.methodology, "grid_access_from_sample_points", False):
-        cell_means = inputs.get("sp_pt_any") or {}
+    cell_means = inputs.get("sp_pt_any") or {}
+    if getattr(ctx.methodology, "grid_access_from_sample_points", False) or (
+        # No sample point: the grid fell back to one point per cell (a 0 or 100 each),
+        # where the maximum of the two cell values is the point's maximum.
+        getattr(ctx.methodology, "all_origin_grid", False) and cell_means
+    ):
         return IndicatorResultBatch(
             feature_ids=list(cell_means),
             values=[float(mean) * 100.0 for mean in cell_means.values()],

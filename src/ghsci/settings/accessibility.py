@@ -70,7 +70,7 @@ class SamplePointsConfig(BaseModel):
     """Specialised pedestrian sampling support (Layer-B intent).
 
     The per-edge knobs (``interval_m``, ``clip_to_grid_cells``,
-    ``dedup_coincident``, ``exclude_open_space``) apply only under
+    ``exclude_open_space``) apply only under
     ``street_network.pedestrian_sample_model="network"``; the ``grid`` model
     places one sample per grid cell and ignores them.
     ``origin_pop_threshold`` is not an edge knob: it filters pedestrian samples
@@ -92,10 +92,13 @@ class SamplePointsConfig(BaseModel):
     z-scores."""
 
     dedup_coincident: bool = False
-    """When ``True``, drop geometrically-coincident sample points (the duplicate
-    points emitted where several edges share a start node). Legacy GHSCI v0
-    parity (``_07``'s ``DELETE … st_equals``); opt-in so the modern default
-    keeps every interpolated point."""
+    """NOT READ. The methodology decides whether coincident sample points (the
+    duplicates emitted where several edges share a start node) are dropped:
+    ``dedup_junctions`` is on in ``v1`` and ``legacy_v4_16`` and off in ``legacy_v0``,
+    and the resolver hands it to the sample-point loader as ``dedup_coincident``,
+    whatever this says. Kept so that saved configurations stay valid, and because
+    honouring an explicit value would let the editor's ``false`` (written by "Restore
+    default settings") switch the dedup off under a methodology that has it."""
 
     exclude_open_space: bool = False
     """When ``True``, drop sample points inside areas of open space (points on

@@ -203,3 +203,44 @@ def test_every_grid_spec_takes_sample_points_optionally() -> None:
         spec = indicator_registry.get_spec(declaration.result_slug)
         assert "sample_points" in spec.inputs
         assert spec.inputs["sample_points"].required is False
+
+
+def test_a_category_absent_from_the_area_scores_each_cell_zero_and_does_not_crash(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """No destination of the category anywhere: the street-sample support has no
+    feature id per origin (``None``), so the rows must be the cells', one each, as on
+    every other path. Before, the kernel yielded one row per origin with
+    ``feature_id=None`` and the result model refused it."""
+    import ghsci.indicators.builtins.grid_accessibility as grid_accessibility
+
+    cell_a, cell_b, cell_c = uuid4(), uuid4(), uuid4()
+    origins = [
+        (None, NetworkLocation(0, 1, 0.0, 10.0, 0.0)),
+        (None, NetworkLocation(2, 3, 0.0, 10.0, 0.0)),
+        (None, NetworkLocation(4, 5, 0.0, 0.0, 0.0, unconnected=True)),
+    ]
+    routing = _routing(origins, [cell_a, cell_b, cell_c], [0, 0, 1])
+    monkeypatch.setattr(grid_accessibility, "_prepare_grid_routing", lambda *_: routing)
+    monkeypatch.setattr(
+        grid_accessibility,
+        "nearest_destination_field",
+        lambda **_: SimpleNamespace(found=False, stats=None),
+    )
+    rows = list(
+        grid_accessibility._accessibility_kernel(
+            SimpleNamespace(methodology=V1, shared_artifacts=None),
+            {"destinations": []},
+            GridAccessibilityParams(),
+            SPEC,
+        )
+    )
+    by_id = {row.feature_id: row for row in rows}
+    assert set(by_id) == {cell_a, cell_b, cell_c}  # one row per cell, no None
+    assert by_id[cell_a].value == 0.0  # two connected origins, none reaches anything
+    assert by_id[cell_a].lineage_json["reason"] == "no_destination_in_aoi"
+    assert by_id[cell_a].lineage_json["origins"] == 2
+    # a cell whose only origin the network could not accept has no value, as ever
+    assert by_id[cell_b].value is None
+    assert by_id[cell_b].lineage_json["reason"] == "origin_unconnected"
+    assert by_id[cell_c].value is None  # a cell with no origin at all

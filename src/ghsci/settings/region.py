@@ -47,9 +47,11 @@ class RegionFromFile(_RegionBase):
     size_bytes: int | None = None
     """Provenance/UI only: the uploaded file's size in bytes. Same exclusion
     as ``original_filename`` — display/lineage, not a loader input."""
-    # To reproduce legacy v0's urban-centre intersection, point ``path`` at
-    # the urban-centre polygon (e.g. GHS-UCDB) with a ``where`` filter — the
-    # urban polygon IS the region. There is no separate clip step.
+    # Legacy GHSCI's ``urban_intersection: true`` makes the region the boundary
+    # INTERSECTED with the urban centre (``_01``). There is no clip step here: supply
+    # the intersected polygon. Pointing ``path`` at the urban-centre polygon alone
+    # (e.g. GHS-UCDB, with a ``where`` filter) gives the urban centre, which is that
+    # region only where the urban centre lies inside the boundary.
 
     @field_validator("path", mode="before")
     @classmethod

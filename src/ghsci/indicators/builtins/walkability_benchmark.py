@@ -1,8 +1,10 @@
 """Walkability z-score benchmark bootstrap (Layer A bundled data).
 
-Per ``docs/architecture/M10_PLAN.md`` slice 10.5: the
-``sp_walkability_index`` indicator (Family 3.3) z-scores its three
-components against a bundled 25-city reference. This module owns
+Per ``docs/architecture/M10_PLAN.md`` slice 10.5: the bundled 25-city
+reference that ``sp_walkability_index`` (Family 3.3) can z-score its three
+components against (``reference="benchmark"``, opt-in; the default,
+``"within_city"``, is the city's own mean and spread, as legacy GHSCI's) and
+that the all-cities walkability figures read. This module owns
 the one-time bootstrap that lands the reference into the project
 spatial DB:
 

@@ -39,7 +39,8 @@ feature (``source_record_ref == REGION_SOURCE_RECORD_REF``) and clips:
   reproject the unbuffered region polygon (EPSG:4326) into the network's metric
   CRS and count only nodes / sample points geometrically inside it
   (``FeatureInput`` grouping is unsupported — ``idl.py`` — so the clip is a
-  kernel-side containment test, matching legacy ``ST_Intersects(urban_study_region)``).
+  kernel-side containment test). Legacy GHSCI does not count that way (``_04`` sums the
+  per-cell counts of the cells that touch the region, ``ST_Intersects`` on the cells).
   Under ``legacy_v4_16`` the intersection pair counts as legacy does instead
   (``region_intersections="touching_cells"``): the points inside the cells that touch the
   region, each counted whole; the sample-point count likewise
@@ -426,7 +427,9 @@ def _count_for(
     name="Regional intersection count",
     description=(
         "Count of street intersections (consolidated at the legacy 12 m "
-        "tolerance by default) within the unbuffered analysis region."
+        "tolerance by default) within the unbuffered analysis region; under "
+        "legacy_v4_16, in the grid cells that touch it, each counted whole, as "
+        "legacy GHSCI sums them."
     ),
     category="urban_form",
     version="1",
@@ -467,8 +470,10 @@ def compute_intersection_count(
     name="Regional intersection density",
     description=(
         "Street-intersection density per km² within the unbuffered analysis "
-        "region: intersection count / region area (geodesic, or planar in the "
-        "project's metric CRS under a methodology that asks)."
+        "region: intersection count (as counted above, which under legacy_v4_16 "
+        "includes the parts of the border cells outside the region) / region area "
+        "(geodesic, or planar in the project's metric CRS under a methodology that "
+        "asks)."
     ),
     category="urban_form",
     version="1",

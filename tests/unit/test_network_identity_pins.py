@@ -456,6 +456,31 @@ def test_resolver_loader_params_are_pinned(
         assert actual == expected, (methodology, role)
 
 
+@pytest.mark.unit
+@pytest.mark.parametrize("methodology", ["legacy_v0", "v1", "legacy_v4_16"])
+@pytest.mark.parametrize("setting", [True, False])
+def test_the_project_dedup_setting_is_not_read(
+    project_backend: Any, methodology: str, setting: bool
+) -> None:
+    """The methodology owns the coincident-point dedup (``dedup_junctions``); the
+    project's ``sample_points.dedup_coincident`` never reaches the loader, so the
+    editor's ``false`` (written by "Restore default settings") cannot switch the dedup
+    off under a methodology that has it. Documented on the setting."""
+    cfg = make_project_config(
+        osm=make_osm_source(),
+        population=make_population_source(
+            params={"source_path": "pop.tif", "validate_as_cog": False}
+        ),
+        methodology=methodology,
+        sample_points={"dedup_coincident": setting},
+    )
+    by_role = resolve_apply_args(cfg, project_backend).params_by_role
+    assert (
+        by_role["sample_points"]["dedup_coincident"]
+        is (_RESOLVED_ROWS[methodology]["sample_points"]["dedup_coincident"])
+    )
+
+
 # ---------------------------------------------------------------------------
 # Region buffer
 # ---------------------------------------------------------------------------
