@@ -6,6 +6,7 @@
 	// every other topic is a compact card of figures. The project card above holds
 	// the actions (compare, share, report).
 	import { topicIcon } from '#lib/components/indicators/families.js';
+	import * as m from '#lib/paraglide/messages.js';
 	import { cn, formatDate, formatNumber } from '#lib/utils.js';
 	import { RANK_LABELS, RANKS, type CitySection, type CityTile, type Rank } from './citySummary.js';
 
@@ -58,16 +59,21 @@
 
 	function standoutText(tile: CityTile): string {
 		const reference = tile.reference!;
-		const base = `${share(tile.value)}%, 25-city median ${share(reference.p50)}%`;
-		return tile.rank === 'top' ? `${base}; top quarter from ${share(reference.p75)}%` : base;
+		const value = share(tile.value);
+		const median = share(reference.p50);
+		return tile.rank === 'top'
+			? m.city_summary_standout_top({ value, median, top: share(reference.p75) })
+			: m.city_summary_standout({ value, median });
 	}
 </script>
 
 <section aria-labelledby="city-summary-title" class="space-y-4" data-testid="city-summary">
 	<div class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-		<h2 id="city-summary-title" class="text-base font-semibold">City summary</h2>
+		<h2 id="city-summary-title" class="text-base font-semibold">{m.city_summary_title()}</h2>
 		{#if computedAt}
-			<p class="text-muted-foreground text-xs">Computed {formatDate(computedAt)}</p>
+			<p class="text-muted-foreground text-xs">
+				{m.city_summary_computed({ date: formatDate(computedAt) })}
+			</p>
 		{/if}
 	</div>
 
@@ -82,16 +88,16 @@
 				<div class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-2">
 					<div>
 						<h3 class="text-sm font-semibold">{section.label}</h3>
-						<p class="text-muted-foreground text-xs">Each share against 25 reference cities</p>
+						<p class="text-muted-foreground text-xs">{m.city_summary_against()}</p>
 					</div>
 					<div class="text-muted-foreground flex flex-wrap gap-x-4 gap-y-1 text-xs">
 						<span class="flex items-center gap-1.5">
 							<span class="bg-muted-foreground/20 h-2 w-3.5" aria-hidden="true"></span>
-							Middle half of the 25 cities
+							{m.city_summary_middle_half()}
 						</span>
 						<span class="flex items-center gap-1.5">
 							<span class="bg-foreground h-3 w-0.5" aria-hidden="true"></span>
-							25-city median
+							{m.city_summary_median()}
 						</span>
 					</div>
 				</div>
@@ -111,7 +117,10 @@
 										class="bg-muted relative h-2.5 rounded-full"
 										role="img"
 										aria-label={reference
-											? `${share(tile.value)}%, against a 25-city median of ${share(reference.p50)}%`
+											? m.city_summary_bar({
+													value: share(tile.value),
+													median: share(reference.p50)
+												})
 											: `${share(tile.value)}%`}
 									>
 										{#if reference}
@@ -148,7 +157,7 @@
 										{RANK_LABELS[tile.rank]}
 									</span>
 								{:else if tile.share}
-									<span class="text-muted-foreground text-xs">No reference</span>
+									<span class="text-muted-foreground text-xs">{m.city_summary_no_reference()}</span>
 								{:else}
 									<span></span>
 								{/if}
@@ -164,8 +173,8 @@
 				aria-labelledby="standouts-title"
 				class="bg-card text-card-foreground min-w-0 flex-[1_1_20rem] rounded-2xl border p-5 shadow-sm"
 			>
-				<h3 id="standouts-title" class="text-sm font-semibold">Standouts</h3>
-				<p class="text-muted-foreground text-xs">Where the city sits among 25 reference cities</p>
+				<h3 id="standouts-title" class="text-sm font-semibold">{m.city_summary_standouts()}</h3>
+				<p class="text-muted-foreground text-xs">{m.city_summary_standouts_note()}</p>
 				<ul class="mt-2">
 					{#each standouts as tile (tile.key)}
 						<li class="flex items-center gap-3 border-t py-2.5 first:border-t-0">

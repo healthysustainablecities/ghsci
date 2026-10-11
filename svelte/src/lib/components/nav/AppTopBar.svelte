@@ -31,6 +31,7 @@
 	import { ChevronDown, FolderOpen, Settings, SlidersHorizontal, X } from '@lucide/svelte';
 	import { useQueryClient } from '@tanstack/svelte-query';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
+	import * as m from '#lib/paraglide/messages.js';
 
 	type ProjectRow = { project_id: string; codename: string; name: string; created_at: string };
 
@@ -118,11 +119,11 @@
 					aria-current={activeSection === 'overview' ? 'page' : undefined}
 					class="text-foreground hover:bg-accent focus-visible:ring-ring max-w-[14rem] truncate rounded-md px-2 py-1 text-sm font-medium outline-none focus-visible:ring-2"
 				>
-					{projectStore.config.name || 'Unnamed Project'}
+					{projectStore.config.name || m.project_unnamed()}
 				</a>
 				<DropdownMenu.Trigger
-					aria-label="Switch project"
-					title="Switch project"
+					aria-label={m.topbar_switch_project()}
+					title={m.topbar_switch_project()}
 					class="text-muted-foreground hover:bg-accent hover:text-accent-foreground data-[state=open]:bg-accent focus-visible:ring-ring inline-flex size-6 shrink-0 items-center justify-center rounded-md outline-none focus-visible:ring-2"
 				>
 					<ChevronDown class="size-3.5" />
@@ -154,7 +155,7 @@
 					class="data-highlighted:bg-accent data-highlighted:text-accent-foreground text-muted-foreground flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm"
 				>
 					<FolderOpen class="size-3.5" />
-					<span>All projects…</span>
+					<span>{m.topbar_all_projects()}</span>
 				</DropdownMenu.Item>
 				<DropdownMenu.Separator />
 				<DropdownMenu.Item
@@ -165,7 +166,7 @@
 					class="data-highlighted:bg-accent data-highlighted:text-accent-foreground text-muted-foreground flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm"
 				>
 					<X class="size-3.5" />
-					<span>Close project</span>
+					<span>{m.topbar_close_project()}</span>
 				</DropdownMenu.Item>
 			</DropdownMenu.Content>
 		</DropdownMenu.Root>
@@ -182,18 +183,18 @@
 					 mid-run never changes the indicator's appearance. Shown on routes that
 					 DON'T own the run so the background job is followable from anywhere. -->
 				<RunIndicator
-					label="Running"
+					label={m.topbar_running()}
 					done={workflowActivity.phase?.tasks_succeeded ?? 0}
 					total={workflowActivity.phase?.tasks_total ?? 0}
 					data-testid="run-badge"
-					title="The analysis is running in the background — click to view progress"
+					title={m.topbar_running_title()}
 					onclick={() => goto(projectSectionHref(projectStore.id, 'analysis'))}
 				/>
 			{/if}
 			<a
 				href={projectSectionHref(projectStore.id, 'settings')}
-				aria-label="Settings"
-				title="Project settings"
+				aria-label={m.topbar_settings()}
+				title={m.topbar_project_settings()}
 				aria-current={activeSection === 'settings' ? 'page' : undefined}
 				class={cn(
 					'inline-flex size-7 items-center justify-center rounded-md',
@@ -210,8 +211,8 @@
 			 disabled-auth deployment this is the only route to the theme switcher. -->
 		<a
 			href="/preferences"
-			aria-label="Preferences"
-			title="Preferences"
+			aria-label={m.preferences_title()}
+			title={m.preferences_title()}
 			aria-current={page.url.pathname === '/preferences' ? 'page' : undefined}
 			class="text-muted-foreground hover:bg-accent hover:text-accent-foreground inline-flex size-7 items-center justify-center rounded-md"
 		>

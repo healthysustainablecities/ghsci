@@ -9,7 +9,6 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
 	import * as RadioGroup from '#lib/components/ui/radio-group/index.js';
-	import { CATALOG_BY_SLUG } from '#lib/components/layers/layerCatalog.js';
 	import type { AnalysisWorkspace } from '#lib/analysis/workspace.js';
 	import { formatNumber, languageName } from '#lib/utils.js';
 	import * as msg from '#lib/paraglide/messages.js';
@@ -39,7 +38,7 @@
 	// What the report section says, and offers, when the PDFs are not current.
 	const reportNote = $derived.by(() => {
 		const status = workspace.reports.status;
-		if (status === 'updating') return { text: 'Being made…', action: null };
+		if (status === 'updating') return { text: msg.download_being_made(), action: null };
 		if (workspace.pendingPhases.includes('report_generation'))
 			return {
 				text: workspace.reports.items.length
@@ -49,11 +48,11 @@
 			};
 		const note =
 			status === 'stale'
-				? { text: 'Out of date: a setting changed since it was made.', action: 'Update report' }
+				? { text: msg.download_stale(), action: msg.download_update_report() }
 				: status === 'failed'
-					? { text: 'The last attempt to make it stopped.', action: 'Try again' }
+					? { text: msg.download_failed(), action: msg.download_try_again() }
 					: status === 'absent' && workspace.metrics.length
-						? { text: 'Not made yet.', action: 'Make the report' }
+						? { text: msg.download_not_made(), action: msg.download_make_report() }
 						: null;
 		// The server refuses a second run while one is active.
 		return note && workspace.runActive ? { ...note, action: null } : note;
@@ -87,7 +86,7 @@
 <div class="min-w-0 space-y-3" data-testid="download-panel">
 	{#if workspace.reports.items.length || reportNote}
 		<section class="space-y-1">
-			{@render heading('Report')}
+			{@render heading(msg.download_report())}
 			<ul>
 				{#each workspace.reports.items as report (report.report_id)}
 					<li>
@@ -118,7 +117,7 @@
 
 	{#if workspace.metrics.length}
 		<section class="space-y-1">
-			{@render heading('Indicators')}
+			{@render heading(msg.download_indicators())}
 			<ul>
 				{#each workspace.metrics as metric (metric.key)}
 					<li>
@@ -129,7 +128,7 @@
 							/>
 							<span class="min-w-0 flex-1 truncate">{metric.label}</span>
 							{#if metric.key === workspace.selectedFamilyKey}
-								<span class="text-muted-foreground shrink-0 text-xs">On the map</span>
+								<span class="text-muted-foreground shrink-0 text-xs">{msg.download_on_map()}</span>
 							{/if}
 						</label>
 					</li>
@@ -140,7 +139,7 @@
 
 	{#if workspace.layers.length}
 		<section class="space-y-1">
-			{@render heading('Input layers')}
+			{@render heading(msg.download_layers())}
 			<ul>
 				{#each workspace.layers as layer (layer.type_slug)}
 					<li>
@@ -150,7 +149,7 @@
 								onCheckedChange={(on) => toggle(layerSlugs, layer.type_slug, on)}
 							/>
 							<span class="min-w-0 flex-1 truncate">
-								{CATALOG_BY_SLUG[layer.type_slug]?.name ?? layer.name}
+								{layer.name}
 							</span>
 							<span class="text-muted-foreground shrink-0 font-mono text-xs tabular-nums">
 								{formatNumber(layer.count)}
@@ -165,11 +164,11 @@
 	<!-- Pinned to the bottom of the scrolling panel, so the button stays in reach
 		 under a long indicator list. -->
 	<section class="bg-card sticky bottom-0 space-y-2 border-t pt-3">
-		{@render heading('Format')}
+		{@render heading(msg.download_format())}
 		<RadioGroup.Root
 			value={format}
 			onValueChange={(value) => (format = value as Format)}
-			aria-label="Format"
+			aria-label={msg.download_format()}
 			class="flex gap-4 px-1"
 		>
 			{#each [['geojson', 'GeoJSON'], ['csv', 'CSV']] as [value, label] (value)}
@@ -193,11 +192,10 @@
 		</RadioGroup.Root>
 		<Button class="w-full" disabled={!hrefs.length} onclick={download}>
 			<Download class="size-4" />
-			Download {hrefs.length}
-			{hrefs.length === 1 ? 'layer' : 'layers'}
+			{msg.download_button({ count: hrefs.length })}
 		</Button>
 		<p class="text-muted-foreground px-1 text-[11px]">
-			One file per layer. CSV lists indicator values by grid cell; input layers are always GeoJSON.
+			{msg.download_note()}
 		</p>
 	</section>
 </div>

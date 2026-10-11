@@ -7,6 +7,7 @@
 	import type { WorkspaceReports } from '#lib/api/workspace.js';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
 	import { matchBrowserLanguage } from '#lib/i18n/locale.js';
+	import * as m from '#lib/paraglide/messages.js';
 	import { getLocale } from '#lib/paraglide/runtime.js';
 	import { languageName } from '#lib/utils.js';
 
@@ -35,7 +36,7 @@
 <DropdownMenu.Root>
 	<DropdownMenu.Trigger variant="outline" size="sm">
 		<FileText />
-		Report
+		{m.report_menu()}
 	</DropdownMenu.Trigger>
 	<DropdownMenu.Content
 		align="end"
@@ -44,7 +45,7 @@
 	>
 		{#if reports.status !== 'available'}
 			<p class="text-muted-foreground max-w-[16rem] px-2 py-1.5 text-xs">
-				Out of date. Update it from Analysis › Download.
+				{m.report_menu_stale()}
 			</p>
 			<DropdownMenu.Separator />
 		{/if}
