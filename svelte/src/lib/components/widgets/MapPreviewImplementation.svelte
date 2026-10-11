@@ -23,6 +23,7 @@
 		interactive = true,
 		attributionPosition = 'bottom-right',
 		refit = true,
+		fitKey = 'preview',
 		draw = null,
 		class: className
 	}: {
@@ -37,6 +38,8 @@
 		attributionPosition?: ControlPosition;
 		/** Frame the camera on a new bbox; off for a boundary the user just drew. */
 		refit?: boolean;
+		/** The camera frames once per key; a caller whose padding changes passes a new one. */
+		fitKey?: string;
 		/** The region page's draw tool. A preview that only depicts has none. */
 		draw?: { bufferM: number; ondrawn: (region: RegionInput) => void } | null;
 		class?: string;
@@ -58,7 +61,7 @@
 		autoFitOptions={fitOptions}
 		{fitOptions}
 		{refit}
-		fitKey="preview"
+		{fitKey}
 		reveal
 		{loading}
 		veilWhileLoading

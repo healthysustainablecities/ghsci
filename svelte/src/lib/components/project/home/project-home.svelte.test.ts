@@ -1,3 +1,4 @@
+import { createRawSnippet } from 'svelte';
 import { render } from 'vitest-browser-svelte';
 import { expect, test, vi } from 'vitest';
 
@@ -6,64 +7,42 @@ vi.mock('#lib/components/widgets/MapPreview.svelte', async () => ({
 }));
 
 import ProjectOverviewHero from './ProjectOverviewHero.svelte';
+import ProjectPlaceCard from './ProjectPlaceCard.svelte';
 import ProjectRegionPreview from './ProjectRegionPreview.svelte';
 import ProjectStateBlock from './ProjectStateBlock.svelte';
 
 const action = { label: 'Explore results', href: '/projects/p1/analysis' };
+const card = createRawSnippet(() => ({ render: () => '<p>The project card</p>' }));
 
 test('region preview reuses the shared map preview in compact sizing', async () => {
 	const screen = await render(ProjectRegionPreview, {
 		regionGeometry: { type: 'Point', coordinates: [0, 0] },
 		bufferGeometry: null,
 		bbox: [0, 0, 1, 1],
-		loading: false,
-		editHref: '/projects/p1/settings/region'
+		loading: false
 	});
 
 	await expect.element(screen.getByTestId('map-stub')).toHaveClass(/h-52/);
 	await expect.element(screen.getByTestId('map-stub')).toHaveAttribute('data-interactive', 'false');
-	// Project-scoped, and required: the old default was the bare '/settings/region',
-	// a top-level route this app has never had.
-	await expect
-		.element(screen.getByRole('link', { name: /edit region/i }))
-		.toHaveAttribute('href', '/projects/p1/settings/region');
+	// Its edit link lives in the project card; a corner button would sit under it.
+	expect(screen.getByRole('link').query()).toBeNull();
 });
 
-test('the hero states identity, condition and exactly one next action', async () => {
+test('the hero is the study area, with the project card over it', async () => {
 	const screen = await render(ProjectOverviewHero, {
-		name: 'Las Palmas',
-		meta: ['Las Palmas de Gran Canaria', 'ES', '2026', '102 km²'],
-		condition: 'ok',
-		conditionLabel: 'Up to date',
-		action,
-		editHref: '/projects/p1/settings/region',
 		hasRegion: true,
 		regionGeometry: { type: 'Point', coordinates: [0, 0] },
-		bbox: [0, 0, 1, 1]
+		bbox: [0, 0, 1, 1],
+		children: card
 	});
 
-	await expect.element(screen.getByRole('heading', { name: 'Las Palmas' })).toBeInTheDocument();
-	await expect.element(screen.getByText('102 km²')).toBeInTheDocument();
-	await expect.element(screen.getByText('Up to date')).toBeInTheDocument();
-	await expect
-		.element(screen.getByRole('link', { name: /explore results/i }))
-		.toHaveAttribute('href', '/projects/p1/analysis');
-	// The governing rule, as a count: one way forward per screen.
-	expect(document.querySelectorAll('[data-role="next-action"]')).toHaveLength(1);
+	await expect.element(screen.getByText('The project card')).toBeInTheDocument();
 	// The map fills the hero rather than the 208px strip it used to be.
 	await expect.element(screen.getByTestId('map-stub')).toHaveClass(/h-full/);
 });
 
 test('with no study area the hero holds its height instead of showing a world view', async () => {
-	const screen = await render(ProjectOverviewHero, {
-		name: 'Untitled',
-		meta: [],
-		condition: 'none',
-		conditionLabel: 'Not set up',
-		action: { label: 'Define the study area', href: '/projects/p1/settings/region' },
-		editHref: '/projects/p1/settings/region',
-		hasRegion: false
-	});
+	const screen = await render(ProjectOverviewHero, { hasRegion: false, children: card });
 
 	await expect.element(screen.getByText('No study area yet')).toBeInTheDocument();
 	expect(screen.getByTestId('map-stub').query()).toBeNull();
@@ -72,24 +51,86 @@ test('with no study area the hero holds its height instead of showing a world vi
 	expect(panel?.className).toMatch(/min-h-\[320px\]/);
 });
 
+test('the card states identity, condition and exactly one next action', async () => {
+	const screen = await render(ProjectPlaceCard, {
+		name: 'Las Palmas',
+		meta: ['Las Palmas de Gran Canaria', 'ES', '2026', '102 km²'],
+		condition: 'ok',
+		conditionLabel: 'Up to date',
+		action,
+		editHref: '/projects/p1/settings/region'
+	});
+
+	await expect.element(screen.getByRole('heading', { name: 'Las Palmas' })).toBeInTheDocument();
+	await expect.element(screen.getByText('102 km²')).toBeInTheDocument();
+	await expect.element(screen.getByText('Up to date')).toBeInTheDocument();
+	await expect
+		.element(screen.getByRole('link', { name: /explore results/i }))
+		.toHaveAttribute('href', '/projects/p1/analysis');
+	// Project-scoped: a bare '/settings/region' is a route this app has never had.
+	await expect
+		.element(screen.getByRole('link', { name: /edit region/i }))
+		.toHaveAttribute('href', '/projects/p1/settings/region');
+	// The governing rule, as a count: one way forward per screen.
+	expect(document.querySelectorAll('[data-role="next-action"]')).toHaveLength(1);
+	// Compare, report and share wait for results.
+	expect(screen.getByRole('link', { name: 'Compare' }).query()).toBeNull();
+});
+
 // An empty condition means the state query has not answered. Rendering a dot and
 // a confident word there is a claim, not a report — and it is exactly what the
 // page did while the API was unreachable, cheerfully saying "Not run" about a
 // project with 55 computed indicators.
-test('the hero shows no condition until it has one', async () => {
-	const screen = await render(ProjectOverviewHero, {
+test('the card shows no condition until it has one', async () => {
+	const screen = await render(ProjectPlaceCard, {
 		name: 'Las Palmas',
 		meta: ['ES', '2026'],
 		condition: 'none',
 		conditionLabel: '',
 		action: { label: 'Open analysis', href: '/projects/p1/analysis' },
-		editHref: '/projects/p1/settings/region',
-		hasRegion: false
+		editHref: '/projects/p1/settings/region'
 	});
 
 	await expect.element(screen.getByRole('heading', { name: 'Las Palmas' })).toBeInTheDocument();
 	expect(screen.getByText('Not run').query()).toBeNull();
 	expect(screen.getByText('Up to date').query()).toBeNull();
+});
+
+test('with results the card leads with the figures, the 25-city placings and the actions', async () => {
+	const screen = await render(ProjectPlaceCard, {
+		name: 'Las Palmas',
+		condition: 'ok',
+		conditionLabel: 'Up to date',
+		action,
+		editHref: '/projects/p1/settings/region',
+		figures: [
+			{ key: 'region_population', label: 'Population', value: 351_813.98, unit: 'people' },
+			{ key: 'pop_walkability', label: 'Walkability', value: 0.7912, unit: 'relative' },
+			{
+				key: 'pop_pct_access_500m_pt_any_score',
+				label: 'Near public transport',
+				value: 91.36,
+				unit: '%'
+			}
+		],
+		ranks: { top: 2, above: 2, below: 2, bottom: 0 },
+		project: { projectId: 'p1', name: 'Las Palmas' }
+	});
+
+	await expect.element(screen.getByText('351,814')).toBeInTheDocument();
+	await expect.element(screen.getByText('0.79')).toBeInTheDocument();
+	await expect.element(screen.getByText('91.4%')).toBeInTheDocument();
+	// A quartile nobody reached is not listed as "0 bottom quarter".
+	await expect.element(screen.getByText('2 top quarter')).toBeInTheDocument();
+	await expect.element(screen.getByText('2 below median')).toBeInTheDocument();
+	expect(screen.getByText(/bottom quarter/).query()).toBeNull();
+	await expect
+		.element(screen.getByRole('link', { name: /among 25 reference cities/i }))
+		.toHaveAttribute('href', '#rankings');
+	await expect
+		.element(screen.getByRole('link', { name: 'Compare' }))
+		.toHaveAttribute('href', '/compare?projects=p1');
+	expect(document.querySelectorAll('[data-role="next-action"]')).toHaveLength(1);
 });
 
 test('the state block summarises both outputs at a glance', async () => {
