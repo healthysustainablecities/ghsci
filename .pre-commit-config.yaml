@@ -16,6 +16,8 @@ repos:
     hooks:
       - id: trailing-whitespace
       - id: end-of-file-fixer
+        # Written by ESLint (bulk suppressions), which ends it without a newline.
+        exclude: ^svelte/eslint-suppressions\.json$
       - id: check-yaml
       - id: check-added-large-files
         # 8 MB: the bundled Las Palmas example assets include the 7.03 MB

@@ -7,6 +7,7 @@ import { defineConfig } from 'eslint/config';
 import globals from 'globals';
 import ts from 'typescript-eslint';
 import { loadConfig } from '@sveltejs/load-config';
+import noRawText from './eslint-rules/no-raw-text.js';
 
 const svelteConfig = (await loadConfig('./', { traverse: false }))?.config;
 
@@ -70,5 +71,18 @@ export default defineConfig(
 				}
 			]
 		}
+	},
+	{
+		// Every user-visible word is a message (eslint-rules/no-raw-text.js). The ui/
+		// primitives carry no product copy; tests and harnesses are not shown to users.
+		files: ['src/**/*.svelte'],
+		ignores: [
+			'src/lib/components/ui/**',
+			'src/**/*.test.*',
+			'src/**/*Harness*.svelte',
+			'src/lib/test/**'
+		],
+		plugins: { ghsci: { rules: { 'no-raw-text': noRawText } } },
+		rules: { 'ghsci/no-raw-text': 'error' }
 	}
 );

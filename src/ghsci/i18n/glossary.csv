@@ -1,0 +1,14 @@
+term,definition,es,es_source
+walkability,"How easy a neighbourhood is to get around on foot: how many people live there, how connected its streets are, and what is nearby.",caminabilidad,report walkability_header
+study region,The area a project analyses: its boundary as the user drew or chose it.,región de estudio,report study_region
+food market,A place to buy fresh food: a market or a supermarket.,mercado de alimentos,report food_market
+convenience store,A small shop selling everyday goods.,tienda de barrio,report convenience_store
+public open space,"A park, square or green space open to the public.",espacio público abierto,report any_public_open_space
+large public open space,A public open space of 1.5 hectares or more.,espacio público abierto grande,report large_public_open_space
+public transport stop,"A bus, tram, train or ferry stop.",parada de transporte público,report public_transport_stop
+public transport with regular service,A stop served at least every 20 minutes on a weekday.,transporte público con servicio regular,report public_transport_with_regular_service
+neighbourhood population density,People per km² within walking distance (1 km along the streets).,densidad de población del barrio,report neighbourhood_population_density_per_km
+neighbourhood intersection density,Street intersections per km² within walking distance (1 km along the streets).,densidad de intersecciones del barrio,report neighbourhood_intersection_density_per_km
+sample point,A point on the street network where access to destinations is measured.,,
+map square,One cell of the analysis grid the map is drawn on.,,
+indicator,A measure the analysis computes for the city or for each map square.,,

@@ -1,0 +1,63 @@
+// The message catalogue checks (scripts/i18n.mjs): run with
+// `node --test 'scripts/*.test.mjs'`, as CI does.
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { coverage, loadCatalogue, problems } from './i18n.mjs';
+
+test('the catalogue is sound', () => {
+	assert.deepEqual(problems(loadCatalogue()), []);
+});
+
+/** A small catalogue: English with two messages, Spanish with what is given. */
+function catalogue({
+	es = {},
+	review = {},
+	status = 'preview',
+	source = 'm.hello() m.bye()'
+} = {}) {
+	return {
+		base: 'en',
+		locales: ['en', 'es'],
+		languages: [
+			{ tag: 'en', status: 'stable' },
+			{ tag: 'es', status }
+		],
+		messages: { en: { hello: 'Hello {name}', bye: 'Bye' }, es },
+		reviews: { en: {}, es: review },
+		source
+	};
+}
+
+test('a translation must keep the English placeholders', () => {
+	assert.match(problems(catalogue({ es: { hello: 'Hola {nombre}' } })).join(), /placeholders/);
+	assert.deepEqual(problems(catalogue({ es: { hello: 'Hola {name}' } })), []);
+});
+
+test('a translation must translate an English message', () => {
+	assert.match(problems(catalogue({ es: { extra: 'Extra' } })).join(), /not an English message/);
+});
+
+test('a review must be of a translation, approved or draft', () => {
+	assert.match(problems(catalogue({ review: { hello: 'approved' } })).join(), /no translation/);
+	assert.match(
+		problems(catalogue({ es: { bye: 'Adiós' }, review: { bye: 'ok' } })).join(),
+		/not approved or draft/
+	);
+});
+
+test('a status must be one the reviews support', () => {
+	const half = { es: { hello: 'Hola {name}', bye: 'Adiós' }, review: { bye: 'approved' } };
+	assert.equal(coverage(catalogue(half), 'es').qualifies, 'preview');
+	assert.match(problems(catalogue({ ...half, status: 'beta' })).join(), /only support preview/);
+
+	const all = { ...half, review: { hello: 'approved', bye: 'approved' } };
+	assert.equal(coverage(catalogue(all), 'es').qualifies, 'stable');
+	assert.deepEqual(problems(catalogue({ ...all, status: 'stable' })), []);
+	// A draft never counts: machine output does not ship unreviewed.
+	const draft = { ...all, review: { hello: 'approved', bye: 'draft' } };
+	assert.equal(coverage(catalogue(draft), 'es').approved, 1);
+});
+
+test('an English message nobody uses is reported', () => {
+	assert.match(problems(catalogue({ source: 'm.hello()' })).join(), /"bye" is never used/);
+});
