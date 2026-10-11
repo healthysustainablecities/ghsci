@@ -15,6 +15,8 @@ function workspace(overrides: Partial<AnalysisWorkspace>): AnalysisWorkspace {
 		layers: [],
 		reports: { status: 'absent', items: [] },
 		updateReport: () => {},
+		runActive: false,
+		pendingPhases: [],
 		...overrides
 	};
 }
@@ -63,4 +65,19 @@ test('once published, a search narrows the cards and a click maps the metric', a
 
 	await screen.getByRole('button', { name: 'Access to food' }).click();
 	expect(selectFamily).toHaveBeenCalledWith('Access to food');
+});
+
+test('a run still preparing the data says the indicators come next', async () => {
+	// A re-run withdraws the published indicators while data preparation rebuilds
+	// what they read; the tool stays, and says what is happening.
+	const screen = await render(IndicatorsPanel, {
+		workspace: workspace({
+			runActive: true,
+			pendingPhases: ['indicator_computation', 'report_generation']
+		})
+	});
+
+	await expect.element(screen.getByText('Preparing data')).toBeVisible();
+	await expect.element(screen.getByText(/Indicators are computed next/)).toBeVisible();
+	expect(screen.getByRole('searchbox').query()).toBeNull();
 });

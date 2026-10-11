@@ -18,6 +18,7 @@
 	import type { AnalysisWorkspace } from '#lib/analysis/workspace.js';
 	import { cn } from '#lib/utils.js';
 	import { TOUR_ANCHORS } from '#lib/onboarding/tourAnchors.js';
+	import * as msg from '#lib/paraglide/messages.js';
 
 	let { workspace }: { workspace: AnalysisWorkspace } = $props();
 	let search = $state('');
@@ -58,6 +59,15 @@
 				</li>
 			{/each}
 		</ul>
+	{:else if !workspace.metrics.length && workspace.pendingPhases.includes('indicator_computation')}
+		<!-- A run that will compute them, still preparing the data they read. -->
+		<div class="space-y-1">
+			<div class="flex items-center gap-2 text-sm">
+				<Spinner class={`size-3.5 ${conditionTextClass('busy')}`} aria-hidden="true" />
+				<span class="font-medium">{msg.analysis_preparing_data()}</span>
+			</div>
+			<p class="text-muted-foreground text-[11px]">{msg.analysis_preparing_data_hint()}</p>
+		</div>
 	{:else}
 		<label
 			class="border-input bg-background focus-within:ring-ring flex h-9 items-center gap-2 rounded-lg border px-2.5 focus-within:ring-2"
