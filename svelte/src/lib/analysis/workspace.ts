@@ -34,7 +34,7 @@ export type AnalysisWorkspace = {
 	readonly indicatorProgress: { done: number; total: number } | null;
 	/** While indicators compute: the picker's topics, with how many metrics each
 	 *  will offer once the set publishes. Empty until the scheduled steps load. */
-	readonly upcomingTopics: { label: string; count: number }[];
+	readonly upcomingTopics: { topic: string; label: string; count: number }[];
 	selectFamily(key: string | null): void;
 
 	// --- input layers --------------------------------------------------------
@@ -47,6 +47,13 @@ export type AnalysisWorkspace = {
 	readonly reports: Required<WorkspaceReports>;
 	/** Makes the report again from the published results: only the report step. */
 	updateReport(): void;
+
+	// --- the run in flight ---------------------------------------------------
+	/** A run is in flight. Panels start nothing meanwhile: the server refuses a
+	 *  second run while one is active. */
+	readonly runActive: boolean;
+	/** The phases the run in flight will reach but has not started, by key. */
+	readonly pendingPhases: readonly string[];
 };
 
 /** One entry in the Analysis rail.

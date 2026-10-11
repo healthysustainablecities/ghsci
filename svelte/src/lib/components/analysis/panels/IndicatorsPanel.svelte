@@ -18,6 +18,7 @@
 	import type { AnalysisWorkspace } from '#lib/analysis/workspace.js';
 	import { cn } from '#lib/utils.js';
 	import { TOUR_ANCHORS } from '#lib/onboarding/tourAnchors.js';
+	import * as msg from '#lib/paraglide/messages.js';
 
 	let { workspace }: { workspace: AnalysisWorkspace } = $props();
 	let search = $state('');
@@ -25,9 +26,9 @@
 
 	const groups = $derived(metricsByTopic(workspace.metrics, search));
 
-	function toggle(label: string): void {
-		if (collapsed.has(label)) collapsed.delete(label);
-		else collapsed.add(label);
+	function toggle(topic: string): void {
+		if (collapsed.has(topic)) collapsed.delete(topic);
+		else collapsed.add(topic);
 	}
 </script>
 
@@ -47,8 +48,8 @@
 			</p>
 		</div>
 		<ul class="space-y-2" aria-label="Indicators being computed">
-			{#each workspace.upcomingTopics as topic (topic.label)}
-				{@const Icon = topicIcon(topic.label)}
+			{#each workspace.upcomingTopics as topic (topic.topic)}
+				{@const Icon = topicIcon(topic.topic)}
 				<li
 					class="bg-card text-card-foreground flex items-center gap-3 rounded-xl border px-4 py-3 shadow-sm"
 				>
@@ -58,6 +59,15 @@
 				</li>
 			{/each}
 		</ul>
+	{:else if !workspace.metrics.length && workspace.pendingPhases.includes('indicator_computation')}
+		<!-- A run that will compute them, still preparing the data they read. -->
+		<div class="space-y-1">
+			<div class="flex items-center gap-2 text-sm">
+				<Spinner class={`size-3.5 ${conditionTextClass('busy')}`} aria-hidden="true" />
+				<span class="font-medium">{msg.analysis_preparing_data()}</span>
+			</div>
+			<p class="text-muted-foreground text-[11px]">{msg.analysis_preparing_data_hint()}</p>
+		</div>
 	{:else}
 		<label
 			class="border-input bg-background focus-within:ring-ring flex h-9 items-center gap-2 rounded-lg border px-2.5 focus-within:ring-2"
@@ -71,12 +81,12 @@
 				class="placeholder:text-muted-foreground h-full w-full min-w-0 bg-transparent text-sm outline-none"
 			/>
 		</label>
-		{#each groups as group (group.label)}
-			{@const Icon = topicIcon(group.label)}
+		{#each groups as group (group.topic)}
+			{@const Icon = topicIcon(group.topic)}
 			<!-- A search opens every card it matched in, so a hit is never hidden. -->
 			<FamilyCard
-				collapsed={!search.trim() && collapsed.has(group.label)}
-				onToggle={() => toggle(group.label)}
+				collapsed={!search.trim() && collapsed.has(group.topic)}
+				onToggle={() => toggle(group.topic)}
 			>
 				{#snippet header()}
 					<Icon class="text-muted-foreground size-4 shrink-0" aria-hidden="true" />

@@ -4,8 +4,11 @@
 import type { AnalysisWorkspace } from '#lib/analysis/workspace.js';
 
 export const panelAvailability = {
+	// For the whole of a run that computes them, data preparation included.
 	indicators: (workspace: AnalysisWorkspace) =>
-		workspace.indicatorProgress !== null || workspace.metrics.length > 0,
+		workspace.indicatorProgress !== null ||
+		workspace.pendingPhases.includes('indicator_computation') ||
+		workspace.metrics.length > 0,
 	layers: (workspace: AnalysisWorkspace) => workspace.layers.length > 0,
 	download: (workspace: AnalysisWorkspace) =>
 		workspace.metrics.length > 0 ||

@@ -128,7 +128,13 @@
 			const reports = projectWorkspace.data?.reports;
 			return { status: reports?.status ?? 'absent', items: reports?.items ?? [] };
 		},
-		updateReport: () => void workflow.rerunPhase('report_generation')
+		updateReport: () => void workflow.rerunPhase('report_generation'),
+		get runActive() {
+			return workflow.running;
+		},
+		get pendingPhases() {
+			return workflow.pendingPhases;
+		}
 	};
 
 	// A run that computed indicators ends on them: they are what it was for.

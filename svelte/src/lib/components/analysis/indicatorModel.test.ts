@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { TOPIC_KEYS } from '#lib/test/topics.js';
 import type { PublishedMetric } from '#lib/api/metrics.js';
 import type { WorkspaceIndicatorDescriptor } from '#lib/api/workspace.js';
 import {
@@ -32,6 +33,7 @@ function metric(partial: Partial<PublishedMetric> & { key: string }): PublishedM
 		label: partial.key,
 		summary: 'A sentence about it.',
 		unit_label: '% with access',
+		topic: 'access',
 		topic_label: 'Access to destinations',
 		grains: [],
 		...partial
@@ -118,6 +120,7 @@ describe('the indicator panel', () => {
 			label: key,
 			summary: `${key} summary`,
 			unit_label: 'u',
+			topic: TOPIC_KEYS[topic],
 			topic_label: topic,
 			grains: slugs.map((slug) => ({ grain: 'grid_cell', slug, label: 'Map grid', basis_note: '' }))
 		}) as unknown as PublishedMetric;
@@ -129,8 +132,8 @@ describe('the indicator panel', () => {
 			published('Walkability index', 'Walkability', ['walk'])
 		];
 		expect(upcomingTopics(catalog, new Set(['food', 'walk']))).toEqual([
-			{ label: 'Access to destinations', count: 1 },
-			{ label: 'Walkability', count: 1 }
+			{ topic: 'access', label: 'Access to destinations', count: 1 },
+			{ topic: 'walkability', label: 'Walkability', count: 1 }
 		]);
 		expect(upcomingTopics(catalog, new Set())).toEqual([]);
 		// A whole-city figure is not on the map, so scheduling one promises nothing.
@@ -144,12 +147,19 @@ describe('the indicator panel', () => {
 				key: 'a',
 				label: 'Access to food',
 				summary: 'supermarket within 500 m',
+				topic: 'access',
 				topicLabel: 'Access'
 			},
-			{ key: 'b', label: 'Walkability index', summary: 'z-score sum', topicLabel: 'Walkability' }
+			{
+				key: 'b',
+				label: 'Walkability index',
+				summary: 'z-score sum',
+				topic: 'walkability',
+				topicLabel: 'Walkability'
+			}
 		] as unknown as PickableMetric[];
 		expect(metricsByTopic(pickable, 'supermarket')).toEqual([
-			{ label: 'Access', metrics: [pickable[0]] }
+			{ topic: 'access', label: 'Access', metrics: [pickable[0]] }
 		]);
 		expect(metricsByTopic(pickable, '').map((group) => group.label)).toEqual([
 			'Access',

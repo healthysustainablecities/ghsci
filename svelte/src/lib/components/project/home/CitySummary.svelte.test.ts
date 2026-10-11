@@ -3,6 +3,8 @@ import { describe, expect, test } from 'vitest';
 import CitySummary from './CitySummary.svelte';
 import { citySections, headlineFigures, rankCounts, rankOf } from './citySummary';
 import type { PublishedMetric } from '#lib/api/metrics.js';
+import { topicIcon } from '#lib/components/indicators/families.js';
+import { TOPIC_KEYS } from '#lib/test/topics.js';
 
 const metric = (key: string, topic: string, slug: string, unit: string) =>
 	({
@@ -10,6 +12,7 @@ const metric = (key: string, topic: string, slug: string, unit: string) =>
 		label: key,
 		summary: `What ${key} measures.`,
 		unit_label: unit,
+		topic: TOPIC_KEYS[topic],
 		topic_label: topic,
 		grains: [
 			{
@@ -78,6 +81,22 @@ test('sections follow the catalog, City profile first, and only figures that exi
 	expect(sections[1].tiles[0]).toMatchObject({ share: true, rank: 'above' });
 	expect(sections[0].tiles[0]).toMatchObject({ share: false, rank: null });
 	expect(citySections(CATALOG, [])).toEqual([]);
+});
+
+test('topics are known by key, whatever language their heading is in', () => {
+	// A Spanish catalogue: City profile still comes first, and each topic keeps
+	// the key its icon is drawn by.
+	const spanish = CATALOG.map((m) => ({
+		...m,
+		topic_label: m.topic === 'city_profile' ? 'Perfil de la ciudad' : `(es) ${m.topic_label}`
+	}));
+	const sections = citySections(spanish, FIGURES);
+	expect(sections.map((section) => [section.topic, section.label])).toEqual([
+		['city_profile', 'Perfil de la ciudad'],
+		['access', '(es) Access to destinations'],
+		['walkability', '(es) Walkability']
+	]);
+	expect(topicIcon('city_profile')).not.toBe(topicIcon('unknown'));
 });
 
 test('rank counts cover only ranked shares, and are null with none', () => {

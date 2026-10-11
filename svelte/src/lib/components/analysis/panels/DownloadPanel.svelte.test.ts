@@ -16,7 +16,9 @@ const workspace = {
 	selectFamily: () => {},
 	layers: [{ type_slug: 'network', name: 'Street network', count: 37559 } as VisibleLayer],
 	reports: { status: 'absent', items: [] } as AnalysisWorkspace['reports'],
-	updateReport: () => {}
+	updateReport: () => {},
+	runActive: false,
+	pendingPhases: [] as readonly string[]
 } satisfies AnalysisWorkspace;
 
 const report = (language: string) => ({
@@ -114,4 +116,37 @@ test('a report being made offers nothing to click', async () => {
 
 	await expect.element(screen.getByText('Being made…')).toBeVisible();
 	await expect.element(screen.getByRole('button', { name: /report/ })).not.toBeInTheDocument();
+});
+
+test('a run that will make the report says so, and offers nothing to click', async () => {
+	const screen = await render(DownloadPanel, {
+		workspace: {
+			...workspace,
+			reports: { status: 'stale', items: [report('en')] },
+			runActive: true,
+			pendingPhases: ['indicator_computation', 'report_generation']
+		}
+	});
+
+	await expect
+		.element(screen.getByRole('link', { name: 'Download the report in English' }))
+		.toBeVisible();
+	await expect.element(screen.getByText('This run will update it.')).toBeVisible();
+	await expect.element(screen.getByRole('button', { name: /report/ })).not.toBeInTheDocument();
+});
+
+test('a run that leaves the report out keeps the note but offers no update', async () => {
+	// The server refuses a second run while one is active.
+	const screen = await render(DownloadPanel, {
+		workspace: {
+			...workspace,
+			reports: { status: 'stale', items: [report('en')] },
+			runActive: true
+		}
+	});
+
+	await expect.element(screen.getByText(/Out of date/)).toBeVisible();
+	await expect
+		.element(screen.getByRole('button', { name: 'Update report' }))
+		.not.toBeInTheDocument();
 });

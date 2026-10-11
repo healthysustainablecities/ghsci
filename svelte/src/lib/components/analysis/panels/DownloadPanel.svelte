@@ -13,6 +13,7 @@
 	import type { AnalysisWorkspace } from '#lib/analysis/workspace.js';
 	import * as m from '#lib/paraglide/messages.js';
 	import { formatNumber, languageName } from '#lib/utils.js';
+	import * as msg from '#lib/paraglide/messages.js';
 
 	let { workspace }: { workspace: AnalysisWorkspace } = $props();
 
@@ -39,14 +40,24 @@
 	// What the report section says, and offers, when the PDFs are not current.
 	const reportNote = $derived.by(() => {
 		const status = workspace.reports.status;
-		if (status === 'stale')
-			return { text: 'Out of date: a setting changed since it was made.', action: 'Update report' };
-		if (status === 'failed')
-			return { text: 'The last attempt to make it stopped.', action: 'Try again' };
 		if (status === 'updating') return { text: 'Being made…', action: null };
-		if (status === 'absent' && workspace.metrics.length)
-			return { text: 'Not made yet.', action: 'Make the report' };
-		return null;
+		if (workspace.pendingPhases.includes('report_generation'))
+			return {
+				text: workspace.reports.items.length
+					? msg.analysis_report_run_updates()
+					: msg.analysis_report_run_makes(),
+				action: null
+			};
+		const note =
+			status === 'stale'
+				? { text: 'Out of date: a setting changed since it was made.', action: 'Update report' }
+				: status === 'failed'
+					? { text: 'The last attempt to make it stopped.', action: 'Try again' }
+					: status === 'absent' && workspace.metrics.length
+						? { text: 'Not made yet.', action: 'Make the report' }
+						: null;
+		// The server refuses a second run while one is active.
+		return note && workspace.runActive ? { ...note, action: null } : note;
 	});
 
 	function toggle(set: SvelteSet<string>, key: string, on: boolean): void {

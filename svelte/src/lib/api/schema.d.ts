@@ -3901,6 +3901,8 @@ export interface components {
             summary: string;
             /** Unit Label */
             unit_label: string;
+            /** Topic */
+            topic: string;
             /** Topic Label */
             topic_label: string;
             /** Grains */

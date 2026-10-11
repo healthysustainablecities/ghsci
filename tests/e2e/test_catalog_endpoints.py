@@ -113,9 +113,9 @@ def test_metrics_endpoint_publishes_portal_grains_with_copy(
         g for item in items for g in item["grains"] if g["grain"] == "sample_point"
     ]
 
-    # The raw topic key is deliberately absent: the backend has already sorted, so a
-    # client groups on the heading it renders.
-    assert "topic" not in access
+    # The topic's stable key travels with its heading: a client groups and draws
+    # icons by the key, whatever language the heading is in.
+    assert access["topic"] == "access"
 
     assert response.headers["cache-control"] == "public, max-age=300, must-revalidate"
     assert response.headers["etag"].startswith('"')
@@ -224,6 +224,7 @@ def test_catalogues_answer_in_the_request_language(
     access = next(i for i in spanish.json()["items"] if i["key"] == fresh)
     assert access["label"] == "Acceso a un mercado"
     assert access["topic_label"] == "Acceso a destinos"
+    assert access["topic"] == "access"
     assert (
         access["summary"]
         == next(i for i in english.json()["items"] if i["key"] == fresh)["summary"]

@@ -207,5 +207,9 @@
 	"report_view": "View",
 	"report_download": "Download",
 	"report_view_label": "View the report in {language}",
-	"report_download_label": "Download the report in {language}"
+	"report_download_label": "Download the report in {language}",
+	"analysis_preparing_data": "Preparing data",
+	"analysis_preparing_data_hint": "Indicators are computed next. Progress by step is in the workflow panel.",
+	"analysis_report_run_updates": "This run will update it.",
+	"analysis_report_run_makes": "This run will make it."
 }
