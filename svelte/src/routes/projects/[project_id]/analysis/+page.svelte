@@ -113,9 +113,12 @@
 		},
 		get indicatorProgress() {
 			const phase = indicatorPhase;
-			return phase?.status === 'running' && phase.tasksTotal
-				? { done: phase.tasksSucceeded ?? 0, total: phase.tasksTotal }
-				: null;
+			if (phase?.status !== 'running' || !phase.tasksTotal) return null;
+			const done = phase.tasksSucceeded ?? 0;
+			// Every step done: the set publishes now, while the phase still bakes
+			// the map's tiles, and from then on it can be opened.
+			if (done === phase.tasksTotal && results.metrics.length) return null;
+			return { done, total: phase.tasksTotal };
 		},
 		get upcomingTopics() {
 			return upcomingTopics(upcomingCatalog.data?.items ?? [], scheduledIndicators);
@@ -341,7 +344,7 @@
 								class="bg-background/90 hover:bg-accent focus-visible:ring-ring flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-sm whitespace-nowrap shadow-md backdrop-blur transition-colors outline-none focus-visible:ring-2"
 							>
 								<ZoomIn class="text-muted-foreground size-4" aria-hidden="true" />
-								Zoom in to see this indicator
+								{msg.map_zoom_in()}
 							</button>
 						{:else}
 							<p
@@ -349,7 +352,7 @@
 								class="bg-background/90 flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-sm whitespace-nowrap shadow-md backdrop-blur"
 							>
 								<Clock class="text-muted-foreground size-4" aria-hidden="true" />
-								Not on the map yet · it appears after the next update
+								{msg.map_not_yet()}
 							</p>
 						{/if}
 					</div>

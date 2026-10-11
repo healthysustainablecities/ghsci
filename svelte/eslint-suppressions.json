@@ -69,11 +69,6 @@
       "count": 6
     }
   },
-  "src/lib/components/analysis/panels/DownloadPanel.svelte": {
-    "ghsci/no-raw-text": {
-      "count": 4
-    }
-  },
   "src/lib/components/analysis/panels/IndicatorsPanel.svelte": {
     "ghsci/no-raw-text": {
       "count": 7
@@ -174,14 +169,9 @@
       "count": 8
     }
   },
-  "src/lib/components/nav/AccountMenu.svelte": {
-    "ghsci/no-raw-text": {
-      "count": 3
-    }
-  },
   "src/lib/components/nav/AppTopBar.svelte": {
     "ghsci/no-raw-text": {
-      "count": 11
+      "count": 1
     }
   },
   "src/lib/components/network/StreetNetworkEditor.svelte": {
@@ -197,36 +187,6 @@
   "src/lib/components/population/PopulationSourceEditor.svelte": {
     "ghsci/no-raw-text": {
       "count": 15
-    }
-  },
-  "src/lib/components/preferences/AppearancePreferences.svelte": {
-    "ghsci/no-raw-text": {
-      "count": 3
-    }
-  },
-  "src/lib/components/preferences/ChoroplethPreferences.svelte": {
-    "ghsci/no-raw-text": {
-      "count": 5
-    }
-  },
-  "src/lib/components/preferences/ClassificationSelect.svelte": {
-    "ghsci/no-raw-text": {
-      "count": 4
-    }
-  },
-  "src/lib/components/preferences/MapBehaviorPreferences.svelte": {
-    "ghsci/no-raw-text": {
-      "count": 3
-    }
-  },
-  "src/lib/components/preferences/MapPreferences.svelte": {
-    "ghsci/no-raw-text": {
-      "count": 3
-    }
-  },
-  "src/lib/components/preferences/PaletteSelect.svelte": {
-    "ghsci/no-raw-text": {
-      "count": 3
     }
   },
   "src/lib/components/project/ProjectCreateForm.svelte": {
@@ -249,29 +209,9 @@
       "count": 5
     }
   },
-  "src/lib/components/project/home/CityCardShare.svelte": {
-    "ghsci/no-raw-text": {
-      "count": 8
-    }
-  },
-  "src/lib/components/project/home/CityReportMenu.svelte": {
-    "ghsci/no-raw-text": {
-      "count": 2
-    }
-  },
-  "src/lib/components/project/home/CitySummary.svelte": {
-    "ghsci/no-raw-text": {
-      "count": 8
-    }
-  },
   "src/lib/components/project/home/ProjectOverviewHero.svelte": {
     "ghsci/no-raw-text": {
       "count": 2
-    }
-  },
-  "src/lib/components/project/home/ProjectPlaceCard.svelte": {
-    "ghsci/no-raw-text": {
-      "count": 3
     }
   },
   "src/lib/components/project/home/ProjectRegionPreview.svelte": {
@@ -329,11 +269,6 @@
       "count": 12
     }
   },
-  "src/routes/preferences/+page.svelte": {
-    "ghsci/no-raw-text": {
-      "count": 5
-    }
-  },
   "src/routes/projects/[project_id]/+layout.svelte": {
     "ghsci/no-raw-text": {
       "count": 2
@@ -346,7 +281,7 @@
   },
   "src/routes/projects/[project_id]/analysis/+page.svelte": {
     "ghsci/no-raw-text": {
-      "count": 9
+      "count": 7
     }
   },
   "src/routes/projects/[project_id]/data/+page.svelte": {

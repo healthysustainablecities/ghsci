@@ -188,8 +188,9 @@ class RasterGridLoaderParams(BaseModel):
     - ``"centroid"``: only pixels whose centroid falls inside the
       region polygon are emitted. Faster (point-in-polygon vs
       polygon-intersection) but excludes boundary pixels even when
-      most of the pixel is inside the region. Matches the legacy
-      v0 ``urban_sample_point_count`` convention.
+      most of the pixel is inside the region. Legacy GHSCI 4.16 keeps
+      every cell that intersects the region (``_04``, ``ST_Intersects``),
+      as ``"intersect"`` does.
     """
 
     min_intersection_pct: float | None = None

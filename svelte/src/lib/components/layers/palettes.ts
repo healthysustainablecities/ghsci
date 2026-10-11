@@ -8,6 +8,7 @@
 // repaints all three from a single source of truth. The CLASS COUNT is a separate,
 // frontend-owned classification preference (see `#lib/choropleth/classification.js`):
 // `paletteRamp(id, classes)` samples the chosen palette to exactly that many colours.
+import * as m from '#lib/paraglide/messages.js';
 import {
 	interpolateViridis,
 	interpolateMagma,
@@ -68,7 +69,9 @@ interface PaletteOption {
 	ramp: readonly string[];
 }
 
-/** The curated set offered in the picker (preview swatches at `PREVIEW_CLASSES`). */
+/** The curated set offered in the picker (preview swatches at `PREVIEW_CLASSES`).
+ *  The colormaps' own names stay as they are; a descriptive name is a message,
+ *  read through a getter once the app's language is known. */
 export const PALETTES: readonly PaletteOption[] = [
 	{ id: 'viridis', label: 'Viridis', ramp: sample(interpolateViridis, PREVIEW_CLASSES) },
 	{ id: 'magma', label: 'Magma', ramp: sample(interpolateMagma, PREVIEW_CLASSES) },
@@ -76,10 +79,34 @@ export const PALETTES: readonly PaletteOption[] = [
 	{ id: 'plasma', label: 'Plasma', ramp: sample(interpolatePlasma, PREVIEW_CLASSES) },
 	{ id: 'cividis', label: 'Cividis', ramp: sample(interpolateCividis, PREVIEW_CLASSES) },
 	{ id: 'turbo', label: 'Turbo', ramp: sample(interpolateTurbo, PREVIEW_CLASSES) },
-	{ id: 'blues', label: 'Blues', ramp: schemeBlues[PREVIEW_CLASSES] },
-	{ id: 'greens', label: 'Greens', ramp: schemeGreens[PREVIEW_CLASSES] },
-	{ id: 'ylorrd', label: 'Yellow → Red', ramp: schemeYlOrRd[PREVIEW_CLASSES] },
-	{ id: 'ylgnbu', label: 'Yellow → Green → Blue', ramp: schemeYlGnBu[PREVIEW_CLASSES] }
+	{
+		id: 'blues',
+		get label() {
+			return m.palette_blues();
+		},
+		ramp: schemeBlues[PREVIEW_CLASSES]
+	},
+	{
+		id: 'greens',
+		get label() {
+			return m.palette_greens();
+		},
+		ramp: schemeGreens[PREVIEW_CLASSES]
+	},
+	{
+		id: 'ylorrd',
+		get label() {
+			return m.palette_ylorrd();
+		},
+		ramp: schemeYlOrRd[PREVIEW_CLASSES]
+	},
+	{
+		id: 'ylgnbu',
+		get label() {
+			return m.palette_ylgnbu();
+		},
+		ramp: schemeYlGnBu[PREVIEW_CLASSES]
+	}
 ];
 
 /** The `classes`-colour ramp for a palette id, low→high. Continuous palettes are

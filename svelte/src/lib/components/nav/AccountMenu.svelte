@@ -11,6 +11,7 @@
 	import { authStore } from '#lib/stores/auth.svelte.js';
 	import { themeStore, type ThemeMode } from '#lib/stores/theme.svelte.js';
 	import { problemMessage } from '#lib/api/submit.js';
+	import * as m from '#lib/paraglide/messages.js';
 	import { toast } from 'svelte-sonner';
 
 	let signingOut = $state(false);
@@ -18,9 +19,9 @@
 	// Quick appearance switcher. The full control (with copy) lives on
 	// /preferences; this is the reach-for-it-anywhere version.
 	const THEMES = [
-		{ value: 'light', label: 'Light', icon: Sun },
-		{ value: 'dark', label: 'Dark', icon: Moon },
-		{ value: 'system', label: 'System', icon: Monitor }
+		{ value: 'light', label: m.theme_light(), icon: Sun },
+		{ value: 'dark', label: m.theme_dark(), icon: Moon },
+		{ value: 'system', label: m.theme_system(), icon: Monitor }
 	] as const;
 
 	async function signOut() {
@@ -29,7 +30,7 @@
 		try {
 			const { error, response } = await api.POST('/api/v1/auth/logout', {});
 			if (error || response.status !== 204) {
-				toast.error(problemMessage(error, 'Could not sign out. Try again.'));
+				toast.error(problemMessage(error, m.account_sign_out_failed()));
 				return;
 			}
 			authStore.clear();
@@ -40,7 +41,7 @@
 			issuedInvites.clear();
 			await goto('/login');
 		} catch (error) {
-			toast.error(problemMessage(error, 'Could not sign out. Try again.'));
+			toast.error(problemMessage(error, m.account_sign_out_failed()));
 		} finally {
 			signingOut = false;
 		}
@@ -50,7 +51,7 @@
 {#if authStore.phase === 'authenticated' && authStore.user}
 	<DropdownMenu.Root>
 		<DropdownMenu.Trigger
-			aria-label="Account"
+			aria-label={m.account_label()}
 			title={authStore.user.email}
 			class="text-muted-foreground hover:bg-accent hover:text-accent-foreground inline-flex size-7 items-center justify-center rounded-md"
 		>
@@ -63,7 +64,9 @@
 		>
 			<div class="text-muted-foreground px-2 py-1.5 text-xs">
 				<div class="text-foreground truncate font-medium">{authStore.user.email}</div>
-				<div class="capitalize">{authStore.user.role}</div>
+				<div>
+					{authStore.user.role === 'admin' ? m.account_role_admin() : m.account_role_member()}
+				</div>
 			</div>
 			<DropdownMenu.Separator />
 			{#if authStore.isAdmin}
@@ -72,7 +75,7 @@
 					class="data-highlighted:bg-accent data-highlighted:text-accent-foreground flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm"
 				>
 					<ShieldCheck class="size-3.5" />
-					<span>Administration</span>
+					<span>{m.account_administration()}</span>
 				</DropdownMenu.Item>
 			{/if}
 			<DropdownMenu.Separator />
@@ -81,7 +84,7 @@
 				onValueChange={(v) => themeStore.setMode(v as ThemeMode)}
 			>
 				<DropdownMenu.GroupHeading class="text-muted-foreground px-2 py-1.5 text-xs"
-					>Theme</DropdownMenu.GroupHeading
+					>{m.theme_title()}</DropdownMenu.GroupHeading
 				>
 				{#each THEMES as theme (theme.value)}
 					{@const Icon = theme.icon}
@@ -106,7 +109,7 @@
 				class="data-highlighted:bg-accent data-highlighted:text-accent-foreground flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm"
 			>
 				<LogOut class="size-3.5" />
-				<span>{signingOut ? 'Signing out…' : 'Sign out'}</span>
+				<span>{signingOut ? m.account_signing_out() : m.account_sign_out()}</span>
 			</DropdownMenu.Item>
 		</DropdownMenu.Content>
 	</DropdownMenu.Root>

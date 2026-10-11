@@ -231,7 +231,7 @@ ProjectConfig
   sources                   ProjectSources    # population (req) + osm (req) + gtfs + custom_data
 
   # ---- Processing config (typed top-level sections; IMPLEMENTED) ----
-  aggregation               AggregationConfig   = CanonicalGridAggregation(method="canonical")  # the analysis lattice (discriminated union: canonical g1 ladder 100/200/500/1000 m (the default, ADR 0009) | metric_regular custom fishnet | raster_pixels legacy-parity; a zones variant is the planned custom-aggregation surface)
+  aggregation               AggregationConfig   = LegacyGridAggregation(method="legacy_grid")  # the analysis lattice (discriminated union: legacy_grid, legacy GHSCI's 100 m grid (the default since 2026-10-08) | canonical g1 ladder 100/200/500/1000 m (ADR 0009) | metric_regular custom fishnet | raster_pixels legacy-parity; a zones variant is the planned custom-aggregation surface)
   population                PopulationConfig    = PopulationConfig()     # population value knobs (round_value + map display threshold)
   street_network            StreetNetworkConfig = StreetNetworkConfig()  # travel-mode profile, origin model, topology, construction backend
   sample_points             SamplePointsConfig  = SamplePointsConfig()   # origin sampling (interval_m, clip_to_grid_cells)
@@ -253,8 +253,8 @@ ProjectConfig
   documentation             ProjectDocumentation = ProjectDocumentation()
 
   # ---- Project-specific data files + locale ----
-  policy_review_path        Path | None       = None     # xlsx
-  timezone                  str | None        = None      # IANA tz; defaults to deployment
+  # policy_review_path     Path | None       = None     # xlsx (planned: not a field yet)
+  # timezone               str | None        = None     # IANA tz; defaults to deployment (planned: not a field yet)
 ```
 
 > The commented groups are target-design sub-models (see the status table above

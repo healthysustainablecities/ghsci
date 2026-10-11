@@ -142,12 +142,14 @@ assumes the missing half will misread the result.
   destination of a category, bounded by an explicit search radius, scored
   binary at a threshold (or by a soft threshold when configured).
 - **Two methodology versions**, selected per project by `methodology`.
-  `legacy_v0` reproduces the published pipeline exactly and is frozen by a
-  committed sweep baseline of per-value digests. `v1` applies the reviewed
+  `legacy_v0` reproduces the published pipeline exactly and is frozen by
+  parity fixtures (the sweep baseline in `tests/sweep` is superseded, not a
+  comparison oracle). `v1` applies the reviewed
   corrections: symmetric charged connectors with a snap cap, offsets converted
   into the routing metric, small-component retention, edge-intersection AOI
-  truncation, junction dedup, GTFS service-coverage gating, entrance-first open
-  space, and all-origins grid support. Changing the version mints new result
+  truncation, junction dedup, GTFS service-coverage gating and all-origins
+  grid support (the entrance-first open-space model is built and tested but off
+  in every version). Changing the version mints new result
   sets rather than mutating old ones.
 - **Directed distance routing** for cycling and driving: one-way arcs are kept,
   destination-seeded searches run on the transpose, and a mid-edge snap cannot
@@ -200,11 +202,12 @@ publishing for those modes at all.
   modelled. The connector snap cap is a bounded proxy: it refuses an
   implausibly long hop onto the network, but it cannot tell a 20 m walk across
   grass from a 20 m walk through a wall.
-- **Open-space entrances are inferred, not mapped.** Entrances are where
-  routable edges cross a boundary (frontages sampled along the overlap);
-  mapped `entrance=*` / `barrier=gate` nodes do not survive the OSM prefilter
-  today, and a polygon no edge touches falls back to boundary sampling with a
-  `low_coverage` flag.
+- **Open-space entrances are inferred, not mapped.** The methodologies sample
+  the boundary of an area every 20 m and keep the points within 30 m of a street;
+  the entrance-first model (routable edges crossing the boundary, with a boundary
+  fallback flagged `low_coverage`) is built and tested but off in every version.
+  Mapped `entrance=*` / `barrier=gate` nodes do not survive the OSM prefilter
+  today.
 - **GTFS is a scheduled-service proximity model.** It answers "is there a stop
   nearby whose timetable is frequent enough across enough of the analysis
   window", not "can this trip be made". There is no transfer modelling, no

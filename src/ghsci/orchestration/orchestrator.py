@@ -805,8 +805,10 @@ class Orchestrator:
         # Result sets are private build records until the complete manifest is
         # known. One transaction now moves every API/export/tile reader from
         # the previous generation to this one; failure and cancellation leave
-        # the previous pointer untouched.
-        if not indicators_failed and not cancelled:
+        # the previous pointer untouched. A dispatch that ran no indicators (the
+        # workflow's data preparation) has no manifest: publishing its empty one
+        # hid every current result until the indicator phase replaced it.
+        if plan.indicator_task_ids and not indicators_failed and not cancelled:
             self._project.indicator_result.publish_generation(
                 generation_id=IndicatorResultGenerationId(run_id),
                 scenario_id=self._scenario_id,

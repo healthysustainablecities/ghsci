@@ -326,6 +326,16 @@ the account when signed in (`authStore.saveLanguage`) and on the device always
 in its creator's language (`projectStore.create`), and the Report menu lists the
 viewer's language first.
 
+**Moving text into messages** goes one screen at a time. Spanish started with a
+pilot slice: the top bar, Preferences, the Overview's city summary and project-card
+actions, the Analysis tool names, legend and map chip, and the Download panel,
+with the API's own words (`src/ghsci/i18n/app/es.json`). Every Spanish string is
+a `draft` until a native speaker approves it, and a workstation offers the
+preview through `.env.example`. A label defined at module level (a registry
+entry, a palette name) is a getter that calls the message, so it resolves when
+read, after the app's language is known, rather than when the module loads. A
+count goes through an inlang plural (`download_button`), never `n === 1 ? … : …`.
+
 **Keeping the catalogue whole.** Four checks, all in CI:
 
 - **No new hard-coded text.** `eslint-rules/no-raw-text.js` flags words written

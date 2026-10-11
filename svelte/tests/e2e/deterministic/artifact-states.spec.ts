@@ -578,18 +578,49 @@ test.describe('the app language', () => {
 	test('choosing Español in Preferences reloads the app in Spanish', async ({ page }) => {
 		await installArtifactFixture(page, ARTIFACT_SCENARIOS.current);
 		await page.goto('/preferences#language');
-		const picker = page.getByRole('combobox', { name: 'Language of the app' });
+		// By place, not by name: the label is in the chosen language after the reload.
+		const picker = page.locator('#language').getByRole('combobox');
 		await expect(picker).toHaveValue('');
 
 		await picker.selectOption('es');
 		await expect(page.locator('html')).toHaveAttribute('lang', 'es');
 		await expect(picker).toHaveValue('es');
-		await expect(picker.locator('option:checked')).toHaveText('Español · Preview');
+		// The picker itself now reads Spanish.
+		await expect(picker.locator('option:checked')).toHaveText('Español · Vista previa');
 
 		// Back to following the browser, which is English here.
 		await picker.selectOption('');
 		await expect(page.locator('html')).toHaveAttribute('lang', 'en');
 		await expect(picker).toHaveValue('');
+	});
+
+	test('in Spanish the pilot slice reads Spanish, and the rest stays English', async ({ page }) => {
+		const spanish = async (
+			scenario: (typeof ARTIFACT_SCENARIOS)[keyof typeof ARTIFACT_SCENARIOS]
+		) => {
+			await installArtifactFixture(page, scenario);
+			await page.addInitScript(() => localStorage.setItem('ghsci_ui_language', 'es'));
+		};
+		// The Overview: the city summary and the project card's actions.
+		const city = ARTIFACT_SCENARIOS.current_without_map_results;
+		await spanish(city);
+		await page.goto(`/projects/${FIXTURE_PROJECT_ID}`);
+		await expect(page.getByRole('heading', { name: 'Resumen de la ciudad' })).toBeVisible();
+		await expect(page.getByRole('link', { name: 'Comparar' })).toBeVisible();
+		await expect(page.getByRole('heading', { name: city.expectedHeading })).toBeVisible();
+
+		// Analysis: the tools' names, while the page's own text is not migrated yet.
+		await page.unrouteAll({ behavior: 'ignoreErrors' });
+		await spanish(ARTIFACT_SCENARIOS.current);
+		await page.goto(`/projects/${FIXTURE_PROJECT_ID}/analysis`);
+		const tools = page.getByRole('toolbar', { name: 'Analysis tools' });
+		await expect(tools.getByRole('button', { name: 'Indicadores' })).toBeVisible();
+		await expect(tools.getByRole('button', { name: 'Capas de entrada' })).toBeVisible();
+		await expect(tools.getByRole('button', { name: 'Descargar' })).toBeVisible();
+		await expect(page).toHaveTitle('GHSCI — Analysis');
+
+		await page.goto('/preferences');
+		await expect(page.getByRole('heading', { level: 1, name: 'Preferencias' })).toBeVisible();
 	});
 
 	test('a saved choice wins, even for a preview language', async ({ page }) => {

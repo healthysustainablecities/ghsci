@@ -691,8 +691,10 @@ the loader as shipped, against legacy's tables (`harness/s1_4_intersections.py` 
 
 Not part of this rule: legacy's regional figure (4,415, density 118.6 per km²) sums the
 per-cell counts of every cell that touches the study region, so it includes points outside
-it; ghsci counts the points inside the region, as `intersection_count` documents. That is a
-difference in how a region is counted, not in which nodes are intersections.
+it. When this step landed ghsci counted the points inside the region; since "The city's
+intersection count is the sum of the counts of the cells that touch it" (#626)
+`legacy_v4_16` counts as legacy does, and `legacy_v0` and `v1` still count the points
+inside. That is a difference in how a region is counted, not in which nodes are intersections.
 
 **What would change our mind.** Dropping legacy parity would remove the reason for the rule.
 A measurement showing that the recount's loss of junctions at the cut moves a published
@@ -1278,6 +1280,14 @@ checked against legacy by a cell-level comparison. A reviewed method (`v1`) keep
 **What would change our mind.** Dropping legacy parity would remove the reason for the rule. A report that needs a value
 for a cell with no sample point (a park, a square) would argue for the routed point in a reviewed method (`v1`), never in
 `legacy_v4_16`.
+
+*Revisited 2026-10-11.* `v1`'s own cell value is also a mean over its street samples, so its
+`pct_access_500m_pt_any_score` is now read the same way: the mean of each sample point's better
+score of the two sources (`sp_access_pt_any_score`), not the better of the two cell means (a cell with one
+point that reaches only a stop of the one source and one that reaches only the other's was 50, and is
+100). With no sample point the grid is one point per cell and the maximum of the two stands. `legacy_v0`
+is unchanged (one point per cell, where the two are equal). The same pass fixed a `v1` crash when a kind of
+place is absent from the area (the rows are the cells', not one per origin).
 
 ## A project that chooses no transit window is measured over legacy's twelve hours
 

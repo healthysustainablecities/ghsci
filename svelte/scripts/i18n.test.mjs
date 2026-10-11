@@ -61,3 +61,20 @@ test('a status must be one the reviews support', () => {
 test('an English message nobody uses is reported', () => {
 	assert.match(problems(catalogue({ source: 'm.hello()' })).join(), /"bye" is never used/);
 });
+
+test('a plural keeps the placeholders its English variants use', () => {
+	const plural = (one, other) => [
+		{
+			declarations: ['input count', 'local countPlural = count: plural'],
+			selectors: ['countPlural'],
+			match: { 'countPlural=one': one, 'countPlural=other': other }
+		}
+	];
+	const withFiles = (es) => {
+		const c = catalogue({ es: { files: es }, source: 'm.hello() m.bye() m.files()' });
+		c.messages.en.files = plural('{count} file', '{count} files');
+		return problems(c);
+	};
+	assert.deepEqual(withFiles(plural('{count} archivo', '{count} archivos')), []);
+	assert.match(withFiles(plural('{n} archivo', '{n} archivos')).join(), /placeholders/);
+});

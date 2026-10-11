@@ -1017,7 +1017,8 @@ def _compute_in_window_trip_counts(
     time_end: str,
 ) -> dict[str, int]:
     """Per-stop count of trips whose service is active on an analysis date AND
-    whose departure_time at the stop falls within ``[time_start, time_end)``.
+    whose departure_time at the stop falls within ``[time_start, time_end]``, both ends
+    inclusive (the legacy headway model's own window excludes its end).
 
     Over several ``dates`` (a ``date_range`` reduction) the per-date counts are
     folded with MAX — the busiest analysis day's in-window trip count. Max, not
