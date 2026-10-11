@@ -113,9 +113,12 @@
 		},
 		get indicatorProgress() {
 			const phase = indicatorPhase;
-			return phase?.status === 'running' && phase.tasksTotal
-				? { done: phase.tasksSucceeded ?? 0, total: phase.tasksTotal }
-				: null;
+			if (phase?.status !== 'running' || !phase.tasksTotal) return null;
+			const done = phase.tasksSucceeded ?? 0;
+			// Every step done: the set publishes now, while the phase still bakes
+			// the map's tiles, and from then on it can be opened.
+			if (done === phase.tasksTotal && results.metrics.length) return null;
+			return { done, total: phase.tasksTotal };
 		},
 		get upcomingTopics() {
 			return upcomingTopics(upcomingCatalog.data?.items ?? [], scheduledIndicators);

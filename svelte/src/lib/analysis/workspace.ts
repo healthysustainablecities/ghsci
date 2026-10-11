@@ -30,7 +30,8 @@ export type AnalysisWorkspace = {
 	/** Metric key currently selected, or null before the first resolve. */
 	readonly selectedFamilyKey: string | null;
 	/** Indicators computed so far while an indicator run is in flight, else null.
-	 *  Results publish together at the end; this is what the rail shows meanwhile. */
+	 *  Results publish together once every step is done; this is what the rail
+	 *  shows until then. */
 	readonly indicatorProgress: { done: number; total: number } | null;
 	/** While indicators compute: the picker's topics, with how many metrics each
 	 *  will offer once the set publishes. Empty until the scheduled steps load. */
