@@ -1,8 +1,9 @@
 <script lang="ts">
 	// Panel: take results away. The report, one PDF per language: View opens it in
-	// a new tab in the browser's own PDF viewer, Download saves it. Below it, tick indicators and input layers, choose a format, download —
-	// one file per layer, served by the export endpoints as attachments, so plain
-	// same-origin links do the work and nothing is buffered here.
+	// a new tab in the browser's own PDF viewer, Download saves it. Below it, tick
+	// indicators and input layers, choose a format, download — one file per layer,
+	// served by the export endpoints as attachments, so plain same-origin links do
+	// the work and nothing is buffered here.
 	import { untrack } from 'svelte';
 	import { SvelteSet } from 'svelte/reactivity';
 	import { Download, FileText } from '@lucide/svelte';
@@ -10,7 +11,6 @@
 	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
 	import * as RadioGroup from '#lib/components/ui/radio-group/index.js';
 	import type { AnalysisWorkspace } from '#lib/analysis/workspace.js';
-	import * as m from '#lib/paraglide/messages.js';
 	import { formatNumber, languageName } from '#lib/utils.js';
 	import * as msg from '#lib/paraglide/messages.js';
 
@@ -98,16 +98,16 @@
 							href={report.view_url}
 							target="_blank"
 							rel="noopener"
-							aria-label={m.report_view_label({ language })}
+							aria-label={msg.report_view_label({ language })}
 							class="hover:bg-accent text-primary shrink-0 rounded px-1.5 py-0.5 text-xs font-medium"
-							>{m.report_view()}</a
+							>{msg.report_view()}</a
 						>
 						<a
 							href={report.download_url}
 							download
-							aria-label={m.report_download_label({ language })}
+							aria-label={msg.report_download_label({ language })}
 							class="hover:bg-accent text-muted-foreground hover:text-foreground shrink-0 rounded px-1.5 py-0.5 text-xs"
-							>{m.report_download()}</a
+							>{msg.report_download()}</a
 						>
 					</li>
 				{/each}
