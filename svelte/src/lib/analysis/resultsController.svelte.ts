@@ -155,16 +155,6 @@ export function createAnalysisResultsController(
 		() => (!selectionJoins && selection.selectedSlug === 'population_per_sqkm' ? 1 : null)
 	);
 
-	$effect(() => {
-		const resultSetId = selection.selectedResultSetId;
-		const ready = !!selectedItem && valuesQuery.data?.resultSetId === resultSetId;
-		heldFrame.sync(resultSetId, ready, () => ({
-			item: selectedItem!,
-			grain,
-			columns: valuesQuery.data!
-		}));
-	});
-
 	const frame = $derived(heldFrame.current);
 	const grainLayer = $derived(
 		(prepared?.items ?? []).find((layer) => layer.type_slug === (frame?.grain ?? grain)) ?? null
@@ -226,13 +216,28 @@ export function createAnalysisResultsController(
 	//
 	// Only the frame is dropped. `metrics` and the current selection survive, so
 	// the picker does not empty underneath the user and the same metric repaints
-	// by itself once the new generation publishes — recomputed or from cache.
+	// by itself once the new generation publishes — recomputed or from cache. A
+	// set from cache keeps its id, so the dropped id waits only while the run is
+	// updating; a set the run publishes mid-phase has a new id and paints at once.
 	let lastIndicatorStatus: typeof indicatorStatus | null = null;
+	let dropped: string | null = null;
 	$effect(() => {
 		const status = indicatorStatus;
-		if (status === lastIndicatorStatus) return;
-		lastIndicatorStatus = status;
-		if (status === 'updating') heldFrame.reset();
+		const resultSetId = selection.selectedResultSetId;
+		if (status !== lastIndicatorStatus) {
+			lastIndicatorStatus = status;
+			dropped = status === 'updating' ? resultSetId : null;
+			if (status === 'updating') heldFrame.reset();
+		}
+		const ready =
+			!!selectedItem &&
+			valuesQuery.data?.resultSetId === resultSetId &&
+			!(status === 'updating' && resultSetId === dropped);
+		heldFrame.sync(resultSetId, ready, () => ({
+			item: selectedItem!,
+			grain,
+			columns: valuesQuery.data!
+		}));
 	});
 
 	return {
