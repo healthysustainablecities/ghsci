@@ -47,6 +47,13 @@ export type AnalysisWorkspace = {
 	readonly reports: Required<WorkspaceReports>;
 	/** Makes the report again from the published results: only the report step. */
 	updateReport(): void;
+
+	// --- the run in flight ---------------------------------------------------
+	/** A run is in flight. Panels start nothing meanwhile: the server refuses a
+	 *  second run while one is active. */
+	readonly runActive: boolean;
+	/** The phases the run in flight will reach but has not started, by key. */
+	readonly pendingPhases: readonly string[];
 };
 
 /** One entry in the Analysis rail.

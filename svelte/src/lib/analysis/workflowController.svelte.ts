@@ -84,6 +84,12 @@ export function createAnalysisWorkflowController(options: {
 	const activeWorkflow = $derived(
 		observedWorkflow && !isWorkflowTerminal(observedWorkflow.status) ? observedWorkflow : null
 	);
+	// The phases the active run will reach but has not started.
+	const pendingPhases = $derived(
+		(activeWorkflow?.phases ?? [])
+			.filter((phase) => ['pending', 'blocked', 'ready'].includes(phase.status))
+			.map((phase) => phase.phase_key)
+	);
 	// The indicator rail panel counts what is coming from the scheduled steps, so
 	// the step rows load while indicators compute even with the panel closed.
 	const indicatorsRunning = $derived(
@@ -290,6 +296,12 @@ export function createAnalysisWorkflowController(options: {
 		},
 		get timeline() {
 			return view.timeline;
+		},
+		get running() {
+			return running;
+		},
+		get pendingPhases() {
+			return pendingPhases;
 		},
 		get summary() {
 			return summary;

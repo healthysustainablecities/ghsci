@@ -146,6 +146,8 @@ function wireGet(
 		/** GET /analysis/state fails. The run plan is chosen from that state, so an
 		 *  unreadable one must not be treated as any particular verdict. */
 		analysisStateError?: boolean;
+		/** The workspace's `reports`; none by default. */
+		reports?: { status: string; items: Record<string, unknown>[] };
 	} = {}
 ) {
 	const resultsStatus = opts.resultsStatus ?? 'current';
@@ -223,7 +225,7 @@ function wireGet(
 						reason_codes: resultsReasonCodes,
 						items: descriptors.filter((item) => item.result_grain === 'region')
 					},
-					reports: { status: 'absent', items: [] }
+					reports: opts.reports ?? { status: 'absent', items: [] }
 				},
 				error: undefined
 			});
@@ -1073,6 +1075,61 @@ test('a run that computed indicators ends on the Indicators tool', async () => {
 	await expect
 		.element(screen.getByTestId('rail-icon-indicators'))
 		.toHaveAttribute('aria-expanded', 'true');
+});
+
+test('while data preparation runs, Indicators stays and the report waits for the run', async () => {
+	// A full re-run withdraws the published indicators and input layers. The rail
+	// keeps the Indicators tool, saying what comes next, and the out-of-date report
+	// offers no update the server would refuse: this run makes a new one.
+	const phase = (phase_key: string, position: number, status: string) => ({
+		id: `p-${phase_key}`,
+		phase_key,
+		position,
+		status,
+		tasks_total: 0,
+		tasks_succeeded: 0,
+		warning_count: 0,
+		freshness: 'stale'
+	});
+	wireGet(manifest({ has_data: true, data_state: 'running', layers: [gridLayer] }), {
+		indicators: [],
+		resultsStatus: 'stale',
+		mapLayersStatus: 'running',
+		reports: {
+			status: 'stale',
+			items: [
+				{
+					report_id: 'run-en',
+					name: 'Spatial indicators for healthy and sustainable cities',
+					language: 'en',
+					format: 'pdf',
+					download_url: '/api/v1/projects/p1/reports/run-en',
+					completed_at: '2026-10-10T12:00:00Z'
+				}
+			]
+		},
+		workflow: {
+			workflow_run_id: 'w1',
+			status: 'running',
+			scope: 'required',
+			target_phase: 'report_generation',
+			phases: [
+				phase('data_preparation', 100, 'running'),
+				phase('indicator_computation', 200, 'blocked'),
+				phase('report_generation', 300, 'blocked')
+			]
+		}
+	});
+	const screen = await render(Harness, { client: new QueryClient() });
+	const rail = screen.getByRole('complementary', { name: 'Analysis panel' });
+	await expect
+		.element(screen.getByTestId('rail-icon-indicators'))
+		.toHaveAttribute('aria-expanded', 'true');
+	await expect.element(rail.getByText('Preparing data')).toBeVisible();
+
+	await screen.getByTestId('rail-icon-download').click();
+	await expect.element(rail.getByText('This run will update it.')).toBeVisible();
+	expect(rail.getByRole('button', { name: /report/i }).query()).toBeNull();
 });
 
 test('a sample-point-only metric is not offered at all', async () => {

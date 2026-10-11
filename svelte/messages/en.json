@@ -203,5 +203,9 @@
 	"report_settings_layer_citation": "Reference",
 	"report_settings_layer_filter": "Only the features matching (optional)",
 	"report_settings_layer_filter_hint": "A filter on the file's attributes, for example NAME = 'Las Palmas'.",
-	"report_settings_layer_remove": "Remove layer"
+	"report_settings_layer_remove": "Remove layer",
+	"analysis_preparing_data": "Preparing data",
+	"analysis_preparing_data_hint": "Indicators are computed next. Progress by step is in the workflow panel.",
+	"analysis_report_run_updates": "This run will update it.",
+	"analysis_report_run_makes": "This run will make it."
 }
