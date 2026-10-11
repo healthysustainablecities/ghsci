@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { compareCsv, compareSections } from './compare';
 import type { CitySummary } from '#lib/api/citySummary.js';
 import type { PublishedMetric } from '#lib/api/metrics.js';
+import { TOPIC_KEYS } from '#lib/test/topics.js';
 
 const metric = (key: string, topic: string, slug: string, unit: string) =>
 	({
@@ -9,6 +10,7 @@ const metric = (key: string, topic: string, slug: string, unit: string) =>
 		label: key,
 		summary: '',
 		unit_label: unit,
+		topic: TOPIC_KEYS[topic],
 		topic_label: topic,
 		grains: [{ grain: 'region', slug, label: 'Whole city', unit_label: unit, basis_note: '' }]
 	}) as PublishedMetric;

@@ -25,9 +25,9 @@
 
 	const groups = $derived(metricsByTopic(workspace.metrics, search));
 
-	function toggle(label: string): void {
-		if (collapsed.has(label)) collapsed.delete(label);
-		else collapsed.add(label);
+	function toggle(topic: string): void {
+		if (collapsed.has(topic)) collapsed.delete(topic);
+		else collapsed.add(topic);
 	}
 </script>
 
@@ -47,8 +47,8 @@
 			</p>
 		</div>
 		<ul class="space-y-2" aria-label="Indicators being computed">
-			{#each workspace.upcomingTopics as topic (topic.label)}
-				{@const Icon = topicIcon(topic.label)}
+			{#each workspace.upcomingTopics as topic (topic.topic)}
+				{@const Icon = topicIcon(topic.topic)}
 				<li
 					class="bg-card text-card-foreground flex items-center gap-3 rounded-xl border px-4 py-3 shadow-sm"
 				>
@@ -71,12 +71,12 @@
 				class="placeholder:text-muted-foreground h-full w-full min-w-0 bg-transparent text-sm outline-none"
 			/>
 		</label>
-		{#each groups as group (group.label)}
-			{@const Icon = topicIcon(group.label)}
+		{#each groups as group (group.topic)}
+			{@const Icon = topicIcon(group.topic)}
 			<!-- A search opens every card it matched in, so a hit is never hidden. -->
 			<FamilyCard
-				collapsed={!search.trim() && collapsed.has(group.label)}
-				onToggle={() => toggle(group.label)}
+				collapsed={!search.trim() && collapsed.has(group.topic)}
+				onToggle={() => toggle(group.topic)}
 			>
 				{#snippet header()}
 					<Icon class="text-muted-foreground size-4 shrink-0" aria-hidden="true" />

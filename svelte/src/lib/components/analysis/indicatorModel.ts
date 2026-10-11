@@ -30,6 +30,7 @@ export type PickableMetric = {
 	label: string;
 	summary: string;
 	unitLabel: string;
+	topic: string;
 	topicLabel: string;
 	/** The choropleth surface; a metric without one is not pickable. */
 	paint: MetricSurface;
@@ -65,6 +66,7 @@ export function buildPickableMetrics(
 			label: metric.label,
 			summary: metric.summary,
 			unitLabel: metric.unit_label,
+			topic: metric.topic,
 			topicLabel: metric.topic_label,
 			paint
 		});
@@ -80,14 +82,20 @@ export function buildPickableMetrics(
 export function upcomingTopics(
 	metrics: readonly PublishedMetric[],
 	scheduled: ReadonlySet<string>
-): { label: string; count: number }[] {
-	const counts = new Map<string, number>();
+): { topic: string; label: string; count: number }[] {
+	const topics = new Map<string, { topic: string; label: string; count: number }>();
 	for (const metric of metrics) {
 		if (!metric.grains.some((grain) => grain.grain === 'grid_cell' && scheduled.has(grain.slug)))
 			continue;
-		counts.set(metric.topic_label, (counts.get(metric.topic_label) ?? 0) + 1);
+		const entry = topics.get(metric.topic) ?? {
+			topic: metric.topic,
+			label: metric.topic_label,
+			count: 0
+		};
+		entry.count += 1;
+		topics.set(metric.topic, entry);
 	}
-	return [...counts].map(([label, count]) => ({ label, count }));
+	return [...topics.values()];
 }
 
 /** The picker's metrics in their topics, filtered by a search over label and
@@ -95,9 +103,9 @@ export function upcomingTopics(
 export function metricsByTopic(
 	metrics: readonly PickableMetric[],
 	query: string
-): { label: string; metrics: PickableMetric[] }[] {
+): { topic: string; label: string; metrics: PickableMetric[] }[] {
 	const needle = query.trim().toLowerCase();
-	const groups = new Map<string, PickableMetric[]>();
+	const groups = new Map<string, { topic: string; label: string; metrics: PickableMetric[] }>();
 	for (const metric of metrics) {
 		if (
 			needle &&
@@ -105,7 +113,13 @@ export function metricsByTopic(
 			!metric.summary.toLowerCase().includes(needle)
 		)
 			continue;
-		groups.set(metric.topicLabel, [...(groups.get(metric.topicLabel) ?? []), metric]);
+		const group = groups.get(metric.topic) ?? {
+			topic: metric.topic,
+			label: metric.topicLabel,
+			metrics: []
+		};
+		group.metrics.push(metric);
+		groups.set(metric.topic, group);
 	}
-	return [...groups].map(([label, metrics]) => ({ label, metrics }));
+	return [...groups.values()];
 }

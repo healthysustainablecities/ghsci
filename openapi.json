@@ -9240,6 +9240,10 @@
             "type": "string",
             "title": "Unit Label"
           },
+          "topic": {
+            "type": "string",
+            "title": "Topic"
+          },
           "topic_label": {
             "type": "string",
             "title": "Topic Label"
@@ -9258,6 +9262,7 @@
           "label",
           "summary",
           "unit_label",
+          "topic",
           "topic_label",
           "grains"
         ],

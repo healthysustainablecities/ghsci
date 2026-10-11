@@ -1,4 +1,5 @@
 import { render } from 'vitest-browser-svelte';
+import { TOPIC_KEYS } from '#lib/test/topics.js';
 import { expect, test, vi } from 'vitest';
 import IndicatorsPanel from './IndicatorsPanel.svelte';
 import type { AnalysisWorkspace } from '#lib/analysis/workspace.js';
@@ -21,15 +22,22 @@ function workspace(overrides: Partial<AnalysisWorkspace>): AnalysisWorkspace {
 
 // The panel reads copy and topic only; the map surface is the page's business.
 const metric = (key: string, topic: string, summary = '') =>
-	({ key, label: key, summary, unitLabel: '', topicLabel: topic }) as unknown as PickableMetric;
+	({
+		key,
+		label: key,
+		summary,
+		unitLabel: '',
+		topic: TOPIC_KEYS[topic],
+		topicLabel: topic
+	}) as unknown as PickableMetric;
 
 test('while computing, topics are a preview with nothing to open', async () => {
 	const screen = await render(IndicatorsPanel, {
 		workspace: workspace({
 			indicatorProgress: { done: 14, total: 32 },
 			upcomingTopics: [
-				{ label: 'Access to destinations', count: 10 },
-				{ label: 'Walkability', count: 5 }
+				{ topic: 'access', label: 'Access to destinations', count: 10 },
+				{ topic: 'walkability', label: 'Walkability', count: 5 }
 			]
 		})
 	});

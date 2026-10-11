@@ -148,8 +148,8 @@
 						{/each}
 					</tr>
 				</thead>
-				{#each sections as section (section.label)}
-					{@const Icon = topicIcon(section.label)}
+				{#each sections as section (section.topic)}
+					{@const Icon = topicIcon(section.topic)}
 					<tbody>
 						<tr class="bg-muted/40 border-t">
 							<th scope="colgroup" colspan={ids.length + 1} class="px-4 py-2 text-left">

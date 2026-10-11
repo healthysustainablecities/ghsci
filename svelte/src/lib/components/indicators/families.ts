@@ -61,14 +61,20 @@ export function familyIcon(key: string): Component {
 /** Sort keys by FAMILY_ORDER, with anything unlisted (incl. `other`) last. */
 export const familyRank = (key: string): number => rankIn(FAMILY_ORDER, key);
 
-// The portal catalog's topics (backend `TOPICS`), the grouping the Analysis
-// Indicators list and the Overview's city summary share, so a topic looks the same
-// wherever it appears. Anything new gets the neutral glyph rather than no icon.
+// The portal catalog's topics, by their key (backend `TOPICS`), the grouping the
+// Analysis Indicators list and the Overview's city summary share, so a topic looks
+// the same wherever it appears and in every language. Anything new gets the
+// neutral glyph rather than no icon.
 const TOPIC_ICONS: Record<string, Component> = {
-	'Access to destinations': MapPin,
-	Walkability: Footprints,
-	'Density and street connectivity': LayoutGrid,
-	'City profile': Building2
+	access: MapPin,
+	walkability: Footprints,
+	density: LayoutGrid,
+	city_profile: Building2
 };
 
-export const topicIcon = (label: string): Component => TOPIC_ICONS[label] ?? Boxes;
+export const topicIcon = (topic: string): Component => TOPIC_ICONS[topic] ?? Boxes;
+
+/** Topics in catalog order, City profile first: who the city is, then how it does
+ *  (the Overview's and the comparison's order). */
+export const cityProfileFirst = <T extends { topic: string }>(sections: T[]): T[] =>
+	sections.sort((a, b) => Number(b.topic === 'city_profile') - Number(a.topic === 'city_profile'));

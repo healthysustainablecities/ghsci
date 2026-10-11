@@ -188,10 +188,12 @@ class PublishedMetric(BaseModel):
     label: str
     summary: str
     unit_label: str
+    topic: str
+    """The reading group's stable key (``access``, ``city_profile``): what a
+    client groups, orders and draws an icon by, whatever language the heading
+    is in. The backend has already sorted by it."""
     topic_label: str
-    """The reading group's heading. The raw topic key is deliberately not shipped:
-    the backend has already sorted, so a client groups consecutive items by the
-    label it renders and never needs the key."""
+    """The reading group's heading, in the reader's language."""
     grains: list[PublishedGrain]
     """``grid_cell`` before ``region``; at least one is always present."""
 
@@ -231,6 +233,7 @@ def published_metrics() -> list[PublishedMetric]:
                 label=copy.label,
                 summary=copy.summary,
                 unit_label=copy.unit_label,
+                topic=copy.topic,
                 topic_label=topic_label[copy.topic],
                 grains=[
                     PublishedGrain(
@@ -250,9 +253,7 @@ def published_metrics() -> list[PublishedMetric]:
         )
     # Display order is the backend's to own, so no client ranking table has to
     # agree with TOPICS.
-    return sorted(
-        published, key=lambda m: (topic_rank[METRIC_LABELS[m.key].topic], m.label)
-    )
+    return sorted(published, key=lambda m: (topic_rank[m.topic], m.label))
 
 
 __all__ = [

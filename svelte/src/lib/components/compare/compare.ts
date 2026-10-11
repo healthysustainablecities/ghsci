@@ -2,6 +2,9 @@
 // whole-city measure, one value per city.
 import type { CitySummary } from '#lib/api/citySummary.js';
 import type { PublishedMetric } from '#lib/api/metrics.js';
+import { cityProfileFirst } from '#lib/components/indicators/families.js';
+
+export type CompareSection = { topic: string; label: string; rows: CompareRow[] };
 
 export type CompareRow = {
 	key: string;
@@ -20,11 +23,11 @@ export type CompareRow = {
 export function compareSections(
 	metrics: readonly PublishedMetric[],
 	summaries: readonly (CitySummary | null)[]
-): { label: string; rows: CompareRow[] }[] {
+): CompareSection[] {
 	const cities = summaries.map(
 		(summary) => new Map((summary?.figures ?? []).map((f) => [f.slug, f.value]))
 	);
-	const sections = new Map<string, CompareRow[]>([['City profile', []]]);
+	const sections = new Map<string, CompareSection>();
 	for (const metric of metrics) {
 		const grain = metric.grains.find((g) => g.grain === 'region');
 		if (!grain) continue;
@@ -32,8 +35,12 @@ export function compareSections(
 		const present = values.filter((value) => value !== null);
 		if (!present.length) continue;
 		const share = grain.unit_label.startsWith('%');
-		const rows = sections.get(metric.topic_label) ?? [];
-		rows.push({
+		const section = sections.get(metric.topic) ?? {
+			topic: metric.topic,
+			label: metric.topic_label,
+			rows: []
+		};
+		section.rows.push({
 			key: metric.key,
 			label: metric.label,
 			unit: grain.unit_label,
@@ -41,9 +48,9 @@ export function compareSections(
 			values,
 			best: share && present.length > 1 ? values.indexOf(Math.max(...present)) : null
 		});
-		sections.set(metric.topic_label, rows);
+		sections.set(metric.topic, section);
 	}
-	return [...sections].filter(([, rows]) => rows.length).map(([label, rows]) => ({ label, rows }));
+	return cityProfileFirst([...sections.values()]);
 }
 
 /** The comparison as CSV: topic, measure and unit, then one column per city. */
