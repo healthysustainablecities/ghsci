@@ -101,6 +101,11 @@ export type ProjectDraftConfig = {
 	// The analysis lattice results report on (backend AggregationConfig — a
 	// discriminated union on `method`). Edited by the Aggregation settings page.
 	aggregation?: AggregationCfg;
+	// The PDF report (backend ReportingConfig) and who wrote the study (its
+	// authors are the report's). Edited by the Report settings page; absent =
+	// the backend defaults (the spatial report, in English).
+	reporting?: ReportingCfg;
+	documentation?: DocumentationCfg;
 };
 
 // Internal helper types for ProjectDraftConfig's sections. Only StreetNetwork
@@ -155,6 +160,49 @@ export interface AggregationCfg {
 	/** raster_pixels only: resample to legacy GHSCI's grid of this cell size (m). */
 	resample_m?: number | null;
 }
+// The report's settings (backend settings.reporting). Text left out falls back
+// to the report's standard wording in that language.
+export interface ReportImageCfg {
+	path: string;
+	credit?: string;
+	description?: string;
+}
+export type ReportTextField =
+	| 'name'
+	| 'country'
+	| 'summary_spatial'
+	| 'city_context'
+	| 'demographics_and_health_equity'
+	| 'environmental_disaster_context'
+	| 'additional_context';
+export type ReportLanguageCfg = Partial<Record<ReportTextField, string | null>>;
+export type BoundaryLayerKind = 'administrative' | 'urban';
+export interface BoundaryLayerCfg {
+	path: string;
+	where?: string | null;
+	source: string;
+	citation?: string;
+}
+export interface ReportingCfg {
+	templates?: 'spatial'[];
+	languages?: Record<string, ReportLanguageCfg>;
+	publication_ready?: boolean;
+	example?: boolean;
+	doi?: string | null;
+	cover_image?: ReportImageCfg | null;
+	introduction_image?: ReportImageCfg | null;
+	boundary_citation?: string;
+	boundary_layers?: Partial<Record<BoundaryLayerKind, BoundaryLayerCfg>>;
+}
+// Backend ProjectDocumentation; only the authors have an editor (Report page).
+interface DocumentationCfg {
+	authors?: string[];
+	contact_name?: string | null;
+	contact_email?: string | null;
+	contact_position?: string | null;
+	project_url?: string | null;
+}
+
 // Per-indicator method/parameter config (mirrors backend
 // ``project_config.indicators`` / IndicatorSettings). overrides: {slug: {param:
 // value}} validated against each indicator's schema at apply; disabled: slugs to
