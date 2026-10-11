@@ -9,7 +9,7 @@
 
 <ConfigSection
 	title="Open space"
-	description="Public open spaces (parks, plazas, sports grounds, …) detected from OpenStreetMap and used as accessibility destinations. Optionally filter out spaces below a minimum public area."
+	description="Parks, squares and other public open spaces from OpenStreetMap."
 >
 	<ConfigForm section="open_space" />
 </ConfigSection>

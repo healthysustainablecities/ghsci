@@ -166,7 +166,7 @@
 
 <ConfigSection
 	title="Config (YAML)"
-	description="View and edit the whole project configuration as YAML. Edits sync with the form sections; download a documented .yaml for version control, or upload one to load it."
+	description="The whole project configuration as YAML, in sync with the other pages."
 >
 	<div class="flex flex-wrap items-center gap-3">
 		<Button variant="outline" onclick={download} disabled={downloading}>

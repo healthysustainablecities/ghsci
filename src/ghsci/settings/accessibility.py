@@ -147,14 +147,14 @@ class OpenSpaceConfig(BaseModel):
 
     model_config = _CONFIG
 
+    # Applied in the ingestion Filter phase; off by default (keep every detected
+    # open space). The docstring is the Settings page's help text.
     threshold: Threshold = Field(
         default=Threshold(),
         title="Minimum public area",
         json_schema_extra={"x-ui": {"advanced": True}},
     )
-    """Drop open spaces whose public area (hectares) is below ``value``. Applied in
-    the ingestion Filter phase; off by default (keep every detected open space).
-    Advanced setting."""
+    """Leaves out open spaces with less public area than this, in hectares."""
 
 
 class PoiConfig(BaseModel):

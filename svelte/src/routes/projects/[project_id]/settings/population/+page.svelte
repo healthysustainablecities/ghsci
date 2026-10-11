@@ -6,7 +6,7 @@
 
 <ConfigSection
 	title="Population"
-	description="The population source drives the density and population-access indicators. By default it is downloaded for your region (GHS-POP at its native 100 m); WorldPop, or a GeoTIFF of your own, are the alternatives."
+	description="Where population counts come from."
 	hint={m.hint_population()}
 >
 	<PopulationSourceEditor />

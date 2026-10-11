@@ -88,16 +88,10 @@
 			/>
 		</div>
 		<p class="text-muted-foreground text-xs">
-			<code>HH:MM:SS</code>, applied to every feed. A window crossing midnight uses GTFS
-			<code>&gt;24h</code>
-			notation — <code>22:00:00</code> to <code>30:00:00</code>, never
-			<code>06:00:00</code>.
+			<code>HH:MM:SS</code>. Past midnight, keep counting: <code>22:00:00</code> to
+			<code>30:00:00</code>.
 		</p>
 	{:else}
-		<p class="text-muted-foreground text-xs">
-			Service frequency is measured within this band, across every feed. Standard buckets carry
-			their own day — “Saturday daytime” measures Saturdays. Choose <strong>Custom…</strong> for any other
-			hours.
-		</p>
+		<p class="text-muted-foreground text-xs">Service frequency is measured in this window.</p>
 	{/if}
 </div>

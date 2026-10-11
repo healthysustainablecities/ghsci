@@ -6,7 +6,7 @@
 
 <ConfigSection
 	title="OSM Data"
-	description="OpenStreetMap is required — by region download or file upload — and powers the network, POI, open-space, and accessibility indicators."
+	description="Required. Streets, destinations and open space come from OpenStreetMap."
 	hint={m.hint_osm()}
 >
 	<OsmSourceEditor />

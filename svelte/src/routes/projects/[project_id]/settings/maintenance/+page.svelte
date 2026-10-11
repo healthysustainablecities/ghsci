@@ -188,7 +188,7 @@
 
 <ConfigSection
 	title="Maintenance"
-	description="Audit, reset, or delete data belonging to this project. Deployment-wide storage and reset controls are available in Administration."
+	description="Check, reset or delete this project's data."
 	error={pageError}
 >
 	<div class="space-y-6 max-w-2xl">

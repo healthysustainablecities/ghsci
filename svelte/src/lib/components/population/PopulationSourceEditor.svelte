@@ -91,8 +91,8 @@
 
 	const MODES = [
 		{ value: 'upload', label: 'Upload a GeoTIFF' },
-		{ value: 'worldpop', label: 'WorldPop — download for the region (100 m)' },
-		{ value: 'ghsl', label: 'GHSL GHS-POP — download for the region (100 m)' }
+		{ value: 'worldpop', label: 'WorldPop — download, 100 m' },
+		{ value: 'ghsl', label: 'GHS-POP — download, 100 m' }
 	] as const satisfies readonly { value: Mode; label: string }[];
 
 	const VARIANTS = [
@@ -107,20 +107,13 @@
 	{#if mode.current === 'worldpop'}
 		<SelectField label="WorldPop variant" value={variant} options={VARIANTS} onvalue={setVariant}>
 			{#snippet description()}
-				The per-country WorldPop 100 m raster is downloaded once and clipped to your region at
-				apply; where the region reaches another country, that country's raster is added, so a border
-				is not a wall of zeros. <strong>Constrained</strong> (R2025A, 2015–2030) places population
-				only on detected built-up areas (better for urban density);
-				<strong>unconstrained</strong> is WorldPop's separate 2000–2020 UN-adjusted release, which spreads
-				it across all land and stops at 2020 (a later year uses 2020). The project country (General page)
-				selects the main country; when it is not set, the resolved study area provides it.
+				Constrained places people only in built-up areas (2015–2030). Unconstrained spreads them
+				over all land (2000–2020).
 			{/snippet}
 		</SelectField>
 	{:else if mode.current === 'ghsl'}
 		<p class="text-muted-foreground text-xs">
-			The GHSL GHS-POP 100 m tile(s) covering your region are downloaded on the product's native
-			World Mollweide grid, which the Standard grid shares, and clipped at apply. The year is
-			snapped to the nearest GHSL epoch (5-yearly, 1975–2030). Global coverage — no country needed.
+			Worldwide coverage. The target year rounds to the nearest release (every 5 years, 1975–2030).
 		</p>
 	{:else if mode.current === 'upload'}
 		<div class="space-y-1.5">
@@ -132,10 +125,7 @@
 				onuploaded={onUploaded}
 			/>
 			<p class="text-muted-foreground text-xs">
-				Upload a GeoTIFF of population counts (e.g. a GHS-POP crop covering your region). The counts
-				are allocated to the analysis grid chosen under Aggregation, exactly when the raster sits on
-				that grid, and feed the density and population-access indicators. The Standard grid accepts
-				GHS-POP R2023A in World Mollweide at 100 m; for any other raster, choose the Custom grid.
+				Population counts per pixel. The Standard grid accepts only GHS-POP R2023A at 100 m.
 			</p>
 		</div>
 	{/if}
@@ -154,15 +144,13 @@
 					bind:threshold={pop.threshold}
 					label="Hide sparsely-populated cells"
 					unit="people"
-					description="Empty (0-population) cells are always hidden from the population maps. Set a value here to also hide cells with fewer than that many people. All data, indicator results, and the region/neighbourhood aggregates keep the full grid."
+					description="Hides cells with fewer people than this on the population maps. Results are unaffected."
 				/>
 				{#if aggMethod === 'raster_pixels'}
 					<div class="flex items-center justify-between gap-3">
 						<div>
 							<span id="{uid}-round" class="text-sm font-medium">Round to whole people</span>
-							<p class="text-muted-foreground text-xs">
-								Store whole-person counts instead of exact fractional values.
-							</p>
+							<p class="text-muted-foreground text-xs">Store whole people instead of fractions.</p>
 						</div>
 						<Switch
 							aria-labelledby="{uid}-round"
