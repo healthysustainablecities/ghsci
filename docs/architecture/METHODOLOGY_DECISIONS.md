@@ -1705,3 +1705,37 @@ to be; for the parity version the question is what legacy reports. The reviewed 
 - 14 of 14 mutants caught (one more was an equivalent guard, removed).
 
 **What would change our mind.** Dropping legacy parity would remove the reason for the rule.
+
+## The city's sample-point count is the sum of the counts of the cells the analysis keeps
+
+**What we do.** The methodology field `region_sample_points` is `"inside"` in `legacy_v0` and `v1` and `"analysed_cells"`
+in `legacy_v4_16`. Legacy (`_12_aggregation`) joins each sample point to its grid cell, keeps the cells of the grid summary
+(a tenth of their planar area inside the region, S3.1, and at least one sample point) and sets the city's
+`urban_sample_point_count` to the sum of the cells' counts. ghsci counted the sample points inside the region's polygon.
+- under `analysed_cells`, `urban_sample_point_count` is the sum of `grid_sample_point_count`, which has a row for exactly the
+  cells the analysis keeps (empty cells emit 0), so a sample point in a cell with less than a tenth inside is not counted;
+- the indicator therefore reads the grid count as an optional input (`required=False`, `projection="values"`) under every
+  methodology, which makes it a chained metric (`computation_kind="composite"`, was `"direct"`) that waits for the grid
+  count; a project that disabled `grid_sample_point_count`, or has no cell, is counted by the polygon and the lineage says
+  so (`clip`: `analysed_grid_cells`, with `cells`, or `unbuffered_analysis_region`).
+
+D3 was applied per the plan's recommendation on your "proceed with S4.5"; the veto stays open until merge.
+
+**Why.** The figure read 26,744 against legacy's 26,721 because 22 sample points sit in cells with under a tenth inside the
+region (legacy's region holds 26,743), and ghsci's own floor origins add one. A city figure that is a sum of its grid is
+also consistent with the map a reader sees.
+
+**The alternative.** Keep the polygon count: the number of sample points in the city, whatever grid is drawn over it. For the
+parity version the question is what legacy reports.
+
+**Evidence.** Las Palmas 2025 under `legacy_v4_16`, the whole workflow through the resolver as shipped
+(`harness/s4_5_gate.sh`, report `log/S4.5/pr25`), against `indicators_region` and `indicators_100m_2025`:
+- `urban_sample_point_count` is 26,722 against legacy's 26,721 (26,744 before); it is the sum of the 3,971 cells' counts, and
+  the cells with a point are legacy's 3,068; legacy's own per-cell counts sum to its 26,721;
+- the per-cell counts differ from legacy's in 7 cells, the ones holding an open-space-edge origin of S1.8 (S3.3), whose net
+  is the whole difference of one;
+- the count is the only indicator that moves; `legacy_v0` and `v1` store the same results as before;
+- 11 of 11 mutants caught.
+
+**What would change our mind.** Dropping legacy parity would remove the reason for the rule. Reproducing the floor origins
+needs legacy's GEOS overlay and PROJ build.

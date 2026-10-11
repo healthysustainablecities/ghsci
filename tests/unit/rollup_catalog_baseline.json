@@ -2220,8 +2220,8 @@
       "aggregation_method": "sum",
       "applies_to": [],
       "category": "urban_form",
-      "computation_kind": "direct",
-      "description": "Number of sample-point origins inside the unbuffered analysis region (legacy ``urban_sample_points``). Sample points generated across the buffered extent are clipped to the analysis region here.",
+      "computation_kind": "composite",
+      "description": "Number of sample-point origins inside the unbuffered analysis region (legacy ``urban_sample_points``). Sample points generated across the buffered extent are clipped to the analysis region here. Under a methodology that asks, the sum of the grid's per-cell counts over the cells the analysis keeps (legacy's city figure).",
       "materializations_json": {
         "kinds": []
       },
@@ -2614,6 +2614,14 @@
       {
         "dependency_role": "pop_density",
         "depends_on_slug": "sp_local_nh_avg_pop_density",
+        "metadata_json": {},
+        "weight": null
+      }
+    ],
+    "urban_sample_point_count": [
+      {
+        "dependency_role": "grid_count",
+        "depends_on_slug": "grid_sample_point_count",
         "metadata_json": {},
         "weight": null
       }
@@ -5039,6 +5047,18 @@
       }
     ],
     "urban_sample_point_count": [
+      {
+        "asset_role": null,
+        "cardinality": "many",
+        "dependency_indicator_slug": "grid_sample_point_count",
+        "feature_type_slug": null,
+        "filters_json": {},
+        "input_alias": "grid_count",
+        "input_kind": "indicator_result",
+        "metadata_json": {},
+        "observation_attribute_key": null,
+        "required": false
+      },
       {
         "asset_role": null,
         "cardinality": "many",

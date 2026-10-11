@@ -228,7 +228,8 @@ def test_catalog_pushdown_coverage_does_not_erode() -> None:
         # +3: ``all_cities_walkability`` reads its three grid components as
         # pushed-down value maps; +2: the two walking-threshold flags read theirs;
         # +1: the above-median flag reads ``all_cities_walkability``.
-        "result_values_pushdown": 25,
+        # +1 (S4.5): the city sample-point count reads the grid's per-cell counts.
+        "result_values_pushdown": 26,
         # +2 (S4.4): the same indicators' containment set (the cells touching the region).
         "feature_attribute_grouped": 4,
         # The two flat observations are the 25-city benchmark reference read by

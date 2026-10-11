@@ -173,7 +173,11 @@ def test_covariates_register_region_grain() -> None:
     for slug, unit in expected.items():
         spec = indicator_registry.get_spec(slug)
         assert spec.result_grain == "region"
-        assert spec.computation_kind == "direct"
+        # The sample-point count also reads the grid's per-cell counts (S4.5), so it is
+        # chained to that indicator; the others are measured from features.
+        assert spec.computation_kind == (
+            "composite" if slug == "urban_sample_point_count" else "direct"
+        )
         assert spec.unit == unit
         # Every covariate reads the region feature so it can clip to the
         # unbuffered analysis region.

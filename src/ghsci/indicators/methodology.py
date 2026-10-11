@@ -375,6 +375,17 @@ class MethodologyPolicy:
     Read by the input resolver, which hands it to the weighted-mean aggregation
     (``aggregate_weighted_by_parent`` and its Python twin);
     ``legacy_v4_16`` sets it to ``"count_weight"``."""
+    region_sample_points: Literal["inside", "analysed_cells"]
+    """What the city's sample-point count counts (``urban_sample_point_count``).
+
+    ``"inside"``: the sample points inside the analysis region's polygon.
+    ``"analysed_cells"``: the sample points in the grid cells the analysis keeps, as legacy
+    GHSCI sums them (``_12_aggregation``: ``gdf_grid['urban_sample_point_count'].sum()``
+    over the grid summary, whose cells are the ones with a tenth of their area inside the
+    region and a sample point): a point in a cell with less than a tenth inside, which the
+    grid indicators leave out (``grid_cell_min_inside``), is not counted. Read from the
+    stored ``grid_sample_point_count``; a project without it is counted as ``"inside"``.
+    Legacy parity only."""
     region_intersections: Literal["inside", "touching_cells"]
     """What the city's intersection count counts, which is also what its intersection
     density divides (``intersection_count``, ``intersections_per_sqkm``).
@@ -467,6 +478,7 @@ _POLICIES: dict[str, MethodologyPolicy] = {
         grid_access_from_sample_points=False,
         grid_cell_min_inside=None,
         regional_mean_missing_cells="leave_out",
+        region_sample_points="inside",
         region_intersections="inside",
         region_area="geodesic",
         cell_area="geodesic",
@@ -519,6 +531,7 @@ _POLICIES: dict[str, MethodologyPolicy] = {
         grid_access_from_sample_points=False,
         grid_cell_min_inside=None,
         regional_mean_missing_cells="leave_out",
+        region_sample_points="inside",
         region_intersections="inside",
         region_area="geodesic",
         cell_area="geodesic",
@@ -566,6 +579,7 @@ _POLICIES: dict[str, MethodologyPolicy] = {
         grid_access_from_sample_points=True,
         grid_cell_min_inside=0.1,
         regional_mean_missing_cells="count_weight",
+        region_sample_points="analysed_cells",
         region_intersections="touching_cells",
         region_area="planar",
         cell_area="planar",
