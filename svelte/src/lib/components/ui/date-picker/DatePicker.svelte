@@ -4,6 +4,7 @@
 	import type { DateValue } from '@internationalized/date';
 	import { getLocalTimeZone, isSameDay, parseDate, today } from '@internationalized/date';
 	import { cn } from '#lib/utils.js';
+	import { getLocale } from '#lib/paraglide/runtime.js';
 	import { buttonVariants } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 
@@ -46,7 +47,7 @@
 		}
 	}
 
-	const FORMAT = new Intl.DateTimeFormat(undefined, {
+	const FORMAT = new Intl.DateTimeFormat(getLocale(), {
 		day: '2-digit',
 		month: '2-digit',
 		year: 'numeric'

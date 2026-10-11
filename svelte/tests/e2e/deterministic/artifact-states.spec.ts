@@ -532,3 +532,38 @@ test('settings keeps both directions on screen without scrolling', async ({ page
 	// both directions in one strip again.
 	await expect(forward.getByRole('link', { name: /project overview/i })).toHaveCount(0);
 });
+
+test.describe('the app language', () => {
+	const apiRequest = (page: Page) =>
+		page.waitForRequest((request) => request.url().includes('/api/v1/projects/'));
+
+	test('every API request says which language the app is in', async ({ page }) => {
+		await installArtifactFixture(page, ARTIFACT_SCENARIOS.current);
+		const request = apiRequest(page);
+		await page.goto(`/projects/${FIXTURE_PROJECT_ID}`);
+		expect((await request).headers()['accept-language']).toBe('en');
+		await expect(page.locator('html')).toHaveAttribute('lang', 'en');
+	});
+
+	test.describe('a Spanish browser', () => {
+		test.use({ locale: 'es-ES' });
+
+		test('stays in English while Spanish is a preview', async ({ page }) => {
+			await installArtifactFixture(page, ARTIFACT_SCENARIOS.current);
+			const request = apiRequest(page);
+			await page.goto(`/projects/${FIXTURE_PROJECT_ID}`);
+			expect((await request).headers()['accept-language']).toBe('en');
+			await expect(page.locator('html')).toHaveAttribute('lang', 'en');
+		});
+	});
+
+	test('a saved choice wins, even for a preview language', async ({ page }) => {
+		await installArtifactFixture(page, ARTIFACT_SCENARIOS.current);
+		// After the fixture's own init script, which clears storage.
+		await page.addInitScript(() => localStorage.setItem('ghsci_ui_language', 'es'));
+		const request = apiRequest(page);
+		await page.goto(`/projects/${FIXTURE_PROJECT_ID}`);
+		expect((await request).headers()['accept-language']).toBe('es');
+		await expect(page.locator('html')).toHaveAttribute('lang', 'es');
+	});
+});

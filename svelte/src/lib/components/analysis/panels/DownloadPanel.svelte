@@ -11,7 +11,7 @@
 	import * as RadioGroup from '#lib/components/ui/radio-group/index.js';
 	import { CATALOG_BY_SLUG } from '#lib/components/layers/layerCatalog.js';
 	import type { AnalysisWorkspace } from '#lib/analysis/workspace.js';
-	import { languageName } from '#lib/utils.js';
+	import { formatNumber, languageName } from '#lib/utils.js';
 
 	let { workspace }: { workspace: AnalysisWorkspace } = $props();
 
@@ -142,7 +142,7 @@
 								{CATALOG_BY_SLUG[layer.type_slug]?.name ?? layer.name}
 							</span>
 							<span class="text-muted-foreground shrink-0 font-mono text-xs tabular-nums">
-								{layer.count.toLocaleString()}
+								{formatNumber(layer.count)}
 							</span>
 						</label>
 					</li>
