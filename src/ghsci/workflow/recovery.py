@@ -25,7 +25,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from ghsci.storage.interfaces.workflow import WorkflowRepository
 from ghsci.workflow.engine import WorkflowExecutionEngine
@@ -33,6 +33,14 @@ from ghsci.workflow.publication import PhasePublisher
 from ghsci.workflow.retry import DEFAULT_POLICY, RetryPolicy
 
 _log = logging.getLogger("ghsci.workflow.recovery")
+
+# How long the periodic sweep watches a phase sit `ready` before calling it
+# stranded. A launched phase stays `ready` until its executor claims it
+# (ready -> running): at most 5.6 s across 80 local phases (2026-10-11). Inside
+# that window a second API process on the same control plane — whose
+# launched-set cannot know what another process launched — relaunched the phase
+# and ran it twice.
+STRANDED_READY_GRACE = timedelta(seconds=60)
 
 
 @dataclass
@@ -90,6 +98,8 @@ class WorkflowReconciler:
         # every test app that builds a reconciler directly working unchanged.
         self._is_project_busy = is_project_busy
         self._now = now
+        self._ready_since: dict[str, datetime] = {}
+        """When this sweep first saw each un-launched phase `ready`."""
 
     def on_startup(self) -> ReconciliationReport:
         """Recover work abandoned by a previous process.
@@ -229,8 +239,16 @@ class WorkflowReconciler:
         between promotion and executor claim because the engine remembers which
         phases this boot launched, and ``relaunch_ready_phase`` re-checks
         everything under the advancement claim with a durable attempt bound.
+
+        A phase this boot did not launch is relaunched only after it has stayed
+        ``ready`` for :data:`STRANDED_READY_GRACE`, which covers one launched by
+        another process on the same control plane. Timed from this sweep's
+        first sighting, not from promotion: an observer that arrives late (or
+        restarts) only waits longer, never relaunches sooner.
         """
 
+        now = self._now()
+        ready_since: dict[str, datetime] = {}
         for workflow in self._workflows.list_non_terminal_workflows():
             if workflow.status == "cancelling":
                 continue
@@ -245,8 +263,14 @@ class WorkflowReconciler:
             for phase in self._workflows.list_phases(workflow.id):
                 if phase.status != "ready" or self._engine.has_launched(phase.id):
                     continue
+                since = ready_since[phase.id] = self._ready_since.get(phase.id, now)
+                if now - since < STRANDED_READY_GRACE:
+                    continue
                 if self._engine.relaunch_ready_phase(workflow.id):
                     report.relaunched_phases += 1
+        # Only phases still ready carry their clock: one that left `ready` and
+        # comes back (a later reset) starts a fresh grace.
+        self._ready_since = ready_since
 
     def _resolve_publications(self, report: ReconciliationReport) -> None:
         if self._publisher is None:
