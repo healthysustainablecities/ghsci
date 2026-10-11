@@ -2,6 +2,7 @@
 	import * as RadioGroup from '#lib/components/ui/radio-group/index.js';
 	import { Monitor, Moon, Sun } from '@lucide/svelte';
 	import { themeStore, type ThemeMode } from '#lib/stores/theme.svelte.js';
+	import * as m from '#lib/paraglide/messages.js';
 	import { cn } from '#lib/utils.js';
 	import PreferenceSection from './PreferenceSection.svelte';
 	import PreferenceRow from './PreferenceRow.svelte';
@@ -11,26 +12,20 @@
 	// group. `aria-pressed` buttons would announce as independent toggles, and
 	// their selected state (a background tint) disappears in forced-colors mode.
 	const OPTIONS = [
-		{ value: 'light', label: 'Light', icon: Sun },
-		{ value: 'dark', label: 'Dark', icon: Moon },
-		{ value: 'system', label: 'System', icon: Monitor }
+		{ value: 'light', label: m.theme_light(), icon: Sun },
+		{ value: 'dark', label: m.theme_dark(), icon: Moon },
+		{ value: 'system', label: m.theme_system(), icon: Monitor }
 	] as const;
 </script>
 
-<PreferenceSection
-	title="Appearance"
-	description="How the app looks on this device. Saved in this browser only, so it stays put when you sign out."
->
-	<PreferenceRow
-		label="Theme"
-		description="System follows your operating system's light or dark setting and switches with it."
-	>
+<PreferenceSection title={m.appearance_title()} description={m.appearance_description()}>
+	<PreferenceRow label={m.theme_title()} description={m.theme_description()}>
 		<div class="flex items-center">
 			<RadioGroup.Root
 				value={themeStore.mode}
 				onValueChange={(v) => themeStore.setMode(v as ThemeMode)}
 				orientation="horizontal"
-				aria-label="Theme"
+				aria-label={m.theme_title()}
 				class="bg-muted/50 inline-flex gap-1 rounded-lg border p-1"
 			>
 				{#each OPTIONS as option (option.value)}

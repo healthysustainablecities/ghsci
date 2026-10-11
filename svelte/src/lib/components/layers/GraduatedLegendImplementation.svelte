@@ -10,6 +10,7 @@
 	import { Eye, EyeOff, Info } from '@lucide/svelte';
 	import type { ChoroplethScale } from '#lib/choropleth/index.js';
 	import * as Popover from '#lib/components/ui/popover/index.js';
+	import * as m from '#lib/paraglide/messages.js';
 	import { compact } from '#lib/utils.js';
 	import PaletteSwatches from './PaletteSwatches.svelte';
 
@@ -39,8 +40,8 @@
 			{#if about}
 				<Popover.Root>
 					<Popover.Trigger
-						aria-label={`About ${label}`}
-						title={`About ${label}`}
+						aria-label={m.legend_about({ label })}
+						title={m.legend_about({ label })}
 						data-testid="indicator-about"
 						class={iconButton}
 					>
@@ -60,8 +61,8 @@
 				<button
 					type="button"
 					aria-pressed={!visible}
-					aria-label={visible ? 'Hide indicator layer' : 'Show indicator layer'}
-					title={visible ? 'Hide indicator layer' : 'Show indicator layer'}
+					aria-label={visible ? m.legend_hide() : m.legend_show()}
+					title={visible ? m.legend_hide() : m.legend_show()}
 					data-testid="indicator-visibility"
 					onclick={onToggleVisible}
 					class={iconButton}

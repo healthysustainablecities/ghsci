@@ -8,11 +8,12 @@
 	import type { WorkspaceReports } from '#lib/api/workspace.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { conditionDotClass, conditionTextClass } from '#lib/components/ui/status-pill/index.js';
+	import * as m from '#lib/paraglide/messages.js';
 	import { cn, formatNumber } from '#lib/utils.js';
 	import type { Condition } from '#lib/workflow/vocabulary.js';
 	import CityCardShare from './CityCardShare.svelte';
 	import CityReportMenu from './CityReportMenu.svelte';
-	import { RANK_LABELS, RANKS, type HeadlineFigure, type Rank } from './citySummary.js';
+	import { RANKS, type HeadlineFigure, type Rank } from './citySummary.js';
 
 	let {
 		name,
@@ -53,6 +54,12 @@
 				: { maximumFractionDigits: Math.abs(figure.value) >= 10 ? 0 : 2 }
 		);
 
+	const RANK_COUNT: Record<Rank, (inputs: { count: number }) => string> = {
+		top: m.rank_count_top,
+		above: m.rank_count_above,
+		below: m.rank_count_below,
+		bottom: m.rank_count_bottom
+	};
 	const RANK_CHIP: Record<Rank, string> = {
 		top: 'bg-blue-100 text-blue-900 dark:bg-blue-950 dark:text-blue-200',
 		above: 'bg-blue-50 text-blue-700 dark:bg-blue-950/50 dark:text-blue-300',
@@ -86,7 +93,7 @@
 			<span></span>
 		{/if}
 		<a href={editHref} class="text-sm font-medium text-sky-700 hover:underline dark:text-sky-400">
-			Edit region
+			{m.project_edit_region()}
 		</a>
 	</div>
 
@@ -94,7 +101,7 @@
 		id="project-card-title"
 		class="mt-3 text-2xl leading-tight font-semibold tracking-[-0.02em] md:text-[1.75rem]"
 	>
-		{name || 'Unnamed project'}
+		{name || m.project_unnamed()}
 	</h1>
 	<!-- One line of text, not a row of bordered chips. -->
 	<div class="text-muted-foreground mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm">
@@ -131,12 +138,11 @@
 
 	{#if rankChips.length}
 		<a href="#rankings" class="bg-muted/50 hover:bg-muted mt-3 block rounded-xl border px-3 py-2.5">
-			<span class="text-muted-foreground block text-xs">Among 25 reference cities</span>
+			<span class="text-muted-foreground block text-xs">{m.city_rank_among()}</span>
 			<span class="mt-1.5 flex flex-wrap gap-1.5">
 				{#each rankChips as chip (chip.rank)}
 					<span class={cn('rounded-full px-2 py-0.5 text-xs font-semibold', RANK_CHIP[chip.rank])}>
-						{chip.count}
-						{RANK_LABELS[chip.rank].toLowerCase()}
+						{RANK_COUNT[chip.rank]({ count: chip.count })}
 					</span>
 				{/each}
 			</span>
@@ -156,7 +162,7 @@
 				href={`/compare?projects=${encodeURIComponent(project.projectId)}`}
 			>
 				<Columns3 />
-				Compare
+				{m.compare_action()}
 			</Button>
 			{#if reports?.items?.length}
 				<CityReportMenu {reports} />

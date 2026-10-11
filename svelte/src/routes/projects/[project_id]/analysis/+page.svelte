@@ -344,7 +344,7 @@
 								class="bg-background/90 hover:bg-accent focus-visible:ring-ring flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-sm whitespace-nowrap shadow-md backdrop-blur transition-colors outline-none focus-visible:ring-2"
 							>
 								<ZoomIn class="text-muted-foreground size-4" aria-hidden="true" />
-								Zoom in to see this indicator
+								{msg.map_zoom_in()}
 							</button>
 						{:else}
 							<p
@@ -352,7 +352,7 @@
 								class="bg-background/90 flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-sm whitespace-nowrap shadow-md backdrop-blur"
 							>
 								<Clock class="text-muted-foreground size-4" aria-hidden="true" />
-								Not on the map yet · it appears after the next update
+								{msg.map_not_yet()}
 							</p>
 						{/if}
 					</div>

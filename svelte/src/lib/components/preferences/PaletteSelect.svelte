@@ -3,6 +3,7 @@
 	import * as RadioGroup from '#lib/components/ui/radio-group/index.js';
 	import { prefsStore } from '#lib/stores/preferences.svelte.js';
 	import { PALETTES, paletteRamp } from '#lib/components/layers/palettes.js';
+	import * as m from '#lib/paraglide/messages.js';
 	import { cn } from '#lib/utils.js';
 	import PaletteSwatches from '#lib/components/layers/PaletteSwatches.svelte';
 
@@ -18,7 +19,7 @@
 <RadioGroup.Root
 	value={selected}
 	onValueChange={(value) => prefsStore.setPalette(value)}
-	aria-label="Choropleth palette"
+	aria-label={m.palette_label()}
 	class={className ?? 'grid gap-1.5 sm:grid-cols-2 xl:grid-cols-3'}
 >
 	{#each PALETTES as p (p.id)}
@@ -36,7 +37,7 @@
 					)}
 				>
 					<span class="min-w-0">
-						<span class="block truncate text-xs font-medium">{p.label}</span>
+						<span class="block truncate text-xs font-medium" title={p.label}>{p.label}</span>
 					</span>
 					<span class="min-w-0 space-y-1">
 						<span
@@ -49,8 +50,8 @@
 						<span
 							class="text-muted-foreground flex justify-between text-[9px] leading-none max-sm:hidden"
 						>
-							<span>Low</span>
-							<span>High</span>
+							<span>{m.legend_low()}</span>
+							<span>{m.legend_high()}</span>
 						</span>
 					</span>
 					<span class="flex h-4 w-4 items-center justify-center justify-self-end">

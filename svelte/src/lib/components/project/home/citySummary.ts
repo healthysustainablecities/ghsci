@@ -3,6 +3,7 @@
 // 25-city reference placed among those cities.
 import type { CityFigure } from '#lib/api/citySummary.js';
 import type { PublishedMetric } from '#lib/api/metrics.js';
+import * as m from '#lib/paraglide/messages.js';
 import { cityProfileFirst } from '#lib/components/indicators/families.js';
 
 type CityReference = NonNullable<CityFigure['reference']>;
@@ -14,11 +15,20 @@ export type Rank = 'top' | 'above' | 'below' | 'bottom';
 
 export const RANKS: readonly Rank[] = ['top', 'above', 'below', 'bottom'];
 
+// Getters: a message resolves when read, once the app's language is known.
 export const RANK_LABELS: Record<Rank, string> = {
-	top: 'Top quarter',
-	above: 'Above median',
-	below: 'Below median',
-	bottom: 'Bottom quarter'
+	get top() {
+		return m.rank_top();
+	},
+	get above() {
+		return m.rank_above();
+	},
+	get below() {
+		return m.rank_below();
+	},
+	get bottom() {
+		return m.rank_bottom();
+	}
 };
 
 export function rankOf(value: number, reference: CityReference): Rank {

@@ -7,6 +7,7 @@
 	import { toast } from 'svelte-sonner';
 	import * as AlertDialog from '#lib/components/ui/alert-dialog/index.js';
 	import { Button, buttonVariants } from '#lib/components/ui/button/index.js';
+	import * as m from '#lib/paraglide/messages.js';
 	import { cn } from '#lib/utils.js';
 
 	let { projectId, name }: { projectId: string; name: string } = $props();
@@ -25,48 +26,46 @@
 				response.ok ? response.blob() : Promise.reject(new Error(String(response.status)))
 			);
 			await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]);
-			toast.success('City card copied');
+			toast.success(m.card_copied());
 		} catch {
-			toast.error('Could not copy the city card');
+			toast.error(m.card_copy_failed());
 		}
 	}
 </script>
 
 <Button variant="outline" size="sm" onclick={() => (open = true)}>
 	<Share2 />
-	Share
+	{m.card_share()}
 </Button>
 
 <AlertDialog.Root bind:open>
 	<AlertDialog.Overlay />
 	<AlertDialog.Content class="max-w-3xl">
-		<AlertDialog.Title>Share {name}’s city card</AlertDialog.Title>
-		<AlertDialog.Description>
-			The headline whole-city figures and the study area, as an image or a PDF.
-		</AlertDialog.Description>
+		<AlertDialog.Title>{m.card_share_title({ name })}</AlertDialog.Title>
+		<AlertDialog.Description>{m.card_share_description()}</AlertDialog.Description>
 		<img
 			src={href('png')}
-			alt={`${name} city card`}
+			alt={m.card_alt({ name })}
 			width="800"
 			height="420"
 			class="bg-muted h-auto w-full rounded-lg border"
 		/>
 		<div class="flex flex-wrap justify-end gap-2 pt-2">
 			<AlertDialog.Cancel class={cn(buttonVariants({ variant: 'ghost', size: 'sm' }))}>
-				Close
+				{m.card_close()}
 			</AlertDialog.Cancel>
 			<Button variant="outline" size="sm" href={href('png')} download>
 				<Download />
-				Download PNG
+				{m.card_download_png()}
 			</Button>
 			<Button variant="outline" size="sm" href={href('pdf')} download>
 				<Download />
-				Download PDF
+				{m.card_download_pdf()}
 			</Button>
 			{#if canCopy}
 				<Button size="sm" onclick={copy}>
 					<Copy />
-					Copy image
+					{m.card_copy()}
 				</Button>
 			{/if}
 		</div>

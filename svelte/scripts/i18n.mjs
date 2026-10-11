@@ -64,11 +64,10 @@ function sourceText(dir) {
 	return text;
 }
 
-const placeholders = (text) =>
-	[...text.matchAll(PLACEHOLDER)]
-		.map((m) => m[1])
-		.sort()
-		.join();
+// A message is a string or, for plurals, inlang variants; its placeholders are
+// the ones any variant uses.
+const placeholders = (message) =>
+	[...new Set([...JSON.stringify(message).matchAll(PLACEHOLDER)].map((m) => m[1]))].sort().join();
 
 /** One language's coverage of the English messages, and the status it may claim. */
 export function coverage(catalogue, tag) {

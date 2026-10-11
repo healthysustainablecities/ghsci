@@ -1,29 +1,25 @@
 <script lang="ts">
+	import * as m from '#lib/paraglide/messages.js';
 	import PreferenceSection from './PreferenceSection.svelte';
 	import PaletteSelect from './PaletteSelect.svelte';
 	import ClassificationSelect from './ClassificationSelect.svelte';
 </script>
 
-<PreferenceSection
-	title="Value maps"
-	description="Shared color and classification defaults for choropleth maps on the Analysis page."
->
+<PreferenceSection title={m.value_maps_title()} description={m.value_maps_description()}>
 	<div class="space-y-4">
 		<div class="space-y-3">
 			<div class="space-y-1">
-				<div class="text-sm font-medium">Palette</div>
-				<p class="text-muted-foreground text-xs leading-relaxed">
-					Low-to-high color sequence used for density, accessibility and score maps.
-				</p>
+				<div class="text-sm font-medium">{m.palette_title()}</div>
+				<p class="text-muted-foreground text-xs leading-relaxed">{m.palette_description()}</p>
 			</div>
 			<PaletteSelect />
 		</div>
 
 		<div class="space-y-3 border-t pt-4">
 			<div class="space-y-1">
-				<div class="text-sm font-medium">Classification</div>
+				<div class="text-sm font-medium">{m.classification_title()}</div>
 				<p class="text-muted-foreground text-xs leading-relaxed">
-					Class breaks and color count. Map previews update instantly in the browser.
+					{m.classification_description()}
 				</p>
 			</div>
 			<ClassificationSelect />
