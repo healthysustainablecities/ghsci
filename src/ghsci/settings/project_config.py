@@ -137,8 +137,9 @@ class ProjectConfig(BaseModel):
     until 2026-10) and is frozen by parity fixtures. ``v1`` switches on the
     reviewed corrections (symmetric charged connectors with a snap cap, offset
     unit scaling, small-component retention, edge-intersection AOI truncation,
-    junction dedup, GTFS service-coverage gating, entrance-first open-space
-    access, all-origins grid support). Changing it mints NEW indicator result
+    junction dedup, GTFS service-coverage gating, all-origins grid support; the
+    entrance-first open-space model is built and tested but off in every version).
+    Changing it mints NEW indicator result
     sets — every version but ``legacy_v0`` is stamped into ``parameters_json``
     — so the versions' results coexist and old ones are superseded, never
     mutated.

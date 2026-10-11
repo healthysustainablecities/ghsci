@@ -31,7 +31,9 @@ LAS_PALMAS_GTFS_ZIP = "las_palmas_gtfs_guaguas_20230222.zip"
 
 #: The two layers ``LAS_PALMAS_REGION_GEOJSON`` was cut from — the runtime region is
 #: the pre-derived ``urban_study_region`` = boundary ∩ urban centre (legacy
-#: ``_01_create_study_region.py``); both are blob-identical to legacy's copies.
+#: ``_01_create_study_region.py``). The boundary is blob-identical to legacy's copy;
+#: the urban-centre GeoPackage is NOT: legacy 4.16 ships the GHS-UCDB R2024A file
+#: (``urban_region/GHS_UCDB_R2024A_Las_Palmas.gpkg``), a different one.
 #: The analysis never reads them. The example's report draws them on its
 #: study-region map (``reporting.boundary_layers``), which is why they are in the
 #: trusted example set below.

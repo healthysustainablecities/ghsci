@@ -128,9 +128,11 @@ class RegionLoaderParams(BaseModel):
     spec (``kind="file"`` → ``file: FileSpec``, etc.). Exactly one source field
     is set; the validator rejects the others.
 
-    To reproduce legacy v0's ``urban_intersection: true``, use ``kind="file"``
-    pointed at the GHS-UCDB urban-centre polygon with a ``where`` filter — the
-    urban polygon IS the region (no separate clip step).
+    Legacy GHSCI's ``urban_intersection: true`` makes the region the boundary
+    intersected with the urban centre (``_01``). There is no clip step: use
+    ``kind="file"`` with the intersected polygon. The urban-centre polygon alone
+    (GHS-UCDB, with a ``where`` filter) is that region only where it lies inside the
+    boundary.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)

@@ -185,7 +185,7 @@
       "applies_to": [],
       "category": "urban_form",
       "computation_kind": "direct",
-      "description": "Count of street intersections (consolidated at the legacy 12 m tolerance by default) within the unbuffered analysis region.",
+      "description": "Count of street intersections (consolidated at the legacy 12 m tolerance by default) within the unbuffered analysis region; under legacy_v4_16, in the grid cells that touch it, each counted whole, as legacy GHSCI sums them.",
       "materializations_json": {
         "kinds": []
       },
@@ -225,7 +225,7 @@
       "applies_to": [],
       "category": "urban_form",
       "computation_kind": "direct",
-      "description": "Street-intersection density per km\u00b2 within the unbuffered analysis region: intersection count / region area (geodesic, or planar in the project's metric CRS under a methodology that asks).",
+      "description": "Street-intersection density per km\u00b2 within the unbuffered analysis region: intersection count (as counted above, which under legacy_v4_16 includes the parts of the border cells outside the region) / region area (geodesic, or planar in the project's metric CRS under a methodology that asks).",
       "materializations_json": {
         "kinds": []
       },
@@ -569,7 +569,7 @@
       "applies_to": [],
       "category": "accessibility",
       "computation_kind": "composite",
-      "description": "Per-cell maximum of the OSM and GTFS public-transport access scores (same 0\u2013100 score scale as its inputs; see their descriptions for the binary/soft-threshold semantics). Projects without GTFS use OSM alone.",
+      "description": "Per-cell maximum of the OSM and GTFS public-transport access scores (same 0\u2013100 score scale as its inputs; see their descriptions for the binary/soft-threshold semantics). Projects without GTFS use OSM alone. Where a cell's value is a mean over its sample points (methodology v1 and legacy_v4_16) it is the mean of each point's maximum of the two, not the maximum of the two means.",
       "materializations_json": {
         "kinds": []
       },

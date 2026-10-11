@@ -266,9 +266,10 @@ class SamplePointLoaderParams(BaseModel):
     dedup_coincident: bool = False
     """When ``True``, drop geometrically-coincident sample points (e.g. the
     duplicate points emitted at a junction where several edges share a start
-    node). Legacy GHSCI v0 parity (``_07_locate_origins_destinations``'s
-    ``DELETE … st_equals``); opt-in like ``clip_to_grid_cells`` so the modern
-    default leaves every interpolated point in place."""
+    node), as legacy GHSCI's ``_07_locate_origins_destinations`` does
+    (``DELETE … st_equals``). Resolver-owned from the methodology
+    (``dedup_junctions``); the project setting ``sample_points.dedup_coincident`` is
+    not read."""
 
     exclude_highways: tuple[str, ...] = Field(
         default=(),
@@ -326,9 +327,8 @@ class SamplePointLoaderParams(BaseModel):
     Applied in the ingestion Filter phase: samples whose cell holds fewer than
     ``value`` people are dropped, so walkability is not sampled where it is
     uncertain anyone lives. Compared against ``round(cell_population)``.
-    The loader param defaults to disabled; ``SamplePointsConfig.origin_pop_threshold``
-    (the project-config default) enables it at 1.0 for the standard accessibility
-    contract."""
+    Disabled by default, in the loader and in ``SamplePointsConfig.origin_pop_threshold``
+    (the project-config default): a project opts in, e.g. at 1.0."""
 
     @field_validator("interval_m")
     @classmethod
