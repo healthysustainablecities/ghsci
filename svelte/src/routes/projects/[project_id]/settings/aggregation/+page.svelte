@@ -10,7 +10,7 @@
 
 <ConfigSection
 	title="Aggregation"
-	description="Your results are calculated and mapped on a grid of small square cells. Choose the type of grid and the cell size. Population is added up into these cells, whichever population source you use."
+	description="The grid of square cells your results are calculated and mapped on."
 	hint={m.hint_aggregation()}
 >
 	<AggregationEditor />

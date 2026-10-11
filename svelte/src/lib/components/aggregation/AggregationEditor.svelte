@@ -111,12 +111,25 @@
 	// keeps it on every grid: it is offered nowhere else.
 	type Version = NonNullable<ProjectDraftConfig['methodology']>;
 	const method = $derived<Version>(projectStore.config.methodology ?? 'legacy_v4_16');
+	const gridMethod = (grid: Method): Version =>
+		grid === 'legacy_grid' ? 'legacy_v4_16' : 'legacy_v0';
 	function chooseGrid(grid: Method) {
 		if (!agg) return;
 		agg.method = grid;
 		if (method === 'v1') return;
-		projectStore.config.methodology = grid === 'legacy_grid' ? 'legacy_v4_16' : 'legacy_v0';
+		projectStore.config.methodology = gridMethod(grid);
 	}
+	// Each choice names the method its grid runs; only a project whose method is not
+	// that one (the reviewed method, or a draft from before the grid decided it) says
+	// which method it runs instead.
+	const METHOD_NAMES: Record<Version, string> = {
+		legacy_v4_16: "legacy GHSCI 4.16's method",
+		legacy_v0: 'the GHSCI method',
+		v1: 'the reviewed GHSCI method'
+	};
+	const otherMethod = $derived(
+		agg?.method && method !== gridMethod(agg.method as Method) ? METHOD_NAMES[method] : null
+	);
 
 	// Plain raster pixels exist only to reproduce published GHSCI v0 results, so
 	// they are offered under that method — and never hidden from a draft that
@@ -128,25 +141,23 @@
 	const METHODS = $derived<Choice<Method>[]>([
 		{
 			value: 'legacy_grid',
-			label: "Legacy GHSCI's grid",
+			label: 'Legacy GHSCI grid',
 			badge: 'Default',
 			badgeVariant: 'ok',
-			description:
-				"100 m squares in your project's map projection, with legacy GHSCI 4.16's method: your population figures, your street network, its intersections and your walking sample points come out as legacy GHSCI computes them."
+			description: "100 m cells, computed with legacy GHSCI 4.16's method."
 		},
 		{
 			value: 'canonical',
 			label: 'Standard grid',
 			description:
-				'Square cells on one shared grid for the whole world, so every project uses the same cells. Best for comparing cities and years. Uses the GHSCI method, with exact population counts.'
+				'One worldwide grid shared by every project, for comparing cities and years. Uses the GHSCI method.'
 		},
 		{
 			value: 'metric_regular',
 			label: 'Custom grid',
 			badge: 'Advanced',
 			badgeVariant: 'outline',
-			description:
-				'Square cells of a size you choose. Use it if you need a different cell size, or if you upload your own population raster that is not GHS-POP. Its cells are specific to this project. Uses the GHSCI method, with exact population counts.'
+			description: 'Cells of any size, for this project only. Uses the GHSCI method.'
 		},
 		...(showPixels
 			? [
@@ -155,8 +166,7 @@
 						label: 'Raster pixels',
 						badge: 'Legacy',
 						badgeVariant: 'attention' as const,
-						description:
-							'One cell per pixel of the population raster. Only for reproducing published GHSCI v0 results. The grid changes when the population source changes.'
+						description: 'One cell per population pixel, for reproducing GHSCI v0 results.'
 					}
 				]
 			: [])
@@ -197,8 +207,7 @@
 			<div class="space-y-1">
 				<p id="{uid}-type" class="text-sm font-semibold tracking-wide">Grid type</p>
 				<p id="{uid}-type-hint" class="text-muted-foreground text-sm">
-					You can change this later. Your next run recalculates every result with the new grid and
-					its method.
+					Changing the grid recalculates every result on the next run.
 				</p>
 			</div>
 			<ChoiceGroup
@@ -210,42 +219,9 @@
 			/>
 		</div>
 
-		<!-- What the project's method does: the method is no setting of its own. -->
-		<p class="text-muted-foreground text-sm">
-			{#if method === 'legacy_v4_16'}
-				Legacy GHSCI 4.16's method counts your study area's population as legacy GHSCI does: every
-				grid cell that touches the area counts in full, and the density is a whole number. It also
-				draws the buffer around the area with the corner shape legacy GHSCI used, and builds the
-				street network as legacy GHSCI did, which decides where the walking sample points sit along
-				each street and drops very short dead-end streets. Street intersections are then counted on
-				that network, as legacy GHSCI counts them, and the walking sample points follow its rules:
-				none on trunk roads or inside parks and gardens, one where several streets meet, and
-				distances in whole metres. The walk to the nearest park, shop or stop is measured as legacy
-				GHSCI measures it: at most 500 m along the streets, in whole metres. Shops, stops and
-				restaurants are placed as legacy GHSCI places them: the centre of a building, not a point
-				inside it. Parks and gardens are read from OpenStreetMap as legacy GHSCI reads them: a park
-				drawn in several pieces counts piece by piece, and a space is large when it is over 1.5
-				hectares. How often a bus or tram stop is served is counted as legacy GHSCI counts it: from
-				the number of departures in the time window, with its last minute left out. A place type
-				that nobody can reach, say a city with no convenience store in reach of any point, gets no
-				access score at all, not a score of zero. The access figure of a map square is the share of
-				its walking sample points that reach the place type, as in legacy GHSCI, not a single point.
-				A map square is kept only if at least a tenth of it lies inside your study area, as in
-				legacy GHSCI: squares with less have no figures and weigh nothing in the city's. The city's
-				figures weigh each square by everyone who lives in it, as legacy GHSCI does, not by the part
-				of them inside your study area. A square's area is its flat area in your project's
-				projection, as in legacy GHSCI. A very large region is refused for now: choose another grid
-				for it.
-			{:else if method === 'legacy_v0'}
-				This project uses the GHSCI method: exact population counts (a grid cell cut by the edge of
-				your study area counts only the people living inside it), and GHSCI's own street network and
-				intersections. Population figures differ slightly from legacy GHSCI's (about 1% in Las
-				Palmas), and so do the results built on the street network.
-			{:else}
-				This project uses the reviewed method: the GHSCI method with the corrections from its 2026
-				review. Its figures differ from published GHSCI results.
-			{/if}
-		</p>
+		{#if otherMethod}
+			<p class="text-muted-foreground text-sm">This project uses {otherMethod} on this grid.</p>
+		{/if}
 
 		<!-- Only the selected grid's own settings: nothing here applies to the others. -->
 		{#if agg.method === 'canonical' && gridItems.length}
@@ -257,8 +233,7 @@
 				options={gridItems.map((g) => ({ value: g.name, label: resolutionLabel(g.cell_size_m) }))}
 			>
 				{#snippet description()}
-					Smaller cells show more detail but take longer to compute. 100 m suits most cities.
-					200–500 m is much faster and usually gives very similar accessibility results.
+					Smaller cells add detail but take longer to compute.
 				{/snippet}
 			</SelectField>
 		{:else if agg.method === 'metric_regular'}
@@ -285,13 +260,12 @@
 					</p>
 				{/if}
 				<p id="{uid}-size-help" class="text-muted-foreground text-xs">
-					The width of each square cell. 100 m is a good start; 250–300 m is faster and usually
-					gives very similar accessibility results.
+					Smaller cells add detail but take longer to compute.
 				</p>
 			</div>
 		{:else if agg.method === 'legacy_grid'}
 			<p class="text-muted-foreground text-sm">
-				The squares follow your project's map projection, set under
+				Cells follow the map projection set in
 				<a class="underline underline-offset-2" href={settingsHref(projectStore.id, 'region')}
 					>Region</a
 				>.
@@ -306,7 +280,7 @@
 			/>
 		{:else if estimate.data?.estimated_grid_cells != null}
 			<p class="text-muted-foreground text-sm">
-				Your region has about {formatNumber(estimate.data.estimated_grid_cells)} cells at this cell size.
+				About {formatNumber(estimate.data.estimated_grid_cells)} cells in your region.
 			</p>
 		{/if}
 	{/if}

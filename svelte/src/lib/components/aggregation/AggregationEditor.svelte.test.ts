@@ -49,7 +49,7 @@ beforeEach(() => {
 	projectStore.config.methodology = undefined;
 });
 
-const LEGACY_GRID = "Legacy GHSCI's grid Default";
+const LEGACY_GRID = 'Legacy GHSCI grid Default';
 
 async function mount() {
 	return await render(Harness, { editor: AggregationEditor, client: new QueryClient() });
@@ -101,9 +101,7 @@ test('choosing a lattice that rejects rounding forces round_value off', async ()
 test('shows the neutral cell estimate when under the ceiling', async () => {
 	projectStore.config.aggregation = { method: 'canonical' };
 	const screen = await mount();
-	await expect
-		.element(screen.getByText('Your region has about 20,000 cells at this cell size.'))
-		.toBeInTheDocument();
+	await expect.element(screen.getByText('About 20,000 cells in your region.')).toBeInTheDocument();
 });
 
 test('renders the server warning when the grain busts the ceiling', async () => {
@@ -197,12 +195,14 @@ test('each choice explains itself in plain words, and says nothing constant abou
 
 	await expect
 		.element(screen.getByRole('radio', { name: 'Standard grid' }))
-		.toHaveAccessibleDescription(/one shared grid for the whole world.*comparing cities and years/);
+		.toHaveAccessibleDescription(
+			/worldwide grid shared by every project.*comparing cities and years/
+		);
 	await expect
 		.element(screen.getByRole('radio', { name: 'Custom grid' }))
-		.toHaveAccessibleDescription(/size you choose.*not GHS-POP.*specific to this project/);
+		.toHaveAccessibleDescription(/any size, for this project only/);
 	// Plain pixels are not offered, so they are not described either.
-	expect(screen.getByText(/Only for reproducing published GHSCI v0 results/).query()).toBeNull();
+	expect(screen.getByText(/reproducing GHSCI v0 results/).query()).toBeNull();
 
 	const text = screen.container.textContent ?? '';
 	for (const jargon of ['lattice', 'CRS', 'byte-parity', 'mass-conserving', 'fishnet']) {
@@ -223,12 +223,10 @@ test('the legacy choices say what they are for', async () => {
 	const screen = await mount();
 	await expect
 		.element(screen.getByRole('radio', { name: LEGACY_GRID }))
-		.toHaveAccessibleDescription(
-			/100 m squares.*legacy GHSCI 4\.16's method.*population figures, your street network, its intersections and your walking sample points/
-		);
+		.toHaveAccessibleDescription("100 m cells, computed with legacy GHSCI 4.16's method.");
 	await expect
 		.element(screen.getByRole('radio', { name: 'Raster pixels Legacy' }))
-		.toHaveAccessibleDescription(/Only for reproducing published GHSCI v0 results/);
+		.toHaveAccessibleDescription(/for reproducing GHSCI v0 results/);
 });
 
 test('only the selected grid shows its own settings', async () => {
@@ -244,7 +242,7 @@ test('only the selected grid shows its own settings', async () => {
 
 	await screen.getByRole('radio', { name: LEGACY_GRID }).click();
 	await expect
-		.element(screen.getByText(/The squares follow your project's map projection/))
+		.element(screen.getByText(/Cells follow the map projection set in/))
 		.toBeInTheDocument();
 	await expect
 		.element(screen.getByRole('link', { name: 'Region' }))
@@ -318,7 +316,7 @@ test('a cell size that cannot work is said so, never stored, and the field goes 
 	await expect.element(input).toHaveAttribute('aria-invalid', 'true');
 	await expect
 		.element(input)
-		.toHaveAccessibleDescription(/Enter a cell size above 0 metres\..*width of each square cell/);
+		.toHaveAccessibleDescription(/Enter a cell size above 0 metres\..*Smaller cells add detail/);
 	expect(projectStore.config.aggregation?.grid_size_m).toBe(250);
 
 	await userEvent.tab(); // leaving the field restores the last good size
@@ -382,7 +380,7 @@ test('every other grid says it uses the GHSCI method', async () => {
 	for (const name of ['Standard grid', 'Custom grid Advanced']) {
 		await expect
 			.element(screen.getByRole('radio', { name }))
-			.toHaveAccessibleDescription(/Uses the GHSCI method, with exact population counts\.$/);
+			.toHaveAccessibleDescription(/Uses the GHSCI method\.$/);
 	}
 });
 
@@ -391,7 +389,9 @@ test('a project on the reviewed method keeps it whatever grid is clicked', async
 	projectStore.config.methodology = 'v1';
 	projectStore.config.aggregation = { method: 'canonical', active_grid_name: 'g1_mollweide_100m' };
 	const screen = await mount();
-	await expect.element(screen.getByText(/This project uses the reviewed method/)).toBeVisible();
+	await expect
+		.element(screen.getByText('This project uses the reviewed GHSCI method on this grid.'))
+		.toBeVisible();
 	expectPlainWords(screen.container);
 
 	for (const name of ['Custom grid Advanced', LEGACY_GRID, 'Standard grid']) {
@@ -401,22 +401,28 @@ test('a project on the reviewed method keeps it whatever grid is clicked', async
 	}
 });
 
-test('the selected grid says what its method does, in plain words', async () => {
+test('the copy stays short: one line per choice, no method essay', async () => {
+	// The method used to be a paragraph that grew a sentence per legacy rule; the
+	// choice now says only what the grid is and which method it runs.
+	projectStore.config.methodology = 'legacy_v0';
 	const screen = await mount();
-	await expect
-		.element(screen.getByText(/Legacy GHSCI 4\.16's method counts your study area's population/))
-		.toMatchTextContent(
-			/touches the area counts in full.*builds the street network as legacy GHSCI did.*intersections are then counted.*sample points follow its rules.*at least a tenth of it lies inside your study area.*weigh each square by everyone who lives in it.*flat area in your project's projection.*refused for now: choose another grid for it\./s
-		);
-	expectPlainWords(screen.container);
-
-	await screen.getByRole('radio', { name: 'Standard grid' }).click();
-	await expect
-		.element(screen.getByText(/This project uses the GHSCI method: exact population counts/))
-		.toMatchTextContent(
-			/counts only the people living inside it.*GHSCI's own street network and intersections.*and so do the results built on the street network\./s
-		);
-	expect(screen.getByText(/counts in full/).query()).toBeNull();
+	await expect.element(screen.getByRole('radio', { name: 'Standard grid' })).toBeInTheDocument();
+	for (const radio of screen.getByRole('radio').elements()) {
+		const desc = document.getElementById(radio.getAttribute('aria-describedby') ?? '');
+		expect(desc?.textContent?.trim().length).toBeLessThanOrEqual(100);
+	}
+	// Each grid runs the method its choice names, so nothing else is said. Legacy
+	// GHSCI's grid last: it leaves the GHSCI method, which hides the raster pixels.
+	for (const name of [
+		'Raster pixels Legacy',
+		'Standard grid',
+		'Custom grid Advanced',
+		LEGACY_GRID
+	]) {
+		await screen.getByRole('radio', { name }).click();
+		await expect.element(screen.getByRole('radio', { name })).toBeChecked();
+		expect(screen.getByText(/This project uses/).query()).toBeNull();
+	}
 	expectPlainWords(screen.container);
 });
 
@@ -425,7 +431,9 @@ test('a draft that never chose a method is not given one by opening the page', a
 	// which the backend runs under its default, legacy GHSCI 4.16. The page says so.
 	projectStore.config.aggregation = { method: 'metric_regular' };
 	const screen = await mount();
-	await expect.element(screen.getByText(/Legacy GHSCI 4\.16's method counts/)).toBeVisible();
+	await expect
+		.element(screen.getByText("This project uses legacy GHSCI 4.16's method on this grid."))
+		.toBeVisible();
 	await vi.waitFor(() => expect(projectStore.config.aggregation?.grid_size_m).toBe(100));
 	expect(projectStore.config.methodology).toBeUndefined();
 });
