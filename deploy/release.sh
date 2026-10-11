@@ -184,6 +184,12 @@ say "8/11 building the frontend"
 NODE_VERSION="$(node --version)"
 NPM_VERSION="$(npm --version)"
 cp -a "$R/source/svelte" "$R/web"
+# The build reads files outside svelte/ by the repo's layout: vite.config.ts
+# reads the shared UI language list at ../src/ghsci/i18n/languages.json. web/
+# is a copy beside source/, not svelte/ beside src/, so for the build alone
+# ../src resolves into the source tree. Without it every release since #627
+# failed here with ENOENT, while CI (which builds in the repo) passed.
+ln -s source/src "$R/src"
 # npm ci needs package.json AND package-lock.json in its working directory.
 #
 # NOT --silent on `npm ci`. It suppresses the EUSAGE body, so a lockfile that is
@@ -196,6 +202,7 @@ cp -a "$R/source/svelte" "$R/web"
 ( cd "$R/web" && npm ci --no-audit --no-fund && npm run build --silent ) \
   || die "the frontend failed to build. Nothing was switched — production is
    serving exactly what it was serving before."
+rm "$R/src"
 # NOTE: no prod-only `npm ci --omit=dev` reinstall. adapter-static output is a
 # directory of files with no runtime dependencies — nothing in the release
 # executes JavaScript, so the release carries no node_modules at all.
