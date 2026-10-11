@@ -15,7 +15,9 @@ them (`phase.py`; see "Triggering reports"), the workspace lists them and
 `GET /api/v1/projects/{id}/reports/{report_run_id}` downloads one (see
 "Downloading reports"); the Analysis page's Download tool offers one link per
 language and, when the report is out of date, missing or failed, makes it again
-(the report step alone). Not built: the `@report` decorator, the report
+(the report step alone). Settings › Report edits `reporting` (on or off, the
+languages, the city's own text in each, the photographs, the publication
+details, the study-area map's layers) and the authors. Not built: the `@report` decorator, the report
 registry and report catalog-sync described below. Treat the code references below as the intended
 layout, not current files.
 

@@ -30,6 +30,7 @@
 	import { projectWorkspaceQuery } from '#lib/api/workspace.js';
 	import { catalogMetricsQuery } from '#lib/api/metrics.js';
 	import { upcomingTopics } from '#lib/components/analysis/indicatorModel.js';
+	import { analysisPanels } from '#lib/stores/analysisPanels.svelte.js';
 	import { projectStore } from '#lib/stores/project.svelte.js';
 
 	const projectId = () => projectStore.id;
@@ -129,6 +130,14 @@
 		},
 		updateReport: () => void workflow.rerunPhase('report_generation')
 	};
+
+	// A run that computed indicators ends on them: they are what it was for.
+	let computing = false;
+	$effect(() => {
+		const now = workspace.indicatorProgress !== null;
+		if (computing && !now) analysisPanels.setActivePanel('indicators');
+		computing = now;
+	});
 </script>
 
 <svelte:head><title>GHSCI — Analysis</title></svelte:head>

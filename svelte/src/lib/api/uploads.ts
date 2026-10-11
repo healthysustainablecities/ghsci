@@ -4,7 +4,8 @@ import { unwrap } from '#lib/api/submit.js';
 // Upload-profile kinds (mirror of the backend registry; the *constraints* for
 // each kind come from the server via `uploadProfilesQuery`, so only the names
 // live here).
-export type UploadKind = 'region_boundary' | 'osm_pbf' | 'population_raster' | 'gtfs_zip';
+export type UploadKind =
+	'region_boundary' | 'osm_pbf' | 'population_raster' | 'gtfs_zip' | 'report_image';
 
 interface UploadResult {
 	path: string;

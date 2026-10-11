@@ -945,6 +945,131 @@ test('a recompute repoints the selected metric at the new result_set (no reload 
 	await expect.element(legend.getByText('7', { exact: true })).toBeVisible();
 });
 
+test('a run that withdraws the chosen tool shows another, and the choice comes back', async () => {
+	// Data preparation withdraws the published indicators while it rebuilds, so the
+	// rail shows the next tool on offer. Showing it must not replace the reader's
+	// choice: the run ended on the Download tool once it had stood in for a while.
+	const client = new QueryClient();
+	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
+		indicators: [],
+		resultsStatus: 'missing',
+		mapLayersStatus: 'current'
+	});
+	const screen = await render(Harness, { client });
+	await expect
+		.element(screen.getByTestId('rail-icon-layers'))
+		.toHaveAttribute('aria-expanded', 'true');
+
+	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
+		indicators: [densityItem]
+	});
+	await client.invalidateQueries({ queryKey: ['project-workspace', 'p1'] });
+	await expect
+		.element(screen.getByTestId('rail-icon-indicators'))
+		.toHaveAttribute('aria-expanded', 'true');
+	expect(analysisPanels.activePanelId).toBe('indicators');
+});
+
+test('a full re-run repaints the indicator the reader chose, not the first one', async () => {
+	// Data preparation withdraws every metric while it re-publishes; they come back
+	// under new result_set ids. The pick is the reader's and outlives the gap.
+	const client = new QueryClient();
+	const walkItem = {
+		...densityItem,
+		slug: 'walkability',
+		name: 'Walkability',
+		result_set_id: 'rs-w'
+	};
+	const published = (density: string, walk: string) =>
+		wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
+			indicators: [
+				{ ...densityItem, result_set_id: density },
+				{ ...walkItem, result_set_id: walk }
+			]
+		});
+	published('rs-1', 'rs-w');
+	const screen = await render(Harness, { client });
+	const panel = screen.getByTestId('indicators-panel');
+	await expect
+		.element(panel.getByRole('button', { name: 'Population density' }))
+		.toHaveAttribute('aria-pressed', 'true');
+	await panel.getByRole('button', { name: 'Walkability' }).click();
+	await expect
+		.element(panel.getByRole('button', { name: 'Walkability' }))
+		.toHaveAttribute('aria-pressed', 'true');
+
+	wireGet(manifest({ has_data: true, data_state: 'running', layers: [gridLayer] }), {
+		indicators: [],
+		resultsStatus: 'stale',
+		mapLayersStatus: 'running'
+	});
+	await client.invalidateQueries({ queryKey: ['project-workspace', 'p1'] });
+	await expect.element(screen.getByTestId('rail-icon-indicators')).not.toBeInTheDocument();
+
+	published('rs-2', 'rs-w2');
+	await client.invalidateQueries({ queryKey: ['project-workspace', 'p1'] });
+	await expect
+		.element(screen.getByTestId('indicators-panel').getByRole('button', { name: 'Walkability' }))
+		.toHaveAttribute('aria-pressed', 'true');
+});
+
+test('a run that computed indicators ends on the Indicators tool', async () => {
+	// The reader looked at the input layers while the indicators computed. When they
+	// publish, the rail turns to them: they are what the run was for.
+	const client = new QueryClient();
+	const phases = (indicatorStatus: string) => [
+		{
+			id: 'p-prep',
+			phase_key: 'data_preparation',
+			position: 100,
+			status: 'succeeded',
+			tasks_total: 9,
+			tasks_succeeded: 9,
+			warning_count: 0,
+			freshness: 'current'
+		},
+		{
+			id: 'p-ind',
+			phase_key: 'indicator_computation',
+			position: 200,
+			status: indicatorStatus,
+			tasks_total: 1,
+			tasks_succeeded: indicatorStatus === 'running' ? 0 : 1,
+			warning_count: 0,
+			freshness: indicatorStatus === 'running' ? 'stale' : 'current'
+		}
+	];
+	const workflow = (status: string, indicatorStatus: string) => ({
+		workflow_run_id: 'w1',
+		status,
+		scope: 'required',
+		target_phase: 'indicator_computation',
+		phases: phases(indicatorStatus)
+	});
+	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
+		// In the catalog, not yet published.
+		indicators: [{ ...densityItem, computed: false, result_set_id: null }],
+		resultsStatus: 'running',
+		mapLayersStatus: 'current',
+		workflow: workflow('running', 'running')
+	});
+	const screen = await render(Harness, { client });
+	await screen.getByTestId('rail-icon-layers').click();
+	await expect
+		.element(screen.getByTestId('rail-icon-layers'))
+		.toHaveAttribute('aria-expanded', 'true');
+
+	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
+		indicators: [densityItem],
+		workflow: workflow('succeeded', 'succeeded')
+	});
+	await client.invalidateQueries({ queryKey: ['project-workflow-state', 'p1'] });
+	await client.invalidateQueries({ queryKey: ['project-workspace', 'p1'] });
+	await expect
+		.element(screen.getByTestId('rail-icon-indicators'))
+		.toHaveAttribute('aria-expanded', 'true');
+});
+
 test('a sample-point-only metric is not offered at all', async () => {
 	// Replaces "a sample_point metric defaults the distribution chart to violin".
 	// Sample-point results are compute intermediates — the reference tool publishes at
