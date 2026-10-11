@@ -627,6 +627,38 @@ test('an indicator run keeps this run’s input layers and previews what is comi
 	expect(coming.getByRole('button').elements()).toHaveLength(0);
 });
 
+test('indicators open as soon as the set publishes, while the phase still bakes tiles', async () => {
+	// Every step has succeeded and the set is published; the phase runs on to bake
+	// the map's tiles. "Computing 1 of 1" would hide what is already on the map.
+	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
+		indicators: [densityItem],
+		resultsStatus: 'running',
+		mapLayersStatus: 'current',
+		workflow: {
+			workflow_run_id: 'w1',
+			status: 'running',
+			scope: 'required',
+			target_phase: 'indicator_computation',
+			phases: [
+				{
+					id: 'p-ind',
+					phase_key: 'indicator_computation',
+					position: 200,
+					status: 'running',
+					tasks_total: 1,
+					tasks_succeeded: 1,
+					warning_count: 0,
+					freshness: 'stale'
+				}
+			]
+		}
+	});
+	const screen = await render(Harness, { client: new QueryClient() });
+	const panel = screen.getByTestId('indicators-panel');
+	await expect.element(panel.getByRole('button', { name: 'Population density' })).toBeVisible();
+	expect(panel.getByText('Computing', { exact: true }).query()).toBeNull();
+});
+
 test('a report generation in progress → the settled results view is untouched', async () => {
 	// `running` is not the test — the INDICATORS component is. Report generation is
 	// also a running phase, and gating on the coarse flag would blank a results view
