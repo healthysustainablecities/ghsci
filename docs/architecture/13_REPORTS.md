@@ -310,7 +310,10 @@ language (`report_id`, `language`, `download_url`), read from its tasks in the
 control plane, so the list survives a run holding the project database and is
 kept while out of date or being replaced, as the layers are.
 `GET /api/v1/projects/{id}/reports/{report_run_id}` (project read) serves a
-succeeded run's PDF as an attachment, not gzipped, with an immutable cache
+succeeded run's PDF as an attachment, or inline with `view=true` (the
+workspace item's `view_url`: the Download tool's and the Overview's "View" open
+it in a new tab, in the browser's own PDF viewer; the API's security headers do
+not stop that viewer), not gzipped, with an immutable cache
 header (a run's file is named by its inputs and never changes). It answers 404
 for a run that is not this project's or did not finish, for a file that was
 pruned, and for any file outside the project's `reports/` directory; and 409

@@ -1,8 +1,9 @@
 <script lang="ts">
-	// Panel: take results away. The report, one PDF per language, is a plain link
-	// each. Below it, tick indicators and input layers, choose a format, download —
-	// one file per layer, served by the export endpoints as attachments, so plain
-	// same-origin links do the work and nothing is buffered here.
+	// Panel: take results away. The report, one PDF per language: View opens it in
+	// a new tab in the browser's own PDF viewer, Download saves it. Below it, tick
+	// indicators and input layers, choose a format, download — one file per layer,
+	// served by the export endpoints as attachments, so plain same-origin links do
+	// the work and nothing is buffered here.
 	import { untrack } from 'svelte';
 	import { SvelteSet } from 'svelte/reactivity';
 	import { Download, FileText } from '@lucide/svelte';
@@ -89,16 +90,25 @@
 			{@render heading(msg.download_report())}
 			<ul>
 				{#each workspace.reports.items as report (report.report_id)}
-					<li>
+					{@const language = languageName(report.language)}
+					<li class="flex items-center gap-3 rounded-md px-1.5 py-1 text-sm">
+						<FileText class="text-muted-foreground size-4 shrink-0" aria-hidden="true" />
+						<span class="min-w-0 flex-1 truncate">{language}</span>
+						<a
+							href={report.view_url}
+							target="_blank"
+							rel="noopener"
+							aria-label={msg.report_view_label({ language })}
+							class="hover:bg-accent text-primary shrink-0 rounded px-1.5 py-0.5 text-xs font-medium"
+							>{msg.report_view()}</a
+						>
 						<a
 							href={report.download_url}
 							download
-							class="hover:bg-accent flex items-center gap-3 rounded-md px-1.5 py-1.5 text-sm"
+							aria-label={msg.report_download_label({ language })}
+							class="hover:bg-accent text-muted-foreground hover:text-foreground shrink-0 rounded px-1.5 py-0.5 text-xs"
+							>{msg.report_download()}</a
 						>
-							<FileText class="text-muted-foreground size-4 shrink-0" aria-hidden="true" />
-							<span class="min-w-0 flex-1 truncate">{languageName(report.language)}</span>
-							<span class="text-muted-foreground shrink-0 text-xs">PDF</span>
-						</a>
 					</li>
 				{/each}
 			</ul>

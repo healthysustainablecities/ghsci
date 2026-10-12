@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 from urllib.request import url2pathname
 from uuid import UUID
 
-from fastapi import APIRouter, Request, Response, status
+from fastapi import APIRouter, Query, Request, Response, status
 from starlette.responses import FileResponse
 
 from ghsci.api.dependencies import get_db_gate
@@ -31,9 +31,13 @@ _CACHE_CONTROL = "private, max-age=31536000, immutable"
     response_class=FileResponse,
 )
 async def download_report(
-    project_id: UUID, report_run_id: UUID, request: Request
+    project_id: UUID,
+    report_run_id: UUID,
+    request: Request,
+    view: bool = Query(default=False),
 ) -> Response:
-    """One rendered report, as its PDF.
+    """One rendered report, as its PDF: an attachment to save, or with
+    ``view=true`` shown inline in the browser's own PDF viewer.
 
     - 404 ``not_found`` for an unknown project, a report that is not this
       project's or did not finish, or one whose file was pruned.
@@ -70,6 +74,7 @@ async def download_report(
         path,
         media_type="application/pdf",
         filename=f"{_safe(name) or 'ghsci'} - spatial report - {language}.pdf",
+        content_disposition_type="inline" if view else "attachment",
         headers={
             "Cache-Control": _CACHE_CONTROL,
             # already compressed: gzip would only cost time and drop the

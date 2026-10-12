@@ -4586,7 +4586,7 @@
           "reports"
         ],
         "summary": "Download Report",
-        "description": "One rendered report, as its PDF.\n\n- 404 ``not_found`` for an unknown project, a report that is not this\n  project's or did not finish, or one whose file was pruned.\n- 409 ``pipeline_running`` while a run holds the project DB.",
+        "description": "One rendered report, as its PDF: an attachment to save, or with\n``view=true`` shown inline in the browser's own PDF viewer.\n\n- 404 ``not_found`` for an unknown project, a report that is not this\n  project's or did not finish, or one whose file was pruned.\n- 409 ``pipeline_running`` while a run holds the project DB.",
         "operationId": "download_report_api_v1_projects__project_id__reports__report_run_id__get",
         "security": [
           {
@@ -4612,6 +4612,16 @@
               "type": "string",
               "format": "uuid",
               "title": "Report Run Id"
+            }
+          },
+          {
+            "name": "view",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "View"
             }
           }
         ],
@@ -11665,6 +11675,10 @@
             "type": "string",
             "title": "Download Url"
           },
+          "view_url": {
+            "type": "string",
+            "title": "View Url"
+          },
           "completed_at": {
             "type": "string",
             "format": "date-time",
@@ -11679,6 +11693,7 @@
           "language",
           "format",
           "download_url",
+          "view_url",
           "completed_at"
         ],
         "title": "WorkspaceReportDescriptor"

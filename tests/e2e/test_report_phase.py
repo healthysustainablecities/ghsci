@@ -88,6 +88,14 @@ def test_a_report_is_rendered_from_the_published_results(
     assert download.content.startswith(b"%PDF-")
     # not gzipped: the length is the file's, for a download's progress
     assert int(download.headers["content-length"]) == len(download.content)
+    # shown in the browser's own viewer: the same file, inline
+    view = workflow_client.get(item["view_url"])
+    assert view.status_code == 200 and view.content == download.content
+    assert view.headers["content-disposition"].startswith("inline;")
+    assert download.headers["content-disposition"].startswith("attachment;")
+    assert unquote(view.headers["content-disposition"]).endswith(
+        "Mini - spatial report - en.pdf"
+    )
 
     # refused: an unknown report, a run naming a file outside the reports, a
     # pruned file

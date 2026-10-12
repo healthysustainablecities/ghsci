@@ -69,11 +69,6 @@
       "count": 6
     }
   },
-  "src/lib/components/analysis/panels/DownloadPanel.svelte": {
-    "ghsci/no-raw-text": {
-      "count": 1
-    }
-  },
   "src/lib/components/analysis/panels/IndicatorsPanel.svelte": {
     "ghsci/no-raw-text": {
       "count": 7
@@ -212,11 +207,6 @@
   "src/lib/components/project/TemplateCatalog.svelte": {
     "ghsci/no-raw-text": {
       "count": 5
-    }
-  },
-  "src/lib/components/project/home/CityReportMenu.svelte": {
-    "ghsci/no-raw-text": {
-      "count": 1
     }
   },
   "src/lib/components/project/home/ProjectOverviewHero.svelte": {

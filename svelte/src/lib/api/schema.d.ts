@@ -2072,7 +2072,8 @@ export interface paths {
         };
         /**
          * Download Report
-         * @description One rendered report, as its PDF.
+         * @description One rendered report, as its PDF: an attachment to save, or with
+         *     ``view=true`` shown inline in the browser's own PDF viewer.
          *
          *     - 404 ``not_found`` for an unknown project, a report that is not this
          *       project's or did not finish, or one whose file was pruned.
@@ -4893,6 +4894,8 @@ export interface components {
             format: string;
             /** Download Url */
             download_url: string;
+            /** View Url */
+            view_url: string;
             /**
              * Completed At
              * Format: date-time
@@ -7702,7 +7705,9 @@ export interface operations {
     };
     download_report_api_v1_projects__project_id__reports__report_run_id__get: {
         parameters: {
-            query?: never;
+            query?: {
+                view?: boolean;
+            };
             header?: never;
             path: {
                 project_id: string;
