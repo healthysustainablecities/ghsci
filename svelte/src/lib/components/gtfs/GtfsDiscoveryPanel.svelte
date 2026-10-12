@@ -67,8 +67,7 @@
 <div class="space-y-3">
 	{#if !regionPreviewable}
 		<p class="text-muted-foreground text-sm">
-			Set your project <a href={regionHref} class="underline">Region</a> first — feeds are discovered
-			by the region's bounding box.
+			Set your <a href={regionHref} class="underline">Region</a> first.
 		</p>
 	{:else if !hasBbox && regionPending}
 		<p class="text-muted-foreground flex items-center gap-2 text-sm">
@@ -77,8 +76,8 @@
 		</p>
 	{:else if !hasBbox}
 		<p class="text-muted-foreground text-sm">
-			Couldn't resolve your <a href={regionHref} class="underline">Region</a>'s bounding box —
-			reopen Region settings and confirm it previews.
+			Couldn't read your <a href={regionHref} class="underline">Region</a>. Check it in Region
+			settings.
 		</p>
 	{:else}
 		<div class="flex flex-wrap items-center gap-3">
@@ -110,9 +109,9 @@
 			{/if}
 			<p class="text-muted-foreground text-xs">
 				{#if queryPending}
-					Each candidate is downloaded and checked against your region — this can take a minute.
+					Each feed is downloaded and checked. This can take a minute.
 				{:else}
-					Only feeds with served stops in your region and date window are shown.
+					Shows feeds that serve your region on that date.
 				{/if}
 			</p>
 		</div>

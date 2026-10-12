@@ -58,10 +58,7 @@
 	<title>General Settings — GHSCI</title>
 </svelte:head>
 
-<ConfigSection
-	title="General"
-	description="Configure the primary identity and metadata of this indicators project."
->
+<ConfigSection title="General" description="Your project's name, country and year.">
 	<div class="max-w-2xl space-y-6">
 		<div class="bg-card text-card-foreground space-y-6 rounded-xl border p-6 shadow-sm">
 			<div class="space-y-2">
@@ -73,9 +70,7 @@
 					placeholder="e.g. Las Palmas Healthy City Index"
 					class="transition-all duration-200"
 				/>
-				<p class="text-xs text-muted-foreground">
-					The human-readable name of the project. Used in maps, titles, and generated reports.
-				</p>
+				<p class="text-xs text-muted-foreground">Shown on maps and reports.</p>
 			</div>
 
 			<div class="grid gap-4 sm:grid-cols-2">
@@ -99,7 +94,7 @@
 						{#if normalizedCountry && !countryIsValid}
 							<span class="text-destructive">Choose a country from the list.</span>
 						{:else if !selectedCountry}
-							Required ISO 3166-1 alpha-2 country.
+							Required.
 						{/if}
 					</p>
 				</div>
@@ -130,18 +125,14 @@
 					rows={4}
 					class="resize-none transition-all duration-200"
 				/>
-				<p class="text-xs text-muted-foreground">
-					Optional summary detailing the analytical target or bounds of this study region.
-				</p>
 			</div>
 		</div>
 
 		<div class="bg-card text-card-foreground space-y-3 rounded-xl border p-6 shadow-sm">
 			<p class="text-sm font-semibold tracking-wide">Default settings</p>
 			<p class="text-muted-foreground text-sm">
-				Puts every analysis option back to its default, on every settings page. With the defaults,
-				your results reproduce legacy GHSCI 4.16's. Your project's name, study area, map projection
-				and data sources stay as they are.
+				Resets every analysis option to its default, legacy GHSCI 4.16's method. Name, study area,
+				projection and data sources are kept.
 			</p>
 			<Button variant="outline" size="sm" onclick={() => (restoreOpen = true)}>
 				Restore default settings
@@ -153,7 +144,7 @@
 <ConfirmDialog
 	bind:open={restoreOpen}
 	title="Restore default settings?"
-	description="Every analysis option goes back to its default: the grid, the acquisition buffer, the street network, population, open space and indicator settings. Your next run recalculates every result."
+	description="Every analysis option returns to its default. Your next run recalculates every result."
 	confirmLabel="Restore defaults"
 	onconfirm={restoreDefaults}
 />

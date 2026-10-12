@@ -9,7 +9,7 @@
 
 <ConfigSection
 	title="Street Network"
-	description="How the routable street network is built from OpenStreetMap — the travel-mode profile and topology tuning that the network, sample-point and accessibility indicators are computed on."
+	description="How the street network is built from OpenStreetMap."
 >
 	<StreetNetworkEditor />
 </ConfigSection>

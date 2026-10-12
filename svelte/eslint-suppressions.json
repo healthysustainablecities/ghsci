@@ -101,7 +101,7 @@
   },
   "src/lib/components/gtfs/GtfsAnalysisWindowControl.svelte": {
     "ghsci/no-raw-text": {
-      "count": 12
+      "count": 8
     }
   },
   "src/lib/components/gtfs/GtfsDiscoveryPanel.svelte": {
@@ -176,7 +176,7 @@
   },
   "src/lib/components/network/StreetNetworkEditor.svelte": {
     "ghsci/no-raw-text": {
-      "count": 30
+      "count": 26
     }
   },
   "src/lib/components/osm/OsmSourceEditor.svelte": {
@@ -186,7 +186,7 @@
   },
   "src/lib/components/population/PopulationSourceEditor.svelte": {
     "ghsci/no-raw-text": {
-      "count": 15
+      "count": 11
     }
   },
   "src/lib/components/project/ProjectCreateForm.svelte": {
@@ -301,7 +301,7 @@
   },
   "src/routes/projects/[project_id]/settings/general/+page.svelte": {
     "ghsci/no-raw-text": {
-      "count": 17
+      "count": 16
     }
   },
   "src/routes/projects/[project_id]/settings/gtfs/+page.svelte": {

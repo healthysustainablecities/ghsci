@@ -52,7 +52,7 @@
 
 <ConfigSection
 	title="Indicators"
-	description="Tune each indicator's parameters. Indicators run on their published defaults unless you override them here; expand a row to edit. Values are validated against each indicator's schema when you run indicators."
+	description="Adjust indicator parameters. Anything unchanged uses its published default."
 >
 	{#if !projectStore.id}
 		<p class="text-muted-foreground text-sm">Save the project first to configure indicators.</p>
@@ -60,7 +60,7 @@
 		<LoadingState size="inline" message="Loading indicator catalog…" />
 	{:else if listing.isError}
 		<p class="text-destructive text-sm">
-			Could not load the indicator catalog. Run an ingest first, then retry.
+			Could not load the indicators. Run the analysis once, then try again.
 		</p>
 	{:else if groups.length === 0}
 		<p class="text-muted-foreground text-sm">No configurable indicators in the catalog.</p>

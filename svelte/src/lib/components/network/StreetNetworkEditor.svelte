@@ -53,15 +53,15 @@
 	const inputClass = 'transition-all duration-200';
 
 	const PROFILES = [
-		{ value: 'ghsci_pedestrian', label: 'GHSCI pedestrian (default — published methodology)' },
-		{ value: 'walking', label: 'Walking (OSMnx profile)' },
-		{ value: 'cycling', label: 'Cycling (OSMnx profile)' },
-		{ value: 'driving', label: 'Driving (OSMnx profile)' }
+		{ value: 'ghsci_pedestrian', label: 'GHSCI pedestrian (default)' },
+		{ value: 'walking', label: 'Walking' },
+		{ value: 'cycling', label: 'Cycling' },
+		{ value: 'driving', label: 'Driving' }
 	] as const;
 
 	const PEDESTRIAN_SAMPLE_MODELS = [
-		{ value: 'network', label: 'Walkable-network samples (GHSCI)' },
-		{ value: 'grid', label: 'Grid-cell samples' }
+		{ value: 'network', label: 'Along the streets (GHSCI)' },
+		{ value: 'grid', label: 'One per grid cell' }
 	] as const;
 </script>
 
@@ -75,22 +75,18 @@
 			options={PROFILES}
 		>
 			{#snippet description()}
-				The travel mode the routable network is built for — it selects which OpenStreetMap ways are
-				traversable. <strong>GHSCI pedestrian</strong> replicates the published GHSCI street-network definition
-				(Boeing &amp; Higgs 2022 custom OSM filter); the other modes use versioned OSMnx filter definitions.
-				Changing the mode invalidates the prepared data and downstream results.
+				Which streets the network includes. Changing it rebuilds the network and every result.
 			{/snippet}
 		</SelectField>
 
 		<SelectField
-			label="Pedestrian sample support"
+			label="Walkability sample points"
 			labelClass="text-sm font-semibold tracking-wide"
 			bind:value={sn.pedestrian_sample_model}
 			options={PEDESTRIAN_SAMPLE_MODELS}
 		>
 			{#snippet description()}
-				Spatial support for the published pedestrian walkability metrics. Generic accessibility
-				always uses every analysis-grid cell and is unaffected by this setting.
+				Where walkability is measured. Access indicators are unaffected.
 			{/snippet}
 		</SelectField>
 	</div>
@@ -100,14 +96,14 @@
 		<AdvancedSection>
 			<div class="space-y-4">
 				<div>
-					<h3 class="text-sm font-semibold tracking-wide">Pedestrian samples</h3>
-					<p class="text-xs text-muted-foreground">Used by walkability metrics only.</p>
+					<h3 class="text-sm font-semibold tracking-wide">Sample points</h3>
+					<p class="text-xs text-muted-foreground">Used only by walkability indicators.</p>
 				</div>
 
 				{#if sn.pedestrian_sample_model === 'network'}
 					<div class="space-y-2">
 						<Label for="sn-interval" class="text-sm font-semibold tracking-wide"
-							>Origin spacing (m)</Label
+							>Point spacing (m)</Label
 						>
 						<Input
 							id="sn-interval"
@@ -122,17 +118,15 @@
 							}}
 						/>
 						<p class="text-xs text-muted-foreground">
-							Distance between origins placed along the network (street sample points). Default
-							30&nbsp;m.
+							Distance between points along each street. Default 30&nbsp;m.
 						</p>
 					</div>
 
 					<div class="flex items-center justify-between gap-3">
 						<div>
-							<span id="{uid}-clip" class="text-sm font-medium">Clip origins to grid cells</span>
+							<span id="{uid}-clip" class="text-sm font-medium">Keep points inside grid cells</span>
 							<p class="text-xs text-muted-foreground">
-								Drop origins that fall outside every population grid cell — pair with a buffered
-								region to keep origins inside the analysis area.
+								Drops points outside every population grid cell.
 							</p>
 						</div>
 						<Switch
@@ -146,10 +140,10 @@
 				{#if sp.origin_pop_threshold}
 					<ThresholdControl
 						bind:threshold={sp.origin_pop_threshold}
-						label="Minimum population per origin cell"
+						label="Minimum population per cell"
 						unit="people"
-						description="Skip accessibility origins in grid cells with fewer than this many people. Off by default: accessibility is a property of a location, and population is applied afterwards as the weight. Turn it on to reproduce published GHSCI v0 numbers."
-						missingLabel="Origins with no population data (outside the grid)"
+						description="Skips points in cells with fewer people than this. Turn on to reproduce GHSCI v0."
+						missingLabel="Points outside the grid"
 					/>
 				{/if}
 			</div>
@@ -165,8 +159,7 @@
 			<span>
 				<span class="font-semibold">Simplify graph</span>
 				<span class="block text-xs text-muted-foreground">
-					Collapse degree-2 chain nodes into edge geometry (osmnx <code>simplify_graph</code>) — the
-					standard routable graph. On by default; turn off only for raw shape-vertex topology.
+					Merges street segments between intersections. On by default.
 				</span>
 			</span>
 		</label>
@@ -176,7 +169,7 @@
 			<span>
 				<span class="font-semibold">Retain all components</span>
 				<span class="block text-xs text-muted-foreground">
-					Keep every island. Off (default) keeps only the largest connected component.
+					Keeps disconnected streets. Off keeps only the largest connected network.
 				</span>
 			</span>
 		</label>
@@ -196,7 +189,7 @@
 					(sn.connection_threshold = numberOrNull((e.target as HTMLInputElement).value))}
 			/>
 			<p class="text-xs text-muted-foreground">
-				Drop connected components smaller than this. Leave blank to keep all.
+				Drops disconnected pieces smaller than this. Empty keeps all.
 			</p>
 		</div>
 	</div>
@@ -207,9 +200,7 @@
 			<div class="space-y-4">
 				<div>
 					<h3 class="text-sm font-semibold tracking-wide">Intersection counting</h3>
-					<p class="text-xs text-muted-foreground">
-						How street intersections are counted for density indicators.
-					</p>
+					<p class="text-xs text-muted-foreground">How intersections are counted for density.</p>
 				</div>
 
 				<div class="flex items-center justify-between gap-3">
@@ -217,9 +208,7 @@
 						<span id="{uid}-consolidate" class="text-sm font-medium">Consolidate intersections</span
 						>
 						<p class="text-xs text-muted-foreground">
-							Merge intersection nodes within the tolerance into one intersection before counting
-							(published GHSCI methodology). Off: every node where three or more streets meet
-							counts.
+							Counts nearby junctions as one intersection.
 						</p>
 					</div>
 					<Switch
@@ -249,8 +238,7 @@
 							}}
 						/>
 						<p class="text-xs text-muted-foreground">
-							Nodes closer than this are one intersection. Published methodology:
-							{DEFAULT_INTERSECTION_TOLERANCE_M}&nbsp;m.
+							Junctions closer than this count as one. Default {DEFAULT_INTERSECTION_TOLERANCE_M}&nbsp;m.
 						</p>
 					</div>
 				{/if}
@@ -259,7 +247,7 @@
 	</AdvancedSection>
 
 	<p class="text-xs text-muted-foreground">
-		The graph is projected into your study area's UTM zone, or into the map projection set under
+		Measured in the map projection set in
 		<a class="underline underline-offset-2" href={settingsHref(projectStore.id, 'region')}>Region</a
 		>.
 	</p>

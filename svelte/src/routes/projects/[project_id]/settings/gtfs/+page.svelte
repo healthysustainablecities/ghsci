@@ -5,7 +5,7 @@
 
 <ConfigSection
 	title="Public transport"
-	description="Optional. Upload one or more GTFS .zip feeds to add transit stops and enable the public-transport access indicators. Each feed needs provenance (name, operator, license, source) and a shared representative service day."
+	description="Optional. Add GTFS feeds to measure access to public transport."
 >
 	<GtfsSourceEditor />
 </ConfigSection>

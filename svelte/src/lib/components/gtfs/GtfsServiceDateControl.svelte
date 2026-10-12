@@ -21,9 +21,7 @@
 		aria-invalid={!!error}
 		onValueChange={(next) => onchange(next)}
 	/>
-	<p class="text-muted-foreground text-xs">
-		A typical service day (e.g. a midweek Wednesday) used for every GTFS feed.
-	</p>
+	<p class="text-muted-foreground text-xs">A typical service day, such as a midweek Wednesday.</p>
 	{#if error}
 		<p class="text-destructive text-sm" role="alert">{error}</p>
 	{/if}

@@ -73,7 +73,7 @@
 	}
 
 	const MODES = [
-		{ value: 'download', label: 'Download for the selected region' },
+		{ value: 'download', label: 'Download for your region' },
 		{ value: 'upload', label: 'Upload a .pbf file' }
 	] as const;
 
@@ -81,7 +81,7 @@
 		{ value: 'Geofabrik', label: 'Geofabrik (recommended)' },
 		{ value: 'BBBike', label: 'BBBike' },
 		{ value: 'OSMfr', label: 'OpenStreetMap France' },
-		{ value: 'any', label: 'Any (auto-pick)' }
+		{ value: 'any', label: 'Any (automatic)' }
 	] as const satisfies readonly { value: OsmExtractSource; label: string }[];
 
 	function onUploaded(result: { path: string; filename: string }): void {
@@ -101,9 +101,7 @@
 			value={provider}
 			options={PROVIDERS}
 			onvalue={setProvider}
-			description="The smallest extract covering the region defined in the Region section is fetched
-				automatically at apply. Geofabrik publishes verifiable daily snapshots — the most
-				reproducible choice."
+			description="Geofabrik's daily snapshots are the most reproducible."
 		/>
 	{:else}
 		<div class="space-y-1.5">
@@ -112,8 +110,7 @@
 				metadata) after a reload, mirroring the Region boundary upload. -->
 			<FileUploadField kind="osm_pbf" initialFilename={uploadedName} onuploaded={onUploaded} />
 			<p class="text-muted-foreground text-xs">
-				Upload a region or country .pbf extract (e.g. from Geofabrik). It will be parsed once and
-				clipped to your region.
+				A .pbf extract covering your region, for example from Geofabrik.
 			</p>
 		</div>
 	{/if}
