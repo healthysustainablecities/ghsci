@@ -1164,6 +1164,121 @@ test('while data preparation runs, Indicators stays and the report waits for the
 	expect(rail.getByRole('button', { name: /report/i }).query()).toBeNull();
 });
 
+const runPhase = (phase_key: string, position: number, status: string) => ({
+	id: `p-${phase_key}`,
+	phase_key,
+	position,
+	status,
+	tasks_total: status === 'succeeded' ? 1 : 0,
+	tasks_succeeded: status === 'succeeded' ? 1 : 0,
+	warning_count: 0,
+	freshness: status === 'succeeded' ? 'current' : 'stale'
+});
+
+test('a recompute that reuses the result set paints it again when the run settles', async () => {
+	// The frame is dropped while the indicators update. A set reused from cache keeps
+	// its id, so nothing but the run settling can tell the map to paint it again.
+	const client = new QueryClient();
+	const wire = (resultsStatus: string) =>
+		wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
+			indicators: [densityItem],
+			resultsStatus,
+			mapLayersStatus: 'current',
+			values: { c0: 1000, c1: 3000 }
+		});
+	wire('current');
+	const screen = await render(Harness, { client });
+	const map = screen.getByTestId('results-map');
+	await expect.element(map).toHaveAttribute('data-value-count', '2');
+
+	wire('running');
+	await client.invalidateQueries({ queryKey: ['project-workspace', 'p1'] });
+	await expect.element(map).toHaveAttribute('data-value-count', '0');
+
+	wire('current');
+	await client.invalidateQueries({ queryKey: ['project-workspace', 'p1'] });
+	await expect.element(map).toHaveAttribute('data-value-count', '2');
+});
+
+test('a run whose indicators come from cache still ends on the Indicators tool', async () => {
+	// Reused results take the indicator phase from queued to done between two polls:
+	// the page never sees it computing. The run queued them, so it ends on them.
+	const client = new QueryClient();
+	const wire = (phases: ReturnType<typeof runPhase>[], status: string) =>
+		wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
+			indicators: [densityItem],
+			mapLayersStatus: 'current',
+			workflow: {
+				workflow_run_id: 'w1',
+				status,
+				scope: 'required',
+				target_phase: 'report_generation',
+				phases
+			}
+		});
+	wire(
+		[
+			runPhase('data_preparation', 100, 'succeeded'),
+			runPhase('indicator_computation', 200, 'ready'),
+			runPhase('report_generation', 300, 'blocked')
+		],
+		'running'
+	);
+	const screen = await render(Harness, { client });
+	await screen.getByTestId('rail-icon-download').click();
+	await expect
+		.element(screen.getByTestId('rail-icon-download'))
+		.toHaveAttribute('aria-expanded', 'true');
+
+	wire(
+		[
+			runPhase('data_preparation', 100, 'succeeded'),
+			runPhase('indicator_computation', 200, 'succeeded'),
+			runPhase('report_generation', 300, 'succeeded')
+		],
+		'succeeded'
+	);
+	await client.invalidateQueries({ queryKey: ['project-workflow-state', 'p1'] });
+	await expect
+		.element(screen.getByTestId('rail-icon-indicators'))
+		.toHaveAttribute('aria-expanded', 'true');
+});
+
+test('a report the run is already making says so, before the workspace catches up', async () => {
+	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
+		indicators: [densityItem],
+		mapLayersStatus: 'current',
+		reports: {
+			status: 'stale',
+			items: [
+				{
+					report_id: 'run-en',
+					name: 'Spatial indicators for healthy and sustainable cities',
+					language: 'en',
+					format: 'pdf',
+					download_url: '/api/v1/projects/p1/reports/run-en',
+					completed_at: '2026-10-10T12:00:00Z'
+				}
+			]
+		},
+		workflow: {
+			workflow_run_id: 'w1',
+			status: 'running',
+			scope: 'required',
+			target_phase: 'report_generation',
+			phases: [
+				runPhase('indicator_computation', 200, 'succeeded'),
+				runPhase('report_generation', 300, 'running')
+			]
+		}
+	});
+	const screen = await render(Harness, { client: new QueryClient() });
+	await screen.getByTestId('rail-icon-download').click();
+	const rail = screen.getByRole('complementary', { name: 'Analysis panel' });
+	await expect.element(rail.getByText('Being made…')).toBeVisible();
+	expect(rail.getByText(/Out of date/).query()).toBeNull();
+});
+
 test('a sample-point-only metric is not offered at all', async () => {
 	// Replaces "a sample_point metric defaults the distribution chart to violin".
 	// Sample-point results are compute intermediates — the reference tool publishes at

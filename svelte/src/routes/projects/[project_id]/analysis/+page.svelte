@@ -129,7 +129,14 @@
 		},
 		get reports() {
 			const reports = projectWorkspace.data?.reports;
-			return { status: reports?.status ?? 'absent', items: reports?.items ?? [] };
+			// The workflow state can lead the workspace by a poll.
+			const making = workflow.timeline.some(
+				(step) => step.key === 'report_generation' && step.status === 'running'
+			);
+			return {
+				status: making ? 'updating' : (reports?.status ?? 'absent'),
+				items: reports?.items ?? []
+			};
 		},
 		updateReport: () => void workflow.rerunPhase('report_generation'),
 		get runActive() {
@@ -140,12 +147,19 @@
 		}
 	};
 
-	// A run that computed indicators ends on them: they are what it was for.
-	let computing = false;
+	// A run that computed indicators ends on them: they are what it was for. Due
+	// from the moment the run queues them, so a phase over between two polls
+	// (results reused from cache) still counts.
+	const indicatorsDue = $derived(
+		workflow.pendingPhases.includes('indicator_computation') ||
+			(indicatorPhase?.status === 'running' &&
+				(workspace.indicatorProgress !== null || !indicatorPhase.tasksTotal))
+	);
+	let due = false;
 	$effect(() => {
-		const now = workspace.indicatorProgress !== null;
-		if (computing && !now) analysisPanels.setActivePanel('indicators');
-		computing = now;
+		const now = indicatorsDue;
+		if (due && !now) analysisPanels.setActivePanel('indicators');
+		due = now;
 	});
 </script>
 
