@@ -577,9 +577,10 @@ test.describe('the app language', () => {
 
 	test('choosing Español in Preferences reloads the app in Spanish', async ({ page }) => {
 		await installArtifactFixture(page, ARTIFACT_SCENARIOS.current);
-		await page.goto('/preferences#language');
-		// By place, not by name: the label is in the chosen language after the reload.
-		const picker = page.locator('#language').getByRole('combobox');
+		await page.goto('/preferences/language');
+		// By role alone, not by name: the label is in the chosen language after the
+		// reload, and it is the page's only select.
+		const picker = page.getByRole('combobox');
 		await expect(picker).toHaveValue('');
 
 		await picker.selectOption('es');
@@ -620,7 +621,8 @@ test.describe('the app language', () => {
 		await expect(page).toHaveTitle('GHSCI — Analysis');
 
 		await page.goto('/preferences');
-		await expect(page.getByRole('heading', { level: 1, name: 'Preferencias' })).toBeVisible();
+		await expect(page.getByRole('heading', { level: 1, name: 'Mapas' })).toBeVisible();
+		await expect(page.getByRole('link', { name: 'Apariencia' })).toBeVisible();
 	});
 
 	test('a saved choice wins, even for a preview language', async ({ page }) => {

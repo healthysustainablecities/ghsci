@@ -1,5 +1,7 @@
 {
 	"$schema": "https://inlang.com/schema/inlang-message-format",
+	"settings_breadcrumb_label": "draft",
+	"settings_breadcrumb_overview": "draft",
 	"language_title": "draft",
 	"language_saved_account": "draft",
 	"language_saved_browser": "draft",
@@ -35,7 +37,8 @@
 	"account_sign_out_failed": "draft",
 	"preferences_page_title": "draft",
 	"preferences_sections": "draft",
-	"preferences_intro": "draft",
+	"preferences_breadcrumb_projects": "draft",
+	"preferences_maps_description": "draft",
 	"preferences_maps": "draft",
 	"appearance_title": "draft",
 	"appearance_description": "draft",

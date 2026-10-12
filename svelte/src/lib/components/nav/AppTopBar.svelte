@@ -213,7 +213,7 @@
 			href="/preferences"
 			aria-label={m.preferences_title()}
 			title={m.preferences_title()}
-			aria-current={page.url.pathname === '/preferences' ? 'page' : undefined}
+			aria-current={page.url.pathname.startsWith('/preferences') ? 'page' : undefined}
 			class="text-muted-foreground hover:bg-accent hover:text-accent-foreground inline-flex size-7 items-center justify-center rounded-md"
 		>
 			<SlidersHorizontal class="size-4" />

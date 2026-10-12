@@ -4,6 +4,7 @@
 	// to the account when signed in and on this device always, then the page
 	// reloads into it (`#lib/i18n/locale.ts`).
 	import { catalogLanguagesQuery } from '#lib/api/queries.js';
+	import ConfigSection from '#lib/components/config/ConfigSection.svelte';
 	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
 	import { Select } from '#lib/components/ui/select/index.js';
 	import { browserLanguage, chooseLanguage, storedChoice } from '#lib/i18n/locale.js';
@@ -53,30 +54,32 @@
 	}
 </script>
 
-<PreferenceSection
+<ConfigSection
 	title={m.language_title()}
 	description={authStore.user ? m.language_saved_account() : m.language_saved_browser()}
 >
-	<PreferenceRow label={m.language_label()} description={m.language_description()}>
-		<Select
-			bind:value
-			{options}
-			onvalue={choose}
-			disabled={saving}
-			aria-label={m.language_label()}
-			class="w-80 max-w-full"
-		/>
-	</PreferenceRow>
-	{#if failed}
-		<InlineMessage variant="error" title={m.language_save_failed()} />
-	{/if}
-	<div class="text-muted-foreground space-y-1 border-t pt-3 text-xs">
-		<p>{m.language_reports_note()}</p>
-		{#if items.some((item) => item.status === 'beta')}
-			<p>{m.language_beta_note()}</p>
+	<PreferenceSection class="max-w-2xl">
+		<PreferenceRow label={m.language_label()} description={m.language_description()}>
+			<Select
+				bind:value
+				{options}
+				onvalue={choose}
+				disabled={saving}
+				aria-label={m.language_label()}
+				class="w-80 max-w-full"
+			/>
+		</PreferenceRow>
+		{#if failed}
+			<InlineMessage variant="error" title={m.language_save_failed()} />
 		{/if}
-		{#if items.some((item) => item.status === 'preview')}
-			<p>{m.language_preview_note()}</p>
-		{/if}
-	</div>
-</PreferenceSection>
+		<div class="text-muted-foreground space-y-1 border-t pt-3 text-xs">
+			<p>{m.language_reports_note()}</p>
+			{#if items.some((item) => item.status === 'beta')}
+				<p>{m.language_beta_note()}</p>
+			{/if}
+			{#if items.some((item) => item.status === 'preview')}
+				<p>{m.language_preview_note()}</p>
+			{/if}
+		</div>
+	</PreferenceSection>
+</ConfigSection>
