@@ -167,3 +167,29 @@ test('a project without a timetable feed is told where to add one', async () => 
 		.element(transit.getByRole('link', { name: 'Add a timetable feed' }))
 		.toHaveAttribute('href', '/projects/p1/settings/gtfs');
 });
+
+test('while data preparation withholds the results, the boxes hold their place', async () => {
+	const screen = await render(CitySummary, { sections: [], run: 'preparing' });
+
+	await expect.element(screen.getByText('Being prepared')).toBeVisible();
+	await expect
+		.element(screen.getByText("The city's results come back here as soon as the data is prepared."))
+		.toBeVisible();
+	expect(document.querySelectorAll('[data-slot="skeleton"]').length).toBeGreaterThan(0);
+	expect(screen.getByRole('list').query()).toBeNull();
+});
+
+test('during the rest of a run the previous results show, marked as being updated', async () => {
+	const screen = await render(CitySummary, {
+		sections: citySections(CATALOG, FIGURES),
+		computedAt: '2026-10-11T12:00:00Z',
+		run: 'updating'
+	});
+
+	await expect.element(screen.getByText('Computed Oct 11, 2026')).toBeVisible();
+	await expect.element(screen.getByText('Being updated')).toBeVisible();
+	await expect
+		.element(screen.getByRole('list', { name: 'Access to destinations' }).getByText('64.9%'))
+		.toBeVisible();
+	expect(document.querySelectorAll('[data-slot="skeleton"]')).toHaveLength(0);
+});

@@ -143,3 +143,128 @@ test('opening the overview issues nothing — the intent travels, it does not fi
 		.poll(() => post.mock.calls.filter((c) => String(c[0]).endsWith('/workflow-runs')).length)
 		.toBe(0);
 });
+
+test('a re-run withholds the results during data preparation, then shows the previous ones', async () => {
+	// While data preparation rebuilds the project's database the listing reports
+	// nothing computed. Once it hands over, the page fetches the listing again and
+	// the previous results return for the rest of the run, marked as being updated.
+	let phase: 'preparing' | 'computing' = 'preparing';
+	const comp = (status: string) => ({ status, run_id: null, reason_codes: [] });
+	const workflowPhase = (phase_key: string, position: number, status: string) => ({
+		id: `p-${phase_key}`,
+		phase_key,
+		position,
+		status,
+		tasks_total: 0,
+		tasks_succeeded: 0,
+		warning_count: 0,
+		freshness: 'stale'
+	});
+	get.mockImplementation((path: string) => {
+		if (path.endsWith('/analysis/state')) {
+			return Promise.resolve({
+				data: {
+					project_id: 'p1',
+					map_layers: comp(phase === 'preparing' ? 'running' : 'current'),
+					indicators: comp('stale'),
+					results: comp('stale'),
+					overall_status: 'running',
+					reasons: [],
+					active_run_id: 'w1'
+				},
+				error: undefined
+			});
+		}
+		if (path.endsWith('/workflow-state')) {
+			return Promise.resolve({
+				data: {
+					workflow_run_id: 'w1',
+					status: 'running',
+					scope: 'required',
+					target_phase: 'report_generation',
+					phases: [
+						workflowPhase('data_preparation', 100, phase === 'preparing' ? 'running' : 'succeeded'),
+						workflowPhase(
+							'indicator_computation',
+							200,
+							phase === 'preparing' ? 'blocked' : 'ready'
+						),
+						workflowPhase('report_generation', 300, 'blocked')
+					]
+				},
+				error: undefined
+			});
+		}
+		if (path === '/api/v1/projects/{project_id}/indicators') {
+			const computed = phase === 'computing';
+			return Promise.resolve({
+				data: {
+					items: [
+						{
+							slug: 'pop_conv',
+							result_grain: 'region',
+							computed,
+							result_set_id: computed ? 'rs-conv' : null
+						}
+					]
+				},
+				error: undefined
+			});
+		}
+		if (path === '/api/v1/catalog/metrics') {
+			const grain = {
+				grain: 'region',
+				slug: 'pop_conv',
+				label: 'Whole city',
+				unit_label: '% with access',
+				basis_note: ''
+			};
+			return Promise.resolve({
+				data: {
+					items: [
+						{
+							key: 'pop_conv',
+							label: 'Access to a convenience store',
+							summary: 'A convenience store within a 500 m walk.',
+							unit_label: '% with access',
+							topic: 'access',
+							topic_label: 'Access to destinations',
+							grains: [grain]
+						}
+					]
+				},
+				error: undefined
+			});
+		}
+		if (path === '/api/v1/projects/{project_id}/city-summary') {
+			return Promise.resolve({
+				data: {
+					computed_at: '2026-10-11T12:00:00Z',
+					figures: [
+						{ slug: 'pop_conv', value: 64.89, reference: { p25: 28.66, p50: 40.09, p75: 48.15 } }
+					]
+				},
+				error: undefined
+			});
+		}
+		return Promise.resolve({ data: { items: [] }, error: undefined });
+	});
+	const client = new QueryClient();
+	const screen = await render(Harness, { client });
+
+	await expect.element(screen.getByText('Being prepared')).toBeVisible();
+	await expect
+		.element(screen.getByText("The city's results come back here as soon as the data is prepared."))
+		.toBeVisible();
+	const listings = () =>
+		get.mock.calls.filter((call) => call[0] === '/api/v1/projects/{project_id}/indicators').length;
+	const before = listings();
+
+	phase = 'computing';
+	await client.invalidateQueries({ queryKey: ['project-workflow-state', 'p1'] });
+
+	await expect.poll(listings).toBeGreaterThan(before);
+	await expect.element(screen.getByText('Being updated')).toBeVisible();
+	await expect.element(screen.getByText('64.9%')).toBeVisible();
+	expect(screen.getByText('Being prepared').query()).toBeNull();
+});

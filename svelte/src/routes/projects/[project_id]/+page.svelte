@@ -1,7 +1,9 @@
 <script lang="ts">
+	import { useQueryClient } from '@tanstack/svelte-query';
 	import { analysisStateQuery } from '#lib/api/analysis.js';
 	import { citySummaryQuery } from '#lib/api/citySummary.js';
 	import { projectIndicatorsQuery } from '#lib/api/indicators.js';
+	import { queryKeys } from '#lib/api/queryKeys.js';
 	import { projectWorkspaceQuery } from '#lib/api/workspace.js';
 	import { layersManifestQuery } from '#lib/api/layers.js';
 	import { catalogMetricsQuery } from '#lib/api/metrics.js';
@@ -99,6 +101,29 @@
 	const executingPhase = $derived(activePhase(activeWorkflow?.phases ?? []));
 	const running = $derived(analysis?.overall_status === 'running' || activeWorkflow !== null);
 
+	// --- results during a run ---------------------------------------------------
+	// While data preparation rebuilds the project's database the server cannot read
+	// the city's results, and the indicator listing (fetched once, never polled)
+	// comes back with nothing computed. Results that exist are then WITHHELD, not
+	// absent: the page holds their place, and fetches the listing again as soon as
+	// data preparation hands over, so the previous results return for the rest of
+	// the run, marked as being updated.
+	const preparing = $derived(running && executingPhase?.phase_key === 'data_preparation');
+	const withheld = $derived(
+		preparing && !cityFigures.length && !!analysis && analysis.results.status !== 'missing'
+	);
+	const queryClient = useQueryClient();
+	let lastPhase: string | undefined;
+	$effect(() => {
+		const phase = executingPhase?.phase_key;
+		if (lastPhase === 'data_preparation' && phase !== 'data_preparation') {
+			void queryClient.invalidateQueries({
+				queryKey: queryKeys.projectIndicators(projectStore.id)
+			});
+		}
+		lastPhase = phase;
+	});
+
 	// --- identity -------------------------------------------------------------
 
 	function regionKindLabel(kind: string): string {
@@ -152,7 +177,7 @@
 		// Until the city's facts exist, the study area's size rides the region
 		// preview this page already fetches. The boundary's own area, not
 		// `area_sqkm`, which is the buffered footprint the data is downloaded over.
-		...(previewData?.boundary_area_sqkm != null && !facts.length
+		...(previewData?.boundary_area_sqkm != null && !facts.length && !withheld
 			? [`${formatNumber(previewData.boundary_area_sqkm, { maximumFractionDigits: 1 })} km²`]
 			: [])
 	]);
@@ -369,6 +394,7 @@
 		action={state.action}
 		editHref={settingsHref(projectStore.id, 'region')}
 		{facts}
+		factsPending={withheld}
 		links={state.links ?? []}
 		children={state.links ? undefined : stateBlock}
 		project={cityFigures.length ? { projectId: projectStore.id, name: cfg.name } : null}
@@ -376,13 +402,14 @@
 	/>
 </ProjectOverviewHero>
 
-{#if cityFigures.length}
+{#if cityFigures.length || withheld}
 	<!-- Rises into the hero's fade on a wide screen, as the card does. -->
 	<div class="relative mx-auto mt-8 w-full max-w-[1320px] px-4 pb-10 lg:-mt-10 lg:px-6">
 		<CitySummary
 			sections={cityFigures}
 			computedAt={citySummary.data?.computed_at}
 			timetableHref={cfg.sources.gtfs?.length ? null : settingsHref(projectStore.id, 'gtfs')}
+			run={withheld ? 'preparing' : running ? 'updating' : null}
 		/>
 	</div>
 {/if}

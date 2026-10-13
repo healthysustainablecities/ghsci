@@ -132,6 +132,20 @@ test('with results the card states the city itself, then the actions', async () 
 	expect(document.querySelectorAll('[data-role="next-action"]')).toHaveLength(1);
 });
 
+test('facts that data preparation withholds keep their place on the card', async () => {
+	const screen = await render(ProjectPlaceCard, {
+		name: 'Parma',
+		condition: 'busy',
+		conditionLabel: 'Running',
+		action,
+		editHref: '/projects/p1/settings/region',
+		factsPending: true
+	});
+
+	expect(document.querySelectorAll('[data-slot="skeleton"]')).toHaveLength(8);
+	expect(screen.getByText('City population').query()).toBeNull();
+});
+
 test('the state block summarises both outputs at a glance', async () => {
 	const screen = await render(ProjectStateBlock, {
 		title: 'Results are up to date',

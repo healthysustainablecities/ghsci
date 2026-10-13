@@ -7,6 +7,7 @@
 	import { ArrowRight, Columns3 } from '@lucide/svelte';
 	import type { WorkspaceReports } from '#lib/api/workspace.js';
 	import { Button } from '#lib/components/ui/button/index.js';
+	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import { conditionDotClass, conditionTextClass } from '#lib/components/ui/status-pill/index.js';
 	import * as m from '#lib/paraglide/messages.js';
 	import { cn, formatNumber } from '#lib/utils.js';
@@ -24,6 +25,7 @@
 		action,
 		editHref,
 		facts = [],
+		factsPending = false,
 		links = [],
 		project = null,
 		reports = null,
@@ -37,6 +39,8 @@
 		action: { label: string; href: string };
 		editHref: string;
 		facts?: CityTile[];
+		/** The facts exist but cannot be read while data preparation rebuilds them. */
+		factsPending?: boolean;
 		/** What the project holds, as links, when the outputs need no other word. */
 		links?: { label: string; href: string }[];
 		project?: { projectId: string; name: string } | null;
@@ -94,7 +98,19 @@
 		<div class="mt-4">{@render children()}</div>
 	{/if}
 
-	{#if facts.length}
+	{#if factsPending && !facts.length}
+		<div
+			class="bg-border mt-4 grid grid-cols-2 gap-px overflow-hidden rounded-xl border"
+			aria-hidden="true"
+		>
+			{#each { length: 4 }, index (index)}
+				<div class="bg-card space-y-2 px-3.5 py-3">
+					<Skeleton class="h-3 w-24" />
+					<Skeleton class="h-6 w-20" />
+				</div>
+			{/each}
+		</div>
+	{:else if facts.length}
 		<dl class="bg-border mt-4 grid grid-cols-2 gap-px overflow-hidden rounded-xl border">
 			{#each facts as fact (fact.key)}
 				<div class="bg-card px-3.5 py-3">
