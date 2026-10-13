@@ -69,7 +69,7 @@ governed denominator surface.
 | `analysis_planar_fraction` | `bool` | `False` | — | Stamp each cell with `analysis_region_planar_fraction`: the share of its planar area, in the CRS the grid is built in (`resample_crs`, `grid_crs`, the canonical grid's CRS), that lies inside the analysis region. Resolver-owned from the methodology (`grid_cell_min_inside`); left out of the dump while `False`. |
 | `planar_cell_area` | `bool` | `False` | — | Stamp `area_km2` with the planar area of the lattice cell, in the CRS the grid is built in (`w * h / 10^6` for a `w` by `h` metre cell, legacy's `ST_Area(geom) / 10^6`), instead of the area of its footprint on the ellipsoid. A lattice with no metric cell (a geographic raster's pixels) keeps the geodesic area. Resolver-owned from the methodology (`cell_area`); left out of the dump while `False`. |
 | `exact_cell_bounds` | `bool` | `False` | raster pixels only | Stamp each cell with `cell_bounds_m` (`[minx, miny, maxx, maxy]`) and `cell_bounds_crs`: its exact box in the CRS the grid is built in, `c + col * a` and `f + row * e` from the raster's transform, which is what GDAL writes for a pixel. Resampled (the transform is in the resample audit) or native and projected; a fishnet, a canonical lattice, a geographic or a rotated raster get none. Resolver-owned from the methodology (`cell_bounds`); left out of the dump while `False`. |
-| `grid_method` | `Literal["raster_pixels","metric_regular","canonical"]` | threaded from `aggregation.method` (the default `legacy_grid` threads as `raster_pixels` with `resample_m: 100`) | — | Grid construction strategy. The default is legacy GHSCI's grid; `canonical` uses a registered lattice (the Standard grid); a `metric_regular` fishnet is independent of the population product. |
+| `grid_method` | `Literal["raster_pixels","metric_regular","canonical"]` | threaded from `aggregation.method` (the default `legacy_grid` threads as `raster_pixels` with `resample_m: 100`) | — | Grid construction strategy. The default is legacy GHSCI's grid; `canonical` uses a registered lattice (the canonical grid); a `metric_regular` fishnet is independent of the population product. |
 | `active_grid_name` | `str \| None` | `None` | canonical | Registry selector — the `g1` Mollweide ladder: `g1_mollweide_100m` / `200m` / `500m` / `1000m` (ADR 0009; `GET /api/v1/catalog/grids` lists them). The loader computes and persists the geometry-only `grid_id`; a registry name is not itself an id. |
 | `dataset_id` | `str \| None` | `None` | canonical | Certified product id from a built-in preset, or `custom:<content-sha256>` for an operator declaration. |
 | `value_semantics` | `Literal["count","density"] \| None` | `None` | allocated grids | Must be `count` for metric or canonical allocation. It is never inferred from unit, filename, or provider. |
@@ -164,7 +164,7 @@ pixels with the estimator that gave the cell its value (exactextract over
 `cell INTERSECT project_region`), so it assumes uniformity only inside a source
 pixel: the area fraction assumed it across the whole cell, and at a coarse grain or
 on a coastline put people where the pixels say there are none (11.9% of Las Palmas
-at 1000 m). Where a cell is one source pixel (GHS-POP on the Standard grid's 100 m
+at 1000 m). Where a cell is one source pixel (GHS-POP on the canonical grid's 100 m
 level, `raster_pixels`) the two fractions are the same number and only the area
 fraction is computed; a cell holding no population keeps its area fraction. There
 is **no membership threshold**. The

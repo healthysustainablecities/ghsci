@@ -98,12 +98,12 @@ that would cost measurable time."""
 _ALLOCATION_ALGORITHM_VERSION = "canonical-count-v1"
 
 
-# The Standard grid accepts the certified dataset's own CRS and resolution (an upload
-# must be GHS-POP R2023A on the lattice); another raster is allocated by the Custom grid
-# (the fishnet, `metric_regular`: the label the Aggregation settings page uses).
+# The canonical lattice (the Aggregation settings page's "Custom" grid) accepts the
+# certified dataset's own CRS and resolution (an upload must be GHS-POP R2023A on the
+# lattice); any other count raster goes on the page's "Standard" grid (`legacy_grid`).
 _NOT_THIS_RASTER = (
-    "Use a raster in that CRS and resolution, or choose the Custom grid "
-    "(grid_method='metric_regular'), which accepts any raster CRS."
+    "Use a raster in that CRS and resolution, or choose the Standard grid "
+    "(aggregation method 'legacy_grid'), which accepts any population raster."
 )
 
 

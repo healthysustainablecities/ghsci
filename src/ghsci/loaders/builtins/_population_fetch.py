@@ -16,7 +16,7 @@ Providers (verified June 2026):
   ``constrained`` → R2025A (latest, 2015-2030); ``unconstrained`` → the 2000-2020
   UN-adjusted product (R2025A has no unconstrained 100 m).
 - **GHSL** — downloads the intersecting R2023A 100 m World Mollweide tiles (the
-  product's native grid, which the Standard grid shares), asking only for the tiles
+  product's native grid, which the canonical grid shares), asking only for the tiles
   of the bundled land index (ocean slots do not exist, and a 404 on a land tile is an
   error), mosaics them, and clips the result to the AOI.
 
@@ -104,7 +104,7 @@ _WORLDPOP_YEARS: dict[WorldPopVariant, tuple[int, int]] = {
 # GHSL GHS-POP R2023A at 100 m in World Mollweide: the product's native grid
 # (JRC warps its 3 arc-second WGS84 tiles from it) and the grid the canonical g1
 # lattice was built on (ADR 0002), so a clip of these tiles is an exact sub-grid
-# of the Standard grid. Each tile is a 1,000 km square (10,000 x 10,000 px),
+# of the canonical grid. Each tile is a 1,000 km square (10,000 x 10,000 px),
 # ZIP-wrapped, on a fixed global grid, except the last column (C36), which is 1,082
 # km (10,820 px) wide and ends at x = 18,041,000. Anchors verified against the live FTP
 # (R6_C17 bounds = [-2,041,000, 3,000,000, -1,041,000, 4,000,000]): the grid's NW

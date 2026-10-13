@@ -34,7 +34,8 @@ _CONFIG = ConfigDict(extra="forbid", use_attribute_docstrings=True)
 
 
 class RegularGridAggregation(BaseModel):
-    """A uniform metric fishnet, built per project."""
+    """A uniform metric fishnet, built per project; shown in the UI only to a
+    project that already uses it."""
 
     model_config = _CONFIG
 
@@ -57,7 +58,7 @@ class RegularGridAggregation(BaseModel):
 
 class CanonicalGridAggregation(BaseModel):
     """The registered, content-addressed lattice of record (ADR 0002): the
-    Standard grid."""
+    canonical grid."""
 
     model_config = _CONFIG
 
@@ -72,7 +73,7 @@ class CanonicalGridAggregation(BaseModel):
     every emitted cell, so the data itself carries the identity and an operator
     never pastes a hash; the registry is append-only, so a name resolves to the
     same lattice forever). The ``g1`` Mollweide family is a resolution ladder —
-    ``g1_mollweide_100m`` (default) / ``200m`` / ``500m`` / ``1000m`` (ADR
+    ``g1_mollweide_100m`` (default) to ``g1_mollweide_1000m`` in 100 m steps (ADR
     0009); coarser grains nest exactly in the 100 m cells, and ``GET
     /api/v1/catalog/grids`` lists what is registered."""
 
@@ -99,7 +100,7 @@ class LegacyGridAggregation(BaseModel):
 
 class NativeGridAggregation(BaseModel):
     """The population product's own pixel lattice (published GHSCI v0's parity
-    mode), shown in the UI only under ``methodology: legacy_v0``."""
+    mode), shown in the UI only to a project that already uses it."""
 
     model_config = _CONFIG
 

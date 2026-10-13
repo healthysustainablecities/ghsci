@@ -125,7 +125,7 @@
 				onuploaded={onUploaded}
 			/>
 			<p class="text-muted-foreground text-xs">
-				Population counts per pixel. The Standard grid accepts only GHS-POP R2023A at 100 m.
+				Population counts per pixel. With the Custom grid, uploads must be GHS-POP R2023A at 100 m.
 			</p>
 		</div>
 	{/if}

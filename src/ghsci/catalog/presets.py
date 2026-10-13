@@ -149,7 +149,7 @@ for _preset in (
         id="ghsl_ghs_pop_r2023a",
         loader="raster_grid_loader",
         # Auto-fetch the GHSL GHS-POP 100 m World Mollweide tiles for the AOI
-        # (Mode B): the product's native grid, which the Standard grid shares, so
+        # (Mode B): the product's native grid, which the canonical grid shares, so
         # canonical allocation is an exact block sum. The resolver injects the
         # project's ``year`` as requested; the fetch resolves it to the nearest
         # GHSL epoch (``resolve_fetch_product``), downloads the covering tile(s),

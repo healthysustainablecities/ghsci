@@ -674,7 +674,7 @@ class RasterGridLoader:
         A cell is allocated from its whole footprint and the cells that touch the region
         reach past it, so the fetch has to cover them, not just the region.
 
-        * Standard grid: the cells that touch a region are exactly those inside its
+        * canonical grid: the cells that touch a region are exactly those inside its
           bounds IN THE LATTICE CRS, rounded out to whole cells (plus one to spare), so
           that is what is fetched. A margin in ground metres cannot do this: Mollweide
           is equal-area, not conformal, so a "1 km" cell is about 17 % taller than that
@@ -1001,7 +1001,7 @@ class RasterGridLoader:
         that product, or it was checked against the dataset's certification (CRS and
         pixel size) or, for an operator-declared dataset, its SHA-256.
 
-        The Standard grid refuses a raster that fails the check; the other methods read
+        The canonical grid refuses a raster that fails the check; the other methods read
         any raster, and citing a dataset the file was never checked against (a census
         raster under the upload preset, cited as GHS-POP) would be a false citation."""
         if params.dataset_id is None:

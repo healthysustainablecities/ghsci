@@ -122,7 +122,7 @@ before shipping, not just against the previous release.
 
 ## 2. The analysis grain moves the answer more than the methodology does
 
-**What we do.** The Standard grid (`aggregation.method: canonical`): a World
+**What we do.** The canonical grid (`aggregation.method: canonical`): a World
 Mollweide (ESRI:54009) lattice anchored at the CRS origin, at 100 m by default
 (`g1_mollweide_100m`; 200, 500 and 1000 m are exact aggregations of it). The
 custom fishnet (`metric_regular`, `grid_size_m`) remains available. Population
@@ -526,14 +526,17 @@ otherwise:
   local UTM zone when unset), each storing whole people. The resolver hands the
   loader `raster_pixels` with `resample_m: 100` and `round_value: true`.
 
-The grid carries the method, under Settings › Aggregation: legacy GHSCI's grid runs
-`legacy_v4_16`, any other grid the GHSCI method (`legacy_v0`), so the exact count is one
+The grid carries the method, under Settings › Aggregation: Standard (legacy GHSCI's
+grid) runs `legacy_v4_16`, Custom (the canonical grid) and any other grid the GHSCI
+method (`legacy_v0`), so the exact count is one
 choice away; a project on `v1` keeps it on every grid. The map projection is set under
 Settings › Region, and Settings › General › Restore default settings puts every option
 back to the defaults, which reproduce legacy. (Until 2026-10-08 the method was its own
-choice under Settings › General and moved the grid with it; one choice now does both.)
+choice under Settings › General and moved the grid with it; one choice now does both.
+Since 2026-10-12 the page offers only Standard and Custom; the fishnet and raster pixels
+are shown only to a project that already uses them.)
 Existing projects keep what they ran on: storage migrations `global/0003` and Postgres
-`0018` write `legacy_v0` and the Standard grid into every draft that relied on the old
+`0018` write `legacy_v0` and the canonical grid into every draft that relied on the old
 defaults. The built-in Las Palmas example follows the new
 defaults.
 
@@ -542,12 +545,12 @@ the figures legacy GHSCI publishes, so default results continue the legacy serie
 the default settings, ghsci reproduces legacy's population layer for Las Palmas
 (evidence). The exact count stays one choice away.
 
-**The alternative.** Keep the GHSCI method on the Standard grid as the default. It is
+**The alternative.** Keep the GHSCI method on the canonical grid as the default. It is
 the more accurate population:
 - it splits border cells by the share of their people inside the region instead of
   counting them whole (+0.86% in Las Palmas; see "A region's population counts its
   border cells by share");
-- the Standard grid is one equal-area lattice shared by every project, so cells are
+- the canonical grid is one equal-area lattice shared by every project, so cells are
   comparable across cities and years, and population is summed exactly per cell;
 - legacy's grid is resampled with GDAL's `sum`, which splits source pixels by
   approximate coverage (up to 10.6 people per cell away from exact area weighting), and
@@ -565,7 +568,7 @@ study projection EPSG:5635 (the GHS-POP tile uploaded, and GHS-POP downloaded by
   ghsci measures area geodesically and legacy in the plane. Legacy's cell area is
   exactly 0.01 km², so a planar cell area on legacy's grid would make the density
   bitwise too;
-- the GHSCI method on the Standard grid gives 375,997.862 people (−0.854%).
+- the GHSCI method on the canonical grid gives 375,997.862 people (−0.854%).
 
 **What would change our mind.** A project mix that needs comparability across cities and
 years, or exact counts, more than continuity with legacy figures; or a reviewed method
