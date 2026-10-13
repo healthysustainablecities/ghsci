@@ -13,6 +13,7 @@
 	import { toFormSchema, type JsonSchema } from '#lib/components/config/schemaConverter.js';
 	import * as formTheme from '#lib/components/config/formTheme.js';
 	import { stripDictParams, paramDefaults, paramOverride } from './indicatorParams';
+	import * as m from '#lib/paraglide/messages.js';
 
 	let { item }: { item: IndicatorListItem } = $props();
 
@@ -69,11 +70,10 @@
 	{/if}
 	{#if dictParams.length > 0}
 		<p class="text-muted-foreground text-xs">
-			Structured parameter{dictParams.length > 1 ? 's' : ''} ({dictParams.join(', ')}) — edit via
-			the Config (YAML) tab.
+			{m.indicator_structured_params({ count: dictParams.length, params: dictParams.join(', ') })}
 		</p>
 	{/if}
 	{#if fieldNames.length === 0 && dictParams.length === 0}
-		<p class="text-muted-foreground text-xs">This indicator has no adjustable parameters.</p>
+		<p class="text-muted-foreground text-xs">{m.indicator_no_params()}</p>
 	{/if}
 </div>

@@ -8,17 +8,18 @@
 	import { cn } from '#lib/utils.js';
 	import { conditionTextClass } from '#lib/components/ui/status-pill/index.js';
 	import type { IndicatorState } from './logical';
+	import * as m from '#lib/paraglide/messages.js';
 
 	let { state }: { state: IndicatorState } = $props();
 
 	// The app's condition tokens, so a running indicator is the same blue here as
 	// in the top bar and the workflow panel.
 	const meta: Record<IndicatorState, { label: string; cls: string }> = {
-		computed: { label: 'Computed', cls: conditionTextClass('ok') },
-		running: { label: 'Running', cls: conditionTextClass('busy') },
-		pending: { label: 'Pending', cls: 'text-muted-foreground/70' },
-		failed: { label: 'Failed', cls: conditionTextClass('error') },
-		idle: { label: 'Not computed', cls: 'text-muted-foreground/50' }
+		computed: { label: m.indicator_state_computed(), cls: conditionTextClass('ok') },
+		running: { label: m.indicator_state_running(), cls: conditionTextClass('busy') },
+		pending: { label: m.indicator_state_pending(), cls: 'text-muted-foreground/70' },
+		failed: { label: m.indicator_state_failed(), cls: conditionTextClass('error') },
+		idle: { label: m.indicator_state_idle(), cls: 'text-muted-foreground/50' }
 	};
 </script>
 

@@ -39,11 +39,6 @@
 		"mm/dd/yyyy",
 		"to"
 	],
-	"indicators": [
-		"Adjust indicator parameters. Anything unchanged uses its published default.",
-		"Indicators",
-		"No configurable indicators in the catalog."
-	],
 	"maintenance": [
 		"Check",
 		"Check, reset or delete this project's data.",
@@ -58,47 +53,8 @@
 		"Reset current project’s data",
 		"Run a check to audit retired-feature rows and choropleth coverage."
 	],
-	"network": [
-		"Along the streets (GHSCI)",
-		"Connection threshold (nodes)",
-		"Consolidate intersections",
-		"Consolidation tolerance (m)",
-		"Counts nearby junctions as one intersection.",
-		"Cycling",
-		"Distance between points along each street. Default 30 m.",
-		"Driving",
-		"Drops disconnected pieces smaller than this. Empty keeps all.",
-		"Drops points outside every population grid cell.",
-		"GHSCI pedestrian (default)",
-		"How intersections are counted for density.",
-		"How the street network is built from OpenStreetMap.",
-		"Intersection counting",
-		"Junctions closer than this count as one. Default 12 m.",
-		"Keep points inside grid cells",
-		"Keeps disconnected streets. Off keeps only the largest connected network.",
-		"Measured in the map projection set in",
-		"Merges street segments between intersections. On by default.",
-		"Minimum population per cell",
-		"One per grid cell",
-		"Point spacing (m)",
-		"Region",
-		"Retain all components",
-		"Sample points",
-		"Simplify graph",
-		"Skips points in cells with fewer people than this. Turn on to reproduce GHSCI v0.",
-		"Street Network",
-		"Topology",
-		"Travel mode",
-		"Used only by walkability indicators.",
-		"Walkability sample points",
-		"Walking",
-		"Where walkability is measured. Access indicators are unaffected.",
-		"Which streets the network includes. Changing it rebuilds the network and every result."
-	],
 	"open-space": [
 		"Leaves out open spaces with less public area than this, in hectares.",
-		"Minimum public area",
-		"Open space",
-		"Parks, squares and other public open spaces from OpenStreetMap."
+		"Minimum public area"
 	]
 }

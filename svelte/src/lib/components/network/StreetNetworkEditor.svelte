@@ -16,6 +16,8 @@
 	import AdvancedSection from '#lib/components/settings/AdvancedSection.svelte';
 	import { numberOrNull } from '#lib/utils.js';
 	import type { StreetNetwork } from '#lib/stores/project.svelte.js';
+	import { around } from '#lib/i18n/around.js';
+	import * as m from '#lib/paraglide/messages.js';
 
 	// Ids that tie each switch to the visible text naming it.
 	const uid = $props.id();
@@ -53,40 +55,42 @@
 	const inputClass = 'transition-all duration-200';
 
 	const PROFILES = [
-		{ value: 'ghsci_pedestrian', label: 'GHSCI pedestrian (default)' },
-		{ value: 'walking', label: 'Walking' },
-		{ value: 'cycling', label: 'Cycling' },
-		{ value: 'driving', label: 'Driving' }
+		{ value: 'ghsci_pedestrian', label: m.network_profile_pedestrian() },
+		{ value: 'walking', label: m.network_profile_walking() },
+		{ value: 'cycling', label: m.network_profile_cycling() },
+		{ value: 'driving', label: m.network_profile_driving() }
 	] as const;
 
 	const PEDESTRIAN_SAMPLE_MODELS = [
-		{ value: 'network', label: 'Along the streets (GHSCI)' },
-		{ value: 'grid', label: 'One per grid cell' }
+		{ value: 'network', label: m.network_sample_network() },
+		{ value: 'grid', label: m.network_sample_grid() }
 	] as const;
+
+	const [projectBefore, projectAfter] = around((region) => m.network_projection_note({ region }));
 </script>
 
 <div class="space-y-6 max-w-xl">
 	<!-- Travel-mode profile -->
 	<div class="bg-card text-card-foreground rounded-xl border shadow-sm p-6 space-y-6">
 		<SelectField
-			label="Travel mode"
+			label={m.network_travel_mode()}
 			labelClass="text-sm font-semibold tracking-wide"
 			bind:value={sn.profile}
 			options={PROFILES}
 		>
 			{#snippet description()}
-				Which streets the network includes. Changing it rebuilds the network and every result.
+				{m.network_travel_mode_hint()}
 			{/snippet}
 		</SelectField>
 
 		<SelectField
-			label="Walkability sample points"
+			label={m.network_sample_model()}
 			labelClass="text-sm font-semibold tracking-wide"
 			bind:value={sn.pedestrian_sample_model}
 			options={PEDESTRIAN_SAMPLE_MODELS}
 		>
 			{#snippet description()}
-				Where walkability is measured. Access indicators are unaffected.
+				{m.network_sample_model_hint()}
 			{/snippet}
 		</SelectField>
 	</div>
@@ -96,14 +100,14 @@
 		<AdvancedSection>
 			<div class="space-y-4">
 				<div>
-					<h3 class="text-sm font-semibold tracking-wide">Sample points</h3>
-					<p class="text-xs text-muted-foreground">Used only by walkability indicators.</p>
+					<h3 class="text-sm font-semibold tracking-wide">{m.network_sample_points()}</h3>
+					<p class="text-xs text-muted-foreground">{m.network_sample_points_hint()}</p>
 				</div>
 
 				{#if sn.pedestrian_sample_model === 'network'}
 					<div class="space-y-2">
 						<Label for="sn-interval" class="text-sm font-semibold tracking-wide"
-							>Point spacing (m)</Label
+							>{m.network_spacing()}</Label
 						>
 						<Input
 							id="sn-interval"
@@ -118,15 +122,15 @@
 							}}
 						/>
 						<p class="text-xs text-muted-foreground">
-							Distance between points along each street. Default 30&nbsp;m.
+							{m.network_spacing_hint()}
 						</p>
 					</div>
 
 					<div class="flex items-center justify-between gap-3">
 						<div>
-							<span id="{uid}-clip" class="text-sm font-medium">Keep points inside grid cells</span>
+							<span id="{uid}-clip" class="text-sm font-medium">{m.network_clip()}</span>
 							<p class="text-xs text-muted-foreground">
-								Drops points outside every population grid cell.
+								{m.network_clip_hint()}
 							</p>
 						</div>
 						<Switch
@@ -140,10 +144,10 @@
 				{#if sp.origin_pop_threshold}
 					<ThresholdControl
 						bind:threshold={sp.origin_pop_threshold}
-						label="Minimum population per cell"
-						unit="people"
-						description="Skips points in cells with fewer people than this. Turn on to reproduce GHSCI v0."
-						missingLabel="Points outside the grid"
+						label={m.network_min_population()}
+						unit={m.settings_unit_people()}
+						description={m.network_min_population_hint()}
+						missingLabel={m.network_outside_grid()}
 					/>
 				{/if}
 			</div>
@@ -152,14 +156,14 @@
 
 	<!-- Topology tuning -->
 	<div class="bg-card text-card-foreground rounded-xl border shadow-sm p-6 space-y-6">
-		<h3 class="text-md font-bold tracking-tight border-b pb-2">Topology</h3>
+		<h3 class="text-md font-bold tracking-tight border-b pb-2">{m.network_topology()}</h3>
 
 		<label class="flex items-center gap-3 text-sm">
 			<Checkbox bind:checked={sn.simplify} />
 			<span>
-				<span class="font-semibold">Simplify graph</span>
+				<span class="font-semibold">{m.network_simplify()}</span>
 				<span class="block text-xs text-muted-foreground">
-					Merges street segments between intersections. On by default.
+					{m.network_simplify_hint()}
 				</span>
 			</span>
 		</label>
@@ -167,16 +171,16 @@
 		<label class="flex items-center gap-3 text-sm">
 			<Checkbox bind:checked={sn.retain_all} />
 			<span>
-				<span class="font-semibold">Retain all components</span>
+				<span class="font-semibold">{m.network_retain_all()}</span>
 				<span class="block text-xs text-muted-foreground">
-					Keeps disconnected streets. Off keeps only the largest connected network.
+					{m.network_retain_all_hint()}
 				</span>
 			</span>
 		</label>
 
 		<div class="space-y-2">
 			<Label for="sn-threshold" class="text-sm font-semibold tracking-wide"
-				>Connection threshold (nodes)</Label
+				>{m.network_connection_threshold()}</Label
 			>
 			<Input
 				id="sn-threshold"
@@ -189,7 +193,7 @@
 					(sn.connection_threshold = numberOrNull((e.target as HTMLInputElement).value))}
 			/>
 			<p class="text-xs text-muted-foreground">
-				Drops disconnected pieces smaller than this. Empty keeps all.
+				{m.network_connection_threshold_hint()}
 			</p>
 		</div>
 	</div>
@@ -199,16 +203,16 @@
 		<div class="space-y-6">
 			<div class="space-y-4">
 				<div>
-					<h3 class="text-sm font-semibold tracking-wide">Intersection counting</h3>
-					<p class="text-xs text-muted-foreground">How intersections are counted for density.</p>
+					<h3 class="text-sm font-semibold tracking-wide">{m.network_intersections()}</h3>
+					<p class="text-xs text-muted-foreground">{m.network_intersections_hint()}</p>
 				</div>
 
 				<div class="flex items-center justify-between gap-3">
 					<div>
-						<span id="{uid}-consolidate" class="text-sm font-medium">Consolidate intersections</span
+						<span id="{uid}-consolidate" class="text-sm font-medium">{m.network_consolidate()}</span
 						>
 						<p class="text-xs text-muted-foreground">
-							Counts nearby junctions as one intersection.
+							{m.network_consolidate_hint()}
 						</p>
 					</div>
 					<Switch
@@ -222,7 +226,7 @@
 				{#if sn.intersection_count_tolerance_m !== null}
 					<div class="space-y-2">
 						<Label for="sn-int-tolerance" class="text-sm font-semibold tracking-wide"
-							>Consolidation tolerance (m)</Label
+							>{m.network_tolerance()}</Label
 						>
 						<Input
 							id="sn-int-tolerance"
@@ -238,7 +242,7 @@
 							}}
 						/>
 						<p class="text-xs text-muted-foreground">
-							Junctions closer than this count as one. Default {DEFAULT_INTERSECTION_TOLERANCE_M}&nbsp;m.
+							{m.network_tolerance_hint({ tolerance: String(DEFAULT_INTERSECTION_TOLERANCE_M) })}
 						</p>
 					</div>
 				{/if}
@@ -247,8 +251,9 @@
 	</AdvancedSection>
 
 	<p class="text-xs text-muted-foreground">
-		Measured in the map projection set in
-		<a class="underline underline-offset-2" href={settingsHref(projectStore.id, 'region')}>Region</a
-		>.
+		{projectBefore}<a
+			class="underline underline-offset-2"
+			href={settingsHref(projectStore.id, 'region')}>{m.settings_section_region()}</a
+		>{projectAfter}
 	</p>
 </div>

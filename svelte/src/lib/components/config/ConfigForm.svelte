@@ -8,6 +8,7 @@
 	import { buildSectionUiSchema } from './uiSchema';
 	import { splitAdvanced, inlineSection } from './sectionSplit';
 	import ConfigFormBody from './ConfigFormBody.svelte';
+	import * as m from '#lib/paraglide/messages.js';
 
 	// `section` is a top-level ProjectConfig property (e.g. "poi", "open_space"). ConfigForm
 	// generates that section's editor from the live Pydantic schema — the single SJSF-aware
@@ -51,7 +52,7 @@
 		{/if}
 	{/key}
 {:else if schemaQuery.error}
-	<p class="text-sm text-destructive">Couldn’t load the configuration schema.</p>
+	<p class="text-sm text-destructive">{m.config_schema_failed()}</p>
 {:else}
 	<Skeleton class="h-48 w-full" />
 {/if}

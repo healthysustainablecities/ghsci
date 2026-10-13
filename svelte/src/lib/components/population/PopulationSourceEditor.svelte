@@ -148,7 +148,7 @@
 				<ThresholdControl
 					bind:threshold={pop.threshold}
 					label={m.population_threshold()}
-					unit={m.population_threshold_unit()}
+					unit={m.settings_unit_people()}
 					description={m.population_threshold_hint()}
 				/>
 				{#if aggMethod === 'raster_pixels'}

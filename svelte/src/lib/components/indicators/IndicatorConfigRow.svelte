@@ -13,6 +13,7 @@
 	import { hasParams } from './indicatorParams';
 	import { indicatorState } from './logical';
 	import type { IndicatorListItem } from '#lib/api/indicators.js';
+	import * as m from '#lib/paraglide/messages.js';
 
 	let { row }: { row: IndicatorListItem } = $props();
 
@@ -39,13 +40,13 @@
 
 	{#if disabled}
 		<span class="text-muted-foreground rounded-full border px-2 py-0.5 text-[11px]">
-			won't compute
+			{m.indicator_wont_compute()}
 		</span>
 	{:else if overrideCount > 0}
 		<span
 			class="border-primary/30 bg-primary/5 text-primary rounded-full border px-2 py-0.5 text-[11px] font-medium"
 		>
-			{overrideCount} override{overrideCount === 1 ? '' : 's'}
+			{m.indicator_overrides({ count: overrideCount })}
 		</span>
 	{/if}
 	<IndicatorStatusBadge state={primaryState} />

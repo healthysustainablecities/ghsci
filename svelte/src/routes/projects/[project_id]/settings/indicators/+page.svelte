@@ -47,23 +47,20 @@
 </script>
 
 <svelte:head>
-	<title>Indicators — Settings — GHSCI</title>
+	<title>{m.indicators_page_title()}</title>
 </svelte:head>
 
-<ConfigSection
-	title="Indicators"
-	description="Adjust indicator parameters. Anything unchanged uses its published default."
->
+<ConfigSection title={m.settings_section_indicators()} description={m.indicators_description()}>
 	{#if !projectStore.id}
-		<p class="text-muted-foreground text-sm">Save the project first to configure indicators.</p>
+		<p class="text-muted-foreground text-sm">{m.indicators_save_first()}</p>
 	{:else if listing.isLoading}
-		<LoadingState size="inline" message="Loading indicator catalog…" />
+		<LoadingState size="inline" message={m.indicators_loading()} />
 	{:else if listing.isError}
 		<p class="text-destructive text-sm">
-			Could not load the indicators. Run the analysis once, then try again.
+			{m.indicators_load_failed()}
 		</p>
 	{:else if groups.length === 0}
-		<p class="text-muted-foreground text-sm">No configurable indicators in the catalog.</p>
+		<p class="text-muted-foreground text-sm">{m.indicators_none()}</p>
 	{:else}
 		<div class="mb-4 flex flex-col gap-1">
 			<label class="text-sm font-medium" for="access-scoring">{m.access_scoring_label()}</label>
