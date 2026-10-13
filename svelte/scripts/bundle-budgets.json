@@ -3,7 +3,7 @@
 	"routes": {
 		"/": { "brotliBytes": 128000, "enforced": false },
 		"/projects/[project_id]": { "brotliBytes": 153600, "enforced": false },
-		"/projects/[project_id]/analysis": { "brotliBytes": 196608, "enforced": true },
+		"/projects/[project_id]/analysis": { "brotliBytes": 204800, "enforced": true },
 		"/projects/[project_id]/data": { "brotliBytes": 143360, "enforced": false },
 		"/projects/[project_id]/settings/config": { "brotliBytes": 174080, "enforced": false }
 	},

@@ -102,7 +102,7 @@ which keeps the base build off the merge-to-deploy path.
 | Home | 179.7 KiB | 125 KiB |
 | Project overview | 170.3 KiB | 150 KiB |
 | Analysis, current implementation | 477.7 KiB | 400 KiB when map-capable |
-| Analysis without a map-capable artifact | not yet separable | 180 KiB, raised to 184 KiB, then 192 KiB |
+| Analysis without a map-capable artifact | not yet separable | 180 KiB, raised to 184 KiB, then 192 KiB, then 200 KiB |
 | Data | 165.6 KiB | 140 KiB |
 | Advanced configuration | 285.1 KiB | 170 KiB before editor activation |
 
@@ -119,6 +119,13 @@ It was raised again, to 192 KiB, on 2026-10-10: the graph had reached 183.5 KiB,
 half a KiB under the cap, so the next feature (the report download, #612) would
 have blocked deploys the same way. Raised by decision
 again, ahead of the breach this time.
+It was raised to 200 KiB on 2026-10-13, for translation rather than features:
+Paraglide compiles every language into each message function, so a Spanish
+draft of any message the Analysis page shows (the Settings section names,
+readiness, region labels, indicator families) adds to its graph. Translating
+Settings took it from 188.1 KiB to 191.1 KiB. Loading one language at a time
+would stop that growth, and is due before the Analysis page itself is
+translated.
 
 ### Activation-boundary result
 
