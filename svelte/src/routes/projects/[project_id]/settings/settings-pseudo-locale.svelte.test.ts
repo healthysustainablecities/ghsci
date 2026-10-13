@@ -150,18 +150,30 @@ const PROPER = new Set([
 	'France',
 	'IT'
 ]);
+// Elements that sit inside a sentence rather than hold one.
+const INLINE = new Set(['A', 'B', 'CODE', 'EM', 'I', 'KBD', 'SPAN', 'STRONG']);
 // Data on display, not interface text: the project's configuration as YAML.
 const DATA_DISPLAY = '.cm-editor';
 
 /** The text shown without markers under `root`, outside `skip`: text nodes and
- *  the attributes a reader meets (title, aria-label, placeholder, alt). */
+ *  the attributes a reader meets (title, aria-label, placeholder, alt). A text
+ *  node is read with its element's whole text, climbing out of inline elements,
+ *  so a message split around a link or a code sample (`slots`) is read as the
+ *  one message it is. */
 function leftovers(root: Element, skip?: Element | null): string[] {
 	const outside = (node: Node) =>
 		!skip?.contains(node) && !node.parentElement?.closest(DATA_DISPLAY);
 	const texts: string[] = [];
 	const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-	for (let node = walker.nextNode(); node; node = walker.nextNode())
-		if (outside(node)) texts.push(node.textContent ?? '');
+	const read = new Set<Element>();
+	for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+		let element = node.parentElement;
+		while (element && INLINE.has(element.tagName) && element !== root && element.parentElement)
+			element = element.parentElement;
+		if (!node.textContent?.trim() || !element || read.has(element) || !outside(node)) continue;
+		read.add(element);
+		texts.push(element.textContent ?? '');
+	}
 	for (const element of root.querySelectorAll('[title],[aria-label],[placeholder],[alt]')) {
 		if (!outside(element)) continue;
 		for (const name of ['title', 'aria-label', 'placeholder', 'alt'])
@@ -172,9 +184,6 @@ function leftovers(root: Element, skip?: Element | null): string[] {
 		let rest = text;
 		while (/⟦[^⟦⟧]*⟧/.test(rest)) rest = rest.replace(/⟦[^⟦⟧]*⟧/g, ' ');
 		rest = rest
-			// a message split around a link (`around`) leaves a half in each text node
-			.replace(/⟦[^⟦⟧]*$/, ' ')
-			.replace(/^[^⟦⟧]*⟧/, ' ')
 			.replace(/\.[a-z0-9]+\b/g, ' ') // file types
 			.replace(/\s+/g, ' ')
 			.trim();

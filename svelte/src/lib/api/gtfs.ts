@@ -7,6 +7,7 @@
 import { api } from '#lib/api/client.js';
 import type { components } from './schema';
 import { unwrap } from '#lib/api/submit.js';
+import * as m from '#lib/paraglide/messages.js';
 
 export type GtfsProvider = 'mobilitydatabase' | 'transitland';
 
@@ -153,7 +154,7 @@ export type GtfsVerifiedCandidate = components['schemas']['GtfsVerifiedCandidate
 export type GtfsVerifiedDiscoveryResponse = components['schemas']['GtfsVerifiedDiscoveryResponse'];
 
 export async function preflightGtfs(body: GtfsPreflightRequest): Promise<GtfsPreflightResponse> {
-	return unwrap(await api.POST('/api/v1/gtfs/preflight', { body }), 'GTFS preflight failed.');
+	return unwrap(await api.POST('/api/v1/gtfs/preflight', { body }), m.gtfs_preflight_failed());
 }
 
 /** Verified feed discovery. Downloads and preflights every candidate server-side,
@@ -164,7 +165,7 @@ export async function discoverVerifiedGtfs(
 ): Promise<GtfsVerifiedDiscoveryResponse> {
 	const data = unwrap(
 		await api.POST('/api/v1/gtfs/discover-verified', { body, signal }),
-		'Verified GTFS search failed.'
+		m.gtfs_search_failed()
 	);
 	// Identical generated type on both sides; svelte-check occasionally
 	// materializes them as two same-shaped module identities at this return

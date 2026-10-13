@@ -2,6 +2,7 @@
 	import type { GtfsMetadata, GtfsSource } from '#lib/stores/project.svelte.js';
 	import type { GtfsPreflightResponse } from '#lib/api/gtfs.js';
 	import GtfsFeedCard from './GtfsFeedCard.svelte';
+	import * as m from '#lib/paraglide/messages.js';
 
 	let {
 		feeds,
@@ -34,6 +35,6 @@
 	{/each}
 
 	{#if feeds.length === 0}
-		<p class="text-muted-foreground text-sm">No feeds yet.</p>
+		<p class="text-muted-foreground text-sm">{m.gtfs_no_feeds()}</p>
 	{/if}
 </div>

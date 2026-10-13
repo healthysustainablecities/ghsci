@@ -5,6 +5,7 @@
 	import { getLocalTimeZone, isSameDay, parseDate, today } from '@internationalized/date';
 	import { cn } from '#lib/utils.js';
 	import { getLocale } from '#lib/paraglide/runtime.js';
+	import * as m from '#lib/paraglide/messages.js';
 	import { buttonVariants } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 
@@ -65,9 +66,13 @@
 	)
 		.map((p) => p.type[0])
 		.join('');
-	const PLACEHOLDER = PARTS.map((p) =>
-		p.type === 'literal' ? p.value : p.type === 'year' ? 'yyyy' : p.type[0].repeat(2)
-	).join('');
+	// Each field's letters in the reader's language: `dd/mm/aaaa` in Spanish.
+	const FIELD_LETTERS: Record<string, () => string> = {
+		day: m.date_field_day,
+		month: m.date_field_month,
+		year: m.date_field_year
+	};
+	const PLACEHOLDER = PARTS.map((p) => FIELD_LETTERS[p.type]?.() ?? p.value).join('');
 
 	function formatDate(date: DateValue | undefined): string {
 		if (!date) return '';
@@ -139,7 +144,7 @@
 			onblur={handleBlur}
 		/>
 		<Popover.Trigger
-			aria-label="Choose date"
+			aria-label={m.date_choose()}
 			class={cn(
 				buttonVariants({ variant: 'ghost', size: 'icon-sm' }),
 				'text-muted-foreground hover:text-foreground absolute top-0.5 right-0.5'
@@ -162,20 +167,20 @@
 				placeholder={selected ?? today(getLocalTimeZone())}
 				weekStartsOn={1}
 				fixedWeeks
-				calendarLabel="Choose date"
+				calendarLabel={m.date_choose()}
 				class="space-y-3"
 			>
 				{#snippet children({ months, weekdays })}
 					<Calendar.Header class="flex items-center justify-between">
 						<Calendar.PrevButton
-							aria-label="Previous month"
+							aria-label={m.date_previous_month()}
 							class={cn(buttonVariants({ variant: 'ghost', size: 'icon-sm' }))}
 						>
 							<ChevronLeft class="size-4" />
 						</Calendar.PrevButton>
 						<Calendar.Heading class="text-sm font-medium" />
 						<Calendar.NextButton
-							aria-label="Next month"
+							aria-label={m.date_next_month()}
 							class={cn(buttonVariants({ variant: 'ghost', size: 'icon-sm' }))}
 						>
 							<ChevronRight class="size-4" />
