@@ -101,6 +101,7 @@ def open_postgres_backend(deployment: DeploymentConfig) -> GlobalBackend:
             if os.environ.get("GHSCI_PROCESS_ROLE") == "worker"
             else storage.pool.statement_timeout_s
         ),
+        tile_statement_timeout_s=storage.pool.tile_statement_timeout_s,
         timeout_s=storage.pool.timeout_s,
         app_dsn=(storage.app_dsn.get_secret_value() if storage.app_dsn else None),
         deployment=deployment,

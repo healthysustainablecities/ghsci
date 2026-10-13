@@ -39,7 +39,7 @@ from ghsci.spatial.geoparquet import (
     GEOMETRY_COLUMN,
     geo_metadata_json,
 )
-from ghsci.storage.errors import NotFoundError
+from ghsci.storage.errors import NotFoundError, TileReadTimeout
 from ghsci.storage.ids import FeatureId, ProjectId, ScenarioId
 from ghsci_server.storage_postgres._connection import PostgresConnections
 from ghsci_server.storage_postgres._parquet_stream import (
@@ -272,6 +272,7 @@ class PostgresTileReader:
 
         params.extend([type_slug, extent])
         dissolves = ("ST_CoverageUnion", "ST_Union") if aggregate else (None,)
+        timeout_ms = self._connections.tile_statement_timeout_ms
         row = None
         for dissolve in dissolves:
             selected = src.format(dissolve=dissolve) if aggregate else src
@@ -281,9 +282,26 @@ class PostgresTileReader:
                 "FROM src WHERE geom IS NOT NULL"
             )
             try:
-                with self._connections.connection() as conn:
+                with self._connections.connection() as conn, conn.transaction():
+                    if timeout_ms:
+                        # Transaction-local: reverts at commit or rollback, so
+                        # the pooled session keeps its own setting. The route is
+                        # the only caller and never runs inside a unit of work,
+                        # where the setting would last to the outer commit. A
+                        # utility SET cannot take a bind parameter; set_config can.
+                        conn.execute(
+                            "SELECT set_config('statement_timeout', %s, true)",
+                            (str(timeout_ms),),
+                        )
                     row = conn.execute(sql, params).fetchone()
                 break
+            except psycopg.errors.QueryCanceled as error:
+                if "statement timeout" not in str(error):
+                    raise
+                raise TileReadTimeout(
+                    f"tile {type_slug}/{z}/{x}/{y} exceeded {timeout_ms} ms",
+                    context={"type_slug": type_slug, "z": z, "x": x, "y": y},
+                ) from error
             except psycopg.errors.InternalError_ as error:
                 if dissolve == "ST_CoverageUnion" and "CoverageUnion" in str(error):
                     continue  # overlapping members — retry with the fallback

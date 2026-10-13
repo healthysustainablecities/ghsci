@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import time
 from typing import Annotated, Any
 from uuid import UUID
 
@@ -24,7 +25,11 @@ from starlette.responses import FileResponse
 
 from ghsci.api.analysis_state import AnalysisStateService, AnalysisStatus
 from ghsci.api.dependencies import get_db_gate
-from ghsci.api.errors import PipelineRunningError, SupersededGenerationError
+from ghsci.api.errors import (
+    PipelineRunningError,
+    SupersededGenerationError,
+    TileUnavailableError,
+)
 from ghsci.api.etag import etagged_json
 from ghsci.api.layer_registry import LAYER_REGISTRY, MAX_TILE_ZOOM
 from ghsci.api.layers_service import (
@@ -48,7 +53,7 @@ from ghsci.api.project_db import (
 from ghsci.api.vocabulary import LocaleDep, localized_layer_names
 from ghsci.launch.run_launcher import resolve_paths
 from ghsci.spatial.pmtiles import REVISION_RE, archive_name, published_archives
-from ghsci.storage.errors import NotFoundError
+from ghsci.storage.errors import NotFoundError, TileReadTimeout
 from ghsci.storage.ids import ProjectId, ScenarioId
 from ghsci.storage.interfaces.backend import GlobalBackend
 
@@ -459,18 +464,21 @@ def _tile_cache_key(
     return hashlib.sha256(identity.encode()).hexdigest()
 
 
-def _tile_response(tile: bytes | None, *, versioned: bool) -> Response:
+_CACHE_HIT_TIMING = 'cache;desc="hit"'
+
+
+def _tile_response(
+    tile: bytes | None, *, versioned: bool, timing: str | None = None
+) -> Response:
+    """The tile, with ``Server-Timing`` naming where its time went when it went
+    anywhere: a cache hit, or the read's own execution time."""
     cache_control = _VERSIONED_TILE_CACHE_CONTROL if versioned else _TILE_CACHE_CONTROL
+    headers = {"Cache-Control": cache_control}
+    if timing is not None:
+        headers["Server-Timing"] = timing
     if tile is None:
-        return Response(
-            status_code=status.HTTP_204_NO_CONTENT,
-            headers={"Cache-Control": cache_control},
-        )
-    return Response(
-        content=tile,
-        media_type=_MVT_MEDIA_TYPE,
-        headers={"Cache-Control": cache_control},
-    )
+        return Response(status_code=status.HTTP_204_NO_CONTENT, headers=headers)
+    return Response(content=tile, media_type=_MVT_MEDIA_TYPE, headers=headers)
 
 
 @router.get(
@@ -619,7 +627,9 @@ async def get_layer_tile(
         # MISS path pays for the currency lookup, keeping it off the hot path.
         cached = cache.get(cache_key)
         if isinstance(cached, bytes):
-            return _tile_response(cached or None, versioned=True)
+            return _tile_response(
+                cached or None, versioned=True, timing=_CACHE_HIT_TIMING
+            )
         await _require_current_generation(request, project_id, requested)
 
     # Coordinates outside the XYZ pyramid are empty by definition. Reject them
@@ -639,7 +649,8 @@ async def get_layer_tile(
         0.5 * 156_543.033_928_040_97 / (2**z) if type_slug == "network" else None
     )
 
-    def _read() -> bytes | None:
+    def _read() -> tuple[bytes | None, float]:
+        started = time.perf_counter()
         project_backend = open_project_backend_or_404(request, project_id)
         tile = project_backend.feature.read_layer_tile(
             type_slug=type_slug,
@@ -650,11 +661,18 @@ async def get_layer_tile(
             simplify_tolerance_m=simplify_tolerance_m,
             include_observation=choropleth_attr,
         )
-        return bytes(tile) if tile is not None else None
+        elapsed_ms = (time.perf_counter() - started) * 1000
+        return (bytes(tile) if tile is not None else None), elapsed_ms
+
+    async def _read_gated() -> tuple[bytes | None, float]:
+        try:
+            return await get_db_gate(request).run(_read, label="layers:tile")
+        except TileReadTimeout as exc:
+            raise TileUnavailableError(str(exc)) from exc
 
     if cache_key is None:
-        tile = await get_db_gate(request).run(_read, label="layers:tile")
-        return _tile_response(tile, versioned=False)
+        tile, db_ms = await _read_gated()
+        return _tile_response(tile, versioned=False, timing=f"db;dur={db_ms:.1f}")
 
     locks = request.app.state.map_tile_locks
     stripe = locks[int(cache_key[:8], 16) % len(locks)]
@@ -663,10 +681,13 @@ async def get_layer_tile(
         # request waited. Recheck before entering the DuckDB execution gate.
         cached = cache.get(cache_key)
         if isinstance(cached, bytes):
-            return _tile_response(cached or None, versioned=True)
-        tile = await get_db_gate(request).run(_read, label="layers:tile")
+            return _tile_response(
+                cached or None, versioned=True, timing=_CACHE_HIT_TIMING
+            )
+        # A timeout raises before the set below, so it is never cached.
+        tile, db_ms = await _read_gated()
         cache.set(cache_key, tile if tile is not None else b"")
-        return _tile_response(tile, versioned=True)
+        return _tile_response(tile, versioned=True, timing=f"db;dur={db_ms:.1f}")
 
 
 __all__ = ["router"]

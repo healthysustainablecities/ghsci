@@ -117,6 +117,7 @@ class PostgresBackend(IncidentCompletionMixin):
         application_name: str = "ghsci",
         idle_in_transaction_timeout_s: int = 300,
         statement_timeout_s: int = 0,
+        tile_statement_timeout_s: float = 0.0,
         timeout_s: float = 30.0,
         app_dsn: str | None = None,
         deployment: DeploymentConfig | None = None,
@@ -129,6 +130,7 @@ class PostgresBackend(IncidentCompletionMixin):
             application_name=application_name,
             idle_in_transaction_timeout_s=idle_in_transaction_timeout_s,
             statement_timeout_s=statement_timeout_s,
+            tile_statement_timeout_s=tile_statement_timeout_s,
             timeout_s=timeout_s,
             app_dsn=app_dsn,
         )
