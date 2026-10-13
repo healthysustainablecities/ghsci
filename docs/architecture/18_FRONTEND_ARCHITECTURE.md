@@ -354,6 +354,10 @@ count goes through an inlang plural (`download_button`), never `n === 1 ? … : 
   `messages/<tag>.review.json` (`approved` or `draft`; no entry is a draft).
   A language may be `beta` with 80% of the English messages approved and
   `stable` with all of them. Drafts, including machine translations, never count.
+  A reviewer works in one spreadsheet of both catalogues, web and server:
+  `python scripts/translation_sheet.py export es > es.csv`, then correct the
+  translations, set `approved`, and `import es es.csv` writes them and the review
+  files back (it refuses a row whose English changed since the export).
 - **The API's own words** (indicator names, units, topics, layer names, a few
   error details) translate by key in `src/ghsci/i18n/app/<tag>.json`, reviewed
   the same way in `app/<tag>.review.json`; English stays in the Python code that
