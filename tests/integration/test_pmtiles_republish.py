@@ -7,7 +7,7 @@ inputs — the current result sets — changed. The archive URL answers
 used to: the rebuild rewrote the same file under the same ``?v=``, so a browser
 kept the old tiles for a year; the manifest cache, keyed by generation, never
 noticed; and the asset registry, first write wins on the URI, went on
-describing the first build (stale ``baked_indicators``). Real tippecanoe, real
+describing the first build (a stale baked list). Real tippecanoe, real
 DuckDB, real HTTP app.
 """
 
@@ -208,8 +208,8 @@ def test_recomputed_results_are_served_from_a_new_archive_url(served: _Served) -
     assert _sha(served.client.get(before["pmtiles_url"]).content) == _sha(first.content)
     # And the manifest describes the archive it advertises, not the first one
     # ever registered under the generation.
-    assert before["baked_indicators"] == ["walkability"]
-    assert after["baked_indicators"] == ["greenspace", "walkability"]
+    assert sorted(before["baked_result_sets"]) == ["walkability"]
+    assert sorted(after["baked_result_sets"]) == ["greenspace", "walkability"]
 
 
 def test_the_workspace_follows_a_republished_archive(served: _Served) -> None:
@@ -299,5 +299,5 @@ def test_an_unbaked_layer_keeps_one_plain_archive(served: _Served) -> None:
     served.publish()
     plain = served.grid()
     assert "&r=" not in plain["pmtiles_url"]
-    assert plain["baked_indicators"] == []
+    assert plain["baked_result_sets"] == {}
     assert served.client.get(plain["pmtiles_url"]).status_code == 200

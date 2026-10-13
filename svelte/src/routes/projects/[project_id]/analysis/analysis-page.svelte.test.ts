@@ -827,7 +827,7 @@ test('a grid too big to join fetches an unbaked metric as a summary and paints n
 		transport: 'mvt',
 		geojson_url: null,
 		tile_url_template: '/t/{z}/{x}/{y}.mvt',
-		baked_indicators: []
+		baked_result_sets: {}
 	};
 	wireGet(manifest({ has_data: true, data_state: 'current', layers: [tiledGrid] }), {
 		indicators: [densityItem],
@@ -842,6 +842,50 @@ test('a grid too big to join fetches an unbaked metric as a summary and paints n
 	await expect
 		.element(screen.getByText('Not on the map yet · it appears after the next update'))
 		.toBeVisible();
+	expect(fetchSummary).toHaveBeenCalled();
+	expect(fetchColumns).not.toHaveBeenCalled();
+});
+
+test('an archive baked from an older result set never paints the current one', async () => {
+	// A rerun publishes a new result set mid-phase while the archive on the map was
+	// baked from the previous one. Read by slug alone, the archive's values used to
+	// paint under the new set's legend; the old set's colours, silently wrong.
+	const tiledGrid = {
+		...gridLayer,
+		transport: 'mvt',
+		geojson_url: null,
+		tile_url_template: '/t/{z}/{x}/{y}.mvt',
+		baked_result_sets: { population_per_sqkm: ['rs-older'] }
+	};
+	wireGet(manifest({ has_data: true, data_state: 'current', layers: [tiledGrid] }), {
+		indicators: [densityItem],
+		values: { c0: 1000, c1: 3000 }
+	});
+	const screen = await render(Harness, { client: new QueryClient() });
+
+	await expect
+		.element(screen.getByTestId('results-map'))
+		.toHaveAttribute('data-paint-unavailable', 'true');
+});
+
+test('an archive baked from the selected result set paints it from the tiles', async () => {
+	const tiledGrid = {
+		...gridLayer,
+		transport: 'mvt',
+		geojson_url: null,
+		tile_url_template: '/t/{z}/{x}/{y}.mvt',
+		baked_result_sets: { population_per_sqkm: ['rs-1'] }
+	};
+	wireGet(manifest({ has_data: true, data_state: 'current', layers: [tiledGrid] }), {
+		indicators: [densityItem],
+		values: { c0: 1000, c1: 3000 }
+	});
+	const screen = await render(Harness, { client: new QueryClient() });
+
+	await expect.element(screen.getByTestId('results-legend')).toBeVisible();
+	await expect
+		.element(screen.getByTestId('results-map'))
+		.toHaveAttribute('data-paint-unavailable', 'false');
 	expect(fetchSummary).toHaveBeenCalled();
 	expect(fetchColumns).not.toHaveBeenCalled();
 });

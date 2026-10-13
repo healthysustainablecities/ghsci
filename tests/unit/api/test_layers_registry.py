@@ -83,21 +83,34 @@ def test_resolve_transport_mvt_hint_never_demoted() -> None:
     assert resolve_transport(mvt_style, GEOJSON_MAX_FEATURES + 1) == "mvt"
 
 
-def test_baked_indicators_reads_the_asset_metadata_dict() -> None:
-    """``pmtiles_layers`` stores ``asset.metadata_json`` itself, so the slugs sit
-    directly on the dict passed in.
+def test_baked_result_sets_reads_the_asset_metadata_dict() -> None:
+    """``pmtiles_layers`` stores ``asset.metadata_json`` itself, so the baked
+    slugs and the bake key's result sets sit directly on the dict passed in.
 
     The regression this guards: the read was ``getattr(archive, "metadata_json")``,
     which on a plain dict returns ``None`` unconditionally. Every layer therefore
-    serialized ``baked_indicators: []``, the client never took the baked paint path,
+    serialized an empty baked list, the client never took the baked paint path,
     and the tiles carried 15 unused attributes while the map kept setting 365k
     feature-state keys. Every other tier — export, archive metadata, OpenAPI schema,
     component wiring — was correct, which is precisely why nothing else caught it.
     """
-    from ghsci.api.layers_service import _baked_indicators
+    from ghsci.api.layers_service import _baked_result_sets
 
-    assert _baked_indicators({"baked_indicators": ["a", "b"]}) == ["a", "b"]
-    assert _baked_indicators(None) == []
-    assert _baked_indicators({}) == []
-    # Non-string entries are dropped rather than trusted into the response.
-    assert _baked_indicators({"baked_indicators": ["a", 3, None]}) == ["a"]
+    metadata = {
+        "baked_indicators": ["a", "b"],
+        "bake_inputs": {"result_sets": {"a": ["rs-a"], "b": ["rs-b1", "rs-b2"]}},
+    }
+    assert _baked_result_sets(metadata) == {"a": ["rs-a"], "b": ["rs-b1", "rs-b2"]}
+    assert _baked_result_sets(None) == {}
+    assert _baked_result_sets({}) == {}
+    # An archive with no bake key says nothing about which sets it carries.
+    assert _baked_result_sets({"baked_indicators": ["a"]}) == {}
+    # Only slugs the archive lists as baked, and only well-formed id lists.
+    assert _baked_result_sets(
+        {
+            "baked_indicators": ["a", 3, "c"],
+            "bake_inputs": {
+                "result_sets": {"a": ["rs-a"], "c": ["rs-c", 4], "d": ["x"]}
+            },
+        }
+    ) == {"a": ["rs-a"]}

@@ -267,7 +267,9 @@ function gridLayer(transport: 'geojson' | 'mvt', baked: boolean) {
 		default_visible: true,
 		scenario_aware: false,
 		choropleth_attribute: 'population_total',
-		baked_indicators: baked ? Object.values(BAKED_RESULT_SETS) : [],
+		baked_result_sets: baked
+			? Object.fromEntries(Object.entries(BAKED_RESULT_SETS).map(([id, slug]) => [slug, [id]]))
+			: {},
 		geojson_url: transport === 'geojson' ? `${base}/layers/grid_cell/geojson` : null,
 		tile_url_template: `${base}/tiles/grid_cell/{z}/{x}/{y}.mvt`,
 		pmtiles_url: `${base}/tile-archives/grid_cell.pmtiles?v=fixture-generation-1`

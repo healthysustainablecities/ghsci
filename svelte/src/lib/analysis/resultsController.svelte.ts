@@ -20,6 +20,18 @@ type PublishedIndicators = Pick<
 	'map_indicators' | 'city_indicators' | 'prepared_layers'
 >;
 
+/** Whether a layer's archive carries this exact result set. A slug alone is not
+ *  enough: a rerun publishes new result sets before the archive is rebaked, and
+ *  the old archive would paint the previous set's values under the new legend. */
+function bakes(
+	layer: LayerManifestEntry | null | undefined,
+	slug: string | null | undefined,
+	resultSetId: string | null | undefined
+): boolean {
+	const sets = slug ? layer?.baked_result_sets?.[slug] : undefined;
+	return !!resultSetId && sets?.length === 1 && sets[0] === resultSetId;
+}
+
 type ResultFrame = {
 	item: WorkspaceIndicatorDescriptor;
 	grain: 'grid_cell';
@@ -139,7 +151,7 @@ export function createAnalysisResultsController(
 		(prepared?.items ?? []).find((layer) => layer.type_slug === grain) ?? null
 	);
 	const selectionIsBaked = $derived(
-		!!selection.selectedSlug && !!selectedLayer?.baked_indicators?.includes(selection.selectedSlug)
+		bakes(selectedLayer, selection.selectedSlug, selection.selectedResultSetId)
 	);
 	// ponytail: the whole-grid feature-state join runs only on a grid small enough
 	// for the GeoJSON transport (GEOJSON_MAX_FEATURES, 15k cells). A bigger grid
@@ -160,9 +172,7 @@ export function createAnalysisResultsController(
 		(prepared?.items ?? []).find((layer) => layer.type_slug === (frame?.grain ?? grain)) ?? null
 	);
 	const bakedAttribute = $derived(
-		frame?.item.slug && grainLayer?.baked_indicators?.includes(frame.item.slug)
-			? frame.item.slug
-			: null
+		frame && bakes(grainLayer, frame.item.slug, frame.item.result_set_id) ? frame.item.slug : null
 	);
 	const emptyBelow = $derived(frame?.item.slug === 'population_per_sqkm' ? 1 : null);
 	const values = $derived.by(() => {

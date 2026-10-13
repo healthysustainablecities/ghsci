@@ -378,6 +378,9 @@ def test_manifest_advertises_the_archive_revision_published_on_disk(
                 "data_generation": generation.data_generation,
                 "revision": revision,
                 "baked_indicators": baked,
+                "bake_inputs": {
+                    "result_sets": {slug: [f"rs-{slug}"] for slug in baked}
+                },
                 "maxzoom": 14,
             },
         )
@@ -396,7 +399,7 @@ def test_manifest_advertises_the_archive_revision_published_on_disk(
         layer = advertised({"sample_point": revision})
         assert layer.pmtiles_url is not None
         assert layer.pmtiles_url.endswith(f"?v={generation.version}&r={revision}")
-        assert layer.baked_indicators == baked
+        assert layer.baked_result_sets == {slug: [f"rs-{slug}"] for slug in baked}
 
     # Neither is a plain archive, and a manifest built without disk knowledge
     # does not guess a revision.
