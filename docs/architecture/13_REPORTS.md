@@ -275,8 +275,13 @@ computation. It runs in the API process (`workflow.phase_thunks.report_thunks`
    (photographs, boundary layers) are staged through the uploads sandbox into a
    directory removed once the context is built;
 2. the maps' imagery is frozen once per generation and window beside the PDFs
-   (`reports/<generation>/basemap-<key>.jpg` + a STAC Item); a failed fetch
-   draws the maps on white and the phase still succeeds;
+   (`reports/<generation>/basemap-<key>.jpg` + a STAC Item carrying its credit,
+   the day it shows and the scenes it came from). By default it is one clear
+   day of Copernicus Sentinel-2 from Earth Search (scenes under 1% cloud and
+   the highest sun first, then checked over the window by the scenes' own
+   cloud classification), the same day for every map of the report. A failed
+   fetch draws the maps on white, the run's other windows don't try again, and
+   the phase still succeeds;
 3. one required `materialize` task per configured language
    (`report.spatial.<tag>`) renders in a subprocess (60 s timeout, 4 GiB address
    space) to `reports/<generation>/spatial.<tag>.<revision>.pdf`, the revision
