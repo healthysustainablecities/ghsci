@@ -23,6 +23,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -30,6 +31,20 @@ import pytest
 pytestmark = pytest.mark.unit
 
 _SWITCH = Path(__file__).resolve().parents[2] / "deploy" / "switch.sh"
+
+# Bash cannot trap, reset or even list a signal that was ignored when it started,
+# and that disposition survives exec. A pytest run launched asynchronously (`&`
+# from a non-interactive shell, nohup, a CI step, a tool harness) starts with
+# SIGINT ignored, every xdist worker inherits it, and so does the `bash -c` the
+# test spawns: `trap 'exit 130' INT` then arms nothing, `kill -INT` is a no-op,
+# and the script runs to its end. Same code, same assertions, red or green by how
+# the suite was launched; TERM is never inherited ignored, so its twin never
+# noticed. Re-exec through this to start bash with SIGINT at its default.
+_EXEC_WITH_DEFAULT_SIGINT = (
+    "import os, signal, sys;"
+    "signal.signal(signal.SIGINT, signal.SIG_DFL);"
+    "os.execvp(sys.argv[1], sys.argv[1:])"
+)
 
 
 def _drain_harness(
@@ -204,7 +219,7 @@ sleep 5
 echo SWITCH-KEPT-GOING
 """
     proc = subprocess.run(
-        ["bash", "-c", script],
+        [sys.executable, "-c", _EXEC_WITH_DEFAULT_SIGINT, "bash", "-c", script],
         capture_output=True,
         text=True,
         timeout=120,
