@@ -2,6 +2,11 @@
 //
 //   node scripts/i18n.mjs        prints each language's coverage, then any
 //                                problem; exits 1 when there is one.
+//   node scripts/i18n.mjs --sort sorts every messages/*.json by key first.
+//
+// Every file is kept sorted by key (code points, `$schema` first): a message
+// added in one pull request and another added in a parallel one then land in
+// different places, instead of both at the end of the file, where they conflict.
 //
 // A language's translations live in messages/<tag>.json. Whether a native
 // speaker has approved each one lives beside it, in messages/<tag>.review.json
@@ -18,7 +23,7 @@
 // nears beta.
 //
 // `scripts/i18n.test.mjs` runs these checks on every CI run (`node --test`).
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -64,6 +69,9 @@ function sourceText(dir) {
 	return text;
 }
 
+/** The first key out of code-point order, or undefined. */
+const unsorted = (record) => Object.keys(record).find((key, i, keys) => i > 0 && keys[i - 1] > key);
+
 // A message is a string or, for plurals, inlang variants; its placeholders are
 // the ones any variant uses.
 const placeholders = (message) =>
@@ -102,6 +110,16 @@ export function problems(catalogue) {
 			found.push(`messages/${tag}.json is missing`);
 			continue;
 		}
+		for (const [file, record] of [
+			[`${tag}.json`, own],
+			[`${tag}.review.json`, reviews[tag]]
+		]) {
+			const key = unsorted(record);
+			if (key)
+				found.push(
+					`messages/${file} is not sorted by key at "${key}": run \`npm run i18n -- --sort\``
+				);
+		}
 		for (const [key, text] of Object.entries(own)) {
 			if (!(key in english)) found.push(`${tag}: "${key}" is not an English message`);
 			else if (placeholders(text) !== placeholders(english[key]))
@@ -132,7 +150,28 @@ export function problems(catalogue) {
 	return found;
 }
 
+/** Rewrite every messages/*.json sorted by key, formatted as Prettier leaves it. */
+async function sortFiles(root = ROOT) {
+	const prettier = await import('prettier');
+	const folder = join(root, 'messages');
+	for (const name of readdirSync(folder).filter((name) => name.endsWith('.json'))) {
+		const path = join(folder, name);
+		const raw = readJson(path);
+		const sorted = Object.fromEntries(
+			Object.entries(raw).sort(([a], [b]) =>
+				a.startsWith('$') ? -1 : b.startsWith('$') ? 1 : a < b ? -1 : a > b ? 1 : 0
+			)
+		);
+		const options = await prettier.resolveConfig(path);
+		writeFileSync(
+			path,
+			await prettier.format(JSON.stringify(sorted, null, '\t'), { ...options, filepath: path })
+		);
+	}
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
+	if (process.argv.includes('--sort')) await sortFiles();
 	const catalogue = loadCatalogue();
 	for (const language of catalogue.languages) {
 		const c = coverage(catalogue, language.tag);

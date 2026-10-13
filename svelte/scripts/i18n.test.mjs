@@ -22,7 +22,7 @@ function catalogue({
 			{ tag: 'en', status: 'stable' },
 			{ tag: 'es', status }
 		],
-		messages: { en: { hello: 'Hello {name}', bye: 'Bye' }, es },
+		messages: { en: { bye: 'Bye', hello: 'Hello {name}' }, es },
 		reviews: { en: {}, es: review },
 		source
 	};
@@ -46,15 +46,15 @@ test('a review must be of a translation, approved or draft', () => {
 });
 
 test('a status must be one the reviews support', () => {
-	const half = { es: { hello: 'Hola {name}', bye: 'Adiós' }, review: { bye: 'approved' } };
+	const half = { es: { bye: 'Adiós', hello: 'Hola {name}' }, review: { bye: 'approved' } };
 	assert.equal(coverage(catalogue(half), 'es').qualifies, 'preview');
 	assert.match(problems(catalogue({ ...half, status: 'beta' })).join(), /only support preview/);
 
-	const all = { ...half, review: { hello: 'approved', bye: 'approved' } };
+	const all = { ...half, review: { bye: 'approved', hello: 'approved' } };
 	assert.equal(coverage(catalogue(all), 'es').qualifies, 'stable');
 	assert.deepEqual(problems(catalogue({ ...all, status: 'stable' })), []);
 	// A draft never counts: machine output does not ship unreviewed.
-	const draft = { ...all, review: { hello: 'approved', bye: 'draft' } };
+	const draft = { ...all, review: { bye: 'draft', hello: 'approved' } };
 	assert.equal(coverage(catalogue(draft), 'es').approved, 1);
 });
 
@@ -72,9 +72,18 @@ test('a plural keeps the placeholders its English variants use', () => {
 	];
 	const withFiles = (es) => {
 		const c = catalogue({ es: { files: es }, source: 'm.hello() m.bye() m.files()' });
-		c.messages.en.files = plural('{count} file', '{count} files');
+		const { bye, hello } = c.messages.en;
+		c.messages.en = { bye, files: plural('{count} file', '{count} files'), hello };
 		return problems(c);
 	};
 	assert.deepEqual(withFiles(plural('{count} archivo', '{count} archivos')), []);
 	assert.match(withFiles(plural('{n} archivo', '{n} archivos')).join(), /placeholders/);
+});
+
+test('a catalogue file out of key order is a problem, named with its fix', () => {
+	const found = problems(catalogue({ es: { hello: 'Hola {name}', bye: 'Adiós' } }));
+	assert.deepEqual(found, [
+		'messages/es.json is not sorted by key at "bye": run `npm run i18n -- --sort`'
+	]);
+	assert.deepEqual(problems(catalogue({ es: { bye: 'Adiós', hello: 'Hola {name}' } })), []);
 });

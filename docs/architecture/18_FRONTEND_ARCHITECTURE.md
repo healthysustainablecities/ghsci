@@ -337,7 +337,7 @@ entry, a palette name) is a getter that calls the message, so it resolves when
 read, after the app's language is known, rather than when the module loads. A
 count goes through an inlang plural (`download_button`), never `n === 1 ? … : …`.
 
-**Keeping the catalogue whole.** Four checks, all in CI:
+**Keeping the catalogue whole.** Five checks, all in CI:
 
 - **No new hard-coded text.** `eslint-rules/no-raw-text.js` flags words written
   straight into a template or into a shown attribute (`title`, `aria-label`,
@@ -349,7 +349,19 @@ count goes through an inlang plural (`download_button`), never `n === 1 ? … : 
 - **A sound catalogue.** `scripts/i18n.mjs` (`npm run i18n` prints each
   language's coverage) checks that every translation translates an English
   message and keeps its placeholders, that no English message is unused, and
-  that the status `languages.json` declares is one the reviews support.
+  that the status `languages.json` declares is one the reviews support. Every
+  `messages/*.json` stays sorted by key (`npm run i18n -- --sort` fixes it), so
+  messages added by two parallel pull requests land in different places
+  instead of both at the end of the file, where they conflict.
+- **No leftovers on the migrated screens.** The lint rule cannot see English
+  held in script code (readiness hints, labels built in TypeScript). A browser
+  test renders every Settings page in a pseudo-language (each message in
+  `⟦markers⟧`, project data too) and lists the visible text left without them:
+  `settings/pseudo-locale-leftovers.json` holds today's leftovers, and the test
+  fails on a new one or on one that has gone, so the list only shrinks. The
+  pseudo-language exists only in that test, because Paraglide compiles every
+  locale into each message function, so a real locale would ship. Translating
+  Settings empties the list (`ghsci-i18n-translate-app-plan`, slice 1).
 - **Review per string.** A translation's approval lives beside it, in
   `messages/<tag>.review.json` (`approved` or `draft`; no entry is a draft).
   A language may be `beta` with 80% of the English messages approved and
