@@ -41,6 +41,8 @@
 	"aggregation_too_fine": "This grid is too fine for your region",
 	"analysis_preparing_data": "Preparing data",
 	"analysis_preparing_data_hint": "Indicators are computed next. Progress by step is in the workflow panel.",
+	"analysis_reconnecting": "Reconnecting…",
+	"analysis_reconnecting_hint": "The server is not answering. The map keeps the last results.",
 	"analysis_report_run_makes": "This run will make it.",
 	"analysis_report_run_updates": "This run will update it.",
 	"analysis_tool_download": "Download",

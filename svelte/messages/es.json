@@ -39,6 +39,8 @@
 	"aggregation_standard": "Estándar",
 	"aggregation_standard_description": "Celdas de 100 m en la proyección cartográfica de tu proyecto. Coincide con los resultados publicados del GHSCI.",
 	"aggregation_too_fine": "Esta cuadrícula es demasiado fina para tu región",
+	"analysis_reconnecting": "Reconectando…",
+	"analysis_reconnecting_hint": "El servidor no responde. El mapa conserva los últimos resultados.",
 	"analysis_tool_download": "Descargar",
 	"analysis_tool_indicators": "Indicadores",
 	"analysis_tool_layers": "Capas de entrada",
