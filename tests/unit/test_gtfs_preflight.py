@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from zipfile import ZipFile
+from zipfile import ZIP_DEFLATED, ZipFile
 
 import pytest
 
@@ -462,3 +462,26 @@ def test_suggested_dates_from_calendar_dates_respect_the_service_days(
 
     assert result.status == "error"
     assert result.suggested_dates == ["20240120"], result.suggested_dates
+
+
+def test_a_zip_bomb_is_an_error_not_a_read(tmp_path: Path) -> None:
+    bomb = tmp_path / "bomb.zip"
+    _write_gtfs(bomb)
+    with ZipFile(bomb, "a", ZIP_DEFLATED) as zf:
+        zf.writestr("shapes.txt", b"0" * 4 * 2**20)
+
+    result = preflight_gtfs_feed(_request(bomb))
+
+    assert result.status == "error"
+    assert "expands more than" in result.errors[0]
+
+
+def test_errors_never_show_server_paths(tmp_path: Path) -> None:
+    missing = preflight_gtfs_feed(_request(tmp_path / "gone.zip"))
+    not_zip = tmp_path / "feed.zip"
+    not_zip.write_text("not a zip")
+    broken = preflight_gtfs_feed(_request(not_zip))
+
+    for result in (missing, broken):
+        assert result.status == "error"
+        assert str(tmp_path) not in " ".join(result.errors)

@@ -14,6 +14,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
+from zipfile import ZIP_DEFLATED, ZipFile
 
 import pandas as pd
 import pytest
@@ -22,6 +23,7 @@ import shapely.wkb
 from pydantic import ValidationError
 from shapely.geometry.base import BaseGeometry
 
+from ghsci.loaders.builtins._gtfs_fetch import GtfsFeedRefused
 from ghsci.loaders.builtins.gtfs import (
     GtfsExpectations,
     GtfsLoader,
@@ -826,6 +828,7 @@ def test_compute_one_feed_falls_back_when_direction_ids_all_null(
 
     feed = _StatsFeed([None])
     _stub_gtfs_kit(monkeypatch, feed)
+    ZipFile(tmp_path / "feed_a.zip", "w").close()  # the size guard opens it
 
     params = GtfsLoaderParams(
         feature_type_id=str(uuid4()),
@@ -878,6 +881,7 @@ def test_compute_one_feed_keeps_direction_split_when_direction_ids_exist(
 
     feed = _StatsFeed()
     _stub_gtfs_kit(monkeypatch, feed)
+    ZipFile(tmp_path / "feed_a.zip", "w").close()  # the size guard opens it
 
     params = GtfsLoaderParams(
         feature_type_id=str(uuid4()),
@@ -1171,3 +1175,23 @@ def test_partially_blank_direction_id_disables_the_split_rather_than_losing_stop
         _feed_has_usable_direction_ids_across(_Feed([None, None]), ["20240117"])
         is False
     )
+
+
+@pytest.mark.unit
+def test_compute_one_feed_refuses_a_zip_bomb_before_reading_it(tmp_path: Path) -> None:
+    bomb = tmp_path / "bomb.zip"
+    with ZipFile(bomb, "w", ZIP_DEFLATED) as zf:
+        zf.writestr("stop_times.txt", b"0" * 4 * 2**20)
+    params = GtfsLoaderParams(
+        feature_type_id=str(uuid4()),
+        feed_paths=[str(bomb)],
+        representative_date="20240117",
+    )
+    with pytest.raises(GtfsFeedRefused, match="expands"):
+        list(
+            GtfsLoader()._compute_one_feed(
+                feed_path=bomb,
+                params=params,
+                region_polygon=sg.box(12.0, 44.5, 13.0, 45.5),
+            )
+        )

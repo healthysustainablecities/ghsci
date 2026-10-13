@@ -262,11 +262,8 @@
 			loader: LOADER,
 			preset: null,
 			params: {
-				fetch: {
-					provider: c.provider,
-					feed_id: c.id,
-					...(c.download_url ? { download_url: c.download_url } : {})
-				},
+				// Identity only: the server looks the download URL up itself.
+				fetch: { provider: c.provider, feed_id: c.id },
 				representative_date: serviceDate,
 				...inheritedWindowParams()
 			},

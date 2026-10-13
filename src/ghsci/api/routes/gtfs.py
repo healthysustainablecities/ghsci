@@ -242,7 +242,11 @@ def _checked_source_path(source_path: str, request: Request) -> str:
 def _fetch_preflight_feed(fetch: dict[str, Any] | None, request: Request) -> Path:
     if fetch is None:
         raise ValueError("fetch is required when source_path is omitted")
-    spec = GtfsFetchSpec.model_validate(fetch)
+    # Only the feed's identity comes from the client. The URL is the server's
+    # catalogue lookup, and cache refresh and timeouts are server policy.
+    spec = GtfsFetchSpec.model_validate(
+        {k: fetch.get(k) for k in ("provider", "feed_id")}
+    )
     return _gtfs_fetch.fetch_feed(
         spec, _gtfs_cache_dir(request), api_key=_gtfs_api_key(request)
     )
@@ -331,11 +335,7 @@ def _verify_one(
     """
     try:
         source_path = _gtfs_fetch.fetch_feed(
-            GtfsFetchSpec(
-                provider=candidate.provider,
-                feed_id=candidate.id,
-                download_url=candidate.download_url,
-            ),
+            GtfsFetchSpec(provider=candidate.provider, feed_id=candidate.id),
             _gtfs_cache_dir(request),
             api_key=_gtfs_api_key(request),
         )

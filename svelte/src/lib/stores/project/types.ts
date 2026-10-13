@@ -304,9 +304,10 @@ export interface GtfsSource {
 		agency_ids?: string[] | null;
 		interpolate_stop_times?: boolean;
 		// Service-fetch (Mode B): a feed selected from an aggregator; downloaded at
-		// apply. `provider` is a string here to avoid a store↔api import cycle
-		// (the typed `GtfsProvider` lives in `#lib/api/gtfs.js`).
-		fetch?: { provider: string; feed_id: string; download_url?: string };
+		// apply from the URL the server finds for it. `provider` is a string here to
+		// avoid a store↔api import cycle (the typed `GtfsProvider` lives in
+		// `#lib/api/gtfs.js`).
+		fetch?: { provider: string; feed_id: string };
 	};
 	metadata: GtfsMetadata;
 }

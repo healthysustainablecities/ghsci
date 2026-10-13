@@ -25,6 +25,7 @@ from ghsci.loaders.builtins._gtfs_calendar import (
     in_window_stop_times,
     weekday_column,
 )
+from ghsci.loaders.builtins._gtfs_fetch import GtfsFeedRefused, check_feed_zip
 from ghsci.loaders.taxonomies.gtfs_vocab import (
     DayOfWeek,
     RouteType,
@@ -119,14 +120,15 @@ def preflight_gtfs_feed(request: GtfsPreflightRequest) -> GtfsPreflightResult:
             suggested_dates=[],
         )
     if not path.exists():
-        return _result(errors=[f"GTFS feed not found: {path}"], warnings=warnings)
+        return _result(errors=["GTFS feed not found."], warnings=warnings)
 
     try:
+        check_feed_zip(path)
         tables = _read_tables(path, errors)
     except BadZipFile:
-        return _result(
-            errors=[f"GTFS feed is not a readable zip: {path}"], warnings=warnings
-        )
+        return _result(errors=["GTFS feed is not a readable zip."], warnings=warnings)
+    except GtfsFeedRefused as exc:
+        return _result(errors=[str(exc)], warnings=warnings)
     if errors:
         return _result(errors=errors, warnings=warnings)
 
