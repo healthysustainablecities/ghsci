@@ -79,46 +79,6 @@
       "count": 6
     }
   },
-  "src/lib/components/gtfs/GtfsAnalysisWindowControl.svelte": {
-    "ghsci/no-raw-text": {
-      "count": 8
-    }
-  },
-  "src/lib/components/gtfs/GtfsDiscoveryPanel.svelte": {
-    "ghsci/no-raw-text": {
-      "count": 18
-    }
-  },
-  "src/lib/components/gtfs/GtfsFeedCard.svelte": {
-    "ghsci/no-raw-text": {
-      "count": 15
-    }
-  },
-  "src/lib/components/gtfs/GtfsFeedList.svelte": {
-    "ghsci/no-raw-text": {
-      "count": 1
-    }
-  },
-  "src/lib/components/gtfs/GtfsPreflightStatus.svelte": {
-    "ghsci/no-raw-text": {
-      "count": 15
-    }
-  },
-  "src/lib/components/gtfs/GtfsServiceDateControl.svelte": {
-    "ghsci/no-raw-text": {
-      "count": 2
-    }
-  },
-  "src/lib/components/gtfs/GtfsSourceModeControl.svelte": {
-    "ghsci/no-raw-text": {
-      "count": 1
-    }
-  },
-  "src/lib/components/gtfs/GtfsUploadPanel.svelte": {
-    "ghsci/no-raw-text": {
-      "count": 2
-    }
-  },
   "src/lib/components/layers/LayerStyleMenu.svelte": {
     "ghsci/no-raw-text": {
       "count": 5
@@ -237,11 +197,6 @@
   "src/routes/projects/[project_id]/settings/config/+page.svelte": {
     "ghsci/no-raw-text": {
       "count": 5
-    }
-  },
-  "src/routes/projects/[project_id]/settings/gtfs/+page.svelte": {
-    "ghsci/no-raw-text": {
-      "count": 1
     }
   },
   "src/routes/projects/[project_id]/settings/maintenance/+page.svelte": {

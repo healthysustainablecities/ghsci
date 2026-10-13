@@ -23,6 +23,7 @@
 	import GtfsSourceModeControl from './GtfsSourceModeControl.svelte';
 	import GtfsUploadPanel from './GtfsUploadPanel.svelte';
 	import { settingsHref } from '#lib/nav/paths.js';
+	import * as m from '#lib/paraglide/messages.js';
 
 	const LOADER = 'gtfs_loader';
 	type GtfsSourceMode = 'upload' | 'fetch';
@@ -143,7 +144,7 @@
 			addError = null;
 			return true;
 		}
-		addError = 'Choose a representative service date before adding a GTFS feed.';
+		addError = m.gtfs_add_needs_date_error();
 		return false;
 	}
 
@@ -171,7 +172,7 @@
 			// reading "Configured.", right up until Apply failed. Surface the failure.
 			const failed: GtfsPreflightResponse = {
 				status: 'error',
-				errors: [e instanceof Error ? e.message : 'GTFS preflight failed.'],
+				errors: [e instanceof Error ? e.message : m.gtfs_preflight_failed()],
 				warnings: [],
 				suggested_dates: [],
 				summary: emptyPreflightSummary()
@@ -214,7 +215,7 @@
 	async function runPreflightAndAllow(feed: GtfsSource): Promise<boolean> {
 		const result = await runPreflight(feed);
 		if (result.status === 'error') {
-			addError = result.errors[0] ?? 'This GTFS feed cannot be used for the selected date.';
+			addError = result.errors[0] ?? m.gtfs_feed_unusable();
 			return false;
 		}
 		addError = null;
@@ -247,7 +248,7 @@
 			if (await runPreflightAndAllow(feed)) writeFeeds([...feeds, feed]);
 			else uploadError = addError;
 		} catch (e) {
-			uploadError = e instanceof Error ? e.message : 'Upload failed';
+			uploadError = e instanceof Error ? e.message : m.upload_failed();
 		} finally {
 			uploading = false;
 		}
@@ -338,7 +339,7 @@
 			// A cancel is not a failure — the user already knows, and an alert
 			// reporting their own click back to them is noise.
 			if (controller.signal.aborted) return;
-			verifyError = e instanceof Error ? e.message : 'Verified GTFS search failed.';
+			verifyError = e instanceof Error ? e.message : m.gtfs_search_failed();
 		} finally {
 			clearInterval(ticker);
 			if (searchAbort === controller) searchAbort = null;

@@ -13,6 +13,8 @@
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Select } from '#lib/components/ui/select/index.js';
 	import { TCQSM_TIME_WINDOWS, type TimeWindow } from '#lib/api/gtfs.js';
+	import { slots } from '#lib/i18n/around.js';
+	import * as m from '#lib/paraglide/messages.js';
 
 	let {
 		value,
@@ -27,13 +29,13 @@
 	// the picker and rejected by validation). Each shows the hours it stands for, so a
 	// reader need not go look the name up.
 	const LABELS: Record<(typeof TCQSM_TIME_WINDOWS)[number], string> = {
-		weekday_am_peak: 'Weekday AM peak (07:00–10:00)',
-		weekday_midday: 'Weekday midday (10:00–15:00)',
-		weekday_pm_peak: 'Weekday PM peak (15:00–18:00)',
-		weekday_evening: 'Weekday evening (18:00–22:00)',
-		weekday_night: 'Weekday night (22:00–06:00)',
-		saturday_daytime: 'Saturday daytime (09:00–18:00)',
-		sunday_daytime: 'Sunday daytime (09:00–18:00)'
+		weekday_am_peak: m.gtfs_window_weekday_am_peak(),
+		weekday_midday: m.gtfs_window_weekday_midday(),
+		weekday_pm_peak: m.gtfs_window_weekday_pm_peak(),
+		weekday_evening: m.gtfs_window_weekday_evening(),
+		weekday_night: m.gtfs_window_weekday_night(),
+		saturday_daytime: m.gtfs_window_saturday_daytime(),
+		sunday_daytime: m.gtfs_window_sunday_daytime()
 	};
 
 	const CUSTOM = 'custom';
@@ -42,13 +44,17 @@
 	// from `TCQSM_TIME_WINDOWS`.
 	const OPTIONS = [
 		...TCQSM_TIME_WINDOWS.map((preset) => ({ value: preset as string, label: LABELS[preset] })),
-		{ value: CUSTOM, label: 'Custom…' }
+		{ value: CUSTOM, label: m.gtfs_window_custom() }
 	];
 
 	// `TimeWindow` is `string | {start,end}`, so `typeof value === 'object'` already narrows
 	// to the band — no cast, and no `!== null` guard for a null that isn't in the union.
 	const band = $derived(typeof value === 'object' ? value : null);
 	const selected = $derived(band ? CUSTOM : typeof value === 'string' ? value : 'weekday_am_peak');
+
+	// How to write a band, with its times as code samples.
+	const BAND_SAMPLES = { format: 'HH:MM:SS', from: '22:00:00', to: '30:00:00' } as const;
+	const bandHint = slots((marks) => m.gtfs_window_band_hint(marks), ['format', 'from', 'to']);
 
 	function pick(id: string): void {
 		// Seed a custom band from a sane default rather than blank, so switching to
@@ -68,30 +74,31 @@
 </script>
 
 <div class="space-y-2">
-	<Label for="gtfs-window">Analysis window</Label>
+	<Label for="gtfs-window">{m.gtfs_window()}</Label>
 	<Select id="gtfs-window" value={selected} options={OPTIONS} onvalue={pick} />
 
 	{#if band}
 		<div class="flex items-center gap-2">
 			<Input
-				aria-label="Window start"
+				aria-label={m.gtfs_window_start()}
 				placeholder="07:00:00"
 				value={band.start}
 				onchange={(e) => setBand('start', e.currentTarget.value)}
 			/>
-			<span class="text-muted-foreground text-sm">to</span>
+			<span class="text-muted-foreground text-sm">{m.gtfs_window_to()}</span>
 			<Input
-				aria-label="Window end"
+				aria-label={m.gtfs_window_end()}
 				placeholder="19:00:00"
 				value={band.end}
 				onchange={(e) => setBand('end', e.currentTarget.value)}
 			/>
 		</div>
 		<p class="text-muted-foreground text-xs">
-			<code>HH:MM:SS</code>. Past midnight, keep counting: <code>22:00:00</code> to
-			<code>30:00:00</code>.
+			{#each bandHint as part, i (i)}{#if typeof part === 'string'}{part}{:else}<code
+						>{BAND_SAMPLES[part.slot]}</code
+					>{/if}{/each}
 		</p>
 	{:else}
-		<p class="text-muted-foreground text-xs">Service frequency is measured in this window.</p>
+		<p class="text-muted-foreground text-xs">{m.gtfs_window_hint()}</p>
 	{/if}
 </div>

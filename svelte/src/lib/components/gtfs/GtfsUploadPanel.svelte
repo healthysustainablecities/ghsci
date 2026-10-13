@@ -2,6 +2,7 @@
 	import { Label } from '#lib/components/ui/label/index.js';
 	import { FileDropzone } from '#lib/components/ui/file-dropzone/index.js';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
+	import * as m from '#lib/paraglide/messages.js';
 
 	let {
 		accept = '.zip',
@@ -23,21 +24,19 @@
 </script>
 
 <div class="space-y-1.5">
-	<Label>Add a GTFS feed</Label>
+	<Label>{m.gtfs_add_feed()}</Label>
 	<FileDropzone
 		{accept}
 		{maxSizeBytes}
 		disabled={uploading}
-		hint={hasServiceDate
-			? 'Drop a GTFS .zip feed (or click to choose)'
-			: 'Choose a representative date first, then add a GTFS .zip feed'}
+		hint={hasServiceDate ? m.gtfs_drop_hint() : m.gtfs_drop_hint_no_date()}
 		{onselect}
 		onreject={(reason) => onreject(reason)}
 	/>
 	{#if uploading}
 		<p class="text-muted-foreground mt-1 flex items-center gap-2 text-sm">
 			<Spinner class="size-3.5" aria-hidden="true" />
-			Uploading and checking feed...
+			{m.gtfs_uploading()}
 		</p>
 	{/if}
 	{#if error}

@@ -4,6 +4,8 @@
 	import { SelectField } from '#lib/components/ui/select/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import type { GtfsProvider, GtfsVerifiedCandidate } from '#lib/api/gtfs.js';
+	import { around } from '#lib/i18n/around.js';
+	import * as m from '#lib/paraglide/messages.js';
 
 	let {
 		provider,
@@ -52,13 +54,16 @@
 	const canSearch = $derived(hasServiceDate && hasBbox && !queryPending);
 
 	const PROVIDERS = [
-		{ value: 'mobilitydatabase', label: 'Mobility Database (no key needed)' },
-		{ value: 'transitland', label: 'Transitland (needs an API key)' }
+		{ value: 'mobilitydatabase', label: m.gtfs_provider_mobilitydatabase() },
+		{ value: 'transitland', label: m.gtfs_provider_transitland() }
 	] as const satisfies readonly { value: GtfsProvider; label: string }[];
+
+	const [firstBefore, firstAfter] = around((region) => m.gtfs_region_first({ region }));
+	const [unreadBefore, unreadAfter] = around((region) => m.gtfs_region_unreadable({ region }));
 </script>
 
 <SelectField
-	label="Feed directory"
+	label={m.gtfs_provider()}
 	value={provider}
 	options={PROVIDERS}
 	onvalue={onproviderchange}
@@ -67,17 +72,18 @@
 <div class="space-y-3">
 	{#if !regionPreviewable}
 		<p class="text-muted-foreground text-sm">
-			Set your <a href={regionHref} class="underline">Region</a> first.
+			{firstBefore}<a href={regionHref} class="underline">{m.settings_section_region()}</a
+			>{firstAfter}
 		</p>
 	{:else if !hasBbox && regionPending}
 		<p class="text-muted-foreground flex items-center gap-2 text-sm">
 			<Spinner class="size-3.5" aria-hidden="true" />
-			Resolving your region...
+			{m.gtfs_resolving_region()}
 		</p>
 	{:else if !hasBbox}
 		<p class="text-muted-foreground text-sm">
-			Couldn't read your <a href={regionHref} class="underline">Region</a>. Check it in Region
-			settings.
+			{unreadBefore}<a href={regionHref} class="underline">{m.settings_section_region()}</a
+			>{unreadAfter}
 		</p>
 	{:else}
 		<div class="flex flex-wrap items-center gap-3">
@@ -88,9 +94,9 @@
 				disabled={!canSearch}
 				onclick={onsearch}
 				title={!hasServiceDate
-					? 'Choose a representative service date before searching'
+					? m.gtfs_search_needs_date()
 					: !hasBbox
-						? 'Resolve the project region before searching'
+						? m.gtfs_search_needs_region()
 						: undefined}
 			>
 				{#if queryPending}
@@ -98,20 +104,20 @@
 					<!-- The elapsed count is the point: the server downloads and preflights
 						 every candidate in one request, so this legitimately runs for tens of
 						 seconds, and a still spinner over that long reads as hung. -->
-					Verifying feeds… {queryElapsed}s
+					{m.gtfs_verifying({ seconds: String(queryElapsed) })}
 				{:else}
 					<Search class="size-4" />
-					Find verified feeds
+					{m.gtfs_find()}
 				{/if}
 			</Button>
 			{#if queryPending}
-				<Button type="button" variant="outline" onclick={oncancel}>Cancel</Button>
+				<Button type="button" variant="outline" onclick={oncancel}>{m.gtfs_cancel()}</Button>
 			{/if}
 			<p class="text-muted-foreground text-xs">
 				{#if queryPending}
-					Each feed is downloaded and checked. This can take a minute.
+					{m.gtfs_verifying_hint()}
 				{:else}
-					Shows feeds that serve your region on that date.
+					{m.gtfs_find_hint()}
 				{/if}
 			</p>
 		</div>
@@ -123,7 +129,7 @@
 		</p>
 	{:else if hasSearched && candidates.length === 0}
 		<p class="text-muted-foreground text-sm">
-			No verified feeds found for this region, date, and time window.
+			{m.gtfs_none_found()}
 		</p>
 	{/if}
 
@@ -137,7 +143,7 @@
 							<p class="min-w-0 truncate text-sm font-medium">{c.name}</p>
 							{#if c.match_quality === 'weak_metadata'}
 								<span class="rounded border px-1.5 py-0.5 text-xs text-muted-foreground">
-									metadata mismatch
+									{m.gtfs_metadata_mismatch()}
 								</span>
 							{/if}
 						</div>
@@ -145,8 +151,10 @@
 							{[c.operator, c.location, c.license].filter(Boolean).join(' · ')}
 						</p>
 						<p class="text-muted-foreground text-xs">
-							{c.preflight.summary.served_stop_count_in_aoi} served stops in area ·
-							{c.preflight.summary.in_window_trip_count_in_aoi} trips in window
+							{m.gtfs_candidate_summary({
+								stops: String(c.preflight.summary.served_stop_count_in_aoi),
+								trips: String(c.preflight.summary.in_window_trip_count_in_aoi)
+							})}
 						</p>
 					</div>
 					<Button
@@ -154,9 +162,7 @@
 						size="sm"
 						class="gap-1"
 						disabled={addedFeedIds.has(c.id) || pending || !hasServiceDate}
-						title={!hasServiceDate
-							? 'Choose a representative service date before adding a feed'
-							: undefined}
+						title={!hasServiceDate ? m.gtfs_add_needs_date() : undefined}
 						onclick={() => onadd(c)}
 					>
 						{#if pending}
@@ -164,7 +170,7 @@
 						{:else}
 							<Plus class="size-4" />
 						{/if}
-						{pending ? 'Checking...' : addedFeedIds.has(c.id) ? 'Added' : 'Add'}
+						{pending ? m.gtfs_adding() : addedFeedIds.has(c.id) ? m.gtfs_added() : m.gtfs_add()}
 					</Button>
 				</li>
 			{/each}
@@ -173,7 +179,7 @@
 	{#if rejectedCount > 0}
 		<details class="rounded-md border bg-muted/20 px-3 py-2 text-xs">
 			<summary class="cursor-pointer text-muted-foreground">
-				{rejectedCount} rejected candidate{rejectedCount === 1 ? '' : 's'}
+				{m.gtfs_rejected({ count: rejectedCount })}
 			</summary>
 			<dl class="mt-2 grid gap-1 text-muted-foreground sm:grid-cols-2">
 				{#each Object.entries(rejectionReasons) as [reason, count] (reason)}
