@@ -5,12 +5,12 @@
 </script>
 
 <svelte:head>
-	<title>Aggregation — GHSCI</title>
+	<title>{m.aggregation_page_title()}</title>
 </svelte:head>
 
 <ConfigSection
-	title="Aggregation"
-	description="The grid of square cells your results are calculated and mapped on."
+	title={m.settings_section_aggregation()}
+	description={m.aggregation_description()}
 	hint={m.hint_aggregation()}
 >
 	<AggregationEditor />

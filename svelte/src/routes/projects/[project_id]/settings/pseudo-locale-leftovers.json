@@ -1,44 +1,12 @@
 {
-	"aggregation": [
-		"100 m cells in your project's map projection. Matches published GHSCI results.",
-		"100 m to 1 km cells on one worldwide grid (World Mollweide).",
-		"Aggregation",
-		"Cells follow the map projection set in",
-		"Changing the grid recalculates every result on the next run.",
-		"Custom",
-		"Default",
-		"Grid",
-		"More information",
-		"Region",
-		"Standard",
-		"The grid of square cells your results are calculated and mapped on."
-	],
 	"config": [
 		"/ — replaces the editor contents",
-		"Choose a file or drag and drop",
-		"Click to choose",
 		"Config (YAML)",
 		"Download YAML",
 		"No issues found",
 		"Replace from a YAML file",
 		"The whole project configuration as YAML, in sync with the other pages.",
-		"Validate",
-		"or drag a file here"
-	],
-	"general": [
-		"Country code",
-		"Default settings",
-		"Describe the scope, datasets, or context of this city analysis...",
-		"Description",
-		"General",
-		"IT",
-		"Project name",
-		"Resets every analysis option to its default, legacy GHSCI 4 's method. Name, study area, projection and data sources are kept.",
-		"Restore default settings",
-		"Shown on maps and reports.",
-		"Target year",
-		"Your project's name, country and year.",
-		"e . Las Palmas Healthy City Index"
+		"Validate"
 	],
 	"gtfs": [
 		". Past midnight, keep counting:",
@@ -91,7 +59,6 @@
 		"Run a check to audit retired-feature rows and choropleth coverage."
 	],
 	"network": [
-		"Advanced settings",
 		"Along the streets (GHSCI)",
 		"Connection threshold (nodes)",
 		"Consolidate intersections",
@@ -133,42 +100,5 @@
 		"Minimum public area",
 		"Open space",
 		"Parks, squares and other public open spaces from OpenStreetMap."
-	],
-	"osm": [
-		"Any (automatic)",
-		"BBBike",
-		"Download for your region",
-		"Extract provider",
-		"Geofabrik (recommended)",
-		"Geofabrik's daily snapshots are the most reproducible.",
-		"More information",
-		"OSM Data",
-		"OpenStreetMap France",
-		"Required. Streets, destinations and open space come from OpenStreetMap.",
-		"Source",
-		"Upload a file"
-	],
-	"population": [
-		"Advanced settings",
-		"GHS-POP — download, 100 m",
-		"Hide sparsely-populated cells",
-		"Hides cells with fewer people than this on the population maps. Results are unaffected.",
-		"Map display",
-		"More information",
-		"Population",
-		"Source",
-		"Upload a GeoTIFF",
-		"Where population counts come from.",
-		"Which cells the population maps show.",
-		"WorldPop — download, 100 m",
-		"Worldwide coverage. The target year rounds to the nearest release (every 5 years, 1975–2030)."
-	],
-	"region": ["130 km²", "More information", "Suggestions..."],
-	"report": [
-		", · up to 19 MB",
-		", · up to 191 MB",
-		"Choose a file or drag and drop",
-		"Click to choose",
-		"or drag a file here"
 	]
 }

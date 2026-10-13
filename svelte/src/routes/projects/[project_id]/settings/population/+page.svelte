@@ -5,8 +5,8 @@
 </script>
 
 <ConfigSection
-	title="Population"
-	description="Where population counts come from."
+	title={m.settings_section_population()}
+	description={m.population_description()}
 	hint={m.hint_population()}
 >
 	<PopulationSourceEditor />

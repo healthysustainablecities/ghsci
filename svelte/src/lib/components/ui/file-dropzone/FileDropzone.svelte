@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { around } from '#lib/i18n/around.js';
+	import * as m from '#lib/paraglide/messages.js';
 	import { cn, formatBytes } from '#lib/utils.js';
 
 	function extensionOf(name: string): string {
@@ -28,6 +30,8 @@
 		onreject?: (reason: string) => void;
 	} = $props();
 
+	const [promptBefore, promptAfter] = around((choose) => m.dropzone_prompt({ choose }));
+
 	let input = $state<HTMLInputElement | null>(null);
 	let dragActive = $state(false);
 	let error = $state<string | null>(null);
@@ -41,10 +45,13 @@
 
 	function validate(file: File): string | null {
 		if (acceptedExts.length && !acceptedExts.includes(extensionOf(file.name))) {
-			return `Unsupported file type — allowed: ${accept}`;
+			return m.dropzone_unsupported({ accept });
 		}
 		if (maxSizeBytes != null && file.size > maxSizeBytes) {
-			return `File is too large (${formatBytes(file.size)}; max ${formatBytes(maxSizeBytes)})`;
+			return m.dropzone_too_large({
+				size: formatBytes(file.size),
+				max: formatBytes(maxSizeBytes)
+			});
 		}
 		return null;
 	}
@@ -100,7 +107,7 @@
 		ondragover={onDragOver}
 		ondragleave={() => (dragActive = false)}
 		ondrop={onDrop}
-		aria-label="Choose a file or drag and drop"
+		aria-label={m.dropzone_label()}
 		class={cn(
 			'flex w-full flex-col items-center justify-center gap-1 rounded-lg border border-dashed px-4 py-8 text-center transition-colors',
 			'focus-visible:border-ring focus-visible:ring-ring outline-none focus-visible:ring-2',
@@ -111,13 +118,15 @@
 		)}
 	>
 		<span class="text-sm font-medium">
-			<span class="text-primary">Click to choose</span> or drag a file here
+			{promptBefore}<span class="text-primary">{m.dropzone_choose()}</span>{promptAfter}
 		</span>
 		{#if hint}
 			<span class="text-muted-foreground text-xs">{hint}</span>
 		{:else if accept}
 			<span class="text-muted-foreground text-xs">
-				{accept}{maxSizeBytes != null ? ` · up to ${formatBytes(maxSizeBytes)}` : ''}
+				{maxSizeBytes != null
+					? m.dropzone_accept_up_to({ accept, size: formatBytes(maxSizeBytes) })
+					: accept}
 			</span>
 		{/if}
 	</button>

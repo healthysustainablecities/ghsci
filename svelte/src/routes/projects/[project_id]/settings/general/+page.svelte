@@ -9,6 +9,7 @@
 	import { Label } from '#lib/components/ui/label/index.js';
 	import { Textarea } from '#lib/components/ui/textarea/index.js';
 	import { projectStore, restoreDefaultSettings } from '#lib/stores/project.svelte.js';
+	import * as m from '#lib/paraglide/messages.js';
 
 	const enumsQuery = catalogEnumsQuery();
 	let countryCode = $state(projectStore.config.country?.code ?? '');
@@ -40,7 +41,7 @@
 	let restoreOpen = $state(false);
 	function restoreDefaults() {
 		restoreDefaultSettings(projectStore.config);
-		toast.success('Default settings restored.');
+		toast.success(m.general_defaults_restored());
 	}
 
 	$effect(() => {
@@ -55,35 +56,36 @@
 </script>
 
 <svelte:head>
-	<title>General Settings — GHSCI</title>
+	<title>{m.general_page_title()}</title>
 </svelte:head>
 
-<ConfigSection title="General" description="Your project's name, country and year.">
+<ConfigSection title={m.settings_section_general()} description={m.general_description()}>
 	<div class="max-w-2xl space-y-6">
 		<div class="bg-card text-card-foreground space-y-6 rounded-xl border p-6 shadow-sm">
 			<div class="space-y-2">
-				<Label for="project-name" class="text-sm font-semibold tracking-wide">Project name</Label>
+				<Label for="project-name" class="text-sm font-semibold tracking-wide"
+					>{m.general_name_label()}</Label
+				>
 				<Input
 					id="project-name"
 					type="text"
 					bind:value={projectStore.config.name}
-					placeholder="e.g. Las Palmas Healthy City Index"
+					placeholder={m.general_name_placeholder()}
 					class="transition-all duration-200"
 				/>
-				<p class="text-xs text-muted-foreground">Shown on maps and reports.</p>
+				<p class="text-xs text-muted-foreground">{m.general_name_hint()}</p>
 			</div>
 
 			<div class="grid gap-4 sm:grid-cols-2">
 				<div class="space-y-2">
 					<Label for="project-country" class="text-sm font-semibold tracking-wide"
-						>Country code</Label
+						>{m.general_country_label()}</Label
 					>
 					<CountryCodeCombobox
 						id="project-country"
 						bind:value={countryCode}
 						{countries}
 						aria-describedby="project-country-hint"
-						placeholder="Select country"
 					/>
 					<p id="project-country-hint" class="text-muted-foreground text-xs">
 						<!-- Nothing for the resolved case: the control itself already reads
@@ -92,15 +94,17 @@
 							 states the control CANNOT show — a code that matches no country,
 							 and an empty field that needs to say what belongs in it. -->
 						{#if normalizedCountry && !countryIsValid}
-							<span class="text-destructive">Choose a country from the list.</span>
+							<span class="text-destructive">{m.general_country_invalid()}</span>
 						{:else if !selectedCountry}
-							Required.
+							{m.general_country_required()}
 						{/if}
 					</p>
 				</div>
 
 				<div class="space-y-2">
-					<Label for="project-year" class="text-sm font-semibold tracking-wide">Target year</Label>
+					<Label for="project-year" class="text-sm font-semibold tracking-wide"
+						>{m.general_year_label()}</Label
+					>
 					<Input
 						id="project-year"
 						type="number"
@@ -116,12 +120,12 @@
 
 			<div class="space-y-2">
 				<Label for="project-description" class="text-sm font-semibold tracking-wide"
-					>Description</Label
+					>{m.general_description_label()}</Label
 				>
 				<Textarea
 					id="project-description"
 					bind:value={projectStore.config.description}
-					placeholder="Describe the scope, datasets, or context of this city analysis..."
+					placeholder={m.general_description_placeholder()}
 					rows={4}
 					class="resize-none transition-all duration-200"
 				/>
@@ -129,13 +133,12 @@
 		</div>
 
 		<div class="bg-card text-card-foreground space-y-3 rounded-xl border p-6 shadow-sm">
-			<p class="text-sm font-semibold tracking-wide">Default settings</p>
+			<p class="text-sm font-semibold tracking-wide">{m.general_defaults_title()}</p>
 			<p class="text-muted-foreground text-sm">
-				Resets every analysis option to its default, legacy GHSCI 4.16's method. Name, study area,
-				projection and data sources are kept.
+				{m.general_defaults_description()}
 			</p>
 			<Button variant="outline" size="sm" onclick={() => (restoreOpen = true)}>
-				Restore default settings
+				{m.general_defaults_button()}
 			</Button>
 		</div>
 	</div>
@@ -143,8 +146,8 @@
 
 <ConfirmDialog
 	bind:open={restoreOpen}
-	title="Restore default settings?"
-	description="Every analysis option returns to its default. Your next run recalculates every result."
-	confirmLabel="Restore defaults"
+	title={m.general_defaults_confirm_title()}
+	description={m.general_defaults_confirm_description()}
+	confirmLabel={m.general_defaults_confirm()}
 	onconfirm={restoreDefaults}
 />

@@ -5,6 +5,7 @@
 	import { uploadProfilesQuery } from '#lib/api/queries.js';
 	import FileDropzone from './FileDropzone.svelte';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
+	import * as m from '#lib/paraglide/messages.js';
 
 	// The reusable "pick/drop a file → get a server path" unit. Composes the
 	// presentational FileDropzone with the upload call and owns the
@@ -57,7 +58,7 @@
 			onuploaded({ path: result.path, filename: result.filename, sizeBytes: result.size_bytes });
 		} catch (e) {
 			status = 'error';
-			error = e instanceof Error ? e.message : 'Upload failed';
+			error = e instanceof Error ? e.message : m.upload_failed();
 		}
 	}
 
@@ -76,7 +77,9 @@
 		<div class="min-w-0">
 			<p class="truncate font-medium">{filename}</p>
 			{#if sizeBytes != null}
-				<p class="text-muted-foreground text-xs">{formatBytes(sizeBytes)} · uploaded</p>
+				<p class="text-muted-foreground text-xs">
+					{m.upload_done({ size: formatBytes(sizeBytes) })}
+				</p>
 			{/if}
 		</div>
 		<button
@@ -84,7 +87,7 @@
 			class="text-muted-foreground hover:text-foreground text-xs"
 			onclick={reset}
 		>
-			Replace
+			{m.upload_replace()}
 		</button>
 	</div>
 {:else}
@@ -99,7 +102,7 @@
 	{#if status === 'uploading'}
 		<p class="text-muted-foreground mt-2 flex items-center gap-2 text-sm" aria-live="polite">
 			<Spinner class="size-3.5" aria-hidden="true" />
-			Uploading {filename}…
+			{m.upload_uploading({ filename: filename ?? '' })}
 		</p>
 	{/if}
 	{#if error}

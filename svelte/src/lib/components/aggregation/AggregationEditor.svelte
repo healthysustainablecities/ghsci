@@ -19,6 +19,8 @@
 		type RegionInput
 	} from '#lib/api/queries.js';
 	import { gridEstimateInput, type GridLattice } from '#lib/region/gridEstimate.js';
+	import { around } from '#lib/i18n/around.js';
+	import * as m from '#lib/paraglide/messages.js';
 
 	// The aggregation support — the analysis lattice every grid-grain result
 	// reports on (backend: project_config.aggregation, a discriminated union on
@@ -121,13 +123,13 @@
 	}
 	// The choices name no method; only a project whose method is not its grid's (the
 	// reviewed method, or a draft from before the grid decided it) says which it runs.
-	const METHOD_NAMES: Record<Version, string> = {
-		legacy_v4_16: "legacy GHSCI 4.16's method",
-		legacy_v0: 'the GHSCI method',
-		v1: 'the reviewed GHSCI method'
+	const METHOD_NOTES: Record<Version, () => string> = {
+		legacy_v4_16: m.aggregation_method_legacy_v4_16,
+		legacy_v0: m.aggregation_method_legacy_v0,
+		v1: m.aggregation_method_v1
 	};
 	const otherMethod = $derived(
-		agg?.method && method !== gridMethod(agg.method as Method) ? METHOD_NAMES[method] : null
+		agg?.method && method !== gridMethod(agg.method as Method) ? METHOD_NOTES[method]() : null
 	);
 
 	// Two choices: Standard (legacy GHSCI's grid) and Custom (the worldwide canonical
@@ -144,22 +146,22 @@
 	const METHODS = $derived<Choice<Method>[]>([
 		{
 			value: 'legacy_grid',
-			label: 'Standard',
-			badge: 'Default',
+			label: m.aggregation_standard(),
+			badge: m.aggregation_badge_default(),
 			badgeVariant: 'ok',
-			description: "100 m cells in your project's map projection. Matches published GHSCI results."
+			description: m.aggregation_standard_description()
 		},
 		{
 			value: 'canonical',
-			label: 'Custom',
-			description: '100 m to 1 km cells on one worldwide grid (World Mollweide).'
+			label: m.aggregation_custom(),
+			description: m.aggregation_custom_description()
 		},
 		...(showFishnet
 			? [
 					{
 						value: 'metric_regular' as const,
-						label: 'Earlier custom grid',
-						description: "Cells of any size in your project's map projection."
+						label: m.aggregation_fishnet(),
+						description: m.aggregation_fishnet_description()
 					}
 				]
 			: []),
@@ -167,18 +169,21 @@
 			? [
 					{
 						value: 'raster_pixels' as const,
-						label: 'Raster pixels',
-						badge: 'Legacy',
+						label: m.aggregation_pixels(),
+						badge: m.aggregation_badge_legacy(),
 						badgeVariant: 'attention' as const,
-						description: 'One cell per population pixel, for reproducing GHSCI v0 results.'
+						description: m.aggregation_pixels_description()
 					}
 				]
 			: [])
 	]);
 
 	function resolutionLabel(cellSizeM: number): string {
-		const base = cellSizeM >= 1000 ? `${cellSizeM / 1000} km` : `${cellSizeM} m`;
-		return cellSizeM === 100 ? `${base} (recommended)` : base;
+		const base =
+			cellSizeM >= 1000
+				? m.aggregation_cell_km({ size: String(cellSizeM / 1000) })
+				: m.aggregation_cell_m({ size: String(cellSizeM) });
+		return cellSizeM === 100 ? m.aggregation_cell_recommended({ size: base }) : base;
 	}
 
 	// The earlier custom grid's cell size is a live text field. A size the backend would
@@ -209,9 +214,9 @@
 	{#if agg}
 		<div class="space-y-3">
 			<div class="space-y-1">
-				<p id="{uid}-type" class="text-sm font-semibold tracking-wide">Grid</p>
+				<p id="{uid}-type" class="text-sm font-semibold tracking-wide">{m.aggregation_grid()}</p>
 				<p id="{uid}-type-hint" class="text-muted-foreground text-sm">
-					Changing the grid recalculates every result on the next run.
+					{m.aggregation_grid_hint()}
 				</p>
 			</div>
 			<ChoiceGroup
@@ -224,26 +229,26 @@
 		</div>
 
 		{#if otherMethod}
-			<p class="text-muted-foreground text-sm">This project uses {otherMethod} on this grid.</p>
+			<p class="text-muted-foreground text-sm">{otherMethod}</p>
 		{/if}
 
 		<!-- Only the selected grid's own settings: nothing here applies to the others. -->
 		{#if agg.method === 'canonical' && gridItems.length}
 			<SelectField
-				label="Cell size"
+				label={m.aggregation_cell_size()}
 				labelClass="text-sm font-semibold tracking-wide"
 				value={agg.active_grid_name ?? DEFAULT_CANONICAL_GRID}
 				onvalue={(name: string) => (agg.active_grid_name = name)}
 				options={gridItems.map((g) => ({ value: g.name, label: resolutionLabel(g.cell_size_m) }))}
 			>
 				{#snippet description()}
-					Smaller cells add detail but take longer to compute.
+					{m.aggregation_cell_size_hint()}
 				{/snippet}
 			</SelectField>
 		{:else if agg.method === 'metric_regular'}
 			<div class="space-y-2">
 				<Label for="{uid}-size" class="text-sm font-semibold tracking-wide">
-					Cell size (metres)
+					{m.aggregation_cell_size_metres()}
 				</Label>
 				<Input
 					id="{uid}-size"
@@ -260,31 +265,32 @@
 				/>
 				{#if sizeError}
 					<p id="{uid}-size-error" class="text-destructive text-xs">
-						Enter a cell size above 0 metres.
+						{m.aggregation_cell_size_error()}
 					</p>
 				{/if}
 				<p id="{uid}-size-help" class="text-muted-foreground text-xs">
-					Smaller cells add detail but take longer to compute.
+					{m.aggregation_cell_size_hint()}
 				</p>
 			</div>
 		{:else if agg.method === 'legacy_grid'}
+			{@const [before, after] = around((region) => m.aggregation_projection_note({ region }))}
 			<p class="text-muted-foreground text-sm">
-				Cells follow the map projection set in
-				<a class="underline underline-offset-2" href={settingsHref(projectStore.id, 'region')}
-					>Region</a
-				>.
+				{before}<a
+					class="underline underline-offset-2"
+					href={settingsHref(projectStore.id, 'region')}>{m.settings_section_region()}</a
+				>{after}
 			</p>
 		{/if}
 
 		{#if estimate.data?.grid_cell_warning}
 			<InlineMessage
 				variant="warning"
-				title="This grid is too fine for your region"
+				title={m.aggregation_too_fine()}
 				description={estimate.data.grid_cell_warning}
 			/>
 		{:else if estimate.data?.estimated_grid_cells != null}
 			<p class="text-muted-foreground text-sm">
-				About {formatNumber(estimate.data.estimated_grid_cells)} cells in your region.
+				{m.aggregation_estimate({ count: formatNumber(estimate.data.estimated_grid_cells) })}
 			</p>
 		{/if}
 	{/if}

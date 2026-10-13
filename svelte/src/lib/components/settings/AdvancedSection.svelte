@@ -3,8 +3,9 @@
 	// ponytail: native <details> — free collapse/toggle/keyboard/a11y, no JS state.
 	// No upgrade path: a native element has no ceiling to outgrow.
 	import type { Snippet } from 'svelte';
+	import * as m from '#lib/paraglide/messages.js';
 
-	let { title = 'Advanced settings', children }: { title?: string; children: Snippet } = $props();
+	let { title = m.settings_advanced(), children }: { title?: string; children: Snippet } = $props();
 </script>
 
 <details class="border-t pt-3">
