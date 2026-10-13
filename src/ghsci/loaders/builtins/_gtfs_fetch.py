@@ -248,6 +248,172 @@ def _mobilitydb_urls(text: str) -> dict[str, str]:
     }
 
 
+@lru_cache(maxsize=1)
+def _catalogue(text: str) -> tuple[dict[str, str], ...]:
+    """The catalogue's GTFS rows, parsed once per catalogue text."""
+    return tuple(
+        row
+        for row in csv.DictReader(io.StringIO(text))
+        if row.get("data_type") == "gtfs"
+    )
+
+
+def catalogue_rows(
+    *, cache_dir: Path | None, transport: Any = None, timeout_s: float = 60.0
+) -> tuple[dict[str, str], ...]:
+    """Every GTFS row of the Mobility Database catalogue (24 h disk cache)."""
+    return _catalogue(
+        _mobilitydb_csv_text(
+            cache_dir=cache_dir, transport=transport, timeout_s=timeout_s
+        )
+    )
+
+
+# A feed is "current" while its latest copy covers today, by the catalogue's
+# own validator. "inactive" (expired) and "deprecated" feeds stay listed: their
+# copy still serves a study of an earlier year, and they tell the user their
+# city's feed exists.
+_CURRENT = frozenset({"active", "future", "development"})
+_EXPIRED = frozenset({"inactive", "deprecated"})
+# Boxes this much larger than the study area are national or international
+# feeds: listed apart, so a city's own operators come first.
+_WIDE_RATIO = 1000
+
+
+class Candidate(BaseModel):
+    """One catalogue feed near (or matching a search for) the study area."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    provider: Literal["mobilitydatabase"] = "mobilitydatabase"
+    feed_id: str
+    operator: str
+    name: str | None
+    place: str | None
+    official: bool
+    status: Literal["current", "expired"]
+    score: float
+    bbox: Bbox | None
+    downloadable: bool
+    license_url: str | None
+
+
+def _area(box: Bbox) -> float:
+    return max(box[2] - box[0], 0.0) * max(box[3] - box[1], 0.0)
+
+
+def _folded(text: str) -> str:
+    import unicodedata
+
+    return "".join(
+        c
+        for c in unicodedata.normalize("NFKD", text.casefold())
+        if not unicodedata.combining(c)
+    )
+
+
+def rank_candidates(
+    rows: tuple[dict[str, str], ...],
+    area_bbox: Bbox,
+    country: str | None,
+    q: str | None = None,
+) -> tuple[list[Candidate], list[Candidate]]:
+    """``(feeds, wide)``: the catalogue feeds for a study area, best first.
+
+    Without ``q``: feeds whose catalogue box touches the area, plus feeds with
+    no box in the area's country. With ``q``: up to 50 feeds whose operator,
+    name or place contains it, anywhere. A feed replaced by another row
+    (``redirect.id``) is left out. Nothing else is filtered on the catalogue's
+    metadata: its boxes and places are often wrong, so they only rank.
+
+    Score = coverage × specificity^0.5 of the catalogue box against the area
+    box (coverage: the share of the area the box covers; specificity: how much
+    of the box is the area). Current feeds come before expired ones, then by
+    score, then official first."""
+    ids = {row["id"] for row in rows}
+    needle = _folded(q.strip()) if q and q.strip() else None
+    area = max(_area(area_bbox), 1e-12)
+    picked: list[tuple[Candidate, bool]] = []
+    for row in rows:
+        status = row.get("status", "")
+        if status not in _CURRENT and status not in _EXPIRED:
+            continue
+        if (row.get("redirect.id") or "").strip() in ids:
+            continue
+        box = _row_bbox(row)
+        place = ", ".join(
+            p
+            for p in (
+                row.get("location.municipality"),
+                row.get("location.subdivision_name"),
+                row.get("location.country_code"),
+            )
+            if p
+        )
+        operator = (row.get("provider") or row.get("name") or row["id"]).strip()
+        if needle is not None:
+            haystack = _folded(" ".join((operator, row.get("name") or "", place)))
+            if needle not in haystack:
+                continue
+        elif box is None:
+            if (
+                not country
+                or (row.get("location.country_code") or "").upper() != country.upper()
+            ):
+                continue
+        elif not _bbox_intersects(area_bbox, box):
+            continue
+        if box is None:
+            score, wide = 0.0, False
+        else:
+            w, s_, e, n = box
+            inter = _area(
+                (
+                    max(w, area_bbox[0]),
+                    max(s_, area_bbox[1]),
+                    min(e, area_bbox[2]),
+                    min(n, area_bbox[3]),
+                )
+            )
+            score = (inter / area) * min(1.0, area / max(_area(box), 1e-12)) ** 0.5
+            touches_origin = abs(w) < 1e-6 or abs(s_) < 1e-6
+            wide = _area(box) > _WIDE_RATIO * area or (
+                touches_origin and (e - w > 5 or n - s_ > 5)
+            )
+        downloadable = bool((row.get("urls.latest") or "").strip()) or (
+            bool((row.get("urls.direct_download") or "").strip())
+            and (row.get("urls.authentication_type") or "0") == "0"
+        )
+        picked.append(
+            (
+                Candidate(
+                    feed_id=row["id"],
+                    operator=operator,
+                    name=(row.get("name") or "").strip() or None,
+                    place=place or None,
+                    official=row.get("is_official") == "True",
+                    status="current" if status in _CURRENT else "expired",
+                    score=round(score, 6),
+                    bbox=box,
+                    downloadable=downloadable,
+                    license_url=(row.get("urls.license") or "").strip() or None,
+                ),
+                wide,
+            )
+        )
+    picked.sort(
+        key=lambda pair: (
+            pair[0].status != "current",
+            -pair[0].score,
+            not pair[0].official,
+            pair[0].operator.casefold(),
+        )
+    )
+    if needle is not None:
+        picked = picked[:50]
+    return [c for c, wide in picked if not wide], [c for c, wide in picked if wide]
+
+
 def _row_bbox(row: dict[str, str]) -> Bbox | None:
     try:
         w = float(row["location.bounding_box.minimum_longitude"])
@@ -287,7 +453,7 @@ def fetch_feed(
     """
     from ghsci.loaders import _artifact_cache as ac
 
-    url = _download_url_for(
+    url = download_url_for(
         spec, api_key=api_key, cache_dir=cache_dir, transport=transport
     )
     feed_name = (
@@ -350,7 +516,7 @@ def _download_feed_member(
     )
 
 
-def _download_url_for(
+def download_url_for(
     spec: GtfsFetchSpec,
     *,
     api_key: str | None,

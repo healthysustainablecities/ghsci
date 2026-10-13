@@ -176,7 +176,37 @@ inventory").
 - `FileNotFoundError` — a feed file in `feed_paths` does not exist
   (raised in `source_fingerprint`).
 
-## 7. References
+## 7. Finding and checking feeds (settings page)
+
+Two project-scoped GETs feed the settings list. The study area is the draft's
+region, buffered as this loader reads it, and the server resolves every feed URL
+from its catalogue copy.
+
+- **`/projects/{id}/gtfs/candidates`** (`rank_candidates` in `_gtfs_fetch.py`) lists Mobility Database feeds without downloading any. Which feeds:
+  - those whose catalogue box touches the area;
+  - those with no box in the project's country;
+  - with `?q=`, up to 50 matches by operator, name or place anywhere.
+
+  How they are ordered and grouped:
+  - Current feeds come before expired ones (`inactive`, or `deprecated` without a replacement); then by coverage × specificity^0.5 of the box against the area; then official first.
+  - Boxes more than 1000× the area, or reaching (0, 0), go to a separate `wide` list.
+
+  What is never used to drop a feed: the catalogue's country, box size or status. They are often wrong (the NL aggregate is placed in Austria, and a stray stop at (0, 0) inflates its box), so they only rank.
+- **`/projects/{id}/gtfs/feeds/mobilitydatabase/{feed_id}`** (`quick_check` in `_gtfs_check.py`) reads the zip with HTTP range requests (`RangeFile`) and returns:
+  - the modes (`routes.txt`);
+  - the first and last service date (`calendar*`);
+  - the stops inside the area polygon, as a count and up to 2,000 points for the map;
+  - the `stops.txt` CRC, which shows two feeds are the same network;
+  - `feed_info`;
+  - the dataset id, when it is confirmed (see below).
+
+  Limits: a member over 16 MB compressed is skipped and its fact is null; the deadline is 10 s, four checks run at once, the rate is limited per user, and results are cached 6 h. `stop_times` is never read here.
+
+  Measured on live feeds (2026-10-13): ATM Milan (35 MB) took 4.3 s, and the NL national feed (249 MB) took 7.0 s.
+
+  The confirmed dataset id is `{feed}-{Last-Modified %Y%m%d%H%M}`, kept only when that immutable copy answers with `latest.zip`'s ETag.
+
+## 8. References
 
 - [`05_DATA_PIPELINE.md`](../../05_DATA_PIPELINE.md) — the loader contract
 - [`11_INDICATOR_CATALOG.md`](../../11_INDICATOR_CATALOG.md) — the transit-access indicators that consume `pt_stop` headway

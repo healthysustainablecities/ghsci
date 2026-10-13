@@ -1634,6 +1634,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{project_id}/gtfs/candidates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Gtfs Candidates
+         * @description Catalogue feeds for the study area, ranked; no feed is downloaded.
+         */
+        get: operations["gtfs_candidates_api_v1_projects__project_id__gtfs_candidates_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/gtfs/feeds/mobilitydatabase/{feed_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Gtfs Feed Check
+         * @description One feed's facts for the study area, read with range requests.
+         */
+        get: operations["gtfs_feed_check_api_v1_projects__project_id__gtfs_feeds_mobilitydatabase__feed_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/uploads/profiles": {
         parameters: {
             query?: never;
@@ -2611,6 +2651,46 @@ export interface components {
             status: "cancellation_requested" | "already_terminal";
         };
         /**
+         * Candidate
+         * @description One catalogue feed near (or matching a search for) the study area.
+         */
+        Candidate: {
+            /**
+             * Provider
+             * @default mobilitydatabase
+             * @constant
+             */
+            provider: "mobilitydatabase";
+            /** Feed Id */
+            feed_id: string;
+            /** Operator */
+            operator: string;
+            /** Name */
+            name: string | null;
+            /** Place */
+            place: string | null;
+            /** Official */
+            official: boolean;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "current" | "expired";
+            /** Score */
+            score: number;
+            /** Bbox */
+            bbox: [
+                number,
+                number,
+                number,
+                number
+            ] | null;
+            /** Downloadable */
+            downloadable: boolean;
+            /** License Url */
+            license_url: string | null;
+        };
+        /**
          * ChoroplethCoverageIssue
          * @description One choropleth layer's missing-value count.
          */
@@ -2855,6 +2935,20 @@ export interface components {
             technical_summary: string;
             /** From Run Root */
             from_run_root: boolean;
+        };
+        /** GtfsCandidates */
+        GtfsCandidates: {
+            /** Area Bbox */
+            area_bbox: [
+                number,
+                number,
+                number,
+                number
+            ];
+            /** Feeds */
+            feeds: components["schemas"]["Candidate"][];
+            /** Wide */
+            wide: components["schemas"]["Candidate"][];
         };
         /** GtfsPreflightBody */
         GtfsPreflightBody: {
@@ -3886,6 +3980,34 @@ export interface components {
             /** Items */
             items: components["schemas"]["PublishedMetric"][];
         };
+        /**
+         * QuickCheck
+         * @description What one feed offers a study area. A null field could not be read
+         *     within the size or time limit.
+         */
+        QuickCheck: {
+            /** Version */
+            version: string | null;
+            /** Dataset Id */
+            dataset_id: string | null;
+            /** Size Bytes */
+            size_bytes: number;
+            /** Modes */
+            modes: number[] | null;
+            service: components["schemas"]["ServiceSpan"] | null;
+            /** Stops In Area */
+            stops_in_area: number | null;
+            /** Stops */
+            stops: {
+                [key: string]: unknown;
+            } | null;
+            /** Stops Crc */
+            stops_crc: number | null;
+            /** Feed Info */
+            feed_info: {
+                [key: string]: string;
+            } | null;
+        };
         /** RegionFromBounds */
         RegionFromBounds: {
             /**
@@ -4128,6 +4250,13 @@ export interface components {
             failed_steps: components["schemas"]["FailedStep"][];
             /** Incident Count */
             incident_count: number;
+        };
+        /** ServiceSpan */
+        ServiceSpan: {
+            /** Start */
+            start: string;
+            /** End */
+            end: string;
         };
         /**
          * SnapshotSummary
@@ -7069,6 +7198,71 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["GtfsVerifiedDiscoveryResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    gtfs_candidates_api_v1_projects__project_id__gtfs_candidates_get: {
+        parameters: {
+            query?: {
+                q?: string | null;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GtfsCandidates"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    gtfs_feed_check_api_v1_projects__project_id__gtfs_feeds_mobilitydatabase__feed_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                feed_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuickCheck"];
                 };
             };
             /** @description Validation Error */

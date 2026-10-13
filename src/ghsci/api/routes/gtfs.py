@@ -6,19 +6,44 @@ not persist configuration and do not replace strict apply-time loader validation
 
 from __future__ import annotations
 
+import hashlib
+import threading
+import zipfile
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import gettempdir
 from typing import Any
+from uuid import UUID
 
-from fastapi import APIRouter, Request
+import httpx
+from fastapi import APIRouter, Query, Request
+from fastapi import Path as PathParam
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict
+from shapely.geometry import shape
+from shapely.geometry.base import BaseGeometry
 
 from ghsci.api.auth_dependencies import request_owner_id
-from ghsci.api.errors import _problem
+from ghsci.api.auth_errors import RateLimitedProblem
+from ghsci.api.dependencies import DbGateDep, ProjectConfigRepoDep
+from ghsci.api.errors import (
+    GtfsBusy,
+    GtfsCatalogueUnavailable,
+    GtfsFeedUnreadable,
+    GtfsNoStudyArea,
+    _problem,
+)
+from ghsci.api.region_service import RegionPreviewRequest, preview_region
+from ghsci.auth.errors import RateLimitedError
+from ghsci.auth.ratelimit import RequestRateLimiter
 from ghsci.bundled_data import example_asset_paths, resolve_source_locator
+from ghsci.caching import get_cache
+from ghsci.loaders._download import PublicFetchRefused
 from ghsci.loaders.builtins import _gtfs_fetch
+from ghsci.loaders.builtins._gtfs_check import QuickCheck, quick_check
 from ghsci.loaders.builtins._gtfs_fetch import (
+    Candidate,
     GtfsApiKeyMissing,
     GtfsFeedCandidate,
     GtfsFetchSpec,
@@ -31,9 +56,12 @@ from ghsci.loaders.builtins._gtfs_preflight import (
     preflight_gtfs_feed,
 )
 from ghsci.loaders.taxonomies.gtfs_vocab import DayOfWeek, RouteType, TimeWindow
+from ghsci.storage.errors import NotFoundError
+from ghsci.storage.ids import ProjectId
 from ghsci.uploads import user_uploads_root
 
 router = APIRouter(prefix="/api/v1/gtfs", tags=["gtfs"])
+project_router = APIRouter(prefix="/api/v1/projects", tags=["gtfs"])
 
 # Verifying one candidate is a tens-of-MB download plus a pandas parse (3.4s +
 # 6.5s for the largest Rome feed), and the loop ran that once per survivor behind
@@ -458,4 +486,131 @@ def _rejection_counts(rejected: list[GtfsRejectedCandidate]) -> dict[str, int]:
     return counts
 
 
-__all__ = ["router"]
+# --- Project-scoped: the settings page's list and its per-row checks ---------
+#
+# The server owns every URL and every geometry: the study area is the project
+# draft's region, buffered as the loader buffers it, and a feed is named by its
+# catalogue id. Both routes are GETs, so they hold no maintenance lease, and
+# each check is bounded (range reads, a deadline, four at a time).
+
+_CHECK_SLOTS = threading.BoundedSemaphore(4)
+_CHECKS_PER_OWNER = RequestRateLimiter(max_requests=600, window_s=600)
+_CHECKS_GLOBAL = RequestRateLimiter(max_requests=3000, window_s=600)
+
+
+class GtfsCandidates(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    area_bbox: tuple[float, float, float, float]
+    feeds: list[Candidate]
+    """Feeds whose catalogue box touches the study area (or, with no box, in its
+    country), current before expired, best coverage first."""
+    wide: list[Candidate]
+    """National and international feeds: a box far larger than the area."""
+
+
+async def _study_area(
+    project_id: UUID, request: Request, repo: Any, gate: Any
+) -> tuple[BaseGeometry, str | None]:
+    """The draft's study area (buffered, as the loader reads it) and country."""
+    draft = await gate.run(
+        lambda: repo.get_draft(ProjectId(project_id)), label="gtfs:draft"
+    )
+    region = (draft or {}).get("region")
+    if not region:
+        raise GtfsNoStudyArea()
+    from ghsci.api.routes.regions import _geocoder_from_request
+
+    body = RegionPreviewRequest(region=region, include_geometry=True)
+    summary = await run_in_threadpool(
+        preview_region,
+        body,
+        geocoder=_geocoder_from_request(request)
+        if body.region.kind == "place"
+        else None,
+        deployment=getattr(request.app.state, "deployment", None),
+        owner_id=request_owner_id(request),
+    )
+    geometry = summary.buffer_geojson or summary.geometry_geojson
+    if geometry is None:
+        raise GtfsNoStudyArea()
+    country = ((draft or {}).get("country") or {}).get("code") or region.get(
+        "country_code"
+    )
+    return shape(geometry.get("geometry", geometry)), country
+
+
+@project_router.get("/{project_id}/gtfs/candidates", response_model=GtfsCandidates)
+async def gtfs_candidates(
+    project_id: UUID,
+    request: Request,
+    repo: ProjectConfigRepoDep,
+    gate: DbGateDep,
+    q: str | None = Query(default=None, max_length=100),
+) -> Any:
+    """Catalogue feeds for the study area, ranked; no feed is downloaded."""
+    area, country = await _study_area(project_id, request, repo, gate)
+    try:
+        rows = await run_in_threadpool(
+            _gtfs_fetch.catalogue_rows, cache_dir=_gtfs_cache_dir(request)
+        )
+    except (RuntimeError, httpx.HTTPError) as exc:
+        raise GtfsCatalogueUnavailable() from exc
+    feeds, wide = _gtfs_fetch.rank_candidates(rows, area.bounds, country, q)
+    return GtfsCandidates(area_bbox=area.bounds, feeds=feeds, wide=wide).model_dump(
+        mode="json"
+    )
+
+
+@project_router.get(
+    "/{project_id}/gtfs/feeds/mobilitydatabase/{feed_id}",
+    response_model=QuickCheck,
+)
+async def gtfs_feed_check(
+    project_id: UUID,
+    request: Request,
+    repo: ProjectConfigRepoDep,
+    gate: DbGateDep,
+    feed_id: str = PathParam(pattern=r"^[A-Za-z0-9][A-Za-z0-9._~-]*$"),
+) -> Any:
+    """One feed's facts for the study area, read with range requests."""
+    owner = request_owner_id(request) or "-"
+    now = datetime.now(UTC)
+    try:
+        _CHECKS_PER_OWNER.record(owner, now)
+        _CHECKS_GLOBAL.record("all", now)
+    except RateLimitedError as exc:
+        raise RateLimitedProblem(exc.retry_after_s) from exc
+    area, _country = await _study_area(project_id, request, repo, gate)
+    try:
+        url = await run_in_threadpool(
+            _gtfs_fetch.download_url_for,
+            GtfsFetchSpec(provider="mobilitydatabase", feed_id=feed_id),
+            api_key=None,
+            cache_dir=_gtfs_cache_dir(request),
+            transport=None,
+        )
+    except ValueError as exc:
+        raise NotFoundError(str(exc), context={"feed_id": feed_id}) from exc
+    except (RuntimeError, httpx.HTTPError) as exc:
+        raise GtfsCatalogueUnavailable() from exc
+
+    cache = get_cache("gtfs_check", getattr(request.app.state, "deployment", None))
+    key = hashlib.sha256(f"{url}|{area.wkb_hex}".encode()).hexdigest()
+    cached = cache.get(key)
+    if cached is not None:
+        return cached
+    if not _CHECK_SLOTS.acquire(blocking=False):
+        raise GtfsBusy()
+    try:
+        result = await run_in_threadpool(quick_check, url, area, feed_id=feed_id)
+    except (PublicFetchRefused, zipfile.BadZipFile, httpx.HTTPError, OSError) as exc:
+        raise GtfsFeedUnreadable() from exc
+    finally:
+        _CHECK_SLOTS.release()
+    payload = result.model_dump(mode="json")
+    cache.set(key, payload)
+    return payload
+
+
+__all__ = ["project_router", "router"]

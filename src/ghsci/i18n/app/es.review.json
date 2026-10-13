@@ -115,5 +115,13 @@
 	"error.rate_limited.title": "draft",
 	"error.rate_limited.detail": "draft",
 	"error.payload_too_large.title": "draft",
-	"error.payload_too_large.detail": "draft"
+	"error.payload_too_large.detail": "draft",
+	"error.gtfs_no_study_area.title": "draft",
+	"error.gtfs_no_study_area.detail": "draft",
+	"error.gtfs_catalogue_unavailable.title": "draft",
+	"error.gtfs_catalogue_unavailable.detail": "draft",
+	"error.gtfs_feed_unreadable.title": "draft",
+	"error.gtfs_feed_unreadable.detail": "draft",
+	"error.gtfs_busy.title": "draft",
+	"error.gtfs_busy.detail": "draft"
 }

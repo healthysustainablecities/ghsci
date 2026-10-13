@@ -104,6 +104,7 @@ DeploymentConfig (Pydantic BaseSettings; env prefix `GHSCI_`,
     geocoding                        {backend,ttl_s,threshold} = {file, 7d, 2048}  # Nominatim policy
     region_preview                   {backend,ttl_s,threshold} = {file, 30d, 2048}
     map_tiles                        {backend,ttl_s,threshold} = {file, 7d, 256}
+    gtfs_check                       {backend,ttl_s,threshold} = {file, 6h, 4096}
     default                          {backend,ttl_s,threshold} = {memory, 1h, 2048}
 
   spatial_serving: SpatialServingSettings

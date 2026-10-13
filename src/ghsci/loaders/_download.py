@@ -233,6 +233,7 @@ class RangeFile(io.RawIOBase):
             if response.status_code != 206:
                 raise PublicFetchRefused("the server does not answer range requests")
             self._buf_start, self._buf = start, response.read()
+            self.headers = response.headers
             return int(response.headers["content-range"].rsplit("/", 1)[1])
 
     def readable(self) -> bool:

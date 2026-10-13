@@ -681,6 +681,14 @@ class CacheSettings(BaseModel):
     """Version-keyed baseline MVT responses. The deliberately conservative
     entry bound prevents large vector tiles from growing the disposable cache
     without limit while PMTiles materialization is rolled out."""
+    gtfs_check: CacheNamespacePolicy = CacheNamespacePolicy(
+        backend="file",
+        ttl_s=21_600,  # the catalogue's hosted copies refresh about daily
+        threshold=4096,
+    )
+    """Per-feed facts for a study area (stops inside it, dates, modes): one
+    entry per feed and area, so a settings page reopened the same day reads
+    no zip again."""
     default: CacheNamespacePolicy = CacheNamespacePolicy(backend="memory", ttl_s=3_600)
     """Fallback policy for any namespace without an explicit entry."""
 
@@ -689,6 +697,7 @@ class CacheSettings(BaseModel):
             "geocoding": self.geocoding,
             "region_preview": self.region_preview,
             "map_tiles": self.map_tiles,
+            "gtfs_check": self.gtfs_check,
         }.get(namespace, self.default)
 
     def dir_for(self, namespace: str) -> Path:
