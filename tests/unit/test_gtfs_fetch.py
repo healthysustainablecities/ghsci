@@ -65,7 +65,7 @@ def _csv_transport() -> httpx.MockTransport:
 
 
 def test_discover_mobilitydb_filters_by_bbox_and_status() -> None:
-    feeds = discover_feeds(_QUERY_BBOX, "mobilitydatabase", transport=_csv_transport())
+    feeds = discover_feeds(_QUERY_BBOX, transport=_csv_transport())
     ids = {f.id for f in feeds}
     assert ids == {"tfl"}  # JP is out of bbox, old is inactive
     tfl = feeds[0]
@@ -74,37 +74,6 @@ def test_discover_mobilitydb_filters_by_bbox_and_status() -> None:
     assert tfl.download_url == "https://x/tfl/latest.zip"  # prefers urls.latest
     assert tfl.license == "CC-BY-4.0"
     assert tfl.bbox == (-0.5, 51.3, 0.3, 51.7)
-
-
-def test_discover_transitland_requires_key() -> None:
-    with pytest.raises(GtfsApiKeyMissing):
-        discover_feeds(_QUERY_BBOX, "transitland", transport=_csv_transport())
-
-
-def test_discover_transitland_normalises_feeds() -> None:
-    body = (
-        '{"feeds":[{"onestop_id":"f-gcpv-caltrain","name":"Caltrain",'
-        '"operators":[{"name":"Caltrain"}],'
-        '"license":{"spdx_identifier":"CC0-1.0"}}]}'
-    )
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        # The credential rides the HEADER, never the URL: URLs land verbatim
-        # in exception text, logs and cache manifests.
-        assert "apikey" not in str(request.url)
-        assert request.headers.get("apikey") == "secret"
-        return httpx.Response(200, text=body)
-
-    feeds = discover_feeds(
-        _QUERY_BBOX,
-        "transitland",
-        api_key="secret",
-        transport=httpx.MockTransport(handler),
-    )
-    assert len(feeds) == 1
-    assert feeds[0].id == "f-gcpv-caltrain"
-    assert feeds[0].operator == "Caltrain"
-    assert feeds[0].license == "CC0-1.0"
 
 
 def _feed_transport(
@@ -283,7 +252,6 @@ def test_mobilitydb_csv_cache_is_reused_within_its_ttl(tmp_path: Path) -> None:
     for _ in range(3):
         discover_feeds(
             (-0.5, 51.3, 0.3, 51.7),
-            "mobilitydatabase",
             cache_dir=tmp_path,
             transport=transport,
         )
@@ -298,14 +266,14 @@ def test_mobilitydb_csv_cache_refreshes_once_stale(tmp_path: Path) -> None:
     calls: list[int] = []
     transport = _counting_csv_transport(calls)
     bbox = (-0.5, 51.3, 0.3, 51.7)
-    discover_feeds(bbox, "mobilitydatabase", cache_dir=tmp_path, transport=transport)
+    discover_feeds(bbox, cache_dir=tmp_path, transport=transport)
     assert len(calls) == 1
 
     cached = tmp_path / "mobilitydb_feeds_v2.csv"
     stale = time.time() - _MOBILITYDB_CSV_TTL_S - 1
     os.utime(cached, (stale, stale))
 
-    discover_feeds(bbox, "mobilitydatabase", cache_dir=tmp_path, transport=transport)
+    discover_feeds(bbox, cache_dir=tmp_path, transport=transport)
     assert len(calls) == 2
 
 
@@ -316,7 +284,6 @@ def test_mobilitydb_csv_falls_back_to_a_stale_copy_when_upstream_is_down(
     calls: list[int] = []
     discover_feeds(
         (-0.5, 51.3, 0.3, 51.7),
-        "mobilitydatabase",
         cache_dir=tmp_path,
         transport=_counting_csv_transport(calls),
     )
@@ -329,7 +296,6 @@ def test_mobilitydb_csv_falls_back_to_a_stale_copy_when_upstream_is_down(
 
     feeds = discover_feeds(
         (-0.5, 51.3, 0.3, 51.7),
-        "mobilitydatabase",
         cache_dir=tmp_path,
         transport=httpx.MockTransport(failing),
     )
@@ -345,7 +311,6 @@ def test_mobilitydb_csv_raises_when_upstream_is_down_and_nothing_is_cached(
     with pytest.raises(RuntimeError):
         discover_feeds(
             (-0.5, 51.3, 0.3, 51.7),
-            "mobilitydatabase",
             cache_dir=tmp_path,
             transport=httpx.MockTransport(failing),
         )

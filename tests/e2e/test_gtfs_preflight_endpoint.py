@@ -290,7 +290,6 @@ def test_verified_discovery_rejects_malformed_german_bbox_and_returns_local_feed
     resp = client.post(
         "/api/v1/gtfs/discover-verified",
         json={
-            "provider": "mobilitydatabase",
             "bbox": [7.57, 45.0, 7.78, 45.15],
             "representative_date": "20240117",
             "country_code": "IT",
@@ -331,7 +330,6 @@ def test_verified_discovery_rejects_candidate_without_served_stops_in_aoi(
     resp = client.post(
         "/api/v1/gtfs/discover-verified",
         json={
-            "provider": "mobilitydatabase",
             "bbox": [7.57, 45.0, 7.78, 45.15],
             "representative_date": "20240117",
         },
@@ -370,7 +368,6 @@ def test_verified_discovery_allows_country_mismatch_when_preflight_proves_aoi_se
     resp = client.post(
         "/api/v1/gtfs/discover-verified",
         json={
-            "provider": "mobilitydatabase",
             "bbox": [7.57, 45.0, 7.78, 45.15],
             "representative_date": "20240117",
             "country_code": "IT",
@@ -430,7 +427,6 @@ def test_verified_discovery_fetches_candidates_concurrently(
     resp = client.post(
         "/api/v1/gtfs/discover-verified",
         json={
-            "provider": "mobilitydatabase",
             "bbox": [7.57, 45.0, 7.78, 45.15],
             "representative_date": "20240117",
             "country_code": "IT",
@@ -489,7 +485,6 @@ def test_verified_discovery_keeps_rejections_in_input_order(
     resp = client.post(
         "/api/v1/gtfs/discover-verified",
         json={
-            "provider": "mobilitydatabase",
             "bbox": [7.57, 45.0, 7.78, 45.15],
             "representative_date": "20240117",
             "country_code": "IT",

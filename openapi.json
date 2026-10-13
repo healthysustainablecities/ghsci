@@ -3165,64 +3165,6 @@
         }
       }
     },
-    "/api/v1/catalog/gtfs-feeds": {
-      "get": {
-        "tags": [
-          "catalog"
-        ],
-        "summary": "Discover Gtfs Feeds",
-        "description": "GTFS feeds whose coverage intersects the AOI, from an aggregator.\n\nRead-only discovery for the settings feed selector; the chosen feed is\ndownloaded at apply (``GtfsLoader.resolve_runtime_params``). ``mobilitydatabase``\nis keyless; ``transitland`` needs ``DeploymentConfig.gtfs.transitland_api_key``.",
-        "operationId": "discover_gtfs_feeds_api_v1_catalog_gtfs_feeds_get",
-        "security": [
-          {
-            "APIKeyCookie": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "bbox",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "description": "AOI as 'west,south,east,north' (EPSG:4326)",
-              "title": "Bbox"
-            },
-            "description": "AOI as 'west,south,east,north' (EPSG:4326)"
-          },
-          {
-            "name": "provider",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "default": "mobilitydatabase",
-              "title": "Provider"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/v1/config/validate": {
       "post": {
         "tags": [
@@ -7014,15 +6956,6 @@
       },
       "GtfsVerifiedDiscoveryBody": {
         "properties": {
-          "provider": {
-            "type": "string",
-            "enum": [
-              "mobilitydatabase",
-              "transitland"
-            ],
-            "title": "Provider",
-            "default": "mobilitydatabase"
-          },
           "bbox": {
             "prefixItems": [
               {

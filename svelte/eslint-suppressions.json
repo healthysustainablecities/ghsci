@@ -106,7 +106,7 @@
   },
   "src/lib/components/gtfs/GtfsDiscoveryPanel.svelte": {
     "ghsci/no-raw-text": {
-      "count": 18
+      "count": 17
     }
   },
   "src/lib/components/gtfs/GtfsFeedCard.svelte": {

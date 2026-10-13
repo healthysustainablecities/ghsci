@@ -76,6 +76,11 @@ _EXECUTION_ONLY_PARAMS = frozenset(
 )
 
 
+# Credentials a loader needs at run time and nobody may read back: never hashed
+# into the reuse key and never stored in ``ingestion_run.parameters_json``.
+_SECRET_PARAMS = frozenset({"transitland_api_key"})
+
+
 def ingestion_idempotency_key(
     *,
     project_id: ProjectId,
@@ -138,7 +143,9 @@ def ingestion_idempotency_key(
     2024 (both GHSL epoch 2025) or whose cache root changed re-keyed identical
     data and rewrote every observation."""
     params_for_key = {
-        k: v for k, v in params.items() if k not in _EXECUTION_ONLY_PARAMS
+        k: v
+        for k, v in params.items()
+        if k not in _EXECUTION_ONLY_PARAMS and k not in _SECRET_PARAMS
     }
     # A region file is staged the same way, under ``file.path``.
     if isinstance(params_for_key.get("file"), dict):
@@ -320,7 +327,9 @@ class IngestionRunLifecycle:
             # Persist the validated params alongside the ingestion_run so
             # operators can see exactly what inputs produced this row
             # (and so a follow-up audit can verify the key derivation).
-            parameters_json=params,
+            parameters_json={
+                k: v for k, v in params.items() if k not in _SECRET_PARAMS
+            },
             config_snapshot_id=self._config_snapshot_id,
         )
 

@@ -107,7 +107,6 @@ POST   /api/v1/uploads                                # (+ GET /uploads/profiles
 GET    /api/v1/catalog/enums
 GET    /api/v1/catalog/loaders
 GET    /api/v1/catalog/presets
-GET    /api/v1/catalog/gtfs-feeds                     # GTFS feed discovery for the AOI
 GET    /api/v1/catalog/metrics                        # indicator catalog as metric families across grains
 GET    /api/v1/catalog/languages                      # the app languages a user can choose
 ```
@@ -775,7 +774,7 @@ the unpark target. See `14_SCENARIO_ARCHITECTURE.md` "Status".
 
 All read-only. ETag + `Cache-Control: public, max-age=300, must-revalidate` (catalog values change only at app release). Owner: [`04_CONFIGURATION_MANAGEMENT.md`](04_CONFIGURATION_MANAGEMENT.md), "App catalog API endpoints (Layer A2)".
 
-> **Status (v1).** The catalog router (`src/ghsci/api/routes/catalog.py`) currently implements **`/api/v1/catalog/loaders`, `/api/v1/catalog/presets`, `/api/v1/catalog/enums`, `/api/v1/catalog/gtfs-feeds`, `/api/v1/catalog/metrics` and `/api/v1/catalog/languages`**. The `/catalog/indicators`, `/catalog/indicators/{slug}`, `/catalog/reports`, `/catalog/feature-types`, and `/catalog/data-sources` rows below (and their top-level `/api/v1/indicators*` etc. aliases) are the **target** surface — not yet implemented.
+> **Status (v1).** The catalog router (`src/ghsci/api/routes/catalog.py`) currently implements **`/api/v1/catalog/loaders`, `/api/v1/catalog/presets`, `/api/v1/catalog/enums`, `/api/v1/catalog/metrics` and `/api/v1/catalog/languages`**. The `/catalog/indicators`, `/catalog/indicators/{slug}`, `/catalog/reports`, `/catalog/feature-types`, and `/catalog/data-sources` rows below (and their top-level `/api/v1/indicators*` etc. aliases) are the **target** surface — not yet implemented.
 
 | Method | Path | Returns | Status | Notes |
 |---|---|---|---|---|
@@ -789,7 +788,6 @@ All read-only. ETag + `Cache-Control: public, max-age=300, must-revalidate` (cat
 | `GET` | `/api/v1/catalog/data-sources` | List of registered `data_source` providers (incl. bundled reference benchmarks) | **planned** | Would alias `/api/v1/data-sources`. |
 | `GET` | `/api/v1/catalog/presets` | Catalog-shipped dataset presets (full schema in [`04_CONFIGURATION_MANAGEMENT.md`](04_CONFIGURATION_MANAGEMENT.md)). | **live** | |
 | `GET` | `/api/v1/catalog/enums` | **live** | Single endpoint returning all static-lookup vocabularies: `relationship_kinds`, `value_types`, `quality_flags`, `update_frequencies`, `languages`, `countries`, `crs`. Replaces the per-vocabulary endpoints to keep the frontend's catalog-bootstrap to one round-trip. Country names and their order in the request's language. |
-| `GET` | `/api/v1/catalog/gtfs-feeds` | **live** | GTFS feeds whose coverage intersects the AOI (`?bbox=west,south,east,north&provider=…`), from an aggregator (`mobilitydatabase` keyless; `transitland` needs an API key). Read-only discovery for the settings feed selector. |
 
 ### Artifacts and downloads
 

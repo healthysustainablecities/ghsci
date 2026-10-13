@@ -125,7 +125,7 @@ def resolve_paths(
         staging_dir=data_dir / "staging",
         population_cache_dir=deployment.cache.dir_for("population"),
         gtfs_cache_dir=deployment.cache.dir_for("gtfs"),
-        transitland_api_key=deployment.gtfs.transitland_api_key,
+        transitland_api_key=deployment.gtfs.transitland_key(),
         # Cross-project Tier-1 cache root (``cache.dir``); each loader namespaces
         # under it (``cache.dir/osm`` etc.). ``cache.enabled=False`` disables
         # caching globally; loaders fall back to recompute when this is unused.

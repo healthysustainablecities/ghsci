@@ -74,7 +74,6 @@ class GtfsPreflightBody(BaseModel):
 class GtfsVerifiedDiscoveryBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    provider: GtfsProvider = "mobilitydatabase"
     bbox: tuple[float, float, float, float]
     representative_date: str
     time_window: TimeWindow = "weekday_am_peak"
@@ -189,10 +188,7 @@ def discover_verified_gtfs(body: GtfsVerifiedDiscoveryBody, request: Request) ->
 
     try:
         candidates = _gtfs_fetch.discover_feeds(
-            body.bbox,
-            body.provider,
-            api_key=_gtfs_api_key(request),
-            cache_dir=_gtfs_cache_dir(request),
+            body.bbox, cache_dir=_gtfs_cache_dir(request)
         )
         response = _verify_candidates(candidates, body, request)
     except GtfsApiKeyMissing as exc:
@@ -263,7 +259,7 @@ def _gtfs_api_key(request: Request) -> str | None:
     # All GTFS config flows through DeploymentConfig.gtfs — pydantic-settings reads
     # GHSCI_GTFS__TRANSITLAND_API_KEY into the typed field; no os.environ reach-in.
     deployment = getattr(request.app.state, "deployment", None)
-    return getattr(getattr(deployment, "gtfs", None), "transitland_api_key", None)
+    return deployment.gtfs.transitland_key() if deployment is not None else None
 
 
 def _verify_candidates(
@@ -307,7 +303,7 @@ def _verify_candidates(
 
     verified.sort(key=_verified_sort_key)
     return GtfsVerifiedDiscoveryResponse(
-        provider=body.provider,
+        provider="mobilitydatabase",
         feeds=verified,
         rejected_count=len(rejected),
         rejection_reasons=_rejection_counts(rejected),

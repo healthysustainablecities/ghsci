@@ -701,15 +701,18 @@ class CacheSettings(BaseModel):
 class GtfsSettings(BaseModel):
     """Public-transport (GTFS) service-fetch settings.
 
-    The keyless Mobility Database provider needs nothing here; Transitland
-    discovery + download require a (free) API key. Set via
-    ``GHSCI_GTFS__TRANSITLAND_API_KEY``; absent ⇒ the Transitland provider is
-    unavailable and the discovery endpoint returns a clear "configure a key"
-    response (Mobility Database still works)."""
+    The keyless Mobility Database provider needs nothing here. Discovery no
+    longer offers Transitland, but projects that already fetch a Transitland
+    feed still download it with this key (``GHSCI_GTFS__TRANSITLAND_API_KEY``)."""
 
     model_config = ConfigDict(extra="forbid")
 
-    transitland_api_key: str | None = None
+    transitland_api_key: TransportableSecret | None = None
+
+    def transitland_key(self) -> str | None:
+        """The key's value, for the one request that sends it."""
+        key = self.transitland_api_key
+        return key.get_secret_value() if key is not None else None
 
 
 class AuthSettings(BaseModel):

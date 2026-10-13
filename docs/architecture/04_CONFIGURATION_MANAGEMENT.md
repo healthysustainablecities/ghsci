@@ -114,10 +114,10 @@ DeploymentConfig (Pydantic BaseSettings; env prefix `GHSCI_`,
     snapshot_retention               int                 = 2
 
   gtfs: GtfsSettings                 # public-transport (GTFS) service-fetch keys
-    transitland_api_key              str | None          = None   # GHSCI_GTFS__TRANSITLAND_API_KEY;
-                                                                  # absent ⇒ Transitland provider disabled
-                                                                  # (discovery returns "configure a key");
-                                                                  # the Mobility Database provider is keyless.
+    transitland_api_key              secret | None       = None   # GHSCI_GTFS__TRANSITLAND_API_KEY;
+                                                                  # downloads existing Transitland feeds only
+                                                                  # (discovery is Mobility Database, keyless);
+                                                                  # never stored with a run or hashed.
 
   auth: AuthSettings                 # multi-user authentication — see 21_MULTI_USER.md
     mode                             Literal["disabled", "bootstrap", "enforced"] = "disabled"

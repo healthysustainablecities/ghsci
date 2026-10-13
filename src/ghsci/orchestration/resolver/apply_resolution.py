@@ -664,7 +664,12 @@ def _shape_osm_chain(
         if cache_catalog_path is not None:
             gtfs_params["fetch_cache_catalog_path"] = str(cache_catalog_path)
         gtfs_params["fetch_cache_enabled"] = bool(cache_enabled)
-        gtfs_params["transitland_api_key"] = transitland_api_key
+        # Only a Transitland feed needs the key; every other project's params
+        # never hold it.
+        if transitland_api_key and any(
+            f.get("provider") == "transitland" for f in fetch_feeds
+        ):
+            gtfs_params["transitland_api_key"] = transitland_api_key
     # Apply-window knobs from the FIRST entry; entries 2..N must agree.
     for optional_key in _GTFS_APPLY_WINDOW_KNOBS:
         first_value = first.get(optional_key)

@@ -2,15 +2,16 @@
 
 Used by ``GtfsLoader.resolve_runtime_params`` (Mode B) when a ``sources.gtfs``
 entry carries a ``fetch`` spec instead of an uploaded ``source_path``, and by the
-``GET /catalog/gtfs-feeds`` discovery endpoint. Two providers:
+settings discovery endpoint. Providers:
 
 - **mobilitydatabase** (keyless) — the MobilityData public feeds CSV
   (``files.mobilitydatabase.org/feeds_v2.csv``) lists every feed with its
   bounding box + a MobilityData-hosted ``urls.latest`` zip. Discovery filters
   rows whose bbox intersects the AOI; download pulls the catalogue row's URL
   for the feed id (no auth).
-- **transitland** (API key) — ``GET /api/v2/rest/feeds?bbox=…`` for discovery;
-  download via ``/feeds/{onestop_id}/download_latest_feed_version``.
+- **transitland** (API key, download only) — discovery no longer offers it (the
+  catalogue above mirrors its feeds), but a project that already fetches one
+  still downloads via ``/feeds/{onestop_id}/download_latest_feed_version``.
 
 The server works out every download URL from the provider + feed id; it never
 downloads a URL a client or a project config supplies.
@@ -115,23 +116,15 @@ def _safe_name(value: str) -> str:
 
 def discover_feeds(
     bbox: Bbox,
-    provider: GtfsProvider,
     *,
-    api_key: str | None = None,
     cache_dir: Path | None = None,
     transport: Any = None,
     timeout_s: float = 60.0,
 ) -> list[GtfsFeedCandidate]:
-    """Candidate GTFS feeds whose coverage bbox intersects ``bbox``."""
-    if provider == "mobilitydatabase":
-        return _discover_mobilitydb(
-            bbox, cache_dir=cache_dir, transport=transport, timeout_s=timeout_s
-        )
-    if provider == "transitland":
-        return _discover_transitland(
-            bbox, api_key=api_key, transport=transport, timeout_s=timeout_s
-        )
-    raise ValueError(f"unknown GTFS provider {provider!r}")
+    """Mobility Database feeds whose coverage bbox intersects ``bbox``."""
+    return _discover_mobilitydb(
+        bbox, cache_dir=cache_dir, transport=transport, timeout_s=timeout_s
+    )
 
 
 def _read_text(
@@ -262,59 +255,6 @@ def _row_bbox(row: dict[str, str]) -> Bbox | None:
     except (KeyError, ValueError):
         return None
     return (w, s, e, n)
-
-
-def _discover_transitland(
-    bbox: Bbox, *, api_key: str | None, transport: Any, timeout_s: float
-) -> list[GtfsFeedCandidate]:
-    if not api_key:
-        raise GtfsApiKeyMissing(
-            "Transitland feed discovery requires an API key — set "
-            "GHSCI_GTFS__TRANSITLAND_API_KEY (a free key from transit.land)."
-        )
-    w, s, e, n = bbox
-    # The key rides the `apikey` HEADER, never the query string: URLs land
-    # verbatim in exception text, logs and cache manifests, and
-    # redaction.py's query scrubbing should be defence-in-depth, not the
-    # only thing between a credential and a support bundle.
-    url = f"{_TRANSITLAND_BASE}/feeds?bbox={w},{s},{e},{n}&spec=gtfs"
-    import json
-
-    payload = json.loads(
-        _read_text(
-            url,
-            transport=transport,
-            timeout_s=timeout_s,
-            headers={"apikey": api_key},
-        )
-    )
-    out: list[GtfsFeedCandidate] = []
-    for feed in payload.get("feeds", []):
-        onestop = feed.get("onestop_id")
-        if not onestop:
-            continue
-        lic = feed.get("license") or {}
-        out.append(
-            GtfsFeedCandidate(
-                id=onestop,
-                provider="transitland",
-                name=(feed.get("name") or onestop),
-                operator=_transitland_operator(feed),
-                location=None,
-                bbox=None,
-                license=(lic.get("spdx_identifier") or lic.get("url") or None),
-                download_url=None,
-            )
-        )
-    return out
-
-
-def _transitland_operator(feed: dict[str, Any]) -> str | None:
-    operators = feed.get("operators") or []
-    if operators and isinstance(operators[0], dict):
-        name = operators[0].get("name")
-        return str(name) if name else None
-    return None
 
 
 class GtfsApiKeyMissing(RuntimeError):

@@ -520,7 +520,7 @@ optimization and fails open: a fault degrades to the source. See `CACHING.md`.
 
 | Field | Type | Default | Description |
 |---|---|---|---|
-| `transitland_api_key` | `str \| None` | `None` | Transitland discovery and download need a (free) key. Absent ⇒ that provider is unavailable and the discovery endpoint returns a clear "configure a key" response. The Mobility Database provider is keyless and needs nothing here. |
+| `transitland_api_key` | secret `str \| None` | `None` | Downloads the feeds of projects that already fetch from Transitland; discovery offers Mobility Database only. Masked in every dump except the worker transport, sent to `api.transit.land` only, and never stored with a run or hashed into its reuse key. The Mobility Database provider is keyless and needs nothing here. |
 
 ### 4.11 `SpatialServingSettings`
 
