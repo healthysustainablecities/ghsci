@@ -172,6 +172,15 @@ class ConnectionPoolSettings(BaseModel):
     runaway read would kill those writes. This one governs the API's pool;
     apply workers take ``executor.statement_timeout_s`` instead."""
 
+    tile_statement_timeout_s: float = Field(default=15.0, ge=0)
+    """Ceiling on one dynamic map-tile read, set per transaction. ``0`` is off.
+
+    A tile is interactive, and the map asks for a dozen at once. Past this a
+    503 the client retries serves the user better than a read that holds a
+    pool connection and a gate slot for as long as the slowest overview tile
+    takes. Scoped to the tile's own transaction, so it never reaches the
+    long writes ``statement_timeout_s`` leaves alone."""
+
 
 class QueueSettings(BaseModel):
     """Where analysis runs are executed.

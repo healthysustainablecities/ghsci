@@ -27,6 +27,7 @@ import pytest
 
 pytest.importorskip("psycopg", reason="the server extra is not installed")
 
+from ghsci.storage.errors import TileReadTimeout  # noqa: E402
 from ghsci.storage.interfaces.feature import FeatureWrite  # noqa: E402
 from tests._support.backends import POSTGRES_DSN_ENV, open_project  # noqa: E402
 
@@ -157,3 +158,26 @@ def test_dense_tile_explain_analyze_smoke(rig: Any) -> None:
             ).fetchall()
         )
     assert "Execution Time" in plan
+
+
+# The 2,000 dense cells sit in a 0.5° x 0.4° patch north-east of (0, 0): this
+# z8 tile holds all of them, so a read has real work to do.
+_DENSE_TILE = {"type_slug": "cell", "z": 8, "x": 128, "y": 127}
+
+
+def test_a_tile_read_past_its_timeout_raises_and_the_next_read_succeeds(
+    rig: Any,
+) -> None:
+    """The timeout is the tile's own, set inside its transaction: it gives up
+    with a typed error, and the pooled session it ran on carries nothing over."""
+    backend, pid = rig
+    connections = backend._connections  # noqa: SLF001 - test rig
+    feature = backend.open_project_backend(pid).feature
+    connections._tile_statement_timeout_s = 0.0001  # noqa: SLF001 - rounds up to 1 ms
+    with pytest.raises(TileReadTimeout):
+        feature.read_layer_tile(**_DENSE_TILE)
+    connections._tile_statement_timeout_s = 0.0  # noqa: SLF001
+    assert feature.read_layer_tile(**_DENSE_TILE)
+    with connections.connection() as conn:
+        row = conn.execute("SHOW statement_timeout").fetchone()
+    assert row is not None and row[0] == "0"

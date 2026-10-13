@@ -232,6 +232,17 @@ class DatabaseInvalidatedError(StorageError):
     status = 500
 
 
+class TileReadTimeout(StorageError):
+    """A dynamic map-tile read ran past its statement timeout.
+
+    Transient by nature: the tile is interactive and the map asks again on the
+    next pan, so the read gives up rather than holding a pooled connection and
+    a gate slot. 503, and never cached — the next request recomputes it."""
+
+    code = "tile_read_timeout"
+    status = 503
+
+
 class RuntimeIncompatibleError(StorageError):
     """The process is running a DuckDB build or configuration that has not been
     validated for the geometry write path.
@@ -299,4 +310,5 @@ __all__ = [
     "RuntimeIncompatibleError",
     "ScenarioImmutabilityError",
     "StorageError",
+    "TileReadTimeout",
 ]

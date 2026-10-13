@@ -25,6 +25,7 @@ from ghsci.settings import (
     RegionFromBounds,
 )
 from ghsci.storage.duckdb._layer_crs import layer_geometry_crs
+from ghsci.storage.errors import TileReadTimeout
 from ghsci.storage.ids import DataSourceId, FeatureTypeId, IngestionRunId, ProjectId
 from ghsci.storage.interfaces.feature import FeatureWrite
 from ghsci.testing import make_project_config
@@ -333,6 +334,48 @@ def test_dynamic_tile_version_must_be_the_current_generation(tmp_path: Path) -> 
         assert scenario.status_code in (200, 204), scenario.text
         assert "immutable" not in scenario.headers["cache-control"]
         assert len(cache.store) == 1
+
+
+@pytest.mark.integration
+def test_a_tile_read_timeout_is_a_retryable_503_that_is_never_cached(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A tile that runs past its timeout must not be remembered as an answer —
+    the next pan asks again and gets the real tile. And every computed tile says
+    where its time went, so a slow one can be told from a slow network."""
+    with duckdb_backend(tmp_path) as backend:
+        app = attach_workflow_plane(create_app(backend), tmp_path)
+        cache = _RecordingCache()
+        app.state.map_tile_cache = cache
+        pid = ProjectId(uuid4())
+        backend.project_config.save_intent(pid, _config())
+        _seed_features(backend, pid)
+        client = TestClient(app)
+        generation = _build_generation(backend, app.state.control_plane, pid)
+        url = f"/api/v1/projects/{pid}/tiles/grid_cell/0/0/0.mvt?v={generation.version}"
+
+        feature_repo = backend.open_project_backend(pid).feature
+        original_read = feature_repo.read_layer_tile
+
+        def _timed_out(**kwargs: Any) -> bytes | None:
+            raise TileReadTimeout("tile grid_cell/0/0/0 exceeded 1 ms")
+
+        monkeypatch.setattr(feature_repo, "read_layer_tile", _timed_out)
+        slow = client.get(url)
+        assert slow.status_code == 503, slow.text
+        assert slow.json()["code"] == "tile_read_timeout"
+        assert slow.headers["retry-after"] == "2"
+        assert "immutable" not in slow.headers.get("cache-control", "")
+        assert cache.store == {}
+
+        monkeypatch.setattr(feature_repo, "read_layer_tile", original_read)
+        computed = client.get(url)
+        assert computed.status_code == 200, computed.text
+        assert computed.headers["server-timing"].startswith("db;dur=")
+        assert len(cache.store) == 1
+        hit = client.get(url)
+        assert hit.content == computed.content
+        assert hit.headers["server-timing"] == 'cache;desc="hit"'
 
 
 @pytest.mark.integration

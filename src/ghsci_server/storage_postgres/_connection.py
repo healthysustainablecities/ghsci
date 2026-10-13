@@ -238,6 +238,7 @@ class PostgresConnections:
         application_name: str = "ghsci",
         idle_in_transaction_timeout_s: int = 300,
         statement_timeout_s: int = 0,
+        tile_statement_timeout_s: float = 0.0,
         timeout_s: float = 30.0,
         app_dsn: str | None = None,
     ) -> None:
@@ -250,6 +251,7 @@ class PostgresConnections:
         self._application_name = application_name
         self._idle_in_transaction_timeout_s = idle_in_transaction_timeout_s
         self._statement_timeout_s = statement_timeout_s
+        self._tile_statement_timeout_s = tile_statement_timeout_s
         self._timeout_s = timeout_s
         # Connections checked out right now, so a cancel can reach the
         # statements running on them (`cancel_running`).
@@ -629,6 +631,13 @@ class PostgresConnections:
             except Exception:  # noqa: BLE001 - best effort, per connection
                 _log.warning("could not cancel a running statement", exc_info=True)
         return len(conns)
+
+    @property
+    def tile_statement_timeout_ms(self) -> int:
+        """The per-transaction ceiling on one map-tile read, in milliseconds;
+        ``0`` is off. Rounded up, so a sub-millisecond setting still bounds."""
+        seconds = self._tile_statement_timeout_s
+        return max(1, round(seconds * 1000)) if seconds > 0 else 0
 
     def pool_stats(self) -> dict[str, Any]:
         """psycopg_pool's counters (requests, waits, usage) plus this

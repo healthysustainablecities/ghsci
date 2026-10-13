@@ -97,6 +97,21 @@ class GeocoderUnavailableError(ProblemError):
         return {"Retry-After": "2"}
 
 
+class TileUnavailableError(ProblemError):
+    """A dynamic map tile ran past its read timeout.
+
+    503 + ``Retry-After``, like a geocoder outage: transient, nobody's input
+    error, and the map asks for the tile again on its next pan. Never cached,
+    so the retry recomputes it."""
+
+    http_status = 503
+    problem_code = "tile_read_timeout"
+    problem_title = "This part of the map is taking too long"
+
+    def problem_headers(self) -> dict[str, str] | None:
+        return {"Retry-After": "2"}
+
+
 class ActiveWorkflowConflictError(ProblemError):
     """A workflow is already in flight for this project and scenario.
 
