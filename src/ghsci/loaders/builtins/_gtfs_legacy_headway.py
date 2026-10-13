@@ -15,6 +15,32 @@ entry for a trip replaces the departure count for the stops of that trip: the av
 What differs from gtfs-kit, for the same feed: a stop with one departure has a headway (the
 whole window), the window excludes its end, a day's headway is a whole number of minutes,
 and ``frequencies.txt`` is read at all.
+
+``corrected=True`` (``headway_model="legacy_corrected"``) is the same counter with two rules
+that depend on how a feed is WRITTEN, not on its service, put right, and a third made visible:
+
+- **Times are times.** Legacy compares ``departure_time`` as text, so ``7:15:00`` (GTFS allows
+  ``H:MM:SS``) is not in ``['07:00:00', '19:00:00')`` and every 07:00-09:59 departure of a feed
+  with unpadded hours is lost. Here the times are read as seconds (``24:30:00`` is 88,200).
+- **A departure is a departure.** Legacy counts every stop time in the window, so the last stop of
+  a trip, where nobody can board, counts. Here a stop time with no next stop in its trip, and one
+  with ``pickup_type`` 1 (no pickup), is not a departure. (A row with no ``stop_sequence`` or no
+  ``stop_id`` is not a stop time of the trip.)
+- **A direction that is not known is said so.** Legacy puts a trip with no ``direction_id`` in a
+  direction of its own (-1), so for a feed that leaves the field out the two directions of a street
+  are one group and the headway is half what either direction has. That is what gtfs-kit and
+  ArcGIS do too, and no established tool infers the direction instead (tidytransit, ArcGIS and
+  Cal-ITP use the field; OneBusAway infers a STOP's direction from shapes and abstains where it
+  is ambiguous), so the grouping is legacy's and each stop that has a counted departure from a trip
+  with no ``direction_id`` is returned with ``directions_labelled`` False (the loader stores
+  ``split_directions`` False on it). Measured on Las Palmas with the labels removed: inferring a
+  direction from the next stop was exact for 79 % of stops against 74 % for pooling, and wrong the
+  other way for 9 % (see ``METHODOLOGY_DECISIONS.md``).
+
+One more legacy rule is not changed here because the stop table already carries what it needs:
+the headway is averaged over the dates the stop is served, so a stop served one weekday in five
+is reported with that day's headway. Its ``service_coverage`` (the share of the requested dates
+with service) is stored, and the methodology's ``gtfs_coverage_gate`` is what reads it.
 """
 
 from __future__ import annotations
@@ -41,9 +67,14 @@ def legacy_stop_stats(
     time_start: str,
     time_end: str,
     split_directions: bool,
+    corrected: bool = False,
 ) -> pd.DataFrame:
     """``stop_id, mean_headway, headway_p85, service_coverage`` for every stop with a
-    departure in the window, one row per stop (the shape ``reduce_stop_stats`` returns)."""
+    departure in the window, one row per stop (the shape ``reduce_stop_stats`` returns).
+
+    ``corrected`` is the counter with the feed-writing dependencies put right (module doc); it
+    adds a boolean column ``directions_labelled``: every counted departure at the stop is of a
+    trip that has a ``direction_id``."""
     from ghsci.loaders.builtins.gtfs import reduce_stop_stats
 
     routes = feed.routes[["route_id", "route_type"]]
@@ -54,11 +85,22 @@ def legacy_stop_stats(
         else 0
     )
     trips["service_id"] = trips["service_id"].astype(str)
-    stop_times = feed.stop_times[["trip_id", "stop_id", "departure_time"]]
+    if corrected:
+        trips["labelled"] = (
+            pd.to_numeric(trips["direction_id"], errors="coerce").notna()
+            if "direction_id" in trips.columns
+            else False
+        )
+    stop_times = (
+        _boardable(feed.stop_times)
+        if corrected
+        else feed.stop_times[["trip_id", "stop_id", "departure_time"]]
+    )
     window_minutes = int((_seconds(time_end) - _seconds(time_start)) // 60)
     services = {
         d: active_service_ids(feed.calendar, feed.calendar_dates, d) for d in dates
     }
+    counted_services = set().union(*services.values())
     frequencies = getattr(feed, "frequencies", None)
 
     per_mode: list[pd.DataFrame] = []
@@ -68,11 +110,26 @@ def legacy_stop_stats(
             continue
         mode_times = stop_times[stop_times["trip_id"].isin(mode_trips["trip_id"])]
         departure = mode_times["departure_time"]
-        in_window = (
-            departure.notna() & (departure >= time_start) & (departure < time_end)
-        )
+        in_window: Any  # an array when the times are read as seconds, a Series as text
+        if corrected:
+            seconds = _departure_seconds(departure)
+            in_window = (seconds >= _seconds(time_start)) & (
+                seconds < _seconds(time_end)
+            )
+        else:
+            in_window = (
+                departure.notna() & (departure >= time_start) & (departure < time_end)
+            )
         rows = mode_times.loc[in_window, ["trip_id", "stop_id"]].merge(
-            mode_trips[["trip_id", "service_id", "direction"]], on="trip_id"
+            mode_trips[
+                [
+                    "trip_id",
+                    "service_id",
+                    "direction",
+                    *(["labelled"] if corrected else []),
+                ]
+            ],
+            on="trip_id",
         )
         per_date = []
         for d in dates:
@@ -91,6 +148,16 @@ def legacy_stop_stats(
             stats = reduce_stop_stats(
                 counts, dates=dates, split_directions=split_directions
             )
+            if corrected:
+                counted = rows[rows["service_id"].isin(counted_services)]
+                stats = stats.merge(
+                    counted.groupby("stop_id")["labelled"]
+                    .all()
+                    .rename("directions_labelled")
+                    .reset_index(),
+                    on="stop_id",
+                    how="left",
+                )
         if frequencies is not None and len(frequencies):
             stats = _frequency_override(
                 stats,
@@ -106,11 +173,18 @@ def legacy_stop_stats(
     if not per_mode or all(s.empty for s in per_mode):
         return pd.DataFrame(columns=_COLUMNS)
     both = pd.concat([s for s in per_mode if not s.empty], ignore_index=True)
+    if corrected:
+        both["directions_labelled"] = (
+            both["directions_labelled"].fillna(True).astype(bool)
+        )
     return both.groupby("stop_id", as_index=False).agg(
         mean_headway=("mean_headway", "min"),
         headway_p85=("headway_p85", "min"),
         service_coverage=("service_coverage", "max"),
-    )[_COLUMNS]
+        **(
+            {"directions_labelled": ("directions_labelled", "all")} if corrected else {}
+        ),
+    )[_COLUMNS + (["directions_labelled"] if corrected else [])]
 
 
 def _frequency_override(
@@ -144,6 +218,9 @@ def _frequency_override(
                 {
                     "trip_id": active["trip_id"].astype(str),
                     "direction": active["direction"],
+                    **(
+                        {"labelled": active["labelled"]} if "labelled" in active else {}
+                    ),
                 }
             ).assign(date=d)
             for d, ids in services.items()
@@ -169,8 +246,51 @@ def _frequency_override(
             "service_coverage": 1.0,
         }
     )
+    if "labelled" in rows:
+        replaced["directions_labelled"] = (
+            rows.groupby("stop_id")["labelled"].all().reindex(minutes.index).to_numpy()
+        )
     kept = stats[~stats["stop_id"].isin(replaced["stop_id"])]
     return pd.concat([replaced, kept], ignore_index=True)
+
+
+def _boardable(stop_times: pd.DataFrame) -> pd.DataFrame:
+    """The stop times where a rider can board: not the last stop of a trip (no next stop) and not
+    a ``pickup_type`` of 1. A row with no ``stop_sequence`` or no ``stop_id`` is not a stop time
+    of the trip (it would otherwise sort last and become its last stop)."""
+    columns = ["trip_id", "stop_id", "departure_time"]
+    st = stop_times[columns + [c for c in ("pickup_type",) if c in stop_times]].copy()
+    sequence = (
+        pd.to_numeric(stop_times["stop_sequence"], errors="coerce")
+        if "stop_sequence" in stop_times
+        else pd.Series(np.arange(len(stop_times)), index=stop_times.index)
+    )
+    st = st.assign(_sequence=sequence)
+    st = st[(st["_sequence"].notna() & st["stop_id"].notna()).to_numpy(dtype=bool)]
+    # By stop sequence (stable: a tie keeps the file's order); each trip's rows stay in order.
+    st = st.sort_values("_sequence", kind="stable")
+    keep = (
+        st.groupby("trip_id", sort=False)["stop_id"]
+        .shift(-1)
+        .notna()
+        .to_numpy(dtype=bool)
+    )
+    if "pickup_type" in st:
+        # float64: a nullable integer column (gtfs-kit's) compares a missing value to 1 as
+        # NA, which would drop the row; a missing pickup_type is 0, regular pickup.
+        pickup = pd.to_numeric(st["pickup_type"], errors="coerce").astype("float64")
+        keep = keep & (pickup != 1).to_numpy(dtype=bool)
+    return st.loc[keep, columns]
+
+
+def _departure_seconds(departure: pd.Series) -> np.ndarray:
+    """``departure_time`` in seconds after midnight (``H:MM:SS`` or ``HH:MM:SS``, past 24:00:00
+    allowed); NaN where it is missing or not a time. Each distinct string is parsed once."""
+    codes, unique = pd.factorize(departure)
+    if len(unique) == 0:
+        return np.full(len(departure), np.nan)
+    parsed = np.asarray(pd.to_timedelta(unique, errors="coerce").total_seconds())
+    return np.where(codes >= 0, parsed[np.maximum(codes, 0)], np.nan)
 
 
 def _seconds(hhmmss: str) -> int:

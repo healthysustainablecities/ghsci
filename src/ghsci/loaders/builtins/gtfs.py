@@ -208,7 +208,7 @@ class GtfsLoaderParams(BaseModel):
 
     route_types: list[RouteType] | None = None
     """Filter trips to these GTFS route_type codes. ``None`` (default) applies no
-    filter; under ``headway_model="legacy"`` it means the 10 standard types
+    filter; under the legacy ``headway_model`` it means the 10 standard types
     (0/1/2/3/4/5/6/7/11/12), the only ones legacy has a mode for."""
 
     agency_ids: list[str] | None = None
@@ -230,7 +230,7 @@ class GtfsLoaderParams(BaseModel):
     directions together and reports a shorter headway than legacy on a bidirectional
     route. The default ``False`` follows Conveyal R5 / OpenTripPlanner and legacy."""
 
-    headway_model: Literal["gtfs_kit", "legacy"] = Field(
+    headway_model: Literal["gtfs_kit", "legacy", "legacy_corrected"] = Field(
         default="gtfs_kit",
         # Left out of every dump while it is the default, so the stored parameters and
         # the fingerprint of every project that does not ask for it stay as they were.
@@ -242,7 +242,14 @@ class GtfsLoaderParams(BaseModel):
     direction, mode and date, averaged over the dates and the lowest direction and mode
     kept (see ``_gtfs_legacy_headway``): the window excludes its end, a stop with one
     departure has the whole window, only the ten standard route types count, and a
-    ``frequencies.txt`` entry replaces the count. The resolver sets it from
+    ``frequencies.txt`` entry replaces the count. ``"legacy_corrected"``: that counter with
+    two rules that depend on how the feed is written put right: times are read as seconds
+    (not compared as text, which loses every 07:00-09:59 departure of a feed that writes
+    ``7:15:00``), and the last stop of a trip and a ``pickup_type`` of 1 are not departures;
+    and the one it cannot put right made visible: a trip with no ``direction_id`` is still a
+    group of its own (legacy's, and gtfs-kit's and ArcGIS's practice: no established tool
+    infers the direction), so each stop with a counted departure from such a trip is stored
+    with ``split_directions`` false and counted in a warning. The resolver sets it from
     ``gtfs_headway_model`` of the methodology."""
 
     source_record_ref_prefix: str = "pt_stop"
@@ -710,7 +717,7 @@ class GtfsLoader:
         route_types: list[int] | None = (
             list(params.route_types) if params.route_types is not None else None
         )
-        if route_types is None and params.headway_model == "legacy":
+        if route_types is None and params.headway_model != "gtfs_kit":
             route_types = list(LEGACY_MODE_ROUTE_TYPES)
         if route_types is not None:
             feed = feed.restrict_to_routes(
@@ -755,9 +762,10 @@ class GtfsLoader:
         # Headway computation.
         time_start, time_end = time_window_to_hhmm(params.time_window)
         dates = analysis_dates(params)
-        if params.headway_model == "legacy":
+        if params.headway_model != "gtfs_kit":
             # Legacy always splits by direction (a missing direction_id is a direction
-            # of its own), unless the project pools them.
+            # of its own; ``legacy_corrected`` takes the next stop), unless the project
+            # pools them.
             split_directions = not params.legacy_no_direction_split
             stats = legacy_stop_stats(
                 feed,
@@ -765,7 +773,21 @@ class GtfsLoader:
                 time_start=time_start,
                 time_end=time_end,
                 split_directions=split_directions,
+                corrected=params.headway_model == "legacy_corrected",
             )
+            if split_directions and "directions_labelled" in stats.columns:
+                pooled = int((~stats["directions_labelled"]).sum())
+                if pooled:
+                    _LOG.warning(
+                        "GTFS feed %s: %d of %d stops have a counted departure from a trip "
+                        "with no direction_id. Those trips are one group, not told apart by "
+                        "direction, so the headway there can be as short as half of what "
+                        "each direction has; the stops are stored with split_directions "
+                        "false (headway_model=legacy_corrected).",
+                        feed_path,
+                        pooled,
+                        len(stats),
+                    )
         else:
             stats, split_directions = _gtfs_kit_stats(
                 feed, feed_path, params, dates, time_start, time_end
@@ -831,6 +853,7 @@ class GtfsLoader:
             headway_min: float | None = None
             headway_p85: float | None = None
             service_coverage: float | None = None
+            stop_split = split_directions
             if not stop_stats_row.empty:
                 hw = stop_stats_row["mean_headway"].iloc[0]
                 if hw == hw:  # not NaN
@@ -841,6 +864,10 @@ class GtfsLoader:
                 cov = stop_stats_row["service_coverage"].iloc[0]
                 if cov == cov:
                     service_coverage = float(cov)
+                if "directions_labelled" in stop_stats_row.columns:
+                    stop_split = split_directions and bool(
+                        stop_stats_row["directions_labelled"].iloc[0]
+                    )
             # num_trips is the IN-WINDOW count we computed above —
             # NOT gtfs-kit's all-day reading. Indicator-relevant
             # semantics; matches the headway window.
@@ -856,7 +883,7 @@ class GtfsLoader:
                 route_types=sorted(meta["route_types"]),
                 agency_ids=sorted(meta["agency_ids"]),
                 interpolated=interpolated,
-                split_directions=split_directions,
+                split_directions=stop_split,
                 service_coverage=service_coverage,
                 headway_p85=headway_p85,
                 dates_outside_feed_span=outside_span,
