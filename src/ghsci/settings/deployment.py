@@ -887,30 +887,35 @@ class BasemapSource(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     url: str
-    """An XYZ tile template (``{z}``, ``{x}``, ``{y}``; Web Mercator tiles), or
+    """An XYZ tile template (``{z}``, ``{x}``, ``{y}``; Web Mercator tiles),
     any raster GDAL reads (a cloud-optimised GeoTIFF URL as ``/vsicurl/...``, a
-    file)."""
+    file), or, with ``stac_collection``, a STAC API."""
+    stac_collection: str | None = None
+    """A STAC collection of scenes with a true-colour ``visual`` asset (such as
+    Sentinel-2's): the maps draw one clear day of it (``ghsci.reports.basemap``)."""
     attribution: str
-    """The credit printed on the maps."""
+    """The credit printed on the maps. For a STAC source, ``{year}`` and
+    ``{date}`` become the year and date the scenes were taken."""
     licence: str
-    """The imagery's licence (an SPDX identifier), recorded with the frozen file."""
+    """The imagery's licence (an SPDX identifier, or ``other``), recorded with
+    the frozen file."""
+    licence_url: str | None = None
+    """Where the licence is written, linked from the frozen file."""
     max_zoom: int = 17
-    """The deepest tile level requested (tile sources only)."""
+    """The deepest tile level requested (the finest resolution worth fetching)."""
 
 
-#: Sentinel-2 cloudless 2025 by EOX: a free, cloud-free satellite composite of
-#: the year, at about 10 m. Non-commercial licence: a commercial deployment
-#: sets ``reporting.basemap`` to a source it may use, or to null for none.
-EOX_S2CLOUDLESS_2025 = BasemapSource(
-    url=(
-        "https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2025_3857/default/"
-        "GoogleMapsCompatible/{z}/{y}/{x}.jpg"
-    ),
-    attribution=(
-        "Sentinel-2 cloudless 2025 https://s2maps.eu by EOX IT Services GmbH "
-        "(Contains modified Copernicus Sentinel data 2025), CC BY-NC-SA 4.0"
-    ),
-    licence="CC-BY-NC-SA-4.0",
+#: Copernicus Sentinel-2 (level 2A, 10 m) from Earth Search, Element 84's
+#: STAC API over the AWS open-data copy: one clear day of the last year, no
+#: account. Copernicus data is free and open, commercial use included, with
+#: this credit.
+COPERNICUS_SENTINEL2 = BasemapSource(
+    url="https://earth-search.aws.element84.com/v1",
+    stac_collection="sentinel-2-c1-l2a",
+    attribution="Contains modified Copernicus Sentinel data {year} (Sentinel-2, {date})",
+    licence="other",
+    licence_url="https://sentinels.copernicus.eu/documents/247904/690755/Sentinel_Data_Legal_Notice",
+    max_zoom=14,  # about 10 m, Sentinel-2's own resolution
 )
 
 
@@ -919,7 +924,7 @@ class ReportingSettings(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    basemap: BasemapSource | None = EOX_S2CLOUDLESS_2025
+    basemap: BasemapSource | None = COPERNICUS_SENTINEL2
     """The maps' imagery; null draws the maps on white. Override with
     ``GHSCI_REPORTING__BASEMAP='{"url": ..., "attribution": ..., "licence": ...}'``
     or ``GHSCI_REPORTING__BASEMAP=null``."""

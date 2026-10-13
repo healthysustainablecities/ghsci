@@ -23,7 +23,7 @@ from ghsci.reports import phase as P
 from ghsci.reports.build import _bundled_only
 from ghsci.reports.context import ReportBasemap
 from ghsci.reports.render import RenderFailed
-from ghsci.settings.deployment import EOX_S2CLOUDLESS_2025, ReportingSettings
+from ghsci.settings.deployment import COPERNICUS_SENTINEL2, ReportingSettings
 from ghsci.settings.examples import las_palmas_template
 from tests.unit.test_report_build import (
     GENERATION,
@@ -238,24 +238,28 @@ def test_imagery_is_frozen_once_beside_the_reports(
 ) -> None:
     import ghsci.reports.basemap as basemap
 
-    fetched: list[bool] = []
+    fetched: list[tuple[bool, str | None]] = []
 
     def freeze(
-        source: Any, extent: Any, crs: str, *, greyscale: bool, **kw: Any
+        source: Any, extent: Any, crs: str, *, greyscale: bool, day: Any, **kw: Any
     ) -> Any:
-        fetched.append(greyscale)
-        return ReportBasemap(jpeg=b"\xff\xd8\xff frozen", attribution="Imagery"), {
-            "assets": {"image": {"href": ""}}
+        fetched.append((greyscale, day))
+        credit = "Contains modified Copernicus Sentinel data 2026"
+        return ReportBasemap(jpeg=b"\xff\xd8\xff frozen", attribution=credit), {
+            "properties": {"datetime": "2026-06-12T11:52:29Z", "attribution": credit},
+            "assets": {"image": {"href": ""}},
         }
 
     monkeypatch.setattr(basemap, "freeze", freeze)
-    settings = ReportingSettings(basemap=EOX_S2CLOUDLESS_2025)
+    settings = ReportingSettings(basemap=COPERNICUS_SENTINEL2)
     runner, progress, _, _ = _phase(root, settings=settings)
     runner._render = lambda *a: True  # type: ignore[method-assign]  # imagery only
     runner.dispatch()
 
-    # the maps share one window: one greyscale image, and the study region's colour one
-    assert sorted(fetched) == [False, True]
+    # the maps share one window: one greyscale image, and the study region's
+    # colour one, drawn from the day the first one was
+    assert sorted(g for g, _ in fetched) == [False, True]
+    assert [day for _, day in fetched] == [None, "2026-06-12"]
     frozen = sorted(p.name for p in P.reports_dir(root, GENERATION).iterdir())
     assert len(frozen) == 4 and all(n.startswith("basemap-") for n in frozen)
 
@@ -264,6 +268,9 @@ def test_imagery_is_frozen_once_beside_the_reports(
     runner._render = lambda *a: True  # type: ignore[method-assign]
     runner.dispatch()
     assert fetched == []  # read back, not fetched again
+    assert {b.attribution for b in runner._imagery_cache.values() if b} == {
+        "Contains modified Copernicus Sentinel data 2026"  # the frozen file's credit
+    }
 
 
 def test_without_imagery_the_maps_are_drawn_on_white(
@@ -279,7 +286,7 @@ def test_without_imagery_the_maps_are_drawn_on_white(
 
     monkeypatch.setattr(basemap, "freeze", fail)
     runner, progress, _, _ = _phase(
-        root, settings=ReportingSettings(basemap=EOX_S2CLOUDLESS_2025)
+        root, settings=ReportingSettings(basemap=COPERNICUS_SENTINEL2)
     )
     runner.dispatch()
 

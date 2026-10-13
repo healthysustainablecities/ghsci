@@ -119,6 +119,8 @@ class ReportPhase:
         )
         self._imagery_cache: dict[str, ReportBasemap | None] = {}
         self._imagery_unavailable = False
+        # the day the report's imagery was taken: every map draws the same one
+        self._imagery_day: str | None = None
 
     # --- planning ---------------------------------------------------------
 
@@ -281,7 +283,8 @@ class ReportPhase:
     def _imagery(
         self, extent: tuple[float, float, float, float], crs: str, greyscale: bool
     ) -> ReportBasemap | None:
-        """The window's imagery, frozen once per generation beside the PDFs."""
+        """The window's imagery, frozen once per generation beside the PDFs
+        with its STAC Item (which carries its credit and the day it shows)."""
         from ghsci.reports.basemap import BasemapUnavailable, freeze
 
         source = self._settings.basemap
@@ -295,10 +298,12 @@ class ReportPhase:
             directory / f"basemap-{key}.jpg",
             directory / f"basemap-{key}.json",
         )
-        if image.is_file():
+        if image.is_file() and item.is_file():
+            stac = json.loads(item.read_bytes())
             frozen: ReportBasemap | None = ReportBasemap(
-                jpeg=image.read_bytes(), attribution=source.attribution
+                jpeg=image.read_bytes(), attribution=stac["properties"]["attribution"]
             )
+            self._imagery_day = stac["properties"]["datetime"][:10]
         elif self._imagery_unavailable:
             frozen = None  # it failed for another window: don't wait for it again
         else:
@@ -310,6 +315,7 @@ class ReportPhase:
                     crs,
                     greyscale=greyscale,
                     timeout_s=self._settings.basemap_timeout_s,
+                    day=self._imagery_day,
                 )
             except BasemapUnavailable as exc:
                 _log.warning(
@@ -324,6 +330,7 @@ class ReportPhase:
                 self._imagery_unavailable = True
                 frozen = None
             else:
+                self._imagery_day = stac["properties"]["datetime"][:10]
                 directory.mkdir(parents=True, exist_ok=True)
                 stac["assets"]["image"]["href"] = image.name
                 _write(image, frozen.jpeg)
