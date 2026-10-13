@@ -6,13 +6,17 @@
 	import { Info } from '@lucide/svelte';
 	import * as Popover from '#lib/components/ui/popover/index.js';
 	import * as m from '#lib/paraglide/messages.js';
+	import { cn } from '#lib/utils.js';
 
 	let {
 		label,
-		about
+		about,
+		class: className = ''
 	}: {
 		label: string;
 		about: { summary: string; detail: string; basis: string };
+		/** Placement only, e.g. inline at the end of a name that wraps. */
+		class?: string;
 	} = $props();
 </script>
 
@@ -21,7 +25,10 @@
 		aria-label={m.legend_about({ label })}
 		title={m.legend_about({ label })}
 		data-testid="indicator-about"
-		class="text-muted-foreground hover:text-accent-foreground hover:bg-accent focus-visible:ring-ring flex size-6 shrink-0 items-center justify-center rounded-md outline-none focus-visible:ring-2"
+		class={cn(
+			'text-muted-foreground hover:text-accent-foreground hover:bg-accent focus-visible:ring-ring flex size-6 shrink-0 items-center justify-center rounded-md outline-none focus-visible:ring-2',
+			className
+		)}
 	>
 		<Info class="size-3.5" />
 	</Popover.Trigger>

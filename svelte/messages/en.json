@@ -285,7 +285,6 @@
 	"classify_count": "Number of classes",
 	"city_summary_title": "City summary",
 	"city_summary_computed": "Computed {date}",
-	"city_summary_middle_half": "Middle half of the 25 cities",
 	"city_summary_median": "25-city median",
 	"city_summary_bar": "{value}%, against a 25-city median of {median}%",
 	"project_edit_region": "Edit region",
@@ -337,5 +336,6 @@
 	"city_summary_timetable_needed": "Timetabled stops and service frequency need a timetable feed (GTFS).",
 	"city_summary_timetable_add": "Add a timetable feed",
 	"country_code": "Country code",
-	"country_code_set": "Country code: {country}"
+	"country_code_set": "Country code: {country}",
+	"city_summary_median_value": "25-city median: {median}%"
 }

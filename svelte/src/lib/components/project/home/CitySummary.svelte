@@ -2,8 +2,13 @@
 	// The city's results, once published: one box per topic, as the Analysis
 	// Indicators list groups them, and one line per figure. What a figure measures
 	// is behind its ⓘ, the same one the Analysis legend opens. A share with a
-	// 25-city reference shows the median beside it and a bar against the middle
-	// half of the 25 cities; the bar is the city's one colour, never a grade.
+	// 25-city reference carries one black mark at the 25 cities' median; its value
+	// is the mark's tooltip. The bar is the city's one colour, never a grade.
+	//
+	// Layout by container, not viewport, so it holds wherever the page is narrow
+	// or wide: the boxes flow into two balanced columns once the summary is 56rem
+	// wide, and each box puts a row on one line once IT is 30rem wide (name, a
+	// fixed number column, the bar), else the bar goes under the name.
 	import IndicatorAbout from '#lib/components/indicators/IndicatorAbout.svelte';
 	import { topicIcon } from '#lib/components/indicators/families.js';
 	import * as m from '#lib/paraglide/messages.js';
@@ -12,13 +17,10 @@
 
 	let {
 		sections,
-		cityName = '',
 		computedAt = null,
 		timetableHref = null
 	}: {
 		sections: CitySection[];
-		/** Heads the value column beside the 25-city median. */
-		cityName?: string;
 		computedAt?: string | null;
 		/** Set when the project has no timetable feed: where to add one. */
 		timetableHref?: string | null;
@@ -39,29 +41,27 @@
 		detail: `${tile.unit} · ${tile.grainLabel}`,
 		basis: tile.basis
 	});
-	const referenced = (section: CitySection) => section.tiles.some((tile) => tile.reference);
+	// A name's last word carries its ⓘ, so the two never part when the name wraps.
+	const allButLastWord = (label: string) => label.split(' ').slice(0, -1).join(' ');
+	const lastWord = (label: string) => label.split(' ').at(-1);
+	// Near either end of the bar the tooltip opens inward, so it never runs past
+	// the box (or the screen, on a phone).
+	const tipSide = (median: number) =>
+		median > 70 ? 'right-0' : median < 30 ? 'left-0' : 'left-1/2 -translate-x-1/2';
 </script>
 
-{#snippet name(tile: CityTile)}
-	<span class="flex min-w-0 items-center gap-0.5">
-		<span class="text-sm">{tile.label}</span>
-		<IndicatorAbout label={tile.label} about={about(tile)} />
-	</span>
-{/snippet}
-
-<section aria-labelledby="city-summary-title" class="space-y-4" data-testid="city-summary">
+<section
+	aria-labelledby="city-summary-title"
+	class="@container space-y-4"
+	data-testid="city-summary"
+>
 	<div class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
 		<h2 id="city-summary-title" class="text-base font-semibold">{m.city_summary_title()}</h2>
 		<div class="text-muted-foreground flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
-			<!-- The 25 cities' marks, named once for every box. -->
-			{#if sections.some(referenced)}
+			{#if sections.some((section) => section.tiles.some((tile) => tile.reference))}
 				<span class="flex items-center gap-1.5">
-					<span class="bg-foreground h-3 w-0.5" aria-hidden="true"></span>
+					<span class="bg-foreground h-3 w-0.5 rounded-full" aria-hidden="true"></span>
 					{m.city_summary_median()}
-				</span>
-				<span class="flex items-center gap-1.5">
-					<span class="bg-muted-foreground/20 h-2 w-3.5" aria-hidden="true"></span>
-					{m.city_summary_middle_half()}
 				</span>
 			{/if}
 			{#if computedAt}
@@ -70,95 +70,94 @@
 		</div>
 	</div>
 
-	<div class="flex flex-wrap items-start gap-4">
+	<!-- Columns, not a grid: boxes of different heights stack without the gaps a
+		 row-aligned grid leaves beside a short one. -->
+	<div class="columns-1 gap-4 @4xl:columns-2">
 		{#each sections as section (section.topic)}
 			{@const Icon = topicIcon(section.topic)}
-			{@const withReference = referenced(section)}
 			<section
 				aria-label={section.label}
-				class={cn(
-					'bg-card text-card-foreground min-w-0 rounded-2xl border p-5 shadow-sm',
-					!withReference
-						? 'flex-[1_1_22rem]'
-						: section.tiles.length > 2
-							? 'flex-[2_1_40rem]'
-							: 'flex-[1_1_28rem]'
-				)}
+				class="bg-card text-card-foreground @container mb-4 break-inside-avoid rounded-2xl border px-5 pt-4 pb-2 shadow-sm"
 			>
 				<h3 class="flex items-center gap-2 text-sm font-semibold">
 					<Icon class="text-muted-foreground size-4" aria-hidden="true" />
 					{section.label}
 				</h3>
-				{#if withReference}
-					<div
-						class="text-muted-foreground mt-3 hidden gap-x-3 pb-1 text-xs whitespace-nowrap sm:grid sm:grid-cols-[minmax(11rem,1.5fr)_4rem_6rem_minmax(0,1.6fr)]"
-						aria-hidden="true"
-					>
-						<span></span>
-						<span class="truncate text-right">{cityName}</span>
-						<span class="text-right">{m.city_summary_median()}</span>
-						<span></span>
-					</div>
-				{/if}
-				<!-- No sideways scroll on a phone: a row stacks there, the name and value
-					 over the bar. -->
-				<ul aria-label={section.label} class={withReference ? '' : 'mt-2'}>
+				<ul aria-label={section.label} class="mt-1">
 					{#each section.tiles as tile (tile.key)}
 						<li
-							class={cn(
-								'grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 border-t py-2 first:border-t-0',
-								withReference
-									? 'sm:grid-cols-[minmax(11rem,1.5fr)_4rem_6rem_minmax(0,1.6fr)]'
-									: 'sm:grid-cols-[minmax(9rem,1.5fr)_auto_minmax(0,1fr)]'
-							)}
+							class="grid min-h-11 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1.5 border-t py-2 first:border-t-0 @min-[30rem]:grid-cols-[minmax(0,1fr)_4.5rem_35%] @min-[30rem]:py-1.5"
 						>
-							{@render name(tile)}
-							<span class="text-right text-sm font-semibold whitespace-nowrap tabular-nums">
-								{shown(tile)}
-								{#if !tile.share}
-									<span class="text-muted-foreground text-xs font-normal">{tile.unit}</span>
-								{/if}
-							</span>
-							{#if withReference}
-								<span class="text-muted-foreground hidden text-right text-sm tabular-nums sm:block">
-									{tile.reference ? `${share(tile.reference.p50)}%` : ''}
+							<!-- ⓘ inline at the end of the name, held to its last word, so a
+								 long name wraps with it rather than leaving it alone below. -->
+							<span class="min-w-0 text-sm">
+								{allButLastWord(tile.label)}
+								<span class="whitespace-nowrap">
+									{lastWord(tile.label)}<IndicatorAbout
+										label={tile.label}
+										about={about(tile)}
+										class="-my-1 ml-0.5 inline-flex align-middle"
+									/>
 								</span>
-							{/if}
+							</span>
+							<span class="justify-self-end text-sm font-semibold whitespace-nowrap tabular-nums">
+								{shown(tile)}
+							</span>
 							{#if tile.share}
 								{@const reference = tile.reference}
-								<div
-									class="bg-muted relative col-span-2 h-2.5 rounded-full sm:col-span-1"
-									role="img"
-									aria-label={reference
-										? m.city_summary_bar({ value: share(tile.value), median: share(reference.p50) })
-										: `${share(tile.value)}%`}
-								>
-									{#if reference}
-										<div
-											class="bg-muted-foreground/20 absolute inset-y-0"
-											style:left={percent(reference.p25)}
-											style:width={percent(reference.p75 - reference.p25)}
-										></div>
-									{/if}
+								<div class="relative col-span-2 h-4 @min-[30rem]:col-span-1">
 									<div
-										class="absolute inset-y-0.5 left-0 rounded-full bg-sky-500"
-										style:width={percent(tile.value)}
-									></div>
-									{#if reference}
+										class="bg-muted absolute inset-x-0 top-1 h-2 rounded-full"
+										role="img"
+										aria-label={reference
+											? m.city_summary_bar({
+													value: share(tile.value),
+													median: share(reference.p50)
+												})
+											: `${share(tile.value)}%`}
+									>
 										<div
-											class="bg-foreground absolute -inset-y-1 w-0.5 -translate-x-1/2 rounded-full"
-											style:left={percent(reference.p50)}
+											class="absolute inset-y-0 left-0 rounded-full bg-sky-500"
+											style:width={percent(tile.value)}
 										></div>
+									</div>
+									{#if reference}
+										{@const median = m.city_summary_median_value({ median: share(reference.p50) })}
+										<!-- A button so the value is reachable by keyboard too; 20 px wide
+											 around a 2 px mark so a pointer can find it. -->
+										<button
+											type="button"
+											aria-label={median}
+											class="group/tick focus-visible:ring-ring absolute -top-1 h-6 w-5 -translate-x-1/2 cursor-default rounded-sm outline-none focus-visible:ring-2"
+											style:left={percent(reference.p50)}
+										>
+											<span
+												class="bg-foreground absolute top-0.5 left-1/2 h-5 w-0.5 -translate-x-1/2 rounded-full"
+												aria-hidden="true"
+											></span>
+											<span
+												aria-hidden="true"
+												data-testid="median-tip"
+												class={cn(
+													'bg-primary text-primary-foreground pointer-events-none absolute bottom-full z-10 mb-1.5 hidden rounded-md px-2 py-1 text-xs whitespace-nowrap shadow-md group-hover/tick:block group-focus-visible/tick:block',
+													tipSide(reference.p50)
+												)}
+											>
+												{median}
+											</span>
+										</button>
 									{/if}
 								</div>
 							{:else}
-								<span class="hidden sm:block"></span>
+								<span class="text-muted-foreground col-span-2 text-xs @min-[30rem]:col-span-1">
+									{tile.unit}
+								</span>
 							{/if}
 						</li>
 					{/each}
 				</ul>
 				{#if section.topic === 'public_transport' && timetableHref}
-					<p class="text-muted-foreground mt-1 border-t pt-2 text-xs">
+					<p class="text-muted-foreground border-t py-2.5 text-xs">
 						{m.city_summary_timetable_needed()}
 						<a
 							href={timetableHref}

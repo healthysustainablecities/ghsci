@@ -378,10 +378,9 @@
 
 {#if cityFigures.length}
 	<!-- Rises into the hero's fade on a wide screen, as the card does. -->
-	<div class="relative mx-auto w-full max-w-[1320px] px-4 pb-10 lg:-mt-10 lg:px-6">
+	<div class="relative mx-auto mt-8 w-full max-w-[1320px] px-4 pb-10 lg:-mt-10 lg:px-6">
 		<CitySummary
 			sections={cityFigures}
-			cityName={cfg.name}
 			computedAt={citySummary.data?.computed_at}
 			timetableHref={cfg.sources.gtfs?.length ? null : settingsHref(projectStore.id, 'gtfs')}
 		/>

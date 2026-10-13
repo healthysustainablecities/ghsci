@@ -108,10 +108,9 @@ test('the card states the city itself, in a fixed order, skipping what it lacks'
 	]);
 });
 
-test('each figure is one line: its name, ⓘ, the value and, with a reference, the median', async () => {
+test('each figure is one line: its name, ⓘ, the value, and a bar with the 25-city mark', async () => {
 	const screen = await render(CitySummary, {
 		sections: citySections(CATALOG, FIGURES),
-		cityName: 'Parma',
 		computedAt: '2026-10-11T12:00:00Z'
 	});
 
@@ -119,19 +118,32 @@ test('each figure is one line: its name, ⓘ, the value and, with a reference, t
 	await expect.element(screen.getByText('Computed Oct 11, 2026')).toBeVisible();
 	const access = screen.getByRole('list', { name: 'Access to destinations' });
 	await expect.element(access.getByText('64.9%')).toBeVisible();
-	await expect.element(access.getByText('40.1%')).toBeVisible();
 	await expect
 		.element(screen.getByRole('img', { name: '64.9%, against a 25-city median of 40.1%' }))
 		.toBeInTheDocument();
 	await expect.element(access.getByText('amenities nearby (0 to 3)')).toBeVisible();
+	// The median is a mark, not a column: no number beside the city's own.
+	expect(access.getByText('40.1%', { exact: true }).query()).toBeNull();
+	// No band of the middle half, no quartile words, no grade colours.
+	expect(screen.getByText(/middle half|quarter/i).query()).toBeNull();
+	expect(document.querySelectorAll('[class*="orange"]')).toHaveLength(0);
 	// No summary sentence under a name: it is behind ⓘ.
 	expect(screen.getByText('What Access to a convenience store measures.').query()).toBeNull();
 	expect(screen.getByTestId('indicator-about').elements()).toHaveLength(4);
-	// No quartile words and no grade colours: the bar is the city's one colour.
-	expect(screen.getByText(/quarter/i).query()).toBeNull();
-	expect(document.querySelectorAll('[class*="orange"]')).toHaveLength(0);
 	// Without a timetable link, nothing is said about one.
 	expect(screen.getByText(/timetable feed/).query()).toBeNull();
+});
+
+test('the 25-city mark is a control that carries its value', async () => {
+	// Showing the tooltip on hover and focus is CSS (`group-hover`, `group-focus-visible`),
+	// which this harness does not load; the journey is checked in a real build.
+	const screen = await render(CitySummary, { sections: citySections(CATALOG, FIGURES) });
+
+	const mark = screen.getByRole('button', { name: '25-city median: 40.1%' });
+	await expect.element(mark).toBeInTheDocument();
+	await expect.element(mark.getByTestId('median-tip')).toHaveTextContent('25-city median: 40.1%');
+	// One mark per referenced share; a share without a reference has none.
+	expect(screen.getByRole('button', { name: /^25-city median/ }).elements()).toHaveLength(2);
 });
 
 test('ⓘ explains a figure as the Analysis legend does', async () => {
