@@ -28,13 +28,16 @@ import RegionMap from './RegionMap.svelte';
 import { themeStore } from '#lib/stores/theme.svelte.js';
 
 let target: HTMLDivElement | undefined;
-const DRAW_POLL = { timeout: 10_000, interval: 250 };
 
 afterEach(() => {
 	target?.remove();
 	themeStore.setMode('system');
 });
 
+// Under a second on an idle machine; past the default 15 s on a CI runner shared
+// by four runs, where the map renders WebGL without a GPU and every click is a
+// round trip to the browser driver taking seconds. Each wait below runs until
+// this deadline, so a real break still fails naming the step it waited on.
 test('a box drawn on the real map comes back as an ordered bbox region', async () => {
 	// Inside the tester's default 414 px-wide viewport: a pointer action outside
 	// it dispatches nothing.
@@ -47,22 +50,28 @@ test('a box drawn on the real map comes back as an ordered bbox region', async (
 	// Enabled once the map exists.
 	const drawBox = page.getByRole('button', { name: 'Draw a box' });
 	await expect.element(drawBox).toBeEnabled();
-	await drawBox.click();
+	// terra-draw adds its layers when it attaches, which throws before the style
+	// has loaded and drops out of draw mode: arm the tool after the first `idle`.
+	const map = await vi.waitUntil(() => document.querySelector<HTMLElement>('.maplibregl-map'));
+	await expect.element(page.elementLocator(map)).toHaveAttribute('data-idle-count');
 
-	const canvas = page.elementLocator(
-		await vi.waitUntil(() => document.querySelector<HTMLCanvasElement>('canvas.maplibregl-canvas'))
+	const canvasElement = await vi.waitUntil(() =>
+		map.querySelector<HTMLCanvasElement>('canvas.maplibregl-canvas')
 	);
-	// terra-draw attaches asynchronously on first activation: retry the opening
-	// corner until the engine is listening, then close the box. The CI runner
-	// renders without a GPU, where the first frame and the attach take seconds:
-	// the default one-second poll fit too few attempts there.
-	await expect
-		.poll(async () => {
-			await canvas.click({ position: { x: 100, y: 100 } });
-			await canvas.click({ position: { x: 300, y: 240 } });
-			return ondrawn.mock.calls.length;
-		}, DRAW_POLL)
-		.toBeGreaterThan(0);
+	const canvas = page.elementLocator(canvasElement);
+	// terra-draw attaches asynchronously on activation, and its rectangle mode
+	// sets the crosshair when it starts listening. Nothing clears it when an
+	// engine stops, so this does: the next wait then needs a fresh start.
+	const engineListening = async () => {
+		await expect.element(canvas).toHaveStyle({ cursor: 'crosshair' });
+		canvasElement.style.removeProperty('cursor');
+	};
+
+	await drawBox.click();
+	await engineListening();
+	await canvas.click({ position: { x: 100, y: 100 } });
+	await canvas.click({ position: { x: 300, y: 240 } });
+	await expect.poll(() => ondrawn.mock.calls.length).toBe(1);
 
 	const [region] = ondrawn.mock.calls[0];
 	expect(region.kind).toBe('bounds');
@@ -71,14 +80,13 @@ test('a box drawn on the real map comes back as an ordered bbox region', async (
 	expect(south).toBeLessThan(north);
 
 	// A theme flip swaps the basemap style, which takes every hand-added source and
-	// layer with it, terra-draw's included. A tool armed across the swap still draws.
+	// layer with it, terra-draw's included. A tool armed across the swap still
+	// draws, on the engine that attaches to the new style.
 	await drawBox.click();
+	await engineListening();
 	themeStore.setMode(themeStore.resolved === 'dark' ? 'light' : 'dark');
-	await expect
-		.poll(async () => {
-			await canvas.click({ position: { x: 120, y: 120 } });
-			await canvas.click({ position: { x: 280, y: 220 } });
-			return ondrawn.mock.calls.length;
-		}, DRAW_POLL)
-		.toBeGreaterThan(1);
-});
+	await engineListening();
+	await canvas.click({ position: { x: 120, y: 120 } });
+	await canvas.click({ position: { x: 280, y: 220 } });
+	await expect.poll(() => ondrawn.mock.calls.length).toBe(2);
+}, 60_000);
