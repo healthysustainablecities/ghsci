@@ -1,27 +1,4 @@
 {
-	"config": [
-		"/ — replaces the editor contents",
-		"Config (YAML)",
-		"Download YAML",
-		"No issues found",
-		"Replace from a YAML file",
-		"The whole project configuration as YAML, in sync with the other pages.",
-		"Validate"
-	],
-	"maintenance": [
-		"Check",
-		"Check, reset or delete this project's data.",
-		"Curated integrity",
-		"Danger zone",
-		"Delete this project",
-		"Delete this project’s indicator results",
-		"Maintenance",
-		"No computed indicator results to delete.",
-		"Nothing built yet — nothing to reset.",
-		"Permanently removes “ ” entirely — its configuration, data and results. Built-in examples are protected.",
-		"Reset current project’s data",
-		"Run a check to audit retired-feature rows and choropleth coverage."
-	],
 	"open-space": [
 		"Leaves out open spaces with less public area than this, in hectares.",
 		"Minimum public area"

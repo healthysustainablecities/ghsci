@@ -10,6 +10,7 @@
 	import { evaluateYaml, makeValidator, type YamlResult } from './validate';
 	import { themeStore } from '#lib/stores/theme.svelte.js';
 	import type { Validator } from '@cfworker/json-schema';
+	import * as m from '#lib/paraglide/messages.js';
 
 	// CodeMirror implementation of the YAML editor. Parse errors show
 	// inline (precise positions); the parsed value + schema diagnostics are emitted
@@ -69,7 +70,7 @@
 		const result = evaluateYaml(text);
 		if (!result.parseError) return [];
 		const len = text.length;
-		const message = result.errors[0]?.message ?? 'Invalid YAML';
+		const message = result.errors[0]?.message ?? m.config_invalid_yaml();
 		return [{ from: 0, to: len, severity: 'error', message }];
 	});
 

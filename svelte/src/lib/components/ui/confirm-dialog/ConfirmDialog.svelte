@@ -3,6 +3,8 @@
 	import { buttonVariants } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { cn } from '#lib/utils.js';
+	import { around } from '#lib/i18n/around.js';
+	import * as m from '#lib/paraglide/messages.js';
 
 	// A single reusable confirmation dialog (shadcn-style over bits-ui's
 	// AlertDialog). `open` is two-way bound (the bits-ui-idiomatic controlled
@@ -17,7 +19,7 @@
 		open = $bindable(false),
 		title,
 		description,
-		confirmLabel = 'Delete',
+		confirmLabel = m.confirm_delete(),
 		destructive = true,
 		requireText,
 		onconfirm
@@ -38,6 +40,7 @@
 		if (open) typed = '';
 	});
 	const confirmDisabled = $derived(requireText != null && typed !== requireText);
+	const [typeBefore, typeAfter] = around((text) => m.confirm_type({ text }));
 </script>
 
 <AlertDialog.Root bind:open>
@@ -52,14 +55,15 @@
 		{#if requireText != null}
 			<div class="space-y-2">
 				<p class="text-muted-foreground text-sm">
-					Type <span class="text-foreground font-mono font-semibold">{requireText}</span> to confirm.
+					{typeBefore}<span class="text-foreground font-mono font-semibold">{requireText}</span
+					>{typeAfter}
 				</p>
 				<Input bind:value={typed} placeholder={requireText} autocomplete="off" />
 			</div>
 		{/if}
 		<div class="flex justify-end gap-3 pt-2">
 			<AlertDialog.Cancel class={cn(buttonVariants({ variant: 'outline', size: 'sm' }))}>
-				Cancel
+				{m.confirm_cancel()}
 			</AlertDialog.Cancel>
 			<AlertDialog.Action
 				class={cn(buttonVariants({ variant: destructive ? 'destructive' : 'default', size: 'sm' }))}

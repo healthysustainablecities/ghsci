@@ -14,3 +14,5 @@ map square,One cell of the analysis grid the map is drawn on.,,
 indicator,A measure the analysis computes for the city or for each map square.,,
 study area,"The study region, as the app's Settings pages name it.",área de estudio,
 target year,The year a project's analysis describes.,año de referencia,
+administrative boundary,"The official limit of a city or municipality, drawn on the report's study area map.",límite administrativo,report study_region_legend_patch_text_a
+draft only,"The mark on a report that is not ready to publish.",SÓLO BORRADOR,report draft_only_header_warning

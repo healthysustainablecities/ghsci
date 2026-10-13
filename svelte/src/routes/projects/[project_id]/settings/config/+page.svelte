@@ -15,6 +15,7 @@
 		type YamlResult,
 		type YamlIssue
 	} from '#lib/components/ui/yaml-editor/index.js';
+	import * as m from '#lib/paraglide/messages.js';
 
 	// Edit the whole project draft as YAML — a view over the SAME draft the forms
 	// edit (single source of truth). On a valid parse the editor writes the parsed
@@ -73,7 +74,7 @@
 	function onEditorChange(result: YamlResult & { text: string }): void {
 		serverResult = null;
 		if (result.parseError) {
-			parseError = result.errors[0]?.message ?? 'Invalid YAML';
+			parseError = result.errors[0]?.message ?? m.config_invalid_yaml();
 			return; // never write un-parseable text into the draft
 		}
 		parseError = null;
@@ -105,7 +106,10 @@
 			anchor.click();
 			URL.revokeObjectURL(url);
 		} catch (e) {
-			serverResult = { ok: false, message: e instanceof Error ? e.message : 'Download failed' };
+			serverResult = {
+				ok: false,
+				message: e instanceof Error ? e.message : m.config_download_failed()
+			};
 		} finally {
 			downloading = false;
 		}
@@ -116,7 +120,7 @@
 		try {
 			editorValue = await file.text(); // flows through the editor → onchange → draft
 		} catch {
-			uploadError = 'Could not read the file.';
+			uploadError = m.config_read_failed();
 		}
 	}
 
@@ -129,7 +133,7 @@
 			});
 			serverResult = error
 				? { ok: false, message: problemMessage(error) }
-				: { ok: true, message: 'Valid — this config is complete and apply-ready.' };
+				: { ok: true, message: m.config_valid() };
 		} finally {
 			validating = false;
 		}
@@ -150,37 +154,34 @@
 	});
 
 	const status = $derived.by(() => {
-		if (parseError) return { variant: 'error', label: 'Invalid YAML' } as const;
+		if (parseError) return { variant: 'error', label: m.config_invalid_yaml() } as const;
 		if (sections.length)
 			return {
 				variant: 'pending',
-				label: `${sections.length} section${sections.length > 1 ? 's' : ''} to complete`
+				label: m.config_sections_to_complete({ count: sections.length })
 			} as const;
 		// Client-advisory only (ajv over the served schema). It catches missing
 		// required fields + union branches, but not Pydantic's cross-field
 		// validators — so it says "no issues found", not "valid". The Validate
 		// button (and apply) are the authoritative completeness check.
-		return { variant: 'saved', label: 'No issues found' } as const;
+		return { variant: 'saved', label: m.config_no_issues() } as const;
 	});
 </script>
 
-<ConfigSection
-	title="Config (YAML)"
-	description="The whole project configuration as YAML, in sync with the other pages."
->
+<ConfigSection title={m.settings_section_config()} description={m.config_description()}>
 	<div class="flex flex-wrap items-center gap-3">
 		<Button variant="outline" onclick={download} disabled={downloading}>
-			{downloading ? 'Preparing…' : 'Download YAML'}
+			{downloading ? m.config_preparing() : m.config_download()}
 		</Button>
 		<Button variant="outline" onclick={validateOnServer} disabled={validating}>
-			{validating ? 'Validating…' : 'Validate'}
+			{validating ? m.config_validating() : m.config_validate()}
 		</Button>
 		<StatusPill variant={status.variant} label={status.label} />
 	</div>
 
 	{#if schema.error}
 		<p class="text-muted-foreground text-sm">
-			Schema unavailable — editing without inline validation.
+			{m.config_schema_unavailable()}
 		</p>
 	{/if}
 
@@ -192,7 +193,7 @@
 
 	{#if sections.length}
 		<div class="space-y-2 text-sm">
-			<p class="font-medium">To finish this project:</p>
+			<p class="font-medium">{m.config_to_finish()}</p>
 			<ul class="space-y-1.5">
 				{#each sections as g, i (i)}
 					<li class="flex flex-wrap items-baseline gap-x-2">
@@ -202,7 +203,7 @@
 						 it. Raw, the browser resolved it against this page and produced
 						 /projects/{id}/settings/settings/region. -->
 						<a href={projectPath(projectStore.id, g.href)} class="text-primary hover:underline"
-							>Fix →</a
+							>{m.config_fix()}</a
 						>
 					</li>
 				{/each}
@@ -220,10 +221,10 @@
 	{/if}
 
 	<div class="space-y-1.5">
-		<p class="text-muted-foreground text-xs font-medium">Replace from a YAML file</p>
+		<p class="text-muted-foreground text-xs font-medium">{m.config_replace()}</p>
 		<FileDropzone
 			accept=".yaml,.yml"
-			hint=".yaml / .yml — replaces the editor contents"
+			hint={m.config_replace_hint()}
 			onselect={uploadFile}
 			onreject={(reason) => (uploadError = reason)}
 		/>
