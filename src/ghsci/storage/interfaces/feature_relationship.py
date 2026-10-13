@@ -141,6 +141,19 @@ class FeatureRelationshipRepository(Protocol):
         aggregation pushdown, which is itself gated on the baseline path.
         """
 
+    def digest_current_relationship_lineage(
+        self,
+        *,
+        relationship_kind: RelationshipKind,
+        child_type_slug: str,
+    ) -> str:
+        """Identity of the current ``relationship_kind`` edges into
+        ``child_type_slug`` features: their input-generation tokens when both
+        are recorded, else a digest of the rows' lineage. Changes whenever an
+        edge, or a child feature, does. Backs the indicators' reuse key and the
+        grid block pyramid's."""
+        ...
+
     def count_current_children_by_parent(
         self,
         *,

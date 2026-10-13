@@ -29,6 +29,7 @@ from ghsci.spatial.geoparquet import PARQUET_ROW_GROUP_SIZE, geo_metadata_json
 from ghsci.storage.duckdb._layer_crs import layer_geometry_crs
 from ghsci.storage.errors import NotFoundError
 from ghsci.storage.ids import FeatureId, ScenarioId
+from ghsci.storage.interfaces.feature import GridBlock, GridPyramidBuild
 
 _log = logging.getLogger(__name__)
 
@@ -218,6 +219,7 @@ class DuckdbTileReader:
         buffer: int = 64,
         simplify_tolerance_m: float | None = None,
         include_observation: str | None = None,
+        pyramid_key: str | None = None,
     ) -> bytes | None:
         # Network edges live in an on-disk GeoParquet referenced by the sentinel
         # feature, not in curated.feature — a separate read path.
@@ -300,7 +302,29 @@ class DuckdbTileReader:
             # of the region and call it a map.
             f"  ORDER BY hash(f.id) LIMIT {MAX_DYNAMIC_TILE_FEATURES}"
         )
-        if aggregate:
+        # A stored pyramid holds the blocks themselves (see the Postgres twin):
+        # select the ones the tile touches by their own geometry.
+        from_pyramid = (
+            aggregate
+            and pyramid_key is not None
+            and type_slug == "grid_cell"
+            and include_observation in (None, "population_total")
+        )
+        if from_pyramid:
+            selected = (
+                "  SELECT ST_AsMVTGeom(gb.geometry, (SELECT b FROM bounds), ?, ?, true)"
+                "         AS mvtgeom, gb.id AS id, gb.name AS name"
+                + (
+                    ", gb.population_total AS population_total"
+                    if include_observation is not None
+                    else ""
+                )
+                + "  FROM curated.grid_block gb"
+                "  WHERE gb.pyramid_key = ? AND gb.z = ?"
+                "    AND ST_Intersects(gb.geometry, (SELECT g3857 FROM tile))"
+                f"  ORDER BY hash(gb.id) LIMIT {MAX_DYNAMIC_TILE_FEATURES}"
+            )
+        elif aggregate:
             block = pyramid_block_m(z)
             agg_obs = (
                 f", avg(obs_value) AS {include_observation}"
@@ -357,8 +381,20 @@ class DuckdbTileReader:
         # The two branches bind different shapes: the flat path transforms each
         # feature once, the aggregated one transforms centroids to group by and
         # then the unioned block geometry.
-        if aggregate:
+        if from_pyramid:
             params: list[Any] = [
+                z,
+                x,
+                y,
+                extent,
+                buffer,
+                pyramid_key,
+                z,
+                type_slug,  # ST_AsMVT layer name
+                extent,
+            ]
+        elif aggregate:
+            params = [
                 z,
                 x,
                 y,
@@ -391,6 +427,102 @@ class DuckdbTileReader:
             return None
         blob = row[0]
         return bytes(blob) if blob is not None else None
+
+    # -- grid block pyramid -------------------------------------------
+
+    def grid_pyramid_exists(self, *, pyramid_key: str) -> bool:
+        row = self._con.execute(
+            "SELECT EXISTS (SELECT 1 FROM curated.grid_cell_block "
+            "WHERE pyramid_key = ?)",
+            [pyramid_key],
+        ).fetchone()
+        return bool(row and row[0])
+
+    def build_grid_pyramid(
+        self, *, pyramid_key: str, scope: Collection[FeatureId] | None
+    ) -> GridPyramidBuild | None:
+        """The DuckDB twin of the Postgres build. One process owns this
+        database, and ``atomic`` serialises every block, so a re-check inside
+        the transaction is the whole concurrency story. Each level is built from
+        the members directly, as this engine's bake does
+        (``_export_overview_level``): the same blocks, keyed by ``floor`` of the
+        finest key over a power of two, which halving exactly reproduces."""
+        from ghsci.spatial.pmtiles import PYRAMID_NATIVE_Z, pyramid_block_m
+        from ghsci.storage.duckdb.transactions import atomic
+
+        src_crs = layer_geometry_crs(self._con, "grid_cell")
+        finest = pyramid_block_m(PYRAMID_NATIVE_Z - 1)
+        with atomic(self._con):
+            if self.grid_pyramid_exists(pyramid_key=pyramid_key):
+                return None
+            scope_join = (
+                " LEFT JOIN (SELECT unnest(?::UUID[]) AS id) s ON s.id = f.id"
+                if scope is not None
+                else ""
+            )
+            self._con.execute(
+                "INSERT INTO curated.grid_cell_block "
+                "(pyramid_key, feature_id, kx, ky, population, in_scope) "
+                "SELECT ?, f.id, CAST(floor(ST_X(f.ctr) / ?) AS BIGINT),"
+                "       CAST(floor(ST_Y(f.ctr) / ?) AS BIGINT), o.value_numeric, "
+                + ("s.id IS NOT NULL" if scope is not None else "TRUE")
+                + " FROM (SELECT id, ST_Centroid(ST_Transform(geometry, ?,"
+                "        'EPSG:3857', always_xy := true)) AS ctr"
+                "        FROM curated.feature"
+                "        WHERE is_current = TRUE AND type_slug = 'grid_cell') f"
+                " LEFT JOIN curated.observation o ON o.feature_id = f.id"
+                "   AND o.is_current = TRUE AND o.quality_flag != 'null'"
+                "   AND o.attribute_key = 'population_total'" + scope_join,
+                [
+                    pyramid_key,
+                    finest,
+                    finest,
+                    src_crs,
+                    *([[str(f) for f in scope]] if scope is not None else []),
+                ],
+            )
+            for z in range(PYRAMID_NATIVE_Z):
+                divisor = float(2 ** (PYRAMID_NATIVE_Z - 1 - z))
+                self._con.execute(
+                    "INSERT INTO curated.grid_block (pyramid_key, z, kx, ky, id,"
+                    " name, population_total, geometry) "
+                    "SELECT ?, ?, CAST(floor(c.kx / ?) AS BIGINT) AS bkx,"
+                    "       CAST(floor(c.ky / ?) AS BIGINT) AS bky,"
+                    "       min(f.id::VARCHAR), min(f.name), avg(c.population),"
+                    "       ST_Transform(ST_Union_Agg(f.geometry), ?, 'EPSG:3857',"
+                    "                    always_xy := true)"
+                    " FROM curated.grid_cell_block c"
+                    " JOIN curated.feature f ON f.id = c.feature_id"
+                    " WHERE c.pyramid_key = ?"
+                    " GROUP BY bkx, bky",
+                    [pyramid_key, z, divisor, divisor, src_crs, pyramid_key],
+                )
+            for table in ("grid_cell_block", "grid_block"):
+                self._con.execute(
+                    f"DELETE FROM curated.{table} WHERE pyramid_key <> ?",
+                    [pyramid_key],
+                )
+            cells = self._con.execute(
+                "SELECT count(*) FROM curated.grid_cell_block WHERE pyramid_key = ?",
+                [pyramid_key],
+            ).fetchone()
+            blocks = self._con.execute(
+                "SELECT count(*) FROM curated.grid_block WHERE pyramid_key = ?",
+                [pyramid_key],
+            ).fetchone()
+        return GridPyramidBuild(
+            cells=int(cells[0]) if cells else 0, blocks=int(blocks[0]) if blocks else 0
+        )
+
+    def grid_block_rows(self, *, pyramid_key: str, z: int) -> list[GridBlock]:
+        rows = self._con.execute(
+            "SELECT z, kx, ky, id, name, population_total FROM curated.grid_block "
+            "WHERE pyramid_key = ? AND z = ? ORDER BY kx, ky",
+            [pyramid_key, z],
+        ).fetchall()
+        return [
+            GridBlock(int(r[0]), int(r[1]), int(r[2]), r[3], r[4], r[5]) for r in rows
+        ]
 
     #: Ceiling on how many indicator columns get baked into one layer.
     #: Measured on London: 13 columns produced a 473 KB worst tile against the

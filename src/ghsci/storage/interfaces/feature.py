@@ -60,6 +60,26 @@ class SpatialFeature(NamedTuple):
     attributes_json: dict[str, Any]
 
 
+class GridBlock(NamedTuple):
+    """One stored overview block of the grid block pyramid: its zoom and
+    Web-Mercator block key, its first member's real id and name, and the mean
+    population of its members."""
+
+    z: int
+    kx: int
+    ky: int
+    id: str
+    name: str | None
+    population_total: float | None
+
+
+class GridPyramidBuild(NamedTuple):
+    """What one grid pyramid build stored: grid cells keyed, and blocks."""
+
+    cells: int
+    blocks: int
+
+
 @dataclass(frozen=True)
 class PointFeatures:
     """Current point features of one type as columns, in ``created_at, id``
@@ -280,9 +300,15 @@ class FeatureRepository(Protocol):
         buffer: int = 64,
         simplify_tolerance_m: float | None = None,
         include_observation: str | None = None,
+        pyramid_key: str | None = None,
     ) -> bytes | None:
         """One Mapbox Vector Tile (MVT) for a ``(z, x, y)`` slippy tile, or
         ``None`` when the tile contains no features (HTTP 204).
+
+        ``pyramid_key`` names a stored grid block pyramid (see
+        ``build_grid_pyramid``): a grid overview tile then reads its blocks
+        instead of building them from the cells. Pass only a key
+        ``grid_pyramid_exists`` confirms; ignored for any other tile.
 
         ``include_observation`` bakes that ``curated.observation``
         ``attribute_key``'s current numeric value into each tile feature (the
@@ -296,6 +322,31 @@ class FeatureRepository(Protocol):
         ``simplify_tolerance_m`` is an optional Web-Mercator tolerance used for
         line generalization before MVT encoding.
         """
+
+    def grid_pyramid_exists(self, *, pyramid_key: str) -> bool:
+        """Whether the grid block pyramid ``pyramid_key`` names is stored."""
+        ...
+
+    def build_grid_pyramid(
+        self, *, pyramid_key: str, scope: Collection[FeatureId] | None
+    ) -> GridPyramidBuild | None:
+        """Store the current grid's block pyramid under ``pyramid_key`` and
+        drop any other this project held, in one transaction.
+
+        Every current grid cell is keyed to its finest overview block (zoom
+        ``PYRAMID_NATIVE_Z - 1``) with its population and whether it is in
+        ``scope`` (``None``: every cell is); every overview block, zooms 0 to
+        ``PYRAMID_NATIVE_Z - 1``, is stored dissolved in EPSG:3857 with its
+        first member's real id, exactly the blocks the PMTiles bake builds.
+        Idempotent: ``None`` when the key is already stored, which is checked
+        again under the build's lock so two concurrent builds store one."""
+        ...
+
+    def grid_block_rows(self, *, pyramid_key: str, z: int) -> list[GridBlock]:
+        """The stored blocks of one overview zoom, ordered by block key — the
+        value-level agreement surface between the pyramid, the bake's overview
+        export and the two engines."""
+        ...
 
     def baked_indicator_slugs(self, type_slug: str) -> tuple[str, ...]:
         """Indicator slugs whose current baseline values a layer can bake into
@@ -416,6 +467,8 @@ __all__ = [
     "FeatureRepository",
     "FeatureRow",
     "FeatureWrite",
+    "GridBlock",
+    "GridPyramidBuild",
     "PointFeatures",
     "SpatialFeature",
 ]

@@ -11,9 +11,8 @@ records real numbers without asserting them (timings are machine-local).
 The EXPLAIN target mirrors the predicate shape `read_layer_tile` builds
 (project/is_current/type_slug + `&&` transformed envelope) rather than
 extracting its private SQL; the functional tile reads in the layer-transport
-contract keep the two honest. CoverageUnion retry behavior and
-pre-aggregation are out of scope by design — the production direction for
-low/mid zooms is baked PMTiles, not a smarter dynamic path.
+contract keep the two honest. Overview zooms read the stored grid block
+pyramid (ADR 0015), whose read is held to an index here too.
 """
 
 from __future__ import annotations
@@ -29,7 +28,11 @@ pytest.importorskip("psycopg", reason="the server extra is not installed")
 
 from ghsci.storage.errors import TileReadTimeout  # noqa: E402
 from ghsci.storage.interfaces.feature import FeatureWrite  # noqa: E402
-from tests._support.backends import POSTGRES_DSN_ENV, open_project  # noqa: E402
+from tests._support.backends import (  # noqa: E402
+    POSTGRES_DSN_ENV,
+    ingestion_run,
+    open_project,
+)
 
 _DENSE = 2_000
 
@@ -181,3 +184,54 @@ def test_a_tile_read_past_its_timeout_raises_and_the_next_read_succeeds(
     with connections.connection() as conn:
         row = conn.execute("SHOW statement_timeout").fetchone()
     assert row is not None and row[0] == "0"
+
+
+def test_a_pyramid_overview_tile_reads_its_blocks_through_an_index(rig: Any) -> None:
+    """An overview tile over a stored pyramid reads its blocks by the tile's
+    envelope; a sequential scan of `grid_block` would make every overview tile
+    cost the whole pyramid."""
+    from ghsci.spatial.grid_pyramid import current_grid_pyramid, ensure_grid_pyramid
+
+    backend, pid = rig
+    handle = backend.open_project_backend(pid)
+    source = handle.source_catalog.register_or_get_source(
+        slot_name="grid",
+        provider="t",
+        storage_type="vector",
+        integration_role="custom",
+        loader="t",
+        upstream_version="v1",
+        citation={"title": "t", "attribution": "a", "license": "l"},
+    )
+    ftype = handle.feature_type.upsert_feature_type(
+        type_slug="grid_cell", name="grid_cell", geometry_family="polygon"
+    )
+    run = ingestion_run(handle)
+    handle.feature.bulk_insert_features(
+        [
+            FeatureWrite(
+                feature_type_id=ftype.id,
+                type_slug="grid_cell",
+                source_id=source.id,
+                ingestion_run_id=run,
+                geometry_wkb_hex=_grid_wkb_hex(i),
+                source_record_ref=f"grid-{i}",
+                valid_from=datetime.now(UTC),
+            )
+            for i in range(_DENSE)
+        ]
+    )
+    assert ensure_grid_pyramid(handle) is not None
+    key = current_grid_pyramid(handle)
+    with backend._connections.connection() as conn:  # noqa: SLF001 - test rig
+        plan = "\n".join(
+            str(row[0])
+            for row in conn.execute(
+                "EXPLAIN (COSTS OFF) SELECT b.id FROM grid_block b "
+                "WHERE b.project_id = %s AND b.pyramid_key = %s AND b.z = %s "
+                "AND b.geometry && ST_TileEnvelope(%s, %s, %s, margin => 0.015625)",
+                (pid, key, 11, 11, 1024, 1023),
+            ).fetchall()
+        )
+    assert "Seq Scan on grid_block" not in plan, plan
+    assert "Index" in plan, plan

@@ -16,7 +16,7 @@ compare it to what they wrote.
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from typing import Any
 
 from psycopg.types.json import Jsonb
@@ -34,6 +34,8 @@ from ghsci.storage.interfaces.feature import (
     FeatureGeoJSONRow,
     FeatureRow,
     FeatureWrite,
+    GridBlock,
+    GridPyramidBuild,
     PointFeatures,
     SpatialFeature,
 )
@@ -514,6 +516,17 @@ class PostgresFeatureRepository:
 
     def read_layer_tile(self, **kwargs: Any) -> bytes | None:
         return self._tiles.read_layer_tile(**kwargs)
+
+    def grid_pyramid_exists(self, *, pyramid_key: str) -> bool:
+        return self._tiles.grid_pyramid_exists(pyramid_key=pyramid_key)
+
+    def build_grid_pyramid(
+        self, *, pyramid_key: str, scope: Collection[FeatureId] | None
+    ) -> GridPyramidBuild | None:
+        return self._tiles.build_grid_pyramid(pyramid_key=pyramid_key, scope=scope)
+
+    def grid_block_rows(self, *, pyramid_key: str, z: int) -> list[GridBlock]:
+        return self._tiles.grid_block_rows(pyramid_key=pyramid_key, z=z)
 
     def baked_indicator_slugs(self, type_slug: str) -> tuple[str, ...]:
         return self._tiles.baked_indicator_slugs(type_slug)

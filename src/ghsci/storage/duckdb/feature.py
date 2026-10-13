@@ -54,6 +54,8 @@ from ghsci.storage.interfaces.feature import (
     FeatureGeoJSONRow,
     FeatureRow,
     FeatureWrite,
+    GridBlock,
+    GridPyramidBuild,
     PointFeatures,
     SpatialFeature,
 )
@@ -883,6 +885,7 @@ class DuckdbFeatureRepository:
         buffer: int = 64,
         simplify_tolerance_m: float | None = None,
         include_observation: str | None = None,
+        pyramid_key: str | None = None,
     ) -> bytes | None:
         """One MVT for a ``(z, x, y)`` slippy tile, or ``None`` for an empty tile.
 
@@ -900,7 +903,22 @@ class DuckdbFeatureRepository:
             buffer=buffer,
             simplify_tolerance_m=simplify_tolerance_m,
             include_observation=include_observation,
+            pyramid_key=pyramid_key,
         )
+
+    def grid_pyramid_exists(self, *, pyramid_key: str) -> bool:
+        """Whether the grid block pyramid ``pyramid_key`` names is stored."""
+        return self._tiles.grid_pyramid_exists(pyramid_key=pyramid_key)
+
+    def build_grid_pyramid(
+        self, *, pyramid_key: str, scope: Collection[FeatureId] | None
+    ) -> GridPyramidBuild | None:
+        """Store the current grid's block pyramid (see the port)."""
+        return self._tiles.build_grid_pyramid(pyramid_key=pyramid_key, scope=scope)
+
+    def grid_block_rows(self, *, pyramid_key: str, z: int) -> list[GridBlock]:
+        """The stored blocks of one overview zoom, by block key."""
+        return self._tiles.grid_block_rows(pyramid_key=pyramid_key, z=z)
 
     def baked_indicator_slugs(self, type_slug: str) -> tuple[str, ...]:
         """Indicator slugs available to bake as tile attributes for a layer."""

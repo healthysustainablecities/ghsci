@@ -33,6 +33,7 @@ from uuid import uuid4
 
 import psycopg
 import pyarrow as pa
+from psycopg import sql
 from pyogrio.raw import write_arrow
 
 from ghsci.spatial.geoparquet import (
@@ -41,11 +42,13 @@ from ghsci.spatial.geoparquet import (
 )
 from ghsci.storage.errors import NotFoundError, TileReadTimeout
 from ghsci.storage.ids import FeatureId, ProjectId, ScenarioId
+from ghsci.storage.interfaces.feature import GridBlock, GridPyramidBuild
 from ghsci_server.storage_postgres._connection import PostgresConnections
 from ghsci_server.storage_postgres._parquet_stream import (
     FETCH_BATCH,
     stream_query_to_parquet,
 )
+from ghsci_server.storage_postgres._partitions import analyze_project_partition
 
 _log = logging.getLogger(__name__)
 
@@ -111,6 +114,7 @@ class PostgresTileReader:
         buffer: int = 64,
         simplify_tolerance_m: float | None = None,
         include_observation: str | None = None,
+        pyramid_key: str | None = None,
     ) -> bytes | None:
         if type_slug == "network":
             return self._network_layer_tile(
@@ -161,7 +165,46 @@ class PostgresTileReader:
         envelope_own_crs = "ST_Transform(ST_TileEnvelope(%s, %s, %s, margin => %s), %s)"
         margin = float(buffer) / float(extent)
 
-        if not aggregate:
+        # A stored pyramid holds the blocks themselves, population included:
+        # select the ones the tile touches, by their own geometry. Never by a
+        # key range from the tile bounds — a custom cell up to 1 km wide can
+        # reach past the block its centroid names.
+        from_pyramid = (
+            aggregate
+            and pyramid_key is not None
+            and type_slug == "grid_cell"
+            and include_observation in (None, "population_total")
+        )
+        if from_pyramid:
+            src = (
+                "SELECT ST_AsMVTGeom(b.geometry, ST_TileEnvelope(%s, %s, %s),"
+                "       %s, %s, true) AS geom, b.id AS id, b.name AS name"
+                + (
+                    ", b.population_total AS population_total"
+                    if include_observation is not None
+                    else ""
+                )
+                + " FROM grid_block b"
+                " WHERE b.project_id = %s AND b.pyramid_key = %s AND b.z = %s"
+                "   AND b.geometry && ST_TileEnvelope(%s, %s, %s, margin => %s)"
+                " ORDER BY hashtextextended(b.id, 0) LIMIT %s"
+            )
+            params: list[Any] = [
+                z,
+                x,
+                y,
+                extent,
+                buffer,
+                self._project_id,
+                pyramid_key,
+                z,
+                z,
+                x,
+                y,
+                margin,
+                MAX_DYNAMIC_TILE_FEATURES,
+            ]
+        elif not aggregate:
             src = (
                 "SELECT ST_AsMVTGeom("
                 "         ST_Transform(f.geometry, 3857),"
@@ -176,7 +219,7 @@ class PostgresTileReader:
                 # baseline: a hash of the id samples the tile evenly.
                 "  ORDER BY hashtextextended(f.id::text, 0) LIMIT %s"
             )
-            params: list[Any] = [
+            params = [
                 z,
                 x,
                 y,
@@ -271,11 +314,12 @@ class PostgresTileReader:
             ]
 
         params.extend([type_slug, extent])
-        dissolves = ("ST_CoverageUnion", "ST_Union") if aggregate else (None,)
+        dissolving = aggregate and not from_pyramid
+        dissolves = ("ST_CoverageUnion", "ST_Union") if dissolving else (None,)
         timeout_ms = self._connections.tile_statement_timeout_ms
         row = None
         for dissolve in dissolves:
-            selected = src.format(dissolve=dissolve) if aggregate else src
+            selected = src.format(dissolve=dissolve) if dissolving else src
             sql = (
                 f"WITH src AS ({selected}) "
                 "SELECT ST_AsMVT(src.*, %s, %s, 'geom') AS tile, COUNT(*) AS nfeat "
@@ -310,6 +354,154 @@ class PostgresTileReader:
             return None
         blob = row[0]
         return bytes(blob) if blob is not None else None
+
+    # -- grid block pyramid -------------------------------------------
+
+    def grid_pyramid_exists(self, *, pyramid_key: str) -> bool:
+        with self._connections.connection() as conn:
+            row = conn.execute(
+                "SELECT EXISTS (SELECT 1 FROM grid_cell_block "
+                "WHERE project_id = %s AND pyramid_key = %s)",
+                (self._project_id, pyramid_key),
+            ).fetchone()
+        return bool(row and row[0])
+
+    def build_grid_pyramid(
+        self, *, pyramid_key: str, scope: Collection[FeatureId] | None
+    ) -> GridPyramidBuild | None:
+        from ghsci.spatial.pmtiles import PYRAMID_NATIVE_Z, pyramid_block_m
+
+        with self._connections.unit_of_work(), self._connections.connection() as conn:
+            # Two publishers can run the same build (two API processes have
+            # dispatched one run twice before): one stores, the other finds it.
+            conn.execute(
+                "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+                (f"grid_pyramid:{self._project_id}",),
+            )
+            row = conn.execute(
+                "SELECT EXISTS (SELECT 1 FROM grid_cell_block "
+                "WHERE project_id = %s AND pyramid_key = %s)",
+                (self._project_id, pyramid_key),
+            ).fetchone()
+            if row and row[0]:
+                return None
+            cells = self._insert_grid_cell_blocks(
+                conn, pyramid_key, pyramid_block_m(PYRAMID_NATIVE_Z - 1), scope
+            )
+            blocks = self._insert_grid_blocks(conn, pyramid_key, PYRAMID_NATIVE_Z)
+            for table in ("grid_cell_block", "grid_block"):
+                conn.execute(
+                    sql.SQL(
+                        "DELETE FROM {} WHERE project_id = %s AND pyramid_key <> %s"
+                    ).format(sql.Identifier(table)),
+                    (self._project_id, pyramid_key),
+                )
+                analyze_project_partition(conn, self._project_id, table)
+        return GridPyramidBuild(cells=cells, blocks=blocks)
+
+    def _insert_grid_cell_blocks(
+        self,
+        conn: Any,
+        pyramid_key: str,
+        finest_block_m: float,
+        scope: Collection[FeatureId] | None,
+    ) -> int:
+        """Each current grid cell keyed to its finest block, with population and
+        scope. The centroid and key are the bake's own expressions
+        (``_overview_sql``), so a cell lands in the block the bake puts it in."""
+        scope_join = (
+            " LEFT JOIN unnest(%s::uuid[]) AS s(id) ON s.id = f.id"
+            if scope is not None
+            else ""
+        )
+        cursor = conn.execute(
+            "INSERT INTO grid_cell_block (project_id, pyramid_key, feature_id, "
+            "kx, ky, population, in_scope) "
+            "SELECT f.project_id, %s, f.id, "
+            "       floor(ST_X(c.ctr) / %s)::bigint, floor(ST_Y(c.ctr) / %s)::bigint,"
+            "       o.value_numeric, "
+            + ("s.id IS NOT NULL" if scope is not None else "TRUE")
+            + " FROM feature f"
+            " CROSS JOIN LATERAL ("
+            "   SELECT ST_Centroid(ST_Transform(f.geometry, 3857)) AS ctr) c"
+            " LEFT JOIN observation o ON o.project_id = f.project_id"
+            "   AND o.feature_id = f.id AND o.is_current"
+            "   AND o.quality_flag != 'null' AND o.attribute_key = 'population_total'"
+            + scope_join
+            + " WHERE f.project_id = %s AND f.is_current AND f.type_slug = 'grid_cell'",
+            (
+                pyramid_key,
+                finest_block_m,
+                finest_block_m,
+                *(([list(scope)]) if scope is not None else []),
+                self._project_id,
+            ),
+        )
+        return int(cursor.rowcount)
+
+    def _insert_grid_blocks(self, conn: Any, pyramid_key: str, levels: int) -> int:
+        """Every overview block, finest level first, each coarser level built
+        from the one below as ``_overview_sql`` builds the bake's: keys halve
+        exactly (``floor(k / 2.0)``, never integer division, which truncates
+        negative keys toward zero), population carries sums and counts, and the
+        geometry is the union of the finer blocks' unions, stored in 3857."""
+        finest_z = levels - 1
+        ctes = [
+            "member AS (SELECT c.kx, c.ky, f.id::text AS id, f.name AS name,"
+            " c.population, ST_Transform(f.geometry, 3857) AS geom"
+            " FROM grid_cell_block c JOIN feature f"
+            " ON f.project_id = c.project_id AND f.id = c.feature_id"
+            " WHERE c.project_id = %(p)s AND c.pyramid_key = %(key)s)",
+            "lvl0 AS (SELECT kx, ky, min(id) AS id, min(name) AS name,"
+            " sum(population) AS pop_s, count(population) AS pop_n,"
+            " {dissolve}(geom) AS geom FROM member GROUP BY kx, ky)",
+        ]
+        for i in range(1, levels):
+            ctes.append(
+                f"lvl{i} AS (SELECT floor(kx / 2.0)::bigint AS kx,"
+                " floor(ky / 2.0)::bigint AS ky, min(id) AS id, min(name) AS name,"
+                " sum(pop_s) AS pop_s, sum(pop_n)::bigint AS pop_n,"
+                f" {{dissolve}}(geom) AS geom FROM lvl{i - 1} GROUP BY 1, 2)"
+            )
+        selects = " UNION ALL ".join(
+            f"SELECT {finest_z - i}, kx, ky, id, name, pop_s / nullif(pop_n, 0),"
+            f" ST_SetSRID(geom, 3857) FROM lvl{i}"
+            for i in range(levels)
+        )
+        statement = (
+            "INSERT INTO grid_block (project_id, pyramid_key, z, kx, ky, id, name,"
+            " population_total, geometry) "
+            "SELECT %(p)s, %(key)s, * FROM ("
+            "WITH " + ", ".join(ctes) + " " + selects + ") AS levels"
+        )
+        params = {"p": self._project_id, "key": pyramid_key}
+        # ST_CoverageUnion first, ST_Union as the fallback: the reasons and the
+        # measurement are at the dynamic tile's dissolve above. A savepoint keeps
+        # the failed attempt from aborting the build's transaction.
+        for dissolve in ("ST_CoverageUnion", "ST_Union"):
+            try:
+                with conn.transaction():
+                    cursor = conn.execute(
+                        statement.replace("{dissolve}", dissolve), params
+                    )
+                return int(cursor.rowcount)
+            except psycopg.errors.InternalError_ as error:
+                if dissolve == "ST_CoverageUnion" and "CoverageUnion" in str(error):
+                    continue
+                raise
+        raise AssertionError("unreachable: ST_Union has no fallback")
+
+    def grid_block_rows(self, *, pyramid_key: str, z: int) -> list[GridBlock]:
+        with self._connections.connection() as conn:
+            rows = conn.execute(
+                "SELECT z, kx, ky, id, name, population_total FROM grid_block "
+                "WHERE project_id = %s AND pyramid_key = %s AND z = %s "
+                "ORDER BY kx, ky",
+                (self._project_id, pyramid_key, z),
+            ).fetchall()
+        return [
+            GridBlock(int(r[0]), int(r[1]), int(r[2]), r[3], r[4], r[5]) for r in rows
+        ]
 
     #: Same ceiling, same reason as the baseline (473 KB worst tile at 13
     #: columns against the 500 KB budget).

@@ -1,6 +1,8 @@
 # 12. Results paint from baked tiles; the feature-state join is capped
 
-- **Status:** Accepted — 2026-10-02
+- **Status:** Accepted — 2026-10-02. Decision 2 superseded by
+  [ADR 0015](0015-grid-block-pyramid-and-indicator-tiles.md) (2026-10-13):
+  an unbaked metric paints from dynamic tiles, and the join is removed.
 - **Date:** 2026-10-02
 - **Deciders:** Rossano (owner)
 - **Related:** `26_FRONTEND_PERFORMANCE.md` (browser budgets),
