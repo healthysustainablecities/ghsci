@@ -30,6 +30,8 @@ pytestmark = pytest.mark.contract
 
 NOW = datetime(2026, 8, 1, 12, 0, tzinfo=UTC)
 DATA = "data_preparation"
+INDICATORS = "indicator_computation"
+REPORT = "report_generation"
 
 
 def _impl() -> dict[str, Any]:
@@ -47,8 +49,10 @@ class _Capacity:
     def __init__(self, limit: int) -> None:
         self.limit = limit
         self.live = 0
+        self.asked: list[str] = []
 
-    def __call__(self) -> bool:
+    def __call__(self, phase_key: str) -> bool:
+        self.asked.append(phase_key)
         return self.live < self.limit
 
 
@@ -140,6 +144,18 @@ def _workflow_with_phase(plane: SqliteControlPlane) -> tuple[str, str]:
     return workflow.id, phase.id
 
 
+def _phase(phase_key: str, status: str, position: int) -> PhaseRunRow:
+    return PhaseRunRow(
+        id=str(uuid4()),
+        workflow_run_id=str(uuid4()),
+        phase_key=phase_key,
+        phase_version=1,
+        position=position,
+        status=status,  # type: ignore[arg-type]
+        created_at=NOW,
+    )
+
+
 def test_five_applies_run_three_and_queue_two(
     plane: SqliteControlPlane, engine: WorkflowExecutionEngine, launcher: _Launcher
 ) -> None:
@@ -197,6 +213,18 @@ def test_the_queue_drains_when_a_slot_frees(
 
     assert launcher.started == [workflow_id]
     assert plane.workflow.get_phase(phase_id).status == "ready"
+
+
+def test_admission_is_asked_about_the_phase_it_would_start(
+    plane: SqliteControlPlane, engine: WorkflowExecutionEngine, capacity: _Capacity
+) -> None:
+    """Per phase, because only some phases spend an apply-worker slot: the
+    deployment's answer for an in-process phase (the report) is always yes."""
+    workflow_id, _ = _workflow_with_phase(plane)
+
+    engine.advance(workflow_id)
+
+    assert capacity.asked == [DATA]
 
 
 def test_no_cap_configured_admits_everything(plane: SqliteControlPlane) -> None:
@@ -362,7 +390,68 @@ def test_capacity_block_reason_is_none_while_a_worker_would_fit(
     'waiting for capacity' notice on a perfectly healthy run."""
     engine = _engine_with(plane, capacity, launcher, lambda: "should not be asked")
 
-    assert engine.capacity_block_reason() is None
+    assert engine.capacity_block_reason([_phase(DATA, "pending", 100)]) is None
+
+
+def test_a_phase_queued_behind_a_running_one_is_not_waiting_for_capacity(
+    plane: SqliteControlPlane, capacity: _Capacity, launcher: _Launcher
+) -> None:
+    """Indicators running, report pending, box full: the report is waiting its
+    turn, not for a slot. Asking the box anyway put "Waiting for capacity" over
+    a healthy run whenever another project held the other worker slot."""
+    engine = _engine_with(plane, capacity, launcher, lambda: "should not be asked")
+    capacity.live = capacity.limit
+
+    phases = [
+        _phase(DATA, "succeeded", 100),
+        _phase(INDICATORS, "running", 200),
+        _phase(REPORT, "pending", 300),
+    ]
+
+    assert engine.capacity_block_reason(phases) is None
+    assert capacity.asked == []
+
+
+def test_capacity_block_reason_asks_about_the_next_phase(
+    plane: SqliteControlPlane, capacity: _Capacity, launcher: _Launcher
+) -> None:
+    engine = _engine_with(plane, capacity, launcher, lambda: "full")
+    capacity.live = capacity.limit
+
+    phases = [
+        _phase(DATA, "succeeded", 100),
+        _phase(REPORT, "pending", 300),
+        _phase(INDICATORS, "pending", 200),
+    ]
+
+    assert engine.capacity_block_reason(phases) == "full"
+    assert capacity.asked == [INDICATORS]
+
+
+def test_production_admission_never_holds_the_report_phase(tmp_path: Path) -> None:
+    """The report renders in the API process and spends no worker slot, so a
+    box full of other projects' workers must not queue it. Built through
+    ``build_app`` so the check covers the wiring, not a stand-in."""
+    from ghsci.api import build_app
+    from ghsci.settings.deployment import DeploymentConfig
+
+    app = build_app(
+        DeploymentConfig.model_validate(
+            {
+                "executor": {"max_concurrent_applies": 1},
+                "storage": {
+                    "data_dir": str(tmp_path),
+                    "uploads_dir": str(tmp_path / "u"),
+                },
+            }
+        )
+    )
+    # Another project's apply worker holds the only slot.
+    app.state.worker_supervisor._spawning = 1  # noqa: SLF001
+    engine = app.state.workflow_engine
+
+    assert engine.capacity_block_reason([_phase(REPORT, "pending", 300)]) is None
+    assert engine.capacity_block_reason([_phase(DATA, "pending", 100)]) is not None
 
 
 def test_capacity_block_reason_reports_the_live_condition(
@@ -382,7 +471,7 @@ def test_capacity_block_reason_reports_the_live_condition(
     )
     capacity.live = capacity.limit
 
-    assert engine.capacity_block_reason() == (
+    assert engine.capacity_block_reason([_phase(DATA, "pending", 100)]) == (
         "not enough free disk: 23.1 GB free, worker needs 40.0 GB"
     )
 
@@ -399,7 +488,10 @@ def test_capacity_block_reason_survives_a_broken_reason_provider(
     engine = _engine_with(plane, capacity, launcher, boom)
     capacity.live = capacity.limit
 
-    assert engine.capacity_block_reason() == "capacity unavailable (reason unavailable)"
+    assert (
+        engine.capacity_block_reason([_phase(DATA, "pending", 100)])
+        == "capacity unavailable (reason unavailable)"
+    )
 
 
 def test_capacity_block_reason_without_a_provider_still_names_the_ceiling(
@@ -410,4 +502,7 @@ def test_capacity_block_reason_without_a_provider_still_names_the_ceiling(
     engine = _engine_with(plane, capacity, launcher, None)
     capacity.live = capacity.limit
 
-    assert engine.capacity_block_reason() == "the apply concurrency ceiling is reached"
+    assert (
+        engine.capacity_block_reason([_phase(DATA, "pending", 100)])
+        == "the apply concurrency ceiling is reached"
+    )

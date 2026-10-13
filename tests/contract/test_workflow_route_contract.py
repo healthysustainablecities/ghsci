@@ -569,7 +569,7 @@ def test_workflow_state_says_why_a_queued_phase_cannot_start(
     """
     _post(client, project)
     app.state.workflow_engine = SimpleNamespace(
-        capacity_block_reason=lambda: (
+        capacity_block_reason=lambda _phases: (
             "not enough free disk for an apply worker: 23.1 GB free"
         )
     )
@@ -597,7 +597,7 @@ def test_a_terminal_workflow_never_reports_waiting(
         workflow_id, status="cancelled", completed_at=datetime.now(UTC)
     )
     app.state.workflow_engine = SimpleNamespace(
-        capacity_block_reason=lambda: "should not be asked"
+        capacity_block_reason=lambda _phases: "should not be asked"
     )
 
     state = client.get(f"/api/v1/projects/{project}/workflow-state").json()
