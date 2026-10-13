@@ -335,5 +335,7 @@
 	"download_note": "One file per layer. CSV lists indicator values by grid cell; input layers are always GeoJSON.",
 	"city_summary_public_transport": "Public transport",
 	"city_summary_timetable_needed": "Timetabled stops and service frequency need a timetable feed (GTFS).",
-	"city_summary_timetable_add": "Add a timetable feed"
+	"city_summary_timetable_add": "Add a timetable feed",
+	"country_code": "Country code",
+	"country_code_set": "Country code: {country}"
 }

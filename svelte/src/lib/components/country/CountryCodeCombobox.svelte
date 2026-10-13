@@ -2,6 +2,7 @@
 	import { Check, ChevronsUpDown, Search } from '@lucide/svelte';
 	import * as Command from '#lib/components/ui/command/index.js';
 	import * as Popover from '#lib/components/ui/popover/index.js';
+	import * as m from '#lib/paraglide/messages.js';
 	import { cn, compareText } from '#lib/utils.js';
 
 	export type CountryOption = {
@@ -34,6 +35,14 @@
 	const sortedCountries = $derived([...countries].sort((a, b) => compareText(a.name, b.name)));
 	const selectedCountry = $derived(
 		sortedCountries.find((country) => country.code.toUpperCase() === normalizedValue)
+	);
+	// The name replaces the button's text, so it carries the value too.
+	const name = $derived(
+		selectedCountry
+			? m.country_code_set({ country: `${selectedCountry.name} (${selectedCountry.code})` })
+			: normalizedValue
+				? m.country_code_set({ country: normalizedValue })
+				: m.country_code()
 	);
 	const filteredCountries = $derived(
 		sortedCountries
@@ -74,7 +83,7 @@
 	<Popover.Trigger
 		{id}
 		aria-describedby={describedBy}
-		aria-label="Country code"
+		aria-label={name}
 		data-slot="country-code-combobox"
 		class={cn(
 			'border-input bg-background hover:bg-accent focus-visible:border-ring focus-visible:ring-ring dark:bg-input/30 flex h-8 w-full min-w-0 items-center justify-between gap-2 rounded-lg border px-2.5 py-1 text-left text-sm outline-none transition-colors focus-visible:ring-2 disabled:pointer-events-none disabled:opacity-50',
