@@ -102,7 +102,11 @@ from ghsci.auth.totp import TotpService
 from ghsci.caching import get_cache
 from ghsci.diagnostics import FailureEnvelopeFactory
 from ghsci.editions import load_edition_overlay
-from ghsci.launch.run_launcher import LocalRunLauncher, build_run_launcher
+from ghsci.launch.run_launcher import (
+    LocalRunLauncher,
+    build_run_launcher,
+    should_use_worker,
+)
 from ghsci.observability import configure_logging
 from ghsci.orchestration import (
     InMemoryLineageEmitter,
@@ -1258,7 +1262,12 @@ def build_app(
         boot_id=app.state.process_boot_id,
         outputs=control_plane.phase_output,
         publish=_publish_phase,
-        admit=admission.available,
+        # Only a phase that spawns an apply worker spends a slot; the report
+        # phase runs here and never waits on other projects' workers.
+        admit=lambda phase_key: (
+            not should_use_worker(deployment, run_kind=phase_key)
+            or admission.available()
+        ),
         admit_reason=admission.reason,
     )
 

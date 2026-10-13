@@ -51,6 +51,7 @@ from ghsci.storage.interfaces.workflow import (
     ActiveWorkflowExistsError,
     DuplicateIdempotencyKeyError,
     Freshness,
+    PhaseRunRow,
     TaskDownload,
     WorkflowScope,
 )
@@ -213,21 +214,17 @@ def _control_plane(request: Request) -> Any:
 
 
 def _capacity_wait_reason(
-    engine: Any, workflow_status: str, phases: list[PhaseSummary]
+    engine: Any, workflow_status: str, phases: list[PhaseRunRow]
 ) -> str | None:
-    """Why a queued phase cannot start, for a workflow that has one.
+    """Why the workflow's next phase cannot start, if capacity is what holds it.
 
-    Guarded twice before asking the engine, because this rides the app's most
-    frequent poll and the answer costs a memory probe and a statvfs: a settled
-    workflow has nothing waiting, and neither does one whose phases are all
-    running or done. A cancelled workflow can still own `pending` rows, which
-    is why the status check is not just an optimisation.
+    The engine decides which phase is next and probes the box (a memory probe
+    and a statvfs) only for that one. A cancelled workflow can still own
+    `pending` rows, which is why the status check comes first.
     """
     if engine is None or workflow_status in TERMINAL_WORKFLOW_STATUSES:
         return None
-    if not any(phase.status in ("pending", "blocked") for phase in phases):
-        return None
-    reason: str | None = engine.capacity_block_reason()
+    reason: str | None = engine.capacity_block_reason(phases)
     return reason
 
 
@@ -339,7 +336,7 @@ def _workflow_state_response(
         scope=workflow.scope,
         target_phase=workflow.target_phase,
         error=workflow.error,
-        waiting_reason=_capacity_wait_reason(engine, workflow.status, phases),
+        waiting_reason=_capacity_wait_reason(engine, workflow.status, rows),
         phases=phases,
     )
 

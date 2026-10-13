@@ -50,6 +50,11 @@ _log = logging.getLogger("ghsci.workflow.engine")
 # without stopping it (ADR D6: there is no partial_success to reason about).
 _UNLOCKS_DOWNSTREAM = frozenset({"succeeded"})
 _PASSED_OVER = frozenset({"skipped", "unavailable"})
+# A phase in one of these holds the workflow: nothing after it is chosen until
+# it settles. Shared by `_advance_claimed` and `capacity_block_reason` so the
+# browser is told a phase is waiting for capacity only when the engine would
+# actually be trying to start it.
+_IN_FLIGHT = frozenset({"ready", "running", "cancelling"})
 
 # Relaunches of one durably-ready phase before it is failed as unexecutable.
 # Durable (phase_runs.relaunch_attempts): a crash-looping deployment must not
@@ -107,18 +112,20 @@ PhaseLauncherFn = Callable[[LaunchRequest], None]
 # which means opening project databases — something the engine has no business
 # knowing how to do.
 PhasePublishFn = Callable[[WorkflowRunRow, PhaseRunRow], None]
-# Whether the box has capacity for another executor right now
-# (``executor.max_concurrent_applies``). Consulted BEFORE a phase is promoted
-# to ``ready``, so a declined phase stays ``pending`` and is retried by the
-# reconciliation sweep — queued, not failed, and no thread parked waiting.
-AdmitPhaseFn = Callable[[], bool]
+# Whether the box can start this phase (by key) right now
+# (``executor.max_concurrent_applies``). Per phase because only phases that
+# spawn an apply worker spend a slot: the report phase runs in the API process
+# and must not queue behind other projects' workers. Consulted BEFORE a phase
+# is promoted to ``ready``, so a declined phase stays ``pending`` and is retried
+# by the reconciliation sweep — queued, not failed, and no thread parked waiting.
+AdmitPhaseFn = Callable[[str], bool]
 # Why the box declined, in words a person can act on ("3.2 GB free, each apply
 # worker is budgeted 40.0 GB"). Consulted ONLY when ``admit`` says no, so the
 # cost of composing it never lands on the admitting path.
 AdmitReasonFn = Callable[[], str]
 
 
-def _always_admit() -> bool:
+def _always_admit(_phase_key: str) -> bool:
     return True
 
 
@@ -229,7 +236,7 @@ class WorkflowExecutionEngine:
             if len(ready) != 1:
                 return False
             phase = ready[0]
-            if not self._admit():
+            if not self._admit(phase.phase_key):
                 # At the ceiling. Checked before the attempt counter is
                 # incremented, so a phase waiting for capacity does not spend
                 # its three durable relaunches queueing.
@@ -300,7 +307,7 @@ class WorkflowExecutionEngine:
 
         # Something is still running: nothing to decide. Its completion will
         # call back here.
-        if any(p.status in ("ready", "running", "cancelling") for p in phases):
+        if any(p.status in _IN_FLIGHT for p in phases):
             return
 
         # Before anything downstream is chosen — and before a cancellation is
@@ -582,8 +589,14 @@ class WorkflowExecutionEngine:
         except Exception:  # noqa: BLE001 - a broken reason must not break waiting
             return "capacity unavailable (reason unavailable)"
 
-    def capacity_block_reason(self) -> str | None:
-        """Why a phase cannot start right now, or ``None`` if one could.
+    def capacity_block_reason(self, phases: list[PhaseRunRow]) -> str | None:
+        """Why this workflow's next phase cannot start right now, or ``None``.
+
+        Asks only about the phase the engine would start next, and only when
+        nothing is in flight. A phase queued behind a running one is waiting
+        its turn, not for capacity: asking about the box there told a user
+        whose indicators were running that their report was "waiting for
+        capacity" whenever another project held the other worker slot.
 
         Recomputed rather than read back from the last ``phase_deferred``
         warning: the warning records why a phase was refused when the sweep
@@ -592,7 +605,10 @@ class WorkflowExecutionEngine:
         another apply is running are the same row in the timeline, and only
         the first is the user's to fix.
         """
-        if self._admit():
+        if any(p.status in _IN_FLIGHT for p in phases):
+            return None
+        nxt = self._next_pending_phase(phases)
+        if nxt is None or self._admit(nxt.phase_key):
             return None
         return self._resolve_admit_reason()
 
@@ -638,7 +654,7 @@ class WorkflowExecutionEngine:
             self._advance_claimed(workflow.id)
             return
 
-        if not self._admit():
+        if not self._admit(phase.phase_key):
             # The box cannot carry another apply worker. Leave the phase
             # exactly as it is — pending, workflow status untouched — and let
             # the reconciliation sweep promote it when a slot frees.
