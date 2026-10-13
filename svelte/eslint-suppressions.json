@@ -124,11 +124,6 @@
       "count": 1
     }
   },
-  "src/lib/components/region/RegionFacts.svelte": {
-    "ghsci/no-raw-text": {
-      "count": 1
-    }
-  },
   "src/lib/components/widgets/MapPreview.svelte": {
     "ghsci/no-raw-text": {
       "count": 1
@@ -192,16 +187,6 @@
   "src/routes/projects/[project_id]/data/+page.svelte": {
     "ghsci/no-raw-text": {
       "count": 28
-    }
-  },
-  "src/routes/projects/[project_id]/settings/config/+page.svelte": {
-    "ghsci/no-raw-text": {
-      "count": 5
-    }
-  },
-  "src/routes/projects/[project_id]/settings/maintenance/+page.svelte": {
-    "ghsci/no-raw-text": {
-      "count": 29
     }
   }
 }

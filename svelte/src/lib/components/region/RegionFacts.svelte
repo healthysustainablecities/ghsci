@@ -111,7 +111,9 @@
 			{/if}
 			{#if osmType && osmId != null}
 				<dt class="text-muted-foreground col-span-2">{m.region_facts_pin()}</dt>
-				<dd class="col-span-2 -mt-1 font-mono text-xs">OSM {osmType}/{osmId}</dd>
+				<dd class="col-span-2 -mt-1 font-mono text-xs">
+					{m.region_facts_osm_ref({ type: osmType, id: String(osmId) })}
+				</dd>
 			{/if}
 			<dt class="text-muted-foreground">{m.region_facts_kind()}</dt>
 			<dd>{kindLabel}</dd>

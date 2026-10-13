@@ -15,6 +15,7 @@
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import { toast } from 'svelte-sonner';
 	import { useQueryClient } from '@tanstack/svelte-query';
+	import * as m from '#lib/paraglide/messages.js';
 
 	const queryClient = useQueryClient();
 
@@ -78,57 +79,54 @@
 
 	function deleteProjectResults() {
 		const id = projectStore.id;
-		const name = projectStore.config?.name || 'this project';
+		const name = projectStore.config?.name || m.maintenance_this_project();
 		if (!id) return;
 		ask({
-			title: `Delete indicator results for “${name}”?`,
-			description:
-				'Removes all computed indicator results for this project, keeping its ingested data and configuration. Recompute them from the Indicators page. This cannot be undone.',
-			confirmLabel: 'Delete results',
+			title: m.maintenance_results_confirm_title({ name }),
+			description: m.maintenance_results_confirm_description(),
+			confirmLabel: m.maintenance_results_confirm(),
 			run: async () => {
 				const { error } = await api.DELETE('/api/v1/projects/{project_id}/indicator-results', {
 					params: { path: { project_id: id } }
 				});
-				if (error) throw new Error(problemMessage(error, 'Could not delete indicator results.'));
+				if (error) throw new Error(problemMessage(error, m.maintenance_results_failed()));
 				await queryClient.invalidateQueries({ queryKey: queryKeys.projectIndicators(id) });
 				await queryClient.invalidateQueries({ queryKey: queryKeys.layers(id) });
-				notice = `Indicator results for “${name}” deleted — recompute from the Indicators page.`;
+				notice = m.maintenance_results_deleted({ name });
 			}
 		});
 	}
 
 	function resetProject() {
 		const id = projectStore.id;
-		const name = projectStore.config?.name || 'this project';
+		const name = projectStore.config?.name || m.maintenance_this_project();
 		if (!id) return;
 		ask({
-			title: `Reset data for “${name}”?`,
-			description:
-				'Wipes this project’s ingested features, observations, indicator results, run history and derived artifacts — but keeps its configuration. Re-apply to rebuild it from scratch. This cannot be undone.',
-			confirmLabel: 'Reset project data',
+			title: m.maintenance_reset_confirm_title({ name }),
+			description: m.maintenance_reset_confirm_description(),
+			confirmLabel: m.maintenance_reset_confirm(),
 			requireText: name,
 			run: async () => {
 				const { error } = await api.POST('/api/v1/projects/{project_id}/reset', {
 					params: { path: { project_id: id } }
 				});
-				if (error) throw new Error(problemMessage(error, 'Could not reset the project.'));
+				if (error) throw new Error(problemMessage(error, m.maintenance_reset_failed()));
 				await queryClient.invalidateQueries({ queryKey: queryKeys.projects() });
 				await queryClient.invalidateQueries({ queryKey: queryKeys.projectIndicators(id) });
 				await queryClient.invalidateQueries({ queryKey: queryKeys.layers(id) });
-				notice = `“${name}” data reset — run the analysis again to rebuild.`;
+				notice = m.maintenance_reset_done({ name });
 			}
 		});
 	}
 
 	function deleteProject() {
 		const id = projectStore.id;
-		const name = projectStore.config?.name || 'this project';
+		const name = projectStore.config?.name || m.maintenance_this_project();
 		if (!id) return;
 		ask({
-			title: `Delete project “${name}”?`,
-			description:
-				'Permanently deletes this project — its configuration, ingested data, indicator results and derived artifacts. (Built-in examples are protected.) This cannot be undone.',
-			confirmLabel: 'Delete project',
+			title: m.maintenance_delete_confirm_title({ name }),
+			description: m.maintenance_delete_confirm_description(),
+			confirmLabel: m.maintenance_delete_confirm(),
 			requireText: name,
 			run: async () => {
 				await deleteProjectAndReconcile(id, name, queryClient);
@@ -137,7 +135,7 @@
 				// re-opens this id and open()'s 404 path seeds AND SAVES a draft —
 				// resurrecting the row we just deleted. Toast, not `notice`: the page
 				// unmounts.
-				toast.success(`Project “${name}” deleted.`);
+				toast.success(m.maintenance_deleted({ name }));
 				await goto('/');
 			}
 		});
@@ -153,7 +151,7 @@
 		});
 		integrityLoading = false;
 		if (error) {
-			pageError = problemMessage(error, 'Could not audit curated integrity.');
+			pageError = problemMessage(error, m.maintenance_integrity_failed());
 			return;
 		}
 		integrity = data ?? null;
@@ -163,32 +161,31 @@
 		const id = projectStore.id;
 		if (!id) return;
 		ask({
-			title: 'Repair curated integrity?',
-			description:
-				'Retires observation and relationship rows that point at retired features. This does NOT rebuild choropleth coverage gaps — re-apply the project to regenerate authoritative values. This cannot be undone.',
-			confirmLabel: 'Repair',
+			title: m.maintenance_repair_confirm_title(),
+			description: m.maintenance_repair_confirm_description(),
+			confirmLabel: m.maintenance_repair_confirm(),
 			run: async () => {
 				const { data, error } = await api.POST(
 					'/api/v1/projects/{project_id}/curated-integrity/repair',
 					{ params: { path: { project_id: id } } }
 				);
-				if (error) throw new Error(problemMessage(error, 'Could not repair curated integrity.'));
+				if (error) throw new Error(problemMessage(error, m.maintenance_repair_failed()));
 				integrity = data ?? null;
 				await queryClient.invalidateQueries({ queryKey: queryKeys.layers(id) });
 				await queryClient.invalidateQueries({ queryKey: queryKeys.projectIndicators(id) });
-				notice = 'Curated integrity repaired.';
+				notice = m.maintenance_repaired();
 			}
 		});
 	}
 </script>
 
 <svelte:head>
-	<title>Maintenance — GHSCI</title>
+	<title>{m.maintenance_page_title()}</title>
 </svelte:head>
 
 <ConfigSection
-	title="Maintenance"
-	description="Check, reset or delete this project's data."
+	title={m.settings_section_maintenance()}
+	description={m.maintenance_description()}
 	error={pageError}
 >
 	<div class="space-y-6 max-w-2xl">
@@ -203,7 +200,7 @@
 		<!-- Curated integrity -->
 		<div class="bg-card text-card-foreground space-y-4 rounded-xl border p-6 shadow-sm">
 			<div class="flex items-center justify-between">
-				<h3 class="text-md font-bold tracking-tight">Curated integrity</h3>
+				<h3 class="text-md font-bold tracking-tight">{m.maintenance_integrity()}</h3>
 				<Button
 					variant="outline"
 					size="sm"
@@ -213,33 +210,37 @@
 					{#if integrityLoading}<Spinner class="size-4" aria-hidden="true" />{:else}<RefreshCw
 							class="size-4"
 						/>{/if}
-					Check
+					{m.maintenance_check()}
 				</Button>
 			</div>
 			{#if !projectStore.id}
-				<p class="text-muted-foreground text-sm">Open a project to audit its curated data.</p>
+				<p class="text-muted-foreground text-sm">{m.maintenance_open_project_audit()}</p>
 			{:else if integrity}
 				<dl class="divide-border divide-y text-sm">
 					<div class="flex items-center justify-between py-2">
-						<dt class="text-muted-foreground">Observations on retired features</dt>
+						<dt class="text-muted-foreground">{m.maintenance_retired_observations()}</dt>
 						<dd class="font-mono">{integrity.current_observations_on_retired_features}</dd>
 					</div>
 					<div class="flex items-center justify-between py-2">
-						<dt class="text-muted-foreground">Relationships with retired endpoints</dt>
+						<dt class="text-muted-foreground">{m.maintenance_retired_relationships()}</dt>
 						<dd class="font-mono">{integrity.current_relationships_with_retired_endpoints}</dd>
 					</div>
 				</dl>
 				{#if coverageIssues.length > 0}
 					<div class="space-y-1">
-						<p class="text-sm font-medium">Coverage gaps (advisory)</p>
+						<p class="text-sm font-medium">{m.maintenance_coverage_gaps()}</p>
 						<p class="text-muted-foreground text-xs">
-							These require a rebuild (re-apply the project) — Repair does not fix them.
+							{m.maintenance_coverage_hint()}
 						</p>
 						<ul class="text-muted-foreground list-disc pl-5 text-xs">
 							{#each coverageIssues as c (c.type_slug + c.attribute_key)}
 								<li>
-									{c.type_slug} · {c.attribute_key}: {c.features_missing_current_value}/{c.current_features}
-									missing
+									{m.maintenance_coverage_item({
+										type: c.type_slug,
+										attribute: c.attribute_key,
+										missing: String(c.features_missing_current_value),
+										total: String(c.current_features)
+									})}
 								</li>
 							{/each}
 						</ul>
@@ -247,14 +248,15 @@
 				{/if}
 				{#if repairableCount > 0}
 					<Button variant="destructive" size="sm" onclick={repairIntegrity} disabled={busy}>
-						<Trash2 class="size-4" /> Repair {repairableCount} row{repairableCount === 1 ? '' : 's'}
+						<Trash2 class="size-4" />
+						{m.maintenance_repair_rows({ count: repairableCount })}
 					</Button>
 				{:else}
-					<p class="text-muted-foreground/70 text-xs italic">No repairable issues found.</p>
+					<p class="text-muted-foreground/70 text-xs italic">{m.maintenance_no_repairable()}</p>
 				{/if}
 			{:else}
 				<p class="text-muted-foreground text-sm">
-					Run a check to audit retired-feature rows and choropleth coverage.
+					{m.maintenance_run_check()}
 				</p>
 			{/if}
 		</div>
@@ -264,21 +266,22 @@
 			<h3
 				class="text-destructive text-md font-bold tracking-tight border-b border-destructive/30 pb-2"
 			>
-				Danger zone
+				{m.maintenance_danger_zone()}
 			</h3>
 
 			<!-- Current project -->
 			<div class="flex items-start justify-between gap-4">
 				<div class="space-y-1">
-					<p class="text-sm font-medium">Delete this project’s indicator results</p>
+					<p class="text-sm font-medium">{m.maintenance_results_title()}</p>
 					<p class="text-muted-foreground text-xs">
 						{#if !projectStore.id}
-							Open a project first.
+							{m.maintenance_open_project_first()}
 						{:else if !hasProjectResults}
-							No computed indicator results to delete.
+							{m.maintenance_no_results()}
 						{:else}
-							Removes computed results for “{projectStore.config?.name || 'this project'}”. Keeps
-							ingested data — recompute from the Indicators page.
+							{m.maintenance_results_hint({
+								name: projectStore.config?.name || m.maintenance_this_project()
+							})}
 						{/if}
 					</p>
 				</div>
@@ -293,15 +296,16 @@
 			</div>
 			<div class="flex items-start justify-between gap-4">
 				<div class="space-y-1">
-					<p class="text-sm font-medium">Reset current project’s data</p>
+					<p class="text-sm font-medium">{m.maintenance_reset_title()}</p>
 					<p class="text-muted-foreground text-xs">
 						{#if !projectStore.id}
-							Open a project first to reset its data.
+							{m.maintenance_open_project_reset()}
 						{:else if !hasProjectData}
-							Nothing built yet — nothing to reset.
+							{m.maintenance_nothing_built()}
 						{:else}
-							Wipes “{projectStore.config?.name || 'this project'}”’s ingested data but keeps its
-							configuration. Re-apply to rebuild.
+							{m.maintenance_reset_hint({
+								name: projectStore.config?.name || m.maintenance_this_project()
+							})}
 						{/if}
 					</p>
 				</div>
@@ -316,13 +320,14 @@
 			</div>
 			<div class="flex items-start justify-between gap-4">
 				<div class="space-y-1">
-					<p class="text-sm font-medium">Delete this project</p>
+					<p class="text-sm font-medium">{m.maintenance_delete_title()}</p>
 					<p class="text-muted-foreground text-xs">
 						{#if !projectStore.id}
-							Open a project first to delete it.
+							{m.maintenance_open_project_delete()}
 						{:else}
-							Permanently removes “{projectStore.config?.name || 'this project'}” entirely — its
-							configuration, data and results. Built-in examples are protected.
+							{m.maintenance_delete_hint({
+								name: projectStore.config?.name || m.maintenance_this_project()
+							})}
 						{/if}
 					</p>
 				</div>
