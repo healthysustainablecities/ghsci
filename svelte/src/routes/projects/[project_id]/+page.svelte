@@ -21,7 +21,6 @@
 	import { projectPath, settingsHref } from '#lib/nav/paths.js';
 	import { projectSectionHref } from '#lib/nav/sections.js';
 	import { ONBOARDING_STEPS, stepDone, stepHref } from '#lib/onboarding/manifest.js';
-	import * as m from '#lib/paraglide/messages.js';
 	import { regionPreviewable } from '#lib/region/previewable.js';
 	import { getProjectReadiness } from '#lib/settings/readiness.js';
 	import { projectStore } from '#lib/stores/project.svelte.js';
@@ -184,14 +183,12 @@
 
 	// --- setup steps (branch a) ----------------------------------------------
 
-	const t = (k: keyof typeof m) => (m[k] as () => string)();
-
 	const setupSteps = $derived.by<SetupStep[]>(() => {
 		const nextId = ONBOARDING_STEPS.find((step) => !stepDone(readiness, step.id))?.id;
 		return ONBOARDING_STEPS.map((step) => ({
 			id: step.id,
-			label: t(step.labelKey),
-			desc: t(step.descKey),
+			label: step.label(),
+			desc: step.desc(),
 			href: projectPath(projectStore.id, stepHref(readiness, step.id)),
 			done: stepDone(readiness, step.id),
 			next: step.id === nextId
