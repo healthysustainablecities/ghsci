@@ -11,6 +11,8 @@
 	// fixed number column, the bar), else the bar goes under the name.
 	import IndicatorAbout from '#lib/components/indicators/IndicatorAbout.svelte';
 	import { topicIcon } from '#lib/components/indicators/families.js';
+	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
+	import { conditionDotClass, conditionTextClass } from '#lib/components/ui/status-pill/index.js';
 	import * as m from '#lib/paraglide/messages.js';
 	import { cn, formatDate, formatNumber } from '#lib/utils.js';
 	import type { CitySection, CityTile } from './citySummary.js';
@@ -18,12 +20,17 @@
 	let {
 		sections,
 		computedAt = null,
-		timetableHref = null
+		timetableHref = null,
+		run = null
 	}: {
 		sections: CitySection[];
 		computedAt?: string | null;
 		/** Set when the project has no timetable feed: where to add one. */
 		timetableHref?: string | null;
+		/** A run in progress. `preparing`: the server cannot read the results while
+		 *  data preparation rebuilds them, so the boxes hold their place. `updating`:
+		 *  these are the previous results, until the run publishes new ones. */
+		run?: 'preparing' | 'updating' | null;
 	} = $props();
 
 	// Shares to a tenth, always shown ("98.0%" beside "87.9%"); other figures by
@@ -64,11 +71,44 @@
 					{m.city_summary_median()}
 				</span>
 			{/if}
-			{#if computedAt}
+			{#if computedAt && run !== 'preparing'}
 				<span>{m.city_summary_computed({ date: formatDate(computedAt) })}</span>
+			{/if}
+			{#if run}
+				<span class={cn('flex items-center gap-1.5 font-medium', conditionTextClass('busy'))}>
+					<span class={cn('size-2 rounded-full', conditionDotClass('busy'))} aria-hidden="true"
+					></span>
+					{run === 'preparing' ? m.city_summary_preparing() : m.city_summary_updating()}
+				</span>
 			{/if}
 		</div>
 	</div>
+
+	{#if run === 'preparing' && !sections.length}
+		<p class="bg-card text-muted-foreground rounded-xl border px-3 py-2.5 text-sm">
+			{m.city_summary_comes_back()}
+		</p>
+		<!-- Placeholder boxes in the real boxes' frame, so the page keeps its shape
+			 until the results return. -->
+		<div class="columns-1 gap-4 @4xl:columns-2" aria-hidden="true">
+			{#each [4, 2, 3, 2] as rows, index (index)}
+				<div class="bg-card mb-4 break-inside-avoid rounded-2xl border px-5 pt-4 pb-2 shadow-sm">
+					<Skeleton class="h-4 w-44" />
+					<div class="mt-1">
+						{#each { length: rows }, row (row)}
+							<div
+								class="grid min-h-11 grid-cols-[minmax(0,1fr)_4.5rem_35%] items-center gap-x-4 border-t first:border-t-0"
+							>
+								<Skeleton class="h-3 w-3/4" />
+								<Skeleton class="h-3 w-11 justify-self-end" />
+								<Skeleton class="h-2 rounded-full" />
+							</div>
+						{/each}
+					</div>
+				</div>
+			{/each}
+		</div>
+	{/if}
 
 	<!-- Columns, not a grid: boxes of different heights stack without the gaps a
 		 row-aligned grid leaves beside a short one. -->
