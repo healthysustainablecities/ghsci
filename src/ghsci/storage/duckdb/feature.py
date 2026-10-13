@@ -58,6 +58,7 @@ from ghsci.storage.interfaces.feature import (
     GridPyramidBuild,
     PointFeatures,
     SpatialFeature,
+    TileIndicator,
 )
 from ghsci.storage.interfaces.scenario import ScenarioRepository
 from ghsci.storage.row_mapping import feature_row
@@ -886,6 +887,7 @@ class DuckdbFeatureRepository:
         simplify_tolerance_m: float | None = None,
         include_observation: str | None = None,
         pyramid_key: str | None = None,
+        indicator: TileIndicator | None = None,
     ) -> bytes | None:
         """One MVT for a ``(z, x, y)`` slippy tile, or ``None`` for an empty tile.
 
@@ -904,6 +906,7 @@ class DuckdbFeatureRepository:
             simplify_tolerance_m=simplify_tolerance_m,
             include_observation=include_observation,
             pyramid_key=pyramid_key,
+            indicator=indicator,
         )
 
     def grid_pyramid_exists(self, *, pyramid_key: str) -> bool:

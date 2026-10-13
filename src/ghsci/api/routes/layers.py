@@ -26,6 +26,8 @@ from starlette.responses import FileResponse
 from ghsci.api.analysis_state import AnalysisStateService, AnalysisStatus
 from ghsci.api.dependencies import get_db_gate
 from ghsci.api.errors import (
+    GridPyramidUnavailableError,
+    IndicatorTileRequestError,
     PipelineRunningError,
     SupersededGenerationError,
     TileUnavailableError,
@@ -61,8 +63,9 @@ from ghsci.spatial.pmtiles import (
     published_archives,
 )
 from ghsci.storage.errors import NotFoundError, TileReadTimeout
-from ghsci.storage.ids import ProjectId, ScenarioId
+from ghsci.storage.ids import IndicatorResultSetId, ProjectId, ScenarioId
 from ghsci.storage.interfaces.backend import GlobalBackend
+from ghsci.storage.interfaces.feature import TileIndicator
 
 router = APIRouter(prefix="/api/v1/projects", tags=["layers"])
 
@@ -460,6 +463,7 @@ def _tile_cache_key(
     z: int,
     x: int,
     y: int,
+    indicator: UUID | None = None,
 ) -> str:
     """Fixed-size cache key for one immutable baseline build tile.
 
@@ -467,7 +471,12 @@ def _tile_cache_key(
     be minted from a version that has been validated, or an arbitrary ``?v=``
     would mint an arbitrary key and churn the cache at will.
     """
-    identity = f"mvt-v1:{project_id}:{generation.version}:{type_slug}:{z}:{x}:{y}"
+    # A result set never changes its values, so its id makes the key exact:
+    # the generation alone does not move when indicators are recomputed.
+    identity = (
+        f"mvt-v2:{project_id}:{generation.version}:{type_slug}:{z}:{x}:{y}"
+        f":{indicator or '-'}"
+    )
     return hashlib.sha256(identity.encode()).hexdigest()
 
 
@@ -587,6 +596,31 @@ async def _require_current_generation(
     await get_db_gate(request).run(_check, label="layers:tile-version")
 
 
+def _tile_indicator(project_backend: Any, result_set_id: UUID) -> TileIndicator:
+    """The result set a tile is asked to carry, checked as ``/values`` checks
+    it: it must be this project's (404 otherwise), of the grid's grain, and
+    finished. Its slug names the attribute; its aggregation method decides
+    whether an overview block weighs members by population, as the bake does."""
+    rs = project_backend.indicator_result.get_result_set(
+        IndicatorResultSetId(result_set_id)
+    )
+    definition = project_backend.indicator_catalog.get(rs.indicator_slug)
+    if definition.result_grain != "grid_cell":
+        raise IndicatorTileRequestError(
+            f"{rs.indicator_slug} is a {definition.result_grain} indicator, "
+            "not a grid_cell one"
+        )
+    if rs.status != "succeeded":
+        raise IndicatorTileRequestError(
+            f"result set {result_set_id} is {rs.status}, not succeeded"
+        )
+    return TileIndicator(
+        result_set_id=IndicatorResultSetId(result_set_id),
+        slug=rs.indicator_slug,
+        weighted=definition.aggregation_method == "weighted_mean",
+    )
+
+
 @router.get(
     "/{project_id}/tiles/{type_slug}/{z}/{x}/{y}.mvt",
     status_code=status.HTTP_200_OK,
@@ -600,11 +634,22 @@ async def get_layer_tile(
     request: Request,
     scenario_id: Annotated[UUID | None, Query()] = None,
     version: Annotated[str | None, Query(alias="v", max_length=128)] = None,
+    indicator: Annotated[
+        UUID | None,
+        Query(
+            description="An indicator result set whose values the grid tile carries, "
+            "as an attribute named by its slug — the name the baked archive uses."
+        ),
+    ] = None,
 ) -> Response:
     if type_slug not in LAYER_REGISTRY:
         raise NotFoundError(
             f"unknown layer {type_slug!r}",
             context={"type_slug": type_slug, "project_id": str(project_id)},
+        )
+    if indicator is not None and (type_slug != "grid_cell" or scenario_id is not None):
+        raise IndicatorTileRequestError(
+            "indicator values ride the baseline grid_cell tiles only",
         )
     # A versioned request is a claim about WHICH build's bytes are wanted, answered
     # with a year of immutability. Parse it before anything else — a malformed
@@ -628,6 +673,7 @@ async def get_layer_tile(
             z=z,
             x=x,
             y=y,
+            indicator=indicator,
         )
         # A HIT is bytes generated earlier under a version that passed validation
         # then — its own version — so serving it needs no revalidation. Only the
@@ -665,7 +711,20 @@ async def get_layer_tile(
     def _read() -> tuple[bytes | None, float]:
         started = time.perf_counter()
         project_backend = open_project_backend_or_404(request, project_id)
-        pyramid_key = current_grid_pyramid(project_backend) if pyramid_read else None
+        tile_indicator = (
+            _tile_indicator(project_backend, indicator)
+            if indicator is not None
+            else None
+        )
+        pyramid_key = (
+            current_grid_pyramid(project_backend)
+            if pyramid_read or tile_indicator is not None
+            else None
+        )
+        if tile_indicator is not None and pyramid_key is None:
+            raise GridPyramidUnavailableError(
+                "the current grid has no stored block pyramid yet"
+            )
         tile = project_backend.feature.read_layer_tile(
             type_slug=type_slug,
             z=z,
@@ -675,6 +734,7 @@ async def get_layer_tile(
             simplify_tolerance_m=simplify_tolerance_m,
             include_observation=choropleth_attr,
             pyramid_key=pyramid_key,
+            indicator=tile_indicator,
         )
         elapsed_ms = (time.perf_counter() - started) * 1000
         return (bytes(tile) if tile is not None else None), elapsed_ms

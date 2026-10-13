@@ -186,13 +186,8 @@ def test_a_tile_read_past_its_timeout_raises_and_the_next_read_succeeds(
     assert row is not None and row[0] == "0"
 
 
-def test_a_pyramid_overview_tile_reads_its_blocks_through_an_index(rig: Any) -> None:
-    """An overview tile over a stored pyramid reads its blocks by the tile's
-    envelope; a sequential scan of `grid_block` would make every overview tile
-    cost the whole pyramid."""
-    from ghsci.spatial.grid_pyramid import current_grid_pyramid, ensure_grid_pyramid
-
-    backend, pid = rig
+def _seed_dense_grid(backend: Any, pid: Any) -> Any:
+    """The rig's project with `_DENSE` current grid cells; returns its handle."""
     handle = backend.open_project_backend(pid)
     source = handle.source_catalog.register_or_get_source(
         slot_name="grid",
@@ -221,6 +216,17 @@ def test_a_pyramid_overview_tile_reads_its_blocks_through_an_index(rig: Any) -> 
             for i in range(_DENSE)
         ]
     )
+    return handle
+
+
+def test_a_pyramid_overview_tile_reads_its_blocks_through_an_index(rig: Any) -> None:
+    """An overview tile over a stored pyramid reads its blocks by the tile's
+    envelope; a sequential scan of `grid_block` would make every overview tile
+    cost the whole pyramid."""
+    from ghsci.spatial.grid_pyramid import current_grid_pyramid, ensure_grid_pyramid
+
+    backend, pid = rig
+    handle = _seed_dense_grid(backend, pid)
     assert ensure_grid_pyramid(handle) is not None
     key = current_grid_pyramid(handle)
     with backend._connections.connection() as conn:  # noqa: SLF001 - test rig
@@ -235,3 +241,72 @@ def test_a_pyramid_overview_tile_reads_its_blocks_through_an_index(rig: Any) -> 
         )
     assert "Seq Scan on grid_block" not in plan, plan
     assert "Index" in plan, plan
+
+
+def test_an_indicator_overview_tile_never_probes_a_value_per_member(rig: Any) -> None:
+    """An overview tile's values aggregate every member of its blocks. Probing
+    the result set once per member cost 2.2 s per whole-city tile on Rome; the
+    read pins a hash join over the result set instead. And the read is never
+    server-side prepared, so every tile is planned for its own envelope: a
+    prepared form went generic in 2 of 7 executions."""
+    from ghsci.spatial.grid_pyramid import current_grid_pyramid, ensure_grid_pyramid
+    from ghsci.storage.ids import IndicatorResultSetId
+    from ghsci.storage.interfaces.feature import TileIndicator
+    from tests.integration.test_layers_api import _seed_indicator
+
+    backend, pid = rig
+    handle = _seed_dense_grid(backend, pid)
+    rsid = _seed_indicator(handle, slug="walkability", grain="grid_cell", value=1.0)
+    assert ensure_grid_pyramid(handle) is not None
+    key = current_grid_pyramid(handle)
+    assert key is not None
+    indicator = TileIndicator(IndicatorResultSetId(rsid), "walkability", True)
+    src, params = handle.feature._tiles._indicator_tile_src(  # noqa: SLF001
+        indicator=indicator,
+        pyramid_key=key,
+        z=8,
+        x=128,
+        y=127,
+        extent=4096,
+        buffer=64,
+        margin=64 / 4096,
+        with_population=True,
+        aggregate=True,
+        src_srid=4326,
+    )
+    connections = backend._connections  # noqa: SLF001 - test rig
+    with connections.connection() as conn, conn.transaction():
+        conn.execute("SELECT set_config('enable_nestloop', 'off', true)")
+        plan = "\n".join(
+            str(row[0])
+            for row in conn.execute(
+                # The read's own outer query: a bare count(*) would let the planner
+                # drop the values join it never reads.
+                f"EXPLAIN (COSTS OFF) WITH src AS ({src}) "
+                "SELECT ST_AsMVT(src.*, 'grid_cell', 4096, 'geom') FROM src "
+                "WHERE geom IS NOT NULL",
+                params,
+            ).fetchall()
+        )
+    assert "Nested Loop" not in plan, plan
+    assert "Hash Join" in plan, plan
+
+    with connections.unit_of_work():
+        for _ in range(12):
+            assert handle.feature.read_layer_tile(
+                type_slug="grid_cell",
+                z=8,
+                x=128,
+                y=127,
+                include_observation="population_total",
+                pyramid_key=key,
+                indicator=indicator,
+            )
+        with connections.connection() as conn:
+            rows = conn.execute(
+                "SELECT generic_plans, custom_plans, left(statement, 140) FROM pg_prepared_statements "
+                "WHERE statement LIKE %s",
+                ("%indicator_result%",),
+            ).fetchall()
+    # Unprepared: a prepared form went generic in 2 of 7 executions here.
+    assert not [row for row in rows if "grid_cell_block" in row[2]], rows

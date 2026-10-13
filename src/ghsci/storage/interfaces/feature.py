@@ -20,6 +20,7 @@ from ghsci.storage.ids import (
     DataSourceId,
     FeatureId,
     FeatureTypeId,
+    IndicatorResultSetId,
     IngestionRunId,
     ScenarioId,
 )
@@ -71,6 +72,17 @@ class GridBlock(NamedTuple):
     id: str
     name: str | None
     population_total: float | None
+
+
+class TileIndicator(NamedTuple):
+    """One indicator result set a dynamic grid tile carries, as an attribute
+    named by its slug — the same name the baked archive gives it, so one paint
+    expression reads either. ``weighted`` follows the slug's aggregation
+    method (``weighted_mean``), as the bake's overview blocks do."""
+
+    result_set_id: IndicatorResultSetId
+    slug: str
+    weighted: bool
 
 
 class GridPyramidBuild(NamedTuple):
@@ -301,6 +313,7 @@ class FeatureRepository(Protocol):
         simplify_tolerance_m: float | None = None,
         include_observation: str | None = None,
         pyramid_key: str | None = None,
+        indicator: TileIndicator | None = None,
     ) -> bytes | None:
         """One Mapbox Vector Tile (MVT) for a ``(z, x, y)`` slippy tile, or
         ``None`` when the tile contains no features (HTTP 204).
@@ -309,6 +322,13 @@ class FeatureRepository(Protocol):
         ``build_grid_pyramid``): a grid overview tile then reads its blocks
         instead of building them from the cells. Pass only a key
         ``grid_pyramid_exists`` confirms; ignored for any other tile.
+
+        ``indicator`` (grid tiles only, with a ``pyramid_key``) adds that
+        result set's values exactly as the bake does: a native cell carries its
+        own value, an overview block the sum over count of its members — the
+        population-weighted mean for a weighted slug, falling back to the plain
+        mean when the block's weight is zero. Only ``ok`` values of cells inside
+        the reporting scope count; a cell or block with none carries no value.
 
         ``include_observation`` bakes that ``curated.observation``
         ``attribute_key``'s current numeric value into each tile feature (the
@@ -471,4 +491,5 @@ __all__ = [
     "GridPyramidBuild",
     "PointFeatures",
     "SpatialFeature",
+    "TileIndicator",
 ]

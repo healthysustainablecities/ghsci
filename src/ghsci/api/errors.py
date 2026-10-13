@@ -112,6 +112,26 @@ class TileUnavailableError(ProblemError):
         return {"Retry-After": "2"}
 
 
+class IndicatorTileRequestError(ProblemError):
+    """An ``?indicator=`` tile request names something a grid tile cannot carry:
+    a result set of another grain, one still computing, a non-grid layer, or a
+    scenario overlay. The request, not the server, is what has to change."""
+
+    http_status = 422
+    problem_code = "indicator_tile_invalid"
+    problem_title = "This indicator cannot be drawn on these tiles"
+
+
+class GridPyramidUnavailableError(ProblemError):
+    """The current grid has no stored block pyramid yet, so its tiles cannot
+    carry indicator values. Transient: the project's next run builds it. The
+    map shows the indicator's summary meanwhile."""
+
+    http_status = 409
+    problem_code = "grid_pyramid_unavailable"
+    problem_title = "This map is not ready to show indicator values yet"
+
+
 class ActiveWorkflowConflictError(ProblemError):
     """A workflow is already in flight for this project and scenario.
 

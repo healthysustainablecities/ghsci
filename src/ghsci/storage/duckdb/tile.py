@@ -29,7 +29,7 @@ from ghsci.spatial.geoparquet import PARQUET_ROW_GROUP_SIZE, geo_metadata_json
 from ghsci.storage.duckdb._layer_crs import layer_geometry_crs
 from ghsci.storage.errors import NotFoundError
 from ghsci.storage.ids import FeatureId, ScenarioId
-from ghsci.storage.interfaces.feature import GridBlock, GridPyramidBuild
+from ghsci.storage.interfaces.feature import GridBlock, GridPyramidBuild, TileIndicator
 
 _log = logging.getLogger(__name__)
 
@@ -220,6 +220,7 @@ class DuckdbTileReader:
         simplify_tolerance_m: float | None = None,
         include_observation: str | None = None,
         pyramid_key: str | None = None,
+        indicator: TileIndicator | None = None,
     ) -> bytes | None:
         # Network edges live in an on-disk GeoParquet referenced by the sentinel
         # feature, not in curated.feature — a separate read path.
@@ -310,7 +311,28 @@ class DuckdbTileReader:
             and type_slug == "grid_cell"
             and include_observation in (None, "population_total")
         )
-        if from_pyramid:
+        indicator_params: list[Any] = []
+        if indicator is not None:
+            if pyramid_key is None or type_slug != "grid_cell":
+                raise ValueError(
+                    "an indicator tile reads a grid layer's stored pyramid"
+                )
+            # DuckDB cannot bind an identifier: the slug names a struct field and
+            # a column, so it must be one, as the bake's baked columns are.
+            if not _IDENT_RE.match(indicator.slug):
+                raise ValueError(f"invalid indicator slug: {indicator.slug!r}")
+            selected, indicator_params = self._indicator_tile_selected(
+                indicator=indicator,
+                pyramid_key=pyramid_key,
+                z=z,
+                extent=extent,
+                buffer=buffer,
+                with_population=include_observation is not None,
+                aggregate=aggregate,
+                src_crs=src_crs,
+            )
+            mvt_struct = mvt_struct[:-1] + f", {indicator.slug}: {indicator.slug}}}"
+        elif from_pyramid:
             selected = (
                 "  SELECT ST_AsMVTGeom(gb.geometry, (SELECT b FROM bounds), ?, ?, true)"
                 "         AS mvtgeom, gb.id AS id, gb.name AS name"
@@ -381,8 +403,10 @@ class DuckdbTileReader:
         # The two branches bind different shapes: the flat path transforms each
         # feature once, the aggregated one transforms centroids to group by and
         # then the unioned block geometry.
-        if from_pyramid:
-            params: list[Any] = [
+        if indicator is not None:
+            params: list[Any] = [z, x, y, *indicator_params, type_slug, extent]
+        elif from_pyramid:
+            params = [
                 z,
                 x,
                 y,
@@ -427,6 +451,98 @@ class DuckdbTileReader:
             return None
         blob = row[0]
         return bytes(blob) if blob is not None else None
+
+    def _indicator_tile_selected(
+        self,
+        *,
+        indicator: TileIndicator,
+        pyramid_key: str,
+        z: int,
+        extent: int,
+        buffer: int,
+        with_population: bool,
+        aggregate: bool,
+        src_crs: str,
+    ) -> tuple[str, list[Any]]:
+        """The DuckDB twin of the Postgres indicator tile: the same values, by
+        the same rules (see ``PostgresTileReader._indicator_tile_src``)."""
+        from ghsci.spatial.pmtiles import MAX_DYNAMIC_TILE_FEATURES, PYRAMID_NATIVE_Z
+
+        slug = indicator.slug
+        result_set = str(indicator.result_set_id)
+        if not aggregate:
+            return (
+                "  SELECT ST_AsMVTGeom(ST_Transform(f.geometry, ?, 'EPSG:3857',"
+                "                                   always_xy := true),"
+                "           (SELECT b FROM bounds), ?, ?, true) AS mvtgeom,"
+                "         f.id::VARCHAR AS id, f.name AS name"
+                + (", c.population AS population_total" if with_population else "")
+                # Scope decides whether the value shows, not whether the join
+                # matches: with `c.in_scope` in the ON clause DuckDB fell back to
+                # a blockwise nested loop (650 ms for a 20k-cell native tile).
+                + f", CASE WHEN c.in_scope THEN r.value_numeric END AS {slug}"
+                "  FROM curated.feature f"
+                "  JOIN curated.grid_cell_block c"
+                "    ON c.pyramid_key = ? AND c.feature_id = f.id"
+                "  LEFT JOIN curated.indicator_result r"
+                "    ON r.result_set_id = ? AND r.feature_id = f.id AND r.status = 'ok'"
+                "  WHERE f.is_current = TRUE AND f.type_slug = 'grid_cell'"
+                "    AND ST_Intersects(f.geometry, ST_Transform((SELECT g3857 FROM tile),"
+                "                      'EPSG:3857', ?, always_xy := true))"
+                f"  ORDER BY hash(f.id) LIMIT {MAX_DYNAMIC_TILE_FEATURES}",
+                [src_crs, extent, buffer, pyramid_key, result_set, src_crs],
+            )
+        divisor = 1 << (PYRAMID_NATIVE_Z - 1 - z)
+        mean = "sum(r.value_numeric) / nullif(count(r.value_numeric), 0)"
+        if indicator.weighted:
+            weight = "sum(coalesce(c.population, 0)) FILTER (WHERE r.value_numeric IS NOT NULL)"
+            weighted = (
+                "sum(r.value_numeric * coalesce(c.population, 0))"
+                " FILTER (WHERE r.value_numeric IS NOT NULL)"
+            )
+            value = f"CASE WHEN {weight} > 0 THEN {weighted} / {weight} ELSE {mean} END"
+        else:
+            value = mean
+        return (
+            "  WITH blocks AS ("
+            "    SELECT gb.kx, gb.ky, gb.id, gb.name, gb.population_total, gb.geometry"
+            "    FROM curated.grid_block gb"
+            "    WHERE gb.pyramid_key = ? AND gb.z = ?"
+            "      AND ST_Intersects(gb.geometry, (SELECT g3857 FROM tile))"
+            f"    ORDER BY hash(gb.id) LIMIT {MAX_DYNAMIC_TILE_FEATURES}"
+            "  ), vals AS ("
+            "    SELECT CAST(floor(c.kx / ?) AS BIGINT) AS kx,"
+            "           CAST(floor(c.ky / ?) AS BIGINT) AS ky, " + value + " AS v"
+            "    FROM curated.grid_cell_block c"
+            "    JOIN curated.indicator_result r ON r.result_set_id = ?"
+            "      AND r.feature_id = c.feature_id AND r.status = 'ok'"
+            "    WHERE c.pyramid_key = ? AND c.in_scope"
+            "      AND c.kx BETWEEN (SELECT min(kx) FROM blocks) * ?"
+            "                   AND ((SELECT max(kx) FROM blocks) + 1) * ? - 1"
+            "      AND c.ky BETWEEN (SELECT min(ky) FROM blocks) * ?"
+            "                   AND ((SELECT max(ky) FROM blocks) + 1) * ? - 1"
+            "    GROUP BY 1, 2"
+            "  )"
+            "  SELECT ST_AsMVTGeom(bl.geometry, (SELECT b FROM bounds), ?, ?, true)"
+            "         AS mvtgeom, bl.id AS id, bl.name AS name"
+            + (", bl.population_total AS population_total" if with_population else "")
+            + f", v.v AS {slug}"
+            "  FROM blocks bl LEFT JOIN vals v ON v.kx = bl.kx AND v.ky = bl.ky",
+            [
+                pyramid_key,
+                z,
+                float(divisor),
+                float(divisor),
+                result_set,
+                pyramid_key,
+                divisor,
+                divisor,
+                divisor,
+                divisor,
+                extent,
+                buffer,
+            ],
+        )
 
     # -- grid block pyramid -------------------------------------------
 
