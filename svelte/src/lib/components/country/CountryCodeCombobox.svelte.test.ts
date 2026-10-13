@@ -38,6 +38,21 @@ test('shows the selected country when a value is provided', async () => {
 	await expect.element(screen.getByText(/Morocco/)).toBeInTheDocument();
 });
 
+test('the button names the chosen country, not only the field', async () => {
+	// The name replaces the button's text, so a name of just "Country code" left a
+	// screen reader with no way to hear which country is set.
+	const screen = await render(CountryCodeCombobox, { value: 'MA', countries });
+	await expect
+		.element(screen.getByRole('button'))
+		.toHaveAccessibleName('Country code: Morocco (MA)');
+
+	await screen.rerender({ value: 'XX' });
+	await expect.element(screen.getByRole('button')).toHaveAccessibleName('Country code: XX');
+
+	await screen.rerender({ value: '' });
+	await expect.element(screen.getByRole('button')).toHaveAccessibleName('Country code');
+});
+
 test('ranks exact ISO code matches ahead of generic fuzzy matches', async () => {
 	const screen = await render(CountryCodeCombobox, {
 		value: '',
