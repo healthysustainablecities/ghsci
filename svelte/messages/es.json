@@ -75,7 +75,6 @@
 	"classify_count": "Número de clases",
 	"city_summary_title": "Resumen de la ciudad",
 	"city_summary_computed": "Calculado el {date}",
-	"city_summary_middle_half": "Mitad central de las 25 ciudades",
 	"city_summary_median": "Mediana de las 25 ciudades",
 	"city_summary_bar": "{value} %, frente a una mediana de 25 ciudades del {median} %",
 	"project_edit_region": "Editar la región",
