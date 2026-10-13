@@ -31,6 +31,20 @@ from ghsci.loaders.builtins._gtfs_fetch import (
 
 pytestmark = pytest.mark.unit
 
+
+@pytest.fixture(autouse=True)
+def _public_dns(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every GTFS fetch resolves its host and checks the address is public; here
+    every name resolves to one public address, with no real DNS."""
+    monkeypatch.setattr(_download, "_resolve", lambda host: ["93.184.216.34"])
+
+
+def _url(request: httpx.Request) -> str:
+    """The URL the fetcher was asked for: requests go to the checked address,
+    with the name in the Host header."""
+    return str(request.url.copy_with(host=request.headers["host"]))
+
+
 _CSV_HEADER = (
     "id,data_type,status,name,provider,location.municipality,"
     "location.subdivision_name,location.country_code,urls.latest,"
@@ -84,7 +98,7 @@ def _feed_transport(
     def handler(request: httpx.Request) -> httpx.Response:
         if seen is not None:
             seen.append(request)
-        if str(request.url) == _MOBILITYDB_FEEDS_CSV:
+        if _url(request) == _MOBILITYDB_FEEDS_CSV:
             return httpx.Response(200, text=_CSV)
         return httpx.Response(200, content=body)
 
@@ -105,7 +119,7 @@ def test_fetch_feed_mobilitydb_downloads_the_catalogue_url(tmp_path: Path) -> No
     path = fetch_feed(spec, tmp_path, transport=_feed_transport(seen))
     assert path.read_bytes() == b"PK\x03\x04zip"
     assert path.suffix == ".zip"
-    assert [str(r.url) for r in seen] == [
+    assert [_url(r) for r in seen] == [
         _MOBILITYDB_FEEDS_CSV,
         "https://x/tfl/latest.zip",
     ]
@@ -137,7 +151,7 @@ def test_the_transitland_key_does_not_follow_a_redirect_to_another_host(
 
     def handler(request: httpx.Request) -> httpx.Response:
         seen.append(request)
-        if request.url.host == "api.transit.land":
+        if request.headers["host"] == "api.transit.land":
             return httpx.Response(
                 302, headers={"location": "https://storage.example/feed.zip"}
             )
@@ -145,7 +159,7 @@ def test_the_transitland_key_does_not_follow_a_redirect_to_another_host(
 
     spec = GtfsFetchSpec(provider="transitland", feed_id="f-x")
     fetch_feed(spec, tmp_path, api_key="secret", transport=httpx.MockTransport(handler))
-    assert [(r.url.host, r.headers.get("apikey")) for r in seen] == [
+    assert [(r.headers["host"], r.headers.get("apikey")) for r in seen] == [
         ("api.transit.land", "secret"),
         ("storage.example", None),
     ]
@@ -160,7 +174,7 @@ def test_a_download_over_the_cap_lands_nothing(
     monkeypatch.setattr(_gtfs_fetch, "_MAX_FEED_DOWNLOAD_BYTES", 10)
 
     def handler(request: httpx.Request) -> httpx.Response:
-        if str(request.url) == _MOBILITYDB_FEEDS_CSV:
+        if _url(request) == _MOBILITYDB_FEEDS_CSV:
             return httpx.Response(200, text=_CSV)
         if declared:  # refused on the header alone, before any body arrives
             return httpx.Response(
@@ -207,7 +221,7 @@ def test_fetch_feed_concurrent_callers_download_once(tmp_path: Path) -> None:
 
     def handler(request: httpx.Request) -> httpx.Response:
         nonlocal request_count
-        if str(request.url) == _MOBILITYDB_FEEDS_CSV:
+        if _url(request) == _MOBILITYDB_FEEDS_CSV:
             return httpx.Response(200, text=_CSV)
         request_count += 1
         first_request_started.set()
@@ -314,3 +328,31 @@ def test_mobilitydb_csv_raises_when_upstream_is_down_and_nothing_is_cached(
             cache_dir=tmp_path,
             transport=httpx.MockTransport(failing),
         )
+
+
+def test_a_publisher_link_to_a_private_host_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The catalogue's ``urls.direct_download`` is the publisher's own server,
+    so it goes through the public-only fetcher like every other GTFS request."""
+    monkeypatch.setattr(
+        _download,
+        "_resolve",
+        lambda host: ["10.0.0.5"] if host == "intranet.example" else ["93.184.216.34"],
+    )
+    catalogue = "\n".join(
+        [
+            _CSV_HEADER,
+            "own,gtfs,active,Own,Own,X,X,GB,,https://intranet.example/f.zip,,",
+        ]
+    )
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(_url(request))
+        return httpx.Response(200, text=catalogue)
+
+    spec = GtfsFetchSpec(provider="mobilitydatabase", feed_id="own")
+    with pytest.raises(_download.PublicFetchRefused):
+        fetch_feed(spec, tmp_path, transport=httpx.MockTransport(handler))
+    assert seen == [_MOBILITYDB_FEEDS_CSV]

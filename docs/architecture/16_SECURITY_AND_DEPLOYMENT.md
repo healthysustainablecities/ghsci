@@ -126,6 +126,20 @@ NOFOLLOW + size checks). Set it to an operator-controlled directory; `build_app`
 **Deferred:** GC of orphaned uploads (a file uploaded but never applied lingers) — the directory is
 operator-managed; a TTL sweep is a later add.
 
+### Outbound fetches of feed URLs
+
+Every GTFS download goes through `open_public` (`src/ghsci/loaders/_download.py`):
+the Mobility Database catalogue lists publishers' own servers, so its links are
+not ours to trust.
+
+- **Rules at every hop:** https only, port 443, no credentials in the URL.
+- **Address check:** every address the host resolves to must be public (`ipaddress.is_global`, not multicast; IPv4-mapped IPv6 unwrapped).
+- **Pinning:** the connection goes to the address that was checked, while `Host` and `sni_hostname` keep the name, so the certificate is still verified against it.
+- **Redirects** are followed by hand and re-checked, at most 5. Caller headers (a provider key) reach the first host only.
+- **Range reads:** `RangeFile` reads single zip members through the same guard with HTTP `Range` requests.
+
+Refusals raise `PublicFetchRefused`.
+
 ### DuckDB-file corruption recovery
 
 If a `project.duckdb` file becomes unreadable (disk failure, mid-write process kill, container OOM):

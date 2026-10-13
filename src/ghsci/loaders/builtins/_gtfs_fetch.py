@@ -35,7 +35,12 @@ from zipfile import ZipFile
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from ghsci.loaders._download import atomic_write, download_to_file, single_flight
+from ghsci.loaders._download import (
+    atomic_write,
+    download_to_file,
+    open_public,
+    single_flight,
+)
 
 GtfsProvider = Literal["mobilitydatabase", "transitland"]
 GtfsCandidateMatchQuality = Literal["verified", "weak_metadata", "rejected"]
@@ -134,17 +139,14 @@ def _read_text(
     timeout_s: float,
     headers: dict[str, str] | None = None,
 ) -> str:
-    import httpx
-
-    t = transport if transport is not None else httpx.HTTPTransport(retries=3)
-    timeout = httpx.Timeout(timeout_s, connect=30.0)
-    with httpx.Client(transport=t, follow_redirects=True, timeout=timeout) as client:
-        resp = client.get(url, headers=headers)
+    with open_public(
+        url, timeout_s=timeout_s, transport=transport, headers=headers
+    ) as resp:
         if resp.status_code != 200:
             raise RuntimeError(
                 f"GTFS discovery failed: HTTP {resp.status_code} for {url}"
             )
-        return resp.text
+        return resp.read().decode(resp.encoding or "utf-8")
 
 
 def _discover_mobilitydb(
@@ -343,6 +345,8 @@ def _download_feed_member(
         else None,
         label="GTFS feed fetch",
         max_bytes=_MAX_FEED_DOWNLOAD_BYTES,
+        # Catalogue URLs include publishers' own direct-download links.
+        public_only=True,
     )
 
 
