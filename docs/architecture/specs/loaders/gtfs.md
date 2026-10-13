@@ -60,7 +60,7 @@ there is deliberately no frequency-threshold vocabulary in it (see the
 | `fetch_cache_catalog_path` | `str \| None` | `None` | no | Resolver-injected shared Tier-1 artifact-catalog (SQLite) path: fetched feed zips land as leased, budgeted artifacts via `get_or_build_cached_at` (identity-addressed by provider + feed id + download URL — a feed re-published at the same URL serves from cache until a refresh; the URL is also recorded in the artifact's input manifest). `None` falls back to the plain filesystem primitive. |
 | `fetch_cache_enabled` | `bool` | `True` | no | Resolver-injected mirror of `DeploymentConfig.cache.enabled` for the fetch path, which runs before `LoaderContext` exists. |
 | `transitland_api_key` | `str \| None` | `None` | Transitland feeds only | Transitland API key, injected by the resolver from `DeploymentConfig.gtfs.transitland_api_key` only when a feed comes from Transitland. A credential: `_SECRET_PARAMS` (`loaders/_ingestion.py`) keeps it out of the reuse key and out of `ingestion_run.parameters_json`. Mobility Database feeds need none. |
-| `representative_date` | `str` | — | always | `YYYYMMDD` service day for the headway computation. No auto-pick — the loader fails loud if the feed doesn't run on this date. Still required when `date_range` is set: it stays the date the preflight liveness checks run against. (The direction-split probe is NOT single-date — it spans every analysis date.) |
+| `representative_date` | `str` | — | always | `YYYYMMDD` service day for the headway computation. No auto-pick. When no stop in the study area is served on the analysed dates, the loader fails loud with `gtfs_no_stops_in_area` rather than emitting an empty layer. Still required when `date_range` is set: it stays the date the preflight liveness checks run against. (The direction-split probe is NOT single-date — it spans every analysis date.) |
 | `date_range` | `tuple[str, str] \| None` | `None` | — | Optional `(start, end)` `YYYYMMDD` window, **end-exclusive**. When set, the per-stop headway is the MEAN of the per-date headways across every **weekday** date in the window — the published GHSCI v0 temporal reduction (v0 `get_hlc_stop_frequency` enumerates Mon–Fri dates in `start_date_mmdd`…`end_date_mmdd` and averages per-date headways). `None` keeps the cheaper single-representative-day reduction. Governs WHICH DATES are reduced, not how one date's headway is derived, nor the across-direction reduction. |
 | `time_window` | `TimeWindow` | `weekday_am_peak` | — | The time-of-day band the headway is measured within: a named TCQSM bucket (TCRP 165) **or** an explicit `{"start": "06:30:00", "end": "20:00:00"}` band for anything TCQSM does not name. The vocabulary holds standards only: a project's own band goes in its config, stated explicitly. Two rules, both enforced at param-validation time because breaking either yields **null headways and 0 % frequent-service access with no error**: (a) times are parsed with gtfs-kit's own `timestr_to_seconds` (`int(HH):int(MM):int(SS)`), so `"7h"` / `"07:00"` / fractional seconds are REJECTED — pandas would accept them and the engine would not; (b) **a band crossing midnight MUST use GTFS `>24h` notation** (`22:00:00` → `30:00:00`, as `weekday_night` does) — a wrap-around (`22:00` → `06:00`) is REJECTED, because `compute_stop_stats` filters `start <= t <= end` and a wrapped band matches nothing. The default above is the loader's; the resolver sends the methodology's band when the project's first feed sets none (`gtfs_default_time_window`: 07:00–19:00 under `legacy_v4_16`, nothing under `legacy_v0` / `v1`). |
 | `service_days` | `tuple[DayOfWeek, ...] \| None` | `None` | — | Which weekdays the `date_range` reduction counts. `None` = **the days the `time_window` implies** — a TCQSM bucket is day-scoped by construction (`saturday_daytime` → Saturday, `weekday_*` → Mon–Fri), and an explicit band defaults to Mon–Fri (v0's `dow`). Deriving the default from the window is what stops `saturday_daytime` from silently measuring weekday service. Set explicitly to override. |
@@ -93,11 +93,27 @@ The single `derive` step:
 1. Validate `ctx.params` into `GtfsLoaderParams` and read the region
    polygon from the upstream `region` loader's `region_record_ref`
    feature.
-2. For each feed in `feed_paths` (`_compute_one_feed`): read via
+2. For each feed in `feed_paths` (`_compute_one_feed`): cut the zip to the
+   study area (`_gtfs_slim.area_slim_zip`), read the cut via
    `gtfs_kit.read_feed`; apply the `route_types` / `agency_ids` filters;
    apply the GTFS-spec arrival↔departure fallback fill unconditionally
    (so arrival-only feeds don't produce NaN headways); optionally
-   interpolate `stop_times`.
+   interpolate `stop_times`; under the `gtfs_kit` model, expand
+   `frequencies.txt` template trips into one trip per departure
+   (`Feed.expand_frequencies`; the `legacy` model has its own frequency rule).
+
+   **The area cut.** `stop_times` is streamed (pyarrow, every column as text)
+   and only the rows of trips that call at a stop inside the region polygon
+   (grown by 1e-6°, so a boundary stop is never lost to float parsing) are
+   kept, each trip whole. `trips`, the calendars and every other member are
+   copied unchanged, so the feed-wide decisions read the whole feed: whether
+   to split by direction, the feed's date span, and the `interpolated` flag
+   (a trip anywhere with an untimed row sets it). `shapes.txt` is dropped;
+   the loader never reads it. Every per-stop value is unchanged, field by
+   field (`tests/unit/test_gtfs_area_slim.py`); a national feed's
+   `stop_times` never sits in memory whole (Lisbon's TML feed 9.4 → 6.9 GB
+   peak, Belgian SNCB for Ghent 2.6 → 1.6 GB; a city feed such as Rome's keeps
+   nearly every trip and gains nothing).
 3. Compute per-stop headway with `compute_stop_stats(dates=[representative_date],
    headway_start, headway_end, split_directions=...)`. When the
    per-direction split is on (the v2 default), aggregate to one row per
@@ -107,7 +123,10 @@ The single `derive` step:
    `num_trips` counts all-day trips, so it cannot serve as the
    served-stops gate. Only stops with at least one in-window trip after
    the operator's filters are emitted.
-5. Namespace each `stop_id` as `{feed_id}:{stop_id}` and concat across
+5. Namespace each `stop_id` as `{feed_id}:{stop_id}`, where `feed_id` is the
+   first 16 hex digits of the zip's SHA-256 (the same bytes give the same
+   feature ids, whatever the file is called; an upload is staged under a new
+   random name each apply), and concat across
    feeds (no spatial merge — the indicator's buffer naturally unions
    nearby stops).
 6. Emit one `pt_stop` point `FeatureWrite` per served stop intersecting
@@ -173,6 +192,10 @@ inventory").
   regular-file target); the region feature `region_record_ref` is not
   found in the upstream `region` loader's results; `gtfs-kit`'s
   `compute_stop_stats` fails on a feed for the chosen date.
+- `GtfsNoStopsInArea` (`error_code = "gtfs_no_stops_in_area"`, a
+  `ValueError`) — no feed has a stop in the study area served in the chosen
+  hours on the chosen days, so the layer would be empty. The run's failure
+  screen sends the user to the public transport settings.
 - `FileNotFoundError` — a feed file in `feed_paths` does not exist
   (raised in `source_fingerprint`).
 

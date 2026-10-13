@@ -150,6 +150,16 @@ def _params(**kw: Any) -> GtfsLoaderParams:
     )
 
 
+def _bare_zip(path: Path) -> None:
+    """A zip with just the headers the size guard and the area cut read."""
+    with ZipFile(path, "w") as zf:
+        zf.writestr("stops.txt", "stop_id,stop_lat,stop_lon\n")
+        zf.writestr(
+            "stop_times.txt",
+            "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n",
+        )
+
+
 def _stub_gtfs_kit(monkeypatch: pytest.MonkeyPatch, feed: Any) -> None:
     """Install a gtfs-kit test double that stubs ``read_feed`` but keeps the REAL
     ``helpers.timestr_to_seconds``.
@@ -828,7 +838,7 @@ def test_compute_one_feed_falls_back_when_direction_ids_all_null(
 
     feed = _StatsFeed([None])
     _stub_gtfs_kit(monkeypatch, feed)
-    ZipFile(tmp_path / "feed_a.zip", "w").close()  # the size guard opens it
+    _bare_zip(tmp_path / "feed_a.zip")  # opened before the stubbed read
 
     params = GtfsLoaderParams(
         feature_type_id=str(uuid4()),
@@ -881,7 +891,7 @@ def test_compute_one_feed_keeps_direction_split_when_direction_ids_exist(
 
     feed = _StatsFeed()
     _stub_gtfs_kit(monkeypatch, feed)
-    ZipFile(tmp_path / "feed_a.zip", "w").close()  # the size guard opens it
+    _bare_zip(tmp_path / "feed_a.zip")  # opened before the stubbed read
 
     params = GtfsLoaderParams(
         feature_type_id=str(uuid4()),

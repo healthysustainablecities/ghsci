@@ -19,7 +19,7 @@ import pytest
 import shapely.geometry as sg
 import shapely.wkb
 
-from ghsci.loaders.builtins.gtfs import GtfsLoader, GtfsLoaderParams
+from ghsci.loaders.builtins.gtfs import GtfsLoader, GtfsLoaderParams, GtfsNoStopsInArea
 from ghsci.loaders.result import LoaderRunResult
 from ghsci.loaders.types import CuratedWriteBatch, LoaderContext
 from ghsci.storage.ids import (
@@ -357,13 +357,13 @@ def test_gtfs_loader_legacy_v0_parity_via_one_param_override(
 
 
 @pytest.mark.contract
-def test_gtfs_loader_route_types_filter_emits_zero_features_when_no_match(
+def test_gtfs_loader_route_types_filter_that_keeps_no_service_is_refused(
     project_backend: tuple[Any, ProjectId], tmp_path: Path
 ) -> None:
     """Codex M9 review #1 (HIGH): the synthetic feed has only
     route_type=3 (Bus). Restricting to route_types=[1] (Subway
-    only) leaves no service for any stop; the loader MUST emit
-    ZERO pt_stop features rather than emitting every stop with
+    only) leaves no service for any stop; the loader MUST NOT write a
+    pt_stop layer rather than emitting every stop with
     headway_min=None — otherwise consumers that treat
     feature_type='pt_stop' as the inventory of public-transport
     stops will count stops the operator explicitly excluded."""
@@ -380,13 +380,11 @@ def test_gtfs_loader_route_types_filter_emits_zero_features_when_no_match(
         feature_type_id=str(ftype.id),
         route_types=[1],  # Subway only — feed has Bus only.
     )
-    batch = GtfsLoader().derive(ctx, {"region": region_upstream})
-    assert len(batch.features) == 0, (
-        f"route_type filter excluded all service but loader still "
-        f"emitted {len(batch.features)} pt_stop features. The pt_stop "
-        "layer must be the inventory of stops with retained service, "
-        "not every stop in the feed."
-    )
+    # No stop keeps service, so the layer would be empty: refused by name rather
+    # than written as an empty pt_stop layer every transit indicator reads as 0 %.
+    with pytest.raises(GtfsNoStopsInArea) as excinfo:
+        GtfsLoader().derive(ctx, {"region": region_upstream})
+    assert excinfo.value.error_code == "gtfs_no_stops_in_area"
 
 
 @pytest.mark.contract
@@ -475,7 +473,7 @@ def test_gtfs_loader_excludes_stops_with_only_out_of_window_service(
     (12:00–12:45) must NOT pass the served_stops gate when the
     operator's window is weekday_am_peak (07:00–10:00). gtfs-kit's
     all-day num_trips would say 4 here; the in-window count is 0,
-    so the loader must emit ZERO pt_stop features."""
+    so no stop is emitted and the empty layer is refused."""
     backend, project_id = project_backend
     feed_path = tmp_path / "midday_only.zip"
     _build_midday_only_gtfs_zip(feed_path)
@@ -488,13 +486,9 @@ def test_gtfs_loader_excludes_stops_with_only_out_of_window_service(
         feed_path=feed_path,
         feature_type_id=str(ftype.id),
     )
-    batch = GtfsLoader().derive(ctx, {"region": region_upstream})
-    assert len(batch.features) == 0, (
-        f"midday-only feed produced {len(batch.features)} pt_stop "
-        "features under the AM-peak window; the served_stops gate "
-        "must use the IN-WINDOW trip count, not gtfs-kit's all-day "
-        "reading."
-    )
+    # The gate keeps no stop, so the layer is refused rather than written empty.
+    with pytest.raises(GtfsNoStopsInArea):
+        GtfsLoader().derive(ctx, {"region": region_upstream})
 
 
 @pytest.mark.contract

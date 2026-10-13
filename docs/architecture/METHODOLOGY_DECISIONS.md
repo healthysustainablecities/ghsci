@@ -1752,3 +1752,29 @@ parity version the question is what legacy reports.
 
 **What would change our mind.** Dropping legacy parity would remove the reason for the rule. Reproducing the floor origins
 needs legacy's GEOS overlay and PROJ build.
+
+## A frequency-based trip counts every departure under the gtfs-kit headway model
+
+**What we do.** Under `legacy_v0` and `v1` (`gtfs_headway_model = "gtfs_kit"`), the GTFS loader expands every
+`frequencies.txt` entry into one trip per departure (`gtfs_kit.Feed.expand_frequencies`) before counting departures and
+measuring headways. A template trip running every 10 minutes from 07:00 to 08:00 is six departures at each of its stops.
+`legacy_v4_16` is unchanged: legacy's own rule, the weighted average of `headway_secs` in place of the count, stays in
+`_gtfs_legacy_headway`.
+
+The same change makes the loader refuse an empty layer: when no feed has a stop in the study area served in the chosen
+hours on the chosen days, the run fails with `gtfs_no_stops_in_area` and sends the user to the public transport settings,
+instead of reporting no frequent service anywhere.
+
+**Why.** The GTFS reference defines a `frequencies.txt` trip as a template that runs at every headway in its window.
+gtfs-kit's `compute_stop_stats` reads `stop_times` only, so it saw the template once: each stop of a frequency-based
+route had one departure and no headway, and dropped out of frequent service. Metro and BRT feeds describe their service
+this way. An empty layer is never a measurement: it means the days, the hours or the feed were wrong for the area.
+
+**The alternative.** Keep the gtfs-kit default and count stop times as published. It is what the library does, but it
+misreads a valid feed; legacy itself does not count it that way.
+
+**Evidence.** `tests/unit/test_gtfs_area_slim.py::test_a_frequency_based_trip_counts_every_departure_under_gtfs_kit`:
+one template trip every 10 minutes, 07:00-08:00, gives 6 departures and a 10-minute headway (it gave 1 and none). The
+Las Palmas feed has no `frequencies.txt`, so the Las Palmas results under every methodology are the same as before.
+
+**What would change our mind.** gtfs-kit counting frequencies itself, which would make the expansion redundant.

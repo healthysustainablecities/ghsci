@@ -1,0 +1,134 @@
+"""A GTFS zip cut down to the trips that serve a study area, written while
+streaming so a national feed never sits in memory whole.
+
+The loader computes everything per stop: a stop's headway, in-window count and
+route metadata depend only on the trips that call at it. So every trip that
+calls at a stop inside the area is kept whole, and every other trip's
+``stop_times`` rows are dropped. ``trips``, the calendars and every other member
+are copied unchanged (the direction-split decision and the feed's date span are
+feed-wide and read them), and ``shapes.txt``, which the loader never reads, is
+left out. The cut uses the area grown by ~10 cm, so a stop on the boundary is
+never lost to a last-digit difference between two float parsers; the loader's
+own exact test still decides which stops it emits.
+"""
+
+from __future__ import annotations
+
+import csv
+import io
+import shutil
+import zipfile
+from collections.abc import Iterator
+from pathlib import Path
+
+import numpy as np
+import pyarrow as pa
+import pyarrow.compute as pc
+import pyarrow.csv as pacsv
+import shapely
+from shapely.geometry.base import BaseGeometry
+
+_MARGIN_DEG = 1e-6
+_BLOCK_BYTES = 16 * 2**20
+
+
+def area_slim_zip(
+    path: Path, area: BaseGeometry, dest: Path
+) -> tuple[Path, frozenset[str]]:
+    """Write ``dest``: ``path`` with only the ``stop_times`` rows of trips that
+    call inside ``area``, and no ``shapes.txt``. Also returns the trips that have
+    a ``stop_times`` row with neither time anywhere in the feed, which the
+    loader's ``interpolated`` flag reports feed-wide."""
+    with zipfile.ZipFile(path) as src:
+        names = {info.filename.rsplit("/", 1)[-1]: info for info in src.infolist()}
+        area_stops = _area_stop_ids(src, names["stops.txt"], area.buffer(_MARGIN_DEG))
+        member = names["stop_times.txt"]
+        trips = set[str]()
+        for batch in _batches(src, member, ("trip_id", "stop_id")):
+            hit = pc.is_in(batch.column("stop_id"), value_set=area_stops)
+            trips.update(pc.unique(batch.column("trip_id").filter(hit)).to_pylist())
+        kept = pa.array(sorted(trips), type=pa.string())
+        blank_trips = set[str]()
+        with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED) as out:
+            for name, info in names.items():
+                if name in ("shapes.txt", "stop_times.txt"):
+                    continue
+                with src.open(info) as fin, out.open(name, "w") as fout:
+                    shutil.copyfileobj(fin, fout, 2**20)
+            with out.open("stop_times.txt", "w") as raw:
+                text = io.TextIOWrapper(raw, encoding="utf-8", newline="")
+                writer = csv.writer(text, lineterminator="\n")
+                header = _header(src, member)
+                writer.writerow(header)
+                timed = {"arrival_time", "departure_time"} <= set(header)
+                for batch in _batches(src, member, tuple(header)):
+                    if timed:
+                        blank = pc.and_(
+                            pc.equal(batch.column("arrival_time"), ""),
+                            pc.equal(batch.column("departure_time"), ""),
+                        )
+                        blank_trips.update(
+                            pc.unique(batch.column("trip_id").filter(blank)).to_pylist()
+                        )
+                    rows = batch.filter(
+                        pc.is_in(batch.column("trip_id"), value_set=kept)
+                    )
+                    writer.writerows(
+                        zip(*(c.to_pylist() for c in rows.columns), strict=True)
+                    )
+                text.flush()
+                text.detach()
+    return dest, frozenset(blank_trips)
+
+
+def _header(src: zipfile.ZipFile, info: zipfile.ZipInfo) -> list[str]:
+    with src.open(info) as fh:
+        first = fh.readline().decode("utf-8-sig").rstrip("\r\n")
+    return next(csv.reader([first]))
+
+
+def _batches(
+    src: zipfile.ZipFile, info: zipfile.ZipInfo, columns: tuple[str, ...]
+) -> Iterator[pa.Table]:
+    """``columns`` of a member as strings, block by block. Empty fields stay
+    empty strings, as pandas reads them as blanks (NaN) and so must this."""
+    header = _header(src, info)
+    with src.open(info) as fh:
+        reader = pacsv.open_csv(
+            fh,
+            read_options=pacsv.ReadOptions(
+                column_names=header, skip_rows=1, block_size=_BLOCK_BYTES
+            ),
+            convert_options=pacsv.ConvertOptions(
+                column_types={name: pa.string() for name in header},
+                include_columns=list(columns),
+                strings_can_be_null=False,
+                quoted_strings_can_be_null=False,
+            ),
+        )
+        for batch in reader:
+            yield pa.Table.from_batches([batch])
+
+
+def _area_stop_ids(
+    src: zipfile.ZipFile, info: zipfile.ZipInfo, area: BaseGeometry
+) -> pa.Array:
+    ids: list[str] = []
+    lon: list[float] = []
+    lat: list[float] = []
+    for batch in _batches(src, info, ("stop_id", "stop_lon", "stop_lat")):
+        for stop_id, x, y in zip(
+            *(batch.column(c).to_pylist() for c in ("stop_id", "stop_lon", "stop_lat")),
+            strict=True,
+        ):
+            try:
+                lon.append(float(x))
+                lat.append(float(y))
+            except ValueError:
+                continue
+            ids.append(stop_id)
+    if not ids:
+        return pa.array([], type=pa.string())
+    shapely.prepare(area)
+    inside = shapely.intersects_xy(area, np.asarray(lon), np.asarray(lat))
+    return pa.array([ids[i] for i in np.flatnonzero(inside)], type=pa.string())

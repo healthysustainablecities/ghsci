@@ -124,6 +124,13 @@ const SETTINGS_FAILURES: Record<string, SettingsFailure> = {
 		section: 'gtfs',
 		label: 'Edit public transport'
 	},
+	gtfs_no_stops_in_area: {
+		title: 'No public transport in the chosen days and hours',
+		message:
+			'No stop in the study area has a departure in the chosen hours on the chosen days. Under Public transport, pick other days or hours, or another timetable, then run the analysis again.',
+		section: 'gtfs',
+		label: 'Edit public transport'
+	},
 	gtfs_service_day_invalid: {
 		title: 'Public transport needs one representative service date',
 		message:

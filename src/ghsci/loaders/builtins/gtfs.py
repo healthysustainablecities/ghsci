@@ -48,8 +48,10 @@ is the consumer's.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
+import tempfile
 from collections.abc import Iterable
 from datetime import datetime
 from pathlib import Path
@@ -150,8 +152,8 @@ class GtfsLoaderParams(BaseModel):
     (no auto-pick) — the legacy ``get_weekly_extract_start_date``
     heuristic added 100 LOC of magic that v2 deliberately deletes.
     Operators pick a typical service day (typ. midweek Wed) per
-    feed; if the feed doesn't run on that date the loader fails
-    loud rather than silently using a different one.
+    feed; if no stop in the study area is served on the analysed dates
+    the loader fails loud (``GtfsNoStopsInArea``) rather than using others.
 
     Stays required when ``date_range`` is set: it anchors the preflight liveness checks,
     and the cross-field validators bind it to the analysed service days. (The
@@ -334,6 +336,13 @@ def analysis_dates(params: GtfsLoaderParams) -> list[str]:
         params.date_range,
         effective_service_days(params),
     )
+
+
+class GtfsNoStopsInArea(ValueError):
+    """The GTFS layer would be empty: no stop in the study area is served in the
+    chosen hours on the chosen days. Named for the settings page that fixes it."""
+
+    error_code = "gtfs_no_stops_in_area"
 
 
 class GtfsExpectations(ExpectationSet):
@@ -606,9 +615,8 @@ class GtfsLoader:
             artifact_key=key,
             artifact_kind="gtfs_stop_statistics",
             producer="ghsci.loaders.gtfs",
-            # "2": records carry service_coverage / headway_p85 / feed-span
-            # counts; a "1" cache would round-trip them as None.
-            producer_version="2",
+            # "3": feed_id is the zip's content hash, not its file name.
+            producer_version="3",
             input_manifest={"loader_input_fingerprint": ctx.input_fingerprint},
             force=ctx.force_refresh,
         )
@@ -617,6 +625,11 @@ class GtfsLoader:
             _stop_record_from_json(d)
             for d in json.loads((landing / "stop_records.json").read_text())
         ]
+        if not all_records:
+            raise GtfsNoStopsInArea(
+                "No stop in the study area has a departure in the chosen hours on "
+                "the chosen days. Pick other days or hours, or another timetable."
+            )
 
         # Emit one pt_stop feature per stop record.
         time_start, time_end = time_window_to_hhmm(params.time_window)
@@ -703,10 +716,21 @@ class GtfsLoader:
         import gtfs_kit as gk
 
         from ghsci.loaders.builtins._gtfs_fetch import check_feed_zip
+        from ghsci.loaders.builtins._gtfs_slim import area_slim_zip
 
-        feed_id = feed_path.stem  # e.g. "gtfs_es_las_palmas_..."
         check_feed_zip(feed_path)
-        feed = gk.read_feed(feed_path, dist_units="km")
+        # The content, not the file name: an upload is staged under a new random
+        # name on every apply, which gave every stop a new feature id each time.
+        with feed_path.open("rb") as fh:
+            feed_id = hashlib.file_digest(fh, "sha256").hexdigest()[:16]
+        # Only the trips that call in the study area are read (see _gtfs_slim):
+        # every per-stop value is unchanged, and a national feed's stop_times
+        # never sits in memory whole.
+        with tempfile.TemporaryDirectory(prefix="ghsci-gtfs-") as tmp:
+            slim, blank_trips = area_slim_zip(
+                feed_path, region_polygon, Path(tmp) / "feed.zip"
+            )
+            feed = gk.read_feed(slim, dist_units="km")
 
         # Apply route_type / agency_id filters. Legacy has a mode for each of the ten
         # standard route types and no other, so under its model "no filter" means those.
@@ -740,6 +764,23 @@ class GtfsLoader:
         interpolated = False
         if params.interpolate_stop_times:
             feed, interpolated = _interpolate_stop_times(feed)
+            # Reported for the whole feed, as before the cut: a trip outside the
+            # area with untimed rows still made this True.
+            interpolated = interpolated or not blank_trips.isdisjoint(
+                feed.trips["trip_id"].astype(str)
+            )
+
+        # A frequencies.txt template trip stands for every departure of its
+        # frequency; gtfs-kit counts it once. Materialise them for its headway
+        # model. Legacy has its own frequency rule (_gtfs_legacy_headway), so
+        # its feed is left as legacy read it.
+        frequencies = getattr(feed, "frequencies", None)
+        if (
+            params.headway_model != "legacy"
+            and frequencies is not None
+            and not frequencies.empty
+        ):
+            feed = feed.expand_frequencies()
 
         # See _gtfs_calendar.engine_unparseable_times: the served-stops gate reads times
         # with pandas, the headway engine with gtfs-kit's stricter grammar. Stops served
@@ -821,27 +862,33 @@ class GtfsLoader:
         # the stops DataFrame's stop_lat/stop_lon columns are the
         # GTFS spec's primary representation, so building the Point
         # directly is more robust.
+        # One lookup per stop (it was a scan of every stats row per stop).
+        stats_by_stop: dict[Any, dict[Any, Any]] = (
+            stats.assign(_sid=stats["stop_id"].astype(str))
+            .drop_duplicates("_sid")
+            .set_index("_sid")[["mean_headway", "headway_p85", "service_coverage"]]
+            .to_dict("index")
+        )
         stops_df = feed.stops
+        stops_df = stops_df[stops_df["stop_id"].astype(str).isin(served_stops)]
         for _, row in stops_df.iterrows():
             stop_id = str(row["stop_id"])
-            if stop_id not in served_stops:
-                continue
             geom = shapely.geometry.Point(row["stop_lon"], row["stop_lat"])
             if not region_polygon.intersects(geom):
                 continue
             namespaced = f"{feed_id}:{stop_id}"
-            stop_stats_row = stats[stats["stop_id"].astype(str) == stop_id]
+            stop_stats = stats_by_stop.get(stop_id)
             headway_min: float | None = None
             headway_p85: float | None = None
             service_coverage: float | None = None
-            if not stop_stats_row.empty:
-                hw = stop_stats_row["mean_headway"].iloc[0]
+            if stop_stats is not None:
+                hw = stop_stats["mean_headway"]
                 if hw == hw:  # not NaN
                     headway_min = float(hw)
-                p85 = stop_stats_row["headway_p85"].iloc[0]
+                p85 = stop_stats["headway_p85"]
                 if p85 == p85:
                     headway_p85 = float(p85)
-                cov = stop_stats_row["service_coverage"].iloc[0]
+                cov = stop_stats["service_coverage"]
                 if cov == cov:
                     service_coverage = float(cov)
             # num_trips is the IN-WINDOW count we computed above —
