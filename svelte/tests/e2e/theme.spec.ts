@@ -26,7 +26,7 @@ test.describe('Appearance', () => {
 	test('resolves the OS preference pre-paint, then persists an explicit choice', async ({
 		page
 	}) => {
-		await page.goto('/preferences');
+		await page.goto('/preferences/appearance');
 
 		// Default `system` against Playwright's light emulation.
 		expect(await isDark(page)).toBe(false);

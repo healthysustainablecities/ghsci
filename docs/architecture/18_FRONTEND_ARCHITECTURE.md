@@ -58,7 +58,8 @@ demoted to a *resume hint* consumed only by `/`.
 /projects/{id}/data                     raw-source inventory (ingested assets)
 /projects/{id}/settings/<slug>          project config, one section per slug
 /compare?projects=<id>,<id>             cities' whole-city figures side by side
-/preferences                            user preferences (theme, map styling)
+/preferences/<section>                  app preferences (maps, appearance, language),
+                                        one section per page, laid out like Settings
 ```
 
 There are **four** project-level destinations — Overview, Analysis, Data,

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import ConfigSection from '#lib/components/config/ConfigSection.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as m from '#lib/paraglide/messages.js';
 	import { prefsStore } from '#lib/stores/preferences.svelte.js';
@@ -6,7 +7,7 @@
 	import MapBehaviorPreferences from './MapBehaviorPreferences.svelte';
 </script>
 
-<div class="space-y-6">
+<ConfigSection title={m.preferences_maps()} description={m.preferences_maps_description()}>
 	<MapBehaviorPreferences />
 	<ChoroplethPreferences />
 	<section
@@ -20,4 +21,4 @@
 			>{m.map_reset_all()}</Button
 		>
 	</section>
-</div>
+</ConfigSection>
