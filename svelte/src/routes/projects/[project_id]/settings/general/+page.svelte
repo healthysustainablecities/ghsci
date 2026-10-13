@@ -82,10 +82,10 @@
 						id="project-country"
 						bind:value={countryCode}
 						{countries}
-						required
+						aria-describedby="project-country-hint"
 						placeholder="Select country"
 					/>
-					<p class="text-muted-foreground text-xs">
+					<p id="project-country-hint" class="text-muted-foreground text-xs">
 						<!-- Nothing for the resolved case: the control itself already reads
 							 "IT · Italy", and repeating the half of it under the field says
 							 the same thing twice. The slot still earns its place for the two

@@ -14,7 +14,7 @@
 		value = $bindable(''),
 		countries = [],
 		placeholder = 'Select country',
-		required = false,
+		'aria-describedby': describedBy,
 		onchange,
 		class: className
 	}: {
@@ -22,7 +22,7 @@
 		value?: string;
 		countries?: CountryOption[];
 		placeholder?: string;
-		required?: boolean;
+		'aria-describedby'?: string;
 		onchange?: (code: string) => void;
 		class?: string;
 	} = $props();
@@ -68,9 +68,12 @@
 </script>
 
 <Popover.Root bind:open>
+	<!-- A button, so no `aria-required` (axe: aria-allowed-attr). Nor a combobox:
+		 it opens a dialog that holds its own search combobox. A required field says
+		 so in the hint it is described by. -->
 	<Popover.Trigger
 		{id}
-		aria-required={required}
+		aria-describedby={describedBy}
 		aria-label="Country code"
 		data-slot="country-code-combobox"
 		class={cn(
