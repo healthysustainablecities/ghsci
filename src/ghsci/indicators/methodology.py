@@ -284,7 +284,7 @@ class MethodologyPolicy:
 
     Read by the destination predicate (``_matches_predicate``);
     ``legacy_v4_16`` sets it."""
-    gtfs_headway_model: Literal["gtfs_kit", "legacy"]
+    gtfs_headway_model: Literal["gtfs_kit", "legacy", "legacy_corrected"]
     """How a transit stop's headway (the minutes between its services) is worked out.
 
     ``"gtfs_kit"``: the mean gap between its consecutive departures in the window, over
@@ -297,6 +297,17 @@ class MethodologyPolicy:
     no direction is a direction of its own; and a ``frequencies.txt`` entry replaces the
     count. In Las Palmas this moves 825 of 837 stop headways (median -0.21 min, up to
     150 min) and the sets of stops within 30 and 20 minutes by 13 and 2.
+    ``"legacy_corrected"``: that counter with two places where its rule depends on how the
+    feed is written put right, and a third made visible: times are compared as seconds (as
+    text, a feed that writes ``7:15:00`` loses every 07:00-09:59 departure: -24 % of the
+    stops within 20 minutes on the Las Palmas feed with its hours unpadded), the last stop
+    of a trip and a ``pickup_type`` of 1 are not departures, and a stop with a counted
+    departure from a trip that has no ``direction_id`` is stored with ``split_directions``
+    false (those trips are still one group, as in legacy, gtfs-kit and ArcGIS: pooled, a
+    street's headway halves, +7 % of the stops within 20 minutes on Las Palmas with the
+    field removed). The headway is still averaged over the dates a stop is served;
+    ``gtfs_coverage_gate`` is what keeps a stop served one weekday in five out of the
+    frequent sets. No methodology sets it yet.
 
     Read by the resolver, which hands it to the GTFS loader as ``headway_model``;
     ``legacy_v4_16`` sets it to ``"legacy"``."""

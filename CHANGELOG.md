@@ -10,6 +10,14 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
+- The transit stop reader has a third way of counting a stop's service, legacy GHSCI's counter with two rules that depend
+  on how a feed is written put right (times read as times, not as text, so a feed with `7:15:00` keeps its morning; the
+  last stop of a trip, where nobody boards, and a stop with no pickup not counted as departures) and one made visible
+  (a stop with a counted departure from a trip that has no `direction_id` is stored as not split by direction, and the
+  run says how many; the headway there is still pooled, as in legacy and in the other tools). No method uses it yet:
+  nothing a project computes changes. Every project's data preparation runs once more after this deploy, since the
+  loader code changed.
+
 - Fixes. A project on the "reviewed corrections" method (`v1`) no longer stops with an error
   when a kind of place (a stop with a service every 20 minutes, a large park) is absent from
   the study area: its map squares score 0 for it, as on every other method. On the same

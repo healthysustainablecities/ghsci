@@ -1133,6 +1133,79 @@ showing that the count misranks real services in the cities this method is used 
 bunched into one hour counted as frequent) would argue for the gap in a reviewed method (`v1`), never in
 `legacy_v4_16`.
 
+## A transit stop's legacy headway, with the places that depend on how the feed is written put right
+
+**What we do.** The methodology field `gtfs_headway_model` has a third value, `"legacy_corrected"`, and the GTFS
+loader's `headway_model` too. It is legacy's counter (the entry above: `round(window_minutes / departures)` per
+direction, mode and date, averaged over the dates the stop is served, the lowest direction and mode kept, a
+`frequencies.txt` entry replacing the count) with two rules changed and a third made visible. Each is a place where
+legacy's answer depends on how the feed is written and not on its service:
+- **Times are compared as seconds, not as text.** Legacy's window is `'07:00:00' <= departure_time < '19:00:00'` on the
+  strings, so `7:15:00` (GTFS allows `H:MM:SS`) is not in it and every 07:00-09:59 departure of a feed with unpadded
+  hours is lost. Reading times as seconds is what the established tools do (tidytransit, gtfs-kit).
+- **A departure is a departure.** The last stop of a trip (no next stop) and a stop time with `pickup_type` 1 (no
+  pickup) are not counted; legacy counts every stop time in the window. This is a convention, not an error (ArcGIS
+  Pro lets the user count arrivals or departures); it is the one a rider boarding at the stop sees. A row with no
+  `stop_sequence` or no `stop_id` is not a stop time of its trip.
+- **A direction that is not known is said so.** Legacy puts a trip with no `direction_id` in a direction of its own
+  (-1), so for a feed that leaves the field out the two directions of a street are one group and the headway is
+  half what either direction has. That is not changed: it is what gtfs-kit and ArcGIS do as well, and no established
+  tool infers the direction (below). What changes is that it is no longer silent: every stop with a counted departure
+  from a trip that has no `direction_id` is stored with `split_directions` false (the attribute the stop already has,
+  true for every stop until now whatever the feed), and the loader logs how many stops that is. A trip that is not
+  counted (a route type with no mode, a service that runs on none of the requested dates) flags nothing, and a feed
+  with the field on most trips is not switched to anything: the labelled trips use their label and the others are their
+  own group, as in legacy.
+
+The headway being averaged only over the dates a stop is served (a stop served one weekday in five is reported with that
+day's headway) is not changed in the counter either: the stop table already carries what tells it apart,
+`service_coverage`, and the methodology field `gtfs_coverage_gate` is what reads it (`v1` sets 0.8, `legacy_v4_16` none);
+a reviewed method sets the gate, not a new counter. No methodology sets `"legacy_corrected"` yet, so no project's
+numbers move; the loader's other models, their parameters and fingerprints are as they were.
+
+**Why.** The register of defects and changes of 2026-10-11 (DC-6, DC-7, DC-8, AP-10). Legacy's own function, run on the
+small test feeds, gives the numbers the tests pin as legacy's; on legacy's own Las Palmas 2025 feed with its writing changed
+the effects are: hours unpadded, stops within 20 minutes 485 to 367 and within 30 minutes 723 to 515; the direction field
+removed, 485 to 519 and 723 to 734. None of them is a measurement of a city.
+
+**Considered and not done: inferring the direction of a trip that has none.** The first version of this model took the
+direction of a departure to be the next stop of its trip. It was measured and withdrawn. No established tool does it:
+tidytransit and ArcGIS Pro use the field, Cal-ITP's high-quality-transit method works per (route, direction) with
+shape-based collinearity, and OneBusAway infers a stop's direction from shapes and gives up where the junction is ambiguous.
+On Las Palmas 2025 with the labels removed (837 stops, against the answer from its own labels) the next-stop rule was exact
+for 79 % of stops against 74 % for legacy's pooling, but it traded pooling's one-sided error (26 % of stops too frequent, down
+to half the true headway) for errors both ways (11 % too frequent, 9 % too sparse; up to 4 times too sparse at a stop
+labelled 3 minutes). A bearing rule (split the next-stop bearings of a stop on their axial mean) was exact for 82 % (17 % too
+frequent, 2 % too sparse). The aggregate sets looked close (481 against 484 stops within 20 minutes) only because the
+errors cancel. Synthetic feeds show why a rule from the stop sequence cannot be exact: a hub where three routes diverge after
+the stop, a trunk with two branches, and an express service sharing a stop with a local one are one direction of travel and
+several next stops, so the lowest group wins and a stop every 10 minutes reads as every 30. The answer from the labels is
+itself not physical direction: `direction_id` 0 and 1 are only consistent within a route. A real fix is Cal-ITP's: a
+headway per (route, direction), combined across routes only where their shapes are collinear (register item DC-7, large).
+
+**The alternative.** Keep legacy's rules, which is what `"legacy"` does and what `legacy_v4_16` still sets. They are
+legacy's, and the two defects that depend on the writing of a feed do not show on a feed that is written the way legacy's
+Las Palmas feed is.
+
+**Evidence.** Small feeds, one per defect (`tests/unit/test_gtfs_legacy_corrected.py`), pin what legacy's counter gives
+(checked against legacy's own function) and what this gives: unpadded hours 27 minutes against 20; no `direction_id` 10 and
+10, every stop flagged; two trips with no `direction_id` among labelled ones 21 and 21, the stops they serve flagged; the
+last stop and a no-pickup stop not counted; twelve stops in any order with text sequence numbers; a blank time; the window
+edges; a stop served one weekday in five has coverage 0.2 and is dropped by the `v1` gate and kept by `legacy_v4_16`. On the
+Las Palmas feeds, written the way legacy expects (padded times, `direction_id` on every trip, no stop flagged): 2023 feed, 8
+of 788 stop headways differ from legacy's, all longer (stops whose arrivals at the end of a trip no longer count), and the
+stops within 20 and 30 minutes are the same sets (448 and 675); 2025 feed, 12 of 837 differ, within 20 minutes 485 to 484 and
+within 30 minutes 723 unchanged. With the defects put into the 2025 feed: hours unpadded, 484 and 723 again, as for the clean
+feed; direction field removed, 496 and 724 with all 837 stops flagged (legacy 519 and 734). The legacy path is byte for byte
+what it was (22 frames compared exactly, the golden cases and both Las Palmas feeds, split and pooled). The first run on the
+real feed gave every stop a null headway: its `pickup_type` is a nullable integer whose missing values compared as unknown and
+dropped every row, which the small feeds (plain integers) did not show; a test on the bundled feed pins it.
+
+**What would change our mind.** A published, validated way to infer a trip's direction from its stop sequence or shape, or
+the choice of the Cal-ITP per-(route, direction) definition for a reviewed method. When a methodology adopts this model, the
+settings preflight, which says "headways pooled across directions" for a feed with a partial `direction_id` (that is the
+gtfs-kit model's rule), needs the model passed to it.
+
 ## An access score is NaN for a category no sample point reaches
 
 **What we do.** The methodology field `absent_category_score` is `"zero"` in `legacy_v0` and `v1` and `"nan"` in
