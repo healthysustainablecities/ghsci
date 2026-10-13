@@ -103,8 +103,10 @@ def _drain_harness(
     for stub in ("curl", "pgrep", "ps"):
         (stub_dir / stub).chmod(0o755)
 
+    # switch.sh's own `set` line: a pipeline that fails under -e (a grep that
+    # matches nothing) aborts the deploy there, so it must abort here too.
     script = f"""
-set -uo pipefail
+set -euo pipefail
 say() {{ echo "==> $*"; }}
 die() {{ echo "FAIL: $*" >&2; exit 1; }}
 API="http://127.0.0.1:8000"
@@ -168,6 +170,35 @@ def test_in_flight_leases_hold_the_gate_until_the_timeout(tmp_path: Path) -> Non
     assert "rc=1" in out, out
     assert "drain timed out" in out
     assert "leases=2" in out
+
+
+@pytest.mark.skipif(shutil.which("bash") is None, reason="bash required")
+def test_a_phase_running_inside_the_api_holds_the_gate(tmp_path: Path) -> None:
+    """The report phase runs in the API process: no worker for pgrep to find,
+    no lease. The drain read zero, stopped the API one second into a report,
+    and systemd SIGKILLed it 30 s later. `executing` is what sees it."""
+
+    out = _drain_harness(
+        tmp_path,
+        admission_response='{"blocked":true,"shared_lease_count":0,"executing":1}',
+    )
+
+    assert "rc=1" in out, out
+    assert "drain timed out" in out
+    assert "executing=1" in out
+
+
+@pytest.mark.skipif(shutil.which("bash") is None, reason="bash required")
+def test_an_api_older_than_the_executing_field_still_drains(tmp_path: Path) -> None:
+    """The switch runs the NEW release's script against the OLD, still-serving
+    API. Without the field it must drain as it did before, not hang."""
+
+    out = _drain_harness(
+        tmp_path, admission_response='{"blocked":true,"shared_lease_count":0}'
+    )
+
+    assert "rc=0" in out, out
+    assert "drained" in out
 
 
 @pytest.mark.skipif(shutil.which("bash") is None, reason="bash required")

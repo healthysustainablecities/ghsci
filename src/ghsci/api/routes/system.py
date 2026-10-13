@@ -61,6 +61,11 @@ class AdmissionState(BaseModel):
     shared_lease_count: int
     """Mutating requests still in flight. The deploy waits for zero."""
 
+    executing: int
+    """Phases this process is executing: apply workers, and the report phase,
+    which runs inside the API where the drain's process-table check cannot see
+    it. The deploy waits for zero; while the marker is up no new phase starts."""
+
     idle: bool
     marker_path: str | None
     """Where the marker is looked for. Reported so an operator can tell "not
@@ -103,10 +108,10 @@ class WorkerCapacityState(BaseModel):
 @admission_router.get("/admission", status_code=status.HTTP_200_OK)
 def get_admission_state(request: Request) -> AdmissionState:
     """Read-only. The deploy script polls this until ``shared_lease_count``
-    reaches zero before switching the release symlink.
+    and ``executing`` reach zero before switching the release symlink.
 
-    Why an endpoint and not a CLI: the lease count lives in this process's
-    memory, and a separate process cannot read it. This is also why the barrier
+    Why an endpoint and not a CLI: both counts live in this process's
+    memory, and a separate process cannot read them. This is also why the barrier
     assumes a single-worker Uvicorn — which the architecture already requires,
     the API being the sole writer of the global database.
 
@@ -132,13 +137,20 @@ def get_admission_state(request: Request) -> AdmissionState:
     the internet without trusting a forwarded header."""
     coordinator = getattr(request.app.state, "maintenance", None)
     marker = getattr(request.app.state, "admission_marker_path", None)
+    supervisor = getattr(request.app.state, "worker_supervisor", None)
+    executing = supervisor.in_flight() if supervisor is not None else 0
     if coordinator is None:
         return AdmissionState(
-            blocked=False, shared_lease_count=0, idle=True, marker_path=None
+            blocked=False,
+            shared_lease_count=0,
+            executing=executing,
+            idle=True,
+            marker_path=None,
         )
     return AdmissionState(
         blocked=coordinator.admission_blocked,
         shared_lease_count=coordinator.shared_lease_count,
+        executing=executing,
         idle=coordinator.idle,
         marker_path=str(marker) if marker is not None else None,
     )

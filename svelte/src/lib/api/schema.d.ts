@@ -823,10 +823,10 @@ export interface paths {
         /**
          * Get Admission State
          * @description Read-only. The deploy script polls this until ``shared_lease_count``
-         *     reaches zero before switching the release symlink.
+         *     and ``executing`` reach zero before switching the release symlink.
          *
-         *     Why an endpoint and not a CLI: the lease count lives in this process's
-         *     memory, and a separate process cannot read it. This is also why the barrier
+         *     Why an endpoint and not a CLI: both counts live in this process's
+         *     memory, and a separate process cannot read them. This is also why the barrier
          *     assumes a single-worker Uvicorn — which the architecture already requires,
          *     the API being the sole writer of the global database.
          *
@@ -2325,6 +2325,8 @@ export interface components {
             blocked: boolean;
             /** Shared Lease Count */
             shared_lease_count: number;
+            /** Executing */
+            executing: number;
             /** Idle */
             idle: boolean;
             /** Marker Path */

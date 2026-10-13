@@ -1057,6 +1057,25 @@ def build_app(
         ),
     )
 
+    def _admit_phase(phase_key: str) -> bool:
+        # A deploy is draining: start nothing. The phase stays pending, and the
+        # sweep starts it once the marker is gone — in the next process after a
+        # switch, in this one if the deploy gave up. Started, a deploy would stop
+        # it seconds later.
+        if app.state.maintenance.admission_blocked:
+            return False
+        # Only a phase that spawns an apply worker spends a slot; the report
+        # phase runs here and never waits on other projects' workers.
+        return (
+            not should_use_worker(deployment, run_kind=phase_key)
+            or admission.available()
+        )
+
+    def _admit_reason() -> str:
+        if app.state.maintenance.admission_blocked:
+            return "the server is installing an update; this step starts right after"
+        return admission.reason()
+
     # Every phase is wired, so a `required` workflow runs the whole chain
     # server-side. The callables are placeholders for the registry's own
     # validation — availability is what the engine reads, and the real work is
@@ -1257,13 +1276,8 @@ def build_app(
         boot_id=app.state.process_boot_id,
         outputs=control_plane.phase_output,
         publish=_publish_phase,
-        # Only a phase that spawns an apply worker spends a slot; the report
-        # phase runs here and never waits on other projects' workers.
-        admit=lambda phase_key: (
-            not should_use_worker(deployment, run_kind=phase_key)
-            or admission.available()
-        ),
-        admit_reason=admission.reason,
+        admit=_admit_phase,
+        admit_reason=_admit_reason,
     )
 
     def _project_db_owned_elsewhere(project_id: str) -> bool:
