@@ -505,7 +505,7 @@ optimization and fails open: a fault degrades to the source. See `CACHING.md`.
 | `loader_max_bytes` | `int` | `21474836480` (20 GiB) | Startup and periodic physical-byte LRU budget for catalog-managed shared loader payloads such as OSM PBF extracts. Minimum 512 MiB. Does not evict per-project derived artifacts. |
 | `geocoding` | `CacheNamespacePolicy` | `file`, 7 days | Persisted to disk so a restart serves a previously-resolved boundary without re-hitting Nominatim — whose usage policy *requires* result caching. |
 | `region_preview` | `CacheNamespacePolicy` | `file`, 30 days | Region preview geometry. |
-| `gtfs_check` | `CacheNamespacePolicy` | `file`, 6 hours, `threshold=4096` | One GTFS feed's facts for one study area (stops inside it, dates, modes), from `GET /projects/{id}/gtfs/feeds/…`, and a feed's trips per date, from `GET /projects/{id}/gtfs/days`. The catalogue's hosted copies refresh about daily. |
+| `gtfs_check` | `CacheNamespacePolicy` | `file`, 6 hours, `threshold=4096` | One GTFS feed's facts for one study area (stops inside it, dates, modes), from `GET /projects/{id}/gtfs/feeds/…`, a feed's trips per date, from `GET /projects/{id}/gtfs/days`, and an added feed's full check. The catalogue's hosted copies refresh about daily. |
 | `map_tiles` | `CacheNamespacePolicy` | `file`, 7 days, `threshold=256` | Version-keyed baseline MVT responses; one build generation is immutable for seven days. The low entry bound keeps large vector tiles from growing the cache without limit. |
 | `default` | `CacheNamespacePolicy` | `memory`, 1 hour | Fallback for any namespace without an explicit entry. |
 

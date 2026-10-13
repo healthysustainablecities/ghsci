@@ -46,6 +46,9 @@ GtfsProvider = Literal["mobilitydatabase", "transitland"]
 GtfsCandidateMatchQuality = Literal["verified", "weak_metadata", "rejected"]
 
 _MOBILITYDB_FEEDS_CSV = "https://files.mobilitydatabase.org/feeds_v2.csv"
+_MOBILITYDB_DATASET = (
+    "https://files.mobilitydatabase.org/{feed}/{dataset}/{dataset}.zip"
+)
 _TRANSITLAND_BASE = "https://api.transit.land/api/v2/rest"
 
 # The MobilityData catalogue moves on the scale of weeks, so a day of staleness
@@ -73,8 +76,26 @@ class GtfsFetchSpec(BaseModel):
     feed_id: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._~-]*$")
     """Aggregator feed id (MobilityData id / Transitland onestop_id). The download
     URL is derived from it on the server, so no character may change the path."""
+    dataset_id: str | None = None
+    """One Mobility Database copy of the feed (``{feed_id}-{YYYYMMDDHHMM}``). It
+    never changes, so a re-run reads the same file. ``None``: the latest copy."""
+    sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    """The SHA-256 of the file that was added. A download or cached copy that
+    differs is refused (``GtfsFeedChanged``), never used."""
     force_refetch: bool = False
     timeout_s: float = 600.0
+
+    @model_validator(mode="after")
+    def _dataset_of_this_feed(self) -> GtfsFetchSpec:
+        if self.dataset_id is not None and (
+            self.provider != "mobilitydatabase"
+            or not re.fullmatch(rf"{re.escape(self.feed_id)}-\d{{12}}", self.dataset_id)
+        ):
+            raise ValueError(
+                f"dataset_id {self.dataset_id!r} is not a Mobility Database copy of "
+                f"{self.feed_id!r}"
+            )
+        return self
 
     @model_validator(mode="before")
     @classmethod
@@ -485,7 +506,27 @@ def fetch_feed(
             },
             force=spec.force_refetch,
         )
-    return artifact.root_path / feed_name
+    path = artifact.root_path / feed_name
+    _check_sha256(spec, path)
+    return path
+
+
+class GtfsFeedChanged(ValueError):
+    """The feed's file is not the one that was added (its SHA-256 differs)."""
+
+    error_code = "gtfs_feed_changed"
+
+
+def _check_sha256(spec: GtfsFetchSpec, path: Path) -> None:
+    if spec.sha256 is None:
+        return
+    with path.open("rb") as fh:
+        found = hashlib.file_digest(fh, "sha256").hexdigest()
+    if found != spec.sha256:
+        raise GtfsFeedChanged(
+            f"The timetable {spec.feed_id} is not the copy that was added: it has "
+            "changed since. Use the newer copy in the public transport settings."
+        )
 
 
 def _download_feed_member(
@@ -514,6 +555,8 @@ def _download_feed_member(
         # Catalogue URLs include publishers' own direct-download links.
         public_only=True,
     )
+    # Before it lands in the cache: a pinned feed's other copy is never kept.
+    _check_sha256(spec, dest)
 
 
 def download_url_for(
@@ -523,6 +566,8 @@ def download_url_for(
     cache_dir: Path | None,
     transport: Any,
 ) -> str:
+    if spec.provider == "mobilitydatabase" and spec.dataset_id is not None:
+        return _MOBILITYDB_DATASET.format(feed=spec.feed_id, dataset=spec.dataset_id)
     if spec.provider == "mobilitydatabase":
         text = _mobilitydb_csv_text(
             cache_dir=cache_dir, transport=transport, timeout_s=60.0

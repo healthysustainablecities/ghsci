@@ -283,3 +283,163 @@ def test_a_saturday_window_picks_a_saturday(
     assert body["hours"]["days"] == ["saturday"]
     assert body["hours"]["is_default"] is False
     assert body["pick"]["shared"]["representative_date"] == "20260919"
+
+
+# --- Download on Add ------------------------------------------------------------
+
+
+def _poll(client: TestClient, pid: str, download_id: str) -> dict[str, Any]:
+    import time
+
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        resp = client.get(f"/api/v1/projects/{pid}/gtfs/downloads/{download_id}")
+        assert resp.status_code == 200, resp.text
+        if resp.json()["state"] in ("ready", "failed"):
+            return resp.json()
+        time.sleep(0.05)
+    raise AssertionError("the download never finished")
+
+
+@pytest.fixture
+def downloads(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[Any]]:
+    """Fetches answered by the bundled Las Palmas feed; the registry starts empty."""
+    from ghsci.bundled_data import (
+        LAS_PALMAS_GTFS_ZIP,
+        bundled_data_locator,
+        resolve_source_locator,
+    )
+
+    feed = Path(resolve_source_locator(bundled_data_locator(LAS_PALMAS_GTFS_ZIP)))
+    fetched: list[Any] = []
+
+    def fetch(spec: Any, *_: Any, **__: Any) -> Path:
+        fetched.append(spec)
+        if isinstance(getattr(downloads_outcome, "value", None), Exception):
+            raise downloads_outcome.value
+        return feed
+
+    monkeypatch.setattr(_gtfs_fetch, "fetch_feed", fetch)
+    monkeypatch.setattr(routes, "_DOWNLOADS", {})
+    monkeypatch.setattr(routes, "_DOWNLOAD_OWNERS", {})
+    downloads_outcome.value = None
+    yield fetched
+    routes.stop_downloads()
+
+
+class _Outcome:
+    value: Any = None
+
+
+downloads_outcome = _Outcome()
+
+LAS_PALMAS = [-15.47, 28.05, -15.40, 28.18]
+
+
+def test_a_feed_is_downloaded_and_checked_in_the_background(
+    client: TestClient, downloads: list[Any]
+) -> None:
+    pid = _project(
+        client,
+        region={"kind": "bounds", "bbox": LAS_PALMAS},
+        target_year=2023,
+    )
+    body = {
+        "provider": "mobilitydatabase",
+        "feed_id": "mdb-2783",
+        "dataset_id": "mdb-2783-202301010000",
+    }
+    resp = client.post(f"/api/v1/projects/{pid}/gtfs/downloads", json=body)
+    assert resp.status_code == 202, resp.text
+    download_id = resp.json()["id"]
+    done = _poll(client, pid, download_id)
+    assert done["state"] == "ready", done
+    feed = done["feed"]
+    assert feed["dataset_id"] == "mdb-2783-202301010000"
+    assert len(feed["sha256"]) == 64
+    # No timetable yet states days: the feed's own pick, the week of 1 May 2023.
+    assert feed["date_range"] == ["20230501", "20230508"]
+    assert 0 < feed["served_stops_in_area"] <= feed["stops_in_area"]
+    # Starting it again is the same download.
+    again = client.post(f"/api/v1/projects/{pid}/gtfs/downloads", json=body)
+    assert again.json() == {"id": download_id}
+    assert [s.dataset_id for s in downloads] == ["mdb-2783-202301010000"]
+
+
+def test_a_failed_download_names_its_problem_and_can_be_tried_again(
+    client: TestClient, downloads: list[Any]
+) -> None:
+    downloads_outcome.value = _gtfs_fetch.GtfsFeedChanged("changed")
+    pid = _milan(client)
+    body = {"provider": "mobilitydatabase", "feed_id": "mdb-2666"}
+    download_id = client.post(
+        f"/api/v1/projects/{pid}/gtfs/downloads", json=body
+    ).json()["id"]
+    done = _poll(client, pid, download_id)
+    assert (done["state"], done["problem"]) == ("failed", "gtfs_feed_changed")
+    downloads_outcome.value = None
+    client.post(f"/api/v1/projects/{pid}/gtfs/downloads", json=body)
+    assert _poll(client, pid, download_id)["state"] == "ready"
+    assert len(downloads) == 2
+
+
+def test_a_download_is_seen_only_from_its_own_project(
+    client: TestClient, downloads: list[Any]
+) -> None:
+    pid, other = _milan(client), _milan(client)
+    body = {"provider": "mobilitydatabase", "feed_id": "mdb-2666"}
+    download_id = client.post(
+        f"/api/v1/projects/{pid}/gtfs/downloads", json=body
+    ).json()["id"]
+    resp = client.get(f"/api/v1/projects/{other}/gtfs/downloads/{download_id}")
+    assert resp.status_code == 404
+
+
+def test_a_dataset_of_another_feed_is_refused(
+    client: TestClient, downloads: list[Any]
+) -> None:
+    body = {
+        "provider": "mobilitydatabase",
+        "feed_id": "mdb-2666",
+        "dataset_id": "mdb-1-202601010000",
+    }
+    resp = client.post(f"/api/v1/projects/{_milan(client)}/gtfs/downloads", json=body)
+    assert resp.status_code == 422
+    assert resp.json()["code"] == "gtfs_feed_unreadable"
+    assert downloads == []
+
+
+def test_downloads_are_rate_limited_per_user(
+    client: TestClient, downloads: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        routes,
+        "_DOWNLOADS_PER_OWNER",
+        RequestRateLimiter(max_requests=1, window_s=3600),
+    )
+    pid = _milan(client)
+    url = f"/api/v1/projects/{pid}/gtfs/downloads"
+    first = client.post(
+        url, json={"provider": "mobilitydatabase", "feed_id": "mdb-2666"}
+    )
+    assert first.status_code == 202
+    resp = client.post(url, json={"provider": "mobilitydatabase", "feed_id": "mdb-855"})
+    assert resp.status_code == 429
+
+
+def test_finished_downloads_are_forgotten_beyond_a_limit(
+    client: TestClient, downloads: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(routes, "_KEPT_DOWNLOADS", 2)
+    pid = _milan(client)
+    url = f"/api/v1/projects/{pid}/gtfs/downloads"
+    ids = []
+    for feed_id in ("mdb-1", "mdb-2", "mdb-3"):
+        ids.append(
+            client.post(
+                url, json={"provider": "mobilitydatabase", "feed_id": feed_id}
+            ).json()["id"]
+        )
+        _poll(client, pid, ids[-1])
+    assert client.get(f"{url}/{ids[0]}").status_code == 404
+    assert client.get(f"{url}/{ids[2]}").status_code == 200

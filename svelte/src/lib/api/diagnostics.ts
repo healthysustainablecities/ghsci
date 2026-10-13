@@ -124,6 +124,13 @@ const SETTINGS_FAILURES: Record<string, SettingsFailure> = {
 		section: 'gtfs',
 		label: 'Edit public transport'
 	},
+	gtfs_feed_changed: {
+		title: 'A timetable changed since it was added',
+		message:
+			'The copy of a timetable this project uses is not the one that was added. Under Public transport, use the newer copy, then run the analysis again.',
+		section: 'gtfs',
+		label: 'Edit public transport'
+	},
 	gtfs_no_stops_in_area: {
 		title: 'No public transport in the chosen days and hours',
 		message:

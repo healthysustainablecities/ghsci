@@ -3536,6 +3536,124 @@
         }
       }
     },
+    "/api/v1/projects/{project_id}/gtfs/downloads": {
+      "post": {
+        "tags": [
+          "gtfs"
+        ],
+        "summary": "Start Gtfs Download",
+        "description": "Download a catalogue feed and check it in the background; poll the id.\nStarting the same feed again returns the same id.",
+        "operationId": "start_gtfs_download_api_v1_projects__project_id__gtfs_downloads_post",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GtfsDownloadBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GtfsDownloadStarted"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project_id}/gtfs/downloads/{download_id}": {
+      "get": {
+        "tags": [
+          "gtfs"
+        ],
+        "summary": "Gtfs Download",
+        "description": "Where a download stands; ``feed`` once it is checked.",
+        "operationId": "gtfs_download_api_v1_projects__project_id__gtfs_downloads__download_id__get",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "download_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$",
+              "title": "Download Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GtfsDownload"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/uploads/profiles": {
       "get": {
         "tags": [
@@ -6755,6 +6873,160 @@
         "title": "FeedDates",
         "description": "One feed's days: a single date, or a week averaged over its analysed days."
       },
+      "FullCheck": {
+        "properties": {
+          "sha256": {
+            "type": "string",
+            "title": "Sha256"
+          },
+          "dataset_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dataset Id"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "title": "Size Bytes"
+          },
+          "retrieved_at": {
+            "type": "string",
+            "title": "Retrieved At"
+          },
+          "modes": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Modes"
+          },
+          "service": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ServiceSpan"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "stops_in_area": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stops In Area"
+          },
+          "stops": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stops"
+          },
+          "stops_crc": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stops Crc"
+          },
+          "feed_info": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Feed Info"
+          },
+          "representative_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Representative Date"
+          },
+          "date_range": {
+            "anyOf": [
+              {
+                "prefixItems": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ],
+                "type": "array",
+                "maxItems": 2,
+                "minItems": 2
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date Range"
+          },
+          "served_stops_in_area": {
+            "type": "integer",
+            "title": "Served Stops In Area"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "sha256",
+          "dataset_id",
+          "size_bytes",
+          "retrieved_at",
+          "modes",
+          "service",
+          "stops_in_area",
+          "stops",
+          "stops_crc",
+          "feed_info",
+          "representative_date",
+          "date_range",
+          "served_stops_in_area"
+        ],
+        "title": "FullCheck",
+        "description": "An added feed's facts: the quick check's, read from the downloaded file,\nand the stops the run will measure in the chosen days and hours."
+      },
       "GtfsCandidates": {
         "properties": {
           "area_bbox": {
@@ -6824,6 +7096,110 @@
           "pick"
         ],
         "title": "GtfsDays"
+      },
+      "GtfsDownload": {
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "downloading",
+              "checking",
+              "ready",
+              "failed"
+            ],
+            "title": "State"
+          },
+          "done_bytes": {
+            "type": "integer",
+            "title": "Done Bytes",
+            "default": 0
+          },
+          "total_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Bytes"
+          },
+          "feed": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FullCheck"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "problem": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Problem"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "state"
+        ],
+        "title": "GtfsDownload"
+      },
+      "GtfsDownloadBody": {
+        "properties": {
+          "provider": {
+            "type": "string",
+            "const": "mobilitydatabase",
+            "title": "Provider"
+          },
+          "feed_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._~-]*$",
+            "title": "Feed Id"
+          },
+          "dataset_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dataset Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "provider",
+          "feed_id"
+        ],
+        "title": "GtfsDownloadBody"
+      },
+      "GtfsDownloadStarted": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "title": "GtfsDownloadStarted"
       },
       "GtfsHours": {
         "properties": {

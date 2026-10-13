@@ -17,7 +17,7 @@ import zipfile
 from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta
 from statistics import median
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict
 
@@ -172,3 +172,43 @@ def _date(text: str) -> date | None:
 
 def _ymd(day: date) -> str:
     return day.strftime("%Y%m%d")
+
+
+def days_of_entries(entries: list[dict[str, Any]], target_year: int) -> dict[str, Any]:
+    """The days of the GTFS loader. Entries that all state the same days share
+    them, as before; entries with different days keep their own (``feed_dates``,
+    keyed by the feed's path, or ``fetch:{provider}:{feed_id}`` until it is
+    downloaded); entries that state none get days picked from their timetables
+    around the target year (``auto_days_year``)."""
+    from ghsci.loaders.builtins._gtfs_fetch import GtfsFetchSpec
+
+    def days(entry: dict[str, Any]) -> FeedDates | None:
+        if not entry.get("representative_date"):
+            return None
+        return FeedDates(
+            representative_date=entry["representative_date"],
+            date_range=entry.get("date_range"),
+        )
+
+    def key(entry: dict[str, Any]) -> str:
+        if entry.get("source_path"):
+            return str(entry["source_path"])
+        spec = GtfsFetchSpec.model_validate(entry["fetch"])
+        return f"fetch:{spec.provider}:{spec.feed_id}"
+
+    stated = [days(entry) for entry in entries]
+    if stated and stated[0] is not None and all(d == stated[0] for d in stated):
+        return {
+            name: value
+            for name, value in entries[0].items()
+            if name in ("representative_date", "date_range") and value is not None
+        }
+    own = {
+        key(entry): d.model_dump(mode="json")
+        for entry, d in zip(entries, stated, strict=True)
+        if d is not None
+    }
+    return {
+        **({"feed_dates": own} if own else {}),
+        **({"auto_days_year": target_year} if None in stated else {}),
+    }

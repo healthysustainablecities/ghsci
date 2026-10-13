@@ -30,9 +30,8 @@ from ghsci.loaders.builtins._gtfs_check import quick_check
 
 pytestmark = pytest.mark.unit
 
-BLOB = Path(
-    resolve_source_locator(bundled_data_locator(LAS_PALMAS_GTFS_ZIP))
-).read_bytes()
+FEED = Path(resolve_source_locator(bundled_data_locator(LAS_PALMAS_GTFS_ZIP)))
+BLOB = FEED.read_bytes()
 AREA = shape(
     json.loads(
         Path(
@@ -131,3 +130,44 @@ def test_a_member_too_large_to_read_leaves_its_fact_empty(
     assert result.stops_in_area is None and result.stops is None
     assert result.modes is None and result.service is None
     assert result.stops_crc is not None  # the zip directory is still read
+
+
+# --- The full check, on the downloaded file ----------------------------------------
+
+
+def test_the_full_check_counts_the_stops_the_run_will_measure() -> None:
+    import hashlib
+
+    from ghsci.loaders.builtins._gtfs_check import full_check
+    from ghsci.loaders.builtins.gtfs import GtfsLoader, GtfsLoaderParams
+
+    params = GtfsLoaderParams(
+        feature_type_id="check",
+        feed_paths=[str(FEED)],
+        headway_model="legacy",
+        representative_date="20230419",
+        date_range=("20230405", "20230605"),
+        time_window={"start": "07:00:00", "end": "19:00:00"},
+    )
+    result = full_check(FEED, AREA, params, dataset_id=None)
+    run = list(
+        GtfsLoader()._compute_one_feed(
+            feed_path=FEED, params=params, region_polygon=AREA
+        )
+    )
+    assert result.served_stops_in_area == len(run) > 0
+    assert result.stops_in_area is not None
+    assert result.served_stops_in_area <= result.stops_in_area
+    assert result.sha256 == hashlib.sha256(BLOB).hexdigest()
+    assert (result.representative_date, result.date_range) == (
+        "20230419",
+        ("20230405", "20230605"),
+    )
+
+
+def test_a_feed_without_days_serves_no_stop() -> None:
+    from ghsci.loaders.builtins._gtfs_check import full_check
+
+    result = full_check(FEED, AREA, None, dataset_id=None)
+    assert result.served_stops_in_area == 0
+    assert result.stops_in_area
