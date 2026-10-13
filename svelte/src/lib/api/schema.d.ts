@@ -7641,6 +7641,8 @@ export interface operations {
             query?: {
                 scenario_id?: string | null;
                 v?: string | null;
+                /** @description An indicator result set whose values the grid tile carries, as an attribute named by its slug — the name the baked archive uses. */
+                indicator?: string | null;
             };
             header?: never;
             path: {

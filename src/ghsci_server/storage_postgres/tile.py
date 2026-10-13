@@ -42,7 +42,7 @@ from ghsci.spatial.geoparquet import (
 )
 from ghsci.storage.errors import NotFoundError, TileReadTimeout
 from ghsci.storage.ids import FeatureId, ProjectId, ScenarioId
-from ghsci.storage.interfaces.feature import GridBlock, GridPyramidBuild
+from ghsci.storage.interfaces.feature import GridBlock, GridPyramidBuild, TileIndicator
 from ghsci_server.storage_postgres._connection import PostgresConnections
 from ghsci_server.storage_postgres._parquet_stream import (
     FETCH_BATCH,
@@ -115,6 +115,7 @@ class PostgresTileReader:
         simplify_tolerance_m: float | None = None,
         include_observation: str | None = None,
         pyramid_key: str | None = None,
+        indicator: TileIndicator | None = None,
     ) -> bytes | None:
         if type_slug == "network":
             return self._network_layer_tile(
@@ -175,7 +176,32 @@ class PostgresTileReader:
             and type_slug == "grid_cell"
             and include_observation in (None, "population_total")
         )
-        if from_pyramid:
+        # An indicator's overview aggregate joins every member of the tile's
+        # blocks to its value: a hash join over the result set's index range,
+        # never a probe per member (measured 2.2 s per whole-city tile on Rome).
+        pin_hash_join = False
+        params: list[Any]
+        if indicator is not None:
+            if pyramid_key is None or type_slug != "grid_cell":
+                raise ValueError(
+                    "an indicator tile reads a grid layer's stored pyramid"
+                )
+            src, params = self._indicator_tile_src(
+                indicator=indicator,
+                pyramid_key=pyramid_key,
+                z=z,
+                x=x,
+                y=y,
+                extent=extent,
+                buffer=buffer,
+                margin=margin,
+                with_population=include_observation is not None,
+                aggregate=aggregate,
+                src_srid=src_srid,
+            )
+            pin_hash_join = aggregate
+            from_pyramid = True  # no dissolve: the blocks are stored
+        elif from_pyramid:
             src = (
                 "SELECT ST_AsMVTGeom(b.geometry, ST_TileEnvelope(%s, %s, %s),"
                 "       %s, %s, true) AS geom, b.id AS id, b.name AS name"
@@ -189,7 +215,7 @@ class PostgresTileReader:
                 "   AND b.geometry && ST_TileEnvelope(%s, %s, %s, margin => %s)"
                 " ORDER BY hashtextextended(b.id, 0) LIMIT %s"
             )
-            params: list[Any] = [
+            params = [
                 z,
                 x,
                 y,
@@ -337,7 +363,17 @@ class PostgresTileReader:
                             "SELECT set_config('statement_timeout', %s, true)",
                             (str(timeout_ms),),
                         )
-                    row = conn.execute(sql, params).fetchone()
+                    if pin_hash_join:
+                        conn.execute(
+                            "SELECT set_config('enable_nestloop', 'off', true)"
+                        )
+                    # An indicator tile is planned per read: measured, Postgres
+                    # turned its prepared form generic after a handful of tiles
+                    # (pg_prepared_statements.generic_plans), blind to the
+                    # envelope that decides how many members a tile joins.
+                    row = conn.execute(
+                        sql, params, prepare=False if indicator is not None else None
+                    ).fetchone()
                 break
             except psycopg.errors.QueryCanceled as error:
                 if "statement timeout" not in str(error):
@@ -354,6 +390,138 @@ class PostgresTileReader:
             return None
         blob = row[0]
         return bytes(blob) if blob is not None else None
+
+    def _indicator_tile_src(
+        self,
+        *,
+        indicator: TileIndicator,
+        pyramid_key: str,
+        z: int,
+        x: int,
+        y: int,
+        extent: int,
+        buffer: int,
+        margin: float,
+        with_population: bool,
+        aggregate: bool,
+        src_srid: int,
+    ) -> tuple[str, list[Any]]:
+        """The SELECT of an indicator tile and its parameters, in text order.
+
+        Values follow the bake (``_projection`` and ``_overview_sql``): only
+        ``ok`` values of cells inside the reporting scope count, a native cell
+        carries its own, a block the sum over count of its members — or, for a
+        weighted slug, the population-weighted mean, plain when the weight is
+        zero. Population comes from the pyramid, keyed to the same grid."""
+        from ghsci.spatial.pmtiles import MAX_DYNAMIC_TILE_FEATURES, PYRAMID_NATIVE_Z
+
+        # The slug names the attribute, as on the baked archive; quoted as an
+        # identifier, never interpolated as text.
+        value_col = sql.Identifier(indicator.slug).as_string()
+        if not aggregate:
+            return (
+                "SELECT ST_AsMVTGeom(ST_Transform(f.geometry, 3857),"
+                "       ST_TileEnvelope(%s, %s, %s), %s, %s, true) AS geom,"
+                "       f.id::text AS id, f.name AS name"
+                + (", c.population AS population_total" if with_population else "")
+                # Scope decides whether the value shows, not whether the join
+                # matches: an equality-only join is one both engines hash.
+                + f", CASE WHEN c.in_scope THEN r.value_numeric END AS {value_col}"
+                " FROM feature f"
+                " JOIN grid_cell_block c ON c.project_id = f.project_id"
+                "  AND c.pyramid_key = %s AND c.feature_id = f.id"
+                " LEFT JOIN indicator_result r"
+                "  ON r.project_id = %s AND r.result_set_id = %s"
+                "  AND r.feature_id = f.id AND r.status = 'ok'"
+                " WHERE f.project_id = %s AND f.is_current AND f.type_slug = 'grid_cell'"
+                "  AND f.geometry && ST_Transform(ST_TileEnvelope(%s, %s, %s,"
+                "      margin => %s), %s)"
+                " ORDER BY hashtextextended(f.id::text, 0) LIMIT %s",
+                [
+                    z,
+                    x,
+                    y,
+                    extent,
+                    buffer,
+                    pyramid_key,
+                    self._project_id,
+                    indicator.result_set_id,
+                    self._project_id,
+                    z,
+                    x,
+                    y,
+                    margin,
+                    src_srid,
+                    MAX_DYNAMIC_TILE_FEATURES,
+                ],
+            )
+        # A member's finest key over a power of two is its block's key at this
+        # zoom: floor of a float division, which integer division is not for
+        # the negative keys west and south of (0, 0).
+        divisor = 1 << (PYRAMID_NATIVE_Z - 1 - z)
+        mean = "sum(r.value_numeric) / nullif(count(r.value_numeric), 0)"
+        if indicator.weighted:
+            weight = "sum(coalesce(c.population, 0)) FILTER (WHERE r.value_numeric IS NOT NULL)"
+            weighted = (
+                "sum(r.value_numeric * coalesce(c.population, 0))"
+                " FILTER (WHERE r.value_numeric IS NOT NULL)"
+            )
+            value = f"CASE WHEN {weight} > 0 THEN {weighted} / {weight} ELSE {mean} END"
+        else:
+            value = mean
+        return (
+            "WITH blocks AS ("
+            "  SELECT b.kx, b.ky, b.id, b.name, b.population_total, b.geometry"
+            "  FROM grid_block b"
+            "  WHERE b.project_id = %s AND b.pyramid_key = %s AND b.z = %s"
+            "    AND b.geometry && ST_TileEnvelope(%s, %s, %s, margin => %s)"
+            "  ORDER BY hashtextextended(b.id, 0) LIMIT %s"
+            "), vals AS ("
+            "  SELECT floor(c.kx / %s::float8)::bigint AS kx,"
+            "         floor(c.ky / %s::float8)::bigint AS ky, " + value + " AS v"
+            "  FROM grid_cell_block c"
+            "  JOIN indicator_result r ON r.project_id = c.project_id"
+            "   AND r.result_set_id = %s AND r.feature_id = c.feature_id"
+            "   AND r.status = 'ok'"
+            "  WHERE c.project_id = %s AND c.pyramid_key = %s AND c.in_scope"
+            # The members of the selected blocks, by the key ranges those
+            # blocks imply: exact, and the index on (kx, ky) serves it.
+            "    AND c.kx BETWEEN (SELECT min(kx) FROM blocks) * %s"
+            "                 AND ((SELECT max(kx) FROM blocks) + 1) * %s - 1"
+            "    AND c.ky BETWEEN (SELECT min(ky) FROM blocks) * %s"
+            "                 AND ((SELECT max(ky) FROM blocks) + 1) * %s - 1"
+            "  GROUP BY 1, 2"
+            ") "
+            "SELECT ST_AsMVTGeom(b.geometry, ST_TileEnvelope(%s, %s, %s), %s, %s, true)"
+            "       AS geom, b.id AS id, b.name AS name"
+            + (", b.population_total AS population_total" if with_population else "")
+            + f", v.v AS {value_col}"
+            " FROM blocks b LEFT JOIN vals v ON v.kx = b.kx AND v.ky = b.ky",
+            [
+                self._project_id,
+                pyramid_key,
+                z,
+                z,
+                x,
+                y,
+                margin,
+                MAX_DYNAMIC_TILE_FEATURES,
+                divisor,
+                divisor,
+                indicator.result_set_id,
+                self._project_id,
+                pyramid_key,
+                divisor,
+                divisor,
+                divisor,
+                divisor,
+                z,
+                x,
+                y,
+                extent,
+                buffer,
+            ],
+        )
 
     # -- grid block pyramid -------------------------------------------
 

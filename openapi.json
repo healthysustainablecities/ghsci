@@ -4507,6 +4507,25 @@
               ],
               "title": "V"
             }
+          },
+          {
+            "name": "indicator",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "An indicator result set whose values the grid tile carries, as an attribute named by its slug \u2014 the name the baked archive uses.",
+              "title": "Indicator"
+            },
+            "description": "An indicator result set whose values the grid tile carries, as an attribute named by its slug \u2014 the name the baked archive uses."
           }
         ],
         "responses": {

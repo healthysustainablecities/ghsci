@@ -685,11 +685,14 @@ class CacheSettings(BaseModel):
     map_tiles: CacheNamespacePolicy = CacheNamespacePolicy(
         backend="file",
         ttl_s=604_800,  # one build generation is immutable for seven days
-        threshold=256,
+        threshold=1024,
     )
-    """Version-keyed baseline MVT responses. The deliberately conservative
-    entry bound prevents large vector tiles from growing the disposable cache
-    without limit while PMTiles materialization is rolled out."""
+    """Version-keyed baseline MVT responses, one per tile and indicator result
+    set. The entry bound keeps large tiles from growing the disposable cache
+    without limit: a mean tile measured 57–223 KB (Las Palmas, Rome), so 1024
+    entries is about 60–230 MB, and at most ~1.4 GB if every entry were a
+    metro's largest overview tile. 256 thrashed once each indicator had tiles
+    of its own (a city view is ~16 tiles x ~20 indicators)."""
     default: CacheNamespacePolicy = CacheNamespacePolicy(backend="memory", ttl_s=3_600)
     """Fallback policy for any namespace without an explicit entry."""
 
