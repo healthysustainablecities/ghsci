@@ -3476,10 +3476,12 @@ export interface components {
             /** Choropleth Attribute */
             choropleth_attribute?: string | null;
             /**
-             * Baked Indicators
-             * @default []
+             * Baked Result Sets
+             * @default {}
              */
-            baked_indicators: string[];
+            baked_result_sets: {
+                [key: string]: string[];
+            };
             choropleth_stats?: components["schemas"]["ChoroplethStats"] | null;
             /** Geojson Url */
             geojson_url?: string | null;

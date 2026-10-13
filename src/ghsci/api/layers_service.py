@@ -96,13 +96,17 @@ class LayerManifestEntry(BaseModel):
     default_visible: bool
     scenario_aware: bool
     choropleth_attribute: str | None = None
-    baked_indicators: list[str] = []
-    """Indicator slugs this layer's PMTiles archive carries as tile attributes.
+    baked_result_sets: dict[str, list[str]] = {}
+    """The result sets this layer's PMTiles archive carries as tile attributes:
+    each baked indicator slug, with the result set ids its values came from.
 
-    A client painting one of these reads it with ``["get", slug]`` and must NOT
-    fetch or apply per-feature values: MapLibre rebuilds per-vertex paint arrays
-    on every cached tile for any feature-state change. The measurements are in
-    docs/adr/0012-metro-results-paint-from-baked-tiles.md.
+    A client may paint a result set from the archive (``["get", slug]``) only
+    when the slug lists exactly that one id. A slug alone is not enough: a
+    rerun publishes new result sets before the archive is rebaked, and the old
+    archive would paint the previous set's values under the new set's legend.
+    A painted metric must not fetch or apply per-feature values: MapLibre
+    rebuilds per-vertex paint arrays on every cached tile for any feature-state
+    change (docs/adr/0012-metro-results-paint-from-baked-tiles.md).
 
     Read from the ARCHIVE's build-time metadata, never re-derived: results can
     be computed after a generation is built, and advertising an attribute the
@@ -208,22 +212,30 @@ def _choropleth_stats(
     )
 
 
-def _baked_indicators(archive: dict[str, Any] | None) -> list[str]:
-    """The indicator slugs an archive was built with.
+def _baked_result_sets(archive: dict[str, Any] | None) -> dict[str, list[str]]:
+    """The result set ids an archive was baked from, per baked slug.
 
     ``archive`` IS the asset's ``metadata_json`` — ``pmtiles_layers`` stores the
-    metadata dict itself, not the asset — so the slugs sit directly on it. This
-    read used to be ``getattr(archive, "metadata_json", None)``, which on a plain
-    dict is always ``None``: the field serialized as ``[]`` for every layer, the
-    client never saw a baked metric, and the whole baked path stayed dark while
-    looking correctly wired at every other tier.
+    metadata dict itself, not the asset. A ``getattr(archive, "metadata_json")``
+    read once turned every layer's baked list empty while looking correctly
+    wired at every other tier. The ids are the bake key's ``result_sets``
+    (``spatial/pmtiles.py``), limited to the slugs the archive lists as baked.
     """
     if archive is None:
-        return []
-    raw = archive.get("baked_indicators")
-    if not isinstance(raw, list):
-        return []
-    return [s for s in raw if isinstance(s, str)]
+        return {}
+    baked = archive.get("baked_indicators")
+    inputs = archive.get("bake_inputs")
+    if not isinstance(baked, list) or not isinstance(inputs, dict):
+        return {}
+    result_sets = inputs.get("result_sets")
+    if not isinstance(result_sets, dict):
+        return {}
+    out: dict[str, list[str]] = {}
+    for slug in baked:
+        ids = result_sets.get(slug) if isinstance(slug, str) else None
+        if isinstance(ids, list) and all(isinstance(i, str) for i in ids):
+            out[slug] = list(ids)
+    return out
 
 
 def _pmtiles_url(
@@ -270,8 +282,9 @@ def manifest_schema_version() -> str:
     identity = {
         # Bump when a FIX changes what a field serializes to without changing the
         # schema or the registry — neither of which moves for a behaviour bug, so
-        # the cached blob would otherwise be served forever. `baked_indicators`
-        # serialized `[]` for every layer until the metadata read was corrected;
+        # the cached blob would otherwise be served forever. The baked list
+        # (then `baked_indicators`) serialized empty for every layer until the
+        # metadata read was corrected;
         # nothing in `schema` or `registry` differs before and after that fix.
         # 3: the digest encoding moved onto ghsci._hashing.canonical_digest
         # (this module was the last holdout on ad-hoc json.dumps separators);
@@ -415,7 +428,7 @@ def build_layers_manifest(
                 default_visible=style.default_visible,
                 scenario_aware=style.scenario_aware,
                 choropleth_attribute=style.choropleth_attribute,
-                baked_indicators=_baked_indicators(archive),
+                baked_result_sets=_baked_result_sets(archive),
                 choropleth_stats=_choropleth_stats(
                     project_backend,
                     style=style,

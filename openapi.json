@@ -8048,13 +8048,16 @@
             ],
             "title": "Choropleth Attribute"
           },
-          "baked_indicators": {
-            "items": {
-              "type": "string"
+          "baked_result_sets": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             },
-            "type": "array",
-            "title": "Baked Indicators",
-            "default": []
+            "type": "object",
+            "title": "Baked Result Sets",
+            "default": {}
           },
           "choropleth_stats": {
             "anyOf": [
