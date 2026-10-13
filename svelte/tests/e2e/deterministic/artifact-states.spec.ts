@@ -51,6 +51,18 @@ test('the Overview compares the city with others, side by side', async ({ page }
 	await expect(page.getByRole('button', { name: 'Add city' })).toBeDisabled();
 });
 
+test('the project picker offers the new-project form', async ({ page }) => {
+	// Ends on the picker, so the end-of-test audit covers the form: the country
+	// trigger is a button, and `aria-required` on one fails aria-allowed-attr.
+	await installArtifactFixture(page, ARTIFACT_SCENARIOS.current);
+	await page.goto('/?projects');
+
+	await expect(page.getByRole('heading', { name: 'Define your own study area' })).toBeVisible();
+	await expect(page.getByRole('button', { name: 'Country code' })).toHaveAccessibleDescription(
+		/required/i
+	);
+});
+
 test('a tile-baked result never downloads whole-city value columns', async ({ page }) => {
 	const requests: string[] = [];
 	await installArtifactFixture(page, ARTIFACT_SCENARIOS.current, requests);

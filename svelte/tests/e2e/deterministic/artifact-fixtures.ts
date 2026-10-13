@@ -631,6 +631,8 @@ export async function installArtifactFixture(
 			return rangeRead(route);
 		}
 		if (path === '/api/v1/catalog/enums') return json(route, { countries: [] });
+		// The picker's catalog: a deployment that ships no templates.
+		if (path === '/api/v1/templates') return json(route, []);
 		// A deployment previewing Spanish (`i18n.preview_languages`), as staging does.
 		if (path === '/api/v1/catalog/languages') {
 			return json(route, {

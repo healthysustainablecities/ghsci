@@ -16,7 +16,6 @@ test('selects a country by name or ISO code', async () => {
 	const screen = await render(CountryCodeCombobox, {
 		value: '',
 		countries,
-		required: true,
 		onchange
 	});
 

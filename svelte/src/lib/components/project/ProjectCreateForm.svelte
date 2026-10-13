@@ -64,16 +64,18 @@
 					id="new-project-country"
 					bind:value={countryCode}
 					{countries}
-					required
+					aria-describedby="new-project-country-hint"
 					placeholder="Select country"
 				/>
-				{#if normalizedCountry && !countryIsValid}
-					<p class="text-destructive text-xs">Choose a country from the list.</p>
-				{:else if matchedCountry}
-					<p class="text-muted-foreground text-xs">{matchedCountry.name}</p>
-				{:else}
-					<p class="text-muted-foreground text-xs">Required ISO 3166-1 alpha-2 country.</p>
-				{/if}
+				<p id="new-project-country-hint" class="text-muted-foreground text-xs">
+					{#if normalizedCountry && !countryIsValid}
+						<span class="text-destructive">Choose a country from the list.</span>
+					{:else if matchedCountry}
+						{matchedCountry.name}
+					{:else}
+						Required ISO 3166-1 alpha-2 country.
+					{/if}
+				</p>
 			</div>
 
 			<div class="space-y-2">
