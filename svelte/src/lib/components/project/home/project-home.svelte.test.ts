@@ -8,6 +8,7 @@ vi.mock('#lib/components/widgets/MapPreview.svelte', async () => ({
 
 import ProjectOverviewHero from './ProjectOverviewHero.svelte';
 import ProjectPlaceCard from './ProjectPlaceCard.svelte';
+import type { CityTile } from './citySummary.js';
 import ProjectRegionPreview from './ProjectRegionPreview.svelte';
 import ProjectStateBlock from './ProjectStateBlock.svelte';
 
@@ -96,37 +97,35 @@ test('the card shows no condition until it has one', async () => {
 	expect(screen.getByText('Up to date').query()).toBeNull();
 });
 
-test('with results the card leads with the figures, the 25-city placings and the actions', async () => {
+test('with results the card states the city itself, then the actions', async () => {
+	const fact = (key: string, label: string, value: number, unit: string) =>
+		({ key, slug: key, label, value, unit }) as CityTile;
 	const screen = await render(ProjectPlaceCard, {
-		name: 'Las Palmas',
+		name: 'Parma',
 		condition: 'ok',
 		conditionLabel: 'Up to date',
 		action,
 		editHref: '/projects/p1/settings/region',
-		figures: [
-			{ key: 'region_population', label: 'Population', value: 351_813.98, unit: 'people' },
-			{ key: 'pop_walkability', label: 'Walkability', value: 0.7912, unit: 'relative' },
-			{
-				key: 'pop_pct_access_500m_pt_any_score',
-				label: 'Near public transport',
-				value: 91.36,
-				unit: '%'
-			}
+		facts: [
+			fact('region_population', 'City population', 192_013, 'people'),
+			fact('region_area_sqkm', 'City area', 260.65, 'km²'),
+			fact('pop_per_sqkm', 'Population density', 736.68, 'people per km²')
 		],
-		ranks: { top: 2, above: 2, below: 2, bottom: 0 },
-		project: { projectId: 'p1', name: 'Las Palmas' }
+		links: [
+			{ label: '6 map layers', href: '/projects/p1/data' },
+			{ label: '58 indicators', href: '/projects/p1/analysis' }
+		],
+		project: { projectId: 'p1', name: 'Parma' }
 	});
 
-	await expect.element(screen.getByText('351,814')).toBeInTheDocument();
-	await expect.element(screen.getByText('0.79')).toBeInTheDocument();
-	await expect.element(screen.getByText('91.4%')).toBeInTheDocument();
-	// A quartile nobody reached is not listed as "0 bottom quarter".
-	await expect.element(screen.getByText('2 top quarter')).toBeInTheDocument();
-	await expect.element(screen.getByText('2 below median')).toBeInTheDocument();
-	expect(screen.getByText(/bottom quarter/).query()).toBeNull();
+	await expect.element(screen.getByText('192,013')).toBeInTheDocument();
+	await expect.element(screen.getByText('261')).toBeInTheDocument();
+	await expect.element(screen.getByText('people per km²')).toBeInTheDocument();
+	// No results on the card: they are the city summary's, below it.
+	expect(screen.getByText(/quarter|median|reference cities/i).query()).toBeNull();
 	await expect
-		.element(screen.getByRole('link', { name: /among 25 reference cities/i }))
-		.toHaveAttribute('href', '#rankings');
+		.element(screen.getByRole('link', { name: '6 map layers' }))
+		.toHaveAttribute('href', '/projects/p1/data');
 	await expect
 		.element(screen.getByRole('link', { name: 'Compare' }))
 		.toHaveAttribute('href', '/compare?projects=p1');

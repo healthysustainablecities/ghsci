@@ -12,7 +12,8 @@ for (const [name, scenario] of Object.entries(ARTIFACT_SCENARIOS)) {
 		await installArtifactFixture(page, scenario);
 		await page.goto(`/projects/${FIXTURE_PROJECT_ID}`);
 
-		await expect(page.getByRole('heading', { name: scenario.expectedHeading })).toBeVisible();
+		const card = page.getByRole('article', { name: 'Deterministic City' });
+		await expect(card.getByText(scenario.expectedState)).toBeVisible();
 		await expect(page.getByRole('heading', { name: 'Deterministic City' })).toBeVisible();
 		await expect(page.locator('[data-role="next-action"]')).toHaveCount(1);
 		// Whole-city results alone are read on the Overview, not the map.
@@ -608,7 +609,9 @@ test.describe('the app language', () => {
 		await page.goto(`/projects/${FIXTURE_PROJECT_ID}`);
 		await expect(page.getByRole('heading', { name: 'Resumen de la ciudad' })).toBeVisible();
 		await expect(page.getByRole('link', { name: 'Comparar' })).toBeVisible();
-		await expect(page.getByRole('heading', { name: city.expectedHeading })).toBeVisible();
+		await expect(
+			page.getByRole('article', { name: 'Deterministic City' }).getByText(city.expectedState)
+		).toBeVisible();
 
 		// Analysis: the tools' names, while the page's own text is not migrated yet.
 		await page.unrouteAll({ behavior: 'ignoreErrors' });

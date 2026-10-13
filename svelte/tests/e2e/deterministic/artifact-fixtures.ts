@@ -52,12 +52,14 @@ export type ArtifactScenario = {
 	tilesBake?: boolean;
 	/** The workspace's rendered reports; none by default. */
 	reports?: { status: 'absent' | 'available' | 'updating' | 'stale' | 'failed'; items: unknown[] };
-	expectedHeading: RegExp;
+	/** How the project card states the condition: the state block's title, or for
+	 *  a project that is up to date, the pill alone. */
+	expectedState: RegExp;
 };
 
 const artifactScenario = (
-	expectedHeading: RegExp,
-	overrides: Partial<Omit<ArtifactScenario, 'expectedHeading'>> = {}
+	expectedState: RegExp,
+	overrides: Partial<Omit<ArtifactScenario, 'expectedState'>> = {}
 ): ArtifactScenario => ({
 	configured: true,
 	overall: 'missing',
@@ -66,7 +68,7 @@ const artifactScenario = (
 	results: 'missing',
 	hasLayers: false,
 	hasRenderableResults: false,
-	expectedHeading,
+	expectedState,
 	...overrides
 });
 
@@ -92,7 +94,7 @@ export const ARTIFACT_SCENARIOS = {
 		results: 'running',
 		hasLayers: true
 	}),
-	current: artifactScenario(/results are up to date/i, {
+	current: artifactScenario(/^up to date$/i, {
 		overall: 'current',
 		mapLayers: 'current',
 		indicators: 'current',
@@ -100,7 +102,7 @@ export const ARTIFACT_SCENARIOS = {
 		hasLayers: true,
 		hasRenderableResults: true
 	}),
-	current_joined: artifactScenario(/results are up to date/i, {
+	current_joined: artifactScenario(/^up to date$/i, {
 		overall: 'current',
 		mapLayers: 'current',
 		indicators: 'current',
@@ -109,7 +111,7 @@ export const ARTIFACT_SCENARIOS = {
 		hasRenderableResults: true,
 		tilesBake: false
 	}),
-	current_tiles: artifactScenario(/results are up to date/i, {
+	current_tiles: artifactScenario(/^up to date$/i, {
 		overall: 'current',
 		mapLayers: 'current',
 		indicators: 'current',
@@ -157,7 +159,7 @@ export const ARTIFACT_SCENARIOS = {
 		hasLayers: true,
 		hasRenderableResults: true
 	}),
-	current_without_map_results: artifactScenario(/results are up to date/i, {
+	current_without_map_results: artifactScenario(/^up to date$/i, {
 		overall: 'current',
 		mapLayers: 'current',
 		indicators: 'current',

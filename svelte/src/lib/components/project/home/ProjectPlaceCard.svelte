@@ -1,8 +1,8 @@
 <script lang="ts">
 	// The project card that floats over the study-area map: identity, the single
-	// current condition (the state block, passed as children), the figures the city
-	// is known by, where it sits among the 25 reference cities, the ONE next action,
-	// and — once there are results — compare, report and share.
+	// current condition (the state block, passed as children), the facts of the
+	// city itself, the ONE next action, and — once there are results — compare,
+	// report and share. The results themselves are the city summary's, below.
 	import type { Snippet } from 'svelte';
 	import { ArrowRight, Columns3 } from '@lucide/svelte';
 	import type { WorkspaceReports } from '#lib/api/workspace.js';
@@ -13,7 +13,7 @@
 	import type { Condition } from '#lib/workflow/vocabulary.js';
 	import CityCardShare from './CityCardShare.svelte';
 	import CityReportMenu from './CityReportMenu.svelte';
-	import { RANKS, type HeadlineFigure, type Rank } from './citySummary.js';
+	import type { CityTile } from './citySummary.js';
 
 	let {
 		name,
@@ -23,8 +23,8 @@
 		conditionLabel,
 		action,
 		editHref,
-		figures = [],
-		ranks = null,
+		facts = [],
+		links = [],
 		project = null,
 		reports = null,
 		children
@@ -36,41 +36,17 @@
 		conditionLabel: string;
 		action: { label: string; href: string };
 		editHref: string;
-		figures?: HeadlineFigure[];
-		ranks?: Record<Rank, number> | null;
+		facts?: CityTile[];
+		/** What the project holds, as links, when the outputs need no other word. */
+		links?: { label: string; href: string }[];
 		project?: { projectId: string; name: string } | null;
 		reports?: WorkspaceReports | null;
 		children?: Snippet;
 	} = $props();
 
-	// Shares to a tenth, like every share on the page; small scores (walkability,
-	// daily needs out of 3) to a hundredth, where a tenth would hide real gaps;
-	// counts whole.
-	const format = (figure: HeadlineFigure) =>
-		formatNumber(
-			figure.value,
-			figure.unit === '%'
-				? { minimumFractionDigits: 1, maximumFractionDigits: 1 }
-				: { maximumFractionDigits: Math.abs(figure.value) >= 10 ? 0 : 2 }
-		);
-
-	const RANK_COUNT: Record<Rank, (inputs: { count: number }) => string> = {
-		top: m.rank_count_top,
-		above: m.rank_count_above,
-		below: m.rank_count_below,
-		bottom: m.rank_count_bottom
-	};
-	const RANK_CHIP: Record<Rank, string> = {
-		top: 'bg-blue-100 text-blue-900 dark:bg-blue-950 dark:text-blue-200',
-		above: 'bg-blue-50 text-blue-700 dark:bg-blue-950/50 dark:text-blue-300',
-		below: 'bg-orange-50 text-orange-800 dark:bg-orange-950/50 dark:text-orange-200',
-		bottom: 'bg-orange-100 text-orange-900 dark:bg-orange-950 dark:text-orange-100'
-	};
-	const rankChips = $derived(
-		ranks
-			? RANKS.filter((rank) => ranks[rank] > 0).map((rank) => ({ rank, count: ranks[rank] }))
-			: []
-	);
+	// Counts and areas whole; a small value to a hundredth.
+	const format = (value: number) =>
+		formatNumber(value, { maximumFractionDigits: Math.abs(value) >= 10 ? 0 : 2 });
 </script>
 
 <article
@@ -118,35 +94,20 @@
 		<div class="mt-4">{@render children()}</div>
 	{/if}
 
-	{#if figures.length}
+	{#if facts.length}
 		<dl class="bg-border mt-4 grid grid-cols-2 gap-px overflow-hidden rounded-xl border">
-			{#each figures as figure (figure.key)}
+			{#each facts as fact (fact.key)}
 				<div class="bg-card px-3.5 py-3">
-					<dt class="text-muted-foreground text-xs">{figure.label}</dt>
-					<dd class="mt-0.5 flex items-baseline gap-1">
+					<dt class="text-muted-foreground text-xs">{fact.label}</dt>
+					<dd class="mt-0.5 flex flex-wrap items-baseline gap-x-1">
 						<span class="text-xl font-semibold tracking-[-0.02em] tabular-nums">
-							{format(figure)}{figure.unit === '%' ? '%' : ''}
+							{format(fact.value)}
 						</span>
-						{#if figure.unit !== '%'}
-							<span class="text-muted-foreground text-xs">{figure.unit}</span>
-						{/if}
+						<span class="text-muted-foreground text-xs">{fact.unit}</span>
 					</dd>
 				</div>
 			{/each}
 		</dl>
-	{/if}
-
-	{#if rankChips.length}
-		<a href="#rankings" class="bg-muted/50 hover:bg-muted mt-3 block rounded-xl border px-3 py-2.5">
-			<span class="text-muted-foreground block text-xs">{m.city_rank_among()}</span>
-			<span class="mt-1.5 flex flex-wrap gap-1.5">
-				{#each rankChips as chip (chip.rank)}
-					<span class={cn('rounded-full px-2 py-0.5 text-xs font-semibold', RANK_CHIP[chip.rank])}>
-						{RANK_COUNT[chip.rank]({ count: chip.count })}
-					</span>
-				{/each}
-			</span>
-		</a>
 	{/if}
 
 	<Button href={action.href} data-role="next-action" size="lg" class="mt-4 h-11 w-full text-sm">
@@ -169,5 +130,16 @@
 			{/if}
 			<CityCardShare {...project} />
 		</div>
+	{/if}
+
+	{#if links.length}
+		<p
+			class="text-muted-foreground mt-3 flex flex-wrap items-center gap-x-2 border-t pt-3 text-xs tabular-nums"
+		>
+			{#each links as link, index (link.href)}
+				{#if index > 0}<span aria-hidden="true" class="opacity-50">·</span>{/if}
+				<a href={link.href} class="hover:text-foreground hover:underline">{link.label}</a>
+			{/each}
+		</p>
 	{/if}
 </article>
