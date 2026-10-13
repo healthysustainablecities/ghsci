@@ -139,6 +139,11 @@ export default defineConfig({
 			'@codemirror/language',
 			'@codemirror/autocomplete',
 			'@codemirror/commands',
+			// The YAML editor's checker sits behind its dynamic import, out of the
+			// startup scan: the first test to open the Config page would reload mid-run.
+			'@codemirror/lint',
+			'@cfworker/json-schema',
+			'js-yaml',
 			// The d3 runtime family used by the choropleth classification + palette
 			// registry. Pre-bundling them keeps Vitest from re-optimizing mid-run (which
 			// reloads a test → flaky/duplicated runs).
