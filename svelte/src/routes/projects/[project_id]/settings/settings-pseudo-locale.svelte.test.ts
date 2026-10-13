@@ -50,14 +50,19 @@ const DATA = vi.hoisted(() => ({
 		network_mode: 'walking',
 		items: [
 			{
-				slug: 'access_to_fresh_food',
+				// an identifier on display: marked like any other data
+				slug: '⟦access_to_fresh_food⟧',
 				name: '⟦Access to fresh food⟧',
 				result_grain: 'grid_cell',
 				computation_kind: 'accessibility',
 				value_type: 'numeric',
 				unit: 'percent',
 				execution_order: 1,
-				parameters_schema: {},
+				// one parameter, so the page lists the indicator's row
+				parameters_schema: {
+					type: 'object',
+					properties: { distance_m: { type: 'number', title: '⟦Distance⟧', default: 500 } }
+				},
 				computed: false,
 				result_set_id: null,
 				completed_at: null,

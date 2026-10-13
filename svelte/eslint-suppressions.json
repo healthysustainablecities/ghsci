@@ -79,11 +79,6 @@
       "count": 6
     }
   },
-  "src/lib/components/config/ConfigForm.svelte": {
-    "ghsci/no-raw-text": {
-      "count": 1
-    }
-  },
   "src/lib/components/gtfs/GtfsAnalysisWindowControl.svelte": {
     "ghsci/no-raw-text": {
       "count": 8
@@ -124,26 +119,6 @@
       "count": 2
     }
   },
-  "src/lib/components/indicators/IndicatorComputeCheckbox.svelte": {
-    "ghsci/no-raw-text": {
-      "count": 2
-    }
-  },
-  "src/lib/components/indicators/IndicatorConfigRow.svelte": {
-    "ghsci/no-raw-text": {
-      "count": 2
-    }
-  },
-  "src/lib/components/indicators/IndicatorConfigSection.svelte": {
-    "ghsci/no-raw-text": {
-      "count": 1
-    }
-  },
-  "src/lib/components/indicators/IndicatorParamForm.svelte": {
-    "ghsci/no-raw-text": {
-      "count": 3
-    }
-  },
   "src/lib/components/layers/LayerStyleMenu.svelte": {
     "ghsci/no-raw-text": {
       "count": 5
@@ -157,11 +132,6 @@
   "src/lib/components/nav/AppTopBar.svelte": {
     "ghsci/no-raw-text": {
       "count": 1
-    }
-  },
-  "src/lib/components/network/StreetNetworkEditor.svelte": {
-    "ghsci/no-raw-text": {
-      "count": 26
     }
   },
   "src/lib/components/project/ProjectCreateForm.svelte": {
@@ -274,24 +244,9 @@
       "count": 1
     }
   },
-  "src/routes/projects/[project_id]/settings/indicators/+page.svelte": {
-    "ghsci/no-raw-text": {
-      "count": 5
-    }
-  },
   "src/routes/projects/[project_id]/settings/maintenance/+page.svelte": {
     "ghsci/no-raw-text": {
       "count": 29
-    }
-  },
-  "src/routes/projects/[project_id]/settings/network/+page.svelte": {
-    "ghsci/no-raw-text": {
-      "count": 2
-    }
-  },
-  "src/routes/projects/[project_id]/settings/open-space/+page.svelte": {
-    "ghsci/no-raw-text": {
-      "count": 2
     }
   }
 }

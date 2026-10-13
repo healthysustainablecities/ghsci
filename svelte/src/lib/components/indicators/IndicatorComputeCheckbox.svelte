@@ -4,6 +4,7 @@
 	// skipped when running). Keyed by slug.
 	import { projectStore, type IndicatorsCfg } from '#lib/stores/project.svelte.js';
 	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
+	import * as m from '#lib/paraglide/messages.js';
 
 	let { slug }: { slug: string } = $props();
 
@@ -26,6 +27,6 @@
 <Checkbox
 	checked={enabled}
 	onCheckedChange={setEnabled}
-	aria-label="Compute this indicator"
-	title="Compute this indicator"
+	aria-label={m.indicator_compute()}
+	title={m.indicator_compute()}
 />

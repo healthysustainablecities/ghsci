@@ -15,6 +15,7 @@ import {
 } from '@lucide/svelte';
 import type { Component } from 'svelte';
 import { rankIn } from '#lib/utils.js';
+import * as m from '#lib/paraglide/messages.js';
 
 /** Display order of families, top to bottom. Unknown categories fall through to
  *  the `other` bucket, rendered last. */
@@ -28,21 +29,22 @@ const FAMILY_ORDER = [
 ] as const;
 
 // `blurb` used to sit here too — written on five entries and read by nothing.
-type FamilyMeta = { label: string; icon: Component };
+// Labels are messages, read when shown.
+type FamilyMeta = { label: () => string; icon: Component };
 
 // Not exported: the three accessors below are the whole interface, and exposing the
 // table invited a second lookup path that could disagree with `familyKey`'s fallback.
 const FAMILY_META: Record<string, FamilyMeta> = {
-	population: { label: 'Population', icon: Users },
-	density: { label: 'Density', icon: LayoutGrid },
+	population: { label: m.indicator_family_population, icon: Users },
+	density: { label: m.indicator_family_density, icon: LayoutGrid },
 	// The catalog's `urban_form` category: study-area extent, street intersections,
 	// sample-point counts. Without this entry `familyKey` sent all six to `other`,
 	// so the headline city stats rendered in an unlabelled bucket sorted last.
-	urban_form: { label: 'Urban form', icon: Waypoints },
-	accessibility: { label: 'Accessibility', icon: MapPin },
-	walkability: { label: 'Walkability', icon: Footprints },
-	aggregation: { label: 'Aggregations', icon: Layers },
-	other: { label: 'Other', icon: Boxes }
+	urban_form: { label: m.indicator_family_urban_form, icon: Waypoints },
+	accessibility: { label: m.indicator_family_accessibility, icon: MapPin },
+	walkability: { label: m.indicator_family_walkability, icon: Footprints },
+	aggregation: { label: m.indicator_family_aggregation, icon: Layers },
+	other: { label: m.indicator_family_other, icon: Boxes }
 };
 
 /** Map a catalog `category` to its family key (the `other` bucket for null/unknown). */
@@ -52,7 +54,7 @@ export function familyKey(category: string | null | undefined): string {
 }
 
 export function familyLabel(key: string): string {
-	return FAMILY_META[key]?.label ?? key;
+	return FAMILY_META[key]?.label() ?? key;
 }
 
 export function familyIcon(key: string): Component {
