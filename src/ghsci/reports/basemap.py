@@ -32,6 +32,9 @@ from ghsci.settings.deployment import BasemapSource
 
 _MERCATOR_HALF = 20037508.342789244
 _JPEG_QUALITY = 85
+# a server that never completes the handshake (a TLS hello lost in a path-MTU
+# black hole) fails each request after this, not after the whole timeout
+_CONNECT_TIMEOUT_S = 5
 
 
 class BasemapUnavailable(RuntimeError):
@@ -140,6 +143,7 @@ def _fetch(
     env = {
         "GDAL_ENABLE_WMS_CACHE": "NO",
         "GDAL_HTTP_TIMEOUT": str(timeout_s),
+        "GDAL_HTTP_CONNECTTIMEOUT": str(min(_CONNECT_TIMEOUT_S, timeout_s)),
         "GDAL_HTTP_MAX_RETRY": "2",
         "GDAL_HTTP_RETRY_DELAY": "1",
     }

@@ -271,7 +271,10 @@ def test_without_imagery_the_maps_are_drawn_on_white(
 ) -> None:
     import ghsci.reports.basemap as basemap
 
-    def fail(*a: Any, **kw: Any) -> Any:
+    tried: list[bool] = []
+
+    def fail(source: Any, extent: Any, crs: str, *, greyscale: bool, **kw: Any) -> Any:
+        tried.append(greyscale)
         raise basemap.BasemapUnavailable("offline")
 
     monkeypatch.setattr(basemap, "freeze", fail)
@@ -281,6 +284,8 @@ def test_without_imagery_the_maps_are_drawn_on_white(
     runner.dispatch()
 
     assert progress.run.status == "succeeded"
+    # two windows, one attempt: the second doesn't wait on a source that just failed
+    assert tried == [True]
     assert [p.suffix for p in P.reports_dir(root, GENERATION).iterdir()] == [".pdf"]
 
 

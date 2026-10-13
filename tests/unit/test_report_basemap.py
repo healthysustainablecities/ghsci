@@ -4,6 +4,8 @@ live source has a network-gated test in tests/integration)."""
 from __future__ import annotations
 
 import hashlib
+import socket
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -90,6 +92,26 @@ def test_imagery_that_cannot_be_read_is_unavailable(tmp_path: Path) -> None:
     )
     with pytest.raises(BasemapUnavailable):
         freeze(nowhere, GRID, "EPSG:5635", greyscale=True, timeout_s=2)
+
+
+def test_a_server_that_never_answers_is_given_up_on_in_seconds() -> None:
+    """The production failure: TCP connects, the TLS hello is never answered
+    (lost in a path-MTU black hole). Each request gives up after the connect
+    timeout, not after the 30 s request timeout."""
+    with socket.socket() as silent:  # accepts connections, never reads or replies
+        silent.bind(("127.0.0.1", 0))
+        silent.listen(16)
+        port = silent.getsockname()[1]
+        source = BasemapSource(
+            url=f"https://127.0.0.1:{port}/{{z}}/{{x}}/{{y}}.png",
+            attribution="x",
+            licence="CC0-1.0",
+            max_zoom=10,
+        )
+        started = time.perf_counter()
+        with pytest.raises(BasemapUnavailable):
+            freeze(source, GRID, "EPSG:5635", greyscale=True, timeout_s=30)
+        assert time.perf_counter() - started < 20
 
 
 def test_the_deployment_chooses_the_imagery(monkeypatch: pytest.MonkeyPatch) -> None:
