@@ -2,6 +2,7 @@
 	import type { Snippet } from 'svelte';
 	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
 	import { HelpHint } from '#lib/components/ui/help-hint/index.js';
+	import * as m from '#lib/paraglide/messages.js';
 
 	// Shared chrome for every Settings section: title/description + a consistent
 	// RFC-9457 error banner. Each section provides only its editor body — the
@@ -36,7 +37,7 @@
 	</header>
 
 	{#if error}
-		<InlineMessage variant="error" title="Settings error" description={error} />
+		<InlineMessage variant="error" title={m.settings_error_title()} description={error} />
 	{/if}
 
 	{@render children()}

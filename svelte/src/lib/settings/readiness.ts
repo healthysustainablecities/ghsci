@@ -1,6 +1,8 @@
 import { representativeDateIsAnalysed, timeWindowIsValid } from '#lib/api/gtfs.js';
 import type { ProjectDraftConfig } from '#lib/stores/project.svelte.js';
 import { relativeSettingsPath } from '#lib/nav/paths.js';
+import * as m from '#lib/paraglide/messages.js';
+import { SECTION_LABEL } from '#lib/settings/sections.js';
 
 type ReadinessStatus = 'complete' | 'missing' | 'warning' | 'optional';
 
@@ -24,51 +26,65 @@ export type SettingsGuide = {
 };
 
 // Config-path → settings-section guidance. Keyed by the FIRST config-path
-// segment (a different key space from the section slug), and the labels here are
-// the guidance-context labels (e.g. 'Sources' for the population/OSM group),
-// which intentionally differ from the sidebar labels in `settings/sections.ts`
-// — so this stays its own table. Only the route is shared, via `settingsHref`.
-const SECTION_GUIDES: Record<string, Omit<SettingsGuide, 'href'>> = {
-	name: { slug: 'general', label: 'General', hint: 'Set project name, country, and target year.' },
-	country: { slug: 'general', label: 'General', hint: 'Set the project country code.' },
-	target_year: { slug: 'general', label: 'General', hint: 'Set the analysis target year.' },
-	region: { slug: 'region', label: 'Region', hint: 'Define the study area.' },
-	metric_crs: { slug: 'region', label: 'Region', hint: 'Set the map projection.' },
+// segment (a different key space from the section slug). A guide names its
+// section, except 'Sources' for the population/OSM group, which intentionally
+// differs from the sidebar label — so this stays its own table. Only the route
+// is shared, via `settingsHref`. Messages, read when a guide is asked for.
+type Guide = { slug: string; label: () => string; hint: () => string };
+
+const SECTION_GUIDES: Record<string, Guide> = {
+	name: { slug: 'general', label: SECTION_LABEL.general, hint: m.settings_guide_name },
+	country: { slug: 'general', label: SECTION_LABEL.general, hint: m.settings_guide_country },
+	target_year: {
+		slug: 'general',
+		label: SECTION_LABEL.general,
+		hint: m.settings_guide_target_year
+	},
+	region: { slug: 'region', label: SECTION_LABEL.region, hint: m.settings_guide_region },
+	metric_crs: { slug: 'region', label: SECTION_LABEL.region, hint: m.settings_guide_metric_crs },
 	// No setting of its own: the grid carries the method.
-	methodology: { slug: 'aggregation', label: 'Aggregation', hint: 'Choose the grid.' },
+	methodology: {
+		slug: 'aggregation',
+		label: SECTION_LABEL.aggregation,
+		hint: m.settings_guide_methodology
+	},
 	aggregation: {
 		slug: 'aggregation',
-		label: 'Aggregation',
-		hint: 'Choose the analysis grid results are aggregated on.'
+		label: SECTION_LABEL.aggregation,
+		hint: m.settings_guide_aggregation
 	},
 	sources: {
 		slug: 'population',
-		label: 'Sources',
-		hint: 'Configure population and OSM sources.'
+		label: m.settings_guide_sources_label,
+		hint: m.settings_guide_sources
 	},
 	street_network: {
 		slug: 'network',
-		label: 'Street Network',
-		hint: 'Review street-network settings.'
+		label: SECTION_LABEL.network,
+		hint: m.settings_guide_street_network
 	},
-	indicators: { slug: 'indicators', label: 'Indicators', hint: 'Review indicator overrides.' }
+	indicators: {
+		slug: 'indicators',
+		label: SECTION_LABEL.indicators,
+		hint: m.settings_guide_indicators
+	}
 };
 
-function guideWithHref(g: Omit<SettingsGuide, 'href'>): SettingsGuide {
-	return { ...g, href: relativeSettingsPath(g.slug) };
+function guideWithHref(g: Guide): SettingsGuide {
+	return { slug: g.slug, label: g.label(), hint: g.hint(), href: relativeSettingsPath(g.slug) };
 }
 
 export function settingsGuideForConfigPath(path: string): SettingsGuide {
 	const parts = path.replace(/^\//, '').split('/');
 	const first = parts[0] || 'name';
 	if (first === 'sources' && parts[1] === 'osm') {
-		return guideWithHref({ slug: 'osm', label: 'OSM Data', hint: 'Configure the OSM source.' });
+		return guideWithHref({ slug: 'osm', label: SECTION_LABEL.osm, hint: m.settings_guide_osm });
 	}
 	if (first === 'sources' && parts[1] === 'gtfs') {
-		return guideWithHref({ slug: 'gtfs', label: 'Public transport', hint: 'Review GTFS feeds.' });
+		return guideWithHref({ slug: 'gtfs', label: SECTION_LABEL.gtfs, hint: m.settings_guide_gtfs });
 	}
 	return guideWithHref(
-		SECTION_GUIDES[first] ?? { slug: 'general', label: first, hint: 'Needs attention.' }
+		SECTION_GUIDES[first] ?? { slug: 'general', label: () => first, hint: m.settings_guide_other }
 	);
 }
 
@@ -139,7 +155,7 @@ function populationSourceComplete(
 function gtfsStatus(config: ProjectDraftConfig): Pick<ReadinessSection, 'status' | 'message'> {
 	const feeds = config.sources.gtfs ?? [];
 	if (feeds.length === 0) {
-		return { status: 'optional', message: 'Optional. Add public transport feeds when needed.' };
+		return { status: 'optional', message: m.settings_ready_gtfs_none() };
 	}
 	const invalid = feeds.some((feed) => {
 		const params = feed.params ?? {};
@@ -163,9 +179,22 @@ function gtfsStatus(config: ProjectDraftConfig): Pick<ReadinessSection, 'status'
 			)
 		);
 	});
-	if (invalid) return { status: 'warning', message: 'Some GTFS feeds need attention.' };
-	return { status: 'complete', message: 'Configured.' };
+	if (invalid) return { status: 'warning', message: m.settings_ready_gtfs_check() };
+	return { status: 'complete', message: m.settings_ready_gtfs_done() };
 }
+
+// What a section that needs work says above its form.
+const GUIDANCE: Record<string, { title: () => string; message: () => string }> = {
+	general: { title: m.settings_guidance_general_title, message: m.settings_guidance_general },
+	region: { title: m.settings_guidance_region_title, message: m.settings_guidance_region },
+	population: {
+		title: m.settings_guidance_population_title,
+		message: m.settings_guidance_population
+	},
+	osm: { title: m.settings_guidance_osm_title, message: m.settings_guidance_osm },
+	gtfs: { title: m.settings_guidance_gtfs_title, message: m.settings_guidance_gtfs },
+	other: { title: m.settings_guidance_other_title, message: m.settings_guidance_other }
+};
 
 function guidanceFor(
 	slug: string,
@@ -174,48 +203,11 @@ function guidanceFor(
 	if (status === 'complete' || status === 'optional') {
 		return { guidanceTitle: '', guidanceMessage: '', severity: 'none' };
 	}
-	const base = { severity: 'warning' as const };
-	if (slug === 'general') {
-		return {
-			...base,
-			guidanceTitle: 'Project details required',
-			guidanceMessage:
-				'Set the project name, country code, and target year before building the map.'
-		};
-	}
-	if (slug === 'region') {
-		return {
-			...base,
-			guidanceTitle: 'Study area required',
-			guidanceMessage: 'Define the study area before building the map.'
-		};
-	}
-	if (slug === 'population') {
-		return {
-			...base,
-			guidanceTitle: 'Population source required',
-			guidanceMessage:
-				'Choose a population source so density and access indicators can be computed.'
-		};
-	}
-	if (slug === 'osm') {
-		return {
-			...base,
-			guidanceTitle: 'OSM source required',
-			guidanceMessage: 'Choose an OpenStreetMap source for networks, places, and open-space layers.'
-		};
-	}
-	if (slug === 'gtfs') {
-		return {
-			...base,
-			guidanceTitle: 'Public transport needs attention',
-			guidanceMessage: 'Review configured GTFS feeds or remove incomplete entries.'
-		};
-	}
+	const guidance = GUIDANCE[slug] ?? GUIDANCE.other;
 	return {
-		...base,
-		guidanceTitle: 'Settings need attention',
-		guidanceMessage: 'Review this section before continuing.'
+		severity: 'warning',
+		guidanceTitle: guidance.title(),
+		guidanceMessage: guidance.message()
 	};
 }
 
@@ -231,54 +223,58 @@ export function getProjectReadiness(config: ProjectDraftConfig): ProjectReadines
 	> = [
 		{
 			slug: 'general',
-			label: 'General',
+			label: SECTION_LABEL.general(),
 			status: generalComplete ? 'complete' : 'missing',
 			required: true,
-			message: generalComplete ? 'Project basics are set.' : 'Add project name, country, and year.'
+			message: generalComplete
+				? m.settings_ready_general_done()
+				: m.settings_ready_general_missing()
 		},
 		{
 			slug: 'region',
-			label: 'Region',
+			label: SECTION_LABEL.region(),
 			status: regionComplete(config.region) ? 'complete' : 'missing',
 			required: true,
-			message: regionComplete(config.region) ? 'Study area is ready.' : 'Define the study area.'
+			message: regionComplete(config.region)
+				? m.settings_ready_region_done()
+				: m.settings_ready_region_missing()
 		},
 		{
 			slug: 'population',
-			label: 'Population',
+			label: SECTION_LABEL.population(),
 			status: populationComplete ? 'complete' : 'missing',
 			required: true,
 			message: populationComplete
-				? 'Population source is ready.'
-				: 'Choose a population source, or upload a raster.'
+				? m.settings_ready_population_done()
+				: m.settings_ready_population_missing()
 		},
 		{
 			slug: 'osm',
-			label: 'OSM Data',
+			label: SECTION_LABEL.osm(),
 			status: osmComplete ? 'complete' : 'missing',
 			required: true,
-			message: osmComplete ? 'OSM source is ready.' : 'Choose an OSM source.'
+			message: osmComplete ? m.settings_ready_osm_done() : m.settings_ready_osm_missing()
 		},
 		{
 			slug: 'network',
-			label: 'Street Network',
+			label: SECTION_LABEL.network(),
 			status: 'complete',
 			required: false,
-			message: 'Defaults are ready.'
+			message: m.settings_ready_defaults()
 		},
 		{
 			slug: 'gtfs',
-			label: 'Public transport',
+			label: SECTION_LABEL.gtfs(),
 			status: gtfs.status,
 			required: false,
 			message: gtfs.message
 		},
 		{
 			slug: 'indicators',
-			label: 'Indicators',
+			label: SECTION_LABEL.indicators(),
 			status: 'complete',
 			required: false,
-			message: 'Defaults are ready.'
+			message: m.settings_ready_defaults()
 		}
 	];
 	const sections: ReadinessSection[] = baseSections.map((section) => ({

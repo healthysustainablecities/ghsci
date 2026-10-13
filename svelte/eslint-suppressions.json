@@ -89,11 +89,6 @@
       "count": 1
     }
   },
-  "src/lib/components/config/ConfigSection.svelte": {
-    "ghsci/no-raw-text": {
-      "count": 1
-    }
-  },
   "src/lib/components/country/CountryCodeCombobox.svelte": {
     "ghsci/no-raw-text": {
       "count": 3

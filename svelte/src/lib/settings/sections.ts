@@ -1,21 +1,34 @@
 // The Settings section registry. The shell renders the sidebar from this list;
 // adding a config section = add one entry here + a route under settings/<slug>/.
+// Labels are messages, read when shown, once the app's language is known.
+import * as m from '#lib/paraglide/messages.js';
+
+/** Each section's name, by slug, in sidebar order. */
+export const SECTION_LABEL = {
+	general: m.settings_section_general,
+	region: m.settings_section_region,
+	aggregation: m.settings_section_aggregation,
+	population: m.settings_section_population,
+	osm: m.settings_section_osm,
+	network: m.settings_section_network,
+	'open-space': m.settings_section_open_space,
+	gtfs: m.settings_section_gtfs,
+	indicators: m.settings_section_indicators,
+	report: m.settings_section_report,
+	config: m.settings_section_config,
+	maintenance: m.settings_section_maintenance
+} satisfies Record<string, () => string>;
+
 type SettingsSection = {
 	slug: string;
-	label: string;
+	readonly label: string;
 };
 
-export const settingsSections: SettingsSection[] = [
-	{ slug: 'general', label: 'General' },
-	{ slug: 'region', label: 'Region' },
-	{ slug: 'aggregation', label: 'Aggregation' },
-	{ slug: 'population', label: 'Population' },
-	{ slug: 'osm', label: 'OSM Data' },
-	{ slug: 'network', label: 'Street Network' },
-	{ slug: 'open-space', label: 'Open space' },
-	{ slug: 'gtfs', label: 'Public transport' },
-	{ slug: 'indicators', label: 'Indicators' },
-	{ slug: 'report', label: 'Report' },
-	{ slug: 'config', label: 'Config (YAML)' },
-	{ slug: 'maintenance', label: 'Maintenance' }
-];
+export const settingsSections: SettingsSection[] = Object.entries(SECTION_LABEL).map(
+	([slug, label]) => ({
+		slug,
+		get label() {
+			return label();
+		}
+	})
+);
