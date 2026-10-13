@@ -7,9 +7,9 @@
 	// It is also where the painted layer is explained and switched off, as in Felt
 	// and ArcGIS Online: ⓘ opens what the indicator measures on demand, and the eye
 	// hides the surface while the legend stays, so it can be shown again.
-	import { Eye, EyeOff, Info } from '@lucide/svelte';
+	import { Eye, EyeOff } from '@lucide/svelte';
 	import type { ChoroplethScale } from '#lib/choropleth/index.js';
-	import * as Popover from '#lib/components/ui/popover/index.js';
+	import IndicatorAbout from '#lib/components/indicators/IndicatorAbout.svelte';
 	import * as m from '#lib/paraglide/messages.js';
 	import { compact } from '#lib/utils.js';
 	import PaletteSwatches from './PaletteSwatches.svelte';
@@ -38,24 +38,7 @@
 		<div class="flex items-start gap-0.5">
 			<div class="text-muted-foreground min-w-0 flex-1 pt-1 text-[11px] font-medium">{label}</div>
 			{#if about}
-				<Popover.Root>
-					<Popover.Trigger
-						aria-label={m.legend_about({ label })}
-						title={m.legend_about({ label })}
-						data-testid="indicator-about"
-						class={iconButton}
-					>
-						<Info class="size-3.5" />
-					</Popover.Trigger>
-					<Popover.Content side="top" align="start" sideOffset={6} class="w-72 space-y-1.5 p-3">
-						<p class="text-sm font-medium">{label}</p>
-						<p class="text-muted-foreground text-xs">{about.summary}</p>
-						<p class="text-muted-foreground text-[11px]">{about.detail}</p>
-						{#if about.basis}
-							<p class="text-muted-foreground text-[11px]">{about.basis}</p>
-						{/if}
-					</Popover.Content>
-				</Popover.Root>
+				<IndicatorAbout {label} {about} />
 			{/if}
 			{#if onToggleVisible}
 				<button

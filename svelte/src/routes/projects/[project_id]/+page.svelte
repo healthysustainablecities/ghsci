@@ -9,11 +9,7 @@
 	import { isWorkflowTerminal, projectWorkflowStateQuery } from '#lib/api/workflow.js';
 	import { featureCollectionBounds } from '#lib/components/map/bounds.js';
 	import CitySummary from '#lib/components/project/home/CitySummary.svelte';
-	import {
-		citySections,
-		headlineFigures,
-		rankCounts
-	} from '#lib/components/project/home/citySummary.js';
+	import { cityFacts, citySections } from '#lib/components/project/home/citySummary.js';
 	import ProjectOverviewHero from '#lib/components/project/home/ProjectOverviewHero.svelte';
 	import ProjectPlaceCard from '#lib/components/project/home/ProjectPlaceCard.svelte';
 	import ProjectStateBlock, {
@@ -28,7 +24,7 @@
 	import { getProjectReadiness } from '#lib/settings/readiness.js';
 	import { projectStore } from '#lib/stores/project.svelte.js';
 	import { activePhase, progressPct } from '#lib/workflow/phase.js';
-	import { formatDateTime, formatNumber } from '#lib/utils.js';
+	import { formatNumber } from '#lib/utils.js';
 	import {
 		freshnessLabel,
 		phaseActivity,
@@ -81,11 +77,8 @@
 	const cityFigures = $derived(
 		citySections(catalog.data?.items ?? [], citySummary.data?.figures ?? [])
 	);
-	// What the project card leads with, and where the city sits among the 25.
-	const headline = $derived(
-		cityFigures.length ? headlineFigures(citySummary.data?.figures ?? []) : []
-	);
-	const ranks = $derived(rankCounts(cityFigures));
+	// What the project card states about the city itself.
+	const facts = $derived(cityFacts(catalog.data?.items ?? [], citySummary.data?.figures ?? []));
 
 	const cfg = $derived(projectStore.config);
 	const analysis = $derived(analysisState.data);
@@ -156,11 +149,11 @@
 			? [(cfg.country?.code || cfg.region.country_code) as string]
 			: []),
 		String(cfg.target_year),
-		// Area rides the region preview this page already fetches, so it costs no
-		// request. Formatted exactly as Settings→Region formats it — the same fact
-		// must not appear in two roundings.
-		...(previewData
-			? [`${formatNumber(previewData.area_sqkm, { maximumFractionDigits: 1 })} km²`]
+		// Until the city's facts exist, the study area's size rides the region
+		// preview this page already fetches. The boundary's own area, not
+		// `area_sqkm`, which is the buffered footprint the data is downloaded over.
+		...(previewData?.boundary_area_sqkm != null && !facts.length
+			? [`${formatNumber(previewData.boundary_area_sqkm, { maximumFractionDigits: 1 })} km²`]
 			: [])
 	]);
 
@@ -234,13 +227,10 @@
 		note?: string;
 		reasons?: string[];
 		steps?: SetupStep[];
+		/** Up to date: the pill says so, and the card lists what the project holds
+		 *  in place of the state block. */
+		links?: { label: string; href: string }[];
 	};
-
-	function when(iso: string | null | undefined): string {
-		if (!iso) return '';
-		const formatted = formatDateTime(iso);
-		return formatted === '—' ? '' : formatted;
-	}
 
 	const state = $derived.by<OverviewState>(() => {
 		if (!readiness.complete) {
@@ -293,10 +283,26 @@
 				conditionLabel,
 				action: { label: 'Explore results', href: analysisHref },
 				title: 'Results are up to date',
-				// No detail line: the title is the whole statement, the note carries when,
-				// and the stage row carries the counts. A sentence restating the title is
-				// a line the eye reads to learn nothing.
-				note: when(analysis.results.completed_at ?? analysis.indicators.completed_at)
+				// No state block: "Up to date" is the pill, when is the city summary's
+				// "Computed" line, and the counts are these links.
+				links: [
+					...(layerCount
+						? [
+								{
+									label: `${layerCount} map layer${layerCount === 1 ? '' : 's'}`,
+									href: projectSectionHref(projectStore.id, 'data')
+								}
+							]
+						: []),
+					...(computedCount
+						? [
+								{
+									label: `${computedCount} indicator${computedCount === 1 ? '' : 's'}`,
+									href: analysisHref
+								}
+							]
+						: [])
+				]
 			};
 		}
 
@@ -334,6 +340,17 @@
 	});
 </script>
 
+{#snippet stateBlock()}
+	<ProjectStateBlock
+		title={state.title}
+		detail={state.detail ?? ''}
+		note={state.note ?? ''}
+		reasons={state.reasons ?? []}
+		steps={state.steps ?? []}
+		stages={readiness.complete && stateKnown ? stages : []}
+	/>
+{/snippet}
+
 <svelte:head><title>{cfg.name || 'Project'} — GHSCI</title></svelte:head>
 
 <ProjectOverviewHero
@@ -351,25 +368,22 @@
 		conditionLabel={state.conditionLabel}
 		action={state.action}
 		editHref={settingsHref(projectStore.id, 'region')}
-		figures={headline}
-		{ranks}
+		{facts}
+		links={state.links ?? []}
+		children={state.links ? undefined : stateBlock}
 		project={cityFigures.length ? { projectId: projectStore.id, name: cfg.name } : null}
 		reports={workspace.data?.reports}
-	>
-		<ProjectStateBlock
-			title={state.title}
-			detail={state.detail ?? ''}
-			note={state.note ?? ''}
-			reasons={state.reasons ?? []}
-			steps={state.steps ?? []}
-			stages={readiness.complete && stateKnown ? stages : []}
-		/>
-	</ProjectPlaceCard>
+	/>
 </ProjectOverviewHero>
 
 {#if cityFigures.length}
 	<!-- Rises into the hero's fade on a wide screen, as the card does. -->
 	<div class="relative mx-auto w-full max-w-[1320px] px-4 pb-10 lg:-mt-10 lg:px-6">
-		<CitySummary sections={cityFigures} computedAt={citySummary.data?.computed_at} />
+		<CitySummary
+			sections={cityFigures}
+			cityName={cfg.name}
+			computedAt={citySummary.data?.computed_at}
+			timetableHref={cfg.sources.gtfs?.length ? null : settingsHref(projectStore.id, 'gtfs')}
+		/>
 	</div>
 {/if}

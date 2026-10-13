@@ -3,6 +3,7 @@
 // catalog; this maps each known category to an ordered, labelled, iconned family
 // so ordering/labels live in one place (not scattered across the page markup).
 import {
+	Bus,
 	Users,
 	LayoutGrid,
 	Waypoints,
@@ -69,7 +70,10 @@ const TOPIC_ICONS: Record<string, Component> = {
 	access: MapPin,
 	walkability: Footprints,
 	density: LayoutGrid,
-	city_profile: Building2
+	city_profile: Building2,
+	// Not a catalog topic: the Overview splits public transport out of `access`
+	// (citySummary.ts), since it alone has sources of its own (mapped, timetabled).
+	public_transport: Bus
 };
 
 export const topicIcon = (topic: string): Component => TOPIC_ICONS[topic] ?? Boxes;
