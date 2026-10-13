@@ -52,7 +52,14 @@ from ghsci.api.project_db import (
 )
 from ghsci.api.vocabulary import LocaleDep, localized_layer_names
 from ghsci.launch.run_launcher import resolve_paths
-from ghsci.spatial.pmtiles import REVISION_RE, archive_name, published_archives
+from ghsci.spatial.grid_pyramid import current_grid_pyramid
+from ghsci.spatial.pmtiles import (
+    PYRAMID_LAYERS,
+    PYRAMID_NATIVE_Z,
+    REVISION_RE,
+    archive_name,
+    published_archives,
+)
 from ghsci.storage.errors import NotFoundError, TileReadTimeout
 from ghsci.storage.ids import ProjectId, ScenarioId
 from ghsci.storage.interfaces.backend import GlobalBackend
@@ -649,9 +656,16 @@ async def get_layer_tile(
         0.5 * 156_543.033_928_040_97 / (2**z) if type_slug == "network" else None
     )
 
+    # An overview grid tile reads the stored block pyramid when the current grid
+    # has one, instead of building its blocks from the cells.
+    pyramid_read = (
+        type_slug in PYRAMID_LAYERS and z < PYRAMID_NATIVE_Z and scenario_id is None
+    )
+
     def _read() -> tuple[bytes | None, float]:
         started = time.perf_counter()
         project_backend = open_project_backend_or_404(request, project_id)
+        pyramid_key = current_grid_pyramid(project_backend) if pyramid_read else None
         tile = project_backend.feature.read_layer_tile(
             type_slug=type_slug,
             z=z,
@@ -660,6 +674,7 @@ async def get_layer_tile(
             scenario_id=ScenarioId(scenario_id) if scenario_id is not None else None,
             simplify_tolerance_m=simplify_tolerance_m,
             include_observation=choropleth_attr,
+            pyramid_key=pyramid_key,
         )
         elapsed_ms = (time.perf_counter() - started) * 1000
         return (bytes(tile) if tile is not None else None), elapsed_ms

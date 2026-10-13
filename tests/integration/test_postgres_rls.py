@@ -233,7 +233,8 @@ def test_every_serving_view_runs_as_the_querying_role(rig: Any) -> None:
 def test_every_project_table_has_rls_enabled(rig: Any) -> None:
     """The policy inventory tracks `_PROJECT_TABLES_CHILD_FIRST` plus
     `projects` and `tasks`; a project table added without a policy is a
-    cross-tenant leak."""
+    cross-tenant leak. Partitioned parents (`relkind = 'p'`) included: the
+    policy lives on the parent, and every repository reads through it."""
     _, raw, schema = rig
     from ghsci_server.storage_postgres.backend import (  # noqa: PLC0415
         _PROJECT_TABLES_CHILD_FIRST,
@@ -242,7 +243,7 @@ def test_every_project_table_has_rls_enabled(rig: Any) -> None:
     unprotected = raw.execute(
         "SELECT c.relname FROM pg_class c "
         "JOIN pg_namespace n ON n.oid = c.relnamespace "
-        "WHERE n.nspname IN (%s, %s, %s) AND c.relkind = 'r' "
+        "WHERE n.nspname IN (%s, %s, %s) AND c.relkind IN ('r', 'p') "
         "AND NOT c.relrowsecurity",
         (schema, f"{schema}_catalog", f"{schema}_curated"),
     ).fetchall()

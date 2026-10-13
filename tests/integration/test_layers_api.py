@@ -379,6 +379,42 @@ def test_a_tile_read_timeout_is_a_retryable_503_that_is_never_cached(
 
 
 @pytest.mark.integration
+def test_an_overview_grid_tile_reads_the_stored_pyramid(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Below the native zoom the route hands the read the current grid's stored
+    pyramid, so the blocks are read rather than rebuilt from the cells; with no
+    pyramid stored it hands none, and the read builds them as before."""
+    from ghsci.spatial.grid_pyramid import current_grid_pyramid, ensure_grid_pyramid
+
+    with duckdb_backend(tmp_path) as backend:
+        app = attach_workflow_plane(create_app(backend), tmp_path)
+        pid = ProjectId(uuid4())
+        backend.project_config.save_intent(pid, _config())
+        _seed_features(backend, pid)
+        client = TestClient(app)
+        project_backend = backend.open_project_backend(pid)
+        feature_repo = project_backend.feature
+        original_read = feature_repo.read_layer_tile
+        keys: list[str | None] = []
+
+        def _recorded(**kwargs: Any) -> bytes | None:
+            keys.append(kwargs.get("pyramid_key"))
+            return original_read(**kwargs)
+
+        monkeypatch.setattr(feature_repo, "read_layer_tile", _recorded)
+        url = f"/api/v1/projects/{pid}/tiles/grid_cell/0/0/0.mvt"
+
+        assert client.get(url).status_code in (200, 204)
+        ensure_grid_pyramid(project_backend)
+        assert client.get(url).status_code in (200, 204)
+        native = client.get(f"/api/v1/projects/{pid}/tiles/grid_cell/12/0/0.mvt")
+        assert native.status_code in (200, 204)
+
+        assert keys == [None, current_grid_pyramid(project_backend), None]
+
+
+@pytest.mark.integration
 def test_layer_geojson_returns_feature_collection(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

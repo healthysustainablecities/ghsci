@@ -114,6 +114,7 @@ class RunArtifactPublisher:
         self._generation: str | None = None
         self._tiles_thread: threading.Thread | None = None
         self._snapshot_thread: threading.Thread | None = None
+        self._pyramid_thread: threading.Thread | None = None
 
     # -- lifecycle ----------------------------------------------------
 
@@ -127,6 +128,12 @@ class RunArtifactPublisher:
         """
         from ghsci.spatial.pmtiles import DEFAULT_TILE_BUILDS
 
+        # The grid block pyramid is a database artifact, and the dynamic tiles
+        # that read it are the path a deployment WITHOUT archives depends on,
+        # so it builds before any archive or artifact-root early return. A
+        # data-preparation run builds it (its loaders just changed the grid);
+        # the indicator phase finds it stored, or retries a build that failed.
+        self._pyramid_thread = self._start_pyramid()
         artifact_root = self._artifact_root
         if artifact_root is None:
             return
@@ -159,8 +166,10 @@ class RunArtifactPublisher:
 
     def join_overlapped(self) -> None:
         """Join the geometry passes before the run reports terminal status."""
+        self._join(self._pyramid_thread)
         self._join(self._tiles_thread)
         self._join(self._snapshot_thread)
+        self._pyramid_thread = None
         self._tiles_thread = None
         self._snapshot_thread = None
 
@@ -185,6 +194,28 @@ class RunArtifactPublisher:
             self._join(self._start_snapshot(self._generation, artifact_root, "results"))
 
     # -- internals ------------------------------------------------------
+
+    def _start_pyramid(self) -> threading.Thread:
+        """Build the grid block pyramid on a background thread, overlapped with
+        the indicator phase like the geometry tiles. A failure is logged and
+        swallowed: overview tiles then keep building their blocks per read."""
+        from ghsci.spatial.grid_pyramid import ensure_grid_pyramid
+
+        project = self._project
+
+        def _build() -> None:
+            try:
+                ensure_grid_pyramid(project)
+            except Exception:
+                _log.exception(
+                    "grid block pyramid build failed; overview tiles keep "
+                    "building their blocks per read",
+                    extra={"event": "grid_pyramid_failed", "component": "orchestrator"},
+                )
+
+        thread = threading.Thread(target=_build, name="grid-pyramid", daemon=True)
+        thread.start()
+        return thread
 
     def _start_tiles(
         self,

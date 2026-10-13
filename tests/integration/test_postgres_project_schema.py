@@ -66,6 +66,8 @@ _BASELINE_TABLES = {
     "curated.indicator_dependency",
     "curated.indicator_result_set",
     "curated.indicator_result",
+    "curated.grid_cell_block",
+    "curated.grid_block",
     "curated.indicator_result_generation",
     "curated.indicator_result_generation_member",
     "curated.indicator_result_publication",

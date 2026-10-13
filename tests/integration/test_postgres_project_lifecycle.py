@@ -28,6 +28,9 @@ from ghsci.storage.interfaces.project_config import (  # noqa: E402
     UnknownProjectError,
 )
 from ghsci.testing import make_project_config  # noqa: E402
+from ghsci_server.storage_postgres._partitions import (  # noqa: E402
+    PARTITIONED_TABLES,
+)
 from tests._support.backends import POSTGRES_DSN_ENV  # noqa: E402
 
 pytestmark = pytest.mark.integration
@@ -322,23 +325,22 @@ def test_every_partition_carries_the_autovacuum_thresholds(backend: Any) -> None
             "SELECT count(*) FROM pg_inherits i "
             "JOIN pg_class child ON child.oid = i.inhrelid "
             "JOIN pg_class parent ON parent.oid = i.inhparent "
-            "WHERE child.relkind = 'r' AND parent.relname IN "
-            "('feature','observation','observation_lineage',"
-            " 'feature_relationship','indicator_result')"
+            "WHERE child.relkind = 'r' AND parent.relname = ANY(%s)",
+            (list(PARTITIONED_TABLES),),
         ).fetchone()[0]
         bare = conn.execute(
             "SELECT child.relname FROM pg_inherits i "
             "JOIN pg_class child ON child.oid = i.inhrelid "
             "JOIN pg_class parent ON parent.oid = i.inhparent "
-            "WHERE child.relkind = 'r' AND parent.relname IN "
-            "('feature','observation','observation_lineage',"
-            " 'feature_relationship','indicator_result') "
+            "WHERE child.relkind = 'r' AND parent.relname = ANY(%s) "
             "AND (child.reloptions IS NULL OR NOT (child.reloptions::text "
-            "LIKE '%autovacuum_vacuum_scale_factor%'))"
+            "LIKE %s))",
+            (list(PARTITIONED_TABLES), "%autovacuum_vacuum_scale_factor%"),
         ).fetchall()
 
-    # Guard against a vacuous pass: five tables x (one project + DEFAULT).
-    assert total >= 10, f"expected partitions to inspect, found {total}"
+    # Guard against a vacuous pass: every table x (one project + DEFAULT).
+    expected = 2 * len(PARTITIONED_TABLES)
+    assert total >= expected, f"expected {expected} partitions, found {total}"
     assert bare == [], (
         "these partitions carry no autovacuum thresholds, so they vacuum at the "
         f"20% default after every bulk apply: {sorted(r[0] for r in bare)}"
