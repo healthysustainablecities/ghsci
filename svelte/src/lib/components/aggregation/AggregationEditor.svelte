@@ -119,9 +119,8 @@
 		if (method === 'v1') return;
 		projectStore.config.methodology = gridMethod(grid);
 	}
-	// Each choice names the method its grid runs; only a project whose method is not
-	// that one (the reviewed method, or a draft from before the grid decided it) says
-	// which method it runs instead.
+	// The choices name no method; only a project whose method is not its grid's (the
+	// reviewed method, or a draft from before the grid decided it) says which it runs.
 	const METHOD_NAMES: Record<Version, string> = {
 		legacy_v4_16: "legacy GHSCI 4.16's method",
 		legacy_v0: 'the GHSCI method',
@@ -153,16 +152,14 @@
 		{
 			value: 'canonical',
 			label: 'Custom',
-			description:
-				'100 m to 1 km cells on one worldwide grid (World Mollweide). Uses the GHSCI method.'
+			description: '100 m to 1 km cells on one worldwide grid (World Mollweide).'
 		},
 		...(showFishnet
 			? [
 					{
 						value: 'metric_regular' as const,
 						label: 'Earlier custom grid',
-						description:
-							"Cells of any size in your project's map projection. Uses the GHSCI method."
+						description: "Cells of any size in your project's map projection."
 					}
 				]
 			: []),

@@ -211,9 +211,7 @@ test('each choice says what it is in plain words', async () => {
 		);
 	await expect
 		.element(screen.getByRole('radio', { exact: true, name: CUSTOM }))
-		.toHaveAccessibleDescription(
-			/100 m to 1 km cells on one worldwide grid \(World Mollweide\)\. Uses the GHSCI method\.$/
-		);
+		.toHaveAccessibleDescription('100 m to 1 km cells on one worldwide grid (World Mollweide).');
 
 	const text = screen.container.textContent ?? '';
 	for (const jargon of ['lattice', 'CRS', 'byte-parity', 'mass-conserving', 'fishnet']) {
@@ -377,7 +375,7 @@ test('a project on the reviewed method keeps it whatever grid is clicked', async
 
 test('the copy stays short: one line per choice, no method essay', async () => {
 	// The method used to be a paragraph that grew a sentence per legacy rule; the
-	// choice now says only what the grid is and which method it runs.
+	// choice now says only what the grid is.
 	projectStore.config.methodology = 'legacy_v0';
 	projectStore.config.aggregation = { method: 'metric_regular' };
 	const screen = await mount();
@@ -388,7 +386,7 @@ test('the copy stays short: one line per choice, no method essay', async () => {
 		const desc = document.getElementById(radio.getAttribute('aria-describedby') ?? '');
 		expect(desc?.textContent?.trim().length).toBeLessThanOrEqual(100);
 	}
-	// Each grid runs the method its choice names, so nothing else is said.
+	// Each grid runs its own method, so nothing else is said.
 	for (const name of [CUSTOM, STANDARD, FISHNET]) {
 		await screen.getByRole('radio', { exact: true, name }).click();
 		await expect.element(screen.getByRole('radio', { exact: true, name })).toBeChecked();
