@@ -1,18 +1,4 @@
 {
-	"(layout)": [
-		"Aggregation",
-		"Config (YAML)",
-		"General",
-		"Indicators",
-		"Maintenance",
-		"OSM Data",
-		"Open space",
-		"Population",
-		"Public transport",
-		"Region",
-		"Report",
-		"Street Network"
-	],
 	"aggregation": [
 		"100 m cells in your project's map projection. Matches published GHSCI results.",
 		"100 m to 1 km cells on one worldwide grid (World Mollweide).",

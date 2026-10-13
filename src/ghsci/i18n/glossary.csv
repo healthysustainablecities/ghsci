@@ -12,3 +12,5 @@ neighbourhood intersection density,Street intersections per km² within walking 
 sample point,A point on the street network where access to destinations is measured.,,
 map square,One cell of the analysis grid the map is drawn on.,,
 indicator,A measure the analysis computes for the city or for each map square.,,
+study area,"The study region, as the app's Settings pages name it.",área de estudio,
+target year,The year a project's analysis describes.,año de referencia,
