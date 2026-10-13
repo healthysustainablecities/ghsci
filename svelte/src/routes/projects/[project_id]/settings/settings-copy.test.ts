@@ -9,15 +9,16 @@ const MAX = 80;
 const dir = new URL('.', import.meta.url);
 
 test('every Settings page subtitle is one short line', () => {
-	const subtitles: Record<string, string> = {
-		region: en.region_section_description,
-		report: en.report_settings_description
-	};
+	const messages: Record<string, unknown> = en;
+	const subtitles: Record<string, string> = {};
 	for (const page of readdirSync(dir, { withFileTypes: true })) {
 		if (!page.isDirectory()) continue;
 		const source = readFileSync(new URL(`${page.name}/+page.svelte`, dir), 'utf-8');
+		// written in the page, or a catalogue message
 		const literal = /<ConfigSection[^>]*?\sdescription="([^"]*)"/.exec(source)?.[1];
-		if (literal) subtitles[page.name] = literal;
+		const key = /<ConfigSection[^>]*?\sdescription=\{m\.(\w+)\(\)\}/.exec(source)?.[1];
+		const text = literal ?? (key ? messages[key] : undefined);
+		if (typeof text === 'string') subtitles[page.name] = text;
 	}
 	expect(Object.keys(subtitles).length).toBeGreaterThanOrEqual(12);
 	for (const [page, text] of Object.entries(subtitles)) {

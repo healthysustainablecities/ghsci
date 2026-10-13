@@ -4,6 +4,7 @@
 	// the inlang messages (pass the resolved string), so it's translatable.
 	import { Info } from '@lucide/svelte';
 	import { Popover } from 'bits-ui';
+	import * as m from '#lib/paraglide/messages.js';
 
 	let { content, title }: { content: string; title?: string } = $props();
 
@@ -13,8 +14,8 @@
 <Popover.Root bind:open>
 	<Popover.Trigger
 		type="button"
-		aria-label="More information"
-		title="More information"
+		aria-label={m.help_more_information()}
+		title={m.help_more_information()}
 		class="text-muted-foreground hover:text-foreground focus-visible:ring-ring inline-flex size-5 items-center justify-center rounded-full outline-none focus-visible:ring-2"
 	>
 		<Info class="size-3.5" />

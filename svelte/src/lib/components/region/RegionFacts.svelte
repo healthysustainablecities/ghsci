@@ -57,7 +57,8 @@
 	// One decimal turns a 0.04 km² campus boundary into a flat "0 km²", which reads
 	// as a failed measurement rather than a small one. Below the threshold the
 	// number is not the point — the magnitude is.
-	const area = (n: number) => (n > 0 && n < 0.1 ? m.region_facts_area_tiny() : `${fmt(n, 1)} km²`);
+	const area = (n: number) =>
+		n > 0 && n < 0.1 ? m.region_facts_area_tiny() : m.region_facts_area({ area: fmt(n, 1) });
 
 	const kindLabel = $derived(regionKindLabel(summary.kind));
 </script>

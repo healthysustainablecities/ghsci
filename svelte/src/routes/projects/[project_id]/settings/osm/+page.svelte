@@ -5,8 +5,8 @@
 </script>
 
 <ConfigSection
-	title="OSM Data"
-	description="Required. Streets, destinations and open space come from OpenStreetMap."
+	title={m.settings_section_osm()}
+	description={m.osm_description()}
 	hint={m.hint_osm()}
 >
 	<OsmSourceEditor />

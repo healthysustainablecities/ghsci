@@ -130,8 +130,21 @@ const PAGES = import.meta.glob<{ default: Component }>('./*/+page.svelte');
 const SLUGS = Object.keys(PAGES)
 	.map((path) => path.split('/')[1])
 	.sort();
-// Names that stay as they are in every language.
-const PROPER = new Set(['GHSCI', 'OSM', 'OpenStreetMap', 'GTFS', 'PDF', 'CSV', 'GeoJSON', 'YAML']);
+// Names that stay as they are in every language: products, formats, the OSM
+// extract providers (BBBike, OpenStreetMap France), and the project's country code.
+const PROPER = new Set([
+	'GHSCI',
+	'OSM',
+	'OpenStreetMap',
+	'GTFS',
+	'PDF',
+	'CSV',
+	'GeoJSON',
+	'YAML',
+	'BBBike',
+	'France',
+	'IT'
+]);
 // Data on display, not interface text: the project's configuration as YAML.
 const DATA_DISPLAY = '.cm-editor';
 
@@ -154,6 +167,9 @@ function leftovers(root: Element, skip?: Element | null): string[] {
 		let rest = text;
 		while (/⟦[^⟦⟧]*⟧/.test(rest)) rest = rest.replace(/⟦[^⟦⟧]*⟧/g, ' ');
 		rest = rest
+			// a message split around a link (`around`) leaves a half in each text node
+			.replace(/⟦[^⟦⟧]*$/, ' ')
+			.replace(/^[^⟦⟧]*⟧/, ' ')
 			.replace(/\.[a-z0-9]+\b/g, ' ') // file types
 			.replace(/\s+/g, ' ')
 			.trim();

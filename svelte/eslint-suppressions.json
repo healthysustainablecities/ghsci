@@ -49,11 +49,6 @@
       "count": 36
     }
   },
-  "src/lib/components/aggregation/AggregationEditor.svelte": {
-    "ghsci/no-raw-text": {
-      "count": 14
-    }
-  },
   "src/lib/components/analysis/AnalysisRail.svelte": {
     "ghsci/no-raw-text": {
       "count": 1
@@ -87,11 +82,6 @@
   "src/lib/components/config/ConfigForm.svelte": {
     "ghsci/no-raw-text": {
       "count": 1
-    }
-  },
-  "src/lib/components/country/CountryCodeCombobox.svelte": {
-    "ghsci/no-raw-text": {
-      "count": 3
     }
   },
   "src/lib/components/gtfs/GtfsAnalysisWindowControl.svelte": {
@@ -172,16 +162,6 @@
   "src/lib/components/network/StreetNetworkEditor.svelte": {
     "ghsci/no-raw-text": {
       "count": 26
-    }
-  },
-  "src/lib/components/osm/OsmSourceEditor.svelte": {
-    "ghsci/no-raw-text": {
-      "count": 4
-    }
-  },
-  "src/lib/components/population/PopulationSourceEditor.svelte": {
-    "ghsci/no-raw-text": {
-      "count": 11
     }
   },
   "src/lib/components/project/ProjectCreateForm.svelte": {
@@ -284,19 +264,9 @@
       "count": 28
     }
   },
-  "src/routes/projects/[project_id]/settings/aggregation/+page.svelte": {
-    "ghsci/no-raw-text": {
-      "count": 2
-    }
-  },
   "src/routes/projects/[project_id]/settings/config/+page.svelte": {
     "ghsci/no-raw-text": {
       "count": 5
-    }
-  },
-  "src/routes/projects/[project_id]/settings/general/+page.svelte": {
-    "ghsci/no-raw-text": {
-      "count": 16
     }
   },
   "src/routes/projects/[project_id]/settings/gtfs/+page.svelte": {
@@ -322,16 +292,6 @@
   "src/routes/projects/[project_id]/settings/open-space/+page.svelte": {
     "ghsci/no-raw-text": {
       "count": 2
-    }
-  },
-  "src/routes/projects/[project_id]/settings/osm/+page.svelte": {
-    "ghsci/no-raw-text": {
-      "count": 1
-    }
-  },
-  "src/routes/projects/[project_id]/settings/population/+page.svelte": {
-    "ghsci/no-raw-text": {
-      "count": 1
     }
   }
 }

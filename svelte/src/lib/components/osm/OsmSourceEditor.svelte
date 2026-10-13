@@ -10,6 +10,7 @@
 		type OsmMetadata,
 		type OsmSource
 	} from '#lib/stores/project.svelte.js';
+	import * as m from '#lib/paraglide/messages.js';
 
 	// OSM source editor. OSM is mandatory, so there's no enable/disable — the
 	// section always configures a source. It needs no preview/commit dance
@@ -73,15 +74,15 @@
 	}
 
 	const MODES = [
-		{ value: 'download', label: 'Download for your region' },
-		{ value: 'upload', label: 'Upload a .pbf file' }
+		{ value: 'download', label: m.osm_mode_download() },
+		{ value: 'upload', label: m.osm_mode_upload() }
 	] as const;
 
 	const PROVIDERS = [
-		{ value: 'Geofabrik', label: 'Geofabrik (recommended)' },
+		{ value: 'Geofabrik', label: m.osm_provider_geofabrik() },
 		{ value: 'BBBike', label: 'BBBike' },
 		{ value: 'OSMfr', label: 'OpenStreetMap France' },
-		{ value: 'any', label: 'Any (automatic)' }
+		{ value: 'any', label: m.osm_provider_any() }
 	] as const satisfies readonly { value: OsmExtractSource; label: string }[];
 
 	function onUploaded(result: { path: string; filename: string }): void {
@@ -91,26 +92,26 @@
 </script>
 
 <div class="space-y-6">
-	<SelectField label="Source" value={mode.current} options={MODES} onvalue={setMode} />
+	<SelectField label={m.settings_source()} value={mode.current} options={MODES} onvalue={setMode} />
 
 	<!-- Exactly one of these renders, keyed on the chosen mode — the extract
 		provider is shown only for Download, the dropzone only for Upload. -->
 	{#if mode.current === 'download'}
 		<SelectField
-			label="Extract provider"
+			label={m.osm_provider()}
 			value={provider}
 			options={PROVIDERS}
 			onvalue={setProvider}
-			description="Geofabrik's daily snapshots are the most reproducible."
+			description={m.osm_provider_hint()}
 		/>
 	{:else}
 		<div class="space-y-1.5">
-			<Label>OSM extract (.pbf)</Label>
+			<Label>{m.osm_extract()}</Label>
 			<!-- `initialFilename` re-shows the configured file (from persisted
 				metadata) after a reload, mirroring the Region boundary upload. -->
 			<FileUploadField kind="osm_pbf" initialFilename={uploadedName} onuploaded={onUploaded} />
 			<p class="text-muted-foreground text-xs">
-				A .pbf extract covering your region, for example from Geofabrik.
+				{m.osm_extract_hint()}
 			</p>
 		</div>
 	{/if}

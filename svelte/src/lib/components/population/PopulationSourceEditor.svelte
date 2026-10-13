@@ -7,6 +7,7 @@
 	import ThresholdControl from '#lib/components/settings/ThresholdControl.svelte';
 	import { projectStore, disabledThreshold, legacyGrid } from '#lib/stores/project.svelte.js';
 	import { sourceMode } from '#lib/components/config/sourceMode.svelte.js';
+	import * as m from '#lib/paraglide/messages.js';
 
 	// Ids that tie each switch to the visible text naming it.
 	const uid = $props.id();
@@ -90,34 +91,38 @@
 	}
 
 	const MODES = [
-		{ value: 'upload', label: 'Upload a GeoTIFF' },
-		{ value: 'worldpop', label: 'WorldPop — download, 100 m' },
-		{ value: 'ghsl', label: 'GHS-POP — download, 100 m' }
+		{ value: 'upload', label: m.population_mode_upload() },
+		{ value: 'worldpop', label: m.population_mode_worldpop() },
+		{ value: 'ghsl', label: m.population_mode_ghsl() }
 	] as const satisfies readonly { value: Mode; label: string }[];
 
 	const VARIANTS = [
-		{ value: 'constrained', label: 'Constrained (recommended)' },
-		{ value: 'unconstrained', label: 'Unconstrained (2000–2020 release)' }
+		{ value: 'constrained', label: m.population_variant_constrained() },
+		{ value: 'unconstrained', label: m.population_variant_unconstrained() }
 	] as const satisfies readonly { value: Variant; label: string }[];
 </script>
 
 <div class="space-y-6">
-	<SelectField label="Source" value={mode.current} options={MODES} onvalue={setMode} />
+	<SelectField label={m.settings_source()} value={mode.current} options={MODES} onvalue={setMode} />
 
 	{#if mode.current === 'worldpop'}
-		<SelectField label="WorldPop variant" value={variant} options={VARIANTS} onvalue={setVariant}>
+		<SelectField
+			label={m.population_variant()}
+			value={variant}
+			options={VARIANTS}
+			onvalue={setVariant}
+		>
 			{#snippet description()}
-				Constrained places people only in built-up areas (2015–2030). Unconstrained spreads them
-				over all land (2000–2020).
+				{m.population_variant_hint()}
 			{/snippet}
 		</SelectField>
 	{:else if mode.current === 'ghsl'}
 		<p class="text-muted-foreground text-xs">
-			Worldwide coverage. The target year rounds to the nearest release (every 5 years, 1975–2030).
+			{m.population_ghsl_hint()}
 		</p>
 	{:else if mode.current === 'upload'}
 		<div class="space-y-1.5">
-			<Label>Population raster (GeoTIFF)</Label>
+			<Label>{m.population_raster()}</Label>
 			<FileUploadField
 				kind="population_raster"
 				initialFilename={uploadedName}
@@ -125,7 +130,7 @@
 				onuploaded={onUploaded}
 			/>
 			<p class="text-muted-foreground text-xs">
-				Population counts per pixel. With the Custom grid, uploads must be GHS-POP R2023A at 100 m.
+				{m.population_raster_hint()}
 			</p>
 		</div>
 	{/if}
@@ -137,20 +142,20 @@
 		<AdvancedSection>
 			<div class="space-y-4">
 				<div>
-					<h3 class="text-sm font-semibold tracking-wide">Map display</h3>
-					<p class="text-muted-foreground text-xs">Which cells the population maps show.</p>
+					<h3 class="text-sm font-semibold tracking-wide">{m.population_display()}</h3>
+					<p class="text-muted-foreground text-xs">{m.population_display_hint()}</p>
 				</div>
 				<ThresholdControl
 					bind:threshold={pop.threshold}
-					label="Hide sparsely-populated cells"
-					unit="people"
-					description="Hides cells with fewer people than this on the population maps. Results are unaffected."
+					label={m.population_threshold()}
+					unit={m.population_threshold_unit()}
+					description={m.population_threshold_hint()}
 				/>
 				{#if aggMethod === 'raster_pixels'}
 					<div class="flex items-center justify-between gap-3">
 						<div>
-							<span id="{uid}-round" class="text-sm font-medium">Round to whole people</span>
-							<p class="text-muted-foreground text-xs">Store whole people instead of fractions.</p>
+							<span id="{uid}-round" class="text-sm font-medium">{m.population_round()}</span>
+							<p class="text-muted-foreground text-xs">{m.population_round_hint()}</p>
 						</div>
 						<Switch
 							aria-labelledby="{uid}-round"

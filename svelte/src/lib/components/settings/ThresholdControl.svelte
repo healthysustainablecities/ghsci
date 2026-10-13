@@ -9,6 +9,7 @@
 	import { Select } from '#lib/components/ui/select/index.js';
 	import { numberOrNull } from '#lib/utils.js';
 	import type { ThresholdCfg } from '#lib/stores/project/types.js';
+	import * as m from '#lib/paraglide/messages.js';
 
 	let {
 		threshold = $bindable(),
@@ -44,8 +45,8 @@
 	}
 
 	const ON_MISSING = [
-		{ value: 'drop', label: 'Drop' },
-		{ value: 'keep', label: 'Keep' }
+		{ value: 'drop', label: m.settings_threshold_drop() },
+		{ value: 'keep', label: m.settings_threshold_keep() }
 	] as const;
 </script>
 
