@@ -97,6 +97,15 @@ def test_the_cut_feed_gives_every_stop_the_same_record(
     assert cut == whole
 
 
+@pytest.mark.parametrize("case", list(CASES))
+def test_a_feed_with_no_stop_in_the_area_serves_none(
+    monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    far = sg.box(12.0, 45.0, 12.1, 45.1)
+    assert _records(monkeypatch, FEED, far, cut=False, **CASES[case]) == []
+    assert _records(monkeypatch, FEED, far, cut=True, **CASES[case]) == []
+
+
 def test_the_small_area_really_drops_trips(tmp_path: Path) -> None:
     slim, _ = _gtfs_slim.area_slim_zip(FEED, SMALL, tmp_path / "cut.zip")
     with zipfile.ZipFile(FEED) as a, zipfile.ZipFile(slim) as b:

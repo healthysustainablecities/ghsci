@@ -731,6 +731,8 @@ class GtfsLoader:
                 feed_path, region_polygon, Path(tmp) / "feed.zip"
             )
             feed = gk.read_feed(slim, dist_units="km")
+        if feed.stop_times is None or feed.stop_times.empty:
+            return  # no trip calls in the study area: the feed serves no stop here
 
         # Apply route_type / agency_id filters. Legacy has a mode for each of the ten
         # standard route types and no other, so under its model "no filter" means those.
