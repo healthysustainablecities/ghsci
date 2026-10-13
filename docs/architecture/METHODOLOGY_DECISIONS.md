@@ -1778,3 +1778,51 @@ one template trip every 10 minutes, 07:00-08:00, gives 6 departures and a 10-min
 Las Palmas feed has no `frequencies.txt`, so the Las Palmas results under every methodology are the same as before.
 
 **What would change our mind.** gtfs-kit counting frequencies itself, which would make the expansion redundant.
+
+## A project that states no transit days is measured in a full week picked from its timetables
+
+**What we do.** When no GTFS entry of a project states its days, the resolver sends `auto_days_year` (the project's
+target year), and the GTFS loader picks the days once the feeds are local files (`_gtfs_days.py`):
+- the Monday-start week nearest the middle of legacy's seasonal window: 5 May in the northern hemisphere and 6 November in
+  the southern, decided by the study area's centre;
+- every analysed day of that week (Monday to Friday, or the Saturday or Sunday a window names) runs in every feed;
+- none of those days is reduced: a date is reduced when it has fewer than 0.8 of the median trips of its weekday in that
+  feed, which leaves out holidays and dates an operator cut;
+- ties go to the earlier week.
+
+The headway is averaged over the analysed days of that week (`date_range`, end-exclusive). When the feeds share no such
+week, each feed is measured in its own week. A feed with no full week gets its nearest analysed day, and a feed that runs
+on none is left out. Days a project states are used as stated, now also when they differ between feeds.
+
+**Why.** Legacy GHSCI (`_10_gtfs_analysis.py`) takes `start_date_mmdd` and `end_date_mmdd` from each feed's region
+configuration and has no default. Its documentation (`gtfs_analysis_readme.md`, `docs/6.-Data.md`) recommends late
+spring outside school holidays: 5 April to 5 June north, 8 October to 5 December south.
+
+ghsci refused a project without a date, and the settings page then defaulted to today. On a weekend that found no
+service, and on a weekday it found whatever that day happened to run.
+
+A week averages day-to-day noise. A single day does not, and the averaged week is legacy's own reduction (Monday to
+Friday over its dates). The middle of legacy's window keeps the pick in the season legacy measures whenever the
+timetables cover it.
+
+**The alternative.** Two other rules are defensible:
+- Use the whole of legacy's window when the feeds cover it. That is closer to legacy, but most published feeds cover a few
+  weeks around their release date, so the window would rarely be inside them.
+- Use the latest full week before today. That is simple, but it moves with the day the run happens to start.
+
+**Evidence.**
+- Las Palmas (bundled feed, target year 2023): the pick is 1–5 May 2023, a week inside legacy's window. The parity
+  project states its dates, so its parameters and results are unchanged.
+- Milan, the live Mobility Database feeds on 13 Oct 2026:
+  - ATM's (`mdb-2666`) runs about 25,000 weekday trips from 14 September to 2 October and about 9,000 after.
+  - Trenord's (`mdb-855`) runs about 2,900 weekday trips throughout.
+  - The pick is 14–18 September, the first week both run in full. The week of 12 October, which the design mockups
+    showed, would have measured ATM at a third of its service.
+
+`tests/unit/test_gtfs_days.py` covers the rest: holidays, ties, Saturday windows, feeds sharing no week, and a profile
+weighted by trips.
+
+**What would change our mind.** Two findings would:
+- Feeds routinely covering legacy's whole window, which would make the window itself the better default.
+- A reviewed source of school holidays per country, which would let the pick avoid them directly instead of through
+  the trip counts.

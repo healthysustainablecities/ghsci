@@ -1,0 +1,174 @@
+"""The days a GTFS analysis measures when the project leaves them to ghsci.
+
+Legacy GHSCI asks for the dates in each region's configuration and recommends a
+late-spring window, 5 April to 5 June in the northern hemisphere and 8 October
+to 5 December in the southern, avoiding school holidays. ghsci picks them from
+the timetables themselves: the Monday-start week nearest the middle of that
+window (5 May or 6 November of the study year) in which every analysed day runs
+in every feed, at no less than 0.8 of that weekday's usual number of trips
+(which leaves out holidays and dates an operator cut). Ties go to the earlier
+week. When the feeds share no such week, each feed gets its own; a feed with no
+such week gets its nearest single day.
+"""
+
+from __future__ import annotations
+
+import zipfile
+from collections import Counter, defaultdict
+from datetime import date, datetime, timedelta
+from statistics import median
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict
+
+from ghsci.loaders.taxonomies.gtfs_vocab import DAYS_OF_WEEK, DayOfWeek
+
+REDUCED = 0.8
+"""A date with fewer trips than this share of its weekday's median is reduced."""
+
+
+class FeedDates(BaseModel):
+    """One feed's days: a single date, or a week averaged over its analysed days."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    representative_date: str
+    date_range: tuple[str, str] | None = None
+
+
+class Pick(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    kind: Literal["week", "per_feed"]
+    shared: FeedDates | None
+    """The week every feed is measured in (``kind == "week"``)."""
+    per_feed: list[FeedDates | None] | None
+    """One entry per profile, in order (``kind == "per_feed"``); ``None`` for a
+    feed with no service on any analysed day."""
+
+
+def anchor(year: int, latitude: float) -> date:
+    """The middle of legacy's seasonal window in ``year``."""
+    return date(year, 5, 5) if latitude >= 0 else date(year, 11, 6)
+
+
+def service_profile(zf: zipfile.ZipFile) -> dict[date, int]:
+    """Trips running on each date, from ``calendar.txt``, ``calendar_dates.txt``
+    and the number of trips of each ``service_id`` in ``trips.txt``. Only dates
+    with service are present. Works on a range-read zip: the three members are
+    streamed, ``stop_times`` is never opened."""
+    from ghsci.loaders.builtins._gtfs_slim import _batches
+
+    names = {info.filename.rsplit("/", 1)[-1]: info for info in zf.infolist()}
+    trips: Counter[str] = Counter()
+    if "trips.txt" in names:
+        for batch in _batches(zf, names["trips.txt"], ("service_id",)):
+            for row in batch.column("service_id").value_counts().to_pylist():
+                trips[row["values"]] += row["counts"]
+
+    profile: Counter[date] = Counter()
+    weekly: dict[str, list[tuple[date, date, list[bool]]]] = defaultdict(list)
+    if "calendar.txt" in names:
+        columns = ("service_id", *DAYS_OF_WEEK, "start_date", "end_date")
+        for batch in _batches(zf, names["calendar.txt"], columns):
+            for row in batch.to_pylist():
+                start, end = _date(row["start_date"]), _date(row["end_date"])
+                if start is None or end is None:
+                    continue
+                flags = [row[day].strip() == "1" for day in DAYS_OF_WEEK]
+                weekly[row["service_id"]].append((start, end, flags))
+                n = trips[row["service_id"]]
+                day = start
+                while n and day <= end:
+                    if flags[day.weekday()]:
+                        profile[day] += n
+                    day += timedelta(days=1)
+
+    if "calendar_dates.txt" in names:
+        seen: set[tuple[str, str]] = set()
+        columns = ("service_id", "date", "exception_type")
+        for batch in _batches(zf, names["calendar_dates.txt"], columns):
+            for sid, text, kind in zip(
+                *(batch.column(c).to_pylist() for c in columns), strict=True
+            ):
+                when = _date(text)
+                if when is None or (sid, text) in seen:
+                    continue
+                seen.add((sid, text))
+                on = any(
+                    s <= when <= e and f[when.weekday()]
+                    for s, e, f in weekly.get(sid, ())
+                )
+                if kind.strip() == "2" and on:
+                    profile[when] -= trips[sid]
+                elif kind.strip() == "1" and not on:
+                    profile[when] += trips[sid]
+    return {day: n for day, n in profile.items() if n > 0}
+
+
+def pick_days(
+    profiles: list[dict[date, int]], days: tuple[DayOfWeek, ...], around: date
+) -> Pick:
+    """The week every feed runs in full on ``days``, nearest ``around``; else one
+    per feed (see the module docstring)."""
+    wanted = sorted(DAYS_OF_WEEK.index(d) for d in days)
+    good = [_full_days(p) for p in profiles]
+    week = _nearest_week(set.intersection(*good) if good else set(), wanted, around)
+    if week is not None:
+        return Pick(kind="week", shared=_week_dates(week, wanted), per_feed=None)
+    per_feed: list[FeedDates | None] = []
+    for days_ok in good:
+        own = _nearest_week(days_ok, wanted, around)
+        if own is not None:
+            per_feed.append(_week_dates(own, wanted))
+            continue
+        single = [d for d in days_ok if d.weekday() in wanted]
+        nearest = min(single, key=lambda d: (abs((d - around).days), d), default=None)
+        per_feed.append(
+            None if nearest is None else FeedDates(representative_date=_ymd(nearest))
+        )
+    return Pick(kind="per_feed", shared=None, per_feed=per_feed)
+
+
+def _full_days(profile: dict[date, int]) -> set[date]:
+    """The dates in the feed's span that are not reduced."""
+    if not profile:
+        return set()
+    by_weekday: dict[int, list[int]] = defaultdict(list)
+    first, last = min(profile), max(profile)
+    span = [first + timedelta(days=i) for i in range((last - first).days + 1)]
+    for day in span:
+        by_weekday[day.weekday()].append(profile.get(day, 0))
+    usual = {wd: median(counts) for wd, counts in by_weekday.items()}
+    return {
+        day
+        for day in span
+        if profile.get(day, 0) > 0 and profile[day] >= REDUCED * usual[day.weekday()]
+    }
+
+
+def _nearest_week(ok: set[date], wanted: list[int], around: date) -> date | None:
+    """The Monday of the week nearest ``around`` whose ``wanted`` days are all in
+    ``ok``; ties go to the earlier week."""
+    mondays = {d - timedelta(days=d.weekday()) for d in ok}
+    full = [m for m in mondays if all(m + timedelta(days=wd) in ok for wd in wanted)]
+    target = around - timedelta(days=around.weekday())
+    return min(full, key=lambda m: (abs((m - target).days), m), default=None)
+
+
+def _week_dates(monday: date, wanted: list[int]) -> FeedDates:
+    return FeedDates(
+        representative_date=_ymd(monday + timedelta(days=wanted[0])),
+        date_range=(_ymd(monday), _ymd(monday + timedelta(days=7))),
+    )
+
+
+def _date(text: str) -> date | None:
+    try:
+        return datetime.strptime(text.strip(), "%Y%m%d").date()
+    except ValueError:
+        return None
+
+
+def _ymd(day: date) -> str:
+    return day.strftime("%Y%m%d")

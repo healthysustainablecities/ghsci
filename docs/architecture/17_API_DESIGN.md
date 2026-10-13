@@ -74,6 +74,7 @@ PUT    /api/v1/projects/{project_id}/draft
 GET    /api/v1/projects/{project_id}/region
 GET    /api/v1/projects/{project_id}/gtfs/candidates   # catalogue timetables for the study area
 GET    /api/v1/projects/{project_id}/gtfs/feeds/mobilitydatabase/{feed_id}  # one feed's facts
+GET    /api/v1/projects/{project_id}/gtfs/days         # the hours and the days the timetables are measured in
 GET    /api/v1/projects/{project_id}/snapshots        # (+ /{snapshot_id})
 GET    /api/v1/projects/{project_id}/runs
 GET    /api/v1/projects/{project_id}/assets           # raw-data inventory (Data page)
@@ -680,6 +681,7 @@ Single-source-of-truth list. Detail (request bodies, response shapes, example pa
 | `GET` | `/api/v1/projects/{id}/region` | `04_CONFIGURATION_MANAGEMENT.md` (resolved region geometry for the map) |
 | `GET` | `/api/v1/projects/{id}/gtfs/candidates` | `specs/loaders/gtfs.md` (Mobility Database feeds for the draft's study area, ranked by how much of it their box covers; `?q=` searches the whole catalogue; nothing is downloaded) |
 | `GET` | `/api/v1/projects/{id}/gtfs/feeds/mobilitydatabase/{feed_id}` | `specs/loaders/gtfs.md` (one feed's modes, dates, stops inside the study area and the confirmed dataset id, read with HTTP range requests; four at a time, rate-limited per user, cached 6 h) |
+| `GET` | `/api/v1/projects/{id}/gtfs/days` | `specs/loaders/gtfs.md` (the draft's hours, or the methodology's default ones, and the days picked from its timetables' calendars as the loader picks them: one week for all, or one per timetable when they share none) |
 | `GET` | `/api/v1/projects/{id}/assets` | `05_DATA_PIPELINE.md` (raw-data inventory powering the Data page) |
 | `POST` | `/api/v1/config/validate` | `04_CONFIGURATION_MANAGEMENT.md` (stateless `ProjectConfig` validation; JSON or YAML, in and out) |
 | `POST` | `/api/v1/config/annotate` | `04_CONFIGURATION_MANAGEMENT.md` (YAML round-trip with inline guidance comments) |

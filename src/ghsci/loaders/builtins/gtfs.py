@@ -75,6 +75,7 @@ from ghsci.loaders.builtins._gtfs_calendar import (
     in_window_stop_times,
     weekday_column,
 )
+from ghsci.loaders.builtins._gtfs_days import FeedDates
 from ghsci.loaders.builtins._gtfs_legacy_headway import (
     LEGACY_MODE_ROUTE_TYPES,
     legacy_stop_stats,
@@ -147,15 +148,15 @@ class GtfsLoaderParams(BaseModel):
     """Resolver-injected mirror of ``DeploymentConfig.cache.enabled`` for the
     fetch path, which runs before ``LoaderContext`` exists."""
 
-    representative_date: str
-    """``YYYYMMDD`` date used for the headway computation. Required
-    (no auto-pick) — the legacy ``get_weekly_extract_start_date``
-    heuristic added 100 LOC of magic that v2 deliberately deletes.
-    Operators pick a typical service day (typ. midweek Wed) per
-    feed; if no stop in the study area is served on the analysed dates
-    the loader fails loud (``GtfsNoStopsInArea``) rather than using others.
+    representative_date: str | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    """``YYYYMMDD`` date used for the headway computation. ``None`` when ghsci
+    picks the days (``auto_days_year``) or every feed has its own
+    (``feed_dates``). If no stop in the study area is served on the analysed
+    dates the loader fails loud (``GtfsNoStopsInArea``) rather than using others.
 
-    Stays required when ``date_range`` is set: it anchors the preflight liveness checks,
+    Set whenever ``date_range`` is: it anchors the preflight liveness checks,
     and the cross-field validators bind it to the analysed service days. (The
     direction-split probe is NOT single-date — it spans every analysis date; see
     ``_feed_has_usable_direction_ids_across``.)"""
@@ -247,7 +248,40 @@ class GtfsLoaderParams(BaseModel):
     ``frequencies.txt`` entry replaces the count. The resolver sets it from
     ``gtfs_headway_model`` of the methodology."""
 
+    feed_dates: dict[str, FeedDates] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    """Days of single feeds, keyed by the feed's path in ``feed_paths`` (a fetched
+    feed by ``fetch:{provider}:{feed_id}`` until ``resolve_runtime_params``
+    downloads it). Used when the timetables share no week, so each is measured
+    on its own days; a feed listed here ignores ``representative_date`` and
+    ``date_range``."""
+
+    auto_days_year: int | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    """Pick the days of the feeds that have none from their timetables, around
+    the middle of legacy's seasonal window in this year (``_gtfs_days``).
+    Resolver-owned: the project's target year when no GTFS entry states days.
+    ``resolve_runtime_params`` writes the pick into ``representative_date`` and
+    ``date_range`` (or ``feed_dates``), so it is stored with the run."""
+
     source_record_ref_prefix: str = "pt_stop"
+
+    @model_validator(mode="after")
+    def _days_are_set_or_picked(self) -> GtfsLoaderParams:
+        if self.representative_date is None and self.date_range is not None:
+            raise ValueError("date_range needs a representative_date")
+        if (
+            self.representative_date is None
+            and self.auto_days_year is None
+            and not self.feed_dates
+        ):
+            raise ValueError(
+                "GTFS needs its days: a representative_date, feed_dates, or "
+                "auto_days_year to pick them from the timetables"
+            )
+        return self
 
     @model_validator(mode="after")
     def _at_least_one_feed(self) -> GtfsLoaderParams:
@@ -262,7 +296,9 @@ class GtfsLoaderParams(BaseModel):
 
     @field_validator("representative_date")
     @classmethod
-    def _yyyymmdd(cls, value: str) -> str:
+    def _yyyymmdd(cls, value: str | None) -> str | None:
+        if value is None:
+            return value
         # gtfs-kit consumes 'YYYYMMDD' (no separators); enforce shape
         # at param-time so a typo doesn't surface deep inside
         # compute_stop_stats.
@@ -282,40 +318,54 @@ class GtfsLoaderParams(BaseModel):
         return self
 
     @model_validator(mode="after")
-    def _representative_date_is_a_service_day(self) -> GtfsLoaderParams:
+    def _dates_fit_the_service_days(self) -> GtfsLoaderParams:
         # The preflight liveness checks are SINGLE-DATE and run on representative_date,
         # not across the analysis dates — so a Saturday analysis whose representative_date
         # is a Wednesday would be validated against weekday service. Bind them together
         # rather than leaving the coupling implicit. (The direction-split probe used to be
         # single-date too; it now spans every analysis date, but this binding is still
-        # earned by the preflight half.)
-        day = weekday_column(
-            datetime.strptime(self.representative_date, "%Y%m%d").date()
-        )
+        # earned by the preflight half.) The same holds for each feed's own days.
         days = effective_service_days(self)
-        if day not in days:
-            raise ValueError(
-                f"representative_date {self.representative_date!r} is a {day}, which "
-                f"is not among the service days being analysed ({', '.join(days)}). "
-                "It is the date the preflight liveness checks run on, so it must be "
-                "a day the analysis actually covers — pick a date "
-                "on one of those days, or set service_days explicitly."
-            )
+        for dates in _all_dates(self):
+            _check_dates(dates, days)
         return self
 
-    @model_validator(mode="after")
-    def _date_range_yields_at_least_one_date(self) -> GtfsLoaderParams:
-        if self.date_range is None:
-            return self
-        if not analysis_dates(self):
-            days = ", ".join(effective_service_days(self))
-            raise ValueError(
-                f"date_range {self.date_range!r} contains no {days} dates — the "
-                "headway would average over nothing. Note it is END-EXCLUSIVE: "
-                "('20230405', '20230605') covers 5 April up to but not including "
-                "5 June."
+
+def _all_dates(params: GtfsLoaderParams) -> list[FeedDates]:
+    """Every set of days the params name: the shared ones and each feed's."""
+    shared = (
+        [
+            FeedDates(
+                representative_date=params.representative_date,
+                date_range=params.date_range,
             )
-        return self
+        ]
+        if params.representative_date is not None
+        else []
+    )
+    return [*shared, *(params.feed_dates or {}).values()]
+
+
+def _check_dates(dates: FeedDates, days: tuple[DayOfWeek, ...]) -> None:
+    """A representative date on an analysed day, and a range with one at least."""
+    day = weekday_column(datetime.strptime(dates.representative_date, "%Y%m%d").date())
+    if day not in days:
+        raise ValueError(
+            f"representative_date {dates.representative_date!r} is a {day}, which "
+            f"is not among the service days being analysed ({', '.join(days)}). "
+            "It is the date the preflight liveness checks run on, so it must be "
+            "a day the analysis actually covers — pick a date "
+            "on one of those days, or set service_days explicitly."
+        )
+    if dates.date_range is not None and not analysis_dates_in_range(
+        dates.representative_date, dates.date_range, days
+    ):
+        raise ValueError(
+            f"date_range {dates.date_range!r} contains no {', '.join(days)} dates — "
+            "the headway would average over nothing. Note it is END-EXCLUSIVE: "
+            "('20230405', '20230605') covers 5 April up to but not including "
+            "5 June."
+        )
 
 
 def effective_service_days(params: GtfsLoaderParams) -> tuple[DayOfWeek, ...]:
@@ -331,11 +381,49 @@ def analysis_dates(params: GtfsLoaderParams) -> list[str]:
     the shared ``analysis_dates_in_range`` — the settings preflight enumerates the same
     dates through the same primitive, so it cannot green-light a ``date_range`` that
     lands outside the feed's calendar and leaves the apply emitting zero stops."""
+    if params.representative_date is None:
+        raise ValueError("GTFS days are not picked yet (auto_days_year)")
     return analysis_dates_in_range(
         params.representative_date,
         params.date_range,
         effective_service_days(params),
     )
+
+
+def _pick_days(params: dict[str, Any], upstreams: dict[str, Any]) -> dict[str, Any]:
+    """Pick the days of the feeds that have none (``auto_days_year``) from their
+    timetables, now that every feed is a local file. A shared week goes in
+    ``representative_date`` / ``date_range`` (a feed in ``feed_dates`` keeps its
+    own); otherwise each feed's goes in ``feed_dates``. A feed that runs on none
+    of the analysed days gets none."""
+    import zipfile
+
+    from ghsci.loaders.builtins._gtfs_days import anchor, pick_days, service_profile
+    from ghsci.loaders.builtins._gtfs_fetch import check_feed_zip
+
+    explicit = dict(params.get("feed_dates") or {})
+    auto = [path for path in params["feed_paths"] if path not in explicit]
+    if not auto:
+        return params
+    profiles = []
+    for path in auto:
+        check_feed_zip(Path(path))
+        with zipfile.ZipFile(path) as zf:
+            profiles.append(service_profile(zf))
+    bbox = (
+        _upstreams.region_aoi_bbox(upstreams["region"], prefer_buffered=False)
+        if "region" in upstreams
+        else None
+    )
+    latitude = (bbox[1] + bbox[3]) / 2 if bbox else 0.0
+    days = effective_service_days(GtfsLoaderParams.model_validate(params))
+    pick = pick_days(profiles, days, anchor(int(params["auto_days_year"]), latitude))
+    if pick.shared is not None:
+        return {**params, **pick.shared.model_dump()}
+    for path, dates in zip(auto, pick.per_feed or [], strict=True):
+        if dates is not None:
+            explicit[path] = dates.model_dump()
+    return {**params, "feed_dates": explicit}
 
 
 class GtfsNoStopsInArea(ValueError):
@@ -397,6 +485,8 @@ class _StopRecord(BaseModel):
     """85th-percentile mean headway across the served analysis dates (equals
     ``headway_min`` for a single date) — the representative-service reading the
     review asked for beside the mean; reported, not gated."""
+    representative_date: str | None = None
+    """The feed's representative date (feeds may have their own days)."""
     dates_outside_feed_span: int = 0
     """How many requested analysis dates fall outside the feed's declared
     calendar span (calendar.txt + calendar_dates.txt). A data-quality signal
@@ -421,6 +511,7 @@ def _stop_record_to_json(rec: _StopRecord) -> dict[str, Any]:
         "service_coverage": rec.service_coverage,
         "headway_p85": rec.headway_p85,
         "dates_outside_feed_span": rec.dates_outside_feed_span,
+        "representative_date": rec.representative_date,
     }
 
 
@@ -440,6 +531,7 @@ def _stop_record_from_json(d: dict[str, Any]) -> _StopRecord:
         service_coverage=d.get("service_coverage"),
         headway_p85=d.get("headway_p85"),
         dates_outside_feed_span=int(d.get("dates_outside_feed_span", 0)),
+        representative_date=d.get("representative_date"),
     )
 
 
@@ -502,10 +594,19 @@ class GtfsLoader:
         so it stays out of the idempotency key + lineage. ``force_refresh`` (the
         'refresh sources' apply intent) re-downloads instead of reusing the cache.
         """
-        fetch_feeds = params.get("fetch_feeds") or []
-        if not fetch_feeds:
-            return params
+        if params.get("fetch_feeds"):
+            params = cls._download_fetched(params, force_refresh=force_refresh)
+        if params.get("auto_days_year") and not params.get("representative_date"):
+            params = _pick_days(params, upstreams)
+        return params
+
+    @classmethod
+    def _download_fetched(
+        cls, params: dict[str, Any], *, force_refresh: bool
+    ) -> dict[str, Any]:
         from ghsci.loaders.builtins._gtfs_fetch import GtfsFetchSpec, fetch_feed
+
+        fetch_feeds = params["fetch_feeds"]
 
         cache_dir = params.get("fetch_cache_dir")
         if not cache_dir:
@@ -518,6 +619,7 @@ class GtfsLoader:
         api_key = params.get("transitland_api_key")
         catalog_path = params.get("fetch_cache_catalog_path")
         downloaded: list[str] = []
+        feed_dates = dict(params.get("feed_dates") or {})
         for entry in fetch_feeds:
             spec = GtfsFetchSpec.model_validate(entry)
             if force_refresh:
@@ -535,9 +637,13 @@ class GtfsLoader:
                     )
                 )
             )
+            key = f"fetch:{spec.provider}:{spec.feed_id}"
+            if key in feed_dates:
+                feed_dates[downloaded[-1]] = feed_dates.pop(key)
         return {
             **params,
             "feed_paths": [*(params.get("feed_paths") or []), *downloaded],
+            **({"feed_dates": feed_dates} if feed_dates else {}),
         }
 
     @classmethod
@@ -672,7 +778,8 @@ class GtfsLoader:
                         "time_window": time_window_to_json(params.time_window),
                         "time_window_start": time_start,
                         "time_window_end": time_end,
-                        "representative_date": params.representative_date,
+                        "representative_date": rec.representative_date
+                        or params.representative_date,
                         # No threshold_class / threshold_min / passes_threshold: a
                         # frequency cutoff is a VIEW of headway_min, not a fact about the
                         # stop, and baking one in froze a viz choice into the data while
@@ -697,9 +804,20 @@ class GtfsLoader:
         within the configured window, namespace stop_ids, yield
         ``_StopRecord`` instances."""
         for feed_path in params.feed_paths:
+            own = (params.feed_dates or {}).get(feed_path)
+            if own is not None:
+                feed_params = params.model_copy(update=own.model_dump())
+            elif params.representative_date is not None:
+                feed_params = params
+            else:
+                _LOG.warning(
+                    "GTFS feed %s runs on none of the analysed days; left out",
+                    feed_path,
+                )
+                continue
             yield from self._compute_one_feed(
                 feed_path=Path(feed_path),
-                params=params,
+                params=feed_params,
                 region_polygon=region_polygon,
             )
 
@@ -912,6 +1030,7 @@ class GtfsLoader:
                 service_coverage=service_coverage,
                 headway_p85=headway_p85,
                 dates_outside_feed_span=outside_span,
+                representative_date=params.representative_date,
             )
 
 

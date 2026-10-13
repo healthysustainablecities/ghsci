@@ -10,7 +10,7 @@ import hashlib
 import threading
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from tempfile import gettempdir
 from typing import Any
@@ -20,7 +20,7 @@ import httpx
 from fastapi import APIRouter, Query, Request
 from fastapi import Path as PathParam
 from fastapi.concurrency import run_in_threadpool
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, TypeAdapter
 from shapely.geometry import shape
 from shapely.geometry.base import BaseGeometry
 
@@ -39,15 +39,19 @@ from ghsci.auth.errors import RateLimitedError
 from ghsci.auth.ratelimit import RequestRateLimiter
 from ghsci.bundled_data import example_asset_paths, resolve_source_locator
 from ghsci.caching import get_cache
-from ghsci.loaders._download import PublicFetchRefused
+from ghsci.catalog.resolution import resolve_source_selection
+from ghsci.indicators.methodology import resolve_methodology
+from ghsci.loaders._download import PublicFetchRefused, RangeFile
 from ghsci.loaders.builtins import _gtfs_fetch
 from ghsci.loaders.builtins._gtfs_check import QuickCheck, quick_check
+from ghsci.loaders.builtins._gtfs_days import Pick, anchor, pick_days, service_profile
 from ghsci.loaders.builtins._gtfs_fetch import (
     Candidate,
     GtfsApiKeyMissing,
     GtfsFeedCandidate,
     GtfsFetchSpec,
     GtfsProvider,
+    check_feed_zip,
 )
 from ghsci.loaders.builtins._gtfs_preflight import (
     GtfsPreflightRequest,
@@ -55,7 +59,15 @@ from ghsci.loaders.builtins._gtfs_preflight import (
     GtfsPreflightSummary,
     preflight_gtfs_feed,
 )
-from ghsci.loaders.taxonomies.gtfs_vocab import DayOfWeek, RouteType, TimeWindow
+from ghsci.loaders.taxonomies.gtfs_vocab import (
+    DayOfWeek,
+    RouteType,
+    TimeWindow,
+    resolve_service_days,
+    time_window_to_hhmm,
+)
+from ghsci.settings import SourceSelection
+from ghsci.settings.project_config import ProjectConfig
 from ghsci.storage.errors import NotFoundError
 from ghsci.storage.ids import ProjectId
 from ghsci.uploads import user_uploads_root
@@ -516,6 +528,12 @@ async def _study_area(
     draft = await gate.run(
         lambda: repo.get_draft(ProjectId(project_id)), label="gtfs:draft"
     )
+    return await _area_of(draft, request)
+
+
+async def _area_of(
+    draft: dict[str, Any] | None, request: Request
+) -> tuple[BaseGeometry, str | None]:
     region = (draft or {}).get("region")
     if not region:
         raise GtfsNoStudyArea()
@@ -574,13 +592,7 @@ async def gtfs_feed_check(
     feed_id: str = PathParam(pattern=r"^[A-Za-z0-9][A-Za-z0-9._~-]*$"),
 ) -> Any:
     """One feed's facts for the study area, read with range requests."""
-    owner = request_owner_id(request) or "-"
-    now = datetime.now(UTC)
-    try:
-        _CHECKS_PER_OWNER.record(owner, now)
-        _CHECKS_GLOBAL.record("all", now)
-    except RateLimitedError as exc:
-        raise RateLimitedProblem(exc.retry_after_s) from exc
+    _count_check(request)
     area, _country = await _study_area(project_id, request, repo, gate)
     try:
         url = await run_in_threadpool(
@@ -611,6 +623,139 @@ async def gtfs_feed_check(
     payload = result.model_dump(mode="json")
     cache.set(key, payload)
     return payload
+
+
+def _count_check(request: Request) -> None:
+    owner = request_owner_id(request) or "-"
+    now = datetime.now(UTC)
+    try:
+        _CHECKS_PER_OWNER.record(owner, now)
+        _CHECKS_GLOBAL.record("all", now)
+    except RateLimitedError as exc:
+        raise RateLimitedProblem(exc.retry_after_s) from exc
+
+
+class GtfsHours(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    start: str
+    end: str
+    days: list[DayOfWeek]
+    is_default: bool
+    """No timetable states hours: the methodology's default ones are used."""
+
+
+class GtfsDays(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    hours: GtfsHours
+    pick: Pick | None
+    """The days ghsci picks for the project's timetables when it states none;
+    ``per_feed`` follows the order of the draft's timetables. ``None`` with no
+    timetable."""
+
+
+@project_router.get("/{project_id}/gtfs/days", response_model=GtfsDays)
+async def gtfs_days(
+    project_id: UUID,
+    request: Request,
+    repo: ProjectConfigRepoDep,
+    gate: DbGateDep,
+) -> Any:
+    """The hours and the days the draft's timetables are measured in, picked from
+    their calendars as the loader picks them (a fetched feed is read with range
+    requests, ``stop_times`` never)."""
+    _count_check(request)
+    stored = await gate.run(
+        lambda: repo.get_draft(ProjectId(project_id)), label="gtfs:days"
+    )
+    draft: dict[str, Any] = dict(stored or {})
+    area, _country = await _area_of(draft, request)
+    entries = [_entry_params(e) for e in (draft.get("sources") or {}).get("gtfs") or []]
+    first = entries[0] if entries else {}
+    policy = resolve_methodology(
+        draft.get("methodology") or ProjectConfig.model_fields["methodology"].default
+    )
+    window: Any = first.get("time_window")
+    if window is None and policy.gtfs_default_time_window:
+        start, end = policy.gtfs_default_time_window
+        window = {"start": start, "end": end}
+    window = _TIME_WINDOW.validate_python(window or "weekday_am_peak")
+    days = resolve_service_days(window, tuple(first.get("service_days") or ()) or None)
+    start, end = time_window_to_hhmm(window)
+    hours = GtfsHours(
+        start=start,
+        end=end,
+        days=list(days),
+        is_default=first.get("time_window") is None,
+    )
+    if not entries:
+        return GtfsDays(hours=hours, pick=None).model_dump(mode="json")
+
+    if not _CHECK_SLOTS.acquire(blocking=False):
+        raise GtfsBusy()
+    try:
+        profiles = await run_in_threadpool(_profiles, entries, request)
+    except (PublicFetchRefused, zipfile.BadZipFile, httpx.HTTPError, OSError) as exc:
+        raise GtfsFeedUnreadable() from exc
+    finally:
+        _CHECK_SLOTS.release()
+    year = int(draft.get("target_year") or datetime.now(UTC).year)
+    latitude = (area.bounds[1] + area.bounds[3]) / 2
+    known = [p for p in profiles if p is not None]
+    pick = pick_days(known, days, anchor(year, latitude))
+    if pick.per_feed is not None:
+        # A feed that could not be read (a Transitland one) has no days of its own.
+        own = iter(pick.per_feed)
+        pick = pick.model_copy(
+            update={"per_feed": [None if p is None else next(own) for p in profiles]}
+        )
+    return GtfsDays(hours=hours, pick=pick).model_dump(mode="json")
+
+
+_TIME_WINDOW: TypeAdapter[TimeWindow] = TypeAdapter(TimeWindow)
+
+
+def _entry_params(entry: dict[str, Any]) -> dict[str, Any]:
+    try:
+        return dict(
+            resolve_source_selection(SourceSelection.model_validate(entry)).params
+        )
+    except (ValueError, LookupError):
+        return dict(entry.get("params") or {})
+
+
+def _profiles(
+    entries: list[dict[str, Any]], request: Request
+) -> list[dict[date, int] | None]:
+    """Each timetable's trips per date, four read at once; ``None`` for one that
+    cannot be read without a key (Transitland)."""
+    cache = get_cache("gtfs_check", getattr(request.app.state, "deployment", None))
+
+    def one(entry: dict[str, Any]) -> dict[date, int] | None:
+        if entry.get("source_path"):
+            path = _checked_source_path(str(entry["source_path"]), request)
+            check_feed_zip(Path(path))
+            with zipfile.ZipFile(path) as zf:
+                return service_profile(zf)
+        spec = GtfsFetchSpec.model_validate(
+            {k: (entry.get("fetch") or {}).get(k) for k in ("provider", "feed_id")}
+        )
+        if spec.provider != "mobilitydatabase":
+            return None
+        url = _gtfs_fetch.download_url_for(
+            spec, api_key=None, cache_dir=_gtfs_cache_dir(request), transport=None
+        )
+        key = hashlib.sha256(f"days|{url}".encode()).hexdigest()
+        cached = cache.get(key)
+        if cached is None:
+            with zipfile.ZipFile(RangeFile(url)) as zf:
+                cached = {d.isoformat(): n for d, n in service_profile(zf).items()}
+            cache.set(key, cached)
+        return {date.fromisoformat(d): n for d, n in cached.items()}
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        return list(pool.map(one, entries))
 
 
 __all__ = ["project_router", "router"]

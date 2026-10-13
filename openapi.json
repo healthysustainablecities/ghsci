@@ -3487,6 +3487,55 @@
         }
       }
     },
+    "/api/v1/projects/{project_id}/gtfs/days": {
+      "get": {
+        "tags": [
+          "gtfs"
+        ],
+        "summary": "Gtfs Days",
+        "description": "The hours and the days the draft's timetables are measured in, picked from\ntheir calendars as the loader picks them (a fetched feed is read with range\nrequests, ``stop_times`` never).",
+        "operationId": "gtfs_days_api_v1_projects__project_id__gtfs_days_get",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GtfsDays"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/uploads/profiles": {
       "get": {
         "tags": [
@@ -6670,6 +6719,42 @@
         "title": "FailedStep",
         "description": "One failed task, already joined to the incident that explains it.\n\nThe join is done server-side because the fallback rule is not something a\nclient should have to reimplement: a failed task without its own incident\n(a worker crash fails several tasks at once, and only one run-scoped\nincident describes why) falls back to the run root."
       },
+      "FeedDates": {
+        "properties": {
+          "representative_date": {
+            "type": "string",
+            "title": "Representative Date"
+          },
+          "date_range": {
+            "anyOf": [
+              {
+                "prefixItems": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ],
+                "type": "array",
+                "maxItems": 2,
+                "minItems": 2
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date Range"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "representative_date"
+        ],
+        "title": "FeedDates",
+        "description": "One feed's days: a single date, or a week averaged over its analysed days."
+      },
       "GtfsCandidates": {
         "properties": {
           "area_bbox": {
@@ -6715,6 +6800,71 @@
           "wide"
         ],
         "title": "GtfsCandidates"
+      },
+      "GtfsDays": {
+        "properties": {
+          "hours": {
+            "$ref": "#/components/schemas/GtfsHours"
+          },
+          "pick": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Pick"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "hours",
+          "pick"
+        ],
+        "title": "GtfsDays"
+      },
+      "GtfsHours": {
+        "properties": {
+          "start": {
+            "type": "string",
+            "title": "Start"
+          },
+          "end": {
+            "type": "string",
+            "title": "End"
+          },
+          "days": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "monday",
+                "tuesday",
+                "wednesday",
+                "thursday",
+                "friday",
+                "saturday",
+                "sunday"
+              ]
+            },
+            "type": "array",
+            "title": "Days"
+          },
+          "is_default": {
+            "type": "boolean",
+            "title": "Is Default"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "start",
+          "end",
+          "days",
+          "is_default"
+        ],
+        "title": "GtfsHours"
       },
       "GtfsPreflightBody": {
         "properties": {
@@ -8657,6 +8807,57 @@
           "freshness"
         ],
         "title": "PhaseSummary"
+      },
+      "Pick": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "week",
+              "per_feed"
+            ],
+            "title": "Kind"
+          },
+          "shared": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FeedDates"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "per_feed": {
+            "anyOf": [
+              {
+                "items": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/FeedDates"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Per Feed"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "kind",
+          "shared",
+          "per_feed"
+        ],
+        "title": "Pick"
       },
       "PlaceCandidate": {
         "properties": {

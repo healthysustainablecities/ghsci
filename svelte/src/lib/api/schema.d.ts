@@ -1674,6 +1674,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{project_id}/gtfs/days": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Gtfs Days
+         * @description The hours and the days the draft's timetables are measured in, picked from
+         *     their calendars as the loader picks them (a fetched feed is read with range
+         *     requests, ``stop_times`` never).
+         */
+        get: operations["gtfs_days_api_v1_projects__project_id__gtfs_days_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/uploads/profiles": {
         parameters: {
             query?: never;
@@ -2936,6 +2958,19 @@ export interface components {
             /** From Run Root */
             from_run_root: boolean;
         };
+        /**
+         * FeedDates
+         * @description One feed's days: a single date, or a week averaged over its analysed days.
+         */
+        FeedDates: {
+            /** Representative Date */
+            representative_date: string;
+            /** Date Range */
+            date_range?: [
+                string,
+                string
+            ] | null;
+        };
         /** GtfsCandidates */
         GtfsCandidates: {
             /** Area Bbox */
@@ -2949,6 +2984,22 @@ export interface components {
             feeds: components["schemas"]["Candidate"][];
             /** Wide */
             wide: components["schemas"]["Candidate"][];
+        };
+        /** GtfsDays */
+        GtfsDays: {
+            hours: components["schemas"]["GtfsHours"];
+            pick: components["schemas"]["Pick"] | null;
+        };
+        /** GtfsHours */
+        GtfsHours: {
+            /** Start */
+            start: string;
+            /** End */
+            end: string;
+            /** Days */
+            days: ("monday" | "tuesday" | "wednesday" | "thursday" | "friday" | "saturday" | "sunday")[];
+            /** Is Default */
+            is_default: boolean;
         };
         /** GtfsPreflightBody */
         GtfsPreflightBody: {
@@ -3671,6 +3722,17 @@ export interface components {
             freshness: string;
             /** Tasks */
             tasks?: components["schemas"]["TaskSummary"][];
+        };
+        /** Pick */
+        Pick: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "week" | "per_feed";
+            shared: components["schemas"]["FeedDates"] | null;
+            /** Per Feed */
+            per_feed: (components["schemas"]["FeedDates"] | null)[] | null;
         };
         /**
          * PlaceCandidate
@@ -7263,6 +7325,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["QuickCheck"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    gtfs_days_api_v1_projects__project_id__gtfs_days_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GtfsDays"];
                 };
             };
             /** @description Validation Error */

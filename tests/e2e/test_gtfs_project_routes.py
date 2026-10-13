@@ -166,3 +166,120 @@ def test_checks_are_rate_limited_per_user(
 def test_a_feed_id_cannot_carry_a_path(client: TestClient) -> None:
     url = f"/api/v1/projects/{_milan(client)}/gtfs/feeds/mobilitydatabase/..%2Fx"
     assert client.get(url).status_code in (404, 422)
+
+
+# --- The days and hours --------------------------------------------------------
+
+
+def _feed_zip(path: Path, start: str, end: str) -> Path:
+    import zipfile
+
+    with zipfile.ZipFile(path, "w") as zf:
+        zf.writestr("trips.txt", "route_id,service_id,trip_id\nR,W,1\nR,W,2\n")
+        zf.writestr(
+            "calendar.txt",
+            "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,"
+            f"start_date,end_date\nW,1,1,1,1,1,1,0,{start},{end}\n",
+        )
+    return path
+
+
+def _entry(params: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "loader": "gtfs_loader",
+        "preset": None,
+        "metadata": {
+            "title": "ATM",
+            "attribution": "ATM",
+            "license": "CC-BY-4.0",
+            "citations": ["ATM"],
+        },
+        "params": params,
+    }
+
+
+def _milan_with(client: TestClient, *entries: dict[str, Any]) -> str:
+    return _project(
+        client,
+        region={"kind": "bounds", "bbox": MILAN},
+        country={"code": "IT"},
+        target_year=2026,
+        sources={"gtfs": [_entry(e) for e in entries]},
+    )
+
+
+def test_without_timetables_the_days_route_gives_the_default_hours(
+    client: TestClient,
+) -> None:
+    resp = client.get(f"/api/v1/projects/{_milan(client)}/gtfs/days")
+    assert resp.status_code == 200, resp.text
+    assert resp.json() == {
+        "hours": {
+            "start": "07:00:00",
+            "end": "19:00:00",
+            "days": ["monday", "tuesday", "wednesday", "thursday", "friday"],
+            "is_default": True,
+        },
+        "pick": None,
+    }
+
+
+def test_the_days_are_picked_from_the_timetables_and_read_once(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    files = {
+        "mdb-2666": _feed_zip(tmp_path / "atm.zip", "20260914", "20261019"),
+        "mdb-855": _feed_zip(tmp_path / "trenord.zip", "20260727", "20261212"),
+    }
+    read: list[str] = []
+    monkeypatch.setattr(
+        _gtfs_fetch, "download_url_for", lambda spec, **_: f"https://h/{spec.feed_id}"
+    )
+
+    def local(url: str) -> Any:
+        read.append(url)
+        return files[url.rsplit("/", 1)[1]].open("rb")
+
+    monkeypatch.setattr(routes, "RangeFile", local)
+    pid = _milan_with(
+        client,
+        {"fetch": {"provider": "mobilitydatabase", "feed_id": "mdb-2666"}},
+        {"fetch": {"provider": "mobilitydatabase", "feed_id": "mdb-855"}},
+    )
+    first = client.get(f"/api/v1/projects/{pid}/gtfs/days")
+    second = client.get(f"/api/v1/projects/{pid}/gtfs/days")
+    assert first.status_code == 200, first.text
+    assert first.json() == second.json()
+    body = first.json()
+    assert body["hours"]["is_default"] is True
+    # The week both run nearest 5 May 2026: the first of ATM's.
+    assert body["pick"] == {
+        "kind": "week",
+        "shared": {
+            "representative_date": "20260914",
+            "date_range": ["20260914", "20260921"],
+        },
+        "per_feed": None,
+    }
+    assert sorted(read) == ["https://h/mdb-2666", "https://h/mdb-855"]
+
+
+def test_a_saturday_window_picks_a_saturday(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    feed = _feed_zip(tmp_path / "atm.zip", "20260914", "20261019")
+    monkeypatch.setattr(
+        _gtfs_fetch, "download_url_for", lambda spec, **_: f"https://h/{spec.feed_id}"
+    )
+    monkeypatch.setattr(routes, "RangeFile", lambda url: feed.open("rb"))
+    pid = _milan_with(
+        client,
+        {
+            "fetch": {"provider": "mobilitydatabase", "feed_id": "mdb-2666"},
+            "time_window": "saturday_daytime",
+        },
+    )
+    body = client.get(f"/api/v1/projects/{pid}/gtfs/days").json()
+    assert body["hours"]["days"] == ["saturday"]
+    assert body["hours"]["is_default"] is False
+    assert body["pick"]["shared"]["representative_date"] == "20260919"
