@@ -140,6 +140,14 @@ not ours to trust.
 
 Refusals raise `PublicFetchRefused`.
 
+**An added feed is pinned to its bytes.** Adding a feed records its SHA-256, and the Mobility Database copy (`dataset_id`) when one is confirmed. Every later download, and every cached copy, is checked against that SHA-256 before it is used. A copy that differs is refused (`GtfsFeedChanged`, `gtfs_feed_changed`) and is never promoted into the cache. A poisoned or replaced file therefore cannot reach a run: the user is asked to use the newer copy.
+
+The settings page's download endpoint (`POST /projects/{id}/gtfs/downloads`) has these limits:
+- the body names a catalogue feed, never a URL;
+- it answers 202 at once, so the maintenance lease is not held during the transfer;
+- each user may start 30 downloads an hour;
+- two run at a time, and the check after each runs one at a time.
+
 ### DuckDB-file corruption recovery
 
 If a `project.duckdb` file becomes unreadable (disk failure, mid-write process kill, container OOM):

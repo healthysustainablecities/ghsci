@@ -22,12 +22,12 @@ from ghsci.bundled_data import (
 from ghsci.loaders.builtins._gtfs_days import (
     FeedDates,
     anchor,
+    days_of_entries,
     pick_days,
     service_profile,
 )
 from ghsci.loaders.builtins.gtfs import GtfsLoader
 from ghsci.loaders.taxonomies.gtfs_vocab import WEEKDAYS
-from ghsci.orchestration.resolver.apply_resolution import _gtfs_days
 
 pytestmark = pytest.mark.unit
 
@@ -182,19 +182,20 @@ def test_the_resolver_shares_equal_days_and_keeps_different_ones() -> None:
     a = {"source_path": "/a.zip", "representative_date": "20240515"}
     b = {"source_path": "/b.zip", "representative_date": "20240603"}
     fetched = {"fetch": {"provider": "mobilitydatabase", "feed_id": "mdb-1"}}
-    assert _gtfs_days([a, {**b, "representative_date": "20240515"}], 2026) == {
+    assert days_of_entries([a, {**b, "representative_date": "20240515"}], 2026) == {
         "representative_date": "20240515"
     }
-    assert _gtfs_days([a, b], 2026) == {
+    assert days_of_entries([a, b], 2026) == {
         "feed_dates": {
             "/a.zip": {"representative_date": "20240515", "date_range": None},
             "/b.zip": {"representative_date": "20240603", "date_range": None},
         }
     }
-    assert _gtfs_days([{"source_path": "/a.zip"}, fetched], 2026) == {
+    assert days_of_entries([], 2026) == {}
+    assert days_of_entries([{"source_path": "/a.zip"}, fetched], 2026) == {
         "auto_days_year": 2026
     }
-    assert _gtfs_days([a, fetched], 2026) == {
+    assert days_of_entries([a, fetched], 2026) == {
         "feed_dates": {
             "/a.zip": {"representative_date": "20240515", "date_range": None}
         },

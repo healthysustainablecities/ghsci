@@ -68,47 +68,6 @@ _GTFS_APPLY_WINDOW_KNOBS = (
 _GTFS_SET_VALUED_KNOBS = frozenset({"service_days", "route_types", "agency_ids"})
 
 
-def _gtfs_days(entries: list[dict[str, Any]], target_year: int) -> dict[str, Any]:
-    """The days of the GTFS loader. Entries that all state the same days share
-    them, as before; entries with different days keep their own (``feed_dates``,
-    keyed by the feed's path, or ``fetch:{provider}:{feed_id}`` until it is
-    downloaded); entries that state none get days picked from their timetables
-    around the target year (``auto_days_year``)."""
-    from ghsci.loaders.builtins._gtfs_days import FeedDates
-    from ghsci.loaders.builtins._gtfs_fetch import GtfsFetchSpec
-
-    def days(entry: dict[str, Any]) -> FeedDates | None:
-        if not entry.get("representative_date"):
-            return None
-        return FeedDates(
-            representative_date=entry["representative_date"],
-            date_range=entry.get("date_range"),
-        )
-
-    def key(entry: dict[str, Any]) -> str:
-        if entry.get("source_path"):
-            return str(entry["source_path"])
-        spec = GtfsFetchSpec.model_validate(entry["fetch"])
-        return f"fetch:{spec.provider}:{spec.feed_id}"
-
-    stated = [days(entry) for entry in entries]
-    if stated[0] is not None and all(d == stated[0] for d in stated):
-        return {
-            name: value
-            for name, value in entries[0].items()
-            if name in ("representative_date", "date_range") and value is not None
-        }
-    own = {
-        key(entry): d.model_dump(mode="json")
-        for entry, d in zip(entries, stated, strict=True)
-        if d is not None
-    }
-    return {
-        **({"feed_dates": own} if own else {}),
-        **({"auto_days_year": target_year} if None in stated else {}),
-    }
-
-
 def _comparable_knob(key: str, value: Any) -> Any:
     """Normalise an apply-window knob for the cross-feed agreement check.
 
@@ -642,6 +601,7 @@ def _shape_osm_chain(
     if not gtfs_canonical:
         return
 
+    from ghsci.loaders.builtins._gtfs_days import days_of_entries
     from ghsci.loaders.builtins.gtfs import GtfsLoader
 
     # ``gtfs_canonical`` is one merged-params dict per ``sources.gtfs`` entry
@@ -661,7 +621,7 @@ def _shape_osm_chain(
         "feature_type_id": str(ft["pt_stop"]),
         "feed_paths": feed_paths,
         "fetch_feeds": fetch_feeds,
-        **_gtfs_days(gtfs_canonical, project_config.target_year),
+        **days_of_entries(gtfs_canonical, project_config.target_year),
         # GtfsLoader clips transit stops to the region polygon, so (like the
         # other acquisition loaders) it reads the buffered region when set.
         "region_record_ref": acquisition_region_record_ref,

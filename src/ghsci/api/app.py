@@ -918,6 +918,9 @@ def build_app(
             # The worker treats SIGTERM as a cooperative-cancel request and may not
             # exit, so escalate to SIGKILL after a short grace.
             _app.state.worker_supervisor.shutdown()
+            from ghsci.api.routes.gtfs import stop_downloads
+
+            stop_downloads()
             from ghsci.cache import close_cache_services
 
             close_cache_services()

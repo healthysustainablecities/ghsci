@@ -238,6 +238,12 @@ ROUTE_POLICIES: Final[tuple[tuple[str, str, RoutePolicy], ...]] = (
     ("GET", "/api/v1/projects/{project_id}/region", RoutePolicy.PROJECT_READ),
     ("GET", "/api/v1/projects/{project_id}/gtfs/candidates", RoutePolicy.PROJECT_READ),
     ("GET", "/api/v1/projects/{project_id}/gtfs/days", RoutePolicy.PROJECT_READ),
+    ("POST", "/api/v1/projects/{project_id}/gtfs/downloads", RoutePolicy.PROJECT_WRITE),
+    (
+        "GET",
+        "/api/v1/projects/{project_id}/gtfs/downloads/{download_id}",
+        RoutePolicy.PROJECT_READ,
+    ),
     (
         "GET",
         "/api/v1/projects/{project_id}/gtfs/feeds/mobilitydatabase/{feed_id}",

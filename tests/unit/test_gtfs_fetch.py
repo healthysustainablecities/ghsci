@@ -356,3 +356,66 @@ def test_a_publisher_link_to_a_private_host_is_refused(
     with pytest.raises(_download.PublicFetchRefused):
         fetch_feed(spec, tmp_path, transport=httpx.MockTransport(handler))
     assert seen == [_MOBILITYDB_FEEDS_CSV]
+
+
+# --- A pinned copy ---------------------------------------------------------------
+
+_BODY = b"PK\x03\x04zip"
+
+
+def test_a_dataset_is_read_from_its_own_copy_without_the_catalogue(
+    tmp_path: Path,
+) -> None:
+    import hashlib
+
+    seen: list[httpx.Request] = []
+    spec = GtfsFetchSpec(
+        provider="mobilitydatabase",
+        feed_id="tfl",
+        dataset_id="tfl-202610120102",
+        sha256=hashlib.sha256(_BODY).hexdigest(),
+    )
+    path = fetch_feed(spec, tmp_path, transport=_feed_transport(seen))
+    assert path.read_bytes() == _BODY
+    assert [_url(r) for r in seen] == [
+        "https://files.mobilitydatabase.org/tfl/tfl-202610120102/tfl-202610120102.zip"
+    ]
+
+
+@pytest.mark.parametrize(
+    "dataset_id", ["tfl-2026101201", "other-202610120102", "tfl-202610120102/../x"]
+)
+def test_a_dataset_must_be_a_copy_of_its_feed(dataset_id: str) -> None:
+    with pytest.raises(ValidationError):
+        GtfsFetchSpec(provider="mobilitydatabase", feed_id="tfl", dataset_id=dataset_id)
+
+
+def test_a_copy_that_is_not_the_one_added_is_refused_and_not_kept(
+    tmp_path: Path,
+) -> None:
+    spec = GtfsFetchSpec(provider="mobilitydatabase", feed_id="tfl", sha256="0" * 64)
+    with pytest.raises(_gtfs_fetch.GtfsFeedChanged) as caught:
+        fetch_feed(spec, tmp_path, transport=_feed_transport())
+    assert caught.value.error_code == "gtfs_feed_changed"
+    assert not list(tmp_path.rglob("*.zip"))
+
+
+def test_a_cached_copy_is_checked_too(tmp_path: Path) -> None:
+    import hashlib
+
+    unpinned = GtfsFetchSpec(provider="mobilitydatabase", feed_id="tfl")
+    fetch_feed(unpinned, tmp_path, transport=_feed_transport())
+    # The same latest copy, cached: a pin on other bytes refuses it.
+    other = GtfsFetchSpec(
+        provider="mobilitydatabase",
+        feed_id="tfl",
+        sha256=hashlib.sha256(b"x").hexdigest(),
+    )
+    with pytest.raises(_gtfs_fetch.GtfsFeedChanged):
+        fetch_feed(other, tmp_path, transport=_feed_transport())
+    same = GtfsFetchSpec(
+        provider="mobilitydatabase",
+        feed_id="tfl",
+        sha256=hashlib.sha256(_BODY).hexdigest(),
+    )
+    assert fetch_feed(same, tmp_path, transport=_feed_transport()).read_bytes() == _BODY

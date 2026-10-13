@@ -1696,6 +1696,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{project_id}/gtfs/downloads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start Gtfs Download
+         * @description Download a catalogue feed and check it in the background; poll the id.
+         *     Starting the same feed again returns the same id.
+         */
+        post: operations["start_gtfs_download_api_v1_projects__project_id__gtfs_downloads_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/gtfs/downloads/{download_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Gtfs Download
+         * @description Where a download stands; ``feed`` once it is checked.
+         */
+        get: operations["gtfs_download_api_v1_projects__project_id__gtfs_downloads__download_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/uploads/profiles": {
         parameters: {
             query?: never;
@@ -2971,6 +3012,45 @@ export interface components {
                 string
             ] | null;
         };
+        /**
+         * FullCheck
+         * @description An added feed's facts: the quick check's, read from the downloaded file,
+         *     and the stops the run will measure in the chosen days and hours.
+         */
+        FullCheck: {
+            /** Sha256 */
+            sha256: string;
+            /** Dataset Id */
+            dataset_id: string | null;
+            /** Size Bytes */
+            size_bytes: number;
+            /** Retrieved At */
+            retrieved_at: string;
+            /** Modes */
+            modes: number[] | null;
+            service: components["schemas"]["ServiceSpan"] | null;
+            /** Stops In Area */
+            stops_in_area: number | null;
+            /** Stops */
+            stops: {
+                [key: string]: unknown;
+            } | null;
+            /** Stops Crc */
+            stops_crc: number | null;
+            /** Feed Info */
+            feed_info: {
+                [key: string]: string;
+            } | null;
+            /** Representative Date */
+            representative_date: string | null;
+            /** Date Range */
+            date_range: [
+                string,
+                string
+            ] | null;
+            /** Served Stops In Area */
+            served_stops_in_area: number;
+        };
         /** GtfsCandidates */
         GtfsCandidates: {
             /** Area Bbox */
@@ -2989,6 +3069,41 @@ export interface components {
         GtfsDays: {
             hours: components["schemas"]["GtfsHours"];
             pick: components["schemas"]["Pick"] | null;
+        };
+        /** GtfsDownload */
+        GtfsDownload: {
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "queued" | "downloading" | "checking" | "ready" | "failed";
+            /**
+             * Done Bytes
+             * @default 0
+             */
+            done_bytes: number;
+            /** Total Bytes */
+            total_bytes?: number | null;
+            feed?: components["schemas"]["FullCheck"] | null;
+            /** Problem */
+            problem?: string | null;
+        };
+        /** GtfsDownloadBody */
+        GtfsDownloadBody: {
+            /**
+             * Provider
+             * @constant
+             */
+            provider: "mobilitydatabase";
+            /** Feed Id */
+            feed_id: string;
+            /** Dataset Id */
+            dataset_id?: string | null;
+        };
+        /** GtfsDownloadStarted */
+        GtfsDownloadStarted: {
+            /** Id */
+            id: string;
         };
         /** GtfsHours */
         GtfsHours: {
@@ -7356,6 +7471,73 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["GtfsDays"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_gtfs_download_api_v1_projects__project_id__gtfs_downloads_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GtfsDownloadBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GtfsDownloadStarted"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    gtfs_download_api_v1_projects__project_id__gtfs_downloads__download_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                download_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GtfsDownload"];
                 };
             };
             /** @description Validation Error */
