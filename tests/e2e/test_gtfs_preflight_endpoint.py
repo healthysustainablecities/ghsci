@@ -129,6 +129,49 @@ def test_preflight_fetch_spec_uses_fetcher(
     assert resp.json()["summary"]["stop_count"] == 1
 
 
+def test_preflight_never_downloads_a_url_the_client_sends(
+    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The server resolves the feed id against its own catalogue copy. A URL, a
+    cache bypass or a timeout in the request is ignored, never fetched."""
+    feed = tmp_path / "feed.zip"
+    _write_feed(feed)
+    client.app.state.deployment = DeploymentConfig.model_validate(
+        {"cache": {"dir": str(tmp_path / "cache")}}
+    )
+    monkeypatch.setattr(
+        _gtfs_fetch,
+        "_mobilitydb_csv_text",
+        lambda **_: "id,urls.latest\nmdb-1,https://files.example/mdb-1/latest.zip\n",
+    )
+    fetched: list[tuple[str, dict[str, object]]] = []
+
+    def fake_download(url: str, dest: Path, **kwargs: object) -> None:
+        fetched.append((url, kwargs))
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(feed.read_bytes())
+
+    monkeypatch.setattr(_gtfs_fetch, "download_to_file", fake_download)
+
+    resp = client.post(
+        "/api/v1/gtfs/preflight",
+        json={
+            "fetch": {
+                "provider": "mobilitydatabase",
+                "feed_id": "mdb-1",
+                "download_url": "http://169.254.169.254/latest/meta-data/",
+                "timeout_s": 86400,
+                "force_refetch": True,
+            },
+            "representative_date": "20240117",
+        },
+    )
+
+    assert resp.status_code == 200, resp.text
+    assert [url for url, _ in fetched] == ["https://files.example/mdb-1/latest.zip"]
+    assert fetched[0][1]["timeout_s"] == 600.0
+
+
 def test_preflight_source_path_respects_uploads_dir_sandbox(
     client: TestClient, tmp_path: Path
 ) -> None:

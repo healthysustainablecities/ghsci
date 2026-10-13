@@ -119,6 +119,13 @@ class DownloadHTTPError(RuntimeError):
         self.status_code = status_code
 
 
+class DownloadTooLarge(RuntimeError):
+    """A download bigger than its caller's ``max_bytes``."""
+
+    def __init__(self, label: str, max_bytes: int) -> None:
+        super().__init__(f"{label} refused: larger than {max_bytes // 2**20:,} MB")
+
+
 def download_to_file(
     url: str,
     dest: Path,
@@ -127,13 +134,26 @@ def download_to_file(
     transport: Any = None,
     headers: dict[str, str] | None = None,
     label: str = "source fetch",
+    max_bytes: int | None = None,
 ) -> None:
     """Stream ``url`` to ``dest`` via :func:`atomic_write` (``.part`` temp then
     atomic rename). A non-200 raises ``RuntimeError`` with the URL.
 
+    ``headers`` are sent to ``url``'s host only: a redirect elsewhere drops them
+    (httpx itself strips only ``Authorization``, so an ``apikey`` header would
+    follow a redirect to any host). ``max_bytes`` caps the body; a larger one
+    raises ``DownloadTooLarge`` and lands nothing.
+
     ``transport`` is an injection seam for tests (an ``httpx.MockTransport``);
     production passes ``None`` and gets an ``httpx.HTTPTransport(retries=3)``."""
     import httpx
+
+    origin = httpx.URL(url).host
+
+    def _scope_headers(request: httpx.Request) -> None:
+        if request.url.host != origin:
+            for name in headers or {}:
+                request.headers.pop(name, None)
 
     # Separate connect timeout: a dead/unreachable host should fail in
     # seconds, while reads stay generous (``timeout_s``) for the large
@@ -151,7 +171,10 @@ def download_to_file(
     def _write(part: Path) -> None:
         with (
             httpx.Client(
-                transport=transport, follow_redirects=True, timeout=timeout
+                transport=transport,
+                follow_redirects=True,
+                timeout=timeout,
+                event_hooks={"request": [_scope_headers]},
             ) as client,
             client.stream("GET", url, headers=headers) as response,
         ):
@@ -161,6 +184,8 @@ def download_to_file(
                     status_code=response.status_code,
                 )
             total = content_length(response)
+            if max_bytes is not None and (total or 0) > max_bytes:
+                raise DownloadTooLarge(label, max_bytes)
             done = 0
             with part.open("wb") as fh:
                 for chunk in response.iter_bytes(_DOWNLOAD_CHUNK):
@@ -170,6 +195,9 @@ def download_to_file(
                     raise_if_aborted()
                     fh.write(chunk)
                     done += len(chunk)
+                    # Content-Length can be absent or wrong; the count is not.
+                    if max_bytes is not None and done > max_bytes:
+                        raise DownloadTooLarge(label, max_bytes)
                     report_download_progress(done, total)
 
     # try/finally so a mid-transfer failure still attributes its seconds

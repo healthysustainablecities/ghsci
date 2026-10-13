@@ -7,9 +7,13 @@ entry carries a ``fetch`` spec instead of an uploaded ``source_path``, and by th
 - **mobilitydatabase** (keyless) — the MobilityData public feeds CSV
   (``files.mobilitydatabase.org/feeds_v2.csv``) lists every feed with its
   bounding box + a MobilityData-hosted ``urls.latest`` zip. Discovery filters
-  rows whose bbox intersects the AOI; download pulls ``urls.latest`` (no auth).
-- **transitland** (API key) — ``GET /api/v2/rest/feeds?bbox=…&apikey=KEY`` for
-  discovery; download via ``/feeds/{onestop_id}/download_latest_feed_version``.
+  rows whose bbox intersects the AOI; download pulls the catalogue row's URL
+  for the feed id (no auth).
+- **transitland** (API key) — ``GET /api/v2/rest/feeds?bbox=…`` for discovery;
+  download via ``/feeds/{onestop_id}/download_latest_feed_version``.
+
+The server works out every download URL from the provider + feed id; it never
+downloads a URL a client or a project config supplies.
 
 Downloads reuse the shared ``ghsci.loaders._download.download_to_file`` streaming/
 atomic helper into a content-addressed file under ``<cache_dir>``. ``transport`` is
@@ -23,10 +27,12 @@ import hashlib
 import io
 import re
 import time
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Literal
+from zipfile import ZipFile
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ghsci.loaders._download import atomic_write, download_to_file, single_flight
 
@@ -43,6 +49,13 @@ _MOBILITYDB_CSV_TTL_S = 24 * 60 * 60
 # A bbox is (west, south, east, north) in EPSG:4326.
 Bbox = tuple[float, float, float, float]
 
+# The largest real feed in the catalogue is the GB aggregate: 1.83 GB zipped,
+# 11.2 GB unzipped. Across 42 real feeds no file inside compressed beyond 38:1,
+# while a zip bomb runs near 1000:1.
+_MAX_FEED_DOWNLOAD_BYTES = 2 * 2**30
+_MAX_FEED_UNZIPPED_BYTES = 16 * 2**30
+_MAX_MEMBER_RATIO = 100
+
 
 class GtfsFetchSpec(BaseModel):
     """One feed's auto-fetch intent. Lives in a ``sources.gtfs[i].params.fetch``;
@@ -51,14 +64,20 @@ class GtfsFetchSpec(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     provider: GtfsProvider
-    feed_id: str
-    """Aggregator feed id (MobilityData id / Transitland onestop_id)."""
-    download_url: str | None = None
-    """Keyless direct download (MobilityData ``urls.latest``). Transitland leaves
-    this ``None`` — its download URL is built from ``feed_id`` + the operator key
-    at apply time."""
+    feed_id: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._~-]*$")
+    """Aggregator feed id (MobilityData id / Transitland onestop_id). The download
+    URL is derived from it on the server, so no character may change the path."""
     force_refetch: bool = False
     timeout_s: float = 600.0
+
+    @model_validator(mode="before")
+    @classmethod
+    def _drop_client_url(cls, data: Any) -> Any:
+        # Configs saved before the server resolved URLs itself carry the URL the
+        # selector saw. It is never fetched; dropping it keeps them loadable.
+        if isinstance(data, dict):
+            return {k: v for k, v in data.items() if k != "download_url"}
+        return data
 
 
 class GtfsFeedCandidate(BaseModel):
@@ -148,11 +167,7 @@ def _discover_mobilitydb(
         feed_bbox = _row_bbox(row)
         if feed_bbox is None or not _bbox_intersects(bbox, feed_bbox):
             continue
-        # The MobilityData-hosted latest zip is keyless and stable; fall back to
-        # the provider's direct_download only when there's no hosted copy.
-        download = (
-            row.get("urls.latest") or row.get("urls.direct_download") or ""
-        ).strip()
+        download = _row_url(row)
         if not download:
             continue
         location = " · ".join(
@@ -220,6 +235,22 @@ def _is_fresh(path: Path, ttl_s: float) -> bool:
         return (time.time() - path.stat().st_mtime) < ttl_s
     except OSError:
         return False
+
+
+def _row_url(row: dict[str, str]) -> str:
+    # The MobilityData-hosted latest zip is keyless and stable; fall back to
+    # the provider's direct_download only when there's no hosted copy.
+    return (row.get("urls.latest") or row.get("urls.direct_download") or "").strip()
+
+
+@lru_cache(maxsize=1)
+def _mobilitydb_urls(text: str) -> dict[str, str]:
+    """Feed id -> download URL, parsed once per catalogue text."""
+    return {
+        row["id"]: url
+        for row in csv.DictReader(io.StringIO(text))
+        if (url := _row_url(row))
+    }
 
 
 def _row_bbox(row: dict[str, str]) -> Bbox | None:
@@ -305,19 +336,23 @@ def fetch_feed(
     cache_enabled: bool = True,
 ) -> Path:
     """Download the feed described by ``spec`` to an **identity-addressed**
-    ``.zip`` (keyed by provider + feed id — NOT by content: a re-hosted feed
-    with the same id is served from cache until ``force_refetch``) and return
-    its path. With a catalog bound, the zip lands as a leased, budgeted Tier-1
-    artifact with the download URL recorded in its input manifest; without
-    one, the plain filesystem primitive keeps tests working.
+    ``.zip`` (keyed by provider + feed id + download URL — NOT by content: a
+    feed re-published at the same URL is served from cache until
+    ``force_refetch``) and return its path. With a catalog bound, the zip lands
+    as a leased, budgeted Tier-1 artifact with the download URL recorded in its
+    input manifest; without one, the plain filesystem primitive keeps tests
+    working.
     """
     from ghsci.loaders import _artifact_cache as ac
 
+    url = _download_url_for(
+        spec, api_key=api_key, cache_dir=cache_dir, transport=transport
+    )
     feed_name = (
         f"{_safe_name(spec.feed_id)}_"
         f"{hashlib.sha256(spec.feed_id.encode()).hexdigest()[:12]}.zip"
     )
-    key = ac.fingerprint("gtfs_feed", spec.provider, spec.feed_id)
+    key = ac.fingerprint("gtfs_feed", spec.provider, spec.feed_id, url)
     with single_flight(key):
         artifact = ac.get_or_build_cached_at(
             cache_enabled=cache_enabled,
@@ -326,6 +361,7 @@ def fetch_feed(
             members=[feed_name],
             build=lambda staging: _download_feed_member(
                 spec,
+                url,
                 staging / feed_name,
                 api_key=api_key,
                 transport=transport,
@@ -337,9 +373,7 @@ def fetch_feed(
             input_manifest={
                 "provider": spec.provider,
                 "feed_id": spec.feed_id,
-                # Identity, not content: recorded so an operator can see what
-                # the artifact was fetched FROM even though it does not key it.
-                "download_url": spec.download_url,
+                "download_url": url,
             },
             force=spec.force_refetch,
         )
@@ -347,29 +381,49 @@ def fetch_feed(
 
 
 def _download_feed_member(
-    spec: GtfsFetchSpec, dest: Path, *, api_key: str | None, transport: Any
+    spec: GtfsFetchSpec,
+    url: str,
+    dest: Path,
+    *,
+    api_key: str | None,
+    transport: Any,
 ) -> None:
     """Catalog `build` body: bool swallowed (a feed 404 is an error here).
 
-    Keyed providers take the credential as a HEADER so it can never surface
-    in exception text or the artifact manifest."""
+    Only Transitland gets the key, as a HEADER so it can never surface in
+    exception text or the artifact manifest; ``download_to_file`` drops it on a
+    redirect to another host."""
     download_to_file(
-        _download_url_for(spec, api_key=api_key),
+        url,
         dest,
         timeout_s=spec.timeout_s,
         transport=transport,
-        headers={"apikey": api_key} if api_key else None,
+        headers={"apikey": api_key}
+        if api_key and spec.provider == "transitland"
+        else None,
         label="GTFS feed fetch",
+        max_bytes=_MAX_FEED_DOWNLOAD_BYTES,
     )
 
 
-def _download_url_for(spec: GtfsFetchSpec, *, api_key: str | None) -> str:
+def _download_url_for(
+    spec: GtfsFetchSpec,
+    *,
+    api_key: str | None,
+    cache_dir: Path | None,
+    transport: Any,
+) -> str:
     if spec.provider == "mobilitydatabase":
-        if not spec.download_url:
+        text = _mobilitydb_csv_text(
+            cache_dir=cache_dir, transport=transport, timeout_s=60.0
+        )
+        url = _mobilitydb_urls(text).get(spec.feed_id)
+        if not url:
             raise ValueError(
-                f"mobilitydatabase fetch for {spec.feed_id!r} has no download_url"
+                f"Mobility Database has no feed {spec.feed_id!r}. "
+                "Pick the feed again from the list, or upload the file."
             )
-        return spec.download_url
+        return url
     if spec.provider == "transitland":
         if not api_key:
             raise GtfsApiKeyMissing(
@@ -378,3 +432,29 @@ def _download_url_for(spec: GtfsFetchSpec, *, api_key: str | None) -> str:
             )
         return f"{_TRANSITLAND_BASE}/feeds/{spec.feed_id}/download_latest_feed_version"
     raise ValueError(f"unknown GTFS provider {spec.provider!r}")
+
+
+class GtfsFeedRefused(ValueError):
+    """A GTFS zip too large, or too compressible, to open safely."""
+
+
+def check_feed_zip(path: Path) -> None:
+    """Refuse a GTFS zip that would unpack to more than the largest real feed, or
+    whose files compress like a zip bomb. Every reader (preflight, loader) calls
+    this before opening the zip; the sizes come from the zip directory, which is
+    also what bounds ``zipfile`` while it decompresses."""
+    with ZipFile(path) as zf:
+        members = zf.infolist()
+    if sum(m.file_size for m in members) > _MAX_FEED_UNZIPPED_BYTES:
+        raise GtfsFeedRefused(
+            "This GTFS file unpacks to more than "
+            f"{_MAX_FEED_UNZIPPED_BYTES // 2**30} GB, which is more than any real feed."
+        )
+    if any(
+        m.file_size > 2**20 and m.file_size > _MAX_MEMBER_RATIO * m.compress_size
+        for m in members
+    ):
+        raise GtfsFeedRefused(
+            "This GTFS file is not a normal timetable zip: a file inside expands "
+            f"more than {_MAX_MEMBER_RATIO} times."
+        )

@@ -326,11 +326,8 @@ test('Fetch mode lists region feeds; Add writes a complete fetch entry', async (
 	await screen.getByRole('button', { name: /^add$/i }).click();
 	await expect.poll(() => gtfs()?.length).toBe(1);
 	const f = gtfs()![0];
-	expect(f.params.fetch).toMatchObject({
-		provider: 'mobilitydatabase',
-		feed_id: 'tfl',
-		download_url: 'https://x/tfl/latest.zip'
-	});
+	// Identity only: a URL in the project would be one more thing to trust.
+	expect(f.params.fetch).toEqual({ provider: 'mobilitydatabase', feed_id: 'tfl' });
 	expect(f.params.representative_date).toBe('20240515');
 	// Complete provenance from the candidate → the draft validates.
 	expect(f.metadata.title).toBe('TfL');

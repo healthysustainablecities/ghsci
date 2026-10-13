@@ -702,7 +702,10 @@ class GtfsLoader:
         ``_StopRecord`` lists without exercising gtfs-kit."""
         import gtfs_kit as gk
 
+        from ghsci.loaders.builtins._gtfs_fetch import check_feed_zip
+
         feed_id = feed_path.stem  # e.g. "gtfs_es_las_palmas_..."
+        check_feed_zip(feed_path)
         feed = gk.read_feed(feed_path, dist_units="km")
 
         # Apply route_type / agency_id filters. Legacy has a mode for each of the ten

@@ -5,14 +5,26 @@ from __future__ import annotations
 import os
 import time
 from pathlib import Path
+from zipfile import ZIP_DEFLATED, ZipFile
 
 import httpx
 import pytest
+from pydantic import ValidationError
 
+from ghsci.bundled_data import (
+    LAS_PALMAS_GTFS_ZIP,
+    bundled_data_locator,
+    resolve_source_locator,
+)
+from ghsci.loaders import _download
+from ghsci.loaders.builtins import _gtfs_fetch
 from ghsci.loaders.builtins._gtfs_fetch import (
     _MOBILITYDB_CSV_TTL_S,
+    _MOBILITYDB_FEEDS_CSV,
     GtfsApiKeyMissing,
+    GtfsFeedRefused,
     GtfsFetchSpec,
+    check_feed_zip,
     discover_feeds,
     fetch_feed,
 )
@@ -95,20 +107,125 @@ def test_discover_transitland_normalises_feeds() -> None:
     assert feeds[0].license == "CC0-1.0"
 
 
-def test_fetch_feed_mobilitydb_downloads_zip(tmp_path: Path) -> None:
-    def handler(request: httpx.Request) -> httpx.Response:
-        assert str(request.url) == "https://x/tfl/latest.zip"
-        return httpx.Response(200, content=b"PK\x03\x04zip")
+def _feed_transport(
+    seen: list[httpx.Request] | None = None, body: bytes = b"PK\x03\x04zip"
+) -> httpx.MockTransport:
+    """The catalogue CSV at its own URL; every other URL answers with ``body``."""
 
-    spec = GtfsFetchSpec(
-        provider="mobilitydatabase",
-        feed_id="tfl",
-        download_url="https://x/tfl/latest.zip",
+    def handler(request: httpx.Request) -> httpx.Response:
+        if seen is not None:
+            seen.append(request)
+        if str(request.url) == _MOBILITYDB_FEEDS_CSV:
+            return httpx.Response(200, text=_CSV)
+        return httpx.Response(200, content=body)
+
+    return httpx.MockTransport(handler)
+
+
+def test_fetch_feed_mobilitydb_downloads_the_catalogue_url(tmp_path: Path) -> None:
+    """The URL comes from the server's catalogue, never from the request. A config
+    saved by an older selector still carries one; it must not be fetched."""
+    seen: list[httpx.Request] = []
+    spec = GtfsFetchSpec.model_validate(
+        {
+            "provider": "mobilitydatabase",
+            "feed_id": "tfl",
+            "download_url": "http://169.254.169.254/latest/meta-data/",
+        }
     )
-    path = fetch_feed(spec, tmp_path, transport=httpx.MockTransport(handler))
-    assert path.exists()
+    path = fetch_feed(spec, tmp_path, transport=_feed_transport(seen))
     assert path.read_bytes() == b"PK\x03\x04zip"
     assert path.suffix == ".zip"
+    assert [str(r.url) for r in seen] == [
+        _MOBILITYDB_FEEDS_CSV,
+        "https://x/tfl/latest.zip",
+    ]
+
+
+def test_fetch_feed_refuses_a_feed_the_catalogue_does_not_list(tmp_path: Path) -> None:
+    spec = GtfsFetchSpec(provider="mobilitydatabase", feed_id="mdb-404")
+    with pytest.raises(ValueError, match="no feed 'mdb-404'"):
+        fetch_feed(spec, tmp_path, transport=_feed_transport())
+
+
+@pytest.mark.parametrize("feed_id", ["../../me", "f-x/../../me", "", ".hidden"])
+def test_a_feed_id_cannot_change_the_download_path(feed_id: str) -> None:
+    with pytest.raises(ValidationError):
+        GtfsFetchSpec(provider="transitland", feed_id=feed_id)
+
+
+def test_the_api_key_goes_to_transitland_only(tmp_path: Path) -> None:
+    seen: list[httpx.Request] = []
+    spec = GtfsFetchSpec(provider="mobilitydatabase", feed_id="tfl")
+    fetch_feed(spec, tmp_path, api_key="secret", transport=_feed_transport(seen))
+    assert seen and all("apikey" not in r.headers for r in seen)
+
+
+def test_the_transitland_key_does_not_follow_a_redirect_to_another_host(
+    tmp_path: Path,
+) -> None:
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        if request.url.host == "api.transit.land":
+            return httpx.Response(
+                302, headers={"location": "https://storage.example/feed.zip"}
+            )
+        return httpx.Response(200, content=b"PK\x03\x04zip")
+
+    spec = GtfsFetchSpec(provider="transitland", feed_id="f-x")
+    fetch_feed(spec, tmp_path, api_key="secret", transport=httpx.MockTransport(handler))
+    assert [(r.url.host, r.headers.get("apikey")) for r in seen] == [
+        ("api.transit.land", "secret"),
+        ("storage.example", None),
+    ]
+
+
+@pytest.mark.parametrize("declared", [True, False])
+def test_a_download_over_the_cap_lands_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, declared: bool
+) -> None:
+    """Refused up front when the size is declared, and while streaming when it is
+    not (Content-Length can be absent or wrong)."""
+    monkeypatch.setattr(_gtfs_fetch, "_MAX_FEED_DOWNLOAD_BYTES", 10)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if str(request.url) == _MOBILITYDB_FEEDS_CSV:
+            return httpx.Response(200, text=_CSV)
+        if declared:  # refused on the header alone, before any body arrives
+            return httpx.Response(
+                200, headers={"Content-Length": "11"}, stream=httpx.ByteStream(b"x")
+            )
+        return httpx.Response(200, stream=httpx.ByteStream(b"x" * 11))
+
+    spec = GtfsFetchSpec(provider="mobilitydatabase", feed_id="tfl")
+    with pytest.raises(_download.DownloadTooLarge):
+        fetch_feed(spec, tmp_path, transport=httpx.MockTransport(handler))
+    assert not list(tmp_path.rglob("*.zip"))
+
+
+def test_check_feed_zip_refuses_a_zip_bomb(tmp_path: Path) -> None:
+    bomb = tmp_path / "bomb.zip"
+    with ZipFile(bomb, "w", ZIP_DEFLATED) as zf:
+        zf.writestr("stop_times.txt", b"0" * 4 * 2**20)
+    with pytest.raises(GtfsFeedRefused, match="expands more than"):
+        check_feed_zip(bomb)
+
+
+def test_check_feed_zip_refuses_more_than_the_largest_real_feed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(_gtfs_fetch, "_MAX_FEED_UNZIPPED_BYTES", 100)
+    feed = tmp_path / "feed.zip"
+    with ZipFile(feed, "w") as zf:
+        zf.writestr("stops.txt", "x" * 101)
+    with pytest.raises(GtfsFeedRefused, match="unpacks to more than"):
+        check_feed_zip(feed)
+
+
+def test_check_feed_zip_accepts_a_real_feed() -> None:
+    check_feed_zip(resolve_source_locator(bundled_data_locator(LAS_PALMAS_GTFS_ZIP)))
 
 
 def test_fetch_feed_concurrent_callers_download_once(tmp_path: Path) -> None:
@@ -121,15 +238,13 @@ def test_fetch_feed_concurrent_callers_download_once(tmp_path: Path) -> None:
 
     def handler(request: httpx.Request) -> httpx.Response:
         nonlocal request_count
+        if str(request.url) == _MOBILITYDB_FEEDS_CSV:
+            return httpx.Response(200, text=_CSV)
         request_count += 1
         first_request_started.set()
         return httpx.Response(200, content=b"PK\x03\x04zip")
 
-    spec = GtfsFetchSpec(
-        provider="mobilitydatabase",
-        feed_id="tfl",
-        download_url="https://x/tfl/latest.zip",
-    )
+    spec = GtfsFetchSpec(provider="mobilitydatabase", feed_id="tfl")
     transport = httpx.MockTransport(handler)
     results: list[Path] = []
 
