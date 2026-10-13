@@ -115,7 +115,7 @@ pixels, a project-local metric fishnet, and the governed canonical lattice.
 | `analysis_planar_fraction` | bool | `False` | resolver-owned from the methodology (`grid_cell_min_inside`): stamp `analysis_region_planar_fraction` on each cell |
 | `planar_cell_area` | bool | `False` | resolver-owned from the methodology (`cell_area`): stamp `area_km2` with the planar area of the lattice cell in the grid's CRS |
 | `exact_cell_bounds` | bool | `False` | resolver-owned from the methodology (`cell_bounds`): stamp `cell_bounds_m` and `cell_bounds_crs`, the cell's exact box in the grid's CRS |
-| `grid_method` | Literal | threaded from `aggregation.method`; the default `legacy_grid` threads as `"raster_pixels"` with `resample_m: 100` and `round_value: true` | `"canonical"` for the Standard grid; `"metric_regular"` for a custom fishnet |
+| `grid_method` | Literal | threaded from `aggregation.method`; the default `legacy_grid` threads as `"raster_pixels"` with `resample_m: 100` and `round_value: true` | `"canonical"` for the canonical grid; `"metric_regular"` for a custom fishnet |
 | `active_grid_name` | str \| None | `None` | required for canonical, e.g. `"g1_mollweide_100m"` |
 | `dataset_id` | str \| None | `None` | certified preset identity; custom sources use `custom:<lowercase SHA-256>` |
 | `value_semantics` | Literal \| None | `None` | canonical Phase 2 requires explicit `"count"` |
@@ -135,7 +135,7 @@ requires at least one.
 |---|---|---|
 | **Upload** | `preset: ghs_pop_2023a`, `params.source_path: <GeoTIFF>` | Reads the uploaded/server-side raster (current behaviour). |
 | **WorldPop** | `preset: worldpop_r2025a`, `params.fetch: {provider: worldpop, variant: constrained\|unconstrained}` | Downloads the per-country 100 m GeoTIFF and windows the AOI. Constrained = R2025A (2015–2030); unconstrained = the 2000–2020 UN-adjusted release (certified as `worldpop_unadj_2000_2020`, not as R2025A). Needs the project country, or a study area that carries one. WorldPop is one raster per country with NoData outside the border, so a region that reaches a border also gets the neighbouring countries' rasters, found from the bundled Natural Earth 10m map-unit outlines (public domain; `scripts/build_country_boundaries.py` rebuilds `loaders/data/country_boundaries_ne_10m.parquet`) and mosaicked onto one grid without resampling. |
-| **GHSL** | `preset: ghsl_ghs_pop_r2023a`, `params.fetch: {provider: ghsl}` | Downloads the covering GHSL 100 m World Mollweide tile(s) (1,000 km squares, the Standard grid's own lattice), mosaics + clips them without resampling. Year snaps to the nearest GHSL epoch. Global, no country. |
+| **GHSL** | `preset: ghsl_ghs_pop_r2023a`, `params.fetch: {provider: ghsl}` | Downloads the covering GHSL 100 m World Mollweide tile(s) (1,000 km squares, the canonical grid's own lattice), mosaics + clips them without resampling. Year snaps to the nearest GHSL epoch. Global, no country. |
 
 How the sources are read and allocated, per product, is in `POPULATION_SOURCES.md`.
 

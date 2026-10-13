@@ -14,7 +14,7 @@ is how they are read, allocated and used. This is the contract, and what each pr
    there: national files are cropped tight to their country, and the ground past the edge
    is another country's or the sea.
 2. **Allocate counts to the analysis lattice conservatively.** When the source sits on
-   the lattice (GHSL on the Standard grid: ESRI:54009, 100 m, origin 0,0) each cell is an
+   the lattice (GHSL on the canonical grid: ESRI:54009, 100 m, origin 0,0) each cell is an
    exact integer block sum. Otherwise (WorldPop in EPSG:4326, an upload in another CRS)
    each cell is the area-weighted overlay of the source pixels (exactextract, polygons
    reprojected to the raster's CRS, never the raster to the polygons). Both are the same
@@ -40,7 +40,7 @@ is how they are read, allocated and used. This is the contract, and what each pr
    it replaced lost 0.49% of the people at 200 m, 3.85% at 500 m and 11.88% at 1000 m
    (it put a coastal city's people in the sea), 0.20% on a 100 m fishnet and 0.21% with
    WorldPop at 100 m.
-4. **One lattice, whatever the source.** For the lattice methods (the Standard grid and
+4. **One lattice, whatever the source.** For the lattice methods (the canonical grid and
    the fishnet) which cells exist, and how much of each lies inside the region, is a
    property of the lattice and the region, never of the dataset, so switching source
    changes values (and the population shares of boundary cells), not cells.
@@ -55,7 +55,7 @@ is how they are read, allocated and used. This is the contract, and what each pr
    untagged sentinel would be summed). Buffer cells matter: the sample points near the
    boundary reach them in their neighbourhood densities.
 6. **The fetch covers every cell that touches the region**, whatever the buffer. For the
-   Standard grid the fetch area is derived from the lattice itself: the region's bounds
+   canonical grid the fetch area is derived from the lattice itself: the region's bounds
    in the lattice CRS, rounded out to whole cells, plus one, reprojected back. A margin
    in ground metres cannot do it: a cell is square in the lattice CRS, not on the ground
    (about 17% taller than nominal at 60 degrees north). A fishnet reaches 1.5 sides past
@@ -68,7 +68,7 @@ is how they are read, allocated and used. This is the contract, and what each pr
    an upload is checked against the dataset's CRS and pixel size, or its SHA-256). Every
    grid method records it (`ingestion_run.details_json["population_source"]`); the
    dataset's certification, its citation and DOI included, is in the registry and, on the
-   Standard grid, copied into the allocation manifest. The year the project asked for is the project's own target year and
+   canonical grid, copied into the allocation manifest. The year the project asked for is the project's own target year and
    is not recorded on a run (a run is reused whenever the same product recurs, so it would
    go stale): the Data page sets the vintage used against it, and cites only a dataset
    the file is proven to be.
@@ -95,8 +95,8 @@ is how they are read, allocated and used. This is the contract, and what each pr
 | Cited as | Schiavina, Freire, MacManus (2023), doi:10.2905/2FF68A52-5B5B-4A22-8F40-C41DA8332CFE | constrained: Bondarenko et al. (2025), doi:10.5258/SOTON/WP00839; unconstrained: WorldPop (2018), doi:10.5258/SOTON/WP00645 | as declared |
 | Borders | seamless | one raster per country, and one for each overseas department or territory (French Guiana, Reunion, Svalbard, Bonaire...): a region that reaches a border also gets the neighbours' rasters (bundled Natural Earth map-unit outlines, so each such unit has its own) | |
 
-The Standard grid defaults to the 100 m level, the finest of the ladder; 200, 500 and
-1000 m are exact aggregations of it, and a boundary cell at any level brings the people
+The canonical grid defaults to the 100 m level, the finest of the ladder; every coarser
+100 m step up to 1000 m is an exact aggregation of it, and a boundary cell at any level brings the people
 its 100 m pixels put inside the region.
 
 ## Legacy GHSCI's grid (the default): `legacy_grid`
@@ -113,7 +113,7 @@ On legacy's Las Palmas 2025 example it gives legacy's lattice and the same integ
 every cell (raw values agree to 6e-9 across GDAL builds).
 
 It is the default so that results continue the legacy series (`METHODOLOGY_DECISIONS.md`,
-"The default method is legacy GHSCI 4.16"); the Standard grid is the more exact choice. GDAL's `sum` conserves the total
+"The default method is legacy GHSCI 4.16"); the canonical grid is the more exact choice. GDAL's `sum` conserves the total
 but weights source pixels by approximate coverage, so a cell differs from exact area
 weighting by up to about a quarter of its population (20% of the Las Palmas cells round to
 a different integer), and every cell blends several source pixels. It requires
@@ -145,9 +145,9 @@ locally (the result is cached and shared across projects):
 
 ## Known limits
 
-- An off-frame source (WorldPop on the Standard grid, any source on a fishnet) is
+- An off-frame source (WorldPop on the canonical grid, any source on a fishnet) is
   allocated, and its boundary cells apportioned, assuming uniformity inside a source
-  pixel (WorldPop's 3 arc-second pixel is about 0.75 ha). GHS-POP on the Standard grid
+  pixel (WorldPop's 3 arc-second pixel is about 0.75 ha). GHS-POP on the canonical grid
   has no such assumption.
 - WorldPop publishes no raster for some codes (measured for 2020: 7 in the constrained
   product, among them the Vatican; 16 in the unconstrained one, among them Kosovo,

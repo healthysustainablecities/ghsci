@@ -144,7 +144,7 @@ def _population_fetch_revision(config: ProjectConfig) -> int | None:
 
 #: Revision of how a grid apportions a boundary cell's population to the analysis
 #: region. 2: by the share of its people the source pixels put inside, instead of its
-#: area share. Grids whose cells are the source pixels (the Standard grid's 100 m level
+#: area share. Grids whose cells are the source pixels (the canonical grid's 100 m level
 #: with GHS-POP, ``raster_pixels``) gave the same numbers both ways and are not flagged.
 _POPULATION_APPORTIONING_REVISION = 2
 

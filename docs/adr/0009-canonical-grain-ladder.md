@@ -53,3 +53,19 @@ is unambiguous regardless of the prose reading.
   work, deliberately out of scope here.
 - Also out of scope: continental grains (0002 phases 3–5), density semantics
   (`value_semantics="count"` only), any change to `g1_mollweide_100m`.
+
+## Addendum — every 100 m step (2026-10-12)
+
+**Decision (Rossano):** the ladder gains `g1_mollweide_300m`, `400m`, `600m`,
+`700m`, `800m` and `900m`, so Settings › Aggregation › Custom offers every 100 m
+step from 100 m to 1 km. Same CRS and origin; nothing registered before changes.
+
+**Why it is allowed.** ADR 0002's nesting rule asks that a grain be a whole number
+of GHS-POP pixels (`congruence()` needs an integer ratio); every multiple of 100 m
+is (k = 3, 4, 6, 7, 8, 9). The "250 m and 300 m remain rejected" line above was
+wrong about 300 m: only 250 m (k = 2.5) breaks the rule, and it stays rejected.
+
+**Evidence.** The per-grain gates in `tests/unit/test_raster_grid_canonical.py`
+(aligned block-sum exact against rasterio's window read; off-frame within
+tolerance of the 100 m run) now run over every registered grain, and a 250 m
+grain fails the aligned gate.

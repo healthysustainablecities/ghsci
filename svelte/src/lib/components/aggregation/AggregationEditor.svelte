@@ -131,34 +131,41 @@
 		agg?.method && method !== gridMethod(agg.method as Method) ? METHOD_NAMES[method] : null
 	);
 
-	// Plain raster pixels exist only to reproduce published GHSCI v0 results, so
-	// they are offered under that method — and never hidden from a draft that
-	// already uses them (the group would show nothing selected).
-	const showPixels = $derived(
-		projectStore.config.methodology === 'legacy_v0' || agg?.method === 'raster_pixels'
-	);
+	// Two choices: Standard (legacy GHSCI's grid) and Custom (the worldwide canonical
+	// lattice, any 100 m step to 1 km). The fishnet and plain raster pixels are only
+	// shown to a draft that uses them (the group would show nothing selected), and
+	// stay on offer for the visit once shown, so clicking away by mistake can be undone.
+	let showFishnet = $state(false);
+	let showPixels = $state(false);
+	$effect(() => {
+		if (agg?.method === 'metric_regular') showFishnet = true;
+		if (agg?.method === 'raster_pixels') showPixels = true;
+	});
 	type Method = 'legacy_grid' | 'canonical' | 'metric_regular' | 'raster_pixels';
 	const METHODS = $derived<Choice<Method>[]>([
 		{
 			value: 'legacy_grid',
-			label: 'Legacy GHSCI grid',
+			label: 'Standard',
 			badge: 'Default',
 			badgeVariant: 'ok',
-			description: "100 m cells, computed with legacy GHSCI 4.16's method."
+			description: "100 m cells in your project's map projection. Matches published GHSCI results."
 		},
 		{
 			value: 'canonical',
-			label: 'Standard grid',
+			label: 'Custom',
 			description:
-				'One worldwide grid shared by every project, for comparing cities and years. Uses the GHSCI method.'
+				'100 m to 1 km cells on one worldwide grid (World Mollweide). Uses the GHSCI method.'
 		},
-		{
-			value: 'metric_regular',
-			label: 'Custom grid',
-			badge: 'Advanced',
-			badgeVariant: 'outline',
-			description: 'Cells of any size, for this project only. Uses the GHSCI method.'
-		},
+		...(showFishnet
+			? [
+					{
+						value: 'metric_regular' as const,
+						label: 'Earlier custom grid',
+						description:
+							"Cells of any size in your project's map projection. Uses the GHSCI method."
+					}
+				]
+			: []),
 		...(showPixels
 			? [
 					{
@@ -177,7 +184,7 @@
 		return cellSizeM === 100 ? `${base} (recommended)` : base;
 	}
 
-	// The Custom grid's cell size is a live text field. A size the backend would
+	// The earlier custom grid's cell size is a live text field. A size the backend would
 	// reject (zero, negative, not a number) is never stored, so the draft stays
 	// runnable; the field says so instead of silently ignoring the keystroke, and
 	// goes back to the last good size when you leave it. An empty field is
@@ -205,7 +212,7 @@
 	{#if agg}
 		<div class="space-y-3">
 			<div class="space-y-1">
-				<p id="{uid}-type" class="text-sm font-semibold tracking-wide">Grid type</p>
+				<p id="{uid}-type" class="text-sm font-semibold tracking-wide">Grid</p>
 				<p id="{uid}-type-hint" class="text-muted-foreground text-sm">
 					Changing the grid recalculates every result on the next run.
 				</p>

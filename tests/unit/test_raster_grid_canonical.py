@@ -39,7 +39,7 @@ import shapely.wkb
 from pydantic import ValidationError
 from shapely.geometry import box
 
-from ghsci.loaders.builtins._grid_registry import get_grid
+from ghsci.loaders.builtins._grid_registry import get_grid, registered_grids
 from ghsci.loaders.builtins._raster_grid_canonical import emit_canonical_grid
 from ghsci.loaders.builtins.raster_grid import RasterGridLoader, RasterGridLoaderParams
 from ghsci.loaders.columnar import ColumnarCuratedBatch
@@ -1190,7 +1190,7 @@ def test_builtin_certification_rejects_unexpected_resolution(tmp_path: Path) -> 
     wrong = tmp_path / "wrong-resolution-rewritten.tif"
     with rasterio.open(wrong, "w", **profile) as dst:
         dst.write(data, 1)
-    with pytest.raises(ValueError, match="certified for resolution.*Custom grid"):
+    with pytest.raises(ValueError, match="certified for resolution.*Standard grid"):
         _run(
             tmp_path,
             _off_phase_aoi(transform),
@@ -1212,7 +1212,7 @@ def test_builtin_certification_rejects_unexpected_crs_and_says_what_to_do(
     wrong = tmp_path / "wrong-crs-rewritten.tif"
     with rasterio.open(wrong, "w", **profile) as dst:
         dst.write(data, 1)
-    with pytest.raises(ValueError, match="certified for CRS.*Custom grid"):
+    with pytest.raises(ValueError, match="certified for CRS.*Standard grid"):
         _run(tmp_path, _off_phase_aoi(transform), source_path=wrong)
 
 
@@ -1733,7 +1733,7 @@ def test_derive_rejects_a_batch_mixing_lattices(
 
 _LADDER = pytest.mark.parametrize(
     "grid_name",
-    ["g1_mollweide_200m", "g1_mollweide_500m", "g1_mollweide_1000m"],
+    sorted(name for name in registered_grids() if name != "g1_mollweide_100m"),
 )
 
 

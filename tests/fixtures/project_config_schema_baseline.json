@@ -98,11 +98,11 @@
     },
     "CanonicalGridAggregation": {
       "additionalProperties": false,
-      "description": "The registered, content-addressed lattice of record (ADR 0002): the\nStandard grid.",
+      "description": "The registered, content-addressed lattice of record (ADR 0002): the\ncanonical grid.",
       "properties": {
         "active_grid_name": {
           "default": "g1_mollweide_100m",
-          "description": "Name of the canonical lattice (the registry *name*, not the ``grid_id``\ndigest: the digest is derived from the named definition and stamped on\nevery emitted cell, so the data itself carries the identity and an operator\nnever pastes a hash; the registry is append-only, so a name resolves to the\nsame lattice forever). The ``g1`` Mollweide family is a resolution ladder \u2014\n``g1_mollweide_100m`` (default) / ``200m`` / ``500m`` / ``1000m`` (ADR\n0009); coarser grains nest exactly in the 100 m cells, and ``GET\n/api/v1/catalog/grids`` lists what is registered.",
+          "description": "Name of the canonical lattice (the registry *name*, not the ``grid_id``\ndigest: the digest is derived from the named definition and stamped on\nevery emitted cell, so the data itself carries the identity and an operator\nnever pastes a hash; the registry is append-only, so a name resolves to the\nsame lattice forever). The ``g1`` Mollweide family is a resolution ladder \u2014\n``g1_mollweide_100m`` (default) to ``g1_mollweide_1000m`` in 100 m steps (ADR\n0009); coarser grains nest exactly in the 100 m cells, and ``GET\n/api/v1/catalog/grids`` lists what is registered.",
           "title": "Active Grid Name",
           "type": "string"
         },
@@ -384,7 +384,7 @@
     },
     "NativeGridAggregation": {
       "additionalProperties": false,
-      "description": "The population product's own pixel lattice (published GHSCI v0's parity\nmode), shown in the UI only under ``methodology: legacy_v0``.",
+      "description": "The population product's own pixel lattice (published GHSCI v0's parity\nmode), shown in the UI only to a project that already uses it.",
       "properties": {
         "method": {
           "const": "raster_pixels",
@@ -900,7 +900,7 @@
     },
     "RegularGridAggregation": {
       "additionalProperties": false,
-      "description": "A uniform metric fishnet, built per project.",
+      "description": "A uniform metric fishnet, built per project; shown in the UI only to a\nproject that already uses it.",
       "properties": {
         "grid_crs": {
           "anyOf": [

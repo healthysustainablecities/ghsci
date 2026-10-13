@@ -331,10 +331,10 @@ class GridDefinition:
 #: the CRS origin), so GHS-POP allocation is an integer block-sum with zero resampling.
 G1_MOLLWEIDE_100M = GridDefinition(crs="ESRI:54009", cell_size_m=100.0)
 
-#: The ``g1`` grain ladder (ADR 0009, discharging ADR 0002's deferred grains).
-#: Same CRS and origin as ``g1_mollweide_100m``, so every coarser cell is an exact
-#: k×k block of 100 m cells (k = 2 / 5 / 10) and of GHS-POP source pixels — the
-#: nesting rule ADR 0002 requires (200/500/1000 m, never 250/300).
+#: The ``g1`` grain ladder (ADR 0009, discharging ADR 0002's deferred grains; every
+#: 100 m step since its 2026-10 addendum). Same CRS and origin as ``g1_mollweide_100m``,
+#: so every coarser cell is an exact k×k block of 100 m cells (k = 2 … 10) and of
+#: GHS-POP source pixels — the nesting rule ADR 0002 requires (never 250 m).
 G1_MOLLWEIDE_200M = GridDefinition(crs="ESRI:54009", cell_size_m=200.0)
 G1_MOLLWEIDE_500M = GridDefinition(crs="ESRI:54009", cell_size_m=500.0)
 G1_MOLLWEIDE_1000M = GridDefinition(crs="ESRI:54009", cell_size_m=1000.0)
@@ -344,6 +344,12 @@ _REGISTRY: dict[str, GridDefinition] = {
     "g1_mollweide_200m": G1_MOLLWEIDE_200M,
     "g1_mollweide_500m": G1_MOLLWEIDE_500M,
     "g1_mollweide_1000m": G1_MOLLWEIDE_1000M,
+    **{
+        f"g1_mollweide_{size}m": GridDefinition(
+            crs="ESRI:54009", cell_size_m=float(size)
+        )
+        for size in (300, 400, 600, 700, 800, 900)
+    },
 }
 
 
