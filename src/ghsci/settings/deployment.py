@@ -925,7 +925,8 @@ class ReportingSettings(BaseModel):
     or ``GHSCI_REPORTING__BASEMAP=null``."""
     basemap_timeout_s: int = 30
     """Seconds to wait for each imagery request before the report goes ahead
-    without a basemap."""
+    without a basemap; a connection not made within 5 s gives up sooner, and
+    after one failure the report's other maps don't try again."""
     fonts_dir: Path | None = None
     """A directory of fonts the reports use beside the shipped ones: the
     Chinese and Japanese ones (Noto Sans SC / TC / JP), which

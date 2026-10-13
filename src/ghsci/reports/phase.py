@@ -7,7 +7,8 @@ indicator phase, against the current data generation:
    report reads exactly what the map and the results pages show;
 2. the context is built from it (``build.build_context``), the maps' imagery
    frozen once per generation and window (``basemap.freeze``, cached beside the
-   PDFs; a failed fetch draws the maps on white);
+   PDFs; a failed fetch draws the maps on white, and the run's other windows
+   don't try the source again);
 3. one task per language renders a PDF in a subprocess
    (``render.render_in_subprocess``), named by its inputs
    (``reports/<generation>/spatial.<language>.<revision>.pdf``; an unchanged
@@ -117,6 +118,7 @@ class ReportPhase:
             else []
         )
         self._imagery_cache: dict[str, ReportBasemap | None] = {}
+        self._imagery_unavailable = False
 
     # --- planning ---------------------------------------------------------
 
@@ -297,6 +299,8 @@ class ReportPhase:
             frozen: ReportBasemap | None = ReportBasemap(
                 jpeg=image.read_bytes(), attribution=source.attribution
             )
+        elif self._imagery_unavailable:
+            frozen = None  # it failed for another window: don't wait for it again
         else:
             started = time.perf_counter()
             try:
@@ -314,8 +318,10 @@ class ReportPhase:
                     extra={
                         "event": "report_basemap_unavailable",
                         "component": "reports",
+                        "duration_ms": round((time.perf_counter() - started) * 1000),
                     },
                 )
+                self._imagery_unavailable = True
                 frozen = None
             else:
                 directory.mkdir(parents=True, exist_ok=True)
