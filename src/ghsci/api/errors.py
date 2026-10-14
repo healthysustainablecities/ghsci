@@ -491,6 +491,48 @@ class UploadRejectedError(ProblemError):
     problem_title = "Upload rejected"
 
 
+class GtfsNoStudyArea(ProblemError):
+    """Timetables are found for the study area, and the project has none yet."""
+
+    http_status = 409
+    problem_code = "gtfs_no_study_area"
+    problem_title = "Set the study area first"
+    problem_detail = "Timetables are found for the study area. Set it under Region."
+
+
+class GtfsCatalogueUnavailable(ProblemError):
+    """The Mobility Database catalogue could not be read, and no copy is cached."""
+
+    http_status = 503
+    problem_code = "gtfs_catalogue_unavailable"
+    problem_title = "The timetable catalogue cannot be reached"
+    problem_detail = "Try again in a few minutes."
+
+    def problem_headers(self) -> dict[str, str] | None:
+        return {"Retry-After": "60"}
+
+
+class GtfsFeedUnreadable(ProblemError):
+    """A feed's zip could not be fetched or read for its check."""
+
+    http_status = 422
+    problem_code = "gtfs_feed_unreadable"
+    problem_title = "This timetable could not be read"
+    problem_detail = "Its file could not be downloaded, or it is not a GTFS zip."
+
+
+class GtfsBusy(ProblemError):
+    """Every check slot is taken; the caller retries shortly."""
+
+    http_status = 503
+    problem_code = "gtfs_busy"
+    problem_title = "Many timetables are being checked"
+    problem_detail = "Try again in a moment."
+
+    def problem_headers(self) -> dict[str, str] | None:
+        return {"Retry-After": "2"}
+
+
 class PayloadTooLargeError(ProblemError):
     """An upload exceeded its profile's ``max_size_bytes`` (enforced mid-stream,
     not from a spoofable ``Content-Length``). Maps to RFC 9457 413."""

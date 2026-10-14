@@ -1021,17 +1021,11 @@ def test_accessibility_feature_types_registered_when_osm_configured(
 
 
 @pytest.mark.integration
-def test_gtfs_rejects_divergent_representative_date_across_feeds(
+def test_gtfs_feeds_with_different_days_keep_their_own(
     project_backend: tuple[Any, Any, ProjectId, ConfigSnapshotId], tmp_path: Path
 ) -> None:
-    """M10.7 review C2: when multiple GTFS feeds carry different
-    representative_date values, the resolver must raise rather than
-    silently using the first entry's date. Silently dropping per-feed
-    dates produces subtly wrong headway statistics for multi-operator
-    cities (Hong Kong, London) — exactly the failure mode the
-    'fail loud rather than silently' architecture posture targets."""
-    from ghsci.orchestration.resolver import UnresolvableConfigError
-
+    """Timetables that share no week are each measured on their own days: the
+    second feed's date is neither dropped nor replaced by the first's."""
     _backend, pb, _pid, _snap = project_backend
     raster = tmp_path / "ras.tif"
     _make_synthetic_cog(raster)
@@ -1066,12 +1060,17 @@ def test_gtfs_rejects_divergent_representative_date_across_feeds(
         osm=make_osm_source(params={"source_path": str(pbf)}),
         gtfs=[
             _gtfs_entry(feed_a, "20240515"),
-            _gtfs_entry(feed_b, "20240601"),  # divergent
+            _gtfs_entry(feed_b, "20240603"),
         ],
     )
-    with pytest.raises(UnresolvableConfigError, match="representative_date") as caught:
-        resolve_apply_args(cfg, pb)
-    assert caught.value.context["error_code"] == "gtfs_service_day_invalid"
+    gtfs_params = resolve_apply_args(cfg, pb).params_by_role["gtfs"]
+    feed_a_path, feed_b_path = gtfs_params["feed_paths"]
+    assert "representative_date" not in gtfs_params
+    assert "auto_days_year" not in gtfs_params
+    assert gtfs_params["feed_dates"] == {
+        feed_a_path: {"representative_date": "20240515", "date_range": None},
+        feed_b_path: {"representative_date": "20240603", "date_range": None},
+    }
 
 
 @pytest.mark.integration
@@ -1090,15 +1089,12 @@ def test_antimeridian_bbox_rejected_at_config_construction() -> None:
 
 
 @pytest.mark.integration
-def test_gtfs_rejects_entry_with_omitted_representative_date(
+def test_a_gtfs_entry_without_days_gets_them_picked(
     project_backend: tuple[Any, Any, ProjectId, ConfigSnapshotId], tmp_path: Path
 ) -> None:
-    """Round-2 C2: a non-first GTFS entry that omits the
-    representative_date key must raise — silently inheriting the
-    first entry's date was ambiguous and could mask operator
-    mistakes."""
-    from ghsci.orchestration.resolver import UnresolvableConfigError
-
+    """An entry that states no days does not inherit the first entry's: its days
+    are picked from its timetable around the target year, and the entry that
+    states its days keeps them."""
     _backend, pb, _pid, _snap = project_backend
     raster = tmp_path / "ras.tif"
     _make_synthetic_cog(raster)
@@ -1140,14 +1136,17 @@ def test_gtfs_rejects_entry_with_omitted_representative_date(
                     license="CC-BY-4.0",
                     citations=["x"],
                 ),
-                # Entry #2 omits representative_date — must raise.
                 params={"source_path": str(feed_b)},
             ),
         ],
     )
-    with pytest.raises(UnresolvableConfigError, match="representative_date") as caught:
-        resolve_apply_args(cfg, pb)
-    assert caught.value.context["error_code"] == "gtfs_service_day_invalid"
+    gtfs_params = resolve_apply_args(cfg, pb).params_by_role["gtfs"]
+    feed_a_path, _feed_b_path = gtfs_params["feed_paths"]
+    assert "representative_date" not in gtfs_params
+    assert gtfs_params["feed_dates"] == {
+        feed_a_path: {"representative_date": "20240515", "date_range": None}
+    }
+    assert gtfs_params["auto_days_year"] == cfg.target_year
 
 
 @pytest.mark.integration

@@ -21,14 +21,20 @@ deliberately — do not route it through here without changing its behaviour.
 
 from __future__ import annotations
 
+import io
+import ipaddress
+import socket
 import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import uuid4
+
+if TYPE_CHECKING:
+    import httpx
 
 from ghsci.indicators._abort import raise_if_aborted
 from ghsci.performance import current_task_performance
@@ -126,6 +132,140 @@ class DownloadTooLarge(RuntimeError):
         super().__init__(f"{label} refused: larger than {max_bytes // 2**20:,} MB")
 
 
+class PublicFetchRefused(RuntimeError):
+    """A URL that is not an https address on the public internet."""
+
+
+_PUBLIC_PORT = 443
+_PUBLIC_MAX_REDIRECTS = 5
+
+
+def _resolve(host: str) -> list[str]:
+    return [
+        str(info[4][0])
+        for info in socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
+    ]
+
+
+def _is_public(address: str) -> bool:
+    ip = ipaddress.ip_address(address.split("%", 1)[0])
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    return ip.is_global and not ip.is_multicast
+
+
+def _pinned(url: httpx.URL) -> tuple[httpx.URL, str]:
+    """``url`` with its host replaced by an address that host resolves to, when
+    every address it resolves to is public; and the host name itself."""
+    if url.scheme != "https" or url.userinfo or (url.port or 443) != _PUBLIC_PORT:
+        raise PublicFetchRefused("only https addresses on port 443 can be fetched")
+    host = url.host
+    try:
+        addresses = _resolve(host)
+    except OSError as exc:
+        raise PublicFetchRefused(f"{host} does not resolve") from exc
+    if not addresses or not all(_is_public(a) for a in addresses):
+        raise PublicFetchRefused(f"{host} is not a public internet address")
+    return url.copy_with(host=addresses[0]), host
+
+
+@contextmanager
+def open_public(
+    url: str,
+    *,
+    timeout_s: float,
+    transport: Any = None,
+    headers: dict[str, str] | None = None,
+    max_redirects: int = _PUBLIC_MAX_REDIRECTS,
+) -> Iterator[httpx.Response]:
+    """Stream a GET of ``url`` from the public internet only (SSRF guard).
+
+    Every hop must be https on port 443 to a host whose every address is
+    public. The request goes to the address that was checked, so a second DNS
+    answer cannot swap in a private one; ``Host`` and ``sni_hostname`` keep the
+    name, so TLS still verifies the certificate against it. Redirects are
+    followed by hand, each re-checked, and ``headers`` reach the first host only.
+    """
+    import httpx
+
+    current = httpx.URL(url)
+    origin = current.host
+    timeout = httpx.Timeout(timeout_s, connect=10.0)
+    with httpx.Client(
+        transport=transport, follow_redirects=False, timeout=timeout, trust_env=False
+    ) as client:
+        for _ in range(max_redirects + 1):
+            target, host = _pinned(current)
+            sent = dict(headers or {}) if host == origin else {}
+            sent["Host"] = current.netloc.decode("ascii")
+            with client.stream(
+                "GET", target, headers=sent, extensions={"sni_hostname": host}
+            ) as response:
+                if not response.is_redirect:
+                    yield response
+                    return
+                current = current.join(response.headers["location"])
+    raise PublicFetchRefused(f"more than {max_redirects} redirects")
+
+
+class RangeFile(io.RawIOBase):
+    """A remote file read with HTTP ``Range`` requests through
+    :func:`open_public`: seekable, so ``zipfile`` can read the members it needs
+    from a large zip without downloading the rest. Sequential reads double their
+    span up to 4 MiB, so streaming one member does not cost a request per block."""
+
+    def __init__(
+        self, url: str, *, timeout_s: float = 30.0, transport: Any = None
+    ) -> None:
+        self._url, self._timeout_s, self._transport = url, timeout_s, transport
+        self._pos = 0
+        self._span = 2**16
+        self._buf_start, self._buf = 0, b""
+        self.size = self._get(0, 0)
+
+    def _get(self, start: int, end: int) -> int:
+        with open_public(
+            self._url,
+            timeout_s=self._timeout_s,
+            transport=self._transport,
+            headers={"Range": f"bytes={start}-{end}"},
+        ) as response:
+            if response.status_code != 206:
+                raise PublicFetchRefused("the server does not answer range requests")
+            self._buf_start, self._buf = start, response.read()
+            self.headers = response.headers
+            return int(response.headers["content-range"].rsplit("/", 1)[1])
+
+    def readable(self) -> bool:
+        return True
+
+    def seekable(self) -> bool:
+        return True
+
+    def tell(self) -> int:
+        return self._pos
+
+    def seek(self, offset: int, whence: int = io.SEEK_SET) -> int:
+        base = {io.SEEK_SET: 0, io.SEEK_CUR: self._pos, io.SEEK_END: self.size}
+        self._pos = base[whence] + offset
+        return self._pos
+
+    def readinto(self, buffer: Any) -> int:
+        if self._pos >= self.size or not len(buffer):
+            return 0
+        offset = self._pos - self._buf_start
+        if not 0 <= offset < len(self._buf):
+            sequential = self._pos == self._buf_start + len(self._buf)
+            self._span = min(self._span * 2, 2**22) if sequential else 2**16
+            end = min(self._pos + max(self._span, len(buffer)), self.size) - 1
+            self._get(self._pos, end)
+            offset = 0
+        data = self._buf[offset : offset + len(buffer)]
+        buffer[: len(data)] = data
+        self._pos += len(data)
+        return len(data)
+
+
 def download_to_file(
     url: str,
     dest: Path,
@@ -135,6 +275,7 @@ def download_to_file(
     headers: dict[str, str] | None = None,
     label: str = "source fetch",
     max_bytes: int | None = None,
+    public_only: bool = False,
 ) -> None:
     """Stream ``url`` to ``dest`` via :func:`atomic_write` (``.part`` temp then
     atomic rename). A non-200 raises ``RuntimeError`` with the URL.
@@ -142,7 +283,9 @@ def download_to_file(
     ``headers`` are sent to ``url``'s host only: a redirect elsewhere drops them
     (httpx itself strips only ``Authorization``, so an ``apikey`` header would
     follow a redirect to any host). ``max_bytes`` caps the body; a larger one
-    raises ``DownloadTooLarge`` and lands nothing.
+    raises ``DownloadTooLarge`` and lands nothing. ``public_only`` fetches
+    through :func:`open_public` (https on the public internet only), for URLs
+    a provider's catalogue or a user supplies.
 
     ``transport`` is an injection seam for tests (an ``httpx.MockTransport``);
     production passes ``None`` and gets an ``httpx.HTTPTransport(retries=3)``."""
@@ -168,7 +311,14 @@ def download_to_file(
     if transport is None:
         transport = httpx.HTTPTransport(retries=3)
 
-    def _write(part: Path) -> None:
+    @contextmanager
+    def _stream() -> Iterator[Any]:
+        if public_only:
+            with open_public(
+                url, timeout_s=timeout_s, transport=transport, headers=headers
+            ) as response:
+                yield response
+            return
         with (
             httpx.Client(
                 transport=transport,
@@ -178,6 +328,10 @@ def download_to_file(
             ) as client,
             client.stream("GET", url, headers=headers) as response,
         ):
+            yield response
+
+    def _write(part: Path) -> None:
+        with _stream() as response:
             if response.status_code != 200:
                 raise DownloadHTTPError(
                     f"{label} failed: HTTP {response.status_code} for {url}",

@@ -332,6 +332,30 @@ def test_gtfs_fetch_entry_wires_fetch_feeds(
     assert "GtfsLoader" in [c.__name__ for c in args.loader_classes]
 
 
+@pytest.mark.parametrize(
+    ("provider", "expected"), [("mobilitydatabase", None), ("transitland", "k")]
+)
+def test_the_transitland_key_reaches_only_a_transitland_fetch(
+    project_backend: Any, tmp_path: Path, provider: str, expected: str | None
+) -> None:
+    source = _fetch_gtfs_source()
+    source = source.model_copy(
+        update={
+            "params": {
+                **source.params,
+                "fetch": {"provider": provider, "feed_id": "f-x"},
+            }
+        }
+    )
+    cfg = make_project_config(
+        osm=make_osm_source(), population=_uploaded_pop(), gtfs=[source]
+    )
+    args = resolve_apply_args(
+        cfg, project_backend, gtfs_cache_dir=tmp_path, transitland_api_key="k"
+    )
+    assert args.params_by_role["gtfs"].get("transitland_api_key") == expected
+
+
 def test_gtfs_fetch_entry_without_cache_dir_is_a_wiring_error(
     project_backend: Any,
 ) -> None:

@@ -201,9 +201,6 @@
 	"gtfs_operator": "Operador",
 	"gtfs_preflight_failed": "La comprobación previa del GTFS ha fallado.",
 	"gtfs_preflight_summary": "{trips} viajes · {stops} paradas con servicio en el área",
-	"gtfs_provider": "Directorio de feeds",
-	"gtfs_provider_mobilitydatabase": "Mobility Database (no necesita clave)",
-	"gtfs_provider_transitland": "Transitland (necesita una clave de API)",
 	"gtfs_region_first": "Define primero tu {region}.",
 	"gtfs_region_unreadable": "No se ha podido leer tu {region}. Revísala en los ajustes de Región.",
 	"gtfs_rejected": [

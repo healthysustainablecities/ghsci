@@ -166,7 +166,6 @@ ROUTE_POLICIES: Final[tuple[tuple[str, str, RoutePolicy], ...]] = (
     ("GET", "/api/v1/catalog/enums", RoutePolicy.AUTHENTICATED),
     ("GET", "/api/v1/catalog/grids", RoutePolicy.AUTHENTICATED),
     ("GET", "/api/v1/catalog/languages", RoutePolicy.AUTHENTICATED),
-    ("GET", "/api/v1/catalog/gtfs-feeds", RoutePolicy.AUTHENTICATED),
     ("GET", "/api/v1/catalog/loaders", RoutePolicy.AUTHENTICATED),
     ("GET", "/api/v1/catalog/metrics", RoutePolicy.AUTHENTICATED),
     ("GET", "/api/v1/catalog/presets", RoutePolicy.AUTHENTICATED),
@@ -237,6 +236,19 @@ ROUTE_POLICIES: Final[tuple[tuple[str, str, RoutePolicy], ...]] = (
         RoutePolicy.PROJECT_READ,
     ),
     ("GET", "/api/v1/projects/{project_id}/region", RoutePolicy.PROJECT_READ),
+    ("GET", "/api/v1/projects/{project_id}/gtfs/candidates", RoutePolicy.PROJECT_READ),
+    ("GET", "/api/v1/projects/{project_id}/gtfs/days", RoutePolicy.PROJECT_READ),
+    ("POST", "/api/v1/projects/{project_id}/gtfs/downloads", RoutePolicy.PROJECT_WRITE),
+    (
+        "GET",
+        "/api/v1/projects/{project_id}/gtfs/downloads/{download_id}",
+        RoutePolicy.PROJECT_READ,
+    ),
+    (
+        "GET",
+        "/api/v1/projects/{project_id}/gtfs/feeds/mobilitydatabase/{feed_id}",
+        RoutePolicy.PROJECT_READ,
+    ),
     (
         "GET",
         "/api/v1/projects/{project_id}/reports/{report_run_id}",

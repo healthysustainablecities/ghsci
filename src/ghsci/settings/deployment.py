@@ -693,6 +693,14 @@ class CacheSettings(BaseModel):
     entries is about 60–230 MB, and at most ~1.4 GB if every entry were a
     metro's largest overview tile. 256 thrashed once each indicator had tiles
     of its own (a city view is ~16 tiles x ~20 indicators)."""
+    gtfs_check: CacheNamespacePolicy = CacheNamespacePolicy(
+        backend="file",
+        ttl_s=21_600,  # the catalogue's hosted copies refresh about daily
+        threshold=4096,
+    )
+    """Per-feed facts for a study area (stops inside it, dates, modes): one
+    entry per feed and area, so a settings page reopened the same day reads
+    no zip again."""
     default: CacheNamespacePolicy = CacheNamespacePolicy(backend="memory", ttl_s=3_600)
     """Fallback policy for any namespace without an explicit entry."""
 
@@ -701,6 +709,7 @@ class CacheSettings(BaseModel):
             "geocoding": self.geocoding,
             "region_preview": self.region_preview,
             "map_tiles": self.map_tiles,
+            "gtfs_check": self.gtfs_check,
         }.get(namespace, self.default)
 
     def dir_for(self, namespace: str) -> Path:
@@ -713,15 +722,18 @@ class CacheSettings(BaseModel):
 class GtfsSettings(BaseModel):
     """Public-transport (GTFS) service-fetch settings.
 
-    The keyless Mobility Database provider needs nothing here; Transitland
-    discovery + download require a (free) API key. Set via
-    ``GHSCI_GTFS__TRANSITLAND_API_KEY``; absent ⇒ the Transitland provider is
-    unavailable and the discovery endpoint returns a clear "configure a key"
-    response (Mobility Database still works)."""
+    The keyless Mobility Database provider needs nothing here. Discovery no
+    longer offers Transitland, but projects that already fetch a Transitland
+    feed still download it with this key (``GHSCI_GTFS__TRANSITLAND_API_KEY``)."""
 
     model_config = ConfigDict(extra="forbid")
 
-    transitland_api_key: str | None = None
+    transitland_api_key: TransportableSecret | None = None
+
+    def transitland_key(self) -> str | None:
+        """The key's value, for the one request that sends it."""
+        key = self.transitland_api_key
+        return key.get_secret_value() if key is not None else None
 
 
 class AuthSettings(BaseModel):

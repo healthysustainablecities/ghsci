@@ -103,7 +103,13 @@ def translate(
 def english() -> dict[str, str]:
     """Every key a catalogue may translate, with its English text."""
     from ghsci.api.auth_errors import AuthRequiredProblem, RateLimitedProblem
-    from ghsci.api.errors import PayloadTooLargeError
+    from ghsci.api.errors import (
+        GtfsBusy,
+        GtfsCatalogueUnavailable,
+        GtfsFeedUnreadable,
+        GtfsNoStudyArea,
+        PayloadTooLargeError,
+    )
     from ghsci.api.layer_registry import LAYER_REGISTRY
     from ghsci.indicators._metric_labels import (
         BASIS_NOTES,
@@ -126,7 +132,15 @@ def english() -> dict[str, str]:
         {f"layer.{slug}": style.name for slug, style in LAYER_REGISTRY.items()}
     )
     # The errors a reader is shown in their language; the rest stay English.
-    for error in (AuthRequiredProblem, RateLimitedProblem, PayloadTooLargeError):
+    for error in (
+        AuthRequiredProblem,
+        RateLimitedProblem,
+        PayloadTooLargeError,
+        GtfsNoStudyArea,
+        GtfsCatalogueUnavailable,
+        GtfsFeedUnreadable,
+        GtfsBusy,
+    ):
         words[f"error.{error.problem_code}.title"] = error.problem_title
         if error.problem_detail is not None:
             words[f"error.{error.problem_code}.detail"] = error.problem_detail
