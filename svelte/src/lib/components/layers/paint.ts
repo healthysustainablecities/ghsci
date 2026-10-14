@@ -229,70 +229,32 @@ export function linePaint(
  *  reads as "no data", not zero. */
 export const NO_DATA_COLOR = 'rgba(15,23,42,0.06)';
 
-/** Where a feature's choropleth value comes from.
- *
- *  `property` — baked into the feature, the input-layer case: the tile or GeoJSON
- *  carries the observation as an attribute.
- *
- *  `state` — attached at runtime via `map.setFeatureState`, the indicator-results
- *  case: geometry ships once as immutable tiles and the selected metric's values
- *  are joined onto it per feature, so switching metric never refetches or re-tiles
- *  geometry. A bare string is shorthand for `property`, so existing callers and
- *  their emitted expressions are unchanged. */
-export type ValueRef =
-	| { kind: 'property'; key: string }
-	| { kind: 'state'; key: string }
-	/** No faithful value exists for the features actually on screen, so paint
-	 *  every one of them as no-data. Used when the rendered features are
-	 *  aggregate BLOCKS while the only values available are per-CELL: below a
-	 *  pyramid layer's `native_min_zoom` a block carries one arbitrary member's
-	 *  id (`min(id)`, kept so hover resolves), so a feature-state choropleth
-	 *  would colour the whole block with one cell's value. That is not a coarse
-	 *  reading of the data, it is a different claim about it. */
-	| { kind: 'none' };
+/** The value to classify: the feature's own attribute — baked into the tile or
+ *  GeoJSON, or written by the dynamic tile route under the same name. */
+export const valueOf = (key: string): ExpressionSpecification =>
+	['to-number', ['get', key]] as unknown as ExpressionSpecification;
 
-const asValueRef = (ref: string | ValueRef): ValueRef =>
-	typeof ref === 'string' ? { kind: 'property', key: ref } : ref;
-
-/** The value to classify. */
-export const valueOf = (ref: ValueRef): ExpressionSpecification => {
-	if (ref.kind === 'none') return 0 as unknown as ExpressionSpecification;
-	return (ref.kind === 'property'
-		? ['to-number', ['get', ref.key]]
-		: ['to-number', ['feature-state', ref.key]]) as unknown as ExpressionSpecification;
-};
-
-/** Whether the feature HAS a value at all — the no-data test.
- *
- *  There is no `has` for feature-state; an unset key reads as `null`, so compare
- *  against it directly. This must be tested BEFORE any numeric branch, because
- *  `['to-number', null]` is 0 and a no-data feature would otherwise paint as zero. */
-export const presentOf = (ref: ValueRef): ExpressionSpecification => {
-	if (ref.kind === 'none') return false as unknown as ExpressionSpecification;
-	return (ref.kind === 'property'
-		? ['has', ref.key]
-		: ['!=', ['feature-state', ref.key], null]) as unknown as ExpressionSpecification;
-};
+/** Whether the feature HAS a value at all — the no-data test. It must be tested
+ *  BEFORE any numeric branch, because `['to-number', null]` is 0 and a no-data
+ *  feature would otherwise paint as zero. */
+export const presentOf = (key: string): ExpressionSpecification =>
+	['has', key] as unknown as ExpressionSpecification;
 
 /** The value a hover over `feature` reports, or null for "nothing painted here".
  *
- *  It reads the same place `valueOf` paints from — the tile property for a baked
- *  metric, feature-state otherwise — so the tooltip can never disagree with the
- *  colour under the cursor. Null also covers what the paint does not claim: an
- *  aggregate block (it carries one member's id, so a per-cell value would be
- *  presented as the block's) and values below `hideBelowValue`. */
+ *  It reads the attribute `valueOf` paints from, so the tooltip can never
+ *  disagree with the colour under the cursor. Null also covers what the paint
+ *  does not claim: an aggregate block and values below `hideBelowValue`. */
 export function hoverValue(
-	feature: { properties?: unknown; state?: unknown } | undefined,
-	ref: ValueRef,
+	feature: { properties?: unknown } | undefined,
+	key: string,
 	{
 		aggregate = false,
 		hideBelowValue = null
 	}: { aggregate?: boolean; hideBelowValue?: number | null } = {}
 ): number | null {
-	if (!feature || aggregate || ref.kind === 'none') return null;
-	const bag = (ref.kind === 'property' ? feature.properties : feature.state) as
-		Record<string, unknown> | null | undefined;
-	const raw = bag?.[ref.key];
+	if (!feature || aggregate) return null;
+	const raw = (feature.properties as Record<string, unknown> | null | undefined)?.[key];
 	if (typeof raw !== 'number' || !Number.isFinite(raw)) return null;
 	return hideBelowValue != null && raw < hideBelowValue ? null : raw;
 }
@@ -303,20 +265,21 @@ export function hoverValue(
  *  data". A degenerate (no-break) scale collapses the `step` to its single colour.
  *  Used for BOTH `fill-color` and `circle-color` so the two transports paint
  *  byte-identical colours from one source. */
-function choroplethColorExpr(
-	attribute: string | ValueRef,
-	scale: ChoroplethScale
-): ExpressionSpecification {
-	const ref = asValueRef(attribute);
+function choroplethColorExpr(attribute: string, scale: ChoroplethScale): ExpressionSpecification {
 	let colorExpr: ExpressionSpecification | string;
 	if (scale.breaks.length === 0) {
 		colorExpr = scale.colors[0];
 	} else {
-		const step: unknown[] = ['step', valueOf(ref), scale.colors[0]];
+		const step: unknown[] = ['step', valueOf(attribute), scale.colors[0]];
 		scale.breaks.forEach((b, i) => step.push(b, scale.colors[i + 1]));
 		colorExpr = step as ExpressionSpecification;
 	}
-	return ['case', presentOf(ref), colorExpr, NO_DATA_COLOR] as unknown as ExpressionSpecification;
+	return [
+		'case',
+		presentOf(attribute),
+		colorExpr,
+		NO_DATA_COLOR
+	] as unknown as ExpressionSpecification;
 }
 
 /** Paint for a choropleth fill layer: a `step` over the attribute value (with a
@@ -326,7 +289,7 @@ function choroplethColorExpr(
  *  mesh that hides the ramp; a faint seam just separates neighbours.
  *  Hover brightens the fill + accents the seam, like the flat fill. */
 export function choroplethFillPaint(
-	attribute: string | ValueRef,
+	attribute: string,
 	scale: ChoroplethScale,
 	opacity: number,
 	zoomScaling = true,

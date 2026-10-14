@@ -8,9 +8,14 @@ id, averaged values, the union of the members), a native stage from
 differ: they come from this script, not a project database, so the fixture
 needs no pipeline run.
 
-The sidecar JSON written next to the archive is the only place the tests read
+A second archive, ``grid_cell_dynamic.pmtiles``, stands in for the dynamic
+tile route (``?indicator=``): the same cells and blocks, carrying every grid
+metric the fixture serves, including one the baked archive lacks. The e2e
+fixture answers ``.mvt`` requests from it.
+
+The sidecar JSON written next to the archives is the only place the tests read
 its constants from. CI never runs this: tippecanoe output is not
-byte-reproducible, so the two files are regenerated and committed together.
+byte-reproducible, so the three files are regenerated and committed together.
 
 Usage: python scripts/make_grid_pmtiles_fixture.py [--side N] [--cell-m M] [--out DIR]
 """
@@ -47,6 +52,8 @@ BAKED = {
     "access_to_fresh_food": lambda i, n: 10.0 * (i + 1),
     "access_to_public_transport": lambda i, n: 10.0 * (n - i),
 }
+DYNAMIC = {**BAKED, "access_to_healthcare": lambda i, n: 25.0 * (i + 1)}
+"""What the dynamic route serves: the baked metrics and one the archive lacks."""
 OUT = Path(__file__).resolve().parents[1] / "svelte/tests/e2e/deterministic/fixtures"
 
 
@@ -72,13 +79,13 @@ def cells(side: int, cell_m: float) -> list[dict]:
                         y0 + (row + 1) * cell_m,
                     ),
                     "population_total": 100.0 * (i + 1),
-                    **{slug: value(i, n) for slug, value in BAKED.items()},
+                    **{slug: value(i, n) for slug, value in DYNAMIC.items()},
                 }
             )
     return out
 
 
-def overview(members: list[dict], block: float) -> list[dict]:
+def overview(members: list[dict], block: float, slugs: list[str]) -> list[dict]:
     """One feature per block, as `_export_overview_level` aggregates them."""
     groups: dict[tuple[int, int], list[dict]] = defaultdict(list)
     for cell in members:
@@ -97,21 +104,58 @@ def overview(members: list[dict], block: float) -> list[dict]:
                 "geometry": merged,
                 **{
                     key: sum(cell[key] for cell in group) / len(group)
-                    for key in ("population_total", *BAKED)
+                    for key in ("population_total", *slugs)
                 },
             }
         )
     return out
 
 
-def write_stage(features: list[dict], path: Path) -> None:
-    keys = ["id", "population_total", *BAKED]
+def write_stage(features: list[dict], path: Path, slugs: list[str]) -> None:
+    keys = ["id", "population_total", *slugs]
     frame = gpd.GeoDataFrame(
         [{key: feature[key] for key in keys} for feature in features],
         geometry=[feature["geometry"] for feature in features],
         crs=3857,
     ).to_crs(4326)
     frame.to_file(path, driver="FlatGeobuf")
+
+
+def build(
+    grid: list[dict], slugs: list[str], archive: Path, tippecanoe: str, tile_join: str
+) -> None:
+    """One archive the way the server bakes one: a stage per overview zoom and
+    the native stage, tile-joined coarsest first."""
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp)
+        native = (work / "native.fgb", work / "native.pmtiles")
+        write_stage(grid, native[0], slugs)
+        stages = [(native, (PYRAMID_NATIVE_Z, SPEC.maxzoom))]
+        overviews = []
+        for zoom in range(PYRAMID_NATIVE_Z - 1, SPEC.minzoom - 1, -1):
+            stage = (work / f"z{zoom}.fgb", work / f"z{zoom}.pmtiles")
+            write_stage(overview(grid, pyramid_block_m(zoom), slugs), stage[0], slugs)
+            overviews.append(stage)
+            stages.append((stage, (zoom, zoom)))
+        for (source, part), zoom_range in stages:
+            _run_build_tool(
+                _tippecanoe_command(
+                    executable=tippecanoe,
+                    source=source,
+                    output=part,
+                    spec=SPEC,
+                    zoom_range=zoom_range,
+                ),
+                timeout_s=120,
+                label=f"fixture {part.name}",
+            )
+        parts = [part for _, part in reversed(overviews)] + [native[1]]
+        _run_build_tool(
+            [tile_join, "--force", "--no-tile-size-limit", f"--output={archive}"]
+            + [str(part) for part in parts],
+            timeout_s=120,
+            label="fixture tile-join",
+        )
 
 
 def main() -> None:
@@ -130,37 +174,15 @@ def main() -> None:
 
     grid = cells(args.side, args.cell_m)
     args.out.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory() as tmp:
-        work = Path(tmp)
-        native = (work / "native.fgb", work / "native.pmtiles")
-        write_stage(grid, native[0])
-        stages = [(native, (PYRAMID_NATIVE_Z, SPEC.maxzoom))]
-        overviews = []
-        for zoom in range(PYRAMID_NATIVE_Z - 1, SPEC.minzoom - 1, -1):
-            stage = (work / f"z{zoom}.fgb", work / f"z{zoom}.pmtiles")
-            write_stage(overview(grid, pyramid_block_m(zoom)), stage[0])
-            overviews.append(stage)
-            stages.append((stage, (zoom, zoom)))
-        for (source, part), zoom_range in stages:
-            _run_build_tool(
-                _tippecanoe_command(
-                    executable=tippecanoe,
-                    source=source,
-                    output=part,
-                    spec=SPEC,
-                    zoom_range=zoom_range,
-                ),
-                timeout_s=120,
-                label=f"fixture {part.name}",
-            )
-        parts = [part for _, part in reversed(overviews)] + [native[1]]
-        archive = args.out / f"{SPEC.type_slug}.pmtiles"
-        _run_build_tool(
-            [tile_join, "--force", "--no-tile-size-limit", f"--output={archive}"]
-            + [str(part) for part in parts],
-            timeout_s=120,
-            label="fixture tile-join",
-        )
+    archive = args.out / f"{SPEC.type_slug}.pmtiles"
+    build(grid, list(BAKED), archive, tippecanoe, tile_join)
+    build(
+        grid,
+        list(DYNAMIC),
+        args.out / f"{SPEC.type_slug}_dynamic.pmtiles",
+        tippecanoe,
+        tile_join,
+    )
 
     to_lnglat = Transformer.from_crs(3857, 4326, always_xy=True)
     west, south = to_lnglat.transform(*grid[0]["geometry"].bounds[:2])
@@ -170,6 +192,7 @@ def main() -> None:
         "bbox": [west, south, east, north],
         "native_min_zoom": PYRAMID_NATIVE_Z,
         "baked": list(BAKED),
+        "dynamic": list(DYNAMIC),
         "cells": [
             {
                 "id": cell["id"],
@@ -181,7 +204,7 @@ def main() -> None:
                     )
                 ),
                 "population_total": cell["population_total"],
-                "values": {slug: cell[slug] for slug in BAKED},
+                "values": {slug: cell[slug] for slug in DYNAMIC},
             }
             for cell in grid
         ],
@@ -189,7 +212,9 @@ def main() -> None:
     (args.out / f"{SPEC.type_slug}.json").write_text(
         json.dumps(sidecar, indent=2) + "\n"
     )
-    print(f"wrote {archive} ({archive.stat().st_size} B) and its sidecar")
+    print(
+        f"wrote {archive} ({archive.stat().st_size} B), its dynamic twin and the sidecar"
+    )
 
 
 if __name__ == "__main__":

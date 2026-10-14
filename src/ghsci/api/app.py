@@ -329,11 +329,6 @@ def create_app(
     # generation identity the tile cache uses. One entry per (project, grain): a new
     # generation replaces its predecessor, so this is bounded by project count.
     app.state.reporting_scope_cache = {}
-    # (project_id, grain) -> (generation version, sorted ids, uuid16 blob, digest):
-    # the canonical value-array order served by /indicator-results/feature-ids and
-    # referenced by ``?format=arrays`` value payloads. Same invalidation and bound
-    # as reporting_scope_cache (keyed by the built map generation).
-    app.state.reporting_order_cache = {}
     # Reconciliation pass per 12_ORCHESTRATION.md "Failure
     # propagation" + 02_DATABASE_ARCHITECTURE.md "Cross-DB references
     # and transaction policy". Marks runs/tasks left in non-terminal

@@ -1,27 +1,31 @@
 <script lang="ts">
-	// Test stub for ResultsMap — no MapLibre/WebGL. Exposes the few props the
-	// keep-previous/dim behaviour test asserts (the PAINTED metric label and whether it's
-	// dimmed) as data attributes; any other props are accepted + ignored.
-	import type { ValueColumns, ValueSummary } from '#lib/api/valuesTransport.js';
+	// Test stub for ResultsMap — no MapLibre/WebGL. Exposes what the page tests assert
+	// (the PAINTED frame, whether it's dimmed, the frame staged behind it) as data
+	// attributes, and two buttons that stand in for what the real map reports: the
+	// staged tiles are in, or the committed ones cannot be served yet. Any other props
+	// are accepted + ignored.
+	import type { PaintFrame } from '#lib/analysis/resultsController.svelte.js';
 
 	let {
 		pending = false,
 		metricLabel = '',
 		grain = '',
-		columns = null,
+		frame = null,
+		staged = null,
+		onTilesReady,
+		onUnavailable,
 		regionLoading = false,
-		visible = true,
-		paintUnavailable = false,
-		zoomRequest = null
+		visible = true
 	}: {
 		pending?: boolean;
 		metricLabel?: string;
 		grain?: string;
-		columns?: ValueColumns | ValueSummary | null;
+		frame?: PaintFrame | null;
+		staged?: PaintFrame | null;
+		onTilesReady?: (url: string) => void;
+		onUnavailable?: (unavailable: boolean) => void;
 		regionLoading?: boolean;
 		visible?: boolean;
-		paintUnavailable?: boolean;
-		zoomRequest?: { zoom: number } | null;
 	} = $props();
 </script>
 
@@ -30,9 +34,15 @@
 	data-pending={pending ? 'true' : 'false'}
 	data-metric-label={metricLabel}
 	data-grain={grain}
-	data-value-count={columns?.finiteCount ?? 0}
+	data-attribute={frame?.attribute ?? ''}
+	data-tiles={frame?.tiles[0] ?? ''}
+	data-staged-tiles={staged?.tiles[0] ?? ''}
 	data-region-loading={regionLoading ? 'true' : 'false'}
 	data-visible={visible ? 'true' : 'false'}
-	data-paint-unavailable={paintUnavailable ? 'true' : 'false'}
-	data-zoom-request={zoomRequest?.zoom ?? ''}
-></div>
+>
+	<button type="button" onclick={() => staged && onTilesReady?.(staged.tiles[0])}>
+		staged tiles loaded
+	</button>
+	<button type="button" onclick={() => onUnavailable?.(true)}>tiles unavailable</button>
+	<button type="button" onclick={() => onUnavailable?.(false)}>tiles available</button>
+</div>

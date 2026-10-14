@@ -10,6 +10,7 @@
   - `src/ghsci/spatial/grid_pyramid.py`
   - Postgres migration `0019_grid_pyramid.sql`, DuckDB project migration `0016_grid_pyramid.sql`
   - `src/ghsci/api/routes/layers.py`
+  - `svelte/src/lib/components/results/ResultsMapImplementation.svelte`, `sourceSwap.ts`
   - measurement report `ghsci-dynamic-indicator-tiles-measurement-2026-10-13` (owner's reviews folder)
 
 ## Context
@@ -39,7 +40,7 @@ Overview zooms were the obstacle. Below `PYRAMID_NATIVE_Z` a grid tile is drawn 
    - A data-preparation run builds it, so the indicator phase finds it stored. The indicator phase's own call retries a failed build and backfills older projects.
    - A build failure is logged and swallowed. Overview tiles then keep building their blocks per request.
 4. **Overview tiles read the stored blocks** whenever the current grid's pyramid is stored, selecting them by their own geometry against the tile envelope.
-5. **Values ride dynamic tiles** (`?indicator=<result_set_id>`), named by the slug as on the baked archive. The browser therefore paints every grid indicator through one path, `["get", slug]`, and the feature-state join is removed. *(Later steps of this ADR.)*
+5. **Values ride dynamic tiles** (`?indicator=<result_set_id>`), named by the slug as on the baked archive. The browser therefore paints every grid indicator through one path, `["get", slug]`, and the feature-state join is removed, with its `format=arrays` and `/indicator-results/feature-ids` transport. A switch to tiles not yet on screen loads them into a second, invisible source and flips the two once every tile in view is in, so it never paints a blank frame. A result set asked for before its grid's pyramid exists answers 409; the map says "Not on the map yet" and asks again, backing off to a minute.
 
 ## Consequences
 

@@ -1,6 +1,7 @@
 import {
 	ARTIFACT_SCENARIOS,
 	FIXTURE_PROJECT_ID,
+	GRID_FIXTURE,
 	installArtifactFixture,
 	UNBAKED_METRIC
 } from './artifact-fixtures';
@@ -64,7 +65,7 @@ test('the project picker offers the new-project form', async ({ page }) => {
 	);
 });
 
-test('a tile-baked result never downloads whole-city value columns', async ({ page }) => {
+test('a tile-baked result fetches its summary and no dynamic tiles', async ({ page }) => {
 	const requests: string[] = [];
 	await installArtifactFixture(page, ARTIFACT_SCENARIOS.current, requests);
 	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/analysis`);
@@ -73,9 +74,9 @@ test('a tile-baked result never downloads whole-city value columns', async ({ pa
 	await expect(page.getByTestId('results-legend')).toBeVisible();
 
 	const valueRequests = requests.filter((request) => request.includes('/indicator-results/'));
-	expect(valueRequests.some((request) => request.includes('format=summary'))).toBe(true);
-	expect(valueRequests.some((request) => request.includes('format=arrays'))).toBe(false);
-	expect(valueRequests.some((request) => request.includes('/feature-ids'))).toBe(false);
+	expect(valueRequests.length).toBeGreaterThan(0);
+	expect(valueRequests.every((request) => request.includes('format=summary'))).toBe(true);
+	expect(requests.some((request) => request.includes('/tiles/grid_cell/'))).toBe(false);
 });
 
 test('the results map renders on a MapLibre canvas', async ({ page }) => {
@@ -103,8 +104,6 @@ for (const scenario of ['current', 'current_tiles'] as const) {
 
 		// The header and directory, then tile data: distinct byte ranges of ONE archive.
 		await expect.poll(() => ranges.size).toBeGreaterThanOrEqual(2);
-		expect(requests.some((request) => request.includes('format=arrays'))).toBe(false);
-		expect(requests.some((request) => request.includes('/feature-ids'))).toBe(false);
 		expect(requests.some((request) => request.includes('/tiles/grid_cell/'))).toBe(false);
 
 		// At the native zoom the cells are the real ones, and each reports the value
@@ -217,61 +216,110 @@ async function zoomToNativeCells(page: Page): Promise<void> {
 	await zoomBy(page, 'Equal');
 }
 
-test('a metric missing from a tiled grid is shown by its summary alone', async ({ page }) => {
-	const requests: string[] = [];
-	await installArtifactFixture(page, ARTIFACT_SCENARIOS.current_tiles, requests);
+/** The dynamic tile requests for a result set, by zoom. */
+const dynamicZooms = (requests: string[], resultSetId: string) =>
+	requests.flatMap((request) => {
+		const match = /\/tiles\/grid_cell\/(\d+)\/\d+\/\d+\.mvt\?.*indicator=([^&]+)/.exec(request);
+		return match && match[2] === resultSetId ? [Number(match[1])] : [];
+	});
+
+// Both transports: wherever the input grid is drawn from, a metric its archive
+// lacks paints from the dynamic route, over native cells and overview blocks alike.
+for (const scenario of ['current', 'current_tiles'] as const) {
+	test(`an unbaked metric paints at every zoom (${scenario})`, async ({ page }) => {
+		const requests: string[] = [];
+		await preserveDrawing(page);
+		await installArtifactFixture(page, ARTIFACT_SCENARIOS[scenario], requests);
+		await page.goto(`/projects/${FIXTURE_PROJECT_ID}/analysis`);
+		await expect(page.getByTestId('results-legend')).toBeVisible();
+
+		await pickMetric(page, UNBAKED_METRIC.name);
+		await expect(page.getByTestId('results-legend').getByText(UNBAKED_METRIC.name)).toBeVisible();
+		const unbaked = requests.filter((request) => request.includes(UNBAKED_METRIC.resultSetId));
+		expect(
+			unbaked
+				.filter((request) => request.includes('/indicator-results/'))
+				.every((request) => request.includes('format=summary'))
+		).toBe(true);
+		await expect(page.getByTestId('map-blocked')).toHaveCount(0);
+
+		// At native zoom every cell reports the dynamic tile's value for it, which the
+		// archive does not carry: 25(i+1).
+		await zoomToNativeCells(page);
+		const points = await probes(page);
+		expect(distinct(await hoverAt(page, UNBAKED_METRIC.name, points))).toEqual([25, 50, 75, 100]);
+
+		// Below it the tiles are overview blocks, read from the same route, and they
+		// paint: the cells meet at the canvas centre, where their fill and seams draw.
+		await page.mouse.move(0, 0);
+		await zoomBy(page, 'Minus');
+		await zoomBy(page, 'Minus');
+		expect(
+			dynamicZooms(requests, UNBAKED_METRIC.resultSetId).some(
+				(z) => z < GRID_FIXTURE.native_min_zoom
+			)
+		).toBe(true);
+		expect(await alphaAt(page, await canvasCentre(page))).toBeGreaterThan(0);
+	});
+}
+
+test('tiles the server cannot serve yet are asked for again, and paint once it can', async ({
+	page
+}) => {
+	await installArtifactFixture(page, ARTIFACT_SCENARIOS.current_tiles);
+	// The grid's block pyramid is still being built: the route answers 409 until it
+	// lands. Registered after the fixture, so it runs first.
+	let pyramid = false;
+	await page.route('**/tiles/grid_cell/**', (route) =>
+		pyramid
+			? route.fallback()
+			: route.fulfill({
+					status: 409,
+					contentType: 'application/problem+json',
+					body: JSON.stringify({ code: 'grid_pyramid_unavailable' })
+				})
+	);
 	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/analysis`);
 	await expect(page.getByTestId('results-legend')).toBeVisible();
+	await zoomToNativeCells(page);
 
 	await pickMetric(page, UNBAKED_METRIC.name);
-	await expect
-		.poll(() => requests.some((request) => request.includes(UNBAKED_METRIC.resultSetId)))
-		.toBe(true);
-	const unbaked = requests.filter((request) => request.includes(UNBAKED_METRIC.resultSetId));
-	expect(unbaked.every((request) => request.includes('format=summary'))).toBe(true);
-	expect(requests.some((request) => request.includes('/feature-ids'))).toBe(false);
-	// Nothing is painted, and the map says why; there is nothing to do but wait.
 	await expect(page.getByRole('status').filter({ hasText: 'Not on the map yet' })).toBeVisible();
+
+	pyramid = true;
+	await expect(page.getByTestId('map-blocked')).toHaveCount(0, { timeout: 15_000 });
+	const points = await probes(page);
+	expect(distinct(await hoverAt(page, UNBAKED_METRIC.name, points))).toEqual([25, 50, 75, 100]);
 });
 
-test('a grid small enough to join paints a metric its tiles lack', async ({ page }) => {
-	const requests: string[] = [];
-	await installArtifactFixture(page, ARTIFACT_SCENARIOS.current, requests);
+test('a switch between baked and dynamic tiles never paints a blank frame', async ({ page }) => {
+	await preserveDrawing(page);
+	await installArtifactFixture(page, ARTIFACT_SCENARIOS.current_tiles);
+	// Hold every dynamic tile, so a swap that showed the new source before its
+	// tiles were in would have frames to blank in. Registered after the fixture,
+	// so it runs first.
+	await page.route('**/tiles/grid_cell/**', async (route) => {
+		await new Promise((resolve) => setTimeout(resolve, 400));
+		await route.fallback();
+	});
 	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/analysis`);
 	await expect(page.getByTestId('results-legend')).toBeVisible();
-
-	await pickMetric(page, UNBAKED_METRIC.name);
-	await expect
-		.poll(() => requests.some((request) => request.includes('/feature-ids?grain=grid_cell')))
-		.toBe(true);
-	expect(
-		requests.some((request) =>
-			request.includes(`${UNBAKED_METRIC.resultSetId}/values?format=arrays`)
-		)
-	).toBe(true);
-
-	// Overview blocks cannot carry per-cell values, so the map says so and the
-	// chip is the way to the zoom where they show.
-	const chip = page.getByRole('button', { name: 'Zoom in to see this indicator' });
-	const idles = await mapIdles(page);
-	await chip.click();
-	await expect.poll(() => mapIdles(page)).toBeGreaterThan(idles);
-	await expect(chip).toHaveCount(0);
-
-	// At native zoom every cell reports a joined value, and it is that CELL's:
-	// the fixture gives cell i 25(i+1) joined and 10(i+1) baked, so the same
-	// pointer position must read exactly 2.5 times the baked value.
+	await zoomToNativeCells(page);
 	const points = await probes(page);
-	const joined = await hoverAt(page, UNBAKED_METRIC.name, points);
-	expect(distinct(joined)).toEqual([25, 50, 75, 100]);
-	await pickMetric(page, 'Access to fresh food');
-	const baked = await hoverAt(page, 'Access to fresh food', points);
-	const pairs = joined.flatMap((value, index) => {
-		const other = baked[index];
-		return value !== null && other !== null ? [[value, other] as const] : [];
-	});
-	expect(pairs.length).toBeGreaterThan(0);
-	for (const [joinedValue, bakedValue] of pairs) expect(joinedValue).toBe(2.5 * bakedValue);
+	const values = await hoverAt(page, 'Access to fresh food', points);
+	const cell = points[values.findIndex((value) => value !== null)];
+	await page.mouse.move(0, 0);
+
+	for (const metric of [UNBAKED_METRIC.name, 'Access to fresh food', UNBAKED_METRIC.name]) {
+		const idles = await mapIdles(page);
+		await startSampling(page, cell);
+		await pickMetric(page, metric);
+		await expect(page.getByTestId('results-legend').getByText(metric)).toBeVisible();
+		await expect.poll(() => mapIdles(page)).toBeGreaterThan(idles);
+		const alphas = await stopSampling(page);
+		expect(alphas.length).toBeGreaterThan(5);
+		expect(Math.min(...alphas), `a blank frame switching to ${metric}`).toBeGreaterThan(0);
+	}
 });
 
 test('hover survives a basemap switch', async ({ page }) => {
@@ -650,3 +698,89 @@ test.describe('the app language', () => {
 		await expect(page.locator('html')).toHaveAttribute('lang', 'es');
 	});
 });
+
+/** Keep the map's last frame readable: WebGL clears its drawing buffer once a frame
+ *  is composited unless asked to preserve it. Test-only; the app never reads pixels. */
+async function preserveDrawing(page: Page): Promise<void> {
+	await page.addInitScript(() => {
+		const getContext = HTMLCanvasElement.prototype.getContext;
+		HTMLCanvasElement.prototype.getContext = function (
+			this: HTMLCanvasElement,
+			type: string,
+			attributes?: Record<string, unknown>
+		) {
+			const preserve = type === 'webgl' || type === 'webgl2';
+			return getContext.call(
+				this,
+				type,
+				preserve ? { ...attributes, preserveDrawingBuffer: true } : attributes
+			);
+		} as typeof getContext;
+	});
+}
+
+async function canvasCentre(page: Page): Promise<Point> {
+	const box = await page.locator('canvas.maplibregl-canvas').boundingBox();
+	if (!box) throw new Error('no map canvas');
+	return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+}
+
+/** The alpha of the map's last frame at a viewport point. The test basemap draws
+ *  nothing and the region only a line, so inside the grid 0 means unpainted. */
+function alphaAt(page: Page, point: Point): Promise<number> {
+	return page.evaluate(({ x, y }) => {
+		const canvas = document.querySelector<HTMLCanvasElement>('canvas.maplibregl-canvas')!;
+		const gl = canvas.getContext('webgl2')!;
+		const rect = canvas.getBoundingClientRect();
+		const scale = canvas.width / rect.width;
+		const pixel = new Uint8Array(4);
+		gl.readPixels(
+			Math.round((x - rect.left) * scale),
+			Math.round(canvas.height - (y - rect.top) * scale),
+			1,
+			1,
+			gl.RGBA,
+			gl.UNSIGNED_BYTE,
+			pixel
+		);
+		return pixel[3];
+	}, point);
+}
+
+type Sampler = { alphas: number[]; on: boolean };
+
+/** Read the alpha at `point` on every animation frame until `stopSampling`. */
+async function startSampling(page: Page, point: Point): Promise<void> {
+	await page.evaluate(({ x, y }) => {
+		const canvas = document.querySelector<HTMLCanvasElement>('canvas.maplibregl-canvas')!;
+		const gl = canvas.getContext('webgl2')!;
+		const sampler: Sampler = { alphas: [], on: true };
+		(window as unknown as { __sampler: Sampler }).__sampler = sampler;
+		const pixel = new Uint8Array(4);
+		const tick = () => {
+			if (!sampler.on) return;
+			const rect = canvas.getBoundingClientRect();
+			const scale = canvas.width / rect.width;
+			gl.readPixels(
+				Math.round((x - rect.left) * scale),
+				Math.round(canvas.height - (y - rect.top) * scale),
+				1,
+				1,
+				gl.RGBA,
+				gl.UNSIGNED_BYTE,
+				pixel
+			);
+			sampler.alphas.push(pixel[3]);
+			requestAnimationFrame(tick);
+		};
+		requestAnimationFrame(tick);
+	}, point);
+}
+
+function stopSampling(page: Page): Promise<number[]> {
+	return page.evaluate(() => {
+		const sampler = (window as unknown as { __sampler: Sampler }).__sampler;
+		sampler.on = false;
+		return sampler.alphas;
+	});
+}
