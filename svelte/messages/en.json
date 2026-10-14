@@ -298,6 +298,7 @@
 	"gtfs_use_newer": "Use the newer copy",
 	"gtfs_use_own_days": "Use {span} for this timetable",
 	"gtfs_use_these_days": "Use these days",
+	"gtfs_use_year_copy": "Use the {year} copy",
 	"gtfs_week_of": "A day in the week",
 	"gtfs_weekdays": "Weekdays",
 	"gtfs_wide_group": [

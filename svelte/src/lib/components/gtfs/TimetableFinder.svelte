@@ -14,11 +14,19 @@
 	import {
 		gtfsCandidatesQuery,
 		gtfsCheckOptions,
+		gtfsDatasetsOptions,
 		regionPreviewQuery,
 		type RegionInput
 	} from '#lib/api/queries.js';
 	import { problemOf } from '#lib/api/submit.js';
-	import { sameNetworks, type Candidate, type QuickCheck } from '#lib/api/gtfs.js';
+	import {
+		copyForYear,
+		coversYear,
+		sameNetworks,
+		type Candidate,
+		type Dataset,
+		type QuickCheck
+	} from '#lib/api/gtfs.js';
 	import { settingsHref } from '#lib/nav/paths.js';
 	import { regionPreviewable } from '#lib/region/previewable.js';
 	import TimetableRow from './TimetableRow.svelte';
@@ -27,6 +35,7 @@
 	let {
 		projectId,
 		region,
+		year,
 		added,
 		onadd,
 		onuploaded,
@@ -34,9 +43,12 @@
 	}: {
 		projectId: string;
 		region: RegionInput | null | undefined;
+		/** The project's target year: a row whose latest copy misses it may offer an
+		 *  earlier copy (with the deployment's Mobility Database token). */
+		year: number;
 		/** Feed ids already in the project. */
 		added: ReadonlySet<string>;
-		onadd: (candidate: Candidate, check: QuickCheck | undefined) => void;
+		onadd: (candidate: Candidate, check: QuickCheck | undefined, copy?: Dataset) => void;
 		onuploaded: (file: { path: string; filename: string }) => void;
 		/** A pasted link to a GTFS zip: added as a timetable and checked like one;
 		 * `false` when it is not a link that can be used. */
@@ -85,6 +97,24 @@
 			)
 		)
 	);
+	// Earlier copies, asked for only where the latest one misses the study year.
+	const misses = $derived(
+		rows.filter((r) => {
+			const data = checkOf.get(r.feed_id)?.data;
+			return !!data?.service && !coversYear(data.service, year);
+		})
+	);
+	const copies = createQueries(() => ({
+		queries: misses.map((r) => gtfsDatasetsOptions(projectId, r.feed_id, true))
+	}));
+	const copyOf = $derived(
+		new Map(
+			misses.flatMap((r, i) => {
+				const copy = copyForYear(copies[i]?.data?.datasets ?? [], year);
+				return copy ? [[r.feed_id, copy] as const] : [];
+			})
+		)
+	);
 	const checked = $derived(checks.filter((c) => c.data || c.isError).length);
 	const enabledCount = $derived(
 		rows.filter((r) => r.downloadable && (wideOpen || !wideIds.has(r.feed_id))).length
@@ -116,6 +146,8 @@
 		sameAs={twins.get(candidate.feed_id) ?? null}
 		added={added.has(candidate.feed_id)}
 		onadd={() => onadd(candidate, check?.data)}
+		older={copyOf.has(candidate.feed_id) ? year : null}
+		onaddolder={() => onadd(candidate, check?.data, copyOf.get(candidate.feed_id))}
 		onpoint={() => (pointed = candidate.feed_id)}
 	/>
 {/snippet}

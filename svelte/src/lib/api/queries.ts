@@ -14,6 +14,7 @@ import { statusOf, unwrap } from '#lib/api/submit.js';
 import {
 	fetchCandidates,
 	fetchCheck,
+	fetchDatasets,
 	fetchDays,
 	fetchDownload,
 	type GtfsDownload
@@ -343,6 +344,18 @@ export function gtfsCheckOptions(
 		retry: (failures: number, error: unknown) => failures < 3 && statusOf(error) === 503,
 		retryDelay: 2000,
 		queryFn: ({ signal }) => fetchCheck(projectId, feedId, signal)
+	});
+}
+
+/** A catalogue feed's earlier copies (empty without the deployment's token), as
+ *  options for `createQueries`. */
+export function gtfsDatasetsOptions(projectId: string, feedId: string, enabled: boolean) {
+	return queryOptions({
+		queryKey: queryKeys.gtfsDatasets(projectId, feedId),
+		enabled: browser && enabled,
+		staleTime: 60 * 60_000,
+		retry: false,
+		queryFn: ({ signal }) => fetchDatasets(projectId, feedId, signal)
 	});
 }
 

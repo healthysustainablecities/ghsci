@@ -24,6 +24,8 @@
 		sameAs = null,
 		added = false,
 		onadd,
+		older = null,
+		onaddolder = () => {},
 		onpoint
 	}: {
 		candidate: Candidate;
@@ -31,6 +33,9 @@
 		sameAs?: string | null;
 		added?: boolean;
 		onadd: () => void;
+		/** The year of an earlier copy to offer, when the latest misses the study year. */
+		older?: number | null;
+		onaddolder?: () => void;
 		onpoint: () => void;
 	} = $props();
 
@@ -92,6 +97,11 @@
 			<p class="text-muted-foreground mt-0.5 text-sm tabular-nums">{summary}</p>
 		{/if}
 	</div>
+	{#if older != null && !added}
+		<Button variant="outline" size="sm" onclick={onaddolder}>
+			{m.gtfs_use_year_copy({ year: String(older) })}
+		</Button>
+	{/if}
 	<Button
 		variant="outline"
 		size="sm"

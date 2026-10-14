@@ -6,7 +6,7 @@
 	import { tick } from 'svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { gtfsCheckOptions, gtfsDaysQuery } from '#lib/api/queries.js';
-	import { linkCitation, type Candidate, type QuickCheck } from '#lib/api/gtfs.js';
+	import { linkCitation, type Candidate, type Dataset, type QuickCheck } from '#lib/api/gtfs.js';
 	import { projectStore, type GtfsSource } from '#lib/stores/project.svelte.js';
 	import { createQueries } from '@tanstack/svelte-query';
 	import DayAndHours from './DayAndHours.svelte';
@@ -84,7 +84,8 @@
 		document.getElementById(`gtfs-card-${feeds.length - 1}`)?.focus();
 	}
 
-	function addCandidate(candidate: Candidate, check: QuickCheck | undefined): void {
+	function addCandidate(candidate: Candidate, check: QuickCheck | undefined, copy?: Dataset): void {
+		const dataset = copy?.id ?? check?.dataset_id;
 		void append({
 			loader: LOADER,
 			preset: null,
@@ -93,7 +94,7 @@
 				fetch: {
 					provider: 'mobilitydatabase',
 					feed_id: candidate.feed_id,
-					...(check?.dataset_id ? { dataset_id: check.dataset_id } : {})
+					...(dataset ? { dataset_id: dataset } : {})
 				}
 			},
 			metadata: {
@@ -195,6 +196,7 @@
 		<TimetableFinder
 			{projectId}
 			{region}
+			year={projectStore.config.target_year ?? new Date().getFullYear()}
 			{added}
 			onadd={addCandidate}
 			onuploaded={addUpload}

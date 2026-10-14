@@ -1,0 +1,106 @@
+"""The Mobility Database API, for the one thing the keyless catalogue lacks: a
+feed's earlier copies (its datasets), so a study of an earlier year can pin the
+copy of that year.
+
+Optional: used only when the deployment has a refresh token
+(``GHSCI_GTFS__MOBILITYDATABASE_REFRESH_TOKEN``, free with a Mobility Database
+account). The refresh token buys an access token (``POST /v1/tokens``, valid an
+hour, reused here for 50 minutes); requests go through ``open_public`` like every
+other GTFS request, one a second at most.
+"""
+
+from __future__ import annotations
+
+import json
+import threading
+import time
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict
+
+from ghsci.loaders._download import open_public
+
+_BASE = "https://api.mobilitydatabase.org/v1"
+_TOKEN_REUSE_S = 50 * 60
+_MIN_GAP_S = 1.0
+
+_lock = threading.Lock()
+_access: dict[str, tuple[str, float]] = {}
+_last_request = 0.0
+
+
+class Dataset(BaseModel):
+    """One copy of a feed, as the Mobility Database downloaded it."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    downloaded_at: str | None
+    sha256: str | None
+    service_start: str | None
+    """First service date, ``YYYYMMDD``."""
+    service_end: str | None
+    size_bytes: int | None
+
+
+def datasets(
+    feed_id: str, refresh_token: str, *, transport: Any = None
+) -> list[Dataset]:
+    """Every copy of ``feed_id`` the Mobility Database holds, newest first."""
+    access = _access_token(refresh_token, transport)
+    rows = _request(
+        f"{_BASE}/gtfs_feeds/{feed_id}/datasets?latest=false&limit=500",
+        transport=transport,
+        headers={"Authorization": f"Bearer {access}", "Accept": "application/json"},
+    )
+    return [
+        Dataset(
+            id=row["id"],
+            downloaded_at=row.get("downloaded_at"),
+            sha256=row.get("hash"),
+            service_start=_ymd(row.get("service_date_range_start")),
+            service_end=_ymd(row.get("service_date_range_end")),
+            size_bytes=round(row["zipped_folder_size_mb"] * 2**20)
+            if row.get("zipped_folder_size_mb") is not None
+            else None,
+        )
+        for row in rows
+    ]
+
+
+def _access_token(refresh_token: str, transport: Any) -> str:
+    cached = _access.get(refresh_token)
+    if cached is not None and cached[1] > time.monotonic():
+        return cached[0]
+    body = _request(
+        f"{_BASE}/tokens",
+        transport=transport,
+        method="POST",
+        headers={"Content-Type": "application/json"},
+        content=json.dumps({"refresh_token": refresh_token}).encode(),
+    )
+    token = str(body["access_token"])
+    _access[refresh_token] = (token, time.monotonic() + _TOKEN_REUSE_S)
+    return token
+
+
+def _request(url: str, *, transport: Any, **options: Any) -> Any:
+    global _last_request
+    with _lock:
+        wait = _last_request + _MIN_GAP_S - time.monotonic()
+        if wait > 0:
+            time.sleep(wait)
+        _last_request = time.monotonic()
+    with open_public(url, timeout_s=20.0, transport=transport, **options) as response:
+        if response.status_code != 200:
+            raise RuntimeError(
+                f"Mobility Database API answered HTTP {response.status_code}"
+            )
+        return json.loads(response.read())
+
+
+def _ymd(value: str | None) -> str | None:
+    """``2024-02-08T00:00:00Z`` (or a bare date) as ``20240208``."""
+    if not value or len(value) < 10:
+        return None
+    return value[:10].replace("-", "")

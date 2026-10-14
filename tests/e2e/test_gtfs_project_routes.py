@@ -785,3 +785,62 @@ def test_a_new_link_counts_against_the_limits_every_time_it_is_downloaded(
     }
     assert client.put(f"/api/v1/projects/{pid}/draft", json=draft).status_code == 200
     assert client.post(url, json=link).status_code == 429
+
+
+# --- Earlier copies, with a Mobility Database token ---------------------------------
+
+
+def test_without_a_token_no_earlier_copies_are_offered(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ghsci.loaders.builtins import _mdb_api
+
+    asked: list[str] = []
+    monkeypatch.setattr(
+        _mdb_api, "datasets", lambda feed_id, token: asked.append(feed_id)
+    )
+    resp = client.get(
+        f"/api/v1/projects/{_milan(client)}/gtfs/feeds/mobilitydatabase/mdb-2666/datasets"
+    )
+    assert resp.json() == {"available": False, "datasets": []}
+    assert asked == []
+
+
+def test_with_a_token_the_earlier_copies_are_listed_once(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from ghsci.loaders.builtins import _mdb_api
+
+    client.app.state.deployment = DeploymentConfig.model_validate(
+        {
+            "cache": {"dir": str(tmp_path / "cache")},
+            "gtfs": {"mobilitydatabase_refresh_token": "refresh-1"},
+        }
+    )
+    copy = _mdb_api.Dataset(
+        id="mdb-2666-202305010000",
+        downloaded_at="2023-05-01T00:00:00Z",
+        sha256=None,
+        service_start="20230417",
+        service_end="20230618",
+        size_bytes=1,
+    )
+    asked: list[tuple[str, str]] = []
+
+    def fake(feed_id: str, token: str) -> list[Any]:
+        asked.append((feed_id, token))
+        return [copy]
+
+    monkeypatch.setattr(_mdb_api, "datasets", fake)
+    url = f"/api/v1/projects/{_milan(client)}/gtfs/feeds/mobilitydatabase/mdb-2666/datasets"
+    first, second = client.get(url).json(), client.get(url).json()
+    assert first == second == {"available": True, "datasets": [copy.model_dump()]}
+    assert asked == [("mdb-2666", "refresh-1")]
+
+
+def test_the_token_never_leaves_the_api_process() -> None:
+    deployment = DeploymentConfig.model_validate(
+        {"gtfs": {"mobilitydatabase_refresh_token": "refresh-secret-7"}}
+    )
+    assert "refresh-secret-7" not in deployment.model_dump_json()
+    assert "refresh-secret-7" not in repr(deployment)

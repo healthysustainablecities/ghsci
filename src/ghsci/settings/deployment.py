@@ -729,11 +729,22 @@ class GtfsSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     transitland_api_key: TransportableSecret | None = None
+    mobilitydatabase_refresh_token: SecretStr | None = None
+    """Optional, free with a Mobility Database account
+    (``GHSCI_GTFS__MOBILITYDATABASE_REFRESH_TOKEN``). With it the settings page
+    offers a feed's earlier copies, for a study of an earlier year; without it
+    everything else works the same. Used by the API process only: masked in every
+    dump, the worker transport included."""
 
     def transitland_key(self) -> str | None:
         """The key's value, for the one request that sends it."""
         key = self.transitland_api_key
         return key.get_secret_value() if key is not None else None
+
+    def mobilitydatabase_token(self) -> str | None:
+        """The refresh token's value, for the API client that exchanges it."""
+        token = self.mobilitydatabase_refresh_token
+        return token.get_secret_value() if token is not None else None
 
 
 class AuthSettings(BaseModel):

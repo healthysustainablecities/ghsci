@@ -116,6 +116,7 @@ const DEFAULT_CHECKS: Record<string, unknown> = {
 type Answer = { data?: unknown; error?: unknown; response?: { status: number } };
 let checks: Record<string, () => Promise<Answer>>;
 let download: () => Promise<Answer>;
+let datasets: { available: boolean; datasets: unknown[] };
 
 beforeEach(() => {
 	vi.useFakeTimers({ toFake: ['Date'] });
@@ -124,6 +125,7 @@ beforeEach(() => {
 	post.mockReset();
 	checks = {};
 	download = async () => ({ data: ready('mdb-2666') });
+	datasets = { available: false, datasets: [] };
 	get.mockImplementation(
 		async (path: string, options: { params: { path: Record<string, string> } }) => {
 			if (path.endsWith('/uploads/profiles'))
@@ -135,6 +137,7 @@ beforeEach(() => {
 				return (checks[id] ?? (async () => ({ data: DEFAULT_CHECKS[id] ?? check() })))();
 			}
 			if (path.endsWith('/gtfs/downloads/{download_id}')) return download();
+			if (path.endsWith('/{feed_id}/datasets')) return { data: datasets };
 			return { data: undefined };
 		}
 	);
@@ -147,6 +150,7 @@ beforeEach(() => {
 	projectStore.config.region = { kind: 'bounds', bbox: [9.04, 45.39, 9.28, 45.54] };
 	projectStore.config.sources.gtfs = [];
 	projectStore.config.methodology = 'legacy_v4_16';
+	projectStore.config.target_year = 2026;
 });
 
 afterEach(() => vi.useRealTimers());
@@ -408,4 +412,40 @@ test('a link the server refuses says why on its card', async () => {
 	await expect
 		.element(screen.getByText(/This link cannot be used: give an https link/))
 		.toBeVisible();
+});
+
+test('a study of an earlier year is offered the copy of that year', async () => {
+	projectStore.config.target_year = 2023;
+	datasets = {
+		available: true,
+		datasets: [
+			{
+				id: 'mdb-2666-202305010000',
+				downloaded_at: '2023-05-01T00:00:00Z',
+				sha256: null,
+				service_start: '20230417',
+				service_end: '20230618',
+				size_bytes: 1
+			}
+		]
+	};
+	const screen = await mount();
+	const list = screen.getByRole('list', { name: 'Timetables' });
+	const older = list.getByRole('button', { name: 'Use the 2023 copy' }).first();
+	await expect.element(older).toBeVisible();
+	await older.click();
+	expect(gtfs()[0].params.fetch).toMatchObject({
+		provider: 'mobilitydatabase',
+		dataset_id: 'mdb-2666-202305010000'
+	});
+});
+
+test('without the deployment token, no earlier copy is offered', async () => {
+	projectStore.config.target_year = 2023;
+	const screen = await mount();
+	await expect.element(screen.getByText(/3,235 stops in your area/).first()).toBeVisible();
+	await vi.waitFor(() =>
+		expect(get.mock.calls.some(([p]) => String(p).endsWith('/datasets'))).toBe(true)
+	);
+	expect(screen.getByRole('button', { name: /Use the 2023 copy/ }).elements()).toHaveLength(0);
 });

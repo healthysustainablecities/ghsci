@@ -14,6 +14,7 @@ export type QuickCheck = Awaited<ReturnType<typeof fetchCheck>>;
 export type GtfsDays = Awaited<ReturnType<typeof fetchDays>>;
 export type GtfsDownload = Awaited<ReturnType<typeof fetchDownload>>;
 export type FullCheck = NonNullable<GtfsDownload['feed']>;
+export type Dataset = Awaited<ReturnType<typeof fetchDatasets>>['datasets'][number];
 
 /** The TCQSM buckets the backend accepts by name (`TCQSMTimeWindow`). */
 export const TCQSM_TIME_WINDOWS = [
@@ -63,6 +64,15 @@ export function fetchCheck(projectId: string, feedId: string, signal?: AbortSign
 				signal
 			})
 		)
+	);
+}
+
+export async function fetchDatasets(projectId: string, feedId: string, signal?: AbortSignal) {
+	return unwrap(
+		await api.GET('/api/v1/projects/{project_id}/gtfs/feeds/mobilitydatabase/{feed_id}/datasets', {
+			params: { path: { project_id: projectId, feed_id: feedId } },
+			signal
+		})
 	);
 }
 
@@ -298,4 +308,28 @@ export function weekOf(
 		representative_date: ymd(at(Number.isFinite(first) ? first : 0)),
 		date_range: [ymd(monday), ymd(at(7))]
 	};
+}
+
+/** Days of `year` a service span covers (`YYYYMMDD` ends, inclusive). */
+function daysIn(start: string, end: string, year: number): number {
+	const from = Math.max(gtfsDate(start).getTime(), new Date(year, 0, 1).getTime());
+	const to = Math.min(gtfsDate(end).getTime(), new Date(year, 11, 31).getTime());
+	return to < from ? 0 : Math.round((to - from) / DAY) + 1;
+}
+
+/** Whether a copy's service runs at all in `year`. */
+export function coversYear(service: { start: string; end: string } | null, year: number): boolean {
+	return !!service && daysIn(service.start, service.end, year) > 0;
+}
+
+/** The copy that runs most in `year` (the newest on a tie), or `null`. */
+export function copyForYear(datasets: readonly Dataset[], year: number): Dataset | null {
+	let best: Dataset | null = null;
+	let most = 0;
+	for (const copy of datasets) {
+		if (!copy.service_start || !copy.service_end) continue;
+		const days = daysIn(copy.service_start, copy.service_end, year);
+		if (days > most) [best, most] = [copy, days];
+	}
+	return best;
 }

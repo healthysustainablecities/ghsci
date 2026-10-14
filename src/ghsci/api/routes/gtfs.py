@@ -52,7 +52,7 @@ from ghsci.loaders._download import (
     RangeFile,
     bind_download_progress,
 )
-from ghsci.loaders.builtins import _gtfs_fetch
+from ghsci.loaders.builtins import _gtfs_fetch, _mdb_api
 from ghsci.loaders.builtins._gtfs_check import (
     _MAX_MEMBER_BYTES,
     FullCheck,
@@ -74,6 +74,7 @@ from ghsci.loaders.builtins._gtfs_fetch import (
     check_feed_members,
     check_feed_zip,
 )
+from ghsci.loaders.builtins._mdb_api import Dataset
 from ghsci.loaders.builtins.gtfs import GtfsLoaderParams
 from ghsci.loaders.taxonomies.gtfs_vocab import (
     DayOfWeek,
@@ -268,6 +269,44 @@ async def gtfs_feed_check(
     payload = result.model_dump(mode="json")
     cache.set(key, payload)
     return payload
+
+
+class GtfsDatasets(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    available: bool
+    """The deployment has a Mobility Database token; without one, no earlier
+    copies are offered."""
+    datasets: list[Dataset]
+
+
+@project_router.get(
+    "/{project_id}/gtfs/feeds/mobilitydatabase/{feed_id}/datasets",
+    response_model=GtfsDatasets,
+)
+async def gtfs_feed_datasets(
+    project_id: UUID,
+    request: Request,
+    feed_id: str = PathParam(pattern=r"^[A-Za-z0-9][A-Za-z0-9._~-]*$"),
+) -> Any:
+    """A catalogue feed's earlier copies, newest first, for a study of an earlier
+    year (needs the deployment's Mobility Database token)."""
+    deployment = getattr(request.app.state, "deployment", None)
+    token = deployment.gtfs.mobilitydatabase_token() if deployment is not None else None
+    if token is None:
+        return GtfsDatasets(available=False, datasets=[]).model_dump(mode="json")
+    _count_check(request)
+    cache = get_cache("gtfs_check", deployment)
+    key = hashlib.sha256(f"datasets|{feed_id}".encode()).hexdigest()
+    cached = cache.get(key)
+    if cached is None:
+        try:
+            found = await run_in_threadpool(_mdb_api.datasets, feed_id, token)
+        except (RuntimeError, KeyError, ValueError, httpx.HTTPError, OSError) as exc:
+            raise GtfsCatalogueUnavailable() from exc
+        cached = GtfsDatasets(available=True, datasets=found).model_dump(mode="json")
+        cache.set(key, cached)
+    return cached
 
 
 def _count_check(request: Request) -> None:

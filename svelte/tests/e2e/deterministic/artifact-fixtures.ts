@@ -768,6 +768,9 @@ export async function installArtifactFixture(
 			} satisfies components['schemas']['RegionSummary']);
 		}
 		if (path.endsWith('/gtfs/candidates')) return json(route, GTFS_CANDIDATES);
+		// A deployment with no Mobility Database token offers no earlier copies.
+		if (/\/gtfs\/feeds\/mobilitydatabase\/[^/]+\/datasets$/.test(path))
+			return json(route, { available: false, datasets: [] });
 		const gtfsCheck = /\/gtfs\/feeds\/mobilitydatabase\/([^/]+)$/.exec(path);
 		if (gtfsCheck && GTFS_CHECKS[gtfsCheck[1]]) return json(route, GTFS_CHECKS[gtfsCheck[1]]);
 		if (path.endsWith('/gtfs/days')) return json(route, GTFS_DAYS);
