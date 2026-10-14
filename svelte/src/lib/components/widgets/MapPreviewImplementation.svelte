@@ -11,6 +11,7 @@
 	import type { RegionInput } from '#lib/api/queries.js';
 	import AoiGeometry from '#lib/components/map/AoiGeometry.svelte';
 	import BaseMap from '#lib/components/map/BaseMap.svelte';
+	import { CircleLayer, GeoJSONSource } from 'svelte-maplibre-gl';
 	import RegionDrawControl from '#lib/components/region/RegionDrawControl.svelte';
 	import { cn } from '#lib/utils.js';
 
@@ -25,6 +26,7 @@
 		refit = true,
 		fitKey = 'preview',
 		draw = null,
+		points = null,
 		class: className
 	}: {
 		regionGeometry?: GeoJSON.Geometry | null;
@@ -42,6 +44,9 @@
 		fitKey?: string;
 		/** The region page's draw tool. A preview that only depicts has none. */
 		draw?: { bufferM: number; ondrawn: (region: RegionInput) => void } | null;
+		/** Points over the area, in the results map's transit-stop paint (the stops
+		 *  of a timetable, on the public transport settings). */
+		points?: GeoJSON.FeatureCollection | null;
 		class?: string;
 	} = $props();
 
@@ -70,6 +75,19 @@
 		showFitControl={!!draw}
 	>
 		<AoiGeometry {regionGeometry} {bufferGeometry} />
+		{#if points}
+			<GeoJSONSource id="preview-points" data={points}>
+				<CircleLayer
+					id="preview-points:circle"
+					paint={{
+						'circle-color': '#f59e0b',
+						'circle-radius': 3.5,
+						'circle-stroke-color': '#ffffff',
+						'circle-stroke-width': 1
+					}}
+				/>
+			</GeoJSONSource>
+		{/if}
 	</BaseMap>
 	{#if draw}
 		<RegionDrawControl {map} bufferM={draw.bufferM} ondrawn={draw.ondrawn} />

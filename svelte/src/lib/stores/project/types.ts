@@ -79,9 +79,9 @@ export type ProjectDraftConfig = {
 		// loader is extra="forbid"). `aoi_bbox` is deliberately NOT set here —
 		// OsmLoader derives it from the region at apply.
 		osm?: OsmSource | null;
-		// Public transport (optional). Zero or more GTFS feeds; the backend merges
-		// them and applies one shared analysis window. Absent/empty = no transit
-		// layer or transit-access indicators. See GtfsSourceEditor.
+		// Public transport (optional). Zero or more GTFS timetables; the backend
+		// merges them and applies one shared analysis window. Absent/empty = no
+		// transit layer or transit-access indicators. See TimetablesEditor.
 		gtfs?: GtfsSource[];
 	};
 	// How the routable street network is built from OSM (travel-mode profile +
@@ -280,12 +280,14 @@ export interface GtfsMetadata {
 	// which file backs the feed after a reload (GtfsLoaderParams is extra="forbid",
 	// so this rides on the source metadata).
 	short_name?: string;
+	// When the copy the project uses was downloaded (ISO), once it is checked.
+	retrieved_at?: string;
 }
 
-// One GTFS feed source selection. `representative_date` (YYYYMMDD) is per-entry
-// in the backend but logically project-wide — the editor writes the same value
-// into every feed so the resolver's "all feeds agree" check passes. `fetch` is
-// the reserved seam for the future Mobility Database service-fetch mode.
+// One GTFS feed source selection: an uploaded file (`source_path`) or a catalogue
+// feed (`fetch`). With no `representative_date` the days are picked from the
+// timetables at apply; days stated alike on every feed are shared, and a feed
+// may have its own when the timetables share no week.
 export interface GtfsSource {
 	loader: string;
 	preset?: string | null;
@@ -303,11 +305,10 @@ export interface GtfsSource {
 		route_types?: number[] | null;
 		agency_ids?: string[] | null;
 		interpolate_stop_times?: boolean;
-		// Service-fetch (Mode B): a feed selected from an aggregator; downloaded at
-		// apply from the URL the server finds for it. `provider` is a string here to
-		// avoid a store↔api import cycle (the typed `GtfsProvider` lives in
-		// `#lib/api/gtfs.js`).
-		fetch?: { provider: string; feed_id: string };
+		// A catalogue feed, downloaded from the URL the server finds for it. Once added
+		// it is pinned: `dataset_id` names one Mobility Database copy, `sha256` the
+		// file that was checked (a differing copy is refused at apply).
+		fetch?: { provider: string; feed_id: string; dataset_id?: string; sha256?: string };
 	};
 	metadata: GtfsMetadata;
 }

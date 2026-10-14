@@ -1,54 +1,21 @@
-// GTFS feed discovery + preflight for the settings selector.
-//
-// Preflight and verified discovery are fully typed by the generated schema
-// (requests AND responses are backend Pydantic models) — the old hand-written
-// mirrors and the `RawPost` cast are gone; drift now fails `npm run check`
-// instead of shipping.
+// Public transport settings: the catalogue's timetables for the study area, each
+// one's quick check, the days and hours, and the download when one is added.
+// Every call is project-scoped: the server owns the feed URLs and the study area.
 import { api } from '#lib/api/client.js';
 import type { components } from './schema';
 import { unwrap } from '#lib/api/submit.js';
 import * as m from '#lib/paraglide/messages.js';
+import { getLocale } from '#lib/paraglide/runtime.js';
 
-export type GtfsProvider = 'mobilitydatabase' | 'transitland';
+// The shapes the calls below return (generated from the API's models).
+export type GtfsCandidates = Awaited<ReturnType<typeof fetchCandidates>>;
+export type Candidate = GtfsCandidates['feeds'][number];
+export type QuickCheck = Awaited<ReturnType<typeof fetchCheck>>;
+export type GtfsDays = Awaited<ReturnType<typeof fetchDays>>;
+export type GtfsDownload = Awaited<ReturnType<typeof fetchDownload>>;
+export type FullCheck = NonNullable<GtfsDownload['feed']>;
 
-// Aliases over the generated schema — a server field change reaches every
-// consumer through `npm run check` (the drift `inviteTable.ts` documents).
-export type GtfsPreflightResponse = components['schemas']['GtfsPreflightResult'];
-
-// The time-of-day band the headway is measured within: a named TCQSM bucket, or
-// an explicit band for anything TCQSM does not name. Aliased from the GENERATED
-// body so the literal vocabulary cannot drift from the backend union — the old
-// hand-written `string | {…}` was already looser than the server accepted.
-export type TimeWindow = components['schemas']['GtfsPreflightBody']['time_window'];
-
-/** The window a project that chose none is measured in: its methodology's default
- * (`MethodologyPolicy.gtfs_default_time_window`). Legacy GHSCI measured 07:00–19:00, so
- * `legacy_v4_16` — the project default — does; every other methodology keeps the weekday AM
- * peak. A window the project sets is never replaced by this. */
-export function defaultTimeWindow(methodology: string | undefined): TimeWindow {
-	return (methodology ?? 'legacy_v4_16') === 'legacy_v4_16'
-		? { start: '07:00:00', end: '19:00:00' }
-		: 'weekday_am_peak';
-}
-
-/** The GTFS `calendar.txt` weekday column names, Monday-first so `DAY_NAMES[i]` indexes
- * by the same convention as the backend's `DAYS_OF_WEEK`. */
-const DAY_NAMES = [
-	'monday',
-	'tuesday',
-	'wednesday',
-	'thursday',
-	'friday',
-	'saturday',
-	'sunday'
-] as const;
-
-/** Monday–Friday. DERIVED, not a second hand-typed list — the backend does exactly this
- * (`WEEKDAYS = DAYS_OF_WEEK[:5]`), and two literal arrays are two things to keep in step. */
-const WEEKDAYS = DAY_NAMES.slice(0, 5);
-
-/** The TCQSM buckets the backend accepts by name (`TCQSMTimeWindow`). Anything else must
- * be an explicit band — the vocabulary holds standards, not one project's numbers. */
+/** The TCQSM buckets the backend accepts by name (`TCQSMTimeWindow`). */
 export const TCQSM_TIME_WINDOWS = [
 	'weekday_am_peak',
 	'weekday_midday',
@@ -59,117 +26,261 @@ export const TCQSM_TIME_WINDOWS = [
 	'sunday_daytime'
 ] as const;
 
-/** Seconds past midnight, or `null` if the string is not a GTFS time.
- *
- * A faithful mirror of gtfs-kit's `timestr_to_seconds` — `x.split(':')` into exactly
- * three integer parts — which is what the BACKEND validator uses and what the headway
- * engine reads. The backend is authoritative; this exists only so the settings UI does
- * not report a window as fine and then 422 on Apply. Keep the two in step. */
-function gtfsSeconds(value: string): number | null {
-	const parts = value.split(':');
-	if (parts.length !== 3) return null;
-	const nums = parts.map((p) => (/^\s*[+-]?\d+\s*$/.test(p) ? Number(p) : NaN));
-	if (nums.some((n) => !Number.isFinite(n))) return null;
-	return nums[0] * 3600 + nums[1] * 60 + nums[2];
-}
+/** A named TCQSM bucket, or an explicit band (GTFS times, `>24:00` past midnight). */
+export type TimeWindow = (typeof TCQSM_TIME_WINDOWS)[number] | { start: string; end: string };
 
-/** The days each TCQSM bucket implies — a mirror of the backend's `_TCQSM_DAYS`. A bucket
- * is day-scoped by construction ("Saturday daytime" means Saturday), so the day comes from
- * the standard. An explicit band names no day and defaults to weekdays.
- *
- * `satisfies` (not a plain annotation) so the keys stay EXACTLY the TCQSM buckets: a name
- * offered by the picker but missing here, or a typo'd key, is a compile error rather than
- * a silent fall-through to weekdays. An annotation would erase the literal keys and break
- * the lookup below. */
-const PRESET_DAYS = {
-	weekday_am_peak: WEEKDAYS,
-	weekday_midday: WEEKDAYS,
-	weekday_pm_peak: WEEKDAYS,
-	weekday_evening: WEEKDAYS,
-	weekday_night: WEEKDAYS,
-	saturday_daytime: ['saturday'],
-	sunday_daytime: ['sunday']
-} satisfies Record<(typeof TCQSM_TIME_WINDOWS)[number], readonly string[]>;
+const project = (projectId: string) => ({ path: { project_id: projectId } });
 
-/** The days an analysis covers — the explicit override, else what the window implies.
- * Mirrors the backend's `resolve_service_days`. */
-export function resolveServiceDays(
-	timeWindow: unknown,
-	serviceDays: readonly string[] | null | undefined
-): readonly string[] {
-	if (serviceDays && serviceDays.length) return serviceDays;
-	if (typeof timeWindow === 'string' && timeWindow in PRESET_DAYS)
-		return PRESET_DAYS[timeWindow as keyof typeof PRESET_DAYS];
-	return WEEKDAYS; // an explicit band, or an unknown name (rejected elsewhere)
-}
-
-/** Whether `representative_date` (YYYYMMDD) falls on a day the analysis actually covers.
- *
- * Mirrors the backend cross-field validator. Without it the sidebar reported "Configured."
- * for a Saturday window with a Wednesday date — which Apply 422s. (The per-feed preflight
- * badge does catch it; this stops the two from contradicting each other.) */
-export function representativeDateIsAnalysed(
-	representativeDate: unknown,
-	timeWindow: unknown,
-	serviceDays: readonly string[] | null | undefined
-): boolean {
-	if (typeof representativeDate !== 'string' || !/^\d{8}$/.test(representativeDate)) return false;
-	const y = Number(representativeDate.slice(0, 4));
-	const m = Number(representativeDate.slice(4, 6));
-	const d = Number(representativeDate.slice(6, 8));
-	const date = new Date(Date.UTC(y, m - 1, d));
-	if (Number.isNaN(date.getTime())) return false;
-	// getUTCDay(): Sunday=0 .. Saturday=6. DAY_NAMES is Monday-first.
-	const day = DAY_NAMES[(date.getUTCDay() + 6) % 7];
-	return resolveServiceDays(timeWindow, serviceDays).includes(day);
-}
-
-/** Whether a `time_window` is USABLE — i.e. whether the BACKEND will accept it.
- *
- * A weaker check here is not a cosmetic bug: readiness said "Configured." and the feed
- * badge stayed green for `{start:'06:3'}`, `{start:'0730'}`, a ZERO-WIDTH band, a WRAPPED
- * band (22:00->06:00 — the very bug the backend validator was added to reject), and even a
- * bogus preset name. Apply 422'd on every one of them. Mirror the backend's three rules:
- *
- *  - OMITTED is valid (the backend applies the methodology's default window).
- *  - A NAME must be a real TCQSM bucket.
- *  - A BAND must parse as HH:MM:SS on both bounds AND run forwards — a wrap-around is
- *    rejected because gtfs-kit matches nothing for one, giving every stop a null headway. */
-export function timeWindowIsValid(value: unknown): boolean {
-	if (value === undefined || value === null) return true; // omitted -> backend default
-	if (typeof value === 'string') {
-		return (TCQSM_TIME_WINDOWS as readonly string[]).includes(value);
-	}
-	if (typeof value !== 'object') return false;
-	const w = value as { start?: unknown; end?: unknown };
-	if (typeof w.start !== 'string' || typeof w.end !== 'string') return false;
-	const start = gtfsSeconds(w.start);
-	const end = gtfsSeconds(w.end);
-	return start !== null && end !== null && end > start;
-}
-
-export type GtfsPreflightRequest = components['schemas']['GtfsPreflightBody'];
-type GtfsVerifiedDiscoveryRequest = components['schemas']['GtfsVerifiedDiscoveryBody'];
-export type GtfsVerifiedCandidate = components['schemas']['GtfsVerifiedCandidate'];
-export type GtfsVerifiedDiscoveryResponse = components['schemas']['GtfsVerifiedDiscoveryResponse'];
-
-export async function preflightGtfs(body: GtfsPreflightRequest): Promise<GtfsPreflightResponse> {
-	return unwrap(await api.POST('/api/v1/gtfs/preflight', { body }), m.gtfs_preflight_failed());
-}
-
-/** Verified feed discovery. Downloads and preflights every candidate server-side,
- *  so it runs for tens of seconds — pass a `signal` so the caller can abandon it. */
-export async function discoverVerifiedGtfs(
-	body: GtfsVerifiedDiscoveryRequest,
-	signal?: AbortSignal
-): Promise<GtfsVerifiedDiscoveryResponse> {
-	const data = unwrap(
-		await api.POST('/api/v1/gtfs/discover-verified', { body, signal }),
-		m.gtfs_search_failed()
+export async function fetchCandidates(projectId: string, q: string, signal?: AbortSignal) {
+	return unwrap(
+		await api.GET('/api/v1/projects/{project_id}/gtfs/candidates', {
+			params: { ...project(projectId), query: q ? { q } : {} },
+			signal
+		})
 	);
-	// Identical generated type on both sides; svelte-check occasionally
-	// materializes them as two same-shaped module identities at this return
-	// (tuple member vs its widened twin). Assert to the alias — the runtime
-	// value IS the schema's own response.
-	return data as GtfsVerifiedDiscoveryResponse;
+}
+
+// At most four checks in flight: the server's own limit (it answers 503 past it).
+let checking = 0;
+const queue: (() => void)[] = [];
+
+async function limited<T>(task: () => Promise<T>): Promise<T> {
+	while (checking >= 4) await new Promise<void>((go) => queue.push(go));
+	checking++;
+	try {
+		return await task();
+	} finally {
+		checking--;
+		queue.shift()?.();
+	}
+}
+
+export function fetchCheck(projectId: string, feedId: string, signal?: AbortSignal) {
+	return limited(async () =>
+		unwrap(
+			await api.GET('/api/v1/projects/{project_id}/gtfs/feeds/mobilitydatabase/{feed_id}', {
+				params: { path: { project_id: projectId, feed_id: feedId } },
+				signal
+			})
+		)
+	);
+}
+
+export async function fetchDays(projectId: string, signal?: AbortSignal) {
+	return unwrap(
+		await api.GET('/api/v1/projects/{project_id}/gtfs/days', { params: project(projectId), signal })
+	);
+}
+
+export async function startDownload(
+	projectId: string,
+	body: components['schemas']['GtfsDownloadBody']
+) {
+	return unwrap(
+		await api.POST('/api/v1/projects/{project_id}/gtfs/downloads', {
+			params: project(projectId),
+			body
+		})
+	);
+}
+
+export async function fetchDownload(projectId: string, downloadId: string, signal?: AbortSignal) {
+	return unwrap(
+		await api.GET('/api/v1/projects/{project_id}/gtfs/downloads/{download_id}', {
+			params: { path: { project_id: projectId, download_id: downloadId } },
+			signal
+		})
+	);
+}
+
+/** The rows that are the same network as an earlier row, and that row's operator:
+ *  the same `stops.txt` (equal CRC, read free from the zip directory), or at least
+ *  80 % of its stops in the area are the earlier row's (4-decimal coordinates). */
+export function sameNetworks(
+	rows: readonly Candidate[],
+	checks: ReadonlyMap<string, QuickCheck>
+): Map<string, string> {
+	const twins = new Map<string, string>();
+	const earlier: { operator: string; crc: number | null; stops: Set<string> }[] = [];
+	for (const row of rows) {
+		const check = checks.get(row.feed_id);
+		if (!check) continue;
+		const stops = stopKeys(check);
+		const twin = earlier.find(
+			(e) =>
+				(check.stops_crc != null && check.stops_crc === e.crc) ||
+				(stops.size > 0 && share(stops, e.stops) >= 0.8)
+		);
+		if (twin) twins.set(row.feed_id, twin.operator);
+		else earlier.push({ operator: row.operator, crc: check.stops_crc, stops });
+	}
+	return twins;
+}
+
+function stopKeys(check: QuickCheck): Set<string> {
+	const features = (check.stops?.features ?? []) as {
+		geometry: { coordinates: [number, number] };
+	}[];
+	return new Set(features.map((f) => f.geometry.coordinates.map((c) => c.toFixed(4)).join()));
+}
+
+function share(a: Set<string>, b: Set<string>): number {
+	let inside = 0;
+	for (const key of a) if (b.has(key)) inside++;
+	return inside / a.size;
+}
+
+/** A GTFS `YYYYMMDD` date as a local calendar date. */
+export function gtfsDate(text: string): Date {
+	return new Date(Number(text.slice(0, 4)), Number(text.slice(4, 6)) - 1, Number(text.slice(6, 8)));
+}
+
+const DAY = 86_400_000;
+
+/** Whole days from `today` to a GTFS date (negative once it has passed). */
+export function daysUntil(text: string, today: Date = new Date()): number {
+	const start = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+	return Math.round((gtfsDate(text).getTime() - start.getTime()) / DAY);
+}
+
+/** "14 Sep – 19 Oct 2026", in the UI locale. */
+export function formatSpan(start: string, end: string): string {
+	return new Intl.DateTimeFormat(getLocale(), {
+		day: 'numeric',
+		month: 'short',
+		year: 'numeric'
+	}).formatRange(gtfsDate(start), gtfsDate(end));
+}
+
+/** A GTFS date in the UI locale ("19 Oct 2026"). */
+export function formatGtfsDate(text: string): string {
+	return gtfsDate(text).toLocaleDateString(getLocale(), {
+		day: 'numeric',
+		month: 'short',
+		year: 'numeric'
+	});
+}
+
+/** The mode a `route_type` stands for, the extended (Google HVT) codes by hundreds. */
+export type Mode =
+	'metro' | 'tram' | 'rail' | 'bus' | 'trolleybus' | 'ferry' | 'cable' | 'funicular' | 'other';
+
+const BASIC: Record<number, Mode> = {
+	0: 'tram',
+	1: 'metro',
+	2: 'rail',
+	3: 'bus',
+	4: 'ferry',
+	5: 'cable',
+	6: 'cable',
+	7: 'funicular',
+	11: 'trolleybus',
+	12: 'rail'
+};
+const EXTENDED: Record<number, Mode> = {
+	1: 'rail',
+	2: 'bus',
+	4: 'metro',
+	7: 'bus',
+	8: 'trolleybus',
+	9: 'tram',
+	10: 'ferry',
+	12: 'ferry',
+	13: 'cable',
+	14: 'funicular'
+};
+const ORDER: Mode[] = [
+	'metro',
+	'tram',
+	'rail',
+	'bus',
+	'trolleybus',
+	'ferry',
+	'cable',
+	'funicular',
+	'other'
+];
+
+/** The modes of a feed's `route_type`s, once each, metro first. */
+export function modesOf(routeTypes: readonly number[]): Mode[] {
+	const modes = new Set(
+		routeTypes.map((t) => (t < 100 ? BASIC[t] : EXTENDED[Math.floor(t / 100)]) ?? 'other')
+	);
+	return ORDER.filter((mode) => modes.has(mode));
+}
+
+const MODE_NAMES: Record<Mode, () => string> = {
+	metro: m.gtfs_mode_metro,
+	tram: m.gtfs_mode_tram,
+	rail: m.gtfs_mode_rail,
+	bus: m.gtfs_mode_bus,
+	trolleybus: m.gtfs_mode_trolleybus,
+	ferry: m.gtfs_mode_ferry,
+	cable: m.gtfs_mode_cable,
+	funicular: m.gtfs_mode_funicular,
+	other: m.gtfs_mode_other
+};
+
+/** "Metro, tram, bus": the modes in words, the first capitalised. */
+export function modeList(routeTypes: readonly number[]): string {
+	const text = modesOf(routeTypes)
+		.map((mode) => MODE_NAMES[mode]())
+		.join(', ');
+	return text.charAt(0).toLocaleUpperCase(getLocale()) + text.slice(1);
+}
+
+const WEEKDAY_NAMES = [
+	'sunday',
+	'monday',
+	'tuesday',
+	'wednesday',
+	'thursday',
+	'friday',
+	'saturday'
+];
+
+/** The analysed days of a set of days, in the UI locale: one date, or the first
+ *  and last analysed day of an end-exclusive `date_range` ("14 – 18 Sep 2026"). */
+export function formatPicked(
+	dates: { representative_date: string; date_range?: readonly string[] | null },
+	analysed: readonly string[]
+): string {
+	if (!dates.date_range) return formatGtfsDate(dates.representative_date);
+	const [start, end] = dates.date_range.map(gtfsDate);
+	let last = start;
+	for (let day = new Date(start); day < end; day.setDate(day.getDate() + 1)) {
+		if (analysed.includes(WEEKDAY_NAMES[day.getDay()])) last = new Date(day);
+	}
+	const first = gtfsDate(dates.representative_date);
+	return new Intl.DateTimeFormat(getLocale(), {
+		day: 'numeric',
+		month: 'short',
+		year: 'numeric'
+	}).formatRange(first, last);
+}
+
+function ymd(day: Date): string {
+	return `${day.getFullYear()}${String(day.getMonth() + 1).padStart(2, '0')}${String(day.getDate()).padStart(2, '0')}`;
+}
+
+/** The Monday-start week holding `day` (YYYYMMDD) as GTFS days: its range
+ *  end-exclusive, its representative date the first analysed day. */
+export function weekOf(
+	day: string,
+	analysed: readonly string[]
+): { representative_date: string; date_range: [string, string] } {
+	const date = gtfsDate(day);
+	const monday = new Date(
+		date.getFullYear(),
+		date.getMonth(),
+		date.getDate() - ((date.getDay() + 6) % 7)
+	);
+	const at = (offset: number) =>
+		new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + offset);
+	const order = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
+	const first = Math.max(0, Math.min(...analysed.map((name) => order.indexOf(name))));
+	return {
+		representative_date: ymd(at(Number.isFinite(first) ? first : 0)),
+		date_range: [ymd(monday), ymd(at(7))]
+	};
 }

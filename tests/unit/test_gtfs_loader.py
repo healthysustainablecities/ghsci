@@ -382,14 +382,8 @@ def test_an_explicit_band_defaults_to_weekdays() -> None:
 
 @pytest.mark.unit
 def test_representative_date_must_fall_on_an_analysed_day() -> None:
-    """``representative_date`` is what the preflight liveness checks run on, and those are
-    SINGLE-DATE. A Saturday analysis whose representative date is a Wednesday would be
-    validated against weekday service and green-lit, then measure Saturdays. Bind the two
-    rather than leaving the coupling implicit.
-
-    (The direction-split probe used to earn this binding too, but no longer: it spans every
-    analysis date — ``_feed_has_usable_direction_ids_across``. The preflight half still
-    earns it on its own.)"""
+    """A Saturday analysis whose representative date is a Wednesday names a day it does
+    not measure: the two are bound rather than left implicit."""
     with pytest.raises(ValidationError, match="not among the service days"):
         _params(representative_date="20230419", time_window="saturday_daytime")
 

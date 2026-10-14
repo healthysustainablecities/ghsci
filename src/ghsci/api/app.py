@@ -69,7 +69,6 @@ from ghsci.api.routes.auth import router as auth_router
 from ghsci.api.routes.catalog import router as catalog_router
 from ghsci.api.routes.config import router as config_router
 from ghsci.api.routes.gtfs import project_router as project_gtfs_router
-from ghsci.api.routes.gtfs import router as gtfs_router
 from ghsci.api.routes.health import router as health_router
 from ghsci.api.routes.incidents import (
     incidents_router,
@@ -564,7 +563,6 @@ def create_app(
     app.include_router(incidents_router, dependencies=incident_scoped)
     app.include_router(catalog_router, dependencies=protected)
     app.include_router(config_router, dependencies=protected)
-    app.include_router(gtfs_router, dependencies=protected)
     app.include_router(project_gtfs_router, dependencies=project_scoped)
     app.include_router(uploads_router, dependencies=protected)
     app.include_router(indicators_router, dependencies=project_scoped)

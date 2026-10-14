@@ -1,0 +1,215 @@
+<script lang="ts">
+	// Finding timetables: the catalogue's matches for the study area, listed at
+	// once and ranked by how much of the area they cover; each row then checks
+	// itself (four at a time) and fills in. National and international feeds wait,
+	// folded, until opened. A network the catalogue lacks can be uploaded.
+	import Search from '@lucide/svelte/icons/search';
+	import { createQueries } from '@tanstack/svelte-query';
+	import type * as GeoJSON from 'geojson';
+	import MapPreview from '#lib/components/widgets/MapPreview.svelte';
+	import { FileUploadField } from '#lib/components/ui/file-dropzone/index.js';
+	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
+	import {
+		gtfsCandidatesQuery,
+		gtfsCheckOptions,
+		regionPreviewQuery,
+		type RegionInput
+	} from '#lib/api/queries.js';
+	import { problemOf } from '#lib/api/submit.js';
+	import { sameNetworks, type Candidate, type QuickCheck } from '#lib/api/gtfs.js';
+	import { settingsHref } from '#lib/nav/paths.js';
+	import { regionPreviewable } from '#lib/region/previewable.js';
+	import TimetableRow from './TimetableRow.svelte';
+	import * as m from '#lib/paraglide/messages.js';
+
+	let {
+		projectId,
+		region,
+		added,
+		onadd,
+		onuploaded
+	}: {
+		projectId: string;
+		region: RegionInput | null | undefined;
+		/** Feed ids already in the project. */
+		added: ReadonlySet<string>;
+		onadd: (candidate: Candidate, check: QuickCheck | undefined) => void;
+		onuploaded: (file: { path: string; filename: string }) => void;
+	} = $props();
+
+	let search = $state('');
+	let q = $state('');
+	$effect(() => {
+		const value = search.trim();
+		const timer = setTimeout(() => (q = value), 300);
+		return () => clearTimeout(timer);
+	});
+
+	const list = gtfsCandidatesQuery(() => ({ projectId, region, q }));
+	let wideOpen = $state(false);
+
+	const current = $derived((list.data?.feeds ?? []).filter((r) => r.status === 'current'));
+	const expired = $derived((list.data?.feeds ?? []).filter((r) => r.status === 'expired'));
+	const wide = $derived(list.data?.wide ?? []);
+	const rows = $derived([...current, ...expired, ...wide]);
+	const wideIds = $derived(new Set(wide.map((r) => r.feed_id)));
+
+	const checks = createQueries(() => ({
+		queries: rows.map((r) =>
+			gtfsCheckOptions(
+				projectId,
+				region,
+				r.feed_id,
+				r.downloadable && (wideOpen || !wideIds.has(r.feed_id))
+			)
+		)
+	}));
+	const checkOf = $derived(new Map(rows.map((r, i) => [r.feed_id, checks[i]])));
+	const twins = $derived(
+		sameNetworks(
+			rows,
+			new Map(
+				rows.flatMap((r) => {
+					const data = checkOf.get(r.feed_id)?.data;
+					return data ? [[r.feed_id, data] as const] : [];
+				})
+			)
+		)
+	);
+	const checked = $derived(checks.filter((c) => c.data || c.isError).length);
+	const enabledCount = $derived(
+		rows.filter((r) => r.downloadable && (wideOpen || !wideIds.has(r.feed_id))).length
+	);
+
+	let pointed = $state<string | null>(null);
+	const shown = $derived(pointed ?? current[0]?.feed_id ?? null);
+	const shownRow = $derived(rows.find((r) => r.feed_id === shown) ?? null);
+	const points = $derived(
+		(shown ? checkOf.get(shown)?.data?.stops : null) as GeoJSON.FeatureCollection | null | undefined
+	);
+
+	const preview = regionPreviewQuery(() =>
+		regionPreviewable(region) ? (region as RegionInput) : null
+	);
+	const code = $derived(problemOf(list.error)?.code);
+</script>
+
+{#snippet row(candidate: Candidate)}
+	{@const check = checkOf.get(candidate.feed_id)}
+	<TimetableRow
+		{candidate}
+		check={{
+			data: check?.data,
+			isPending: check ? check.isPending && check.fetchStatus !== 'idle' : false,
+			isError: check?.isError ?? false,
+			refetch: () => check?.refetch()
+		}}
+		sameAs={twins.get(candidate.feed_id) ?? null}
+		added={added.has(candidate.feed_id)}
+		onadd={() => onadd(candidate, check?.data)}
+		onpoint={() => (pointed = candidate.feed_id)}
+	/>
+{/snippet}
+
+<section
+	aria-labelledby="gtfs-find"
+	class="bg-card text-card-foreground space-y-4 rounded-xl border p-6 shadow-sm"
+>
+	<div class="flex flex-wrap items-end justify-between gap-3">
+		<div>
+			<h2 id="gtfs-find" class="text-base font-semibold">{m.gtfs_find_title()}</h2>
+			<p class="text-muted-foreground mt-0.5 text-sm">{m.gtfs_find_hint_ranked()}</p>
+		</div>
+		<label
+			class="border-input focus-within:ring-ring flex h-9 min-w-[14rem] flex-[0_1_20rem] items-center gap-2 rounded-md border px-3 focus-within:ring-2"
+		>
+			<Search class="text-muted-foreground size-4" aria-hidden="true" />
+			<span class="sr-only">{m.gtfs_search_label()}</span>
+			<input
+				type="search"
+				class="min-w-0 flex-1 bg-transparent text-sm outline-none"
+				placeholder={m.gtfs_search_placeholder()}
+				bind:value={search}
+			/>
+		</label>
+	</div>
+
+	{#if code === 'gtfs_no_study_area'}
+		<InlineMessage
+			variant="info"
+			title={m.gtfs_no_study_area()}
+			actionHref={settingsHref(projectId, 'region')}
+			actionLabel={m.gtfs_set_region()}
+		/>
+	{:else if list.isError}
+		<InlineMessage
+			variant="error"
+			title={m.gtfs_catalogue_unavailable()}
+			onAction={() => list.refetch()}
+			actionLabel={m.gtfs_try_again()}
+		/>
+	{:else}
+		<figure class="space-y-2">
+			<MapPreview
+				regionGeometry={(preview.data?.geometry_geojson as GeoJSON.Geometry | null | undefined) ??
+					null}
+				bufferGeometry={(preview.data?.buffer_geojson as GeoJSON.Geometry | null | undefined) ??
+					null}
+				bbox={(list.data?.area_bbox as [number, number, number, number] | undefined) ?? null}
+				loading={list.isPending}
+				interactive={false}
+				points={points ?? null}
+				class="min-h-[260px]"
+			/>
+			{#if shownRow && points}
+				<figcaption class="text-muted-foreground text-xs">
+					{m.gtfs_map_stops_of({ name: shownRow.operator })}
+				</figcaption>
+			{/if}
+		</figure>
+
+		<p class="sr-only" aria-live="polite">
+			{list.isPending ? '' : m.gtfs_checked({ count: checked, total: enabledCount })}
+		</p>
+
+		{#if list.isPending}
+			<p class="text-muted-foreground text-sm">{m.gtfs_listing()}</p>
+		{:else if rows.length === 0}
+			<p class="text-muted-foreground text-sm">{q ? m.gtfs_no_matches() : m.gtfs_none_listed()}</p>
+		{:else}
+			<ul aria-label={m.gtfs_timetables()} class="divide-y rounded-lg border">
+				{#each current as candidate (candidate.feed_id)}
+					{@render row(candidate)}
+				{/each}
+				{#if expired.length}
+					<li class="text-muted-foreground bg-muted/40 px-4 py-2 text-xs">
+						{m.gtfs_expired_group()}
+					</li>
+					{#each expired as candidate (candidate.feed_id)}
+						{@render row(candidate)}
+					{/each}
+				{/if}
+			</ul>
+			{#if wide.length}
+				<details class="rounded-lg border" bind:open={wideOpen}>
+					<summary class="text-muted-foreground cursor-pointer px-4 py-3 text-sm">
+						{m.gtfs_wide_group({ count: wide.length })}
+					</summary>
+					<ul aria-label={m.gtfs_wide_timetables()} class="divide-y border-t">
+						{#each wide as candidate (candidate.feed_id)}
+							{@render row(candidate)}
+						{/each}
+					</ul>
+				</details>
+			{/if}
+		{/if}
+	{/if}
+
+	<section aria-labelledby="gtfs-own" class="bg-muted/40 space-y-3 rounded-lg border p-4">
+		<div>
+			<h3 id="gtfs-own" class="text-sm font-semibold">{m.gtfs_missing_network()}</h3>
+			<p class="text-muted-foreground mt-0.5 text-sm">{m.gtfs_missing_network_hint()}</p>
+		</div>
+		<FileUploadField kind="gtfs_zip" onuploaded={(file) => onuploaded(file)} />
+	</section>
+</section>

@@ -1,17 +1,12 @@
-"""Shared GTFS calendar + service-window primitives.
+"""GTFS calendar + service-window primitives of the loader.
 
-The preflight (:mod:`_gtfs_preflight`, operating on raw ``dict[str, pd.DataFrame]``
-tables read straight from the zip — every column a string) and the loader
-(:mod:`gtfs`, operating on a gtfs-kit ``feed`` whose tables are normalized to
-int/NaN dtypes) both need to answer the same questions: which ``service_id``\\ s
-run on a date, which ``stop_times`` fall inside an analysis window, and the
-arrival/departure fallback. They used to implement each twice — and the two
-implementations feed the **served-stop count**, a load-bearing parity number, so
-their drifting was a real hazard (the exact thing the Codex reviews kept patching
-on one side but not the other).
+Which ``service_id``\\ s run on a date, which ``stop_times`` fall inside an
+analysis window, and the arrival/departure fallback. They feed the
+**served-stop count**, a load-bearing parity number; the settings page's full
+check gets that count from the loader itself, so it cannot differ.
 
 These primitives operate on plain DataFrames and are deliberately
-**dtype-agnostic**, so both representations route through one implementation:
+**dtype-agnostic** (raw CSV strings and gtfs-kit's int/NaN dtypes alike):
 
 - weekday flags + ``exception_type`` are coerced with ``pd.to_numeric`` (handles
   raw ``"1"`` and gtfs-kit ``1`` alike);
@@ -37,7 +32,7 @@ Two consequences, both load-bearing:
    ``gtfs_vocab``), never with pandas. Do not "simplify" that to reuse this module's.
 2. **Feed times that only the gate can read are reported, not silently kept** — see
    ``engine_unparseable_times``. The stop is retained (it exists, and its frequency is
-   genuinely unknown), but the preflight warns and the loader logs.
+   genuinely unknown), and the loader logs it.
 """
 
 from __future__ import annotations
@@ -70,11 +65,6 @@ def analysis_dates_in_range(
     mirror v0 ``get_hlc_stop_frequency``'s ``'{start}' <= date < '{end}'`` query and its
     ``dow`` argument.
 
-    Lives here, beside the other shared primitives, because the **loader** and the
-    **settings preflight** must enumerate the same dates: a preflight that checked a
-    different set would green-light a ``date_range`` that lands entirely outside the
-    feed's calendar, and the apply would then emit zero stops with no error at all.
-
     Raises ``ValueError`` on a malformed or backwards range, so callers fail at
     param-validation time rather than silently reducing over nothing."""
     if date_range is None:
@@ -99,8 +89,8 @@ def analysis_dates_in_range(
 
 
 def _is_blank(series: pd.Series) -> pd.Series:
-    """True where a cell is NaN OR an empty/whitespace string — covers both the
-    preflight's raw-CSV blanks (``""``) and gtfs-kit's normalized ``NaN``."""
+    """True where a cell is NaN OR an empty/whitespace string — covers both raw-CSV
+    blanks (``""``) and gtfs-kit's normalized ``NaN``."""
     return series.isna() | series.astype(str).str.strip().eq("")
 
 
@@ -117,12 +107,8 @@ def direction_ids_complete(trips: pd.DataFrame) -> bool:
     blank-direction route's stop **disappeared**. Losing the split costs methodology;
     keeping it on a partial feed costs DATA.
 
-    **The single source for that rule.** The loader (gtfs-kit ``feed``, int/NaN dtypes) and
-    the settings preflight (raw CSV tables, every column a string) both decide it, and they
-    MUST agree: a preflight that says "Direction split: Available" for a feed the loader
-    then pools reports a methodology the run did not use. They drifted exactly that way
-    once — preflight on *any*, loader on *every* — which is the whole reason this module
-    exists. ``_is_blank`` is dtype-agnostic, so one predicate serves both."""
+    **The single source for that rule.** ``_is_blank`` is dtype-agnostic, so the rule
+    reads raw CSV strings and gtfs-kit's int/NaN dtypes alike."""
     if "direction_id" not in trips.columns:
         return False
     return not bool(_is_blank(trips["direction_id"]).any())
@@ -215,7 +201,7 @@ def engine_unparseable_times(stop_times: pd.DataFrame) -> int:
     invariant by dropping it would destroy real data to tidy a bookkeeping mismatch.
 
     What is NOT acceptable is the silence. Call this after the arrival/departure fill;
-    the preflight raises it as a warning and the loader logs it, so an operator with a
+    the loader logs it, so an operator with a
     non-conformant feed learns why some stops have no frequency. ~0.05s over 150k rows."""
     from gtfs_kit.helpers import timestr_to_seconds
 
@@ -261,8 +247,7 @@ def in_window_stop_times(
        departure landing exactly on the bound — 192 rows across **139 of the 788 stops
        (18%)** on the shipped Las Palmas example, whose window ends at ``19:00:00``. A stop
        whose ONLY in-window departure sits on the bound was dropped from ``served_stops``
-       entirely, and the preflight (which shares this function) then falsely reported "No
-       trips run inside the analysis window".
+       entirely.
     2. **The bounds are parsed with the ENGINE's parser** (``timestr_to_seconds``), not
        ``pd.to_timedelta``. Pandas differs in BOTH directions: it accepts ``"7h"`` /
        ``"0730"`` (which the engine drops → null headways) and it rejects values ``int()``

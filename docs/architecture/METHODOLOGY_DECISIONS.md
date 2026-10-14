@@ -1202,9 +1202,7 @@ real feed gave every stop a null headway: its `pickup_type` is a nullable intege
 dropped every row, which the small feeds (plain integers) did not show; a test on the bundled feed pins it.
 
 **What would change our mind.** A published, validated way to infer a trip's direction from its stop sequence or shape, or
-the choice of the Cal-ITP per-(route, direction) definition for a reviewed method. When a methodology adopts this model, the
-settings preflight, which says "headways pooled across directions" for a feed with a partial `direction_id` (that is the
-gtfs-kit model's rule), needs the model passed to it.
+the choice of the Cal-ITP per-(route, direction) definition for a reviewed method.
 
 ## An access score is NaN for a category no sample point reaches
 
@@ -1371,14 +1369,14 @@ place is absent from the area (the rows are the cells', not one per origin).
 `("07:00:00", "19:00:00")` in `legacy_v4_16`. When the first GTFS feed of a project declares no `time_window`, the
 resolver sends the methodology's band to the GTFS loader as `{"start": "07:00:00", "end": "19:00:00"}`; a methodology
 with no default sends nothing, and the loader's own default, the weekday AM peak (07:00-10:00), applies as before. The
-editor opens its window picker on the same band (`defaultTimeWindow` in `svelte/src/lib/api/gtfs.ts`), so a feed added
-through the interface carries the window the picker shows. A window the project sets is used as set: a named bucket,
+settings page shows the same band as the default hours (it reads them from `GET …/gtfs/days`), and a timetable added
+through it states no hours, so it is measured in that band. A window the project sets is used as set: a named bucket,
 an explicit band, or the AM peak itself. The dates stay the project's (`date_range`; legacy's region config requires
 them and has no default), and a band measures Monday to Friday, as legacy's `dow` does.
 
 Legacy's default is `GTFS_DEFAULTS['analysis_period'] = ['07:00:00', '19:00:00']` (`ghsci.py`), which a feed's or a
-region's own `analysis_period` replaces (`resolve_gtfs_setting`). The preflight and discovery endpoints keep the AM peak
-as the default of their request: they know no project, and the editor always sends the window it shows.
+region's own `analysis_period` replaces (`resolve_gtfs_setting`). The settings page reads the methodology's hours from the
+days route (`GET …/gtfs/days`), so the hours it shows are the ones the run uses.
 
 This closes the question left open by the headway step: the window was a project setting with no legacy default, so a
 project that omitted it measured a quarter of legacy's day.

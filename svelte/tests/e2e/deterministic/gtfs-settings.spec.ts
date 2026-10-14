@@ -1,0 +1,50 @@
+import {
+	ARTIFACT_SCENARIOS,
+	FIXTURE_PROJECT_ID,
+	installArtifactFixture
+} from './artifact-fixtures';
+import { expect, expectNoViolations, test } from './fixtures';
+
+// Settings › Public transport: find a timetable in the ranked list, add it, see it
+// downloaded and checked, then the days picked from it and the default hours.
+test('a timetable is found, added and ready, with its days picked', async ({ page }) => {
+	await page.clock.setFixedTime(new Date('2026-10-13T12:00:00'));
+	await installArtifactFixture(page, ARTIFACT_SCENARIOS.ready_to_run);
+	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/settings/gtfs`);
+
+	const list = page.getByRole('list', { name: 'Timetables' });
+	await expect(list.getByText(/Metro, tram, bus · 3,235 stops in your area/)).toBeVisible();
+	await expect(list.getByText(/Rail, bus · 24 stops in your area/)).toBeVisible();
+	await expect(list.getByText('Ends in 6 days')).toBeVisible();
+	await expect(page.getByText('Expired. Useful for a study of an earlier year.')).toBeVisible();
+	await expectNoViolations(page, 'list checked');
+
+	const folded = page.getByText('2 national and international timetables also cross your area');
+	await folded.click();
+	await expect(
+		page
+			.getByRole('list', { name: 'National and international timetables' })
+			.getByText('No stops in your area')
+	).toBeVisible();
+	await expectNoViolations(page, 'national feeds open');
+
+	await page.getByRole('button', { name: 'Add Azienda Trasporti Milanesi (ATM)' }).click();
+	const card = page.getByRole('article', { name: 'Azienda Trasporti Milanesi (ATM)' });
+	await expect(card).toBeFocused();
+	await expect(card.getByText('Ready')).toBeVisible();
+	await expect(card.getByText(/3,190 stops in your area · runs/)).toBeVisible();
+
+	await expect(page.getByText(/full week inside all of them/)).toBeVisible();
+	await expect(page.getByRole('combobox', { name: 'Hours' })).toHaveValue('default');
+	await expectNoViolations(page, 'timetable added');
+});
+
+test('the page works at phone width with no sideways scroll', async ({ page }) => {
+	await page.setViewportSize({ width: 390, height: 844 });
+	await installArtifactFixture(page, ARTIFACT_SCENARIOS.ready_to_run);
+	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/settings/gtfs`);
+	await expect(page.getByRole('button', { name: 'Add Trenord' })).toBeVisible();
+	expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBe(
+		0
+	);
+});

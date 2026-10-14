@@ -156,8 +156,8 @@ class GtfsLoaderParams(BaseModel):
     (``feed_dates``). If no stop in the study area is served on the analysed
     dates the loader fails loud (``GtfsNoStopsInArea``) rather than using others.
 
-    Set whenever ``date_range`` is: it anchors the preflight liveness checks,
-    and the cross-field validators bind it to the analysed service days. (The
+    Set whenever ``date_range`` is: it is the date each stop record names, and
+    the cross-field validators bind it to the analysed service days. (The
     direction-split probe is NOT single-date — it spans every analysis date; see
     ``_feed_has_usable_direction_ids_across``.)"""
 
@@ -326,12 +326,9 @@ class GtfsLoaderParams(BaseModel):
 
     @model_validator(mode="after")
     def _dates_fit_the_service_days(self) -> GtfsLoaderParams:
-        # The preflight liveness checks are SINGLE-DATE and run on representative_date,
-        # not across the analysis dates — so a Saturday analysis whose representative_date
-        # is a Wednesday would be validated against weekday service. Bind them together
-        # rather than leaving the coupling implicit. (The direction-split probe used to be
-        # single-date too; it now spans every analysis date, but this binding is still
-        # earned by the preflight half.) The same holds for each feed's own days.
+        # A Saturday analysis whose representative_date is a Wednesday names a day it
+        # does not measure: bind the date to the analysed days rather than leaving the
+        # coupling implicit. The same holds for each feed's own days.
         days = effective_service_days(self)
         for dates in _all_dates(self):
             _check_dates(dates, days)
@@ -360,8 +357,7 @@ def _check_dates(dates: FeedDates, days: tuple[DayOfWeek, ...]) -> None:
         raise ValueError(
             f"representative_date {dates.representative_date!r} is a {day}, which "
             f"is not among the service days being analysed ({', '.join(days)}). "
-            "It is the date the preflight liveness checks run on, so it must be "
-            "a day the analysis actually covers — pick a date "
+            "It must be a day the analysis actually covers — pick a date "
             "on one of those days, or set service_days explicitly."
         )
     if dates.date_range is not None and not analysis_dates_in_range(
@@ -377,17 +373,13 @@ def _check_dates(dates: FeedDates, days: tuple[DayOfWeek, ...]) -> None:
 
 def effective_service_days(params: GtfsLoaderParams) -> tuple[DayOfWeek, ...]:
     """The days the reduction actually counts. Thin adapter over the shared
-    ``resolve_service_days`` — the settings preflight resolves the same two values
-    through the same primitive, so the two cannot drift (a preflight that computed
-    the days differently would green-light a config this loader then rejects)."""
+    ``resolve_service_days``, which the settings page's days route also calls."""
     return resolve_service_days(params.time_window, params.service_days)
 
 
 def analysis_dates(params: GtfsLoaderParams) -> list[str]:
     """The ``YYYYMMDD`` dates the per-stop headway is averaged over. Thin adapter over
-    the shared ``analysis_dates_in_range`` — the settings preflight enumerates the same
-    dates through the same primitive, so it cannot green-light a ``date_range`` that
-    lands outside the feed's calendar and leaves the apply emitting zero stops."""
+    ``analysis_dates_in_range``."""
     if params.representative_date is None:
         raise ValueError("GTFS days are not picked yet (auto_days_year)")
     return analysis_dates_in_range(
@@ -467,7 +459,7 @@ class _StopRecord(BaseModel):
 
     - the stop has exactly ONE in-window departure (a headway needs two, to form a gap);
     - its departure times are ones the headway engine cannot parse — see
-      ``_gtfs_calendar.engine_unparseable_times`` (preflight warns, loader logs).
+      ``_gtfs_calendar.engine_unparseable_times`` (the loader logs it).
 
     A third cause used to exist and no longer can: when ``direction_id`` was populated on
     only SOME trips, gtfs-kit's split DISCARDED the rest, so stops served only by those
@@ -1352,9 +1344,7 @@ def _in_window_trip_counts_on_date(
         return {}
     # The active-trips + effective-time window filter (with the spec's
     # arrival/departure fallback, compared as seconds-since-midnight so GTFS >24h
-    # and non-zero-padded times work) is the shared ``in_window_stop_times``
-    # primitive the preflight also uses — so the served-stop count, which gates
-    # this helper, can't drift between the two.
+    # and non-zero-padded times work) is ``in_window_stop_times``.
     in_window = in_window_stop_times(
         feed.stop_times,
         set(trips_today["trip_id"].astype(str)),
@@ -1370,8 +1360,7 @@ def _in_window_trip_counts_on_date(
 def _active_services_fallback(feed: Any, date: str) -> list[str]:
     """Compute active service_ids on ``date`` (YYYYMMDD) when
     ``feed.get_active_services`` isn't available. Delegates to the shared,
-    dtype-agnostic ``active_service_ids`` (the preflight uses the same primitive),
-    which honors ``calendar.txt`` (weekday flags + start/end range) and
+    dtype-agnostic ``active_service_ids``, which honors ``calendar.txt`` (weekday flags + start/end range) and
     ``calendar_dates.txt`` (exception_type 1 = add / 2 = remove)."""
     return list(
         active_service_ids(

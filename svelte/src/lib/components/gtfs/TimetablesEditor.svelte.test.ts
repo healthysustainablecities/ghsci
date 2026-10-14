@@ -1,0 +1,343 @@
+import { render } from 'vitest-browser-svelte';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { QueryClient } from '@tanstack/svelte-query';
+
+const { get, post } = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
+vi.mock('#lib/api/client.js', () => ({
+	api: { GET: get, POST: post, PUT: vi.fn().mockResolvedValue({ error: undefined }) }
+}));
+vi.mock('#lib/components/widgets/MapPreview.svelte', async () => ({
+	default: (await import('#lib/test/MapPreviewStub.svelte')).default
+}));
+
+import Harness from '#lib/test/EditorQueryHarness.svelte';
+import TimetablesEditor from './TimetablesEditor.svelte';
+import { projectStore, type GtfsSource } from '#lib/stores/project.svelte.js';
+
+const gtfs = () => projectStore.config.sources.gtfs ?? [];
+
+const candidate = (feed_id: string, operator: string, status = 'current') => ({
+	provider: 'mobilitydatabase',
+	feed_id,
+	operator,
+	name: null,
+	place: 'Milan',
+	official: true,
+	status,
+	score: 1,
+	bbox: [9, 45, 9.3, 45.6],
+	downloadable: true,
+	license_url: 'https://dati.comune.milano.it/licence'
+});
+
+const CANDIDATES = {
+	area_bbox: [9.03, 45.38, 9.29, 45.54],
+	feeds: [
+		candidate('mdb-2666', 'Azienda Trasporti Milanesi (ATM)'),
+		candidate('mdb-855', 'Trenord'),
+		candidate('tld-2236', 'STAV Vigevano', 'expired')
+	],
+	wide: [candidate('mdb-1077', 'NL national')]
+};
+
+const check = (over: Record<string, unknown> = {}) => ({
+	version: '"v1"',
+	dataset_id: null,
+	size_bytes: 35 * 2 ** 20,
+	modes: [0, 1, 3],
+	service: { start: '20260914', end: '20261019' },
+	stops_in_area: 3235,
+	stops: { type: 'FeatureCollection', features: [] },
+	stops_crc: 1,
+	feed_info: null,
+	...over
+});
+
+const DAYS = {
+	hours: {
+		start: '07:00:00',
+		end: '19:00:00',
+		days: ['monday', 'tuesday', 'wednesday', 'thursday', 'friday'],
+		is_default: true
+	},
+	default_hours: {
+		start: '07:00:00',
+		end: '19:00:00',
+		days: ['monday', 'tuesday', 'wednesday', 'thursday', 'friday'],
+		is_default: true
+	},
+	pick: {
+		kind: 'week',
+		shared: { representative_date: '20260914', date_range: ['20260914', '20260921'] },
+		per_feed: null
+	}
+};
+
+const ready = (feed_id: string) => ({
+	state: 'ready',
+	done_bytes: 10,
+	total_bytes: 10,
+	problem: null,
+	feed: {
+		sha256: 'a'.repeat(64),
+		dataset_id: `${feed_id}-202609140000`,
+		size_bytes: 10,
+		retrieved_at: '2026-10-13T08:00:00+00:00',
+		modes: [0, 1, 3],
+		service: { start: '20260914', end: '20261019' },
+		stops_in_area: 3235,
+		stops: null,
+		stops_crc: 1,
+		feed_info: null,
+		representative_date: '20260914',
+		date_range: ['20260914', '20260921'],
+		served_stops_in_area: 3190
+	}
+});
+
+// A distinct stops.txt per feed; Trenord runs to December, STAV ended in March 2025.
+const DEFAULT_CHECKS: Record<string, unknown> = {
+	'mdb-2666': check(),
+	'mdb-855': check({
+		modes: [2, 3],
+		stops_in_area: 24,
+		stops_crc: 7,
+		service: { start: '20260726', end: '20261212' }
+	}),
+	'tld-2236': check({
+		modes: [3],
+		stops_in_area: 25,
+		stops_crc: 9,
+		service: { start: '20250307', end: '20250331' }
+	}),
+	'mdb-1077': check({ stops_crc: 11, stops_in_area: 2139 })
+};
+
+type Answer = { data?: unknown; error?: unknown; response?: { status: number } };
+let checks: Record<string, () => Promise<Answer>>;
+let download: () => Promise<Answer>;
+
+beforeEach(() => {
+	vi.useFakeTimers({ toFake: ['Date'] });
+	vi.setSystemTime(new Date(2026, 9, 13, 12));
+	get.mockReset();
+	post.mockReset();
+	checks = {};
+	download = async () => ({ data: ready('mdb-2666') });
+	get.mockImplementation(
+		async (path: string, options: { params: { path: Record<string, string> } }) => {
+			if (path.endsWith('/uploads/profiles'))
+				return { data: { gtfs_zip: { accept: '.zip', max_size_bytes: 2 ** 30 } } };
+			if (path.endsWith('/gtfs/candidates')) return { data: CANDIDATES };
+			if (path.endsWith('/gtfs/days')) return { data: DAYS };
+			if (path.endsWith('/feeds/mobilitydatabase/{feed_id}')) {
+				const id = options.params.path.feed_id;
+				return (checks[id] ?? (async () => ({ data: DEFAULT_CHECKS[id] ?? check() })))();
+			}
+			if (path.endsWith('/gtfs/downloads/{download_id}')) return download();
+			return { data: undefined };
+		}
+	);
+	post.mockImplementation(async (path: string) => {
+		if (path.endsWith('/gtfs/downloads')) return { data: { id: 'd'.repeat(32) } };
+		if (path.endsWith('/regions/preview')) return { data: { bbox: [9, 45, 9.3, 45.6] } };
+		return { data: undefined };
+	});
+	projectStore.id = 'p-test';
+	projectStore.config.region = { kind: 'bounds', bbox: [9.04, 45.39, 9.28, 45.54] };
+	projectStore.config.sources.gtfs = [];
+	projectStore.config.methodology = 'legacy_v4_16';
+});
+
+afterEach(() => vi.useRealTimers());
+
+async function mount() {
+	return await render(Harness, { editor: TimetablesEditor, client: new QueryClient() });
+}
+
+function deferred(): { promise: Promise<Answer>; resolve: (a: Answer) => void } {
+	let resolve!: (a: Answer) => void;
+	const promise = new Promise<Answer>((r) => (resolve = r));
+	return { promise, resolve };
+}
+
+test('rows are listed at once and fill in as their checks answer, in any order', async () => {
+	const atm = deferred();
+	const trenord = deferred();
+	checks['mdb-2666'] = () => atm.promise;
+	checks['mdb-855'] = () => trenord.promise;
+	const screen = await mount();
+
+	const list = screen.getByRole('list', { name: 'Timetables' });
+	await expect.element(list.getByText('Azienda Trasporti Milanesi (ATM)')).toBeVisible();
+	await expect.element(list.getByText('Trenord')).toBeVisible();
+	await expect
+		.element(list.getByText('Checking which stops are in your area…').first())
+		.toBeVisible();
+
+	trenord.resolve({ data: DEFAULT_CHECKS['mdb-855'] });
+	await expect.element(list.getByText(/Rail, bus · 24 stops in your area/)).toBeVisible();
+	atm.resolve({ data: check() });
+	await expect.element(list.getByText(/Metro, tram, bus · 3,235 stops in your area/)).toBeVisible();
+	// It ends on 19 Oct: six days from 13 Oct.
+	await expect.element(list.getByText('Ends in 6 days')).toBeVisible();
+});
+
+test('a row that cannot be checked says so and leaves the others alone', async () => {
+	checks['mdb-855'] = async () => ({
+		error: { code: 'gtfs_feed_unreadable', status: 422 },
+		response: { status: 422 }
+	});
+	const screen = await mount();
+	const list = screen.getByRole('list', { name: 'Timetables' });
+	await expect.element(list.getByText("Couldn't check it.")).toBeVisible();
+	await expect.element(list.getByText(/3,235 stops in your area/).first()).toBeVisible();
+});
+
+test('expired feeds are grouped, and national ones wait folded until opened', async () => {
+	const screen = await mount();
+	await expect
+		.element(screen.getByText('Expired. Useful for a study of an earlier year.'))
+		.toBeVisible();
+	const folded = screen.getByText('1 national or international timetable also crosses your area');
+	await expect.element(folded).toBeVisible();
+	await vi.waitFor(() =>
+		expect(
+			get.mock.calls.some(
+				([p, o]) => p.endsWith('{feed_id}') && o.params.path.feed_id === 'mdb-2666'
+			)
+		).toBe(true)
+	);
+	const askedNl = () =>
+		get.mock.calls.some(
+			([p, o]) => p.endsWith('{feed_id}') && o.params.path.feed_id === 'mdb-1077'
+		);
+	expect(askedNl()).toBe(false);
+	await folded.click();
+	await vi.waitFor(() => expect(askedNl()).toBe(true));
+});
+
+test('two copies of one network are said to be the same, never hidden', async () => {
+	checks['mdb-855'] = async () => ({ data: check({ stops_crc: 1 }) });
+	const screen = await mount();
+	await expect
+		.element(screen.getByText('Same network as Azienda Trasporti Milanesi (ATM)'))
+		.toBeVisible();
+	await expect.element(screen.getByRole('button', { name: 'Add Trenord' })).toBeEnabled();
+});
+
+test('Add downloads the feed, then pins the copy that was checked', async () => {
+	checks['mdb-2666'] = async () => ({ data: check({ dataset_id: 'mdb-2666-202609140000' }) });
+	const progress = deferred();
+	download = () => progress.promise;
+	const screen = await mount();
+
+	await screen.getByRole('button', { name: 'Add Azienda Trasporti Milanesi (ATM)' }).click();
+	expect(gtfs()).toHaveLength(1);
+	expect(gtfs()[0].params.fetch).toEqual({
+		provider: 'mobilitydatabase',
+		feed_id: 'mdb-2666',
+		dataset_id: 'mdb-2666-202609140000'
+	});
+	expect(gtfs()[0].metadata.title).toBe('Azienda Trasporti Milanesi (ATM)');
+	await vi.waitFor(() =>
+		expect(post).toHaveBeenCalledWith(
+			'/api/v1/projects/{project_id}/gtfs/downloads',
+			expect.objectContaining({
+				body: {
+					provider: 'mobilitydatabase',
+					feed_id: 'mdb-2666',
+					dataset_id: 'mdb-2666-202609140000'
+				}
+			})
+		)
+	);
+	const card = screen.getByRole('article', { name: 'Azienda Trasporti Milanesi (ATM)' });
+	await expect.element(card).toHaveFocus();
+
+	progress.resolve({ data: ready('mdb-2666') });
+	await expect.element(card.getByText('Ready')).toBeVisible();
+	await expect.element(card.getByText(/3,190 stops in your area · runs/)).toBeVisible();
+	await vi.waitFor(() => expect(gtfs()[0].params.fetch?.sha256).toBe('a'.repeat(64)));
+	expect(gtfs()[0].metadata.retrieved_at).toBe('2026-10-13T08:00:00+00:00');
+});
+
+test('a download that failed says why and can be tried again', async () => {
+	download = async () => ({
+		data: {
+			state: 'failed',
+			done_bytes: 0,
+			total_bytes: null,
+			feed: null,
+			problem: 'gtfs_feed_changed'
+		}
+	});
+	projectStore.config.sources.gtfs = [timetable('mdb-2666')];
+	const screen = await mount();
+	await expect
+		.element(screen.getByText('This timetable changed since it was added.'))
+		.toBeVisible();
+	const asked = post.mock.calls.length;
+	await screen.getByRole('button', { name: 'Try again' }).click();
+	await vi.waitFor(() => expect(post.mock.calls.length).toBe(asked + 1));
+});
+
+function timetable(feed_id: string, params: Partial<GtfsSource['params']> = {}): GtfsSource {
+	return {
+		loader: 'gtfs_loader',
+		preset: null,
+		params: { fetch: { provider: 'mobilitydatabase', feed_id }, ...params },
+		metadata: { title: feed_id, attribution: feed_id, license: 'Unknown', citations: [feed_id] }
+	};
+}
+
+test('the days are picked from the timetables, and can be set instead', async () => {
+	projectStore.config.sources.gtfs = [timetable('mdb-2666'), timetable('mdb-855')];
+	const screen = await mount();
+	await expect.element(screen.getByText(/full week inside all of them/)).toBeVisible();
+
+	await screen.getByRole('button', { name: 'Change' }).click();
+	await screen.getByRole('textbox').fill('2026-09-23');
+	await screen.getByRole('button', { name: 'Use these days' }).click();
+	for (const feed of gtfs()) {
+		expect(feed.params.representative_date).toBe('20260921');
+		expect(feed.params.date_range).toEqual(['20260921', '20260928']);
+	}
+	await expect.element(screen.getByText('Set by you.')).toBeVisible();
+
+	await screen.getByRole('button', { name: 'Pick from the timetables' }).click();
+	for (const feed of gtfs()) expect(feed.params).not.toHaveProperty('representative_date');
+});
+
+test('the hours are the method’s by default; others are written to every timetable', async () => {
+	projectStore.config.sources.gtfs = [timetable('mdb-2666'), timetable('mdb-855')];
+	const screen = await mount();
+	const hours = screen.getByRole('combobox', { name: 'Hours' });
+	await expect.element(hours).toHaveDisplayValue('Weekdays 07:00–19:00 (default)');
+	await hours.selectOptions('Saturday daytime (09:00–18:00)');
+	await vi.waitFor(() => {
+		for (const feed of gtfs()) expect(feed.params.time_window).toBe('saturday_daytime');
+	});
+	await hours.selectOptions('Weekdays 07:00–19:00 (default)');
+	await vi.waitFor(() => {
+		for (const feed of gtfs()) expect(feed.params).not.toHaveProperty('time_window');
+	});
+});
+
+test('with no study area the list says to set one', async () => {
+	get.mockImplementation(async (path: string) => {
+		if (path.endsWith('/gtfs/candidates'))
+			return {
+				error: { code: 'gtfs_no_study_area', status: 409, title: 'No study area' },
+				response: { status: 409 }
+			};
+		return { data: undefined };
+	});
+	const screen = await mount();
+	await expect
+		.element(screen.getByText('Set the study area first: timetables are found for it.'))
+		.toBeVisible();
+	await expect
+		.element(screen.getByRole('link', { name: 'Open Region settings' }))
+		.toHaveAttribute('href', '/projects/p-test/settings/region');
+});

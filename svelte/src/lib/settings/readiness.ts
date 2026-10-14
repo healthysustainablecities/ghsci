@@ -1,4 +1,3 @@
-import { representativeDateIsAnalysed, timeWindowIsValid } from '#lib/api/gtfs.js';
 import type { ProjectDraftConfig } from '#lib/stores/project.svelte.js';
 import { relativeSettingsPath } from '#lib/nav/paths.js';
 import * as m from '#lib/paraglide/messages.js';
@@ -157,27 +156,11 @@ function gtfsStatus(config: ProjectDraftConfig): Pick<ReadinessSection, 'status'
 	if (feeds.length === 0) {
 		return { status: 'optional', message: m.settings_ready_gtfs_none() };
 	}
+	// A timetable needs its file or its catalogue feed; the days and hours are picked
+	// or checked on the server (an unset day is picked from the timetables).
 	const invalid = feeds.some((feed) => {
 		const params = feed.params ?? {};
-		const hasSource = hasText(params.source_path) || !!params.fetch?.feed_id;
-		// Mirror the backend's GTFS rules, not just one of them. A window is a problem only
-		// when PRESENT AND MALFORMED (omitting it is valid — the backend defaults it), and
-		// `representative_date` must fall on a day the analysis actually covers, or Apply
-		// 422s while this sidebar still reads "Configured."
-		//
-		// No separate `hasText(representative_date)` check: `representativeDateIsAnalysed`
-		// already subsumes it (it returns false for a non-string, and `/^\d{8}$/` cannot
-		// match a blank), and is strictly stronger — it also rejects "2023", which `hasText`
-		// happily passes.
-		return (
-			!hasSource ||
-			!timeWindowIsValid(params.time_window) ||
-			!representativeDateIsAnalysed(
-				params.representative_date,
-				params.time_window,
-				params.service_days
-			)
-		);
+		return !(hasText(params.source_path) || !!params.fetch?.feed_id);
 	});
 	if (invalid) return { status: 'warning', message: m.settings_ready_gtfs_check() };
 	return { status: 'complete', message: m.settings_ready_gtfs_done() };
