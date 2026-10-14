@@ -1,9 +1,7 @@
 // Every Settings page in a pseudo-language: each catalogue message renders in
 // ⟦markers⟧, and so does the project's own data, so visible text without them was
-// written straight into the code and cannot be translated. The leftovers found
-// today are listed in pseudo-locale-leftovers.json; the test fails on any new one
-// and on any that has gone (remove it from the list), so the list only shrinks.
-// Translating Settings empties it (plan: ghsci-i18n-translate-app-plan).
+// written straight into the code and cannot be translated. Settings has none
+// (plan: ghsci-i18n-translate-app-plan, slice 1), and the test keeps it so.
 //
 // The pseudo-language exists only here: Paraglide compiles every locale into
 // each message function, so a real `en-XA` locale would ship in production.
@@ -14,7 +12,6 @@ import { render } from 'vitest-browser-svelte';
 import { expect, test, vi } from 'vitest';
 import { QueryClient } from '@tanstack/svelte-query';
 import type { Component } from 'svelte';
-import baseline from './pseudo-locale-leftovers.json';
 import schema from '../../../../../../tests/fixtures/project_config_schema_baseline.json';
 
 const { pageState } = vi.hoisted(() => ({
@@ -117,7 +114,19 @@ import Harness from './SettingsPageTestHarness.svelte';
 import { projectStore } from '#lib/stores/project.svelte.js';
 import { defaultProjectDraft } from '#lib/stores/project/defaults.js';
 
-SCHEMA.value = schema;
+// The schema's form sections arrive in the reader's language
+// (`ghsci.api.vocabulary.FORM_SECTIONS`): their words are marked, like the
+// server's other data.
+const FORM_SECTIONS = ['OpenSpaceConfig'];
+const defs = structuredClone(schema.$defs) as Record<
+	string,
+	{ properties: Record<string, Record<string, unknown>> }
+>;
+for (const model of FORM_SECTIONS)
+	for (const field of Object.values(defs[model].properties))
+		for (const part of ['title', 'description'])
+			if (typeof field[part] === 'string') field[part] = `⟦${field[part]}⟧`;
+SCHEMA.value = { ...schema, $defs: defs };
 // The browser's own names (languages, countries) are already in the reader's
 // language: marked, like catalogue messages.
 const RealDisplayNames = Intl.DisplayNames;
@@ -226,25 +235,14 @@ async function settled(read: () => string[]): Promise<string[]> {
 	return last;
 }
 
-function expectOnly(found: string[], key: string) {
-	const known = (baseline as Record<string, string[]>)[key] ?? [];
-	expect(
-		{
-			fresh: found.filter((text) => !known.includes(text)),
-			gone: known.filter((text) => !found.includes(text))
-		},
-		`set "${key}" in pseudo-locale-leftovers.json to:\n${JSON.stringify(found, null, '\t')}`
-	).toEqual({ fresh: [], gone: [] });
-}
-
 test('the Settings layout reads only from the message catalogue', async () => {
 	const screen = await open('general');
 	const page = screen.container.querySelector('[data-testid="settings-page"]');
-	expectOnly(await settled(() => leftovers(screen.container, page)), '(layout)');
+	expect(await settled(() => leftovers(screen.container, page))).toEqual([]);
 });
 
 test.each(SLUGS)('the %s page reads only from the message catalogue', async (slug) => {
 	const screen = await open(slug);
 	const page = screen.container.querySelector('[data-testid="settings-page"]')!;
-	expectOnly(await settled(() => leftovers(page)), slug);
+	expect(await settled(() => leftovers(page))).toEqual([]);
 });

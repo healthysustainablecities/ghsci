@@ -18,6 +18,7 @@ from fastapi.responses import Response
 
 from ghsci.api.body import JsonParseError, parse_project_config
 from ghsci.api.etag import etagged_json
+from ghsci.api.vocabulary import LocaleDep, localized_schema
 from ghsci.settings.project_config import ProjectConfig
 from ghsci.settings.serialization import (
     project_config_to_annotated_yaml,
@@ -121,14 +122,16 @@ async def annotate_config(request: Request) -> Response:
 
 
 @router.get("/schema", status_code=status.HTTP_200_OK)
-def config_schema(request: Request) -> Response:
+def config_schema(request: Request, locale: LocaleDep) -> Response:
     """The generated JSON Schema (2020-12) for ``ProjectConfig`` — the single UI
-    contract for the YAML editor (validation/autocomplete) and future
-    schema-driven forms. Generated from the typed model, never hand-authored
+    contract for the YAML editor (validation/autocomplete) and the schema-driven
+    forms, whose field titles and descriptions arrive in the reader's language.
+    Generated from the typed model, never hand-authored
     (per 04_CONFIGURATION_MANAGEMENT.md). ETag-cached."""
 
     return etagged_json(
-        _project_config_schema(),
+        localized_schema(_project_config_schema(), locale),
         request,
         cache_control=_SCHEMA_CACHE_CONTROL,
+        language=locale,
     )

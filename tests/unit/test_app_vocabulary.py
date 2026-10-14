@@ -17,11 +17,18 @@ from starlette.requests import Request
 
 import ghsci.i18n
 from ghsci.api import vocabulary
-from ghsci.api.errors import PayloadTooLargeError, ProblemError, problem_error_handler
+from ghsci.api.errors import (
+    PayloadTooLargeError,
+    ProblemError,
+    UploadContentRejectedError,
+    problem_error_handler,
+)
+from ghsci.api.region_service import grid_cell_warning
 from ghsci.i18n import BASE_LOCALE
 from ghsci.i18n.languages import ui_languages
 from ghsci.indicators._metric_labels import BASIS_NOTES
 from ghsci.settings.deployment import DeploymentConfig, I18nSettings
+from ghsci.settings.project_config import ProjectConfig
 
 pytestmark = pytest.mark.unit
 
@@ -178,3 +185,56 @@ def test_an_error_detail_is_translated_with_its_params(
     # Only the detail changed: code, context and the untranslated title did not.
     assert translated | {"detail": body["detail"]} == body
     assert spanish.headers["content-language"] == "es"
+
+
+def test_a_detail_variant_has_its_own_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Two refusals share the upload_rejected code; the content one is a variant.
+    _translating(
+        monkeypatch,
+        es={"error.upload_rejected.content": "no es {kind} (dice {ext})"},
+    )
+    app = FastAPI()
+    app.state.deployment = DeploymentConfig(i18n=I18nSettings(preview_languages=["es"]))
+    app.add_exception_handler(ProblemError, problem_error_handler)
+
+    @app.get("/upload")
+    def upload() -> None:
+        raise UploadContentRejectedError("osm_pbf", ".pbf")
+
+    spanish: dict[str, Any] = TestClient(app).get("/upload?lang=es").json()
+    assert spanish["code"] == "upload_rejected"
+    assert spanish["detail"] == "no es osm_pbf (dice .pbf)"
+
+
+def test_the_grid_warning_writes_numbers_the_reader_s_way(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _translating(
+        monkeypatch, es={"region.grid_cell_warning": "{size} m: {cells} > {limit}"}
+    )
+    assert grid_cell_warning(100, None) is None  # under the ceiling, no warning
+    assert grid_cell_warning(1_234_567, 12.5) == (
+        "At 12.5 m, this region would have about 1,234,567 cells. The limit is "
+        "500,000, so the run would be refused. Choose larger cells or a smaller region."
+    )
+    assert grid_cell_warning(1_234_567, 12.5, "es") == "12,5 m: 1.234.567 > 500.000"
+
+
+def test_the_schema_s_form_words_follow_the_reader(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    key = "schema.OpenSpaceConfig.threshold.title"
+    _translating(monkeypatch, es={key: "Superficie pública mínima"})
+    schema = ProjectConfig.model_json_schema()
+    assert key in vocabulary.english()
+    assert vocabulary.localized_schema(schema, "en") is schema
+    spanish = vocabulary.localized_schema(schema, "es")
+    field = spanish["$defs"]["OpenSpaceConfig"]["properties"]["threshold"]
+    assert field["title"] == "Superficie pública mínima"
+    # Untranslated words read in English; the rest of the contract is untouched.
+    english_field = schema["$defs"]["OpenSpaceConfig"]["properties"]["threshold"]
+    assert field["description"] == english_field["description"]
+    assert spanish | {"$defs": schema["$defs"]} == schema
+    assert (
+        schema["$defs"]["OpenSpaceConfig"]["properties"]["threshold"] == english_field
+    )

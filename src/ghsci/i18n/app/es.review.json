@@ -115,5 +115,12 @@
 	"error.rate_limited.title": "draft",
 	"error.rate_limited.detail": "draft",
 	"error.payload_too_large.title": "draft",
-	"error.payload_too_large.detail": "draft"
+	"error.payload_too_large.detail": "draft",
+	"error.region_resolution_failed.title": "draft",
+	"error.geocoder_unavailable.title": "draft",
+	"error.upload_rejected.title": "draft",
+	"error.upload_rejected.content": "draft",
+	"region.grid_cell_warning": "draft",
+	"schema.OpenSpaceConfig.threshold.title": "draft",
+	"schema.OpenSpaceConfig.threshold.description": "draft"
 }
