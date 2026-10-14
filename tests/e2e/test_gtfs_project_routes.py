@@ -844,3 +844,15 @@ def test_the_token_never_leaves_the_api_process() -> None:
     )
     assert "refresh-secret-7" not in deployment.model_dump_json()
     assert "refresh-secret-7" not in repr(deployment)
+
+
+def test_a_feed_whose_server_sends_it_whole_is_checked_on_add(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ghsci.loaders._download import RangesUnsupported
+
+    _checking(monkeypatch, RangesUnsupported("no ranges"))
+    url = f"/api/v1/projects/{_milan(client)}/gtfs/feeds/mobilitydatabase/mdb-848"
+    resp = client.get(url)
+    assert resp.status_code == 422
+    assert resp.json()["code"] == "gtfs_checked_on_add"

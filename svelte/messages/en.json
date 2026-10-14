@@ -189,6 +189,7 @@
 	"gtfs_add_another": "Add another timetable",
 	"gtfs_add_named": "Add {name}",
 	"gtfs_added": "Added",
+	"gtfs_cannot_download": "It cannot be downloaded from here: upload it, or paste its link.",
 	"gtfs_catalogue_unavailable": "The Mobility Database catalogue cannot be reached right now.",
 	"gtfs_change": "Change",
 	"gtfs_check_failed": "Couldn't check it.",
@@ -202,6 +203,7 @@
 			}
 		}
 	],
+	"gtfs_checked_on_add": "Checked when you add it.",
 	"gtfs_checking_download": "Checking it…",
 	"gtfs_checking_stops": "Checking which stops are in your area…",
 	"gtfs_choice_day": "One day",
@@ -265,7 +267,6 @@
 	"gtfs_mode_tram": "tram",
 	"gtfs_mode_trolleybus": "trolleybus",
 	"gtfs_needs_another_day": "Needs another day",
-	"gtfs_needs_login": "Needs a login to download.",
 	"gtfs_newer_copy": "A newer copy is available.",
 	"gtfs_no_matches": "No timetable matches that search.",
 	"gtfs_no_service_on_days": "It has no service on the chosen days.",

@@ -84,3 +84,19 @@ def test_a_feed_that_needs_a_login_and_has_no_hosted_copy_is_not_downloadable() 
     assert only.downloadable is False
     feeds, _ = rank_candidates(ROWS, MILAN, "IT")
     assert all(c.downloadable for c in feeds)
+
+
+@pytest.mark.parametrize(
+    "link", ["http://www.example.it/gtfs.zip", "https://www.example.it:8080/gtfs.zip"]
+)
+def test_a_feed_whose_only_link_is_not_plain_https_is_not_downloadable(
+    link: str,
+) -> None:
+    """Only plain https is ever fetched, so such a feed could never be added."""
+    row = dict(next(r for r in ROWS if r["id"] == "mdb-855"))
+    row.update({"urls.latest": "", "urls.direct_download": link})
+    (only,), _ = rank_candidates((row,), MILAN, "IT")
+    assert only.downloadable is False
+    row["urls.direct_download"] = "https://www.example.it/gtfs.zip"
+    (only,), _ = rank_candidates((row,), MILAN, "IT")
+    assert only.downloadable is True

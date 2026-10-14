@@ -581,3 +581,35 @@ def test_a_body_reaches_the_first_host_only(monkeypatch: pytest.MonkeyPatch) -> 
         ("POST", "api.example", b'{"refresh_token": "secret"}'),
         ("GET", "cdn.example", b""),
     ]
+
+
+def test_a_range_file_with_a_deadline_gives_each_request_the_time_left(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import time
+
+    _resolving(monkeypatch, _PUBLIC)
+    blob = b"x" * 1000
+    asked: list[float] = []
+    real = _download.open_public
+
+    def spy(url: str, **kwargs: object):  # type: ignore[no-untyped-def]
+        asked.append(float(kwargs["timeout_s"]))  # type: ignore[arg-type]
+        return real(url, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(_download, "open_public", spy)
+    RangeFile(
+        "https://feeds.example/f.zip",
+        transport=_ranged(blob, []),
+        deadline=time.monotonic() + 3,
+    )
+    # Past the deadline: the request still gets half a second, then the body
+    # stops at the deadline.
+    with pytest.raises(TimeoutError):
+        RangeFile(
+            "https://feeds.example/f.zip",
+            transport=_ranged(blob, []),
+            deadline=time.monotonic() - 1,
+        )
+    assert 2.5 < asked[0] <= 3
+    assert asked[1] == 0.5

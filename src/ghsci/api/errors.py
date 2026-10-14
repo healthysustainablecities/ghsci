@@ -530,6 +530,18 @@ class GtfsFeedUnreadable(ProblemError):
     problem_detail = "Its file could not be downloaded, or it is not a GTFS zip."
 
 
+class GtfsCheckedOnAdd(ProblemError):
+    """The feed's server cannot send parts of the zip, so the quick check cannot
+    read it; the full check reads it once it is added."""
+
+    http_status = 422
+    problem_code = "gtfs_checked_on_add"
+    problem_title = "This timetable is checked when you add it"
+    problem_detail = (
+        "Its server sends the file whole, so it is checked once downloaded."
+    )
+
+
 class GtfsLinkRefused(ProblemError):
     """A pasted link is not one ghsci fetches."""
 

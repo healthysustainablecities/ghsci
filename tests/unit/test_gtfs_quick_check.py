@@ -10,6 +10,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import time
 import zipfile
 from pathlib import Path
 
@@ -171,3 +172,35 @@ def test_a_feed_without_days_serves_no_stop() -> None:
     result = full_check(FEED, AREA, None, dataset_id=None)
     assert result.served_stops_in_area == 0
     assert result.stops_in_area
+
+
+def test_a_member_still_being_read_at_the_deadline_gives_nulls(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The deadline is checked as rows stream, so one slow member cannot run past
+    it: the facts it holds, and those after it, are null instead."""
+    from ghsci.loaders.builtins._gtfs_check import _facts
+
+    big = io.BytesIO()
+    with zipfile.ZipFile(big, "w") as zf:
+        zf.writestr(
+            "stops.txt",
+            "stop_id,stop_lat,stop_lon\n"
+            + "".join(f"s{i},28.1,-15.42\n" for i in range(5000)),
+        )
+        zf.writestr("routes.txt", "route_id,route_type\nR,3\n")
+    clock = iter([0.0, 0.0, 0.0] + [1000.0] * 10_000)
+    monkeypatch.setattr(_gtfs_check.time, "monotonic", lambda: next(clock))
+    with zipfile.ZipFile(big) as zf:
+        facts = _facts(zf, AREA, deadline=10.0)
+    assert facts["stops_in_area"] is None
+    assert facts["modes"] is None
+    assert facts["stops_crc"] is not None  # read free from the zip directory
+
+
+def test_with_time_left_every_fact_is_read() -> None:
+    from ghsci.loaders.builtins._gtfs_check import _facts
+
+    with zipfile.ZipFile(FEED) as zf:
+        facts = _facts(zf, AREA, deadline=time.monotonic() + 60)
+    assert facts["stops_in_area"] and facts["modes"] and facts["service"]

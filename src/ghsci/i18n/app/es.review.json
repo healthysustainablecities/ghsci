@@ -126,6 +126,8 @@
 	"error.gtfs_busy.detail": "draft",
 	"error.gtfs_link_refused.title": "draft",
 	"error.gtfs_link_refused.detail": "draft",
+	"error.gtfs_checked_on_add.title": "draft",
+	"error.gtfs_checked_on_add.detail": "draft",
 	"error.region_resolution_failed.title": "draft",
 	"error.geocoder_unavailable.title": "draft",
 	"error.upload_rejected.title": "draft",

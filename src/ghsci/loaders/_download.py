@@ -209,7 +209,7 @@ def open_public(
 
     current = httpx.URL(url)
     origin = current.host
-    timeout = httpx.Timeout(timeout_s, connect=10.0)
+    timeout = httpx.Timeout(timeout_s, connect=min(10.0, timeout_s))
     if deadline is not None:
         transport = _with_deadline(
             transport or httpx.HTTPTransport(trust_env=False), deadline
@@ -336,11 +336,18 @@ def _check_read(size: int) -> None:
         )
 
 
+class RangesUnsupported(PublicFetchRefused):
+    """The server sends the file whole, so its members cannot be read on their own:
+    it can only be checked once downloaded."""
+
+
 class RangeFile(io.RawIOBase):
     """A remote file read with HTTP ``Range`` requests through
     :func:`open_public`: seekable, so ``zipfile`` can read the members it needs
     from a large zip without downloading the rest. Sequential reads double their
-    span up to 4 MiB, so streaming one member does not cost a request per block."""
+    span up to 4 MiB, so streaming one member does not cost a request per block.
+    With a ``deadline`` (``time.monotonic()``), each request gets only the time
+    left, so the reader as a whole cannot outlast it."""
 
     def __init__(
         self,
@@ -374,7 +381,7 @@ class RangeFile(io.RawIOBase):
             deadline=self._deadline,
         ) as response:
             if response.status_code != 206:
-                raise PublicFetchRefused("the server does not answer range requests")
+                raise RangesUnsupported("the server does not answer range requests")
             # Never more than was asked for, and never past the deadline: the
             # server chooses the body, and httpx's timeouts bound each socket
             # read, not the response.

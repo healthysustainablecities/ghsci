@@ -29,7 +29,14 @@
 		onpoint
 	}: {
 		candidate: Candidate;
-		check: { data?: QuickCheck; isPending: boolean; isError: boolean; refetch: () => unknown };
+		check: {
+			data?: QuickCheck;
+			isPending: boolean;
+			isError: boolean;
+			/** Its server sends the file whole: it is checked once added. */
+			onAdd?: boolean;
+			refetch: () => unknown;
+		};
 		sameAs?: string | null;
 		added?: boolean;
 		onadd: () => void;
@@ -81,11 +88,13 @@
 			{/if}
 		</div>
 		{#if !candidate.downloadable}
-			<p class="text-muted-foreground mt-0.5 text-sm">{m.gtfs_needs_login()}</p>
+			<p class="text-muted-foreground mt-0.5 text-sm">{m.gtfs_cannot_download()}</p>
 		{:else if check.isPending}
 			<p class="text-muted-foreground mt-0.5 flex items-center gap-1.5 text-sm">
 				<Spinner class="size-3.5" aria-hidden="true" />{m.gtfs_checking_stops()}
 			</p>
+		{:else if check.onAdd}
+			<p class="text-muted-foreground mt-0.5 text-sm">{m.gtfs_checked_on_add()}</p>
 		{:else if check.isError}
 			<p class="text-destructive mt-0.5 flex flex-wrap items-center gap-2 text-sm">
 				{m.gtfs_check_failed()}

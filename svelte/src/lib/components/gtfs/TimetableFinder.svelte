@@ -141,6 +141,7 @@
 			data: check?.data,
 			isPending: check ? check.isPending && check.fetchStatus !== 'idle' : false,
 			isError: check?.isError ?? false,
+			onAdd: problemOf(check?.error)?.code === 'gtfs_checked_on_add',
 			refetch: () => check?.refetch()
 		}}
 		sameAs={twins.get(candidate.feed_id) ?? null}
