@@ -48,3 +48,22 @@ test('the page works at phone width with no sideways scroll', async ({ page }) =
 		0
 	);
 });
+
+test('a network the catalogue lacks is added from a link', async ({ page }) => {
+	await installArtifactFixture(page, ARTIFACT_SCENARIOS.ready_to_run);
+	await page.goto(`/projects/${FIXTURE_PROJECT_ID}/settings/gtfs`);
+	await page.getByLabel('Link to a GTFS .zip').fill('https://opendata.example/parma/gtfs.zip');
+	await expectNoViolations(page, 'link typed');
+	const started = page.waitForRequest(
+		(request) =>
+			request.method() === 'POST' &&
+			request.url().endsWith('/gtfs/downloads') &&
+			(request.postDataJSON() as { provider?: string }).provider === 'url'
+	);
+	await page.getByRole('button', { name: 'Check' }).click();
+	await started;
+	const card = page.getByRole('article', { name: 'gtfs' });
+	await expect(card.getByText('Ready')).toBeVisible();
+	await expect(card.getByText(/from opendata\.example/)).toBeVisible();
+	await expectNoViolations(page, 'link added');
+});

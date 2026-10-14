@@ -121,6 +121,30 @@
 		});
 	}
 
+	function addLink(url: string): void {
+		let name = url;
+		try {
+			const parsed = new URL(url);
+			name = decodeURIComponent(parsed.pathname.split('/').pop() || parsed.hostname);
+		} catch {
+			// The server refuses what is not a link; the card says so.
+		}
+		void append({
+			loader: LOADER,
+			preset: null,
+			params: {
+				...inherited(),
+				fetch: { provider: 'url', feed_id: `link-${crypto.randomUUID().slice(0, 8)}`, url }
+			},
+			metadata: {
+				title: name.replace(/\.zip$/i, ''),
+				attribution: name,
+				license: 'Unknown',
+				citations: [url]
+			}
+		});
+	}
+
 	function useOwnDays(index: number): void {
 		const own = days.data?.pick?.per_feed?.[index];
 		if (!own) return;
@@ -165,7 +189,14 @@
 	{/if}
 
 	{#if showFinder}
-		<TimetableFinder {projectId} {region} {added} onadd={addCandidate} onuploaded={addUpload} />
+		<TimetableFinder
+			{projectId}
+			{region}
+			{added}
+			onadd={addCandidate}
+			onuploaded={addUpload}
+			onlink={addLink}
+		/>
 	{/if}
 
 	<DayAndHours {feeds} days={days.data} onchange={write} />

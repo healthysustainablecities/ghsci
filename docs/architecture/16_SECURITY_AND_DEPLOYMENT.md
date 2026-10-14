@@ -143,9 +143,10 @@ Refusals raise `PublicFetchRefused`.
 **An added feed is pinned to its bytes.** Adding a feed records its SHA-256, and the Mobility Database copy (`dataset_id`) when one is confirmed. Every later download, and every cached copy, is checked against that SHA-256 before it is used. A copy that differs is refused (`GtfsFeedChanged`, `gtfs_feed_changed`) and is never promoted into the cache. A poisoned or replaced file therefore cannot reach a run: the user is asked to use the newer copy.
 
 The settings page's download endpoint (`POST /projects/{id}/gtfs/downloads`) has these limits:
-- the body names a catalogue feed, never a URL;
+- the body names a catalogue feed, or a pasted link that `open_public` fetches (https, public addresses, re-checked at every redirect) and that is always pinned to its SHA-256 before a run may use it;
+- a new link is never served from the cache, so no user learns what another fetched;
 - it answers 202 at once, so the maintenance lease is not held during the transfer;
-- each user may start 30 downloads an hour;
+- each user may start 30 downloads an hour, 10 of them new links;
 - two run at a time, and the check after each runs one at a time.
 
 ### DuckDB-file corruption recovery

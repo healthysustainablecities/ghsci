@@ -15,7 +15,7 @@ Add the line on the day the build ships, not later.
   - Expired timetables are grouped, national ones are folded, and two copies of one network are labelled as such.
   - Add downloads and checks a timetable in the background; a card shows the progress, then the stops the run will measure.
   - The days read "picked from your timetables", and the days and hours can be set instead.
-  - A network the catalogue lacks can be uploaded.
+  - A network the catalogue lacks can be added from a link to its GTFS .zip, or uploaded. A link is fetched from the public internet only and pinned to the copy that was checked.
 - Public transport (GTFS), behind that page:
   - Every feed download goes to the public internet only. The Transitland key is stored as a secret and scrubbed from stored runs.
   - Projects get a ranked list of timetables for their study area, each row checked with small reads of the zip.

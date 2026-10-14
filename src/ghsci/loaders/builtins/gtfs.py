@@ -621,6 +621,12 @@ class GtfsLoader:
         feed_dates = dict(params.get("feed_dates") or {})
         for entry in fetch_feeds:
             spec = GtfsFetchSpec.model_validate(entry)
+            if spec.provider == "url" and spec.sha256 is None:
+                raise ValueError(
+                    "A timetable from a link must be pinned to the copy that was "
+                    "added (its sha256): add it again from the public transport "
+                    "settings."
+                )
             if force_refresh:
                 spec = spec.model_copy(update={"force_refetch": True})
             downloaded.append(

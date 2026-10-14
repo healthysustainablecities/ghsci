@@ -467,3 +467,70 @@ def test_the_default_hours_are_the_methods(client: TestClient) -> None:
         "is_default": True,
     }
     assert body["hours"] == body["default_hours"]
+
+
+# --- A pasted link ---------------------------------------------------------------
+
+
+def test_a_link_that_is_not_plain_https_is_refused_at_once(
+    client: TestClient, downloads: list[Any]
+) -> None:
+    body = {"provider": "url", "feed_id": "link-1", "url": "http://10.0.0.1/gtfs.zip"}
+    resp = client.post(f"/api/v1/projects/{_milan(client)}/gtfs/downloads", json=body)
+    assert resp.status_code == 422
+    assert resp.json()["code"] == "gtfs_link_refused"
+    assert downloads == []
+
+
+def test_a_new_link_is_always_downloaded_and_a_pinned_one_may_come_from_the_cache(
+    client: TestClient, downloads: list[Any]
+) -> None:
+    pid = _milan(client)
+    url = f"/api/v1/projects/{pid}/gtfs/downloads"
+    link = {
+        "provider": "url",
+        "feed_id": "link-1",
+        "url": "https://feeds.example/g.zip",
+    }
+    first = client.post(url, json=link).json()["id"]
+    _poll(client, pid, first)
+    pinned = client.post(url, json={**link, "sha256": "a" * 64}).json()["id"]
+    _poll(client, pid, pinned)
+    assert [(s.url, s.force_refetch) for s in downloads] == [
+        ("https://feeds.example/g.zip", True),
+        ("https://feeds.example/g.zip", False),
+    ]
+
+
+def test_a_link_to_a_private_address_fails_with_its_code(
+    client: TestClient, downloads: list[Any]
+) -> None:
+    downloads_outcome.value = PublicFetchRefused("private address")
+    pid = _milan(client)
+    link = {
+        "provider": "url",
+        "feed_id": "link-1",
+        "url": "https://intranet.example/g.zip",
+    }
+    download_id = client.post(
+        f"/api/v1/projects/{pid}/gtfs/downloads", json=link
+    ).json()["id"]
+    done = _poll(client, pid, download_id)
+    assert (done["state"], done["problem"]) == ("failed", "gtfs_link_refused")
+
+
+def test_links_are_rate_limited_per_user(
+    client: TestClient, downloads: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        routes, "_LINKS_PER_OWNER", RequestRateLimiter(max_requests=1, window_s=3600)
+    )
+    pid = _milan(client)
+    url = f"/api/v1/projects/{pid}/gtfs/downloads"
+    for i, expected in ((1, 202), (2, 429)):
+        link = {
+            "provider": "url",
+            "feed_id": f"link-{i}",
+            "url": f"https://f.example/{i}.zip",
+        }
+        assert client.post(url, json=link).status_code == expected

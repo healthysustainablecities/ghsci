@@ -308,7 +308,14 @@ export interface GtfsSource {
 		// A catalogue feed, downloaded from the URL the server finds for it. Once added
 		// it is pinned: `dataset_id` names one Mobility Database copy, `sha256` the
 		// file that was checked (a differing copy is refused at apply).
-		fetch?: { provider: string; feed_id: string; dataset_id?: string; sha256?: string };
+		// A pasted link (`provider: 'url'`) carries its `url`, and is always pinned.
+		fetch?: {
+			provider: string;
+			feed_id: string;
+			dataset_id?: string;
+			sha256?: string;
+			url?: string;
+		};
 	};
 	metadata: GtfsMetadata;
 }

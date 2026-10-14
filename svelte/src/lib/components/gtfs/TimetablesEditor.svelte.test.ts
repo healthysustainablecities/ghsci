@@ -341,3 +341,49 @@ test('with no study area the list says to set one', async () => {
 		.element(screen.getByRole('link', { name: 'Open Region settings' }))
 		.toHaveAttribute('href', '/projects/p-test/settings/region');
 });
+
+test('a pasted link is added, downloaded like a catalogue feed, and pinned', async () => {
+	const screen = await mount();
+	await screen
+		.getByLabelText('Link to a GTFS .zip')
+		.fill('https://opendata.example/parma/gtfs.zip');
+	await screen.getByRole('button', { name: 'Check' }).click();
+
+	expect(gtfs()).toHaveLength(1);
+	const fetch = gtfs()[0].params.fetch;
+	expect(fetch).toMatchObject({ provider: 'url', url: 'https://opendata.example/parma/gtfs.zip' });
+	expect(fetch?.feed_id).toMatch(/^link-[0-9a-f]{8}$/);
+	expect(gtfs()[0].metadata.title).toBe('gtfs');
+	await vi.waitFor(() =>
+		expect(post).toHaveBeenCalledWith(
+			'/api/v1/projects/{project_id}/gtfs/downloads',
+			expect.objectContaining({
+				body: {
+					provider: 'url',
+					feed_id: fetch?.feed_id,
+					url: 'https://opendata.example/parma/gtfs.zip',
+					sha256: null
+				}
+			})
+		)
+	);
+	await vi.waitFor(() => expect(gtfs()[0].params.fetch?.sha256).toBe('a'.repeat(64)));
+	await expect.element(screen.getByText(/from opendata\.example/)).toBeVisible();
+});
+
+test('a link the server refuses says why on its card', async () => {
+	post.mockImplementation(async (path: string) => {
+		if (path.endsWith('/gtfs/downloads'))
+			return {
+				error: { code: 'gtfs_link_refused', status: 422, title: 'This link cannot be used' },
+				response: { status: 422 }
+			};
+		return { data: undefined };
+	});
+	const screen = await mount();
+	await screen.getByLabelText('Link to a GTFS .zip').fill('https://10.0.0.1/gtfs.zip');
+	await screen.getByRole('button', { name: 'Check' }).click();
+	await expect
+		.element(screen.getByText(/This link cannot be used: give an https link/))
+		.toBeVisible();
+});

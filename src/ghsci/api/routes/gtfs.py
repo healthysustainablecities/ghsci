@@ -32,6 +32,7 @@ from ghsci.api.errors import (
     GtfsBusy,
     GtfsCatalogueUnavailable,
     GtfsFeedUnreadable,
+    GtfsLinkRefused,
     GtfsNoStudyArea,
 )
 from ghsci.api.region_service import RegionPreviewRequest, preview_region
@@ -391,6 +392,7 @@ _STOPPING = threading.Event()
 _FULL_CHECK_SLOT = threading.Lock()
 _DOWNLOADS_PER_OWNER = RequestRateLimiter(max_requests=30, window_s=3600)
 _DOWNLOADS_GLOBAL = RequestRateLimiter(max_requests=300, window_s=3600)
+_LINKS_PER_OWNER = RequestRateLimiter(max_requests=10, window_s=3600)
 # Finished downloads kept for polling; older ones are forgotten (404, start again).
 _KEPT_DOWNLOADS = 256
 
@@ -398,10 +400,16 @@ _KEPT_DOWNLOADS = 256
 class GtfsDownloadBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    provider: Literal["mobilitydatabase"]
+    provider: Literal["mobilitydatabase", "url"]
     feed_id: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._~-]*$")
     dataset_id: str | None = None
     """The copy the row's check confirmed; ``None`` downloads the latest."""
+    url: str | None = None
+    """A pasted link (``provider="url"``)."""
+    sha256: str | None = None
+    """The copy that was added. Without it a link is always downloaded afresh, so
+    nobody learns from the cache what someone else fetched; with it the cached
+    copy serves, checked against it."""
 
 
 class GtfsDownloadStarted(BaseModel):
@@ -433,17 +441,25 @@ async def start_gtfs_download(
     repo: ProjectConfigRepoDep,
     gate: DbGateDep,
 ) -> Any:
-    """Download a catalogue feed and check it in the background; poll the id.
-    Starting the same feed again returns the same id."""
+    """Download a catalogue feed, or a pasted link, and check it in the background;
+    poll the id. Starting the same feed again returns the same id."""
     owner = request_owner_id(request) or "-"
     try:
         spec = GtfsFetchSpec(
-            provider=body.provider, feed_id=body.feed_id, dataset_id=body.dataset_id
+            provider=body.provider,
+            feed_id=body.feed_id,
+            dataset_id=body.dataset_id,
+            url=body.url,
+            sha256=body.sha256,
+            force_refetch=body.provider == "url" and body.sha256 is None,
         )
     except ValueError as exc:
-        raise GtfsFeedUnreadable() from exc
+        raise (
+            GtfsLinkRefused() if body.provider == "url" else GtfsFeedUnreadable()
+        ) from exc
     download_id = hashlib.sha256(
-        f"{owner}|{project_id}|{spec.provider}|{spec.feed_id}|{spec.dataset_id}".encode()
+        f"{owner}|{project_id}|{spec.provider}|{spec.feed_id}|{spec.dataset_id}|"
+        f"{spec.url}|{spec.sha256}".encode()
     ).hexdigest()[:32]
     current = _DOWNLOADS.get(download_id)
     if current is not None and current.state != "failed":
@@ -451,6 +467,8 @@ async def start_gtfs_download(
     try:
         _DOWNLOADS_PER_OWNER.record(owner, datetime.now(UTC))
         _DOWNLOADS_GLOBAL.record("all", datetime.now(UTC))
+        if spec.force_refetch:
+            _LINKS_PER_OWNER.record(owner, datetime.now(UTC))
     except RateLimitedError as exc:
         raise RateLimitedProblem(exc.retry_after_s) from exc
     project = await _project(project_id, request, repo, gate)
@@ -538,7 +556,11 @@ def _download(
         current.state = "ready"
     except Exception as exc:  # every failure is the card's, never the server's
         _LOG.warning("GTFS download %s failed", spec.feed_id, exc_info=True)
-        current.problem = getattr(exc, "error_code", None) or "gtfs_feed_unreadable"
+        current.problem = getattr(exc, "error_code", None) or (
+            "gtfs_link_refused"
+            if isinstance(exc, PublicFetchRefused) and spec.provider == "url"
+            else "gtfs_feed_unreadable"
+        )
         current.state = "failed"
 
 
@@ -608,8 +630,9 @@ def _entry_params(entry: dict[str, Any]) -> dict[str, Any]:
 def _profiles(
     entries: list[dict[str, Any]], request: Request
 ) -> list[dict[date, int] | None]:
-    """Each timetable's trips per date, four read at once; ``None`` for one that
-    cannot be read without a key (Transitland)."""
+    """Each timetable's trips per date, four read at once (a catalogue feed or a
+    link, with range requests); ``None`` for one that cannot be read without a key
+    (Transitland)."""
     cache = get_cache("gtfs_check", getattr(request.app.state, "deployment", None))
 
     def one(entry: dict[str, Any]) -> dict[date, int] | None:
@@ -621,10 +644,10 @@ def _profiles(
         spec = GtfsFetchSpec.model_validate(
             {
                 k: (entry.get("fetch") or {}).get(k)
-                for k in ("provider", "feed_id", "dataset_id")
+                for k in ("provider", "feed_id", "dataset_id", "url")
             }
         )
-        if spec.provider != "mobilitydatabase":
+        if spec.provider == "transitland":
             return None
         url = _gtfs_fetch.download_url_for(
             spec, api_key=None, cache_dir=_gtfs_cache_dir(request), transport=None

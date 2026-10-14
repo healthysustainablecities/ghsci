@@ -530,6 +530,18 @@ class GtfsFeedUnreadable(ProblemError):
     problem_detail = "Its file could not be downloaded, or it is not a GTFS zip."
 
 
+class GtfsLinkRefused(ProblemError):
+    """A pasted link is not one ghsci fetches."""
+
+    http_status = 422
+    problem_code = "gtfs_link_refused"
+    problem_title = "This link cannot be used"
+    problem_detail = (
+        "Give an https link to a GTFS .zip on the public internet, with no name or "
+        "password in it."
+    )
+
+
 class GtfsBusy(ProblemError):
     """Every check slot is taken; the caller retries shortly."""
 
