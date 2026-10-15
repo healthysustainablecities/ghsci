@@ -128,7 +128,9 @@
 										: 'text-muted-foreground hover:bg-accent hover:text-accent-foreground'
 								)}
 							>
-								<span class="truncate">{s.label}</span>
+								<!-- Wraps rather than truncates: a section's name is longer in
+									 some languages ("Transporte público" beside its badge). -->
+								<span class="min-w-0">{s.label}</span>
 								{#if statusLabel}
 									<!-- aria-hidden: the link's own accessible name already carries
 										 the status, and announcing it twice is worse than once. -->

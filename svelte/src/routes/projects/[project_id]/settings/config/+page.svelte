@@ -168,6 +168,10 @@
 	});
 </script>
 
+<svelte:head>
+	<title>{m.settings_page_title({ section: m.settings_section_config() })}</title>
+</svelte:head>
+
 <ConfigSection title={m.settings_section_config()} description={m.config_description()}>
 	<div class="flex flex-wrap items-center gap-3">
 		<Button variant="outline" onclick={download} disabled={downloading}>
@@ -185,7 +189,12 @@
 		</p>
 	{/if}
 
-	<YamlEditor value={editorValue} schema={schema.data} onchange={onEditorChange} />
+	<YamlEditor
+		value={editorValue}
+		schema={schema.data}
+		label={m.config_editor_label()}
+		onchange={onEditorChange}
+	/>
 
 	{#if parseError}
 		<p class="text-destructive text-sm" role="alert">{parseError}</p>
