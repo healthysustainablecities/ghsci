@@ -40,6 +40,9 @@ Add the line on the day the build ships, not later.
   - A run whose public transport layer would be empty now stops with a message pointing to the settings.
   - A zip of feeds, one per mode (Melbourne's PTV), is read as its feeds: 13,993 Melbourne stops measured from one download.
   - The loader holds about half the memory on a city feed (Rome: 3.2 GB to 1.4 GB), with the same results.
+  - The days picked from the timetables count only the trips of the routes the project measures (its modes and operators, and legacy's ten modes).
+  - An operator filter on a timetable with one operator, whose routes leave the operator out (GTFS allows it), keeps or drops the timetable by that operator instead of being ignored.
+  - Under `v1`, a mode filter counts a route of an extended type (100–1700, used by Swiss and German timetables) as its base mode, so 700s are buses (methodology decision). Legacy's ten modes still leave them out, now with a warning, and an empty layer's message names the filters.
   - Results do not move for any project that states its days. Under `legacy_v0` and `v1`, stops served by frequency-based trips (`frequencies.txt`) now get their headway.
   - Transit stop ids change once, since a feed is now named by its content. Every GTFS project's data preparation runs once more after this deploy.
 

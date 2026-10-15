@@ -1940,7 +1940,7 @@ the extended types out, and the loader now says how many routes that is.
 **Why.** Swiss and German feeds (Zurich's national SKI feed, DELFI) write most routes with extended types. `route_types`
 names only the ten standard codes, so a `v1` project that measured its buses (`[3]`) on such a feed lost every 700 route,
 and the empty-layer error blamed the days (review of 2026-10-15, item e, reproduced on a synthetic feed). Google Maps
-supports the extended table, and OpenTripPlanner maps its transit modes the same way.
+supports most of the extended table, and OpenTripPlanner maps its transit modes from the codes by range in the same way.
 
 **The alternative.** Let `route_types` take the extended codes themselves. It would make a project list every code an
 operator might use for a bus (700-716, 200-209) to keep its buses, which no one does correctly.
