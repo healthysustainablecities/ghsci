@@ -150,6 +150,16 @@ def _params(**kw: Any) -> GtfsLoaderParams:
     )
 
 
+def _bare_zip(path: Path) -> None:
+    """A zip with just the headers the size guard and the area cut read."""
+    with ZipFile(path, "w") as zf:
+        zf.writestr("stops.txt", "stop_id,stop_lat,stop_lon\n")
+        zf.writestr(
+            "stop_times.txt",
+            "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n",
+        )
+
+
 def _stub_gtfs_kit(monkeypatch: pytest.MonkeyPatch, feed: Any) -> None:
     """Install a gtfs-kit test double that stubs ``read_feed`` but keeps the REAL
     ``helpers.timestr_to_seconds``.
@@ -372,14 +382,8 @@ def test_an_explicit_band_defaults_to_weekdays() -> None:
 
 @pytest.mark.unit
 def test_representative_date_must_fall_on_an_analysed_day() -> None:
-    """``representative_date`` is what the preflight liveness checks run on, and those are
-    SINGLE-DATE. A Saturday analysis whose representative date is a Wednesday would be
-    validated against weekday service and green-lit, then measure Saturdays. Bind the two
-    rather than leaving the coupling implicit.
-
-    (The direction-split probe used to earn this binding too, but no longer: it spans every
-    analysis date — ``_feed_has_usable_direction_ids_across``. The preflight half still
-    earns it on its own.)"""
+    """A Saturday analysis whose representative date is a Wednesday names a day it does
+    not measure: the two are bound rather than left implicit."""
     with pytest.raises(ValidationError, match="not among the service days"):
         _params(representative_date="20230419", time_window="saturday_daytime")
 
@@ -828,7 +832,7 @@ def test_compute_one_feed_falls_back_when_direction_ids_all_null(
 
     feed = _StatsFeed([None])
     _stub_gtfs_kit(monkeypatch, feed)
-    ZipFile(tmp_path / "feed_a.zip", "w").close()  # the size guard opens it
+    _bare_zip(tmp_path / "feed_a.zip")  # opened before the stubbed read
 
     params = GtfsLoaderParams(
         feature_type_id=str(uuid4()),
@@ -881,7 +885,7 @@ def test_compute_one_feed_keeps_direction_split_when_direction_ids_exist(
 
     feed = _StatsFeed()
     _stub_gtfs_kit(monkeypatch, feed)
-    ZipFile(tmp_path / "feed_a.zip", "w").close()  # the size guard opens it
+    _bare_zip(tmp_path / "feed_a.zip")  # opened before the stubbed read
 
     params = GtfsLoaderParams(
         feature_type_id=str(uuid4()),

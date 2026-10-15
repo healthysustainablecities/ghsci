@@ -823,10 +823,10 @@ export interface paths {
         /**
          * Get Admission State
          * @description Read-only. The deploy script polls this until ``shared_lease_count``
-         *     reaches zero before switching the release symlink.
+         *     and ``executing`` reach zero before switching the release symlink.
          *
-         *     Why an endpoint and not a CLI: the lease count lives in this process's
-         *     memory, and a separate process cannot read it. This is also why the barrier
+         *     Why an endpoint and not a CLI: both counts live in this process's
+         *     memory, and a separate process cannot read them. This is also why the barrier
          *     assumes a single-worker Uvicorn — which the architecture already requires,
          *     the API being the sole writer of the global database.
          *
@@ -1528,30 +1528,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/catalog/gtfs-feeds": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Discover Gtfs Feeds
-         * @description GTFS feeds whose coverage intersects the AOI, from an aggregator.
-         *
-         *     Read-only discovery for the settings feed selector; the chosen feed is
-         *     downloaded at apply (``GtfsLoader.resolve_runtime_params``). ``mobilitydatabase``
-         *     is keyless; ``transitland`` needs ``DeploymentConfig.gtfs.transitland_api_key``.
-         */
-        get: operations["discover_gtfs_feeds_api_v1_catalog_gtfs_feeds_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/config/validate": {
         parameters: {
             query?: never;
@@ -1619,27 +1595,69 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/gtfs/preflight": {
+    "/api/v1/projects/{project_id}/gtfs/candidates": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        get?: never;
-        put?: never;
         /**
-         * Preflight Gtfs
-         * @description Check whether a GTFS feed is usable by GHSCI for a date/window.
+         * Gtfs Candidates
+         * @description Catalogue feeds for the study area, ranked; no feed is downloaded.
          */
-        post: operations["preflight_gtfs_api_v1_gtfs_preflight_post"];
+        get: operations["gtfs_candidates_api_v1_projects__project_id__gtfs_candidates_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/v1/gtfs/discover-verified": {
+    "/api/v1/projects/{project_id}/gtfs/feeds/mobilitydatabase/{feed_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Gtfs Feed Check
+         * @description One feed's facts for the study area, read with range requests.
+         */
+        get: operations["gtfs_feed_check_api_v1_projects__project_id__gtfs_feeds_mobilitydatabase__feed_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/gtfs/days": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Gtfs Days
+         * @description The hours and the days the draft's timetables are measured in, picked from
+         *     their calendars as the loader picks them (a fetched feed is read with range
+         *     requests, ``stop_times`` never).
+         */
+        get: operations["gtfs_days_api_v1_projects__project_id__gtfs_days_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/gtfs/downloads": {
         parameters: {
             query?: never;
             header?: never;
@@ -1649,10 +1667,31 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Discover Verified Gtfs
-         * @description Find GTFS candidates and only return feeds proven usable for this AOI.
+         * Start Gtfs Download
+         * @description Download a catalogue feed and check it in the background; poll the id.
+         *     Starting the same feed again returns the same id.
          */
-        post: operations["discover_verified_gtfs_api_v1_gtfs_discover_verified_post"];
+        post: operations["start_gtfs_download_api_v1_projects__project_id__gtfs_downloads_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/gtfs/downloads/{download_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Gtfs Download
+         * @description Where a download stands; ``feed`` once it is checked.
+         */
+        get: operations["gtfs_download_api_v1_projects__project_id__gtfs_downloads__download_id__get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2325,6 +2364,8 @@ export interface components {
             blocked: boolean;
             /** Shared Lease Count */
             shared_lease_count: number;
+            /** Executing */
+            executing: number;
             /** Idle */
             idle: boolean;
             /** Marker Path */
@@ -2596,6 +2637,46 @@ export interface components {
             status: "cancellation_requested" | "already_terminal";
         };
         /**
+         * Candidate
+         * @description One catalogue feed near (or matching a search for) the study area.
+         */
+        Candidate: {
+            /**
+             * Provider
+             * @default mobilitydatabase
+             * @constant
+             */
+            provider: "mobilitydatabase";
+            /** Feed Id */
+            feed_id: string;
+            /** Operator */
+            operator: string;
+            /** Name */
+            name: string | null;
+            /** Place */
+            place: string | null;
+            /** Official */
+            official: boolean;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "current" | "expired";
+            /** Score */
+            score: number;
+            /** Bbox */
+            bbox: [
+                number,
+                number,
+                number,
+                number
+            ] | null;
+            /** Downloadable */
+            downloadable: boolean;
+            /** License Url */
+            license_url: string | null;
+        };
+        /**
          * ChoroplethCoverageIssue
          * @description One choropleth layer's missing-value count.
          */
@@ -2841,280 +2922,123 @@ export interface components {
             /** From Run Root */
             from_run_root: boolean;
         };
-        /** GtfsPreflightBody */
-        GtfsPreflightBody: {
-            /** Source Path */
-            source_path?: string | null;
-            /** Fetch */
-            fetch?: {
-                [key: string]: unknown;
-            } | null;
+        /**
+         * FeedDates
+         * @description One feed's days: a single date, or a week averaged over its analysed days.
+         */
+        FeedDates: {
             /** Representative Date */
             representative_date: string;
-            /**
-             * Time Window
-             * @default weekday_am_peak
-             */
-            time_window: ("weekday_am_peak" | "weekday_midday" | "weekday_pm_peak" | "weekday_evening" | "weekday_night" | "saturday_daytime" | "sunday_daytime") | components["schemas"]["TimeOfDayWindow"];
             /** Date Range */
             date_range?: [
                 string,
                 string
             ] | null;
-            /** Service Days */
-            service_days?: ("monday" | "tuesday" | "wednesday" | "thursday" | "friday" | "saturday" | "sunday")[] | null;
-            /** Route Types */
-            route_types?: (0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 11 | 12)[] | null;
-            /** Agency Ids */
-            agency_ids?: string[] | null;
-            /**
-             * Interpolate Stop Times
-             * @default false
-             */
-            interpolate_stop_times: boolean;
-            /** Bbox */
-            bbox?: [
-                number,
-                number,
-                number,
-                number
+        };
+        /**
+         * FullCheck
+         * @description An added feed's facts: the quick check's, read from the downloaded file,
+         *     and the stops the run will measure in the chosen days and hours.
+         */
+        FullCheck: {
+            /** Sha256 */
+            sha256: string;
+            /** Dataset Id */
+            dataset_id: string | null;
+            /** Size Bytes */
+            size_bytes: number;
+            /** Retrieved At */
+            retrieved_at: string;
+            /** Modes */
+            modes: number[] | null;
+            service: components["schemas"]["ServiceSpan"] | null;
+            /** Stops In Area */
+            stops_in_area: number | null;
+            /** Stops */
+            stops: {
+                [key: string]: unknown;
+            } | null;
+            /** Stops Crc */
+            stops_crc: number | null;
+            /** Feed Info */
+            feed_info: {
+                [key: string]: string;
+            } | null;
+            /** Representative Date */
+            representative_date: string | null;
+            /** Date Range */
+            date_range: [
+                string,
+                string
             ] | null;
+            /** Served Stops In Area */
+            served_stops_in_area: number;
         };
-        /** GtfsPreflightResult */
-        GtfsPreflightResult: {
-            /**
-             * Status
-             * @enum {string}
-             */
-            status: "ok" | "warning" | "error";
-            /**
-             * Errors
-             * @default []
-             */
-            errors: string[];
-            /**
-             * Warnings
-             * @default []
-             */
-            warnings: string[];
-            /**
-             * Suggested Dates
-             * @default []
-             */
-            suggested_dates: string[];
-            /**
-             * @default {
-             *       "agency_names": [],
-             *       "active_service_count": 0,
-             *       "active_trip_count": 0,
-             *       "in_window_trip_count": 0,
-             *       "stop_count": 0,
-             *       "usable_stop_count": 0,
-             *       "usable_stop_count_in_aoi": 0,
-             *       "served_stop_count": 0,
-             *       "served_stop_count_in_aoi": 0,
-             *       "in_window_trip_count_in_aoi": 0,
-             *       "route_types": [],
-             *       "agencies": [],
-             *       "direction_split_usable": false
-             *     }
-             */
-            summary: components["schemas"]["GtfsPreflightSummary"];
-        };
-        /** GtfsPreflightSummary */
-        GtfsPreflightSummary: {
-            /** Feed Title */
-            feed_title?: string | null;
-            /**
-             * Agency Names
-             * @default []
-             */
-            agency_names: string[];
-            /** Service Start Date */
-            service_start_date?: string | null;
-            /** Service End Date */
-            service_end_date?: string | null;
-            /**
-             * Active Service Count
-             * @default 0
-             */
-            active_service_count: number;
-            /**
-             * Active Trip Count
-             * @default 0
-             */
-            active_trip_count: number;
-            /**
-             * In Window Trip Count
-             * @default 0
-             */
-            in_window_trip_count: number;
-            /**
-             * Stop Count
-             * @default 0
-             */
-            stop_count: number;
-            /**
-             * Usable Stop Count
-             * @default 0
-             */
-            usable_stop_count: number;
-            /**
-             * Usable Stop Count In Aoi
-             * @default 0
-             */
-            usable_stop_count_in_aoi: number;
-            /**
-             * Served Stop Count
-             * @default 0
-             */
-            served_stop_count: number;
-            /**
-             * Served Stop Count In Aoi
-             * @default 0
-             */
-            served_stop_count_in_aoi: number;
-            /**
-             * In Window Trip Count In Aoi
-             * @default 0
-             */
-            in_window_trip_count_in_aoi: number;
-            /**
-             * Route Types
-             * @default []
-             */
-            route_types: number[];
-            /**
-             * Agencies
-             * @default []
-             */
-            agencies: string[];
-            /**
-             * Direction Split Usable
-             * @default false
-             */
-            direction_split_usable: boolean;
-        };
-        /** GtfsRejectedCandidate */
-        GtfsRejectedCandidate: {
-            /** Id */
-            id: string;
-            /**
-             * Provider
-             * @enum {string}
-             */
-            provider: "mobilitydatabase" | "transitland";
-            /** Name */
-            name: string;
-            /** Operator */
-            operator?: string | null;
-            /** Location */
-            location?: string | null;
-            /** Rejection Reason */
-            rejection_reason: string;
-        };
-        /** GtfsVerifiedCandidate */
-        GtfsVerifiedCandidate: {
-            /** Id */
-            id: string;
-            /**
-             * Provider
-             * @enum {string}
-             */
-            provider: "mobilitydatabase" | "transitland";
-            /** Name */
-            name: string;
-            /** Operator */
-            operator?: string | null;
-            /** Location */
-            location?: string | null;
-            /** Bbox */
-            bbox?: [
-                number,
-                number,
-                number,
-                number
-            ] | null;
-            /** License */
-            license?: string | null;
-            /** Download Url */
-            download_url?: string | null;
-            /**
-             * Match Quality
-             * @default verified
-             */
-            match_quality: string;
-            /** Rejection Reason */
-            rejection_reason?: string | null;
-            preflight: components["schemas"]["GtfsPreflightResult"];
-        };
-        /** GtfsVerifiedDiscoveryBody */
-        GtfsVerifiedDiscoveryBody: {
-            /**
-             * Provider
-             * @default mobilitydatabase
-             * @enum {string}
-             */
-            provider: "mobilitydatabase" | "transitland";
-            /** Bbox */
-            bbox: [
+        /** GtfsCandidates */
+        GtfsCandidates: {
+            /** Area Bbox */
+            area_bbox: [
                 number,
                 number,
                 number,
                 number
             ];
-            /** Representative Date */
-            representative_date: string;
-            /**
-             * Time Window
-             * @default weekday_am_peak
-             */
-            time_window: ("weekday_am_peak" | "weekday_midday" | "weekday_pm_peak" | "weekday_evening" | "weekday_night" | "saturday_daytime" | "sunday_daytime") | components["schemas"]["TimeOfDayWindow"];
-            /** Date Range */
-            date_range?: [
-                string,
-                string
-            ] | null;
-            /** Service Days */
-            service_days?: ("monday" | "tuesday" | "wednesday" | "thursday" | "friday" | "saturday" | "sunday")[] | null;
-            /** Country Code */
-            country_code?: string | null;
-            /** Route Types */
-            route_types?: (0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 11 | 12)[] | null;
-            /** Agency Ids */
-            agency_ids?: string[] | null;
-            /**
-             * Interpolate Stop Times
-             * @default false
-             */
-            interpolate_stop_times: boolean;
+            /** Feeds */
+            feeds: components["schemas"]["Candidate"][];
+            /** Wide */
+            wide: components["schemas"]["Candidate"][];
         };
-        /** GtfsVerifiedDiscoveryResponse */
-        GtfsVerifiedDiscoveryResponse: {
+        /** GtfsDays */
+        GtfsDays: {
+            hours: components["schemas"]["GtfsHours"];
+            default_hours: components["schemas"]["GtfsHours"];
+            pick: components["schemas"]["Pick"] | null;
+        };
+        /** GtfsDownload */
+        GtfsDownload: {
             /**
-             * Provider
+             * State
              * @enum {string}
              */
-            provider: "mobilitydatabase" | "transitland";
-            /** Feeds */
-            feeds: components["schemas"]["GtfsVerifiedCandidate"][];
+            state: "queued" | "downloading" | "checking" | "ready" | "failed";
             /**
-             * Rejected Count
+             * Done Bytes
              * @default 0
              */
-            rejected_count: number;
+            done_bytes: number;
+            /** Total Bytes */
+            total_bytes?: number | null;
+            feed?: components["schemas"]["FullCheck"] | null;
+            /** Problem */
+            problem?: string | null;
+        };
+        /** GtfsDownloadBody */
+        GtfsDownloadBody: {
             /**
-             * Rejection Reasons
-             * @default {}
+             * Provider
+             * @constant
              */
-            rejection_reasons: {
-                [key: string]: number;
-            };
-            /**
-             * Rejected
-             * @default []
-             */
-            rejected: components["schemas"]["GtfsRejectedCandidate"][];
+            provider: "mobilitydatabase";
+            /** Feed Id */
+            feed_id: string;
+            /** Dataset Id */
+            dataset_id?: string | null;
+        };
+        /** GtfsDownloadStarted */
+        GtfsDownloadStarted: {
+            /** Id */
+            id: string;
+        };
+        /** GtfsHours */
+        GtfsHours: {
+            /** Start */
+            start: string;
+            /** End */
+            end: string;
+            /** Days */
+            days: ("monday" | "tuesday" | "wednesday" | "thursday" | "friday" | "saturday" | "sunday")[];
+            /** Is Default */
+            is_default: boolean;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -3571,6 +3495,17 @@ export interface components {
             /** Tasks */
             tasks?: components["schemas"]["TaskSummary"][];
         };
+        /** Pick */
+        Pick: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "week" | "per_feed";
+            shared: components["schemas"]["FeedDates"] | null;
+            /** Per Feed */
+            per_feed: (components["schemas"]["FeedDates"] | null)[] | null;
+        };
         /**
          * PlaceCandidate
          * @description One pickable boundary. Carries no geometry: a candidate is chosen, then
@@ -3879,6 +3814,34 @@ export interface components {
             /** Items */
             items: components["schemas"]["PublishedMetric"][];
         };
+        /**
+         * QuickCheck
+         * @description What one feed offers a study area. A null field could not be read
+         *     within the size or time limit.
+         */
+        QuickCheck: {
+            /** Version */
+            version: string | null;
+            /** Dataset Id */
+            dataset_id: string | null;
+            /** Size Bytes */
+            size_bytes: number;
+            /** Modes */
+            modes: number[] | null;
+            service: components["schemas"]["ServiceSpan"] | null;
+            /** Stops In Area */
+            stops_in_area: number | null;
+            /** Stops */
+            stops: {
+                [key: string]: unknown;
+            } | null;
+            /** Stops Crc */
+            stops_crc: number | null;
+            /** Feed Info */
+            feed_info: {
+                [key: string]: string;
+            } | null;
+        };
         /** RegionFromBounds */
         RegionFromBounds: {
             /**
@@ -4121,6 +4084,13 @@ export interface components {
             failed_steps: components["schemas"]["FailedStep"][];
             /** Incident Count */
             incident_count: number;
+        };
+        /** ServiceSpan */
+        ServiceSpan: {
+            /** Start */
+            start: string;
+            /** End */
+            end: string;
         };
         /**
          * SnapshotSummary
@@ -4386,33 +4356,6 @@ export interface components {
             /** Estimated Storage Gb */
             estimated_storage_gb: number;
             preview?: components["schemas"]["TemplatePreviewOut"] | null;
-        };
-        /**
-         * TimeOfDayWindow
-         * @description An explicit ``HH:MM:SS`` measurement band — for every window TCQSM does
-         *     not name (e.g. a 06:30–20:00 service day).
-         *
-         *     Two rules, both enforced by the validator, both there because breaking either
-         *     yields **null headways and 0% frequent-service access with no error**:
-         *
-         *     1. ``HH:MM:SS`` only — the grammar gtfs-kit's ``compute_stop_stats`` actually reads.
-         *        ``end`` may exceed 24 h (GTFS encodes a post-midnight departure on the previous
-         *        service day as ``25:30:00``), but nothing looser parses.
-         *     2. **A window crossing midnight uses that >24h notation** (``22:00:00`` →
-         *        ``30:00:00``, as ``weekday_night`` does), **never a wrap-around**
-         *        (``22:00:00`` → ``06:00:00``).
-         *
-         *     NOTE for future edits: do NOT validate these with ``pd.to_timedelta``. The rest of
-         *     the GTFS path parses *feed* times with pandas, and it is tempting to reuse it here —
-         *     but pandas' grammar is strictly wider than the engine's, and that gap is a silent
-         *     data-loss bug (it accepts ``"7h"``, ``"0"``, ``"07:00:00.5"``). The bounds must be
-         *     parsed by whatever computes the headway.
-         */
-        TimeOfDayWindow: {
-            /** Start */
-            start: string;
-            /** End */
-            end: string;
         };
         /** TotpEnrollResponse */
         TotpEnrollResponse: {
@@ -6939,39 +6882,6 @@ export interface operations {
             };
         };
     };
-    discover_gtfs_feeds_api_v1_catalog_gtfs_feeds_get: {
-        parameters: {
-            query: {
-                /** @description AOI as 'west,south,east,north' (EPSG:4326) */
-                bbox: string;
-                provider?: string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     validate_config_api_v1_config_validate_post: {
         parameters: {
             query?: never;
@@ -7057,18 +6967,18 @@ export interface operations {
             };
         };
     };
-    preflight_gtfs_api_v1_gtfs_preflight_post: {
+    gtfs_candidates_api_v1_projects__project_id__gtfs_candidates_get: {
         parameters: {
-            query?: never;
+            query?: {
+                q?: string | null;
+            };
             header?: never;
-            path?: never;
+            path: {
+                project_id: string;
+            };
             cookie?: never;
         };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["GtfsPreflightBody"];
-            };
-        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {
@@ -7076,7 +6986,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["GtfsPreflightResult"];
+                    "application/json": components["schemas"]["GtfsCandidates"];
                 };
             };
             /** @description Validation Error */
@@ -7090,18 +7000,17 @@ export interface operations {
             };
         };
     };
-    discover_verified_gtfs_api_v1_gtfs_discover_verified_post: {
+    gtfs_feed_check_api_v1_projects__project_id__gtfs_feeds_mobilitydatabase__feed_id__get: {
         parameters: {
             query?: never;
             header?: never;
-            path?: never;
+            path: {
+                project_id: string;
+                feed_id: string;
+            };
             cookie?: never;
         };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["GtfsVerifiedDiscoveryBody"];
-            };
-        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {
@@ -7109,7 +7018,105 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["GtfsVerifiedDiscoveryResponse"];
+                    "application/json": components["schemas"]["QuickCheck"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    gtfs_days_api_v1_projects__project_id__gtfs_days_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GtfsDays"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_gtfs_download_api_v1_projects__project_id__gtfs_downloads_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GtfsDownloadBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GtfsDownloadStarted"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    gtfs_download_api_v1_projects__project_id__gtfs_downloads__download_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                download_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GtfsDownload"];
                 };
             };
             /** @description Validation Error */

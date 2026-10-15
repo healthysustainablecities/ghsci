@@ -258,3 +258,47 @@ def test_shutdown_waits_for_an_in_flight_spawn_and_reaps_it() -> None:
     assert captured[0].killed == 1
     with pytest.raises(RuntimeError, match="shutting down"):
         supervisor.spawn(_FakeJob(RunId(uuid4())), backend=None, bus=None)
+
+
+@pytest.mark.unit
+def test_in_flight_counts_a_reaped_worker_until_its_on_exit_returns() -> None:
+    """The deploy drain reads ``in_flight``. A worker that has exited is
+    forgotten (``is_tracked`` must turn false for the project-DB lock) while its
+    ``on_exit`` still publishes and starts the next phase: a drain poll there read
+    zero and stopped the API one second into the report."""
+    sup, cap = _make()
+    rid = RunId(uuid4())
+    seen: dict[str, Any] = {}
+
+    def on_exit(_handle: Any) -> None:
+        seen["tracked"] = sup.is_tracked(rid)
+        seen["in_flight"] = sup.in_flight()
+
+    handle = sup.spawn(_FakeJob(rid), backend=None, bus=None, on_exit=on_exit)
+    assert sup.in_flight() == 1
+
+    cap["on_done"](handle)  # the reader thread's terminal callback
+
+    assert seen == {"tracked": False, "in_flight": 1}
+    assert sup.in_flight() == 0
+
+
+@pytest.mark.unit
+def test_in_flight_counts_an_in_process_phase_that_live_count_leaves_out() -> None:
+    """The report phase runs in the API process: no worker slot (``live_count``
+    stays 0) but a restart cuts it short, so the drain must see it."""
+    sup, _ = _make()
+    release = threading.Event()
+    started = threading.Event()
+
+    def phase() -> None:
+        started.set()
+        release.wait(5)
+
+    thread = sup.submit_in_process("phase-1", phase, name="phase-report")
+    started.wait(5)
+    assert (sup.live_count(), sup.in_flight()) == (0, 1)
+
+    release.set()
+    thread.join(5)
+    assert sup.in_flight() == 0

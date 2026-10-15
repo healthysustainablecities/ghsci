@@ -10,7 +10,14 @@ import { browser } from '$app/env';
 import { createQuery, keepPreviousData, queryOptions } from '@tanstack/svelte-query';
 import { api } from '#lib/api/client.js';
 import { queryKeys } from '#lib/api/queryKeys.js';
-import { unwrap } from '#lib/api/submit.js';
+import { statusOf, unwrap } from '#lib/api/submit.js';
+import {
+	fetchCandidates,
+	fetchCheck,
+	fetchDays,
+	fetchDownload,
+	type GtfsDownload
+} from '#lib/api/gtfs.js';
 import type { components } from '#lib/api/schema.js';
 import type { ProjectDraftConfig } from '#lib/stores/project.svelte.js';
 
@@ -302,5 +309,65 @@ export function configSchemaQuery() {
 		enabled: browser,
 		staleTime: 60 * 60_000,
 		queryFn: async () => unwrap(await api.GET('/api/v1/config/schema')) as Record<string, unknown>
+	}));
+}
+
+/** The catalogue's timetables for the project's study area, ranked; no feed is
+ *  downloaded. Keeps the previous list while a search is typed. */
+export function gtfsCandidatesQuery(
+	input: () => { projectId: string; region: unknown; q: string }
+) {
+	return createQuery(() => ({
+		queryKey: queryKeys.gtfsCandidates(input().projectId, input().region, input().q),
+		enabled: browser && !!input().projectId,
+		staleTime: 5 * 60_000,
+		placeholderData: keepPreviousData,
+		retry: false,
+		queryFn: ({ signal }) => fetchCandidates(input().projectId, input().q, signal)
+	}));
+}
+
+/** One timetable's facts for the study area (range reads, four at a time), as
+ *  options for `createQueries`: the list checks its rows together. A busy server
+ *  (503) is asked again; anything else is the row's own failure. */
+export function gtfsCheckOptions(
+	projectId: string,
+	region: unknown,
+	feedId: string,
+	enabled: boolean
+) {
+	return queryOptions({
+		queryKey: queryKeys.gtfsCheck(projectId, region, feedId),
+		enabled: browser && enabled,
+		staleTime: 6 * 60 * 60_000,
+		retry: (failures: number, error: unknown) => failures < 3 && statusOf(error) === 503,
+		retryDelay: 2000,
+		queryFn: ({ signal }) => fetchCheck(projectId, feedId, signal)
+	});
+}
+
+/** The hours and days the saved draft's timetables are measured in. */
+export function gtfsDaysQuery(
+	input: () => { projectId: string; draft: unknown; enabled: boolean }
+) {
+	return createQuery(() => ({
+		queryKey: queryKeys.gtfsDays(input().projectId, input().draft),
+		enabled: browser && input().enabled,
+		staleTime: 5 * 60_000,
+		placeholderData: keepPreviousData,
+		retry: (failures: number, error: unknown) => failures < 3 && statusOf(error) === 503,
+		queryFn: ({ signal }) => fetchDays(input().projectId, signal)
+	}));
+}
+
+/** A download started on Add, polled every 1.5 s until it is ready or failed. */
+export function gtfsDownloadQuery(input: () => { projectId: string; downloadId: string | null }) {
+	return createQuery(() => ({
+		queryKey: queryKeys.gtfsDownload(input().projectId, input().downloadId),
+		enabled: browser && input().downloadId != null,
+		retry: false,
+		refetchInterval: (query: { state: { data?: GtfsDownload } }) =>
+			query.state.data?.state === 'ready' || query.state.data?.state === 'failed' ? false : 1500,
+		queryFn: ({ signal }) => fetchDownload(input().projectId, input().downloadId as string, signal)
 	}));
 }

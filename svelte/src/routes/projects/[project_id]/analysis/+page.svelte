@@ -199,7 +199,10 @@
 				<!-- redirecting to the selector -->
 			{:else if projectWorkspace.isPending || analysisState.isPending}
 				<LoadingState message="Loading results…" />
-			{:else if projectWorkspace.isError}
+			{:else if projectWorkspace.isError && !projectWorkspace.data}
+				<!-- Only when there is nothing to show. A poll that fails with results
+					 already on screen (a deploy restarting the server, a dropped
+					 connection) keeps them: see the reconnecting notice below. -->
 				<div class="text-destructive flex h-full items-center justify-center text-sm">
 					Could not load results. Is the backend running?
 				</div>
@@ -266,7 +269,17 @@
 					 diagnostics in the inspector. InlineMessage sets role/aria-live itself,
 					 which is what replaces the `role="alert"` that RunFailure used to carry
 					 when it owned the page. -->
-				{#if workflow.capacityWait}
+				{#if projectWorkspace.isError}
+					<!-- The last poll failed and the map holds the results it had. Says
+						 why nothing moves; gone with the next answer. -->
+					<div class="bg-card absolute inset-x-3 top-3 z-10 rounded-lg shadow-lg">
+						<InlineMessage
+							variant="info"
+							title={msg.analysis_reconnecting()}
+							description={msg.analysis_reconnecting_hint()}
+						/>
+					</div>
+				{:else if workflow.capacityWait}
 					<!-- Sits where the failure banner sits, but reads as a wait rather
 						 than a fault: `info` keeps `role="status"`/`aria-live="polite"`, so
 						 a screen reader is told once, calmly, instead of being interrupted

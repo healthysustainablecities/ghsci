@@ -68,7 +68,7 @@ from ghsci.api.routes.assets import router as assets_router
 from ghsci.api.routes.auth import router as auth_router
 from ghsci.api.routes.catalog import router as catalog_router
 from ghsci.api.routes.config import router as config_router
-from ghsci.api.routes.gtfs import router as gtfs_router
+from ghsci.api.routes.gtfs import project_router as project_gtfs_router
 from ghsci.api.routes.health import router as health_router
 from ghsci.api.routes.incidents import (
     incidents_router,
@@ -558,7 +558,7 @@ def create_app(
     app.include_router(incidents_router, dependencies=incident_scoped)
     app.include_router(catalog_router, dependencies=protected)
     app.include_router(config_router, dependencies=protected)
-    app.include_router(gtfs_router, dependencies=protected)
+    app.include_router(project_gtfs_router, dependencies=project_scoped)
     app.include_router(uploads_router, dependencies=protected)
     app.include_router(indicators_router, dependencies=project_scoped)
     app.include_router(indicator_results_router, dependencies=project_scoped)
@@ -911,6 +911,9 @@ def build_app(
             # The worker treats SIGTERM as a cooperative-cancel request and may not
             # exit, so escalate to SIGKILL after a short grace.
             _app.state.worker_supervisor.shutdown()
+            from ghsci.api.routes.gtfs import stop_downloads
+
+            stop_downloads()
             from ghsci.cache import close_cache_services
 
             close_cache_services()
@@ -1056,6 +1059,25 @@ def build_app(
             for snapshot in app.state.worker_supervisor.snapshots()
         ),
     )
+
+    def _admit_phase(phase_key: str) -> bool:
+        # A deploy is draining: start nothing. The phase stays pending, and the
+        # sweep starts it once the marker is gone — in the next process after a
+        # switch, in this one if the deploy gave up. Started, a deploy would stop
+        # it seconds later.
+        if app.state.maintenance.admission_blocked:
+            return False
+        # Only a phase that spawns an apply worker spends a slot; the report
+        # phase runs here and never waits on other projects' workers.
+        return (
+            not should_use_worker(deployment, run_kind=phase_key)
+            or admission.available()
+        )
+
+    def _admit_reason() -> str:
+        if app.state.maintenance.admission_blocked:
+            return "the server is installing an update; this step starts right after"
+        return admission.reason()
 
     # Every phase is wired, so a `required` workflow runs the whole chain
     # server-side. The callables are placeholders for the registry's own
@@ -1257,13 +1279,8 @@ def build_app(
         boot_id=app.state.process_boot_id,
         outputs=control_plane.phase_output,
         publish=_publish_phase,
-        # Only a phase that spawns an apply worker spends a slot; the report
-        # phase runs here and never waits on other projects' workers.
-        admit=lambda phase_key: (
-            not should_use_worker(deployment, run_kind=phase_key)
-            or admission.available()
-        ),
-        admit_reason=admission.reason,
+        admit=_admit_phase,
+        admit_reason=_admit_reason,
     )
 
     def _project_db_owned_elsewhere(project_id: str) -> bool:

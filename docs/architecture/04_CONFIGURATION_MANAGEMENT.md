@@ -104,6 +104,7 @@ DeploymentConfig (Pydantic BaseSettings; env prefix `GHSCI_`,
     geocoding                        {backend,ttl_s,threshold} = {file, 7d, 2048}  # Nominatim policy
     region_preview                   {backend,ttl_s,threshold} = {file, 30d, 2048}
     map_tiles                        {backend,ttl_s,threshold} = {file, 7d, 256}
+    gtfs_check                       {backend,ttl_s,threshold} = {file, 6h, 4096}
     default                          {backend,ttl_s,threshold} = {memory, 1h, 2048}
 
   spatial_serving: SpatialServingSettings
@@ -114,10 +115,10 @@ DeploymentConfig (Pydantic BaseSettings; env prefix `GHSCI_`,
     snapshot_retention               int                 = 2
 
   gtfs: GtfsSettings                 # public-transport (GTFS) service-fetch keys
-    transitland_api_key              str | None          = None   # GHSCI_GTFS__TRANSITLAND_API_KEY;
-                                                                  # absent ⇒ Transitland provider disabled
-                                                                  # (discovery returns "configure a key");
-                                                                  # the Mobility Database provider is keyless.
+    transitland_api_key              secret | None       = None   # GHSCI_GTFS__TRANSITLAND_API_KEY;
+                                                                  # downloads existing Transitland feeds only
+                                                                  # (discovery is Mobility Database, keyless);
+                                                                  # never stored with a run or hashed.
 
   auth: AuthSettings                 # multi-user authentication — see 21_MULTI_USER.md
     mode                             Literal["disabled", "bootstrap", "enforced"] = "disabled"

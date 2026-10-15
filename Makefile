@@ -343,15 +343,6 @@ mail-dev:
 		exit 1; \
 	fi
 
-# Dump the OpenAPI contract to ./openapi.json (no server; reproducible).
-# The canonical ENFORCED surface (21_MULTI_USER.md §4.0): auth routes are
-# conditionally mounted, so the published schema comes from the hermetic
-# documentation app, never from whatever mode the developer's env is in.
-# Record NEW migrations into every series' CHECKSUMS.txt. Append-only: the
-# recorder refuses to restamp an edited row or drop a recorded one — that
-# refusal is the point (tests/unit/storage/test_migration_checksums.py). The
-# old inline regenerator rewrote the whole manifest from the files, which made
-# edit-and-restamp a one-command bypass; #293 used exactly that.
 # Independent validation of the routing engine (tests/validation): answers
 # derived by hand, an independent shortest-path implementation, and — only when
 # the optional `validation` extra and a JDK that can load R5 are both present —
@@ -367,11 +358,22 @@ test-validation:
 test-reports:
 	$(PY) -m pytest -q -m reports tests/reports $(PYTEST_ARGS)
 
+# Record NEW migrations into every series' CHECKSUMS.txt. Append-only: the
+# recorder refuses to restamp an edited row or drop a recorded one — that
+# refusal is the point (tests/unit/storage/test_migration_checksums.py). The
+# old inline regenerator rewrote the whole manifest from the files, which made
+# edit-and-restamp a one-command bypass; #293 used exactly that.
 migration-checksums:
 	@$(PY) scripts/record_migration_checksums.py
 
+# Dump the OpenAPI contract to ./openapi.json (no server; reproducible).
+# The canonical ENFORCED surface (21_MULTI_USER.md §4.0): auth routes are
+# conditionally mounted, so the published schema comes from the hermetic
+# documentation app, never from whatever mode the developer's env is in.
+# Python opens the file only once the schema is built, so a failure leaves the
+# committed contract as it was (a shell `> openapi.json` empties it first).
 dump-openapi:
-	.venv/bin/python -c "import json,sys; from ghsci.api.docs_app import build_documentation_app; sys.stdout.write(json.dumps(build_documentation_app().openapi(), indent=2)+chr(10))" > openapi.json
+	$(PY) -c "import json,pathlib; from ghsci.api.docs_app import build_documentation_app; pathlib.Path('openapi.json').write_text(json.dumps(build_documentation_app().openapi(), indent=2)+chr(10))"
 
 # Regenerate the committed contract + the frontend typed client from it.
 generate-api: dump-openapi

@@ -23,6 +23,15 @@ export const queryKeys = {
 	uploadProfiles: () => ['upload-profiles'] as const,
 	configSchema: () => ['config', 'schema'] as const,
 	regionPreview: (region: RegionInput | null) => ['region-preview', region] as const,
+	// GTFS answers depend on the project's saved draft (its study area, its
+	// timetables), which the server reads; `draft` is the part they depend on.
+	gtfsCandidates: (projectId: string, region: unknown, q: string) =>
+		['gtfs-candidates', projectId, region, q] as const,
+	gtfsCheck: (projectId: string, region: unknown, feedId: string) =>
+		['gtfs-check', projectId, region, feedId] as const,
+	gtfsDays: (projectId: string, draft: unknown) => ['gtfs-days', projectId, draft] as const,
+	gtfsDownload: (projectId: string, downloadId: string | null) =>
+		['gtfs-download', projectId, downloadId] as const,
 	// Place candidates are a property of the query, not of the project, so this
 	// key is deliberately project-free: two projects searching "Turin" share one
 	// cached list. The page clears the field on a project switch, since

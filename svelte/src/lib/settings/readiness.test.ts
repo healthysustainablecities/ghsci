@@ -175,6 +175,26 @@ describe('project readiness', () => {
 		expect(warnings(readiness).map((section) => section.slug)).not.toContain('gtfs');
 	});
 
+	it('a timetable with no stated days is complete: they are picked from it at apply', () => {
+		const config = baseConfig();
+		config.sources.gtfs = [
+			{
+				loader: 'gtfs_loader',
+				preset: null,
+				params: { fetch: { provider: 'mobilitydatabase', feed_id: 'mdb-2666' } },
+				metadata: {
+					title: 'ATM',
+					attribution: 'ATM',
+					license: 'Unknown',
+					citations: ['https://mobilitydatabase.org/feeds/gtfs/mdb-2666']
+				}
+			}
+		];
+		expect(warnings(getProjectReadiness(config)).map((section) => section.slug)).not.toContain(
+			'gtfs'
+		);
+	});
+
 	it('an uploaded-raster population source with no file attached is not ready', () => {
 		// The upload preset carries provenance only; without a file there is nothing to
 		// read at apply, and the sidebar must not say "ready" while Run 422s.

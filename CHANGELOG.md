@@ -10,6 +10,22 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
+- Settings › Public transport is rebuilt.
+  - It lists the timetables for the study area at once, ranked by how much of the area each covers. Every row fills in as it is checked: modes, stops in the area, dates, size.
+  - Expired timetables are grouped, national ones are folded, and two copies of one network are labelled as such.
+  - Add downloads and checks a timetable in the background; a card shows the progress, then the stops the run will measure.
+  - The days read "picked from your timetables", and the days and hours can be set instead.
+  - A network the catalogue lacks can be uploaded.
+- Public transport (GTFS), behind that page:
+  - Every feed download goes to the public internet only. The Transitland key is stored as a secret and scrubbed from stored runs.
+  - Projects get a ranked list of timetables for their study area, each row checked with small reads of the zip.
+  - The loader reads only the trips that serve the study area. Same results, much less memory on national feeds.
+  - A project that states no transit days is measured in a full weekday week picked from its timetables, near legacy's late-spring window.
+  - A timetable added from the list is downloaded and checked in the background and pinned to its exact file.
+  - A run whose public transport layer would be empty now stops with a message pointing to the settings.
+  - Results do not move for any project that states its days. Under `legacy_v0` and `v1`, stops served by frequency-based trips (`frequencies.txt`) now get their headway.
+  - Transit stop ids change once, since a feed is now named by its content. Every GTFS project's data preparation runs once more after this deploy.
+
 - The transit stop reader has a third way of counting a stop's service, legacy GHSCI's counter with two rules that depend
   on how a feed is written put right (times read as times, not as text, so a feed with `7:15:00` keeps its morning; the
   last stop of a trip, where nobody boards, and a stop with no pickup not counted as departures) and one made visible

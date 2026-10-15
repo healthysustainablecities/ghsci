@@ -1202,9 +1202,7 @@ real feed gave every stop a null headway: its `pickup_type` is a nullable intege
 dropped every row, which the small feeds (plain integers) did not show; a test on the bundled feed pins it.
 
 **What would change our mind.** A published, validated way to infer a trip's direction from its stop sequence or shape, or
-the choice of the Cal-ITP per-(route, direction) definition for a reviewed method. When a methodology adopts this model, the
-settings preflight, which says "headways pooled across directions" for a feed with a partial `direction_id` (that is the
-gtfs-kit model's rule), needs the model passed to it.
+the choice of the Cal-ITP per-(route, direction) definition for a reviewed method.
 
 ## An access score is NaN for a category no sample point reaches
 
@@ -1371,14 +1369,14 @@ place is absent from the area (the rows are the cells', not one per origin).
 `("07:00:00", "19:00:00")` in `legacy_v4_16`. When the first GTFS feed of a project declares no `time_window`, the
 resolver sends the methodology's band to the GTFS loader as `{"start": "07:00:00", "end": "19:00:00"}`; a methodology
 with no default sends nothing, and the loader's own default, the weekday AM peak (07:00-10:00), applies as before. The
-editor opens its window picker on the same band (`defaultTimeWindow` in `svelte/src/lib/api/gtfs.ts`), so a feed added
-through the interface carries the window the picker shows. A window the project sets is used as set: a named bucket,
+settings page shows the same band as the default hours (it reads them from `GET …/gtfs/days`), and a timetable added
+through it states no hours, so it is measured in that band. A window the project sets is used as set: a named bucket,
 an explicit band, or the AM peak itself. The dates stay the project's (`date_range`; legacy's region config requires
 them and has no default), and a band measures Monday to Friday, as legacy's `dow` does.
 
 Legacy's default is `GTFS_DEFAULTS['analysis_period'] = ['07:00:00', '19:00:00']` (`ghsci.py`), which a feed's or a
-region's own `analysis_period` replaces (`resolve_gtfs_setting`). The preflight and discovery endpoints keep the AM peak
-as the default of their request: they know no project, and the editor always sends the window it shows.
+region's own `analysis_period` replaces (`resolve_gtfs_setting`). The settings page reads the methodology's hours from the
+days route (`GET …/gtfs/days`), so the hours it shows are the ones the run uses.
 
 This closes the question left open by the headway step: the window was a project setting with no legacy default, so a
 project that omitted it measured a quarter of legacy's day.
@@ -1825,3 +1823,77 @@ parity version the question is what legacy reports.
 
 **What would change our mind.** Dropping legacy parity would remove the reason for the rule. Reproducing the floor origins
 needs legacy's GEOS overlay and PROJ build.
+
+## A frequency-based trip counts every departure under the gtfs-kit headway model
+
+**What we do.** Under `legacy_v0` and `v1` (`gtfs_headway_model = "gtfs_kit"`), the GTFS loader expands every
+`frequencies.txt` entry into one trip per departure (`gtfs_kit.Feed.expand_frequencies`) before counting departures and
+measuring headways. A template trip running every 10 minutes from 07:00 to 08:00 is six departures at each of its stops.
+`legacy_v4_16` is unchanged, and so is the `legacy_corrected` counter: legacy's own rule, the weighted average of
+`headway_secs` in place of the count, stays in `_gtfs_legacy_headway`.
+
+The same change makes the loader refuse an empty layer: when no feed has a stop in the study area served in the chosen
+hours on the chosen days, the run fails with `gtfs_no_stops_in_area` and sends the user to the public transport settings,
+instead of reporting no frequent service anywhere.
+
+**Why.** The GTFS reference defines a `frequencies.txt` trip as a template that runs at every headway in its window.
+gtfs-kit's `compute_stop_stats` reads `stop_times` only, so it saw the template once: each stop of a frequency-based
+route had one departure and no headway, and dropped out of frequent service. Metro and BRT feeds describe their service
+this way. An empty layer is never a measurement: it means the days, the hours or the feed were wrong for the area.
+
+**The alternative.** Keep the gtfs-kit default and count stop times as published. It is what the library does, but it
+misreads a valid feed; legacy itself does not count it that way.
+
+**Evidence.** `tests/unit/test_gtfs_area_slim.py::test_a_frequency_based_trip_counts_every_departure_under_gtfs_kit`:
+one template trip every 10 minutes, 07:00-08:00, gives 6 departures and a 10-minute headway (it gave 1 and none). The
+Las Palmas feed has no `frequencies.txt`, so the Las Palmas results under every methodology are the same as before.
+
+**What would change our mind.** gtfs-kit counting frequencies itself, which would make the expansion redundant.
+
+## A project that states no transit days is measured in a full week picked from its timetables
+
+**What we do.** When no GTFS entry of a project states its days, the resolver sends `auto_days_year` (the project's
+target year), and the GTFS loader picks the days once the feeds are local files (`_gtfs_days.py`):
+- the Monday-start week nearest the middle of legacy's seasonal window: 5 May in the northern hemisphere and 6 November in
+  the southern, decided by the study area's centre;
+- every analysed day of that week (Monday to Friday, or the Saturday or Sunday a window names) runs in every feed;
+- none of those days is reduced: a date is reduced when it has fewer than 0.8 of the median trips of its weekday in that
+  feed, which leaves out holidays and dates an operator cut;
+- ties go to the earlier week.
+
+The headway is averaged over the analysed days of that week (`date_range`, end-exclusive). When the feeds share no such
+week, each feed is measured in its own week. A feed with no full week gets its nearest analysed day, and a feed that runs
+on none is left out. Days a project states are used as stated, now also when they differ between feeds.
+
+**Why.** Legacy GHSCI (`_10_gtfs_analysis.py`) takes `start_date_mmdd` and `end_date_mmdd` from each feed's region
+configuration and has no default. Its documentation (`gtfs_analysis_readme.md`, `docs/6.-Data.md`) recommends late
+spring outside school holidays: 5 April to 5 June north, 8 October to 5 December south.
+
+ghsci refused a project without a date, and the settings page then defaulted to today. On a weekend that found no
+service, and on a weekday it found whatever that day happened to run.
+
+A week averages day-to-day noise. A single day does not, and the averaged week is legacy's own reduction (Monday to
+Friday over its dates). The middle of legacy's window keeps the pick in the season legacy measures whenever the
+timetables cover it.
+
+**The alternative.** Two other rules are defensible:
+- Use the whole of legacy's window when the feeds cover it. That is closer to legacy, but most published feeds cover a few
+  weeks around their release date, so the window would rarely be inside them.
+- Use the latest full week before today. That is simple, but it moves with the day the run happens to start.
+
+**Evidence.**
+- Las Palmas (bundled feed, target year 2023): the pick is 1–5 May 2023, a week inside legacy's window. The parity
+  project states its dates, so its parameters and results are unchanged.
+- Milan, the live Mobility Database feeds on 13 Oct 2026:
+  - ATM's (`mdb-2666`) runs about 25,000 weekday trips from 14 September to 2 October and about 9,000 after.
+  - Trenord's (`mdb-855`) runs about 2,900 weekday trips throughout.
+  - The pick is 14–18 September, the first week both run in full. The week of 12 October, which the design mockups
+    showed, would have measured ATM at a third of its service.
+
+`tests/unit/test_gtfs_days.py` covers the rest: holidays, ties, Saturday windows, feeds sharing no week, and a profile
+weighted by trips.
+
+**What would change our mind.** Two findings would:
+- Feeds routinely covering legacy's whole window, which would make the window itself the better default.
+- A reviewed source of school holidays per country, which would let the pick avoid them directly instead of through
+  the trip counts.

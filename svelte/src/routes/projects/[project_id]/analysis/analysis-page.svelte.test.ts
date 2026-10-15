@@ -434,6 +434,38 @@ test('manifest error → shows a load-failure message', async () => {
 	await expect.element(screen.getByText(/could not load results/i)).toBeInTheDocument();
 });
 
+test('a failed poll keeps the map and its results, and says it is reconnecting', async () => {
+	// A deploy restarted the server mid-run: one poll answered 502, and the page
+	// threw away a painted map for "Could not load results. Is the backend running?"
+	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
+		indicators: [densityItem],
+		values: { c0: 1000, c1: 3000 }
+	});
+	const client = new QueryClient();
+	const screen = await render(Harness, { client });
+	await expect.element(screen.getByText('Population density').first()).toBeInTheDocument();
+	const before = await screen.getByTestId('results-map').element();
+
+	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
+		indicators: [densityItem],
+		values: { c0: 1000, c1: 3000 },
+		layersError: true
+	});
+	await client.invalidateQueries();
+	await expect.element(screen.getByText('Reconnecting…')).toBeInTheDocument();
+	expect(screen.getByText(/could not load results/i).query()).toBeNull();
+	expect(await screen.getByTestId('results-map').element()).toBe(before);
+	await expect.element(screen.getByText('Population density').first()).toBeInTheDocument();
+
+	wireGet(manifest({ has_data: true, data_state: 'current', layers: [gridLayer] }), {
+		indicators: [densityItem],
+		values: { c0: 1000, c1: 3000 }
+	});
+	await client.invalidateQueries();
+	await expect.element(screen.getByText('Reconnecting…')).not.toBeInTheDocument();
+	expect(await screen.getByTestId('results-map').element()).toBe(before);
+});
+
 test('stale results remain inspectable and are marked out of date', async () => {
 	// Staleness is metadata on a published generation, not absence. Keeping the
 	// result visible lets a reader inspect it while the workflow offers an update.

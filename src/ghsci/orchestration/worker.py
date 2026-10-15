@@ -144,7 +144,7 @@ def _resolve_worker_apply_args(
             Path(job.cache_catalog_path) if job.cache_catalog_path else None
         ),
         cache_enabled=deployment.cache.enabled,
-        transitland_api_key=deployment.gtfs.transitland_api_key,
+        transitland_api_key=deployment.gtfs.transitland_key(),
         network_builder_backend=backend,
     )
 

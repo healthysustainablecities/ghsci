@@ -454,6 +454,38 @@ def test_production_admission_never_holds_the_report_phase(tmp_path: Path) -> No
     assert engine.capacity_block_reason([_phase(DATA, "pending", 100)]) is not None
 
 
+def test_a_deploy_draining_holds_every_next_phase_and_says_so(tmp_path: Path) -> None:
+    """While the deploy's marker is up the engine starts nothing, the report
+    included (it runs here, so the restart would cut it short). The phase stays
+    pending; the next process starts it. Built through ``build_app`` so the
+    check covers the wiring."""
+    from ghsci.api import build_app
+    from ghsci.settings.deployment import DeploymentConfig
+
+    marker = tmp_path / ".apply-blocked"
+    app = build_app(
+        DeploymentConfig.model_validate(
+            {
+                "executor": {"admission_marker_path": str(marker)},
+                "storage": {
+                    "data_dir": str(tmp_path),
+                    "uploads_dir": str(tmp_path / "u"),
+                },
+            }
+        )
+    )
+    engine = app.state.workflow_engine
+    report = [_phase(REPORT, "pending", 300)]
+
+    assert engine.capacity_block_reason(report) is None
+    marker.touch()
+    reason = engine.capacity_block_reason(report)
+    assert reason is not None and "update" in reason
+    assert engine.capacity_block_reason([_phase(DATA, "pending", 100)]) == reason
+    marker.unlink()
+    assert engine.capacity_block_reason(report) is None
+
+
 def test_capacity_block_reason_reports_the_live_condition(
     plane: SqliteControlPlane, capacity: _Capacity, launcher: _Launcher
 ) -> None:
