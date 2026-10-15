@@ -858,3 +858,53 @@ def test_a_feed_whose_server_sends_it_whole_is_checked_on_add(
     resp = client.get(url)
     assert resp.status_code == 422
     assert resp.json()["code"] == "gtfs_checked_on_add"
+
+
+# --- Hours and days that cannot be used (review of 2026-10-15, item 15) ----------
+
+
+def test_hours_that_cannot_be_used_are_named_as_such_by_the_days_route(
+    client: TestClient,
+) -> None:
+    pid = _milan_with(
+        client,
+        {
+            "fetch": {"provider": "mobilitydatabase", "feed_id": "mdb-2666"},
+            "time_window": {"start": "10:00:00", "end": "07:00:00"},
+        },
+    )
+    resp = client.get(f"/api/v1/projects/{pid}/gtfs/days")
+    assert resp.status_code == 422, resp.text
+    assert resp.json()["code"] == "gtfs_service_day_invalid"
+
+
+def test_a_day_the_hours_do_not_measure_fails_the_check_by_name(
+    client: TestClient, downloads: list[Any]
+) -> None:
+    body = {
+        "provider": "mobilitydatabase",
+        "feed_id": "mdb-2783",
+        "dataset_id": "mdb-2783-202301010000",
+    }
+    pid = _project(
+        client,
+        region={"kind": "bounds", "bbox": LAS_PALMAS},
+        target_year=2023,
+        sources={
+            "gtfs": [
+                _entry(
+                    {
+                        "fetch": body,
+                        # A Monday, under Saturday's hours.
+                        "representative_date": "20230501",
+                        "time_window": "saturday_daytime",
+                    }
+                )
+            ]
+        },
+    )
+    download_id = client.post(
+        f"/api/v1/projects/{pid}/gtfs/downloads", json=body
+    ).json()["id"]
+    done = _poll(client, pid, download_id)
+    assert (done["state"], done["problem"]) == ("failed", "gtfs_service_day_invalid")
