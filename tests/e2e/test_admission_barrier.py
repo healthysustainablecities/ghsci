@@ -39,6 +39,7 @@ def test_marker_blocks_mutations_but_reads_keep_serving(tmp_path: Path) -> None:
         assert state == {
             "blocked": False,
             "shared_lease_count": 0,
+            "executing": 0,
             "idle": True,
             "marker_path": str(marker),
         }

@@ -580,13 +580,19 @@ before the lease is counted, so nothing slips through between the check and the
 lease. Reads are unaffected (they take no lease), and existing leases stay
 counted, which is what makes the drain terminate.
 
-Three independent signals must all clear, because none alone is sufficient:
+Three signals must all clear, on two polls in a row, because none alone is
+sufficient:
 
 | Signal | Answers |
 |---|---|
 | `GET /api/v1/system/admission` → `shared_lease_count` | mutating requests still in flight |
-| in-flight `runs` rows | a run whose worker outlives its request |
-| `pgrep -f ghsci.orchestration.worker` | a worker the global DB has not caught up on |
+| `GET /api/v1/system/admission` → `executing` | phases the API runs: the report phase (in the API process, no worker), and a phase whose worker exited but whose output is still publishing |
+| `pgrep -u ghsci -f ghsci.orchestration.worker` | a worker, even one that outlived the API |
+
+While the marker exists the workflow engine also starts **no new phase**: a run
+between two phases keeps its next one pending, and the restarted API starts it.
+Without that, a deploy passed the barrier in the gap between indicators and the
+report and stopped the API one second into the report.
 
 An endpoint rather than a CLI because the lease count lives in the API process's
 memory and no other process can read it. This assumes a **single-worker uvicorn**,
