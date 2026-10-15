@@ -188,6 +188,14 @@ describe('loaderStepName names a data-preparation step', () => {
 		expect(loaderStepName('derived.air_quality.derive')).toBe('Air quality');
 		expect(loaderStepName('malformed')).toBe('Malformed');
 	});
+
+	// The report phase plans one task per language, all on one template: named
+	// by the template, three languages printed "Spatial" three times.
+	it('names a report task by its language, so each language is its own row', () => {
+		expect(loaderStepName('report.spatial.en')).toBe('English');
+		expect(loaderStepName('report.spatial.es')).toBe('Spanish');
+		expect(loaderStepName('report.spatial.zh-Hant')).toBe('Traditional Chinese');
+	});
 });
 
 describe('sentenceCase', () => {
