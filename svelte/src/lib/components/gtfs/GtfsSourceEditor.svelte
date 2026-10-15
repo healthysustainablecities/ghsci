@@ -8,7 +8,6 @@
 		discoverVerifiedGtfs,
 		preflightGtfs,
 		type GtfsPreflightResponse,
-		type GtfsProvider,
 		type GtfsPreflightRequest,
 		type TimeWindow,
 		type GtfsVerifiedCandidate,
@@ -29,7 +28,6 @@
 	type GtfsSourceMode = 'upload' | 'fetch';
 
 	let mode = $state<GtfsSourceMode>('fetch');
-	let provider = $state<GtfsProvider>('mobilitydatabase');
 	let uploading = $state(false);
 	let uploadError = $state<string | null>(null);
 	let addError = $state<string | null>(null);
@@ -292,9 +290,9 @@
 		if (!requireServiceDate() || !bbox) return;
 		// The key this search is FOR, captured BEFORE the await. Read after it (as
 		// `lastSearchKey = discoveryKey` used to), it is whatever the controls hold
-		// when the response LANDS — so switching provider mid-flight stamped one
-		// provider's feeds with the other provider's key, and the invalidation
-		// effect below then saw a match and left them on screen as current.
+		// when the response LANDS — so changing the date mid-flight stamped one
+		// date's feeds with the other date's key, and the invalidation effect
+		// below then saw a match and left them on screen as current.
 		const searchKey = discoveryKey;
 		// The server downloads and preflights every candidate, which measured 6.5s
 		// for Valencia's ten and can run far longer on a slow link. That is too long
@@ -309,7 +307,6 @@
 		try {
 			const result = await discoverVerifiedGtfs(
 				{
-					provider,
 					bbox,
 					representative_date: serviceDate,
 					// The CONFIGURED knobs, not hardcoded defaults. Discovery preflights each
@@ -330,7 +327,7 @@
 			verifiedDiscovery = result;
 			lastSearchKey = searchKey;
 		} catch (e) {
-			// Same for the failure: an error about the previous provider, sitting
+			// Same for the failure: an error about the previous date, sitting
 			// under the new one, reads as the new one failing.
 			if (discoveryKey !== searchKey) return;
 			// A cancel is not a failure — the user already knows, and an alert
@@ -450,7 +447,6 @@
 	// and the key's byte order stays stable.
 	const discoveryKey = $derived(
 		JSON.stringify({
-			provider,
 			bbox: bbox ?? null,
 			representative_date: serviceDate,
 			country_code: region?.country_code ?? null,
@@ -487,10 +483,8 @@
 
 	The mode select used to sit first and the analysis window last (and hidden
 	until a feed existed), which split the two questions across the panel and put
-	`Source` — the mode — three controls above `Feed source` — the provider. Two
-	near-identical labels, far enough apart to read as unrelated, is what made the
-	interaction unreadable. Date and window are now one block, source and provider
-	the next, and neither pair shares a word with the other.
+	`Source` — the mode — far from the controls it belongs with. Date and window
+	are now one block and the source the next.
 -->
 <div class="space-y-6">
 	<GtfsServiceDateControl
@@ -516,7 +510,6 @@
 	{:else}
 		<GtfsDiscoveryPanel
 			regionHref={settingsHref(projectStore.id, 'region')}
-			{provider}
 			{candidates}
 			rejectedCount={verifiedDiscovery?.rejected_count ?? 0}
 			rejectionReasons={verifiedDiscovery?.rejection_reasons ?? {}}
@@ -532,7 +525,6 @@
 			oncancel={cancelDiscovery}
 			hasSearched={!!verifiedDiscovery}
 			{addError}
-			onproviderchange={(next) => (provider = next)}
 			onsearch={runVerifiedDiscovery}
 			onadd={onAddCandidate}
 		/>

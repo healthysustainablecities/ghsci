@@ -31,6 +31,20 @@ from ghsci.loaders.builtins._gtfs_fetch import (
 
 pytestmark = pytest.mark.unit
 
+
+@pytest.fixture(autouse=True)
+def _public_dns(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every GTFS fetch resolves its host and checks the address is public; here
+    every name resolves to one public address, with no real DNS."""
+    monkeypatch.setattr(_download, "_resolve", lambda host: ["93.184.216.34"])
+
+
+def _url(request: httpx.Request) -> str:
+    """The URL the fetcher was asked for: requests go to the checked address,
+    with the name in the Host header."""
+    return str(request.url.copy_with(host=request.headers["host"]))
+
+
 _CSV_HEADER = (
     "id,data_type,status,name,provider,location.municipality,"
     "location.subdivision_name,location.country_code,urls.latest,"
@@ -65,7 +79,7 @@ def _csv_transport() -> httpx.MockTransport:
 
 
 def test_discover_mobilitydb_filters_by_bbox_and_status() -> None:
-    feeds = discover_feeds(_QUERY_BBOX, "mobilitydatabase", transport=_csv_transport())
+    feeds = discover_feeds(_QUERY_BBOX, transport=_csv_transport())
     ids = {f.id for f in feeds}
     assert ids == {"tfl"}  # JP is out of bbox, old is inactive
     tfl = feeds[0]
@@ -76,37 +90,6 @@ def test_discover_mobilitydb_filters_by_bbox_and_status() -> None:
     assert tfl.bbox == (-0.5, 51.3, 0.3, 51.7)
 
 
-def test_discover_transitland_requires_key() -> None:
-    with pytest.raises(GtfsApiKeyMissing):
-        discover_feeds(_QUERY_BBOX, "transitland", transport=_csv_transport())
-
-
-def test_discover_transitland_normalises_feeds() -> None:
-    body = (
-        '{"feeds":[{"onestop_id":"f-gcpv-caltrain","name":"Caltrain",'
-        '"operators":[{"name":"Caltrain"}],'
-        '"license":{"spdx_identifier":"CC0-1.0"}}]}'
-    )
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        # The credential rides the HEADER, never the URL: URLs land verbatim
-        # in exception text, logs and cache manifests.
-        assert "apikey" not in str(request.url)
-        assert request.headers.get("apikey") == "secret"
-        return httpx.Response(200, text=body)
-
-    feeds = discover_feeds(
-        _QUERY_BBOX,
-        "transitland",
-        api_key="secret",
-        transport=httpx.MockTransport(handler),
-    )
-    assert len(feeds) == 1
-    assert feeds[0].id == "f-gcpv-caltrain"
-    assert feeds[0].operator == "Caltrain"
-    assert feeds[0].license == "CC0-1.0"
-
-
 def _feed_transport(
     seen: list[httpx.Request] | None = None, body: bytes = b"PK\x03\x04zip"
 ) -> httpx.MockTransport:
@@ -115,7 +98,7 @@ def _feed_transport(
     def handler(request: httpx.Request) -> httpx.Response:
         if seen is not None:
             seen.append(request)
-        if str(request.url) == _MOBILITYDB_FEEDS_CSV:
+        if _url(request) == _MOBILITYDB_FEEDS_CSV:
             return httpx.Response(200, text=_CSV)
         return httpx.Response(200, content=body)
 
@@ -136,7 +119,7 @@ def test_fetch_feed_mobilitydb_downloads_the_catalogue_url(tmp_path: Path) -> No
     path = fetch_feed(spec, tmp_path, transport=_feed_transport(seen))
     assert path.read_bytes() == b"PK\x03\x04zip"
     assert path.suffix == ".zip"
-    assert [str(r.url) for r in seen] == [
+    assert [_url(r) for r in seen] == [
         _MOBILITYDB_FEEDS_CSV,
         "https://x/tfl/latest.zip",
     ]
@@ -168,7 +151,7 @@ def test_the_transitland_key_does_not_follow_a_redirect_to_another_host(
 
     def handler(request: httpx.Request) -> httpx.Response:
         seen.append(request)
-        if request.url.host == "api.transit.land":
+        if request.headers["host"] == "api.transit.land":
             return httpx.Response(
                 302, headers={"location": "https://storage.example/feed.zip"}
             )
@@ -176,7 +159,7 @@ def test_the_transitland_key_does_not_follow_a_redirect_to_another_host(
 
     spec = GtfsFetchSpec(provider="transitland", feed_id="f-x")
     fetch_feed(spec, tmp_path, api_key="secret", transport=httpx.MockTransport(handler))
-    assert [(r.url.host, r.headers.get("apikey")) for r in seen] == [
+    assert [(r.headers["host"], r.headers.get("apikey")) for r in seen] == [
         ("api.transit.land", "secret"),
         ("storage.example", None),
     ]
@@ -191,7 +174,7 @@ def test_a_download_over_the_cap_lands_nothing(
     monkeypatch.setattr(_gtfs_fetch, "_MAX_FEED_DOWNLOAD_BYTES", 10)
 
     def handler(request: httpx.Request) -> httpx.Response:
-        if str(request.url) == _MOBILITYDB_FEEDS_CSV:
+        if _url(request) == _MOBILITYDB_FEEDS_CSV:
             return httpx.Response(200, text=_CSV)
         if declared:  # refused on the header alone, before any body arrives
             return httpx.Response(
@@ -238,7 +221,7 @@ def test_fetch_feed_concurrent_callers_download_once(tmp_path: Path) -> None:
 
     def handler(request: httpx.Request) -> httpx.Response:
         nonlocal request_count
-        if str(request.url) == _MOBILITYDB_FEEDS_CSV:
+        if _url(request) == _MOBILITYDB_FEEDS_CSV:
             return httpx.Response(200, text=_CSV)
         request_count += 1
         first_request_started.set()
@@ -283,7 +266,6 @@ def test_mobilitydb_csv_cache_is_reused_within_its_ttl(tmp_path: Path) -> None:
     for _ in range(3):
         discover_feeds(
             (-0.5, 51.3, 0.3, 51.7),
-            "mobilitydatabase",
             cache_dir=tmp_path,
             transport=transport,
         )
@@ -298,14 +280,14 @@ def test_mobilitydb_csv_cache_refreshes_once_stale(tmp_path: Path) -> None:
     calls: list[int] = []
     transport = _counting_csv_transport(calls)
     bbox = (-0.5, 51.3, 0.3, 51.7)
-    discover_feeds(bbox, "mobilitydatabase", cache_dir=tmp_path, transport=transport)
+    discover_feeds(bbox, cache_dir=tmp_path, transport=transport)
     assert len(calls) == 1
 
     cached = tmp_path / "mobilitydb_feeds_v2.csv"
     stale = time.time() - _MOBILITYDB_CSV_TTL_S - 1
     os.utime(cached, (stale, stale))
 
-    discover_feeds(bbox, "mobilitydatabase", cache_dir=tmp_path, transport=transport)
+    discover_feeds(bbox, cache_dir=tmp_path, transport=transport)
     assert len(calls) == 2
 
 
@@ -316,7 +298,6 @@ def test_mobilitydb_csv_falls_back_to_a_stale_copy_when_upstream_is_down(
     calls: list[int] = []
     discover_feeds(
         (-0.5, 51.3, 0.3, 51.7),
-        "mobilitydatabase",
         cache_dir=tmp_path,
         transport=_counting_csv_transport(calls),
     )
@@ -329,7 +310,6 @@ def test_mobilitydb_csv_falls_back_to_a_stale_copy_when_upstream_is_down(
 
     feeds = discover_feeds(
         (-0.5, 51.3, 0.3, 51.7),
-        "mobilitydatabase",
         cache_dir=tmp_path,
         transport=httpx.MockTransport(failing),
     )
@@ -345,7 +325,97 @@ def test_mobilitydb_csv_raises_when_upstream_is_down_and_nothing_is_cached(
     with pytest.raises(RuntimeError):
         discover_feeds(
             (-0.5, 51.3, 0.3, 51.7),
-            "mobilitydatabase",
             cache_dir=tmp_path,
             transport=httpx.MockTransport(failing),
         )
+
+
+def test_a_publisher_link_to_a_private_host_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The catalogue's ``urls.direct_download`` is the publisher's own server,
+    so it goes through the public-only fetcher like every other GTFS request."""
+    monkeypatch.setattr(
+        _download,
+        "_resolve",
+        lambda host: ["10.0.0.5"] if host == "intranet.example" else ["93.184.216.34"],
+    )
+    catalogue = "\n".join(
+        [
+            _CSV_HEADER,
+            "own,gtfs,active,Own,Own,X,X,GB,,https://intranet.example/f.zip,,",
+        ]
+    )
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(_url(request))
+        return httpx.Response(200, text=catalogue)
+
+    spec = GtfsFetchSpec(provider="mobilitydatabase", feed_id="own")
+    with pytest.raises(_download.PublicFetchRefused):
+        fetch_feed(spec, tmp_path, transport=httpx.MockTransport(handler))
+    assert seen == [_MOBILITYDB_FEEDS_CSV]
+
+
+# --- A pinned copy ---------------------------------------------------------------
+
+_BODY = b"PK\x03\x04zip"
+
+
+def test_a_dataset_is_read_from_its_own_copy_without_the_catalogue(
+    tmp_path: Path,
+) -> None:
+    import hashlib
+
+    seen: list[httpx.Request] = []
+    spec = GtfsFetchSpec(
+        provider="mobilitydatabase",
+        feed_id="tfl",
+        dataset_id="tfl-202610120102",
+        sha256=hashlib.sha256(_BODY).hexdigest(),
+    )
+    path = fetch_feed(spec, tmp_path, transport=_feed_transport(seen))
+    assert path.read_bytes() == _BODY
+    assert [_url(r) for r in seen] == [
+        "https://files.mobilitydatabase.org/tfl/tfl-202610120102/tfl-202610120102.zip"
+    ]
+
+
+@pytest.mark.parametrize(
+    "dataset_id", ["tfl-2026101201", "other-202610120102", "tfl-202610120102/../x"]
+)
+def test_a_dataset_must_be_a_copy_of_its_feed(dataset_id: str) -> None:
+    with pytest.raises(ValidationError):
+        GtfsFetchSpec(provider="mobilitydatabase", feed_id="tfl", dataset_id=dataset_id)
+
+
+def test_a_copy_that_is_not_the_one_added_is_refused_and_not_kept(
+    tmp_path: Path,
+) -> None:
+    spec = GtfsFetchSpec(provider="mobilitydatabase", feed_id="tfl", sha256="0" * 64)
+    with pytest.raises(_gtfs_fetch.GtfsFeedChanged) as caught:
+        fetch_feed(spec, tmp_path, transport=_feed_transport())
+    assert caught.value.error_code == "gtfs_feed_changed"
+    assert not list(tmp_path.rglob("*.zip"))
+
+
+def test_a_cached_copy_is_checked_too(tmp_path: Path) -> None:
+    import hashlib
+
+    unpinned = GtfsFetchSpec(provider="mobilitydatabase", feed_id="tfl")
+    fetch_feed(unpinned, tmp_path, transport=_feed_transport())
+    # The same latest copy, cached: a pin on other bytes refuses it.
+    other = GtfsFetchSpec(
+        provider="mobilitydatabase",
+        feed_id="tfl",
+        sha256=hashlib.sha256(b"x").hexdigest(),
+    )
+    with pytest.raises(_gtfs_fetch.GtfsFeedChanged):
+        fetch_feed(other, tmp_path, transport=_feed_transport())
+    same = GtfsFetchSpec(
+        provider="mobilitydatabase",
+        feed_id="tfl",
+        sha256=hashlib.sha256(_BODY).hexdigest(),
+    )
+    assert fetch_feed(same, tmp_path, transport=_feed_transport()).read_bytes() == _BODY

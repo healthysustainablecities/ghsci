@@ -72,6 +72,11 @@ DELETE /api/v1/projects/{project_id}                  # 204
 GET    /api/v1/projects/{project_id}/draft            # permissive partial draft
 PUT    /api/v1/projects/{project_id}/draft
 GET    /api/v1/projects/{project_id}/region
+GET    /api/v1/projects/{project_id}/gtfs/candidates   # catalogue timetables for the study area
+GET    /api/v1/projects/{project_id}/gtfs/feeds/mobilitydatabase/{feed_id}  # one feed's facts
+GET    /api/v1/projects/{project_id}/gtfs/days         # the hours and the days the timetables are measured in
+POST   /api/v1/projects/{project_id}/gtfs/downloads    # download and check a feed in the background (202 {id})
+GET    /api/v1/projects/{project_id}/gtfs/downloads/{download_id}  # where it stands; the full check once ready
 GET    /api/v1/projects/{project_id}/snapshots        # (+ /{snapshot_id})
 GET    /api/v1/projects/{project_id}/runs
 GET    /api/v1/projects/{project_id}/assets           # raw-data inventory (Data page)
@@ -107,7 +112,6 @@ POST   /api/v1/uploads                                # (+ GET /uploads/profiles
 GET    /api/v1/catalog/enums
 GET    /api/v1/catalog/loaders
 GET    /api/v1/catalog/presets
-GET    /api/v1/catalog/gtfs-feeds                     # GTFS feed discovery for the AOI
 GET    /api/v1/catalog/metrics                        # indicator catalog as metric families across grains
 GET    /api/v1/catalog/languages                      # the app languages a user can choose
 ```
@@ -677,6 +681,11 @@ Single-source-of-truth list. Detail (request bodies, response shapes, example pa
 | `PUT` | `/api/v1/projects/{id}/draft` | `04_CONFIGURATION_MANAGEMENT.md` (**save draft** — permissive; a partial config object stored verbatim; only `name`/`codename` required) |
 | `GET` | `/api/v1/projects/{id}/draft` | `04_CONFIGURATION_MANAGEMENT.md` (current draft, or 404 when none) |
 | `GET` | `/api/v1/projects/{id}/region` | `04_CONFIGURATION_MANAGEMENT.md` (resolved region geometry for the map) |
+| `GET` | `/api/v1/projects/{id}/gtfs/candidates` | `specs/loaders/gtfs.md` (Mobility Database feeds for the draft's study area, ranked by how much of it their box covers; `?q=` searches the whole catalogue; nothing is downloaded) |
+| `GET` | `/api/v1/projects/{id}/gtfs/feeds/mobilitydatabase/{feed_id}` | `specs/loaders/gtfs.md` (one feed's modes, dates, stops inside the study area and the confirmed dataset id, read with HTTP range requests; four at a time, rate-limited per user, cached 6 h) |
+| `POST` | `/api/v1/projects/{id}/gtfs/downloads` | `specs/loaders/gtfs.md` (download a catalogue feed, optionally one confirmed copy, and run the full check in the background; 202 with an id, the same id for the same feed; 30 an hour per user) |
+| `GET` | `/api/v1/projects/{id}/gtfs/downloads/{download_id}` | `specs/loaders/gtfs.md` (state, bytes so far and the full check: SHA-256, dates, modes, stops in the study area and the stops the run will measure; 404 once the server has forgotten it, and the client starts it again) |
+| `GET` | `/api/v1/projects/{id}/gtfs/days` | `specs/loaders/gtfs.md` (the draft's hours, or the methodology's default ones, and the days picked from its timetables' calendars as the loader picks them: one week for all, or one per timetable when they share none) |
 | `GET` | `/api/v1/projects/{id}/assets` | `05_DATA_PIPELINE.md` (raw-data inventory powering the Data page) |
 | `POST` | `/api/v1/config/validate` | `04_CONFIGURATION_MANAGEMENT.md` (stateless `ProjectConfig` validation; JSON or YAML, in and out) |
 | `POST` | `/api/v1/config/annotate` | `04_CONFIGURATION_MANAGEMENT.md` (YAML round-trip with inline guidance comments) |
@@ -775,7 +784,7 @@ the unpark target. See `14_SCENARIO_ARCHITECTURE.md` "Status".
 
 All read-only. ETag + `Cache-Control: public, max-age=300, must-revalidate` (catalog values change only at app release). Owner: [`04_CONFIGURATION_MANAGEMENT.md`](04_CONFIGURATION_MANAGEMENT.md), "App catalog API endpoints (Layer A2)".
 
-> **Status (v1).** The catalog router (`src/ghsci/api/routes/catalog.py`) currently implements **`/api/v1/catalog/loaders`, `/api/v1/catalog/presets`, `/api/v1/catalog/enums`, `/api/v1/catalog/gtfs-feeds`, `/api/v1/catalog/metrics` and `/api/v1/catalog/languages`**. The `/catalog/indicators`, `/catalog/indicators/{slug}`, `/catalog/reports`, `/catalog/feature-types`, and `/catalog/data-sources` rows below (and their top-level `/api/v1/indicators*` etc. aliases) are the **target** surface — not yet implemented.
+> **Status (v1).** The catalog router (`src/ghsci/api/routes/catalog.py`) currently implements **`/api/v1/catalog/loaders`, `/api/v1/catalog/presets`, `/api/v1/catalog/enums`, `/api/v1/catalog/metrics` and `/api/v1/catalog/languages`**. The `/catalog/indicators`, `/catalog/indicators/{slug}`, `/catalog/reports`, `/catalog/feature-types`, and `/catalog/data-sources` rows below (and their top-level `/api/v1/indicators*` etc. aliases) are the **target** surface — not yet implemented.
 
 | Method | Path | Returns | Status | Notes |
 |---|---|---|---|---|
@@ -789,7 +798,6 @@ All read-only. ETag + `Cache-Control: public, max-age=300, must-revalidate` (cat
 | `GET` | `/api/v1/catalog/data-sources` | List of registered `data_source` providers (incl. bundled reference benchmarks) | **planned** | Would alias `/api/v1/data-sources`. |
 | `GET` | `/api/v1/catalog/presets` | Catalog-shipped dataset presets (full schema in [`04_CONFIGURATION_MANAGEMENT.md`](04_CONFIGURATION_MANAGEMENT.md)). | **live** | |
 | `GET` | `/api/v1/catalog/enums` | **live** | Single endpoint returning all static-lookup vocabularies: `relationship_kinds`, `value_types`, `quality_flags`, `update_frequencies`, `languages`, `countries`, `crs`. Replaces the per-vocabulary endpoints to keep the frontend's catalog-bootstrap to one round-trip. Country names and their order in the request's language. |
-| `GET` | `/api/v1/catalog/gtfs-feeds` | **live** | GTFS feeds whose coverage intersects the AOI (`?bbox=west,south,east,north&provider=…`), from an aggregator (`mobilitydatabase` keyless; `transitland` needs an API key). Read-only discovery for the settings feed selector. |
 
 ### Artifacts and downloads
 

@@ -156,6 +156,13 @@ _REVIEWED_EXEMPTIONS = frozenset(
         # workflow/phase/task rows already hold. Decided 2026-10-08 (Rossano).
         # Control plane only: Postgres never had the table.
         "control_sqlite/0008_drop_workflow_events.sql",
+        # UPDATEs `ingestion_run.parameters_json` to remove only
+        # `transitland_api_key`: a deployment credential the GTFS loader's
+        # params used to carry into every stored run. Every other key and value
+        # stays as it was, and no run's lineage depended on the key. Decided
+        # with the GTFS secrets change (#672, 2026-10-13). The Postgres half is
+        # storage_postgres migration 0020.
+        "project/0017_scrub_gtfs_secret.sql",
     }
 )
 

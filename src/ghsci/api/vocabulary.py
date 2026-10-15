@@ -153,6 +153,10 @@ def english() -> dict[str, str]:
     from ghsci.api.auth_errors import AuthRequiredProblem, RateLimitedProblem
     from ghsci.api.errors import (
         GeocoderUnavailableError,
+        GtfsBusy,
+        GtfsCatalogueUnavailable,
+        GtfsFeedUnreadable,
+        GtfsNoStudyArea,
         PayloadTooLargeError,
         RegionResolutionError,
         UploadContentRejectedError,
@@ -185,6 +189,10 @@ def english() -> dict[str, str]:
         AuthRequiredProblem,
         RateLimitedProblem,
         PayloadTooLargeError,
+        GtfsNoStudyArea,
+        GtfsCatalogueUnavailable,
+        GtfsFeedUnreadable,
+        GtfsBusy,
         RegionResolutionError,
         GeocoderUnavailableError,
         UploadContentRejectedError,

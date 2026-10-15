@@ -25,6 +25,7 @@ already provides the backends.
 |---|---|---|---|
 | `geocoding` | file | 7 d | Nominatim's policy **requires** caching; a reload/restart serves a resolved boundary (e.g. Turin) with **zero** upstream calls |
 | `region_preview` | file | 30 d | memoizes the resolved `RegionSummary` (geometry + area) by `preview_hash` |
+| `gtfs_check` | file | 6 h | one GTFS feed's facts for one study area, keyed by the feed URL and the area's geometry; a feed's trips per date (`days|{url}`), for the days route; and an added feed's full check (`full|{sha256}|{area}|{loader params}`) |
 | *(default)* | memory | 1 h | any other namespace, ephemeral |
 
 **Config** (`GHSCI_CACHE__*`, see `04_CONFIGURATION_MANAGEMENT.md`): `enabled` (global kill-switch),

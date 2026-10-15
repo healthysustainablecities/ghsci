@@ -127,6 +127,7 @@ def test_opening_a_backend_twice_does_not_reapply_the_migrations(backend: Any) -
         "0017_pin_implicit_draft_aggregation.sql",
         "0018_pin_implicit_draft_defaults.sql",
         "0019_grid_pyramid.sql",
+        "0020_scrub_gtfs_secret.sql",
     ]
 
 

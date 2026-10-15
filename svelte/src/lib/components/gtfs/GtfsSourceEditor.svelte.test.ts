@@ -149,7 +149,7 @@ test('settings order is what-is-measured (date, window) before where-it-comes-fr
 	// Deliberately the reverse of the original order. The mode select used to
 	// come first and the analysis window last — and hidden until a feed existed —
 	// which split one question across the panel and left `Source` (the mode) far
-	// from the provider select it belongs beside.
+	// from the controls it belongs beside.
 	await mount();
 	const ids = ['#gtfs-date', '#gtfs-window', '#gtfs-mode'].map((sel) => {
 		const el = document.querySelector(sel);
@@ -318,10 +318,11 @@ test('Fetch mode lists region feeds; Add writes a complete fetch entry', async (
 		String(path).endsWith('/gtfs/discover-verified')
 	)!;
 	expect(request.body).toMatchObject({
-		provider: 'mobilitydatabase',
 		representative_date: '20240515',
 		bbox: [-0.5, 51.4, 0.1, 51.6]
 	});
+	// One catalogue: the request names no provider.
+	expect(request.body).not.toHaveProperty('provider');
 	await expect.element(screen.getByText(/rejected candidates/i)).toBeInTheDocument();
 	await screen.getByRole('button', { name: /^add$/i }).click();
 	await expect.poll(() => gtfs()?.length).toBe(1);
@@ -604,25 +605,30 @@ test('a discovered feed is re-preflighted against the config it INHERITS, not th
 	}
 });
 
-test('a search superseded mid-flight does not paint its feeds under the new provider', async () => {
+test('a search superseded mid-flight does not paint its feeds under the new date', async () => {
 	// The panel disables the search button while a search runs, but NOT the
-	// provider select — so this is reachable with two clicks.
+	// date — so this is reachable with two clicks.
 	let landFirst: (value: unknown) => void = () => {};
-	post.mockImplementation((path: string, opts: { body?: { provider?: string } } = {}) => {
-		if (path.endsWith('/gtfs/discover-verified') && opts.body?.provider === 'mobilitydatabase') {
-			return new Promise((resolve) => {
-				landFirst = resolve;
-			});
+	post.mockImplementation(
+		(path: string, opts: { body?: { representative_date?: string } } = {}) => {
+			if (
+				path.endsWith('/gtfs/discover-verified') &&
+				opts.body?.representative_date === '20240515'
+			) {
+				return new Promise((resolve) => {
+					landFirst = resolve;
+				});
+			}
+			return Promise.resolve({ data: undefined, error: undefined });
 		}
-		return Promise.resolve({ data: undefined, error: undefined });
-	});
+	);
 
 	const screen = await mount();
 	await screen.getByLabelText(/representative service date/i).fill('2024-05-15');
 	await screen.getByLabelText('Source', { exact: true }).selectOptions('fetch');
 	await screen.getByRole('button', { name: /find verified feeds/i }).click();
-	// Switch provider while the mobilitydatabase search is still in flight.
-	await screen.getByLabelText(/feed directory/i).selectOptions('transitland');
+	// Change the date while the first search is still in flight.
+	await screen.getByLabelText(/representative service date/i).fill('2024-05-22');
 	landFirst({ data: verifiedDiscoveryResponse(), error: undefined });
 
 	// The button has to come back, or the panel is stuck on "Verifying feeds...".
@@ -630,22 +636,27 @@ test('a search superseded mid-flight does not paint its feeds under the new prov
 	expect(document.body.textContent).not.toContain('Transport for London');
 });
 
-test('a search superseded mid-flight does not report its error under the new provider', async () => {
+test('a search superseded mid-flight does not report its error under the new date', async () => {
 	let failFirst: (value: unknown) => void = () => {};
-	post.mockImplementation((path: string, opts: { body?: { provider?: string } } = {}) => {
-		if (path.endsWith('/gtfs/discover-verified') && opts.body?.provider === 'mobilitydatabase') {
-			return new Promise((_resolve, reject) => {
-				failFirst = reject;
-			});
+	post.mockImplementation(
+		(path: string, opts: { body?: { representative_date?: string } } = {}) => {
+			if (
+				path.endsWith('/gtfs/discover-verified') &&
+				opts.body?.representative_date === '20240515'
+			) {
+				return new Promise((_resolve, reject) => {
+					failFirst = reject;
+				});
+			}
+			return Promise.resolve({ data: undefined, error: undefined });
 		}
-		return Promise.resolve({ data: undefined, error: undefined });
-	});
+	);
 
 	const screen = await mount();
 	await screen.getByLabelText(/representative service date/i).fill('2024-05-15');
 	await screen.getByLabelText('Source', { exact: true }).selectOptions('fetch');
 	await screen.getByRole('button', { name: /find verified feeds/i }).click();
-	await screen.getByLabelText(/feed directory/i).selectOptions('transitland');
+	await screen.getByLabelText(/representative service date/i).fill('2024-05-22');
 	failFirst(new Error('Mobility Database is unreachable.'));
 
 	await expect.element(screen.getByRole('button', { name: /find verified feeds/i })).toBeEnabled();

@@ -3185,64 +3185,6 @@
         }
       }
     },
-    "/api/v1/catalog/gtfs-feeds": {
-      "get": {
-        "tags": [
-          "catalog"
-        ],
-        "summary": "Discover Gtfs Feeds",
-        "description": "GTFS feeds whose coverage intersects the AOI, from an aggregator.\n\nRead-only discovery for the settings feed selector; the chosen feed is\ndownloaded at apply (``GtfsLoader.resolve_runtime_params``). ``mobilitydatabase``\nis keyless; ``transitland`` needs ``DeploymentConfig.gtfs.transitland_api_key``.",
-        "operationId": "discover_gtfs_feeds_api_v1_catalog_gtfs_feeds_get",
-        "security": [
-          {
-            "APIKeyCookie": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "bbox",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "description": "AOI as 'west,south,east,north' (EPSG:4326)",
-              "title": "Bbox"
-            },
-            "description": "AOI as 'west,south,east,north' (EPSG:4326)"
-          },
-          {
-            "name": "provider",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "default": "mobilitydatabase",
-              "title": "Provider"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/v1/config/validate": {
       "post": {
         "tags": [
@@ -3468,6 +3410,298 @@
             "APIKeyCookie": []
           }
         ]
+      }
+    },
+    "/api/v1/projects/{project_id}/gtfs/candidates": {
+      "get": {
+        "tags": [
+          "gtfs"
+        ],
+        "summary": "Gtfs Candidates",
+        "description": "Catalogue feeds for the study area, ranked; no feed is downloaded.",
+        "operationId": "gtfs_candidates_api_v1_projects__project_id__gtfs_candidates_get",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 100
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GtfsCandidates"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project_id}/gtfs/feeds/mobilitydatabase/{feed_id}": {
+      "get": {
+        "tags": [
+          "gtfs"
+        ],
+        "summary": "Gtfs Feed Check",
+        "description": "One feed's facts for the study area, read with range requests.",
+        "operationId": "gtfs_feed_check_api_v1_projects__project_id__gtfs_feeds_mobilitydatabase__feed_id__get",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "feed_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._~-]*$",
+              "title": "Feed Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuickCheck"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project_id}/gtfs/days": {
+      "get": {
+        "tags": [
+          "gtfs"
+        ],
+        "summary": "Gtfs Days",
+        "description": "The hours and the days the draft's timetables are measured in, picked from\ntheir calendars as the loader picks them (a fetched feed is read with range\nrequests, ``stop_times`` never).",
+        "operationId": "gtfs_days_api_v1_projects__project_id__gtfs_days_get",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GtfsDays"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project_id}/gtfs/downloads": {
+      "post": {
+        "tags": [
+          "gtfs"
+        ],
+        "summary": "Start Gtfs Download",
+        "description": "Download a catalogue feed and check it in the background; poll the id.\nStarting the same feed again returns the same id.",
+        "operationId": "start_gtfs_download_api_v1_projects__project_id__gtfs_downloads_post",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GtfsDownloadBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GtfsDownloadStarted"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project_id}/gtfs/downloads/{download_id}": {
+      "get": {
+        "tags": [
+          "gtfs"
+        ],
+        "summary": "Gtfs Download",
+        "description": "Where a download stands; ``feed`` once it is checked.",
+        "operationId": "gtfs_download_api_v1_projects__project_id__gtfs_downloads__download_id__get",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "download_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$",
+              "title": "Download Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GtfsDownload"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/uploads/profiles": {
@@ -5903,6 +6137,120 @@
         ],
         "title": "CancelWorkflowResponse"
       },
+      "Candidate": {
+        "properties": {
+          "provider": {
+            "type": "string",
+            "const": "mobilitydatabase",
+            "title": "Provider",
+            "default": "mobilitydatabase"
+          },
+          "feed_id": {
+            "type": "string",
+            "title": "Feed Id"
+          },
+          "operator": {
+            "type": "string",
+            "title": "Operator"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "place": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Place"
+          },
+          "official": {
+            "type": "boolean",
+            "title": "Official"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "current",
+              "expired"
+            ],
+            "title": "Status"
+          },
+          "score": {
+            "type": "number",
+            "title": "Score"
+          },
+          "bbox": {
+            "anyOf": [
+              {
+                "prefixItems": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  }
+                ],
+                "type": "array",
+                "maxItems": 4,
+                "minItems": 4
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bbox"
+          },
+          "downloadable": {
+            "type": "boolean",
+            "title": "Downloadable"
+          },
+          "license_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "License Url"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "feed_id",
+          "operator",
+          "name",
+          "place",
+          "official",
+          "status",
+          "score",
+          "bbox",
+          "downloadable",
+          "license_url"
+        ],
+        "title": "Candidate",
+        "description": "One catalogue feed near (or matching a search for) the study area."
+      },
       "ChoroplethCoverageIssue": {
         "properties": {
           "type_slug": {
@@ -6483,6 +6831,411 @@
         "title": "FailedStep",
         "description": "One failed task, already joined to the incident that explains it.\n\nThe join is done server-side because the fallback rule is not something a\nclient should have to reimplement: a failed task without its own incident\n(a worker crash fails several tasks at once, and only one run-scoped\nincident describes why) falls back to the run root."
       },
+      "FeedDates": {
+        "properties": {
+          "representative_date": {
+            "type": "string",
+            "title": "Representative Date"
+          },
+          "date_range": {
+            "anyOf": [
+              {
+                "prefixItems": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ],
+                "type": "array",
+                "maxItems": 2,
+                "minItems": 2
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date Range"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "representative_date"
+        ],
+        "title": "FeedDates",
+        "description": "One feed's days: a single date, or a week averaged over its analysed days."
+      },
+      "FullCheck": {
+        "properties": {
+          "sha256": {
+            "type": "string",
+            "title": "Sha256"
+          },
+          "dataset_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dataset Id"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "title": "Size Bytes"
+          },
+          "retrieved_at": {
+            "type": "string",
+            "title": "Retrieved At"
+          },
+          "modes": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Modes"
+          },
+          "service": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ServiceSpan"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "stops_in_area": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stops In Area"
+          },
+          "stops": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stops"
+          },
+          "stops_crc": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stops Crc"
+          },
+          "feed_info": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Feed Info"
+          },
+          "representative_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Representative Date"
+          },
+          "date_range": {
+            "anyOf": [
+              {
+                "prefixItems": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ],
+                "type": "array",
+                "maxItems": 2,
+                "minItems": 2
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date Range"
+          },
+          "served_stops_in_area": {
+            "type": "integer",
+            "title": "Served Stops In Area"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "sha256",
+          "dataset_id",
+          "size_bytes",
+          "retrieved_at",
+          "modes",
+          "service",
+          "stops_in_area",
+          "stops",
+          "stops_crc",
+          "feed_info",
+          "representative_date",
+          "date_range",
+          "served_stops_in_area"
+        ],
+        "title": "FullCheck",
+        "description": "An added feed's facts: the quick check's, read from the downloaded file,\nand the stops the run will measure in the chosen days and hours."
+      },
+      "GtfsCandidates": {
+        "properties": {
+          "area_bbox": {
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "type": "array",
+            "maxItems": 4,
+            "minItems": 4,
+            "title": "Area Bbox"
+          },
+          "feeds": {
+            "items": {
+              "$ref": "#/components/schemas/Candidate"
+            },
+            "type": "array",
+            "title": "Feeds"
+          },
+          "wide": {
+            "items": {
+              "$ref": "#/components/schemas/Candidate"
+            },
+            "type": "array",
+            "title": "Wide"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "area_bbox",
+          "feeds",
+          "wide"
+        ],
+        "title": "GtfsCandidates"
+      },
+      "GtfsDays": {
+        "properties": {
+          "hours": {
+            "$ref": "#/components/schemas/GtfsHours"
+          },
+          "pick": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Pick"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "hours",
+          "pick"
+        ],
+        "title": "GtfsDays"
+      },
+      "GtfsDownload": {
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "downloading",
+              "checking",
+              "ready",
+              "failed"
+            ],
+            "title": "State"
+          },
+          "done_bytes": {
+            "type": "integer",
+            "title": "Done Bytes",
+            "default": 0
+          },
+          "total_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Bytes"
+          },
+          "feed": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FullCheck"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "problem": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Problem"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "state"
+        ],
+        "title": "GtfsDownload"
+      },
+      "GtfsDownloadBody": {
+        "properties": {
+          "provider": {
+            "type": "string",
+            "const": "mobilitydatabase",
+            "title": "Provider"
+          },
+          "feed_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._~-]*$",
+            "title": "Feed Id"
+          },
+          "dataset_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dataset Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "provider",
+          "feed_id"
+        ],
+        "title": "GtfsDownloadBody"
+      },
+      "GtfsDownloadStarted": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "title": "GtfsDownloadStarted"
+      },
+      "GtfsHours": {
+        "properties": {
+          "start": {
+            "type": "string",
+            "title": "Start"
+          },
+          "end": {
+            "type": "string",
+            "title": "End"
+          },
+          "days": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "monday",
+                "tuesday",
+                "wednesday",
+                "thursday",
+                "friday",
+                "saturday",
+                "sunday"
+              ]
+            },
+            "type": "array",
+            "title": "Days"
+          },
+          "is_default": {
+            "type": "boolean",
+            "title": "Is Default"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "start",
+          "end",
+          "days",
+          "is_default"
+        ],
+        "title": "GtfsHours"
+      },
       "GtfsPreflightBody": {
         "properties": {
           "source_path": {
@@ -7008,15 +7761,6 @@
       },
       "GtfsVerifiedDiscoveryBody": {
         "properties": {
-          "provider": {
-            "type": "string",
-            "enum": [
-              "mobilitydatabase",
-              "transitland"
-            ],
-            "title": "Provider",
-            "default": "mobilitydatabase"
-          },
           "bbox": {
             "prefixItems": [
               {
@@ -8437,6 +9181,57 @@
         ],
         "title": "PhaseSummary"
       },
+      "Pick": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "week",
+              "per_feed"
+            ],
+            "title": "Kind"
+          },
+          "shared": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FeedDates"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "per_feed": {
+            "anyOf": [
+              {
+                "items": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/FeedDates"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Per Feed"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "kind",
+          "shared",
+          "per_feed"
+        ],
+        "title": "Pick"
+      },
       "PlaceCandidate": {
         "properties": {
           "display_name": {
@@ -9293,6 +10088,123 @@
         "title": "PublishedMetricsResponse",
         "description": "Body of ``GET /api/v1/catalog/metrics``."
       },
+      "QuickCheck": {
+        "properties": {
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          },
+          "dataset_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dataset Id"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "title": "Size Bytes"
+          },
+          "modes": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Modes"
+          },
+          "service": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ServiceSpan"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "stops_in_area": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stops In Area"
+          },
+          "stops": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stops"
+          },
+          "stops_crc": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stops Crc"
+          },
+          "feed_info": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Feed Info"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "version",
+          "dataset_id",
+          "size_bytes",
+          "modes",
+          "service",
+          "stops_in_area",
+          "stops",
+          "stops_crc",
+          "feed_info"
+        ],
+        "title": "QuickCheck",
+        "description": "What one feed offers a study area. A null field could not be read\nwithin the size or time limit."
+      },
       "RegionFromBounds": {
         "properties": {
           "buffer_m": {
@@ -9853,6 +10765,25 @@
         ],
         "title": "RunDiagnosticsResponse",
         "description": "Everything the failure UI needs for one run, in one request."
+      },
+      "ServiceSpan": {
+        "properties": {
+          "start": {
+            "type": "string",
+            "title": "Start"
+          },
+          "end": {
+            "type": "string",
+            "title": "End"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "start",
+          "end"
+        ],
+        "title": "ServiceSpan"
       },
       "SnapshotSummary": {
         "properties": {

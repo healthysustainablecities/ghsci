@@ -68,6 +68,7 @@ from ghsci.api.routes.assets import router as assets_router
 from ghsci.api.routes.auth import router as auth_router
 from ghsci.api.routes.catalog import router as catalog_router
 from ghsci.api.routes.config import router as config_router
+from ghsci.api.routes.gtfs import project_router as project_gtfs_router
 from ghsci.api.routes.gtfs import router as gtfs_router
 from ghsci.api.routes.health import router as health_router
 from ghsci.api.routes.incidents import (
@@ -559,6 +560,7 @@ def create_app(
     app.include_router(catalog_router, dependencies=protected)
     app.include_router(config_router, dependencies=protected)
     app.include_router(gtfs_router, dependencies=protected)
+    app.include_router(project_gtfs_router, dependencies=project_scoped)
     app.include_router(uploads_router, dependencies=protected)
     app.include_router(indicators_router, dependencies=project_scoped)
     app.include_router(indicator_results_router, dependencies=project_scoped)
@@ -911,6 +913,9 @@ def build_app(
             # The worker treats SIGTERM as a cooperative-cancel request and may not
             # exit, so escalate to SIGKILL after a short grace.
             _app.state.worker_supervisor.shutdown()
+            from ghsci.api.routes.gtfs import stop_downloads
+
+            stop_downloads()
             from ghsci.cache import close_cache_services
 
             close_cache_services()

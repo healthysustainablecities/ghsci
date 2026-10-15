@@ -225,9 +225,6 @@
 	"gtfs_operator": "Operator",
 	"gtfs_preflight_failed": "GTFS preflight failed.",
 	"gtfs_preflight_summary": "{trips} trips · {stops} served stops in area",
-	"gtfs_provider": "Feed directory",
-	"gtfs_provider_mobilitydatabase": "Mobility Database (no key needed)",
-	"gtfs_provider_transitland": "Transitland (needs an API key)",
 	"gtfs_region_first": "Set your {region} first.",
 	"gtfs_region_unreadable": "Couldn't read your {region}. Check it in Region settings.",
 	"gtfs_rejected": [
