@@ -39,6 +39,8 @@
 	"aggregation_standard": "draft",
 	"aggregation_standard_description": "draft",
 	"aggregation_too_fine": "draft",
+	"analysis_reconnecting": "draft",
+	"analysis_reconnecting_hint": "draft",
 	"analysis_tool_download": "draft",
 	"analysis_tool_indicators": "draft",
 	"analysis_tool_layers": "draft",
