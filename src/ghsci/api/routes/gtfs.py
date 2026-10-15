@@ -68,6 +68,7 @@ from ghsci.loaders.builtins._gtfs_days import (
     Pick,
     anchor,
     days_of_entries,
+    feed_profile,
     pick_days,
     service_profile,
 )
@@ -76,6 +77,7 @@ from ghsci.loaders.builtins._gtfs_fetch import (
     GtfsFetchSpec,
     check_feed_members,
     check_feed_zip,
+    is_zip_of_feeds,
 )
 from ghsci.loaders.builtins._mdb_api import Dataset
 from ghsci.loaders.builtins.gtfs import GtfsLoaderParams
@@ -685,8 +687,7 @@ def _checked(
     cache = get_cache("gtfs_check", getattr(request.app.state, "deployment", None))
     with path.open("rb") as fh:
         sha256 = hashlib.file_digest(fh, "sha256").hexdigest()
-    with zipfile.ZipFile(path) as zf:
-        mine = service_profile(zf)
+    mine = feed_profile(path)
     # The added copy's days: what the days route reads for a pinned timetable.
     cache.set(_days_key(sha256), {d.isoformat(): n for d, n in mine.items()})
     stated = days_of_entries(project.entries, project.around.year)
@@ -753,9 +754,7 @@ def _profiles(
     def read(entry: dict[str, Any]) -> dict[str, int] | None:
         if entry.get("source_path"):
             path = _checked_source_path(str(entry["source_path"]), request)
-            check_feed_zip(Path(path))
-            with zipfile.ZipFile(path) as zf:
-                return {d.isoformat(): n for d, n in service_profile(zf).items()}
+            return {d.isoformat(): n for d, n in feed_profile(Path(path)).items()}
         fetch = entry.get("fetch") or {}
         if fetch.get("sha256") and (pinned := cache.get(_days_key(fetch["sha256"]))):
             return dict(pinned)
@@ -774,7 +773,7 @@ def _profiles(
             with zipfile.ZipFile(remote) as zf:
                 members = zf.infolist()
                 check_feed_members(members)
-                if any(
+                if is_zip_of_feeds(members) or any(
                     m.compress_size > _MAX_MEMBER_BYTES
                     for m in members
                     if m.filename.rsplit("/", 1)[-1]

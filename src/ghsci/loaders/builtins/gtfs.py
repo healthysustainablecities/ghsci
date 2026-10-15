@@ -395,20 +395,13 @@ def _pick_days(params: dict[str, Any], upstreams: dict[str, Any]) -> dict[str, A
     ``representative_date`` / ``date_range`` (a feed in ``feed_dates`` keeps its
     own); otherwise each feed's goes in ``feed_dates``. A feed that runs on none
     of the analysed days gets none."""
-    import zipfile
-
-    from ghsci.loaders.builtins._gtfs_days import anchor, pick_days, service_profile
-    from ghsci.loaders.builtins._gtfs_fetch import check_feed_zip
+    from ghsci.loaders.builtins._gtfs_days import anchor, feed_profile, pick_days
 
     explicit = dict(params.get("feed_dates") or {})
     auto = [path for path in params["feed_paths"] if path not in explicit]
     if not auto:
         return params
-    profiles = []
-    for path in auto:
-        check_feed_zip(Path(path))
-        with zipfile.ZipFile(path) as zf:
-            profiles.append(service_profile(zf))
+    profiles = [feed_profile(Path(path)) for path in auto]
     bbox = (
         _upstreams.region_aoi_bbox(upstreams["region"], prefer_buffered=False)
         if "region" in upstreams
@@ -833,9 +826,27 @@ class GtfsLoader:
         params: GtfsLoaderParams,
         region_polygon: BaseGeometry,
     ) -> Iterable[_StopRecord]:
-        """Per-feed compute path. Held in its own method as a test
-        seam: unit tests monkeypatch this to inject pre-built
+        """One feed's stops; a zip of feeds (one per mode, Melbourne's PTV) is
+        each of its feeds in turn (``gtfs_parts``). Held in its own method as a
+        test seam: unit tests monkeypatch this to inject pre-built
         ``_StopRecord`` lists without exercising gtfs-kit."""
+        from ghsci.loaders.builtins._gtfs_fetch import gtfs_parts
+
+        with gtfs_parts(feed_path) as parts:
+            for part in parts:
+                yield from self._compute_part(
+                    feed_path=part, params=params, region_polygon=region_polygon
+                )
+
+    def _compute_part(
+        self,
+        *,
+        feed_path: Path,
+        params: GtfsLoaderParams,
+        region_polygon: BaseGeometry,
+    ) -> Iterable[_StopRecord]:
+        """One GTFS feed's stops: read via gtfs-kit, cut to the study area,
+        headways computed in the window."""
         import gtfs_kit as gk
 
         from ghsci.loaders.builtins._gtfs_fetch import check_feed_zip
