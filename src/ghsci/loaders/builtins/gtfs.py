@@ -935,6 +935,26 @@ class GtfsLoader:
         # Headway computation.
         time_start, time_end = time_window_to_hhmm(params.time_window)
         dates = analysis_dates(params)
+        # A date past the feed's calendar is absence of data, not of service: it is
+        # left out, so the coverage share is taken over the dates the feed describes.
+        span = _feed_span(feed)
+        in_span = (
+            dates if span is None else [d for d in dates if span[0] <= d <= span[1]]
+        )
+        outside_span = len(dates) - len(in_span)
+        if outside_span:
+            _LOG.warning(
+                "GTFS feed %s: %d of %d requested analysis date(s) fall outside the "
+                "feed's declared calendar span; they are absence of data, not absence "
+                "of service, so they are left out of the headways and the coverage "
+                "share. Recorded per stop as dates_outside_feed_span.",
+                feed_path,
+                outside_span,
+                len(dates),
+            )
+        if not in_span:
+            return
+        dates = in_span
         if params.headway_model != "gtfs_kit":
             # Legacy always splits by direction (a missing direction_id is a direction
             # of its own; ``legacy_corrected`` takes the next stop), unless the project
@@ -964,17 +984,6 @@ class GtfsLoader:
         else:
             stats, split_directions = _gtfs_kit_stats(
                 feed, feed_path, params, dates, time_start, time_end
-            )
-        outside_span = dates_outside_feed_span(feed, dates)
-        if outside_span:
-            _LOG.warning(
-                "GTFS feed %s: %d of %d requested analysis date(s) fall outside the "
-                "feed's declared calendar span — headways over those dates reflect "
-                "absence of data, not absence of service. Recorded per stop as "
-                "dates_outside_feed_span.",
-                feed_path,
-                outside_span,
-                len(dates),
             )
 
         # Codex M9 review round 2 #1 (MEDIUM): gtfs-kit's
@@ -1346,6 +1355,14 @@ def dates_outside_feed_span(feed: Any, dates: list[str]) -> int:
     service span — the union of ``calendar.txt`` ``start_date``..``end_date``
     and every ``calendar_dates.txt`` date. Zero when the feed declares no
     span at all (nothing to check against)."""
+    span = _feed_span(feed)
+    if span is None:
+        return 0
+    return sum(1 for d in dates if d < span[0] or d > span[1])
+
+
+def _feed_span(feed: Any) -> tuple[str, str] | None:
+    """The feed's first and last declared service dates (``YYYYMMDD``), or None."""
     lo: str | None = None
     hi: str | None = None
     calendar = getattr(feed, "calendar", None)
@@ -1359,8 +1376,8 @@ def dates_outside_feed_span(feed: Any, dates: list[str]) -> int:
         lo = cd.min() if lo is None else min(lo, cd.min())
         hi = cd.max() if hi is None else max(hi, cd.max())
     if lo is None or hi is None:
-        return 0
-    return sum(1 for d in dates if d < lo or d > hi)
+        return None
+    return lo, hi
 
 
 def _in_window_trip_counts_on_date(

@@ -80,3 +80,15 @@ def test_v1_coverage_counts_only_days_with_service_in_the_window(
         }
     )
     assert _matches_predicate(feat, frequent, resolve_methodology("v1")) is False
+
+
+def test_v1_coverage_leaves_out_dates_past_the_feeds_calendar(tmp_path: Path) -> None:
+    """The feed ends on Wednesday 7 January; Monday to Wednesday are all served in
+    the window, so the stop is covered, not three days in five."""
+    trips, times = _line(
+        "m", ["S1", "S2"], [7 * 60 + 10 * k for k in range(10)], service="W"
+    )
+    feed = _feed(trips, times, calendar=[_calendar("W", end=20260107, **MON_TO_FRI)])
+    stop = _records(_zipped(feed, tmp_path / "f.zip"))["S1"]
+    assert stop.service_coverage == pytest.approx(1.0)
+    assert stop.dates_outside_feed_span == 2

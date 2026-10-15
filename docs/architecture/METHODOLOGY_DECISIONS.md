@@ -1897,3 +1897,25 @@ weighted by trips.
 - Feeds routinely covering legacy's whole window, which would make the window itself the better default.
 - A reviewed source of school holidays per country, which would let the pick avoid them directly instead of through
   the trip counts.
+
+## A stop's service coverage is taken over the dates its timetable describes
+
+**What we do.** A requested analysis date outside a feed's declared calendar span (before its first `calendar.txt`
+`start_date` or `calendar_dates.txt` date, or after its last) is left out of that feed's analysis: the headways, the
+in-window trip count and the `service_coverage` share are taken over the requested dates inside the span. The number left
+out is still stored on each stop as `dates_outside_feed_span` and logged. A feed with no requested date inside its span
+gives no stops, as before. This holds for every headway model.
+
+**Why.** The loader already called such dates "absence of data, not absence of service", yet counted them as days without
+service in the share. A feed ending on a Wednesday, asked about Monday to Friday, gave a stop served in the window every day
+it describes a coverage of 0.6, and the `v1` gate (0.8) dropped it as intermittent (review of 2026-10-15, item 6, reproduced
+on a synthetic feed). The MobilityData validator treats a feed whose calendar ends before the analysis as a feed problem
+(`service_window_outside_feed_period`), not as a service pattern. Headways and trip counts do not change: no service runs
+on a date outside the span, so those dates had no rows.
+
+**The alternative.** Keep the requested dates as the denominator, as before. It reads a feed's publication window as
+reduced service, and it fails exactly the projects whose timetable expires during the analysed week.
+
+**What would change our mind.** Feeds that declare a short calendar but are known to run beyond it (a rolling 7-day
+export), where a date past the span is likely service the export left out; then the right answer is a fresher copy, which
+the Settings page offers.
