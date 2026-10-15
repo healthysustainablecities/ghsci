@@ -76,7 +76,7 @@ def quick_check(
     deadline = time.monotonic() + deadline_s
     # Each range request gets only the time left, not only the reading.
     remote = RangeFile(url, transport=transport, deadline=deadline)
-    with zipfile.ZipFile(io.BufferedReader(remote, buffer_size=2**16)) as zf:
+    with zipfile.ZipFile(remote) as zf:
         facts = _facts(zf, area, deadline=deadline)
     return QuickCheck(
         version=remote.headers.get("etag") or remote.headers.get("last-modified"),

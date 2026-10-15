@@ -222,6 +222,10 @@ def open_public(
             trust_env=False,
         ) as client:
             for _ in range(max_redirects + 1):
+                # The name is resolved outside the socket deadline: no hop starts
+                # once it has passed.
+                if deadline is not None and time.monotonic() >= deadline:
+                    raise TimeoutError("past the deadline")
                 target, host = _pinned(current)
                 first = host == origin and current == httpx.URL(url)
                 sent = dict(headers or {}) if host == origin else {}
@@ -418,20 +422,26 @@ class RangeFile(io.RawIOBase):
         return super().read(size) or b""
 
     def readinto(self, buffer: Any) -> int:
+        """Fill ``buffer`` (to the end of the file at most), with as many range
+        requests as that takes: zipfile takes a short read for a truncated file."""
         _check_read(len(buffer))
-        if self._pos >= self.size or not len(buffer):
-            return 0
-        offset = self._pos - self._buf_start
-        if not 0 <= offset < len(self._buf):
-            sequential = self._pos == self._buf_start + len(self._buf)
-            self._span = min(self._span * 2, 2**22) if sequential else 2**16
-            end = min(self._pos + max(self._span, len(buffer)), self.size) - 1
-            self._get(self._pos, end)
-            offset = 0
-        data = self._buf[offset : offset + len(buffer)]
-        buffer[: len(data)] = data
-        self._pos += len(data)
-        return len(data)
+        view = memoryview(buffer).cast("B")
+        filled = 0
+        while filled < len(view) and self._pos < self.size:
+            offset = self._pos - self._buf_start
+            if not 0 <= offset < len(self._buf):
+                sequential = self._pos == self._buf_start + len(self._buf)
+                self._span = min(self._span * 2, 2**22) if sequential else 2**16
+                end = min(self._pos + max(self._span, len(view) - filled), self.size)
+                self._get(self._pos, end - 1)
+                if not self._buf:
+                    break  # the server sent nothing: no loop on it
+                offset = 0
+            data = self._buf[offset : offset + len(view) - filled]
+            view[filled : filled + len(data)] = data
+            filled += len(data)
+            self._pos += len(data)
+        return filled
 
 
 def download_to_file(

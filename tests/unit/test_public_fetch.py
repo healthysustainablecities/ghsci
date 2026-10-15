@@ -613,3 +613,58 @@ def test_a_range_file_with_a_deadline_gives_each_request_the_time_left(
         )
     assert 2.5 < asked[0] <= 3
     assert asked[1] == 0.5
+
+
+def test_a_read_gets_every_byte_it_asks_for(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A read that runs past what the reader holds fetches the rest: zipfile reads
+    a member's header with one read() and calls a short one a truncated file."""
+    _resolving(monkeypatch, _PUBLIC)
+    blob = bytes(range(256)) * 1000
+    remote = RangeFile("https://feeds.example/f.zip", transport=_ranged(blob, []))
+    assert remote.read(10) == blob[:10]  # the size probe held only the first byte
+    remote.seek(2**16 - 5)
+    assert remote.read(30) == blob[2**16 - 5 : 2**16 + 25]
+
+
+def test_a_server_sending_empty_ranges_ends_the_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _resolving(monkeypatch, _PUBLIC)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.headers["range"] == "bytes=0-0":
+            return httpx.Response(
+                206, content=b"P", headers={"Content-Range": "bytes 0-0/1000"}
+            )
+        return httpx.Response(
+            206, content=b"", headers={"Content-Range": "bytes 1-999/1000"}
+        )
+
+    remote = RangeFile(
+        "https://feeds.example/f.zip", transport=httpx.MockTransport(handler)
+    )
+    assert remote.read(100) == b"P"
+
+
+def test_no_hop_starts_once_the_deadline_has_passed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Resolving a name is outside the socket deadline; a request whose deadline
+    has passed does not resolve, let alone connect."""
+    import time
+
+    resolved: list[str] = []
+    monkeypatch.setattr(
+        _download, "_resolve", lambda host: resolved.append(host) or [_PUBLIC]
+    )
+    with (
+        pytest.raises(TimeoutError),
+        open_public(
+            "https://feeds.example/f.zip",
+            timeout_s=5,
+            transport=_ok([]),
+            deadline=time.monotonic() - 1,
+        ),
+    ):
+        pass
+    assert resolved == []
