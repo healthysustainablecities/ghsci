@@ -16,6 +16,7 @@
 // event finished), while an output that is `current` is "Up to date" (a property
 // that can later stop being true).
 import type { components } from '#lib/api/schema.js';
+import { languageName } from '#lib/utils.js';
 
 export type Condition = 'none' | 'ok' | 'busy' | 'attention' | 'error';
 
@@ -90,8 +91,12 @@ export function sourceName(role: string): string {
 /** What a `loader_step` task is called in the workflow panel. Unknown roles — a
  *  loader added after this table, or the `custom` role provisioning uses — fall
  *  back to the role itself, unpicked from snake_case: worse than a curated name,
- *  still a readable one, and it never leaks the provider or the step chain. */
+ *  still a readable one, and it never leaks the provider or the step chain.
+ *  A report task (`report.<template>.<language>`, one per report language) is
+ *  named by its language: the template alone would print the same row N times. */
 export function loaderStepName(nodeRef: string): string {
+	const [provider, , language] = nodeRef.split('.');
+	if (provider === 'report' && language) return languageName(language);
 	const role = loaderRole(nodeRef);
 	if (isDownloadStep(nodeRef)) return sourceName(role);
 	return STEPS[role] ?? sentenceCase(role);
