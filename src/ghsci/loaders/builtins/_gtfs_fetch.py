@@ -202,6 +202,11 @@ def _is_fresh(path: Path, ttl_s: float) -> bool:
         return False
 
 
+def _plain_https(url: str) -> bool:
+    link = urlsplit(url)
+    return link.scheme == "https" and bool(link.hostname) and link.port in (None, 443)
+
+
 def _row_url(row: dict[str, str]) -> str:
     # The MobilityData-hosted latest zip is keyless and stable; fall back to
     # the provider's direct_download only when there's no hosted copy.
@@ -350,8 +355,10 @@ def rank_candidates(
             wide = _area(box) > _WIDE_RATIO * area or (
                 touches_origin and (e - w > 5 or n - s_ > 5)
             )
+        # Only plain https is ever fetched: a feed with neither a hosted copy nor
+        # a keyless https link of its own cannot be added from the list.
         downloadable = bool((row.get("urls.latest") or "").strip()) or (
-            bool((row.get("urls.direct_download") or "").strip())
+            _plain_https((row.get("urls.direct_download") or "").strip())
             and (row.get("urls.authentication_type") or "0") == "0"
         )
         picked.append(

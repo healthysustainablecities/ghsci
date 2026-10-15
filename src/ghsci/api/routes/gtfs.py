@@ -35,6 +35,7 @@ from ghsci.api.dependencies import DbGateDep, ProjectConfigRepoDep
 from ghsci.api.errors import (
     GtfsBusy,
     GtfsCatalogueUnavailable,
+    GtfsCheckedOnAdd,
     GtfsFeedUnreadable,
     GtfsLinkRefused,
     GtfsNoStudyArea,
@@ -50,6 +51,7 @@ from ghsci.indicators.methodology import resolve_methodology
 from ghsci.loaders._download import (
     PublicFetchRefused,
     RangeFile,
+    RangesUnsupported,
     bind_download_progress,
 )
 from ghsci.loaders.builtins import _gtfs_fetch, _mdb_api
@@ -262,6 +264,8 @@ async def gtfs_feed_check(
         raise GtfsBusy()
     try:
         result = await run_in_threadpool(quick_check, url, area, feed_id=feed_id)
+    except RangesUnsupported as exc:
+        raise GtfsCheckedOnAdd() from exc
     except _UNREADABLE as exc:
         raise GtfsFeedUnreadable() from exc
     finally:

@@ -449,3 +449,15 @@ test('without the deployment token, no earlier copy is offered', async () => {
 	);
 	expect(screen.getByRole('button', { name: /Use the 2023 copy/ }).elements()).toHaveLength(0);
 });
+
+test('a feed whose server sends it whole says it is checked when added', async () => {
+	checks['mdb-855'] = async () => ({
+		error: { code: 'gtfs_checked_on_add', status: 422, title: 'Checked on add' },
+		response: { status: 422 }
+	});
+	const screen = await mount();
+	const list = screen.getByRole('list', { name: 'Timetables' });
+	await expect.element(list.getByText('Checked when you add it.')).toBeVisible();
+	await expect.element(screen.getByRole('button', { name: 'Add Trenord' })).toBeEnabled();
+	expect(list.getByText("Couldn't check it.").elements()).toHaveLength(0);
+});

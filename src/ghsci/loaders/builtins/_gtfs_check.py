@@ -73,12 +73,22 @@ def quick_check(
     deadline_s: float = 10.0,
 ) -> QuickCheck:
     """The facts of the zip at ``url`` for ``area`` (EPSG:4326)."""
-    remote = RangeFile(url, transport=transport)
+    deadline = time.monotonic() + deadline_s
+    # Each range request gets only the time left, not only the reading.
+    remote = RangeFile(url, transport=transport, deadline=deadline)
     with zipfile.ZipFile(io.BufferedReader(remote, buffer_size=2**16)) as zf:
-        facts = _facts(zf, area, deadline=time.monotonic() + deadline_s)
+        facts = _facts(zf, area, deadline=deadline)
     return QuickCheck(
         version=remote.headers.get("etag") or remote.headers.get("last-modified"),
-        dataset_id=_dataset_id(url, feed_id, remote.headers, transport),
+        dataset_id=None
+        if _late(deadline)
+        else _dataset_id(
+            url,
+            feed_id,
+            remote.headers,
+            transport,
+            timeout_s=deadline - time.monotonic(),
+        ),
         size_bytes=remote.size,
         **facts,
     )
@@ -153,31 +163,47 @@ def full_check(
 def _facts(
     zf: zipfile.ZipFile, area: BaseGeometry, *, deadline: float | None
 ) -> dict[str, Any]:
-    """Modes, ``feed_info``, service span and the stops inside ``area``. A member
-    over the size limit, or reached after ``deadline``, gives a null."""
+    """The stops inside ``area``, the service span, the modes and ``feed_info``, in
+    that order of importance. A member over the size limit, or not read by
+    ``deadline`` (checked as its rows stream, so one slow member cannot run past
+    it), gives a null."""
     members = {info.filename.rsplit("/", 1)[-1]: info for info in zf.infolist()}
 
     def rows(name: str) -> Iterator[dict[str, str]] | None:
         info = members.get(name)
-        if (
-            info is None
-            or info.compress_size > _MAX_MEMBER_BYTES
-            or (deadline is not None and time.monotonic() > deadline)
-        ):
+        if info is None or info.compress_size > _MAX_MEMBER_BYTES or _late(deadline):
             return None
-        return csv.DictReader(io.TextIOWrapper(zf.open(info), encoding="utf-8-sig"))
+        reader = csv.DictReader(io.TextIOWrapper(zf.open(info), encoding="utf-8-sig"))
+        return reader if deadline is None else _until(deadline, reader)
 
-    routes = rows("routes.txt")
-    modes = (
-        sorted({int(r["route_type"]) for r in routes if _int(r.get("route_type"))})
-        if routes is not None
-        else None
+    def read(fact: Any) -> Any:
+        try:
+            return fact()
+        except (_Late, TimeoutError):  # rows past the deadline, or a request cut off
+            return None
+
+    in_area = read(
+        lambda: (
+            _stops_in_area(stops, area)
+            if (stops := rows("stops.txt")) is not None
+            else None
+        )
     )
-    info = rows("feed_info.txt")
-    feed_info = next(info, None) if info is not None else None
-    service = _service_span(rows("calendar.txt"), rows("calendar_dates.txt"))
-    stops = rows("stops.txt")
-    in_area = _stops_in_area(stops, area) if stops is not None else None
+    service = read(
+        lambda: _service_span(rows("calendar.txt"), rows("calendar_dates.txt"))
+    )
+    modes = read(
+        lambda: (
+            sorted({int(r["route_type"]) for r in routes if _int(r.get("route_type"))})
+            if (routes := rows("routes.txt")) is not None
+            else None
+        )
+    )
+    feed_info = read(
+        lambda: (
+            next(info, None) if (info := rows("feed_info.txt")) is not None else None
+        )
+    )
     return {
         "modes": modes,
         "service": service,
@@ -188,6 +214,23 @@ def _facts(
         if feed_info
         else None,
     }
+
+
+class _Late(Exception):
+    """The deadline passed while a member was being read."""
+
+
+def _late(deadline: float | None) -> bool:
+    return deadline is not None and time.monotonic() > deadline
+
+
+def _until(
+    deadline: float, reader: Iterator[dict[str, str]]
+) -> Iterator[dict[str, str]]:
+    for i, row in enumerate(reader):
+        if i % 1000 == 0 and time.monotonic() > deadline:
+            raise _Late
+        yield row
 
 
 def _int(value: str | None) -> bool:
@@ -260,7 +303,12 @@ def _service_span(
 
 
 def _dataset_id(
-    url: str, feed_id: str | None, headers: Any, transport: Any
+    url: str,
+    feed_id: str | None,
+    headers: Any,
+    transport: Any,
+    *,
+    timeout_s: float = 10.0,
 ) -> str | None:
     """The Mobility Database dataset a ``latest.zip`` currently is, when it can
     be confirmed: datasets are named ``{feed}-{download time, %Y%m%d%H%M}``, the
@@ -279,7 +327,7 @@ def _dataset_id(
     try:
         with open_public(
             f"{_HOSTED}{feed_id}/{dataset}/{dataset}.zip",
-            timeout_s=10.0,
+            timeout_s=max(0.5, min(10.0, timeout_s)),
             transport=transport,
             headers={"Range": "bytes=0-0"},
         ) as response:
