@@ -372,6 +372,45 @@ def _pick(path: Path, around: date) -> FeedDates | None:
     return pick_days([profile], WEEKDAYS, around).shared
 
 
+def test_a_far_end_date_does_not_make_a_two_trip_week_usual(tmp_path: Path) -> None:
+    """Review 3(a): a 2-trip service running to 2099 (a common placeholder) made
+    2 trips the median weekday, so a 2-trip week counted as full."""
+    feed = _calendar_zip(
+        tmp_path / "a.zip",
+        [("W", 100, "20261102", "20270326"), ("E", 2, "20261102", "20991231")],
+    )
+    assert _pick(feed, anchor(2027, 45.5)) == _week("20270322")
+
+
+def test_a_holiday_is_reduced_beside_a_long_low_service(tmp_path: Path) -> None:
+    """Review 3(b): with the placeholder service present, Wednesday 6 May (21
+    trips against 101) still counts as a holiday, and the pick leaves its week."""
+    feed = _calendar_zip(
+        tmp_path / "b.zip",
+        [
+            ("W", 100, "20260105", "20261231"),
+            ("E", 1, "20260105", "20991231"),
+            ("H", 20, "20260101", "20260101"),
+        ],
+        dates="W,20260506,2\nH,20260506,1\n",
+    )
+    picked = _pick(feed, anchor(2026, 45.5))
+    assert picked is not None and picked.date_range is not None
+    assert not picked.date_range[0] <= "20260506" < picked.date_range[1]
+
+
+def test_a_longer_cut_back_timetable_is_not_the_usual_one(tmp_path: Path) -> None:
+    """Review 3(c), Milan-shaped: 25,000 weekday trips for five weeks, then a
+    cut-back 9,000 for six months. For a study of 2027 (anchor after the feed)
+    the old median made the cut-back usual and picked its last week; the full
+    service is the usual one, so its last full week is picked."""
+    feed = _calendar_zip(
+        tmp_path / "c.zip",
+        [("F", 250, "20260914", "20261019"), ("C", 90, "20261020", "20270430")],
+    )
+    assert _pick(feed, anchor(2027, 45.5)) == _week("20261012")
+
+
 def test_a_calendar_from_year_1_to_9999_is_profiled_fast(tmp_path: Path) -> None:
     """Review 7: the walk is bounded by the study's horizon, never the row's span."""
     import time

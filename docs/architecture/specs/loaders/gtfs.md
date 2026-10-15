@@ -86,13 +86,20 @@ When a project states no days, `resolve_runtime_params` picks them once every
 feed is a local file, so the pick is stored with the run:
 
 1. Each feed's trips per date come from `calendar.txt`, `calendar_dates.txt` and
-   the number of trips of each `service_id` (`service_profile`).
-2. A date is reduced when it has fewer than 0.8 × the median trips of its
-   weekday over the feed's span, or none. This catches holidays and cut dates.
+   the number of trips of each `service_id` (`service_profile`), counted only
+   within two years of the anchor clamped into the feed's dates (as
+   OpenTripPlanner bounds the service it loads): a row to 2099 costs what a year
+   costs.
+2. A date is reduced when it has fewer than 0.8 × the usual trips of its
+   weekday, or none. Usual is the 0.9 quantile of that weekday's served dates
+   (within the profile's two years); days without service are not counted, so a placeholder service to 2099, or a cut-back
+   timetable longer than the full one, does not make a few trips usual. This
+   catches holidays and cut dates.
 3. The pick is the Monday-start week nearest the middle of legacy's window in
    the target year (5 May, or 6 November south of the equator, by the study
    area's centre) in which every analysed day runs in every feed and is reduced
-   in none. Ties go to the earlier week. It becomes `date_range = [Monday,
+   in none. Of two weeks as near, the one whose analysed days come nearer the
+   anchor wins, then the earlier. It becomes `date_range = [Monday,
    Monday + 7)` and `representative_date` = the first analysed day.
 4. When the feeds share no such week, each gets its own by the same rule, and a
    feed with no full week gets its nearest analysed day; a feed that runs on none

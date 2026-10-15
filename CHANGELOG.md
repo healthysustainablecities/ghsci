@@ -10,6 +10,7 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
+- Public transport (GTFS): the days ghsci picks are judged against the usual service near the study year, from the days that run: a small service listed to 2099, or a cut-back timetable longer than the full one, no longer makes a few-trip week count as a full one (all methodologies, projects that state no days). A calendar row to 2099, or a crafted one to year 9999, is read only around the study year, and of two weeks as near, the one whose days come nearer is picked.
 - The results map paints every indicator on the grid as soon as it is published, at every zoom: an indicator its tile
   archive does not carry (computed mid-run, after a failed tile build, past the 24-indicator archive cap, or from an
   older archive after a rerun) is drawn from tiles made on request, with exactly the archive's values. "Not on the map

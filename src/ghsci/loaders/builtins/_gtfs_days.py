@@ -25,7 +25,9 @@ from pydantic import BaseModel, ConfigDict
 from ghsci.loaders.taxonomies.gtfs_vocab import DAYS_OF_WEEK, DayOfWeek
 
 REDUCED = 0.8
-"""A date with fewer trips than this share of its weekday's median is reduced."""
+"""A date with fewer trips than this share of its weekday's usual is reduced."""
+USUAL_QUANTILE = 0.9
+"""A weekday's usual trips: this quantile of its served dates in the window."""
 HORIZON_DAYS = 2 * 366
 """How far from the anchor (clamped into the feed's dates) a profile counts."""
 MAX_CALENDAR_DAYS = 200 * 366
@@ -162,7 +164,7 @@ def pick_days(
     """The week every feed runs in full on ``days``, nearest ``around``; else one
     per feed (see the module docstring)."""
     wanted = sorted(DAYS_OF_WEEK.index(d) for d in days)
-    good = [_full_days(p, around) for p in profiles]
+    good = [_full_days(p) for p in profiles]
     week = _nearest_week(set.intersection(*good) if good else set(), wanted, around)
     if week is not None:
         return Pick(kind="week", shared=_week_dates(week, wanted), per_feed=None)
@@ -180,21 +182,22 @@ def pick_days(
     return Pick(kind="per_feed", shared=None, per_feed=per_feed)
 
 
-def _full_days(profile: dict[date, int], around: date) -> set[date]:
-    """The dates in the feed's span that are not reduced."""
-    if not profile:
-        return set()
+def _full_days(profile: dict[date, int]) -> set[date]:
+    """The served dates that are not reduced: at least ``REDUCED`` of the usual
+    trips of their weekday, where usual is the ``USUAL_QUANTILE`` of that
+    weekday's served dates. Days with no service are not counted as usual, so a
+    placeholder service to 2099, or a cut-back timetable longer than the full
+    one, does not make a few trips usual. (A profile counts only the study's
+    horizon: ``service_profile``.)"""
+    served = {day: n for day, n in profile.items() if n > 0}
     by_weekday: dict[int, list[int]] = defaultdict(list)
-    first, last = min(profile), max(profile)
-    span = [first + timedelta(days=i) for i in range((last - first).days + 1)]
-    for day in span:
-        by_weekday[day.weekday()].append(profile.get(day, 0))
-    usual = {wd: float(np.median(counts)) for wd, counts in by_weekday.items()}
-    return {
-        day
-        for day in span
-        if profile.get(day, 0) > 0 and profile[day] >= REDUCED * usual[day.weekday()]
+    for day, n in served.items():
+        by_weekday[day.weekday()].append(n)
+    usual = {
+        wd: float(np.quantile(counts, USUAL_QUANTILE))
+        for wd, counts in by_weekday.items()
     }
+    return {day for day, n in served.items() if n >= REDUCED * usual[day.weekday()]}
 
 
 def _nearest_week(ok: set[date], wanted: list[int], around: date) -> date | None:

@@ -1857,9 +1857,10 @@ target year), and the GTFS loader picks the days once the feeds are local files 
 - the Monday-start week nearest the middle of legacy's seasonal window: 5 May in the northern hemisphere and 6 November in
   the southern, decided by the study area's centre;
 - every analysed day of that week (Monday to Friday, or the Saturday or Sunday a window names) runs in every feed;
-- none of those days is reduced: a date is reduced when it has fewer than 0.8 of the median trips of its weekday in that
-  feed, which leaves out holidays and dates an operator cut;
-- ties go to the earlier week.
+- none of those days is reduced: a date is reduced when it has fewer than 0.8 of the usual trips of its weekday in that
+  feed, which leaves out holidays and dates an operator cut. Usual is the 0.9 quantile of that weekday's served dates
+  (see the decision below);
+- of two weeks as near, the one whose analysed days come nearer the anchor wins, then the earlier.
 
 The headway is averaged over the analysed days of that week (`date_range`, end-exclusive). When the feeds share no such
 week, each feed is measured in its own week. A feed with no full week gets its nearest analysed day, and a feed that runs
@@ -1897,3 +1898,32 @@ weighted by trips.
 - Feeds routinely covering legacy's whole window, which would make the window itself the better default.
 - A reviewed source of school holidays per country, which would let the pick avoid them directly instead of through
   the trip counts.
+
+## A weekday's usual service is judged from the days that run, near the study year
+
+**What we do.** The day pick's reduced-day test (`_full_days` in `_gtfs_days.py`) compares each date with the usual
+trips of its weekday. Usual is the 0.9 quantile of that weekday's trip counts on the dates that have service. Days without
+service are not counted, and a profile counts only the dates within two years of the pick's anchor clamped into the
+feed's dates (as OpenTripPlanner bounds the service it loads).
+
+**Why.** The rule it replaces took the median over the feed's whole span, counting days without service as 0. Whatever
+level covered most of the span became usual, and two common shapes made reduced weeks count as full (review of
+2026-10-15, item 3, reproduced on synthetic feeds):
+- a small service with a placeholder end date: a 2-trip service to `20991231` beside a 100-trip timetable to March 2027
+  made 2 trips usual, and a study of 2027 was measured in a 2-trip May week;
+- a cut-back timetable longer than the full one: a Milan-shaped feed (25,000 weekday trips for five weeks, 9,000 for six
+  months) made the cut-back usual, and a study of 2027 was measured in its last 9,000-trip week.
+
+Leaving out days without service, and the years far from the study, keeps a placeholder from setting usual; a high
+quantile of served days takes the full timetable as usual even when it is the shorter stretch.
+
+**The alternative.** The median of served days only (no zeros) fixes the placeholder but not the cut-back timetable. A
+fixed reference (the busiest week) would let one special event set usual.
+
+**Evidence.** `tests/unit/test_gtfs_days.py`: the three cases of the review (placeholder service, a holiday beside it,
+the cut-back timetable) and every earlier case (Las Palmas, week of 1 May 2023; Milan, 14–18 September 2026; holidays,
+ties, Saturday windows, feeds sharing no week).
+
+**What would change our mind.** A feed whose busiest tenth of a weekday's dates is special service (a long festival
+season) would make ordinary days read as reduced; a reviewed per-country list of special periods would then be the better
+reference. The rule changes only days ghsci picks; days a project states are used as stated.
