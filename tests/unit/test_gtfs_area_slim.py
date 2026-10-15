@@ -110,8 +110,8 @@ def test_the_small_area_really_drops_trips(tmp_path: Path) -> None:
     slim, _ = _gtfs_slim.area_slim_zip(FEED, SMALL, tmp_path / "cut.zip")
     with zipfile.ZipFile(FEED) as a, zipfile.ZipFile(slim) as b:
         # Most lines cross the old town, so most trips stay (63 % measured).
-        kept = b.getinfo("stop_times.txt").file_size
-        assert kept < 0.75 * a.getinfo("stop_times.txt").file_size
+        kept = b.read("stop_times.txt").count(b"\n")
+        assert kept < 0.75 * a.read("stop_times.txt").count(b"\n")
         assert "shapes.txt" not in b.namelist()
 
 

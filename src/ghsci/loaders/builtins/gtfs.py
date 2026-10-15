@@ -1442,17 +1442,38 @@ def _per_stop_route_metadata(feed: Any) -> dict[str, dict[str, list[Any]]]:
     map by joining stop_times → trips → routes. Used to enrich
     each emitted stop's attributes_json with the modes / agencies
     visiting it."""
-    if "stop_times" not in dir(feed) or feed.stop_times is None:
+    import pyarrow as pa
+    import pyarrow.compute as pc
+
+    if (
+        "stop_times" not in dir(feed)
+        or feed.stop_times is None
+        or feed.stop_times.empty
+    ):
         return {}
-    st_trips = feed.stop_times[["stop_id", "trip_id"]].drop_duplicates()
-    trips = feed.trips[["trip_id", "route_id"]]
+    # Each trip to its route first, then the distinct (stop, route) pairs: a few
+    # thousand, from millions of (stop, trip) rows in a city. In Arrow, as a
+    # pandas map would build a Python string per row (~0.3 GB in Rome).
+    trips = feed.trips.drop_duplicates("trip_id")
+    at = pc.index_in(
+        pa.array(feed.stop_times["trip_id"]), value_set=pa.array(trips["trip_id"])
+    )
+    pairs = (
+        pa.table(
+            {
+                "stop_id": pa.array(feed.stop_times["stop_id"]),
+                "route_id": pc.take(pa.array(trips["route_id"]), at),
+            }
+        )
+        .group_by(["stop_id", "route_id"])
+        .aggregate([])
+        .to_pandas()
+    )
     routes_cols = [
         c for c in ("route_id", "route_type", "agency_id") if c in feed.routes.columns
     ]
     routes = feed.routes[routes_cols]
-    joined = st_trips.merge(trips, on="trip_id", how="left").merge(
-        routes, on="route_id", how="left"
-    )
+    joined = pairs.merge(routes, on="route_id", how="left")
     out: dict[str, dict[str, list[Any]]] = {}
     for stop_id, group in joined.groupby("stop_id"):
         rt = []

@@ -4,7 +4,8 @@ streaming so a national feed never sits in memory whole.
 The loader computes everything per stop: a stop's headway, in-window count and
 route metadata depend only on the trips that call at it. So every trip that
 calls at a stop inside the area is kept whole, and every other trip's
-``stop_times`` rows are dropped. ``trips``, the calendars and every other member
+``stop_times`` rows are dropped, as are the optional ``stop_times`` columns
+nothing reads (``_STOP_TIMES_COLUMNS``). ``trips``, the calendars and every other member
 are copied unchanged (the direction-split decision and the feed's date span are
 feed-wide and read them), and ``shapes.txt``, which the loader never reads, is
 left out. The cut uses the area grown by ~10 cm, so a stop on the boundary is
@@ -15,7 +16,6 @@ own exact test still decides which stops it emits.
 from __future__ import annotations
 
 import csv
-import io
 import shutil
 import zipfile
 from collections.abc import Iterator
@@ -29,7 +29,22 @@ import shapely
 from shapely.geometry.base import BaseGeometry
 
 _MARGIN_DEG = 1e-6
-_BLOCK_BYTES = 16 * 2**20
+# The stop_times columns anything downstream reads: the loader, its legacy
+# counters (pickup_type: legacy_corrected) and gtfs-kit's stop statistics and
+# frequency expansion. The optional rest (stop_headsign, shape_dist_traveled,
+# timepoint, the continuous_* fields) is the bulk of a city feed's memory.
+_STOP_TIMES_COLUMNS = (
+    "trip_id",
+    "arrival_time",
+    "departure_time",
+    "stop_id",
+    "stop_sequence",
+    "pickup_type",
+    "drop_off_type",
+)
+# 1 MiB: the reader parses blocks ahead on every core; 16 MiB blocks held ~0.4 GB
+# more on a city feed, for 0.6 s less on Rome.
+_BLOCK_BYTES = 2**20
 
 
 def area_slim_zip(
@@ -56,11 +71,11 @@ def area_slim_zip(
                 with src.open(info) as fin, out.open(name, "w") as fout:
                     shutil.copyfileobj(fin, fout, 2**20)
             with out.open("stop_times.txt", "w") as raw:
-                text = io.TextIOWrapper(raw, encoding="utf-8", newline="")
-                writer = csv.writer(text, lineterminator="\n")
-                header = _header(src, member)
-                writer.writerow(header)
+                header = [c for c in _header(src, member) if c in _STOP_TIMES_COLUMNS]
                 timed = {"arrival_time", "departure_time"} <= set(header)
+                # pyarrow's writer: no Python string per value (writing them through
+                # csv.writer left ~1 GB with the allocator on a city feed).
+                writer: pacsv.CSVWriter | None = None
                 for batch in _batches(src, member, tuple(header)):
                     if timed:
                         blank = pc.and_(
@@ -73,11 +88,13 @@ def area_slim_zip(
                     rows = batch.filter(
                         pc.is_in(batch.column("trip_id"), value_set=kept)
                     )
-                    writer.writerows(
-                        zip(*(c.to_pylist() for c in rows.columns), strict=True)
-                    )
-                text.flush()
-                text.detach()
+                    if writer is None:
+                        writer = pacsv.CSVWriter(raw, rows.schema)
+                    writer.write_table(rows)
+                if writer is None:
+                    raw.write((",".join(header) + "\n").encode())
+                else:
+                    writer.close()
     return dest, frozenset(blank_trips)
 
 
