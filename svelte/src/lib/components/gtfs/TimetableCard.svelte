@@ -3,9 +3,9 @@
 	// on the server when it is added (the card shows the progress); once ready,
 	// the card pins the exact copy (its SHA-256, and its dataset when confirmed)
 	// so a re-run reads the same file. Opening the page again asks for the same
-	// download, which the server answers from its caches.
+	// download, which the server answers from its caches; so does a change of the
+	// saved days, hours or area (`checkedFor`), whose check is then run again.
 	import X from '@lucide/svelte/icons/x';
-	import { onMount } from 'svelte';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Progress } from '#lib/components/ui/progress/index.js';
@@ -13,6 +13,7 @@
 	import {
 		daysUntil,
 		formatGtfsDate,
+		outsideService,
 		formatPicked,
 		formatSpan,
 		modeList,
@@ -32,6 +33,7 @@
 		latest = null,
 		ownDays = null,
 		analysed = [],
+		checkedFor = '',
 		onchange,
 		onremove,
 		onusedays
@@ -45,10 +47,15 @@
 		ownDays?: { representative_date: string; date_range?: readonly string[] | null } | null;
 		/** The days of the week the hours count (Monday to Friday, or one day). */
 		analysed?: readonly string[];
+		/** What the check reads from the saved draft (its days, hours, filters and
+		 *  area), or null while the draft is not saved: checked again on a change. */
+		checkedFor?: string | null;
 		onchange: (next: GtfsSource) => void;
 		onremove: () => void;
 		onusedays: () => void;
 	} = $props();
+
+	type GtfsFetch = NonNullable<GtfsSource['params']['fetch']>;
 
 	const name = $derived(feed.metadata.title || feed.params.fetch?.feed_id || '');
 	const fetchSpec = $derived(feed.params.fetch);
@@ -61,27 +68,31 @@
 	let starting = $state(false);
 	let startError = $state<unknown>(null);
 
-	async function start(): Promise<void> {
-		if (!fetchSpec || !fetched) return;
+	// `spec`: the copy to download, which "Use the newer copy" gives before the
+	// prop that carries it has changed.
+	async function start(spec: GtfsFetch | undefined = fetchSpec): Promise<void> {
+		if (!spec || (spec.provider !== 'mobilitydatabase' && spec.provider !== 'url')) return;
 		starting = true;
 		startError = null;
 		try {
 			const started = await startDownload(
 				projectId,
-				fetchSpec.provider === 'url'
+				spec.provider === 'url'
 					? {
 							provider: 'url',
-							feed_id: fetchSpec.feed_id,
-							url: fetchSpec.url ?? null,
-							sha256: fetchSpec.sha256 ?? null
+							feed_id: spec.feed_id,
+							url: spec.url ?? null,
+							sha256: spec.sha256 ?? null
 						}
 					: {
 							provider: 'mobilitydatabase',
-							feed_id: fetchSpec.feed_id,
-							dataset_id: fetchSpec.dataset_id ?? null
+							feed_id: spec.feed_id,
+							dataset_id: spec.dataset_id ?? null
 						}
 			);
-			downloadId = started.id;
+			// The same download asked for again ("Try again", a restart): read it anew.
+			if (started.id === downloadId) void download.refetch();
+			else downloadId = started.id;
 		} catch (error) {
 			startError = error;
 		} finally {
@@ -89,24 +100,36 @@
 		}
 	}
 
-	onMount(() => void start());
+	// Checked once the draft that holds it is saved, and again when what the
+	// check reads changes.
+	let checked: string | null = null;
+	$effect(() => {
+		if (checkedFor == null || checkedFor === checked) return;
+		checked = checkedFor;
+		void start();
+	});
 
 	const download = gtfsDownloadQuery(() => ({ projectId, downloadId }));
 	const stage = $derived(download.data?.state ?? (starting || downloadId ? 'queued' : null));
 	const facts = $derived(download.data?.feed ?? null);
 
-	// The server forgot the download (a restart): ask for it again, once.
+	// The server forgot the download (a restart): ask for it again, once; a second
+	// miss is a failure the card shows, with "Try again".
 	let restarted = false;
 	$effect(() => {
-		if (download.isError && statusOf(download.error) === 404 && !restarted) {
+		if (!download.isError || statusOf(download.error) !== 404) return;
+		if (restarted) startError = download.error;
+		else {
 			restarted = true;
 			void start();
 		}
 	});
 
-	// Pin the copy that was checked, once.
+	// Pin the copy that was checked, once; never the facts of another copy.
 	$effect(() => {
 		if (!facts || !fetchSpec || fetchSpec.sha256) return;
+		if (fetchSpec.dataset_id && facts.dataset_id && facts.dataset_id !== fetchSpec.dataset_id)
+			return;
 		onchange({
 			...feed,
 			params: {
@@ -140,6 +163,8 @@
 	const servesNone = $derived(
 		!!facts && facts.served_stops_in_area === 0 && (facts.stops_in_area ?? 0) > 0
 	);
+	const untimed = $derived(facts?.untimed_stops_in_area ?? 0);
+	const pastService = $derived(!!facts && outsideService(facts));
 	const licence = $derived(feed.metadata.license);
 
 	function hostOf(url: string): string {
@@ -152,16 +177,13 @@
 
 	function useNewer(): void {
 		if (!fetchSpec) return;
-		const next = { provider: fetchSpec.provider, feed_id: fetchSpec.feed_id };
-		onchange({
-			...feed,
-			params: {
-				...feed.params,
-				fetch: latest?.dataset_id ? { ...next, dataset_id: latest.dataset_id } : next
-			}
-		});
+		// The same feed (and link), unpinned, at the catalogue's current copy.
+		const next: GtfsFetch = { provider: fetchSpec.provider, feed_id: fetchSpec.feed_id };
+		if (fetchSpec.url) next.url = fetchSpec.url;
+		if (latest?.dataset_id) next.dataset_id = latest.dataset_id;
+		onchange({ ...feed, params: { ...feed.params, fetch: next } });
 		downloadId = null;
-		void start();
+		void start(next);
 	}
 </script>
 
@@ -230,6 +252,18 @@
 					]
 						.filter(Boolean)
 						.join(' · ')}
+				</p>
+			{/if}
+			{#if untimed > 0}
+				<p class="text-sm">
+					{m.gtfs_untimed_stops({ count: untimed, shown: formatNumber(untimed) })}
+				</p>
+			{/if}
+			{#if pastService && facts.service}
+				<p class="text-sm">
+					{m.gtfs_days_outside_service({
+						span: formatSpan(facts.service.start, facts.service.end)
+					})}
 				</p>
 			{/if}
 			{#if newer}

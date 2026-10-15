@@ -379,8 +379,14 @@ export function gtfsDownloadQuery(input: () => { projectId: string; downloadId: 
 		queryKey: queryKeys.gtfsDownload(input().projectId, input().downloadId),
 		enabled: browser && input().downloadId != null,
 		retry: false,
-		refetchInterval: (query: { state: { data?: GtfsDownload } }) =>
-			query.state.data?.state === 'ready' || query.state.data?.state === 'failed' ? false : 1500,
+		// Polls until the download is done, or the server does not know it (an
+		// error: the card asks for it again, and refetches).
+		refetchInterval: (query: { state: { data?: GtfsDownload; status: string } }) =>
+			query.state.status === 'error' ||
+			query.state.data?.state === 'ready' ||
+			query.state.data?.state === 'failed'
+				? false
+				: 1500,
 		queryFn: ({ signal }) => fetchDownload(input().projectId, input().downloadId as string, signal)
 	}));
 }

@@ -244,17 +244,20 @@ test('Add downloads the feed, then pins the copy that was checked', async () => 
 		dataset_id: 'mdb-2666-202609140000'
 	});
 	expect(gtfs()[0].metadata.title).toBe('Azienda Trasporti Milanesi (ATM)');
-	await vi.waitFor(() =>
-		expect(post).toHaveBeenCalledWith(
-			'/api/v1/projects/{project_id}/gtfs/downloads',
-			expect.objectContaining({
-				body: {
-					provider: 'mobilitydatabase',
-					feed_id: 'mdb-2666',
-					dataset_id: 'mdb-2666-202609140000'
-				}
-			})
-		)
+	// Checked once the draft holding it is saved (the autosave's debounce).
+	await vi.waitFor(
+		() =>
+			expect(post).toHaveBeenCalledWith(
+				'/api/v1/projects/{project_id}/gtfs/downloads',
+				expect.objectContaining({
+					body: {
+						provider: 'mobilitydatabase',
+						feed_id: 'mdb-2666',
+						dataset_id: 'mdb-2666-202609140000'
+					}
+				})
+			),
+		{ timeout: 3000 }
 	);
 	const card = screen.getByRole('article', { name: 'Azienda Trasporti Milanesi (ATM)' });
 	await expect.element(card).toHaveFocus();
@@ -358,18 +361,20 @@ test('a pasted link is added, downloaded like a catalogue feed, and pinned', asy
 	expect(fetch).toMatchObject({ provider: 'url', url: 'https://opendata.example/parma/gtfs.zip' });
 	expect(fetch?.feed_id).toMatch(/^link-[0-9a-f]{8}$/);
 	expect(gtfs()[0].metadata.title).toBe('gtfs');
-	await vi.waitFor(() =>
-		expect(post).toHaveBeenCalledWith(
-			'/api/v1/projects/{project_id}/gtfs/downloads',
-			expect.objectContaining({
-				body: {
-					provider: 'url',
-					feed_id: fetch?.feed_id,
-					url: 'https://opendata.example/parma/gtfs.zip',
-					sha256: null
-				}
-			})
-		)
+	await vi.waitFor(
+		() =>
+			expect(post).toHaveBeenCalledWith(
+				'/api/v1/projects/{project_id}/gtfs/downloads',
+				expect.objectContaining({
+					body: {
+						provider: 'url',
+						feed_id: fetch?.feed_id,
+						url: 'https://opendata.example/parma/gtfs.zip',
+						sha256: null
+					}
+				})
+			),
+		{ timeout: 3000 }
 	);
 	await vi.waitFor(() => expect(gtfs()[0].params.fetch?.sha256).toBe('a'.repeat(64)));
 	await expect.element(screen.getByText(/from opendata\.example/)).toBeVisible();

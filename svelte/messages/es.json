@@ -194,6 +194,7 @@
 	"gtfs_day_and_hours": "Día y horas",
 	"gtfs_days_automatic": "Elegir a partir de los horarios",
 	"gtfs_days_label": "Días",
+	"gtfs_days_outside_service": "Circula {span}: los días medidos fuera de ese periodo quedan fuera.",
 	"gtfs_days_per_feed": "Cada horario se mide en su propia semana: no comparten ninguna semana completa.",
 	"gtfs_days_picked_day": "Elegido a partir de tus horarios: un día incluido en todos ellos.",
 	"gtfs_days_picked_week": "Promediado. Elegido a partir de tus horarios: una semana completa incluida en todos ellos.",
@@ -273,6 +274,16 @@
 	],
 	"gtfs_timetables": "Horarios",
 	"gtfs_try_again": "Reintentar",
+	"gtfs_untimed_stops": [
+		{
+			"declarations": ["input count", "input shown", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{shown} parada de su zona no tiene horas en este horario y queda fuera.",
+				"countPlural=other": "{shown} paradas de su zona no tienen horas en este horario y quedan fuera."
+			}
+		}
+	],
 	"gtfs_uploaded": "Archivo subido · {name}",
 	"gtfs_use_newer": "Usar la copia más reciente",
 	"gtfs_use_own_days": "Usar {span} para este horario",
