@@ -27,7 +27,7 @@
 		>
 			<span class="text-muted-foreground flex items-center gap-2 text-sm font-medium">
 				<Spinner class="size-4" aria-hidden="true" />
-				Loading map…
+				{m.map_loading()}
 			</span>
 		</div>
 	{/snippet}
