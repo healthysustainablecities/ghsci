@@ -190,6 +190,10 @@ def _facts(
         if info is None or info.compress_size > _MAX_MEMBER_BYTES or _late(deadline):
             return None
         reader = csv.DictReader(io.TextIOWrapper(zf.open(info), encoding="utf-8-sig"))
+        # Field names as gtfs-kit reads them: stripped of the spaces some
+        # publishers write around them.
+        if reader.fieldnames:
+            reader.fieldnames = [name.strip() for name in reader.fieldnames]
         return reader if deadline is None else _until(deadline, reader)
 
     def read(fact: Any) -> Any:

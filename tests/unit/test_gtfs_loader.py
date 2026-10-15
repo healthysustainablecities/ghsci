@@ -188,7 +188,9 @@ def test_analysis_dates_defaults_to_the_representative_day_alone() -> None:
 def test_analysis_dates_over_a_range_is_weekdays_only_and_end_exclusive() -> None:
     # Wed 2023-04-05 .. Wed 2023-04-12 exclusive → Apr 5,6,7 (Wed/Thu/Fri),
     # then 10,11 (Mon/Tue). Sat 8th + Sun 9th excluded; the 12th excluded.
-    assert analysis_dates(_params(date_range=("20230405", "20230412"))) == [
+    assert analysis_dates(
+        _params(representative_date="20230405", date_range=("20230405", "20230412"))
+    ) == [
         "20230405",
         "20230406",
         "20230407",
@@ -299,13 +301,34 @@ def test_params_reject_a_malformed_explicit_band(bad: dict[str, str]) -> None:
 
 
 @pytest.mark.unit
-def test_a_non_zero_padded_time_is_accepted() -> None:
-    """GTFS permits "9:30:00"; ``pd.to_timedelta`` parses it, as the rest of the
-    GTFS path already assumes (``_gtfs_calendar``)."""
+def test_a_one_digit_hour_is_accepted_and_padded() -> None:
+    """GTFS permits "9:30:00" (H:MM:SS); it is stored as "09:30:00", since the
+    legacy counter compares times as text and "9:30:00" sorts after "19:00:00"."""
     assert time_window_to_hhmm(TimeOfDayWindow(start="9:30:00", end="19:00:00")) == (
-        "9:30:00",
+        "09:30:00",
         "19:00:00",
     )
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "bound",
+    [
+        " 07:00:00",
+        "07:00:00 ",
+        "+7:00:00",
+        "-1:00:00",
+        "07:75:00",
+        "07:00:60",
+        "\uff10\uff17:00:00",
+        "7:0:00",
+    ],
+)
+def test_a_bound_that_is_not_hh_mm_ss_is_refused(bound: str) -> None:
+    """GTFS Time is HH:MM:SS (H:MM:SS accepted): no sign, no space, minutes and
+    seconds 00-59, ASCII digits. gtfs-kit's int() parser takes all of these."""
+    with pytest.raises(ValidationError):
+        TimeOfDayWindow(start=bound, end="19:00:00")
 
 
 # ---- The open value space: preset and explicit are ONE code path ------
@@ -357,7 +380,7 @@ def test_explicit_service_days_override_the_preset_implication() -> None:
     constraint. An operator wanting an all-week average says so."""
     dates = analysis_dates(
         _params(
-            representative_date="20230422",  # Saturday
+            representative_date="20230408",  # Saturday
             date_range=("20230405", "20230412"),
             time_window="saturday_daytime",
             service_days=("saturday", "sunday"),
@@ -495,6 +518,11 @@ def _make_region_upstream(aoi: BaseGeometry) -> LoaderRunResult:
 
 
 def _make_ctx(*, params: dict[str, Any], tmp_path: Path) -> LoaderContext:
+    # The stubbed compute never reads the feeds, but the loader hashes each file
+    # (to read a duplicate once): give each path a file of its own bytes.
+    for path in map(Path, params.get("feed_paths") or []):
+        if not path.exists():
+            path.write_bytes(path.name.encode())
     return LoaderContext(
         project_id=ProjectId(uuid4()),
         source_id=DataSourceId(uuid4()),
@@ -1198,4 +1226,40 @@ def test_compute_one_feed_refuses_a_zip_bomb_before_reading_it(tmp_path: Path) -
                 params=params,
                 region_polygon=sg.box(12.0, 44.5, 13.0, 45.5),
             )
+        )
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "days",
+    [
+        {
+            "representative_date": "20260915",
+            "date_range": ("2026914", "20260921"),
+        },  # 7 digits
+        {
+            "representative_date": "20260901",
+            "date_range": ("20260914", "20260921"),
+        },  # outside
+        {
+            "representative_date": "20260921",
+            "date_range": ("20260914", "20260921"),
+        },  # end is excluded
+        {
+            "representative_date": "20260105",
+            "date_range": ("20260105", "20280105"),
+        },  # two years
+    ],
+)
+def test_days_that_cannot_be_meant_are_refused(days: dict[str, Any]) -> None:
+    """Review item m: 8-digit dates, the representative date inside its range
+    (end-exclusive), at most a year; the same for each feed's own days."""
+    from ghsci.loaders.builtins._gtfs_days import FeedDates
+
+    with pytest.raises(ValidationError):
+        _params(**days)
+    with pytest.raises(ValidationError):
+        _params(
+            representative_date="20260915",
+            feed_dates={"x.zip": FeedDates.model_construct(**days)},
         )

@@ -436,7 +436,9 @@ async def gtfs_days(
     if not _CHECK_SLOTS.acquire(blocking=False):
         raise GtfsBusy()
     try:
-        profiles = await run_in_threadpool(_profiles, project.entries, request)
+        profiles = await run_in_threadpool(
+            _profiles, project.entries, request, project.around
+        )
     except _UNREADABLE as exc:
         raise GtfsFeedUnreadable() from exc
     finally:
@@ -695,9 +697,11 @@ def _checked(
     cache = get_cache("gtfs_check", getattr(request.app.state, "deployment", None))
     with path.open("rb") as fh:
         sha256 = hashlib.file_digest(fh, "sha256").hexdigest()
-    mine = feed_profile(path)
+    mine = feed_profile(path, project.around)
     # The added copy's days: what the days route reads for a pinned timetable.
-    cache.set(_days_key(sha256), {d.isoformat(): n for d, n in mine.items()})
+    cache.set(
+        _days_key(sha256, project.around), {d.isoformat(): n for d, n in mine.items()}
+    )
     stated = days_of_entries(project.entries, project.around.year)
     if "representative_date" in stated:
         days: FeedDates | None = FeedDates(
@@ -706,7 +710,7 @@ def _checked(
         )
     else:
         auto = [e for e in project.entries if not e.get("representative_date")]
-        others = [p for p in _profiles(auto, request) if p is not None]
+        others = [p for p in _profiles(auto, request, project.around) if p is not None]
         pick = pick_days([*others, mine], project.days, project.around)
         days = pick.shared or (pick.per_feed or [None])[-1]
     first = project.entries[0] if project.entries else {}
@@ -727,7 +731,7 @@ def _checked(
         else None
     )
     key = hashlib.sha256(
-        f"full|{sha256}|{project.area.wkb_hex}|"
+        f"full|{sha256}|{spec.dataset_id}|{project.area.wkb_hex}|"
         f"{params.model_dump_json() if params else None}".encode()
     ).hexdigest()
     cached = cache.get(key)
@@ -751,7 +755,7 @@ def _entry_params(entry: dict[str, Any]) -> dict[str, Any]:
 
 
 def _profiles(
-    entries: list[dict[str, Any]], request: Request
+    entries: list[dict[str, Any]], request: Request, around: date
 ) -> list[dict[date, int] | None]:
     """Each timetable's trips per date, four read at once (a catalogue feed or a
     link, with range requests, or a pinned one's added copy); ``None`` for one that
@@ -764,9 +768,13 @@ def _profiles(
     def read(entry: dict[str, Any]) -> dict[str, int] | None:
         if entry.get("source_path"):
             path = _checked_source_path(str(entry["source_path"]), request)
-            return {d.isoformat(): n for d, n in feed_profile(Path(path)).items()}
+            return {
+                d.isoformat(): n for d, n in feed_profile(Path(path), around).items()
+            }
         fetch = entry.get("fetch") or {}
-        if fetch.get("sha256") and (pinned := cache.get(_days_key(fetch["sha256"]))):
+        if fetch.get("sha256") and (
+            pinned := cache.get(_days_key(fetch["sha256"], around))
+        ):
             return dict(pinned)
         spec = GtfsFetchSpec.model_validate(
             {k: fetch.get(k) for k in ("provider", "feed_id", "dataset_id", "url")}
@@ -776,7 +784,7 @@ def _profiles(
         url = _gtfs_fetch.download_url_for(
             spec, api_key=None, cache_dir=_gtfs_cache_dir(request), transport=None
         )
-        key = hashlib.sha256(f"days|{url}".encode()).hexdigest()
+        key = hashlib.sha256(f"days|{url}|{around}".encode()).hexdigest()
         cached = cache.get(key)
         if cached is None:
             remote = RangeFile(url, deadline=deadline)
@@ -790,7 +798,9 @@ def _profiles(
                     in ("trips.txt", "calendar.txt", "calendar_dates.txt")
                 ):
                     return None  # read once the timetable is added
-                cached = {d.isoformat(): n for d, n in service_profile(zf).items()}
+                cached = {
+                    d.isoformat(): n for d, n in service_profile(zf, around).items()
+                }
             cache.set(key, cached)
         return dict(cached)
 
@@ -810,8 +820,8 @@ def _profiles(
         return list(pool.map(one, entries))
 
 
-def _days_key(sha256: str) -> str:
-    return hashlib.sha256(f"days|sha256|{sha256}".encode()).hexdigest()
+def _days_key(sha256: str, around: date) -> str:
+    return hashlib.sha256(f"days|sha256|{sha256}|{around}".encode()).hexdigest()
 
 
 __all__ = ["project_router"]
