@@ -114,9 +114,12 @@ The single `derive` step:
    `gtfs_kit.read_feed`; apply the `route_types` / `agency_ids` filters;
    apply the GTFS-spec arrival↔departure fallback fill unconditionally
    (so arrival-only feeds don't produce NaN headways); optionally
-   interpolate `stop_times`; under the `gtfs_kit` model, expand
-   `frequencies.txt` template trips into one trip per departure
-   (`Feed.expand_frequencies`; the `legacy` model has its own frequency rule).
+   interpolate `stop_times`; expand `frequencies.txt` template trips into one
+   trip per departure (`Feed.expand_frequencies`; a template's own times are
+   ignored, as GTFS Best Practices say) for the served-stops gate and
+   `num_trips` under every model, and for the headways under `gtfs_kit` (the
+   `legacy` models keep their own frequency rule: the weighted `headway_secs`,
+   with the share of the analysed days the trip runs as its coverage).
 
    **The area cut.** `stop_times` is streamed (pyarrow, every column as text)
    and only the rows of trips that call at a stop inside the region polygon

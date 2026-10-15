@@ -907,16 +907,19 @@ class GtfsLoader:
             )
 
         # A frequencies.txt template trip stands for every departure of its
-        # frequency; gtfs-kit counts it once. Materialise them for its headway
-        # model. Legacy's counter (and legacy_corrected) has its own frequency rule
-        # (_gtfs_legacy_headway), so its feed is left as legacy read it.
+        # frequency, its own times ignored; gtfs-kit counts it once. Materialise them
+        # for the served-stops gate and num_trips under every model, and for gtfs-kit's
+        # headways. Legacy's counter (and legacy_corrected) has its own frequency rule
+        # (_gtfs_legacy_headway), so it reads the feed as legacy read it.
+        # ponytail: a second stop_times while both live (frequency feeds only).
         frequencies = getattr(feed, "frequencies", None)
-        if (
-            params.headway_model == "gtfs_kit"
-            and frequencies is not None
-            and not frequencies.empty
-        ):
-            feed = feed.expand_frequencies()
+        expanded = (
+            feed.expand_frequencies()
+            if frequencies is not None and not frequencies.empty
+            else feed
+        )
+        if params.headway_model == "gtfs_kit":
+            feed = expanded
 
         # See _gtfs_calendar.engine_unparseable_times: the served-stops gate reads times
         # with pandas, the headway engine with gtfs-kit's stricter grammar. Stops served
@@ -990,7 +993,7 @@ class GtfsLoader:
         # gate AND the emitted ``num_trips`` value (the indicator-
         # relevant count, not gtfs-kit's all-day reading).
         in_window_counts = _compute_in_window_trip_counts(
-            feed=feed,
+            feed=expanded,
             dates=dates,
             time_start=time_start,
             time_end=time_end,
