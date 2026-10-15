@@ -46,13 +46,25 @@ class Dataset(BaseModel):
 def datasets(
     feed_id: str, refresh_token: str, *, transport: Any = None
 ) -> list[Dataset]:
-    """Every copy of ``feed_id`` the Mobility Database holds, newest first."""
-    access = _access_token(refresh_token, transport)
-    rows = _request(
-        f"{_BASE}/gtfs_feeds/{feed_id}/datasets?latest=false&limit=500",
-        transport=transport,
-        headers={"Authorization": f"Bearer {access}", "Accept": "application/json"},
-    )
+    """Every copy of ``feed_id`` the Mobility Database holds, newest first. An
+    access token the API no longer accepts is dropped and bought again, once."""
+
+    def read() -> Any:
+        access = _access_token(refresh_token, transport)
+        return _request(
+            f"{_BASE}/gtfs_feeds/{feed_id}/datasets?latest=false&limit=500",
+            transport=transport,
+            headers={
+                "Authorization": f"Bearer {access}",
+                "Accept": "application/json",
+            },
+        )
+
+    try:
+        rows = read()
+    except _Unauthorized:
+        _access.pop(refresh_token, None)
+        rows = read()
     return [
         Dataset(
             id=row["id"],
@@ -66,6 +78,10 @@ def datasets(
         )
         for row in rows
     ]
+
+
+class _Unauthorized(RuntimeError):
+    """HTTP 401: the token was not accepted."""
 
 
 def _access_token(refresh_token: str, transport: Any) -> str:
@@ -93,7 +109,7 @@ def _request(url: str, *, transport: Any, **options: Any) -> Any:
         _last_request = time.monotonic()
     with open_public(url, timeout_s=20.0, transport=transport, **options) as response:
         if response.status_code != 200:
-            raise RuntimeError(
+            raise (_Unauthorized if response.status_code == 401 else RuntimeError)(
                 f"Mobility Database API answered HTTP {response.status_code}"
             )
         return json.loads(response.read())

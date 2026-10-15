@@ -80,3 +80,24 @@ def test_a_refused_token_is_an_error() -> None:
 
     with pytest.raises(RuntimeError, match="401"):
         _mdb_api.datasets("mdb-1901", "nope", transport=httpx.MockTransport(handler))
+
+
+def test_an_access_token_the_api_refuses_is_bought_again_once() -> None:
+    """A revoked or expired access token is dropped at its first 401, not reused
+    for the rest of its 50 minutes."""
+    seen: list[str] = []
+    tokens = iter(["stale", "fresh"])
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v1/tokens":
+            seen.append("token")
+            return httpx.Response(200, json={"access_token": next(tokens)})
+        seen.append(request.headers["authorization"])
+        if request.headers["authorization"] == "Bearer stale":
+            return httpx.Response(401, json={"detail": "expired"})
+        return httpx.Response(200, json=[])
+
+    transport = httpx.MockTransport(handler)
+    assert _mdb_api.datasets("mdb-1901", "refresh-1", transport=transport) == []
+    assert _mdb_api.datasets("mdb-1901", "refresh-1", transport=transport) == []
+    assert seen == ["token", "Bearer stale", "token", "Bearer fresh", "Bearer fresh"]
