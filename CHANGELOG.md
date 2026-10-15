@@ -15,6 +15,7 @@ Add the line on the day the build ships, not later.
   - Expired timetables are grouped, national ones are folded, and two copies of one network are labelled as such.
   - Add downloads and checks a timetable in the background; a card shows the progress, then the stops the run will measure.
   - The days read "picked from your timetables", and the days and hours can be set instead.
+  - The page reads in Spanish too (machine-translated, marked draft until reviewed).
   - With a free Mobility Database token in the deployment (`GHSCI_GTFS__MOBILITYDATABASE_REFRESH_TOKEN`), a timetable whose latest copy does not run in the project's year offers the copy of that year.
   - A network the catalogue lacks can be added from a link to its GTFS .zip, or uploaded. A link is fetched from the public internet only and pinned to the copy that was checked.
 - Public transport (GTFS), behind that page:
