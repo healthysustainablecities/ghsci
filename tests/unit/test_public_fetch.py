@@ -341,3 +341,102 @@ def test_a_server_without_range_support_is_refused(
     _resolving(monkeypatch, _PUBLIC)
     with pytest.raises(PublicFetchRefused, match="range"):
         RangeFile("https://feeds.example/f.zip", transport=_ok([]))
+
+
+def test_a_range_answered_with_more_than_was_asked_for_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The server chooses the body: one that sends a gigabyte for one byte is
+    cut off at the second chunk, not read into memory."""
+    _resolving(monkeypatch, _PUBLIC)
+
+    def endless() -> Iterator[bytes]:
+        while True:
+            yield b"x" * 2**16
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            206, content=endless(), headers={"Content-Range": "bytes 0-0/100"}
+        )
+
+    with pytest.raises(PublicFetchRefused, match="more than"):
+        RangeFile("https://feeds.example/f.zip", transport=httpx.MockTransport(handler))
+
+
+def _trickle(chunks: int, pause_s: float) -> Iterator[bytes]:
+    import time
+
+    for _ in range(chunks):
+        time.sleep(pause_s)
+        yield b"x" * 10
+
+
+def test_a_range_read_ends_at_its_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
+    """httpx's timeouts bound each socket read; a server that trickles a byte at a
+    time is cut off at the reader's deadline all the same."""
+    import time
+
+    _resolving(monkeypatch, _PUBLIC)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.headers["range"] == "bytes=0-0":
+            return httpx.Response(
+                206, content=b"P", headers={"Content-Range": "bytes 0-0/100000"}
+            )
+        return httpx.Response(
+            206,
+            content=_trickle(1000, 0.02),
+            headers={"Content-Range": "bytes 0-99999/100000"},
+        )
+
+    remote = RangeFile(
+        "https://feeds.example/f.zip",
+        transport=httpx.MockTransport(handler),
+        deadline=time.monotonic() + 0.2,
+    )
+    remote.seek(10)
+    started = time.monotonic()
+    with pytest.raises(TimeoutError):
+        remote.read(1000)
+    assert time.monotonic() - started < 2
+
+
+def test_a_download_ends_at_its_deadline(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import time
+
+    _resolving(monkeypatch, _PUBLIC)
+    transport = httpx.MockTransport(
+        lambda request: httpx.Response(200, content=_trickle(1000, 0.02))
+    )
+    started = time.monotonic()
+    with pytest.raises(TimeoutError):
+        download_to_file(
+            "https://feeds.example/f.zip",
+            tmp_path / "f.zip",
+            timeout_s=30,
+            transport=transport,
+            public_only=True,
+            deadline_s=0.2,
+        )
+    assert time.monotonic() - started < 2
+    assert not (tmp_path / "f.zip").exists()
+
+
+def test_a_failed_download_names_its_url_without_the_query(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A query string often carries a key; the error (logged, shown) never does."""
+    _resolving(monkeypatch, _PUBLIC)
+    transport = httpx.MockTransport(lambda request: httpx.Response(404))
+    with pytest.raises(RuntimeError) as raised:
+        download_to_file(
+            "https://feeds.example/f.zip?api_key=s3cret",
+            tmp_path / "f.zip",
+            timeout_s=5,
+            transport=transport,
+            public_only=True,
+        )
+    assert "https://feeds.example/f.zip" in str(raised.value)
+    assert "s3cret" not in str(raised.value)

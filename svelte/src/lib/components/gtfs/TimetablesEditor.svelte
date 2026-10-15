@@ -6,7 +6,7 @@
 	import { tick } from 'svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { gtfsCheckOptions, gtfsDaysQuery } from '#lib/api/queries.js';
-	import type { Candidate, QuickCheck } from '#lib/api/gtfs.js';
+	import { linkCitation, type Candidate, type QuickCheck } from '#lib/api/gtfs.js';
 	import { projectStore, type GtfsSource } from '#lib/stores/project.svelte.js';
 	import { createQueries } from '@tanstack/svelte-query';
 	import DayAndHours from './DayAndHours.svelte';
@@ -121,13 +121,15 @@
 		});
 	}
 
-	function addLink(url: string): void {
-		let name = url;
+	function addLink(url: string): boolean {
+		const citation = linkCitation(url);
+		if (!citation) return false;
+		const parsed = new URL(citation);
+		let name = parsed.pathname.split('/').pop() || parsed.hostname;
 		try {
-			const parsed = new URL(url);
-			name = decodeURIComponent(parsed.pathname.split('/').pop() || parsed.hostname);
+			name = decodeURIComponent(name);
 		} catch {
-			// The server refuses what is not a link; the card says so.
+			// A malformed escape: the name as written.
 		}
 		void append({
 			loader: LOADER,
@@ -140,9 +142,10 @@
 				title: name.replace(/\.zip$/i, ''),
 				attribution: name,
 				license: 'Unknown',
-				citations: [url]
+				citations: [citation]
 			}
 		});
+		return true;
 	}
 
 	function useOwnDays(index: number): void {

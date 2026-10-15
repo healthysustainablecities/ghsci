@@ -371,6 +371,28 @@ test('a pasted link is added, downloaded like a catalogue feed, and pinned', asy
 	await expect.element(screen.getByText(/from opendata\.example/)).toBeVisible();
 });
 
+test('a link with a name and password in it is refused before it is saved', async () => {
+	const screen = await mount();
+	const field = screen.getByLabelText('Link to a GTFS .zip');
+	await field.fill('https://user:secret@opendata.example/gtfs.zip');
+	await screen.getByRole('button', { name: 'Check' }).click();
+	await expect
+		.element(screen.getByText(/This link cannot be used: give an https link/))
+		.toBeVisible();
+	await expect.element(field).toHaveAttribute('aria-invalid', 'true');
+	expect(gtfs()).toHaveLength(0);
+});
+
+test("a link's query string stays out of its citation", async () => {
+	const screen = await mount();
+	await screen
+		.getByLabelText('Link to a GTFS .zip')
+		.fill('https://opendata.example/gtfs.zip?api_key=s3cret');
+	await screen.getByRole('button', { name: 'Check' }).click();
+	expect(gtfs()[0].params.fetch?.url).toBe('https://opendata.example/gtfs.zip?api_key=s3cret');
+	expect(gtfs()[0].metadata.citations).toEqual(['https://opendata.example/gtfs.zip']);
+});
+
 test('a link the server refuses says why on its card', async () => {
 	post.mockImplementation(async (path: string) => {
 		if (path.endsWith('/gtfs/downloads'))

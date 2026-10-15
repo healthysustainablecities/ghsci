@@ -242,7 +242,7 @@ def test_the_days_are_picked_from_the_timetables_and_read_once(
         _gtfs_fetch, "download_url_for", lambda spec, **_: f"https://h/{spec.feed_id}"
     )
 
-    def local(url: str) -> Any:
+    def local(url: str, **_: Any) -> Any:
         read.append(url)
         return files[url.rsplit("/", 1)[1]].open("rb")
 
@@ -277,7 +277,7 @@ def test_a_saturday_window_picks_a_saturday(
     monkeypatch.setattr(
         _gtfs_fetch, "download_url_for", lambda spec, **_: f"https://h/{spec.feed_id}"
     )
-    monkeypatch.setattr(routes, "RangeFile", lambda url: feed.open("rb"))
+    monkeypatch.setattr(routes, "RangeFile", lambda url, **_: feed.open("rb"))
     pid = _milan_with(
         client,
         {
@@ -534,3 +534,223 @@ def test_links_are_rate_limited_per_user(
             "url": f"https://f.example/{i}.zip",
         }
         assert client.post(url, json=link).status_code == expected
+
+
+# --- Review fixes: each timetable fails on its own; links checked on save --------
+
+
+def test_one_unreadable_timetable_leaves_the_others_days(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A server without range support, a bad zip, a parser error: that timetable
+    has no days of its own, and the others' days are still picked."""
+    feed = _feed_zip(tmp_path / "atm.zip", "20260914", "20261019")
+    monkeypatch.setattr(
+        _gtfs_fetch, "download_url_for", lambda spec, **_: f"https://h/{spec.feed_id}"
+    )
+
+    def remote(url: str, **_: Any) -> Any:
+        if url.endswith("mdb-855"):
+            raise PublicFetchRefused("the server does not answer range requests")
+        if url.endswith("mdb-1"):
+            raise ValueError("ArrowInvalid: CSV parse error")
+        return feed.open("rb")
+
+    monkeypatch.setattr(routes, "RangeFile", remote)
+    pid = _milan_with(
+        client,
+        {"fetch": {"provider": "mobilitydatabase", "feed_id": "mdb-2666"}},
+        {"fetch": {"provider": "mobilitydatabase", "feed_id": "mdb-855"}},
+        {"fetch": {"provider": "mobilitydatabase", "feed_id": "mdb-1"}},
+    )
+    resp = client.get(f"/api/v1/projects/{pid}/gtfs/days")
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["pick"]["shared"]["representative_date"] == "20260914"
+
+
+def test_a_pinned_timetable_is_read_from_the_copy_that_was_added(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Once added, a timetable's days are the added copy's (kept by its SHA-256),
+    never a newer file at the same address."""
+    from ghsci.caching import get_cache
+
+    monkeypatch.setattr(
+        _gtfs_fetch, "download_url_for", lambda spec, **_: f"https://h/{spec.feed_id}"
+    )
+
+    def never(url: str, **_: Any) -> Any:
+        raise AssertionError("a pinned timetable was read from its address")
+
+    monkeypatch.setattr(routes, "RangeFile", never)
+    sha = "b" * 64
+    get_cache("gtfs_check", client.app.state.deployment).set(
+        routes._days_key(sha),
+        {f"2026-09-{d:02d}": 2 for d in range(14, 19)},
+    )
+    pid = _milan_with(
+        client,
+        {
+            "fetch": {
+                "provider": "url",
+                "feed_id": "link-1",
+                "url": "https://h/g.zip",
+                "sha256": sha,
+            }
+        },
+    )
+    body = client.get(f"/api/v1/projects/{pid}/gtfs/days").json()
+    assert body["pick"]["shared"]["representative_date"] == "20260914"
+
+
+def test_a_check_that_cannot_parse_the_feed_is_unreadable_not_a_server_error(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _checking(monkeypatch, UnicodeDecodeError("utf-8", b"\xff", 0, 1, "bad"))
+    url = f"/api/v1/projects/{_milan(client)}/gtfs/feeds/mobilitydatabase/mdb-2666"
+    resp = client.get(url)
+    assert resp.status_code == 422, resp.text
+    assert resp.json()["code"] == "gtfs_feed_unreadable"
+
+
+def test_new_days_check_the_added_file_again_without_counting_a_download(
+    client: TestClient, downloads: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """After "Use these days" the card's check is of the new days: the same file,
+    checked again (it comes from the cache), and not one more download."""
+    monkeypatch.setattr(
+        routes,
+        "_DOWNLOADS_PER_OWNER",
+        RequestRateLimiter(max_requests=1, window_s=3600),
+    )
+    feed = {"provider": "mobilitydatabase", "feed_id": "mdb-2783"}
+    pid = _project(
+        client, region={"kind": "bounds", "bbox": LAS_PALMAS}, target_year=2023
+    )
+    url = f"/api/v1/projects/{pid}/gtfs/downloads"
+    first = client.post(url, json=feed).json()["id"]
+    _poll(client, pid, first)
+    assert client.post(url, json=feed).json()["id"] == first
+
+    draft = client.get(f"/api/v1/projects/{pid}/draft").json()
+    draft["sources"] = {
+        "gtfs": [_entry({"fetch": feed, "representative_date": "20230301"})]
+    }
+    assert client.put(f"/api/v1/projects/{pid}/draft", json=draft).status_code == 200
+    again = client.post(url, json=feed)
+    assert again.status_code == 202, again.text
+    assert again.json()["id"] != first
+    assert _poll(client, pid, again.json()["id"])["state"] == "ready"
+
+
+def test_a_link_download_has_a_deadline(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, downloads: list[Any]
+) -> None:
+    seen: list[Any] = []
+    real = _gtfs_fetch.fetch_feed
+
+    def fetch(spec: Any, *args: Any, **kwargs: Any) -> Path:
+        seen.append((spec.timeout_s, kwargs.get("deadline_s")))
+        return real(spec, *args, **kwargs)
+
+    monkeypatch.setattr(_gtfs_fetch, "fetch_feed", fetch)
+    pid = _milan(client)
+    link = {"provider": "url", "feed_id": "link-1", "url": "https://f.example/g.zip"}
+    download_id = client.post(f"/api/v1/projects/{pid}/gtfs/downloads", json=link)
+    _poll(client, pid, download_id.json()["id"])
+    assert seen == [(routes._LINK_READ_TIMEOUT_S, routes._LINK_DEADLINE_S)]
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://user:secret@feeds.example/g.zip",
+        "http://feeds.example/g.zip",
+        "https://feeds.example:8443/g.zip",
+    ],
+)
+def test_a_link_the_fetcher_would_refuse_is_never_saved(
+    client: TestClient, url: str
+) -> None:
+    pid = str(uuid4())
+    body = {
+        "name": "Milan",
+        "codename": f"m{pid[:8]}",
+        "sources": {
+            "gtfs": [
+                _entry({"fetch": {"provider": "url", "feed_id": "link-1", "url": url}})
+            ]
+        },
+    }
+    resp = client.put(f"/api/v1/projects/{pid}/draft?create_if_absent=true", json=body)
+    assert resp.status_code == 400, resp.text
+    assert resp.json()["code"] == "request_validation_failed"
+    assert "secret" not in resp.text
+
+
+def _bomb(path: Path) -> Path:
+    import zipfile
+
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as zf:
+        # A valid CSV of 1 MB that compresses ~670x: a zip bomb's ratio.
+        zf.writestr("trips.txt", "route_id,service_id,trip_id\n" + "R,W,1\n" * 180_000)
+    return path
+
+
+def test_a_downloaded_zip_bomb_is_refused_before_anything_reads_it(
+    client: TestClient,
+    downloads: list[Any],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    bomb = _bomb(tmp_path / "bomb.zip")
+    monkeypatch.setattr(_gtfs_fetch, "fetch_feed", lambda spec, *_, **__: bomb)
+
+    read: list[Any] = []
+    monkeypatch.setattr(routes, "service_profile", lambda zf: read.append(zf) or {})
+    pid = _milan(client)
+    download_id = client.post(
+        f"/api/v1/projects/{pid}/gtfs/downloads",
+        json={"provider": "mobilitydatabase", "feed_id": "mdb-2666"},
+    ).json()["id"]
+    done = _poll(client, pid, download_id)
+    assert (done["state"], done["problem"]) == ("failed", "gtfs_feed_unreadable")
+    assert read == []
+
+
+def test_days_by_range_requests_skip_a_bomb_and_calendars_too_large_to_read(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Read with range requests, a timetable's zip directory is checked like a
+    downloaded one, and calendars over the per-file limit are left for its Add."""
+    import zipfile
+
+    small = _feed_zip(tmp_path / "small.zip", "20260914", "20261019")
+    large = tmp_path / "large.zip"
+    with zipfile.ZipFile(large, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr(
+            "trips.txt",
+            "route_id,service_id,trip_id\n"
+            + "".join(f"R{i},W,{i * 7919 % 100003}\n" for i in range(3000)),
+        )
+    files = {
+        "mdb-2666": small,
+        "mdb-855": large,
+        "mdb-1": _bomb(tmp_path / "bomb.zip"),
+    }
+    monkeypatch.setattr(
+        _gtfs_fetch, "download_url_for", lambda spec, **_: f"https://h/{spec.feed_id}"
+    )
+    monkeypatch.setattr(
+        routes, "RangeFile", lambda url, **_: files[url.rsplit("/", 1)[1]].open("rb")
+    )
+    monkeypatch.setattr(routes, "_MAX_MEMBER_BYTES", 2000)
+    pid = _milan_with(
+        client,
+        {"fetch": {"provider": "mobilitydatabase", "feed_id": "mdb-2666"}},
+        {"fetch": {"provider": "mobilitydatabase", "feed_id": "mdb-855"}},
+        {"fetch": {"provider": "mobilitydatabase", "feed_id": "mdb-1"}},
+    )
+    resp = client.get(f"/api/v1/projects/{pid}/gtfs/days")
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["pick"]["shared"]["representative_date"] == "20260914"

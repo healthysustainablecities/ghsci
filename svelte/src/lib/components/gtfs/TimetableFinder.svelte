@@ -38,11 +38,13 @@
 		added: ReadonlySet<string>;
 		onadd: (candidate: Candidate, check: QuickCheck | undefined) => void;
 		onuploaded: (file: { path: string; filename: string }) => void;
-		/** A pasted link to a GTFS zip: added as a timetable and checked like one. */
-		onlink: (url: string) => void;
+		/** A pasted link to a GTFS zip: added as a timetable and checked like one;
+		 * `false` when it is not a link that can be used. */
+		onlink: (url: string) => boolean;
 	} = $props();
 
 	let link = $state('');
+	let linkRefused = $state(false);
 
 	let search = $state('');
 	let q = $state('');
@@ -222,8 +224,9 @@
 				class="flex min-w-0 flex-[1_1_16rem] flex-col gap-1.5"
 				onsubmit={(event) => {
 					event.preventDefault();
-					if (link.trim()) onlink(link.trim());
-					link = '';
+					if (!link.trim()) return;
+					linkRefused = !onlink(link.trim());
+					if (!linkRefused) link = '';
 				}}
 			>
 				<label for="gtfs-link" class="text-muted-foreground text-xs">{m.gtfs_link_label()}</label>
@@ -233,10 +236,18 @@
 						type="url"
 						inputmode="url"
 						placeholder={m.gtfs_link_placeholder()}
+						aria-invalid={linkRefused || undefined}
+						aria-describedby={linkRefused ? 'gtfs-link-refused' : undefined}
 						bind:value={link}
+						oninput={() => (linkRefused = false)}
 					/>
 					<Button type="submit" size="sm" disabled={!link.trim()}>{m.gtfs_link_check()}</Button>
 				</div>
+				{#if linkRefused}
+					<p id="gtfs-link-refused" class="text-destructive text-xs" role="alert">
+						{m.gtfs_link_refused()}
+					</p>
+				{/if}
 			</form>
 			<div class="flex min-w-0 flex-[1_1_16rem] flex-col gap-1.5">
 				<span class="text-muted-foreground text-xs">{m.gtfs_or_file()}</span>

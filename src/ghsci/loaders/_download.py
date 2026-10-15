@@ -125,6 +125,15 @@ class DownloadHTTPError(RuntimeError):
         self.status_code = status_code
 
 
+def without_query(url: str) -> str:
+    """``url`` with no name, password, query or fragment: what may be logged or
+    shown (a query string often carries a key)."""
+    from urllib.parse import urlsplit
+
+    parts = urlsplit(url)
+    return f"{parts.scheme}://{parts.hostname or ''}{parts.path}"
+
+
 class DownloadTooLarge(RuntimeError):
     """A download bigger than its caller's ``max_bytes``."""
 
@@ -215,24 +224,43 @@ class RangeFile(io.RawIOBase):
     span up to 4 MiB, so streaming one member does not cost a request per block."""
 
     def __init__(
-        self, url: str, *, timeout_s: float = 30.0, transport: Any = None
+        self,
+        url: str,
+        *,
+        timeout_s: float = 30.0,
+        transport: Any = None,
+        deadline: float | None = None,
     ) -> None:
         self._url, self._timeout_s, self._transport = url, timeout_s, transport
+        self._deadline = deadline
         self._pos = 0
         self._span = 2**16
         self._buf_start, self._buf = 0, b""
         self.size = self._get(0, 0)
 
     def _get(self, start: int, end: int) -> int:
+        timeout = self._timeout_s
+        if self._deadline is not None:
+            timeout = min(timeout, max(0.5, self._deadline - time.monotonic()))
         with open_public(
             self._url,
-            timeout_s=self._timeout_s,
+            timeout_s=timeout,
             transport=self._transport,
             headers={"Range": f"bytes={start}-{end}"},
         ) as response:
             if response.status_code != 206:
                 raise PublicFetchRefused("the server does not answer range requests")
-            self._buf_start, self._buf = start, response.read()
+            # Never more than was asked for, and never past the deadline: the
+            # server chooses the body, and httpx's timeouts bound each socket
+            # read, not the response.
+            body = bytearray()
+            for chunk in response.iter_bytes():
+                body += chunk
+                if len(body) > end - start + 1:
+                    raise PublicFetchRefused("the server sent more than was asked for")
+                if self._deadline is not None and time.monotonic() > self._deadline:
+                    raise TimeoutError("the file was not read in time")
+            self._buf_start, self._buf = start, bytes(body)
             self.headers = response.headers
             return int(response.headers["content-range"].rsplit("/", 1)[1])
 
@@ -276,9 +304,13 @@ def download_to_file(
     label: str = "source fetch",
     max_bytes: int | None = None,
     public_only: bool = False,
+    deadline_s: float | None = None,
 ) -> None:
     """Stream ``url`` to ``dest`` via :func:`atomic_write` (``.part`` temp then
-    atomic rename). A non-200 raises ``RuntimeError`` with the URL.
+    atomic rename). A non-200 raises ``RuntimeError`` with the URL (without its
+    query, which may carry a key). ``deadline_s`` bounds the whole transfer, not
+    only each read: a server that sends a byte at a time is cut off
+    (``TimeoutError``).
 
     ``headers`` are sent to ``url``'s host only: a redirect elsewhere drops them
     (httpx itself strips only ``Authorization``, so an ``apikey`` header would
@@ -330,11 +362,14 @@ def download_to_file(
         ):
             yield response
 
+    deadline = None if deadline_s is None else time.monotonic() + deadline_s
+
     def _write(part: Path) -> None:
         with _stream() as response:
             if response.status_code != 200:
                 raise DownloadHTTPError(
-                    f"{label} failed: HTTP {response.status_code} for {url}",
+                    f"{label} failed: HTTP {response.status_code} for "
+                    f"{without_query(url)}",
                     status_code=response.status_code,
                 )
             total = content_length(response)
@@ -342,11 +377,19 @@ def download_to_file(
                 raise DownloadTooLarge(label, max_bytes)
             done = 0
             with part.open("wb") as fh:
-                for chunk in response.iter_bytes(_DOWNLOAD_CHUNK):
+                # Under a deadline, every network read is a chunk, so a trickle
+                # cannot hold one chunk open past it.
+                for chunk in response.iter_bytes(
+                    None if deadline is not None else _DOWNLOAD_CHUNK
+                ):
                     # A cancelled run must not wait out the transfer: a slow
                     # upstream once held a Cancel for 12 minutes on a ~93 MB
                     # country file. The .part temp is discarded on the way out.
                     raise_if_aborted()
+                    if deadline is not None and time.monotonic() > deadline:
+                        raise TimeoutError(
+                            f"{label} took longer than {deadline_s:.0f} s"
+                        )
                     fh.write(chunk)
                     done += len(chunk)
                     # Content-Length can be absent or wrong; the count is not.

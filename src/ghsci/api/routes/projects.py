@@ -19,7 +19,7 @@ from typing import Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request, Response, status
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ghsci.api.auth_dependencies import request_identity
 from ghsci.api.deletion_service import service_for_app
@@ -101,6 +101,22 @@ class DraftBody(BaseModel):
 
     name: str = Field(min_length=1)
     codename: str = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _gtfs_links_can_be_fetched(self) -> DraftBody:
+        """The one section checked on save: a pasted GTFS link. One the fetcher
+        would refuse (not https, a name and password in it) is never stored, so
+        it never reaches the draft's citations, a run's lineage or a log."""
+        from ghsci.loaders.builtins._gtfs_fetch import GtfsFetchSpec
+
+        sources = (self.model_extra or {}).get("sources")
+        entries = sources.get("gtfs") if isinstance(sources, dict) else None
+        for entry in entries if isinstance(entries, list) else []:
+            params = entry.get("params") if isinstance(entry, dict) else None
+            fetch = params.get("fetch") if isinstance(params, dict) else None
+            if isinstance(fetch, dict) and fetch.get("provider") == "url":
+                GtfsFetchSpec.model_validate(fetch)
+        return self
 
 
 @router.get("", status_code=status.HTTP_200_OK)

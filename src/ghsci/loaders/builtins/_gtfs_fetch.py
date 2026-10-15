@@ -32,7 +32,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import urlsplit
-from zipfile import ZipFile
+from zipfile import ZipFile, ZipInfo
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -41,6 +41,7 @@ from ghsci.loaders._download import (
     download_to_file,
     open_public,
     single_flight,
+    without_query,
 )
 
 GtfsProvider = Literal["mobilitydatabase", "transitland", "url"]
@@ -411,6 +412,7 @@ def fetch_feed(
     transport: Any = None,
     cache_catalog_path: Path | None = None,
     cache_enabled: bool = True,
+    deadline_s: float | None = None,
 ) -> Path:
     """Download the feed described by ``spec`` to an **identity-addressed**
     ``.zip`` (keyed by provider + feed id + download URL — NOT by content: a
@@ -442,6 +444,7 @@ def fetch_feed(
                 staging / feed_name,
                 api_key=api_key,
                 transport=transport,
+                deadline_s=deadline_s,
             ),
             artifact_key=key,
             artifact_kind="gtfs_feed_zip",
@@ -450,7 +453,7 @@ def fetch_feed(
             input_manifest={
                 "provider": spec.provider,
                 "feed_id": spec.feed_id,
-                "download_url": url,
+                "download_url": without_query(url),
             },
             force=spec.force_refetch,
         )
@@ -484,6 +487,7 @@ def _download_feed_member(
     *,
     api_key: str | None,
     transport: Any,
+    deadline_s: float | None = None,
 ) -> None:
     """Catalog `build` body: bool swallowed (a feed 404 is an error here).
 
@@ -502,6 +506,7 @@ def _download_feed_member(
         max_bytes=_MAX_FEED_DOWNLOAD_BYTES,
         # Catalogue URLs include publishers' own direct-download links.
         public_only=True,
+        deadline_s=deadline_s,
     )
     # Before it lands in the cache: a pinned feed's other copy is never kept.
     _check_sha256(spec, dest)
@@ -549,7 +554,11 @@ def check_feed_zip(path: Path) -> None:
     this before opening the zip; the sizes come from the zip directory, which is
     also what bounds ``zipfile`` while it decompresses."""
     with ZipFile(path) as zf:
-        members = zf.infolist()
+        check_feed_members(zf.infolist())
+
+
+def check_feed_members(members: list[ZipInfo]) -> None:
+    """:func:`check_feed_zip` on a zip already open (a range-read one)."""
     if sum(m.file_size for m in members) > _MAX_FEED_UNZIPPED_BYTES:
         raise GtfsFeedRefused(
             "This GTFS file unpacks to more than "
