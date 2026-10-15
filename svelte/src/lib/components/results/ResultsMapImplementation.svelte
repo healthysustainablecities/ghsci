@@ -300,6 +300,7 @@
 		return { visibility: shown ? 'visible' : 'none' };
 	}
 
+	// A hit always carries a finite number: `resolve` makes anything else a miss.
 	const tooltipDescriptor = $derived<TooltipDescriptor>({
 		title: metricLabel,
 		fields: [
@@ -308,13 +309,11 @@
 				label: 'Value',
 				format: (value) => {
 					const n = Number(value);
-					if (!Number.isFinite(n)) return 'No data';
 					const formatted = formatNumber(n, {
 						maximumFractionDigits: Math.abs(n) < 10 ? 2 : 0
 					});
 					return metricUnit ? `${formatted} ${metricUnit}` : formatted;
-				},
-				placeholder: 'No data'
+				}
 			}
 		]
 	});
@@ -465,6 +464,7 @@
 					descriptor={hoverTooltip.descriptor}
 					properties={hovered.properties}
 					fallbackTitle={hoverTooltip.title}
+					aggregate={hovered.aggregate}
 				/>
 			</Popup>
 		{/if}

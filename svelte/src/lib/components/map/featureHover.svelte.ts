@@ -3,17 +3,15 @@
 // reactively (for the tooltip and a <FeatureState> highlight), and is the only
 // writer of the pointer cursor. It DETECTS only; the highlight itself is paint
 // (`feature-state.hover`, see `layers/paint.ts`).
-import type { Map as MlMap, MapMouseEvent } from 'maplibre-gl';
-import { untrack } from 'svelte';
-
-import { isAggregateAtZoom } from './aggregateZoom';
+import type { Map as MlMap, MapMouseEvent, PointLike } from 'maplibre-gl';
 
 /** One hover-interactive MapLibre layer. */
 export interface HoverLayer {
 	/** What the layer shows: the tooltip and highlight are about this slug. */
 	slug: string;
-	/** Below this zoom the layer's tiles carry aggregate blocks that reuse ONE
-	 *  member's real id, so a hit there is a miss (see `aggregateZoom.ts`). */
+	/** Below this zoom the layer's tiles carry aggregate blocks, not features. A
+	 *  block carries its own aggregate of each attribute (the value it is painted
+	 *  with), so a hit on one is real, and is marked `aggregate`. */
 	nativeMinZoom?: number | null;
 	/** What a hit reports, or null for a miss so the layer below gets its turn:
 	 *  an unpainted result cell must not hide the input layer under it. Defaults
@@ -28,6 +26,8 @@ interface HoveredFeature {
 	sourceLayer?: string;
 	id: string | number | undefined;
 	properties: Record<string, unknown>;
+	/** The hit is an overview block: its values aggregate the features under it. */
+	aggregate: boolean;
 	lngLat: [number, number];
 }
 
@@ -43,9 +43,7 @@ export interface QueriedFeature {
 }
 
 interface FeatureHoverOptions {
-	/** The hover-interactive layers by MapLibre layer id. A change to that SET (a
-	 *  layer hidden or shown) drops the hover, which may name a layer no longer
-	 *  drawn. */
+	/** The hover-interactive layers by MapLibre layer id, read at each hit-test. */
 	layers: () => ReadonlyMap<string, HoverLayer>;
 }
 
@@ -63,7 +61,7 @@ export function pickTopmost(
 	for (const f of features) {
 		if (f.properties?.cluster) continue; // a cluster aggregate, not a feature
 		const layer = layers.get(f.layer.id);
-		if (!layer || isAggregateAtZoom(layer.nativeMinZoom, zoom)) continue;
+		if (!layer) continue;
 		const properties = layer.resolve ? layer.resolve(f) : (f.properties ?? {});
 		if (properties === null) continue;
 		return {
@@ -72,7 +70,8 @@ export function pickTopmost(
 			source: f.source,
 			sourceLayer: f.sourceLayer,
 			id: f.id,
-			properties
+			properties,
+			aggregate: layer.nativeMinZoom != null && zoom < layer.nativeMinZoom
 		};
 	}
 	return null;
@@ -86,57 +85,60 @@ export function createFeatureHover(
 	opts: FeatureHoverOptions
 ): FeatureHover {
 	let current = $state<HoveredFeature | null>(null);
-	// A string, so a recomputed map with the same layers is no change.
-	const layerSet = $derived([...opts.layers().keys()].join('\n'));
-
-	function clear(map: MlMap) {
-		current = null;
-		map.getCanvas().style.cursor = '';
-	}
 
 	$effect(() => {
 		const map = getMap();
 		if (!map) return;
 		let raf = 0;
-		const onClear = () => clear(map);
+		// Where the pointer rests, for a hit-test with no move: none while it is off
+		// the map or the camera is moving under it.
+		let pointer: { point: PointLike; lngLat: [number, number] } | null = null;
+
+		const clear = () => {
+			pointer = null;
+			current = null;
+			map.getCanvas().style.cursor = '';
+		};
+
+		const hitTest = () => {
+			if (!pointer) return;
+			const layers = opts.layers();
+			const ids = [...layers.keys()].filter((id) => map.getLayer(id));
+			const hits = ids.length ? map.queryRenderedFeatures(pointer.point, { layers: ids }) : [];
+			const picked = pickTopmost(hits, layers, map.getZoom());
+			map.getCanvas().style.cursor = picked ? 'pointer' : '';
+			const next = picked && { ...picked, lngLat: pointer.lngLat };
+			// An unchanged hit is no change: the highlight it would rewrite renders a
+			// frame, and that frame's `idle` would hit-test again, forever.
+			if (!sameHover(current, next)) current = next;
+		};
 
 		const onMove = (e: MapMouseEvent) => {
+			pointer = { point: e.point, lngLat: [e.lngLat.lng, e.lngLat.lat] };
 			if (raf) return; // coalesce to one hit-test per frame
 			raf = requestAnimationFrame(() => {
 				raf = 0;
-				const layers = opts.layers();
-				const ids = [...layers.keys()].filter((id) => map.getLayer(id));
-				const hits = ids.length ? map.queryRenderedFeatures(e.point, { layers: ids }) : [];
-				const picked = pickTopmost(hits, layers, map.getZoom());
-				if (!picked) {
-					onClear();
-					return;
-				}
-				map.getCanvas().style.cursor = 'pointer';
-				current = { ...picked, lngLat: [e.lngLat.lng, e.lngLat.lat] };
+				hitTest();
 			});
 		};
 
 		map.on('mousemove', onMove);
-		map.on('mouseout', onClear);
+		map.on('mouseout', clear);
 		// The camera moved under a still pointer: the feature beneath it changed, or a
 		// zoom crossed into aggregate blocks. The next move hit-tests afresh.
-		map.on('movestart', onClear);
+		map.on('movestart', clear);
+		// What is drawn under a still pointer changed: another metric painted on the
+		// same tiles, a layer hidden, new tiles in. `idle` is when the frame settles,
+		// so the hit-test reads what is on screen.
+		map.on('idle', hitTest);
 		return () => {
 			if (raf) cancelAnimationFrame(raf);
 			map.off('mousemove', onMove);
-			map.off('mouseout', onClear);
-			map.off('movestart', onClear);
+			map.off('mouseout', clear);
+			map.off('movestart', clear);
+			map.off('idle', hitTest);
 			map.getCanvas().style.cursor = '';
 		};
-	});
-
-	// A layer hidden or shown: hiding fires no mouseleave, so the hover would
-	// otherwise outlive its own layer.
-	$effect(() => {
-		void layerSet;
-		const map = untrack(getMap);
-		if (map) clear(map);
 	});
 
 	return {
@@ -144,4 +146,22 @@ export function createFeatureHover(
 			return current;
 		}
 	};
+}
+
+function sameHover(a: HoveredFeature | null, b: HoveredFeature | null): boolean {
+	if (a === b) return true;
+	if (!a || !b) return false;
+	return (
+		a.layerId === b.layerId &&
+		a.id === b.id &&
+		a.aggregate === b.aggregate &&
+		a.lngLat[0] === b.lngLat[0] &&
+		a.lngLat[1] === b.lngLat[1] &&
+		shallowEqual(a.properties, b.properties)
+	);
+}
+
+function shallowEqual(a: Record<string, unknown>, b: Record<string, unknown>): boolean {
+	const keys = Object.keys(a);
+	return keys.length === Object.keys(b).length && keys.every((key) => Object.is(a[key], b[key]));
 }
