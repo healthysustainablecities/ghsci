@@ -10,6 +10,7 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
+- Public transport (GTFS) fetches are tighter: every zip is checked for its compression ratio as a whole, the row checks included; a cancelled or stalled catalogue download stops within its read time; addresses that hide a private IPv4 inside IPv6 are refused; secrets named after their service (`transitland_api_key`, `GHSCI_GTFS__…`) are redacted from stored diagnostics; and a project's settings can no longer force a refetch of the copy other projects share. If a Transitland key was ever configured, rotate it.
 - The results map paints every indicator on the grid as soon as it is published, at every zoom: an indicator its tile
   archive does not carry (computed mid-run, after a failed tile build, past the 24-indicator archive cap, or from an
   older archive after a rerun) is drawn from tiles made on request, with exactly the archive's values. "Not on the map

@@ -468,10 +468,12 @@ _FULL_CHECK_SLOT = threading.Lock()
 _DOWNLOADS_PER_OWNER = RequestRateLimiter(max_requests=30, window_s=3600)
 _DOWNLOADS_GLOBAL = RequestRateLimiter(max_requests=300, window_s=3600)
 _LINKS_PER_OWNER = RequestRateLimiter(max_requests=10, window_s=3600)
-# A pasted link's whole download, and each of its reads: a server that trickles
-# cannot hold one of the two download threads for long.
+# A download's whole time, and each of its reads: a server that trickles cannot
+# hold one of the two download threads for long. A national catalogue feed is up
+# to 2 GiB; a pasted link is a city's.
+_CATALOGUE_DEADLINE_S = 1800.0
 _LINK_DEADLINE_S = 600.0
-_LINK_READ_TIMEOUT_S = 60.0
+_READ_TIMEOUT_S = 60.0
 # Finished downloads kept for polling; older ones are forgotten (404, start again).
 _KEPT_DOWNLOADS = 256
 
@@ -531,7 +533,7 @@ async def start_gtfs_download(
             url=body.url,
             sha256=body.sha256,
             force_refetch=body.provider == "url" and body.sha256 is None,
-            **({"timeout_s": _LINK_READ_TIMEOUT_S} if body.provider == "url" else {}),
+            timeout_s=_READ_TIMEOUT_S,
         )
     except ValueError as exc:
         raise (
@@ -661,7 +663,9 @@ def _download(
                 if deployment is not None
                 else None,
                 cache_enabled=deployment.cache.enabled if deployment else True,
-                deadline_s=_LINK_DEADLINE_S if spec.provider == "url" else None,
+                deadline_s=_LINK_DEADLINE_S
+                if spec.provider == "url"
+                else _CATALOGUE_DEADLINE_S,
             )
         current.state = "checking"
         with _FULL_CHECK_SLOT:
@@ -749,6 +753,8 @@ def _profiles(
     link, with range requests, or a pinned one's added copy); ``None`` for one that
     cannot be read here: without a key (Transitland), not in time, not at all, or
     with calendars too large to read with range requests. Each fails on its own."""
+    # One deadline for the request, whatever the number of timetables.
+    deadline = time.monotonic() + _DAYS_DEADLINE_S
     cache = get_cache("gtfs_check", getattr(request.app.state, "deployment", None))
 
     def read(entry: dict[str, Any]) -> dict[str, int] | None:
@@ -769,7 +775,7 @@ def _profiles(
         key = hashlib.sha256(f"days|{url}".encode()).hexdigest()
         cached = cache.get(key)
         if cached is None:
-            remote = RangeFile(url, deadline=time.monotonic() + _DAYS_DEADLINE_S)
+            remote = RangeFile(url, deadline=deadline)
             with zipfile.ZipFile(remote) as zf:
                 members = zf.infolist()
                 check_feed_members(members)

@@ -39,8 +39,6 @@ if TYPE_CHECKING:
 from ghsci.indicators._abort import raise_if_aborted
 from ghsci.performance import current_task_performance
 
-_DOWNLOAD_CHUNK = 1024 * 1024
-
 _PROGRESS: ContextVar[Callable[[int, int | None], None] | None] = ContextVar(
     "ghsci_download_progress", default=None
 )
@@ -156,10 +154,18 @@ def _resolve(host: str) -> list[str]:
     ]
 
 
+_NAT64 = ipaddress.ip_network("64:ff9b::/96")
+
+
 def _is_public(address: str) -> bool:
     ip = ipaddress.ip_address(address.split("%", 1)[0])
-    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
-        ip = ip.ipv4_mapped
+    if isinstance(ip, ipaddress.IPv6Address):
+        if ip.ipv4_mapped is not None:
+            ip = ip.ipv4_mapped
+        elif ip in _NAT64 or int(ip) >> 32 == 0:
+            # NAT64 (RFC 6052) and the deprecated IPv4-compatible form reach the
+            # IPv4 address inside, which Python's is_global does not look at.
+            ip = ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
     return ip.is_global and not ip.is_multicast
 
 
@@ -381,7 +387,9 @@ class RangeFile(io.RawIOBase):
             self._url,
             timeout_s=timeout,
             transport=self._transport,
-            headers={"Range": f"bytes={start}-{end}"},
+            # The bytes as stored: a compressed answer would be expanded in
+            # memory before the cap on the bytes asked for applies.
+            headers={"Range": f"bytes={start}-{end}", "Accept-Encoding": "identity"},
             deadline=self._deadline,
         ) as response:
             if response.status_code != 206:
@@ -531,11 +539,10 @@ def download_to_file(
                 raise DownloadTooLarge(label, max_bytes)
             done = 0
             with part.open("wb") as fh:
-                # Under a deadline, every network read is a chunk, so a trickle
-                # cannot hold one chunk open past it.
-                for chunk in response.iter_bytes(
-                    None if deadline is not None else _DOWNLOAD_CHUNK
-                ):
+                # Every network read is a chunk: the abort, the deadline and the
+                # size cap are checked as bytes arrive, so a trickle cannot hold
+                # a chunk (and a cancelled run) open.
+                for chunk in response.iter_bytes():
                     # A cancelled run must not wait out the transfer: a slow
                     # upstream once held a Cancel for 12 minutes on a ~93 MB
                     # country file. The .part temp is discarded on the way out.

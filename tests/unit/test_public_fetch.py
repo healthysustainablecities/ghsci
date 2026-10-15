@@ -58,6 +58,11 @@ def _ok(seen: list[httpx.Request]) -> httpx.MockTransport:
         "::1",
         "fe80::1",
         "::ffff:127.0.0.1",
+        # IPv4 inside IPv6: NAT64 (RFC 6052) and the deprecated IPv4-compatible
+        # form. Python calls them global; the IPv4 inside decides (OWASP SSRF).
+        "64:ff9b::7f00:1",
+        "64:ff9b::a9fe:a9fe",
+        "::7f00:1",
     ],
 )
 def test_a_host_on_a_private_address_is_refused(
@@ -668,3 +673,49 @@ def test_no_hop_starts_once_the_deadline_has_passed(
     ):
         pass
     assert resolved == []
+
+
+def test_an_abort_stops_a_trickling_download_without_waiting_for_a_chunk(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The abort is checked on every network read, not once per mebibyte: a
+    server that trickles cannot hold a cancelled download."""
+    import time
+
+    from ghsci.indicators._abort import IndicatorAbortedError, bind_abort_check
+
+    _resolving(monkeypatch, _PUBLIC)
+    transport = httpx.MockTransport(
+        lambda request: httpx.Response(200, content=_trickle(1000, 0.02))
+    )
+    started = time.monotonic()
+    with (
+        bind_abort_check(lambda: time.monotonic() - started > 0.2),
+        pytest.raises(IndicatorAbortedError),
+    ):
+        download_to_file(
+            "https://feeds.example/f.zip",
+            tmp_path / "f.zip",
+            timeout_s=30,
+            transport=transport,
+            public_only=True,
+        )
+    assert time.monotonic() - started < 2
+
+
+def test_a_range_read_asks_for_the_bytes_as_stored(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``Accept-Encoding: identity``: a compressed answer would be expanded in
+    memory before the cap on the bytes asked for could apply."""
+    _resolving(monkeypatch, _PUBLIC)
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(
+            206, content=b"P", headers={"Content-Range": "bytes 0-0/10"}
+        )
+
+    RangeFile("https://feeds.example/f.zip", transport=httpx.MockTransport(handler))
+    assert [r.headers.get("accept-encoding") for r in seen] == ["identity"]
