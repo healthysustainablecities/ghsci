@@ -719,7 +719,7 @@ def _checked(
         else None
     )
     key = hashlib.sha256(
-        f"full|{sha256}|{project.area.wkb_hex}|"
+        f"full|{sha256}|{spec.dataset_id}|{project.area.wkb_hex}|"
         f"{params.model_dump_json() if params else None}".encode()
     ).hexdigest()
     cached = cache.get(key)

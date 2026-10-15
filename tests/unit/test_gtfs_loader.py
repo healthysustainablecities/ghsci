@@ -188,7 +188,9 @@ def test_analysis_dates_defaults_to_the_representative_day_alone() -> None:
 def test_analysis_dates_over_a_range_is_weekdays_only_and_end_exclusive() -> None:
     # Wed 2023-04-05 .. Wed 2023-04-12 exclusive → Apr 5,6,7 (Wed/Thu/Fri),
     # then 10,11 (Mon/Tue). Sat 8th + Sun 9th excluded; the 12th excluded.
-    assert analysis_dates(_params(date_range=("20230405", "20230412"))) == [
+    assert analysis_dates(
+        _params(representative_date="20230405", date_range=("20230405", "20230412"))
+    ) == [
         "20230405",
         "20230406",
         "20230407",
@@ -378,7 +380,7 @@ def test_explicit_service_days_override_the_preset_implication() -> None:
     constraint. An operator wanting an all-week average says so."""
     dates = analysis_dates(
         _params(
-            representative_date="20230422",  # Saturday
+            representative_date="20230408",  # Saturday
             date_range=("20230405", "20230412"),
             time_window="saturday_daytime",
             service_days=("saturday", "sunday"),
@@ -1224,4 +1226,40 @@ def test_compute_one_feed_refuses_a_zip_bomb_before_reading_it(tmp_path: Path) -
                 params=params,
                 region_polygon=sg.box(12.0, 44.5, 13.0, 45.5),
             )
+        )
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "days",
+    [
+        {
+            "representative_date": "20260915",
+            "date_range": ("2026914", "20260921"),
+        },  # 7 digits
+        {
+            "representative_date": "20260901",
+            "date_range": ("20260914", "20260921"),
+        },  # outside
+        {
+            "representative_date": "20260921",
+            "date_range": ("20260914", "20260921"),
+        },  # end is excluded
+        {
+            "representative_date": "20260105",
+            "date_range": ("20260105", "20280105"),
+        },  # two years
+    ],
+)
+def test_days_that_cannot_be_meant_are_refused(days: dict[str, Any]) -> None:
+    """Review item m: 8-digit dates, the representative date inside its range
+    (end-exclusive), at most a year; the same for each feed's own days."""
+    from ghsci.loaders.builtins._gtfs_days import FeedDates
+
+    with pytest.raises(ValidationError):
+        _params(**days)
+    with pytest.raises(ValidationError):
+        _params(
+            representative_date="20260915",
+            feed_dates={"x.zip": FeedDates.model_construct(**days)},
         )
