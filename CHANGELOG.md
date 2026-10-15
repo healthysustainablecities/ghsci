@@ -26,6 +26,7 @@ Add the line on the day the build ships, not later.
   - A timetable added from the list is downloaded and checked in the background and pinned to its exact file.
   - Every read a timetable needs is bounded: range reads take only the bytes asked for and stop at a deadline, a link's download stops after 10 minutes, a zip is checked before anything reads it, and a calendar spanning centuries is refused. A timetable that cannot be read no longer stops the days of the others.
   - A link that cannot be fetched (not https, a name and password in it) is refused when the project is saved; its citation keeps no query string.
+  - A timetable read with range requests always gets every byte it asks for: a short read had made zipfile call a good feed truncated, and its days were left out.
   - A run whose public transport layer would be empty now stops with a message pointing to the settings.
   - Results do not move for any project that states its days. Under `legacy_v0` and `v1`, stops served by frequency-based trips (`frequencies.txt`) now get their headway.
   - Transit stop ids change once, since a feed is now named by its content. Every GTFS project's data preparation runs once more after this deploy.

@@ -10,6 +10,7 @@ import csv
 import hashlib
 import json
 import logging
+import lzma
 import threading
 import time
 import zipfile
@@ -137,8 +138,9 @@ def _gtfs_cache_dir(request: Request) -> Path:
 _CHECK_SLOTS = threading.BoundedSemaphore(4)
 # What a feed that cannot be read raises, from the fetch to the CSV parser
 # (GtfsFeedRefused, a bad encoding and pyarrow's ArrowInvalid are ValueErrors).
-# zipfile raises raw: zlib.error and EOFError for a corrupt member, RuntimeError
-# for an encrypted one, NotImplementedError for an unknown compression.
+# zipfile raises raw: zlib.error, lzma.LZMAError and EOFError for a corrupt
+# member, RuntimeError for an encrypted one, NotImplementedError for an unknown
+# compression.
 _UNREADABLE = (
     PublicFetchRefused,
     zipfile.BadZipFile,
@@ -148,6 +150,7 @@ _UNREADABLE = (
     KeyError,
     csv.Error,
     zlib.error,
+    lzma.LZMAError,
     EOFError,
     RuntimeError,
     NotImplementedError,

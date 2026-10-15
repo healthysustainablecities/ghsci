@@ -549,12 +549,14 @@ def test_one_unreadable_timetable_leaves_the_others_days(
         _gtfs_fetch, "download_url_for", lambda spec, **_: f"https://h/{spec.feed_id}"
     )
 
+    import lzma
     import zlib
 
     failures: dict[str, Exception] = {
         "mdb-855": PublicFetchRefused("the server does not answer range requests"),
         "mdb-1": ValueError("ArrowInvalid: CSV parse error"),
         "mdb-2": zlib.error("Error -3 while decompressing data"),
+        "mdb-6": lzma.LZMAError("Corrupt input data"),
         "mdb-3": RuntimeError("File is encrypted, password required for extraction"),
         "mdb-4": NotImplementedError("That compression method is not supported"),
         "mdb-5": EOFError("Compressed file ended before the end-of-stream marker"),

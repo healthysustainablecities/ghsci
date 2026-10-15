@@ -23,6 +23,9 @@ from ghsci.loaders._download import open_public
 _BASE = "https://api.mobilitydatabase.org/v1"
 _TOKEN_REUSE_S = 50 * 60
 _MIN_GAP_S = 1.0
+_TIMEOUT_S = 20.0
+# 500 datasets of a feed are about 300 KB.
+_MAX_BODY_BYTES = 16 * 2**20
 
 _lock = threading.Lock()
 _access: dict[str, tuple[str, float]] = {}
@@ -107,12 +110,23 @@ def _request(url: str, *, transport: Any, **options: Any) -> Any:
         if wait > 0:
             time.sleep(wait)
         _last_request = time.monotonic()
-    with open_public(url, timeout_s=20.0, transport=transport, **options) as response:
+    with open_public(
+        url,
+        timeout_s=_TIMEOUT_S,
+        transport=transport,
+        deadline=time.monotonic() + _TIMEOUT_S,
+        **options,
+    ) as response:
         if response.status_code != 200:
             raise (_Unauthorized if response.status_code == 401 else RuntimeError)(
                 f"Mobility Database API answered HTTP {response.status_code}"
             )
-        return json.loads(response.read())
+        body = bytearray()
+        for chunk in response.iter_bytes():
+            body += chunk
+            if len(body) > _MAX_BODY_BYTES:
+                raise RuntimeError("Mobility Database API answered too much")
+        return json.loads(body)
 
 
 def _ymd(value: str | None) -> str | None:

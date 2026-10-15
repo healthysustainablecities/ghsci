@@ -4,6 +4,8 @@ an access token that is reused, and a feed's datasets are read into plain copies
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator
+from typing import Any
 
 import httpx
 import pytest
@@ -101,3 +103,35 @@ def test_an_access_token_the_api_refuses_is_bought_again_once() -> None:
     assert _mdb_api.datasets("mdb-1901", "refresh-1", transport=transport) == []
     assert _mdb_api.datasets("mdb-1901", "refresh-1", transport=transport) == []
     assert seen == ["token", "Bearer stale", "token", "Bearer fresh", "Bearer fresh"]
+
+
+def test_an_answer_larger_than_any_real_one_is_refused() -> None:
+    def endless() -> Iterator[bytes]:
+        while True:
+            yield b" " * 2**16
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v1/tokens":
+            return httpx.Response(200, json={"access_token": "a"})
+        return httpx.Response(200, content=endless())
+
+    with pytest.raises(RuntimeError, match="too much"):
+        _mdb_api.datasets(
+            "mdb-1901", "refresh-1", transport=httpx.MockTransport(handler)
+        )
+
+
+def test_every_request_has_a_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
+    import time
+
+    deadlines: list[float] = []
+    real = _mdb_api.open_public
+
+    def spy(url: str, **kwargs: Any) -> Any:
+        deadlines.append(kwargs["deadline"])
+        return real(url, **kwargs)
+
+    monkeypatch.setattr(_mdb_api, "open_public", spy)
+    _mdb_api.datasets("mdb-1901", "refresh-1", transport=_api([]))
+    assert len(deadlines) == 2
+    assert all(0 < d - time.monotonic() <= 20 for d in deadlines)
