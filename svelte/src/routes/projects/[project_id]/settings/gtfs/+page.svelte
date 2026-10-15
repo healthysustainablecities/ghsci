@@ -5,7 +5,7 @@
 </script>
 
 <svelte:head>
-	<title>{m.gtfs_page_title()}</title>
+	<title>{m.settings_page_title({ section: m.settings_section_gtfs() })}</title>
 </svelte:head>
 
 <ConfigSection title={m.settings_section_gtfs()} description={m.gtfs_description()}>

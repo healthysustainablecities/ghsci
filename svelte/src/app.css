@@ -88,8 +88,9 @@
 	--attention: oklch(0.62 0.15 78);
 	/* Text weights: the amber sat at 4.4:1 on white once the canvas moved, so the
 	   whole trio is one step darker. Amber needs the extra step + a hue nudge
-	   toward brown — yellow is the one hue that can't be both saturated and legible. */
-	--ok-foreground: oklch(0.5 0.13 152);
+	   toward brown — yellow is the one hue that can't be both saturated and legible.
+	   Green one step further: 4.4:1 on its own tint over a selected choice card. */
+	--ok-foreground: oklch(0.48 0.13 152);
 	--busy-foreground: oklch(0.5 0.13 245);
 	--attention-foreground: oklch(0.47 0.12 70);
 }

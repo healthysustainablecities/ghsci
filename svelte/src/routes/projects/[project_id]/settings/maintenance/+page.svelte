@@ -290,6 +290,7 @@
 					size="sm"
 					onclick={deleteProjectResults}
 					disabled={busy || !projectStore.id || !hasProjectResults}
+					aria-label={m.maintenance_results_title()}
 				>
 					<Trash2 class="size-4" />
 				</Button>
@@ -314,6 +315,7 @@
 					size="sm"
 					onclick={resetProject}
 					disabled={busy || !projectStore.id || !hasProjectData}
+					aria-label={m.maintenance_reset_title()}
 				>
 					<RotateCcw class="size-4" />
 				</Button>
@@ -336,6 +338,7 @@
 					size="sm"
 					onclick={deleteProject}
 					disabled={busy || !projectStore.id}
+					aria-label={m.maintenance_delete_title()}
 				>
 					<Trash2 class="size-4" />
 				</Button>

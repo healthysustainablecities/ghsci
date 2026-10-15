@@ -224,6 +224,15 @@ export const GRID_FIXTURE = JSON.parse(readFileSync(join(GRID_DIR, 'grid_cell.js
 	}[];
 };
 const GRID_ARCHIVE = readFileSync(join(GRID_DIR, 'grid_cell.pmtiles'));
+/** The configuration schema the API serves, as the backend tests pin it. */
+const CONFIG_SCHEMA: unknown = JSON.parse(
+	readFileSync(
+		fileURLToPath(
+			new URL('../../../../tests/fixtures/project_config_schema_baseline.json', import.meta.url)
+		),
+		'utf8'
+	)
+);
 /** What the dynamic tile route serves: the same cells and blocks, carrying every
  *  grid metric, the unbaked one included. */
 const DYNAMIC_TILES = new PMTiles(
@@ -765,6 +774,15 @@ export async function installArtifactFixture(
 		if (path.endsWith('/gtfs/downloads') && route.request().method() === 'POST')
 			return json(route, { id: 'd'.repeat(32) }, 202);
 		if (/\/gtfs\/downloads\/[0-9a-f]{32}$/.test(path)) return json(route, GTFS_DOWNLOAD_READY);
+		// What the Config (YAML) and Open space pages read on opening.
+		if (path === '/api/v1/config/schema') return json(route, CONFIG_SCHEMA);
+		if (path === '/api/v1/config/annotate') {
+			return route.fulfill({
+				status: 200,
+				contentType: 'application/yaml',
+				body: 'name: Deterministic City\n'
+			});
+		}
 		record.unhandled.push(`${route.request().method()} ${path}`);
 		return json(route, { detail: `Unhandled deterministic endpoint: ${path}` }, 501);
 	});

@@ -19,10 +19,13 @@
 	let {
 		value = '',
 		schema = undefined,
+		label,
 		onchange
 	}: {
 		value?: string;
 		schema?: object;
+		/** The editor's accessible name. */
+		label: string;
 		onchange?: (result: YamlResult & { text: string }) => void;
 	} = $props();
 
@@ -84,6 +87,7 @@
 			lintGutter(),
 			yamlParseLinter,
 			EditorView.lineWrapping,
+			EditorView.contentAttributes.of({ 'aria-label': untrack(() => label) }),
 			EditorView.updateListener.of((u) => {
 				if (u.docChanged) emit(u.state.doc.toString());
 			})
