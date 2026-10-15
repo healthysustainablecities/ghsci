@@ -202,14 +202,16 @@ def engine_unparseable_times(stop_times: pd.DataFrame) -> int:
 
     What is NOT acceptable is the silence. Call this after the arrival/departure fill;
     the loader logs it, so an operator with a
-    non-conformant feed learns why some stops have no frequency. ~0.05s over 150k rows."""
+    non-conformant feed learns why some stops have no frequency."""
     from gtfs_kit.helpers import timestr_to_seconds
 
     if stop_times.empty or "departure_time" not in stop_times.columns:
         return 0
     dep = stop_times["departure_time"]
-    present = ~_is_blank(dep)
-    return int((present & dep.map(timestr_to_seconds).isna()).sum())
+    dep = dep[~_is_blank(dep)]
+    # Each distinct time parsed once (a city feed has millions of rows, few times).
+    bad = [t for t in dep.unique() if pd.isna(timestr_to_seconds(t))]
+    return int(dep.isin(bad).sum())
 
 
 def _effective_seconds(stop_times: pd.DataFrame) -> pd.Series:
