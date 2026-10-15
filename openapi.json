@@ -2515,15 +2515,40 @@
         ],
         "summary": "Preview",
         "operationId": "preview_api_v1_regions_preview_post",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "lang",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Answer in this language (BCP 47) instead of the user's saved one or Accept-Language.",
+              "title": "Lang"
+            },
+            "description": "Answer in this language (BCP 47) instead of the user's saved one or Accept-Language."
+          }
+        ],
         "requestBody": {
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/RegionPreviewRequest"
               }
             }
-          },
-          "required": true
+          }
         },
         "responses": {
           "200": {
@@ -2546,12 +2571,7 @@
               }
             }
           }
-        },
-        "security": [
-          {
-            "APIKeyCookie": []
-          }
-        ]
+        }
       }
     },
     "/api/v1/regions/place/search": {
@@ -3307,8 +3327,33 @@
           "config"
         ],
         "summary": "Config Schema",
-        "description": "The generated JSON Schema (2020-12) for ``ProjectConfig`` \u2014 the single UI\ncontract for the YAML editor (validation/autocomplete) and future\nschema-driven forms. Generated from the typed model, never hand-authored\n(per 04_CONFIGURATION_MANAGEMENT.md). ETag-cached.",
+        "description": "The generated JSON Schema (2020-12) for ``ProjectConfig`` \u2014 the single UI\ncontract for the YAML editor (validation/autocomplete) and the schema-driven\nforms, whose field titles and descriptions arrive in the reader's language.\nGenerated from the typed model, never hand-authored\n(per 04_CONFIGURATION_MANAGEMENT.md). ETag-cached.",
         "operationId": "config_schema_api_v1_config_schema_get",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "lang",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Answer in this language (BCP 47) instead of the user's saved one or Accept-Language.",
+              "title": "Lang"
+            },
+            "description": "Answer in this language (BCP 47) instead of the user's saved one or Accept-Language."
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -3317,13 +3362,18 @@
                 "schema": {}
               }
             }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
           }
-        },
-        "security": [
-          {
-            "APIKeyCookie": []
-          }
-        ]
+        }
       }
     },
     "/api/v1/gtfs/preflight": {

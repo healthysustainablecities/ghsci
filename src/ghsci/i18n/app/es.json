@@ -115,5 +115,12 @@
 	"error.rate_limited.title": "Demasiados intentos",
 	"error.rate_limited.detail": "Vuelve a intentarlo cuando pase la espera indicada.",
 	"error.payload_too_large.title": "Archivo demasiado grande",
-	"error.payload_too_large.detail": "el archivo supera el límite de {max_bytes} bytes para este tipo de archivo"
+	"error.payload_too_large.detail": "el archivo supera el límite de {max_bytes} bytes para este tipo de archivo",
+	"error.region_resolution_failed.title": "No se ha podido resolver la región",
+	"error.geocoder_unavailable.title": "La búsqueda de lugares no está disponible temporalmente",
+	"error.upload_rejected.title": "Archivo rechazado",
+	"error.upload_rejected.content": "el contenido del archivo no es un formato {kind} admitido (su extensión dice {ext}).",
+	"region.grid_cell_warning": "Con celdas de {size} m, esta región tendría unas {cells} celdas. El límite es {limit}, así que la ejecución se rechazaría. Elige celdas más grandes o una región más pequeña.",
+	"schema.OpenSpaceConfig.threshold.title": "Superficie pública mínima",
+	"schema.OpenSpaceConfig.threshold.description": "Deja fuera los espacios abiertos con menos superficie pública que este valor, en hectáreas."
 }
