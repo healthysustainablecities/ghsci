@@ -28,7 +28,8 @@ import shapely
 from pydantic import BaseModel, ConfigDict
 from shapely.geometry.base import BaseGeometry
 
-from ghsci.loaders._download import RangeFile, open_public
+from ghsci.loaders._download import RangeFile, RangesUnsupported, open_public
+from ghsci.loaders.builtins._gtfs_fetch import is_zip_of_feeds
 
 if TYPE_CHECKING:
     from ghsci.loaders.builtins.gtfs import GtfsLoaderParams
@@ -77,6 +78,9 @@ def quick_check(
     # Each range request gets only the time left, not only the reading.
     remote = RangeFile(url, transport=transport, deadline=deadline)
     with zipfile.ZipFile(io.BufferedReader(remote, buffer_size=2**16)) as zf:
+        if is_zip_of_feeds(zf.infolist()):
+            # Its feeds are zips inside it: read once it is downloaded.
+            raise RangesUnsupported("a zip of feeds is checked when it is added")
         facts = _facts(zf, area, deadline=deadline)
     return QuickCheck(
         version=remote.headers.get("etag") or remote.headers.get("last-modified"),
@@ -128,14 +132,18 @@ def full_check(
     """The facts of the downloaded feed at ``path`` for ``area``. ``params`` are
     the loader's for this feed alone (its days and the project's hours);
     ``None`` when the feed runs on none of the analysed days."""
-    from ghsci.loaders.builtins._gtfs_fetch import check_feed_zip
+    from ghsci.loaders.builtins._gtfs_fetch import check_feed_zip, gtfs_parts
     from ghsci.loaders.builtins.gtfs import GtfsLoader
 
     check_feed_zip(path)
     with path.open("rb") as fh:
         sha256 = hashlib.file_digest(fh, "sha256").hexdigest()
-    with zipfile.ZipFile(path) as zf:
-        facts = _facts(zf, area, deadline=None)
+    each = []
+    with gtfs_parts(path) as parts:
+        for part in parts:
+            with zipfile.ZipFile(part) as zf:
+                each.append(_facts(zf, area, deadline=None))
+    facts = each[0] if len(each) == 1 else _together(each)
     # ponytail: the loader's own computation, so the count cannot drift from the
     # run's; costs the loader's memory for the area cut (a city feed's own size).
     served = (
@@ -213,6 +221,35 @@ def _facts(
         "feed_info": {k: v for k, v in feed_info.items() if k and v}
         if feed_info
         else None,
+    }
+
+
+def _together(each: list[dict[str, Any]]) -> dict[str, Any]:
+    """The facts of a zip of feeds: its modes, span, stops and first feed_info."""
+
+    def known(key: str) -> list[Any]:
+        return [f[key] for f in each if f[key] is not None]
+
+    spans = known("service")
+    features = [s for f in known("stops") for s in f["features"]]
+    step = max(1, -(-len(features) // _MAX_MAP_STOPS))
+    return {
+        "modes": sorted({m for modes in known("modes") for m in modes})
+        if known("modes")
+        else None,
+        "service": ServiceSpan(
+            start=min(s.start for s in spans), end=max(s.end for s in spans)
+        )
+        if spans
+        else None,
+        "stops_in_area": sum(known("stops_in_area"))
+        if known("stops_in_area")
+        else None,
+        "stops": {"type": "FeatureCollection", "features": features[::step]}
+        if known("stops")
+        else None,
+        "stops_crc": None,
+        "feed_info": next(iter(known("feed_info")), None),
     }
 
 
