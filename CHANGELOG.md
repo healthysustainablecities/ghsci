@@ -10,6 +10,7 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
+- Public transport (GTFS) inputs: a custom window bound is read as GTFS `HH:MM:SS` (a one-digit hour such as `7:00:00` is padded; under `legacy_v4_16` such a window used to give every stop a null headway, and now gives its real one), and malformed bounds are refused. Header names with spaces around them no longer stop a run. The same timetable added twice is read once. Days that cannot be meant (a range without its representative date, a representative date outside its range, a range over a year) are refused instead of being changed silently. Two pinned copies of one feed keep their own days. A project with an uploaded timetable no longer recomputes its transit layer on every apply.
 - The results map paints every indicator on the grid as soon as it is published, at every zoom: an indicator its tile
   archive does not carry (computed mid-run, after a failed tile build, past the 24-indicator archive cap, or from an
   older archive after a rerun) is drawn from tiles made on request, with exactly the archive's values. "Not on the map
