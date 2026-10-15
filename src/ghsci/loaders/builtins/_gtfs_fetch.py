@@ -27,7 +27,11 @@ import csv
 import hashlib
 import io
 import re
+import shutil
+import tempfile
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Literal
@@ -579,3 +583,52 @@ def check_feed_members(members: list[ZipInfo]) -> None:
             "This GTFS file is not a normal timetable zip: a file inside expands "
             f"more than {_MAX_MEMBER_RATIO} times."
         )
+
+
+def is_zip_of_feeds(members: list[ZipInfo]) -> bool:
+    """A zip with no ``stops.txt`` of its own but zips inside: one feed per zip
+    (Melbourne's PTV publishes one per mode)."""
+    names = [m.filename.rsplit("/", 1)[-1].lower() for m in members]
+    return "stops.txt" not in names and any(n.endswith(".zip") for n in names)
+
+
+@contextmanager
+def gtfs_parts(path: Path) -> Iterator[list[Path]]:
+    """The GTFS feeds in ``path``: itself, or, for a zip of feeds, each inner zip
+    that holds a ``stops.txt``, extracted (and checked like any feed) to a
+    temporary directory that lasts as long as the block. The outer zip is checked
+    before anything is extracted, and the feeds inside unpack to no more in all
+    than one feed may."""
+    check_feed_zip(path)
+    with ZipFile(path) as zf:
+        members = zf.infolist()
+        if not is_zip_of_feeds(members):
+            yield [path]
+            return
+        with tempfile.TemporaryDirectory(prefix="ghsci-gtfs-parts-") as tmp:
+            parts: list[Path] = []
+            unzipped = 0
+            inner = [m for m in members if m.filename.lower().endswith(".zip")]
+            if sum(m.file_size for m in inner) > _MAX_FEED_DOWNLOAD_BYTES:
+                raise GtfsFeedRefused(
+                    "This GTFS file holds more than "
+                    f"{_MAX_FEED_DOWNLOAD_BYTES // 2**30} GB of timetables."
+                )
+            for n, info in enumerate(sorted(inner, key=lambda m: m.filename)):
+                part = Path(tmp) / f"{n}.zip"
+                with zf.open(info) as src, part.open("wb") as out:
+                    shutil.copyfileobj(src, out, 2**20)
+                check_feed_zip(part)
+                with ZipFile(part) as feed:
+                    if not is_zip_of_feeds(feed.infolist()) and any(
+                        m.filename.rsplit("/", 1)[-1] == "stops.txt"
+                        for m in feed.infolist()
+                    ):
+                        parts.append(part)
+                        unzipped += sum(m.file_size for m in feed.infolist())
+                if unzipped > _MAX_FEED_UNZIPPED_BYTES:
+                    raise GtfsFeedRefused(
+                        "The timetables in this GTFS file unpack to more than "
+                        f"{_MAX_FEED_UNZIPPED_BYTES // 2**30} GB in all."
+                    )
+            yield parts

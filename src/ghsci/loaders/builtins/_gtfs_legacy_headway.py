@@ -108,7 +108,10 @@ def legacy_stop_stats(
         mode_trips = trips[trips["route_type"] == route_type]
         if mode_trips.empty:
             continue
-        mode_times = stop_times[stop_times["trip_id"].isin(mode_trips["trip_id"])]
+        # Only the trips that run on some analysed day are ever counted: the rest
+        # are dropped before the joins (a city feed's other periods are most of it).
+        running = mode_trips[mode_trips["service_id"].isin(counted_services)]
+        mode_times = stop_times[stop_times["trip_id"].isin(running["trip_id"])]
         departure = mode_times["departure_time"]
         in_window: Any  # an array when the times are read as seconds, a Series as text
         if corrected:
@@ -121,7 +124,7 @@ def legacy_stop_stats(
                 departure.notna() & (departure >= time_start) & (departure < time_end)
             )
         rows = mode_times.loc[in_window, ["trip_id", "stop_id"]].merge(
-            mode_trips[
+            running[
                 [
                     "trip_id",
                     "service_id",

@@ -16,6 +16,7 @@ from __future__ import annotations
 import zipfile
 from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta
+from pathlib import Path
 from statistics import median
 from typing import Any, Literal
 
@@ -57,6 +58,20 @@ class Pick(BaseModel):
 def anchor(year: int, latitude: float) -> date:
     """The middle of legacy's seasonal window in ``year``."""
     return date(year, 5, 5) if latitude >= 0 else date(year, 11, 6)
+
+
+def feed_profile(path: Path) -> dict[date, int]:
+    """:func:`service_profile` of a local feed, checked first; for a zip of feeds
+    (``gtfs_parts``), the trips of all of them."""
+    from ghsci.loaders.builtins._gtfs_fetch import check_feed_zip, gtfs_parts
+
+    check_feed_zip(path)
+    total: Counter[date] = Counter()
+    with gtfs_parts(path) as parts:
+        for part in parts:
+            with zipfile.ZipFile(part) as zf:
+                total.update(service_profile(zf))
+    return dict(total)
 
 
 def service_profile(zf: zipfile.ZipFile) -> dict[date, int]:
