@@ -1,9 +1,10 @@
 # 15. Overview grid blocks are stored once per grid, and every indicator can paint from tiles
 
-- **Status:** Accepted — 2026-10-13. Lands in steps:
-  - the stored pyramid and its use by the dynamic route;
-  - indicator values on dynamic tiles (`?indicator=`);
-  - one paint path in the browser, with the feature-state join removed.
+- **Status:** Accepted — 2026-10-13. Landed in four steps:
+  - the stored pyramid and its use by the dynamic route (#671);
+  - indicator values on dynamic tiles, `?indicator=` (#682);
+  - one paint path in the browser, with the feature-state join removed (#688);
+  - a bake that keeps every block the dynamic route serves (decision 6).
 - **Deciders:** Rossano (owner)
 - **Supersedes:** ADR 0012 decision 2 (the feature-state join as the fallback for an unbaked metric).
 - **Related:**
@@ -42,9 +43,15 @@ Overview zooms were the obstacle. Below `PYRAMID_NATIVE_Z` a grid tile is drawn 
 4. **Overview tiles read the stored blocks** whenever the current grid's pyramid is stored, selecting them by their own geometry against the tile envelope.
 5. **Values ride dynamic tiles** (`?indicator=<result_set_id>`), named by the slug as on the baked archive. The browser therefore paints every grid indicator through one path, `["get", slug]`, and the feature-state join is removed, with its `format=arrays` and `/indicator-results/feature-ids` transport. A switch to tiles not yet on screen loads them into a second, invisible source and flips the two once every tile in view is in, so it never paints a blank frame. A result set asked for before its grid's pyramid exists answers 409; the map says "Not on the map yet" and asks again, backing off to a minute.
 
+6. **The bake keeps blocks smaller than a pixel.** tippecanoe folds such polygons into squares standing for their summed area by default, and drops a lone one; a city is a few pixels at low zooms, so the archive lost whole blocks there (one at each of z0, z1, z6 and z7 on Las Palmas, z5–z7 on Rome) that the dynamic route serves. Pyramid stages pass `--no-tiny-polygon-reduction`, and bake plan version 3 rebuilds each baked archive once, on its project's next run.
+
 ## Consequences
 
-- An overview tile costs a read of the blocks it shows, not a pass over the whole grid. Measured on a 10k-cell grid: 1–30 ms against 40–209 ms per tile. The 250k-cell numbers are recorded with the change.
+- An overview tile costs a read of the blocks it shows, not a pass over the whole grid. On a synthetic 250k-cell grid around Rome (`bench/bench_grid_tiles.py`, first reads, local Postgres under load):
+  - building the pyramid takes 16.9 s for 258,654 blocks (about 22 s on DuckDB);
+  - a geometry-only overview tile takes 24–107 ms at p95, against 241–4,962 ms when its blocks are built per request;
+  - an indicator tile takes at most 204 ms at p95 over z4–11 and 48 ms over z12–14, against the server tile budget of 300 ms and 150 ms (`26_FRONTEND_PERFORMANCE.md`). DuckDB: 199 ms and 98 ms.
+- The values are the bake's: the contract tests decode both engines' indicator tiles and match the bake's overview export at every zoom.
 - A data-preparation run takes longer by the build, which is seconds on a city and a minute or so at the loader's 250k-cell ceiling. On DuckDB the build's statements serialise with concurrent indicator writes, as the geometry tile exports already do.
 - Two more partitioned, row-level-secured tables per project. They are derived, never migrated between editions, and dropped with the project.
 - The 24-indicator bake cap becomes a performance choice rather than a correctness limit: an indicator past it paints from dynamic tiles.

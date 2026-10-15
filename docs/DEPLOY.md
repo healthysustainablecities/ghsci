@@ -40,8 +40,9 @@ the whole test suite builds the app.
   Without it, or below the 6 GiB memory admission floor, applies remain correct
   through the slower pyosmium fallback.
 - Tippecanoe 2.x (`tippecanoe` on PATH) for build-once PMTiles. If it is absent,
-  applies remain correct but log a warning and maps use the slower dynamic-MVT
-  fallback.
+  applies remain correct but log a warning, and maps read every tile from the
+  dynamic route: grid overview tiles from the stored block pyramid, indicator
+  values with `?indicator=`.
 - `cp .env.example .env` and edit (storage paths, geocoding User-Agent).
 
 ## Dev inner loop (fast iteration)
@@ -1035,9 +1036,16 @@ every row retained. Until the system-principal design lands (architecture v2
 - **PostgreSQL 15 or newer.** Not a preference: migration 0002 creates a
   `NULLS NOT DISTINCT` unique index, which does not parse on 14. A 14 cluster
   fails on first bootstrap, not at some later moment.
-- **PostGIS 3.x, already created.** `CREATE EXTENSION postgis` needs
-  privileges the application role should not have, so it is the operator's
-  one-time act, not a migration's:
+- **PostGIS 3.4 or newer, built against GEOS 3.8 or newer, already
+  created.** The grid's overview blocks dissolve with `ST_CoverageUnion`
+  (PostGIS 3.4, GEOS 3.8): on an older PostGIS the function does not exist and
+  every overview tile and block-pyramid build fails. Nothing uses
+  `ST_CoverageSimplify`, which would need GEOS 3.12; production runs PostGIS
+  3.6 on GEOS 3.10. Check with
+  `SELECT postgis_full_version();`.
+
+  `CREATE EXTENSION postgis` needs privileges the application role should not
+  have, so it is the operator's one-time act, not a migration's:
 
   ```bash
   sudo -u postgres psql -d ghsci -c "CREATE EXTENSION IF NOT EXISTS postgis"

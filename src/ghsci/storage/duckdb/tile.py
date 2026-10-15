@@ -643,8 +643,8 @@ class DuckdbTileReader:
     #: Ceiling on how many indicator columns get baked into one layer.
     #: Measured on London: 13 columns produced a 473 KB worst tile against the
     #: 500 KB budget, so there is not much headroom left above this. Exceeding
-    #: it is logged, never silent — a metric missing from the tiles would fall
-    #: back to feature-state and reintroduce the stall it exists to avoid.
+    #: it is logged, never silent; a metric left out paints from the dynamic
+    #: route (`?indicator=`, ADR 0015) instead.
     MAX_BAKED_INDICATORS = 24
 
     def baked_result_set_ids(self, slugs: tuple[str, ...]) -> dict[str, list[str]]:
@@ -684,7 +684,7 @@ class DuckdbTileReader:
         if len(slugs) > self.MAX_BAKED_INDICATORS:
             _log.warning(
                 "layer %s has %d bakeable indicators; baking the first %d "
-                "(the rest keep the feature-state path)",
+                "(the rest paint from dynamic tiles)",
                 type_slug,
                 len(slugs),
                 self.MAX_BAKED_INDICATORS,
@@ -967,10 +967,9 @@ class DuckdbTileReader:
     ) -> None:
         # Overview aggregation: group members by the Web-Mercator block their
         # centroid falls in, union the geometry (coverage-exact), keep one
-        # member's identity (a REAL feature id — the client's feature-state
-        # value join and hover must keep resolving), and average the
-        # observation so it stays on the native per-feature scale that the
-        # manifest's global percentiles were computed from.
+        # member's identity (a REAL feature id — hover must keep resolving),
+        # and average the observation so it stays on the native per-feature
+        # scale that the manifest's global percentiles were computed from.
         p = self._layer_projection(
             type_slug, include_observation, include_indicators, indicator_scope
         )

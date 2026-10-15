@@ -288,6 +288,7 @@ Cache-Control directives per endpoint class:
 | Run / task state after terminal status | `private, max-age=86400, immutable` (24 h, immutable once succeeded/failed/cancelled) |
 | Indicator results | `private, max-age=86400, must-revalidate` |
 | File-asset downloads | `private, max-age=2592000, immutable` (30 d, content-addressed so immutable) |
+| Map tiles and archives addressed by the current generation (`?v=`) | `private, max-age=31536000, immutable` (the URL names the bytes) |
 | SSE streams (`/events`) | `no-store` (real-time; no caching meaningful) |
 | Health / ready | `no-cache` |
 
@@ -744,7 +745,7 @@ The ingest/indicator-split trigger and the per-feature result surface are routed
 | `GET` | `/api/v1/projects/{id}/city-summary` | `18_FRONTEND_ARCHITECTURE.md` (the Overview's city summary: every published region result at the analysis region, with the 25-city reference `13_REPORTS.md` draws it against) |
 | `GET` | `/api/v1/projects/{id}/city-card` | `13_REPORTS.md` (the city summary's headline figures and the study area's outline as a one-page card; `?format=png\|pdf`; 404 before any whole-city result) |
 | `DELETE` | `/api/v1/projects/{id}/indicator-results` | `10_INDICATOR_EXECUTION.md` (drop every result set for the project). **`DELETE` only — there is no `GET` on this path.** To enumerate result sets, read `GET /api/v1/projects/{id}/indicators`: each entry carries the slug's `result_set_id`. |
-| `GET` | `/api/v1/projects/{id}/indicator-results/{result_set_id}/values` | `10_INDICATOR_EXECUTION.md` (per-feature numeric values; powers the choropleth + distribution) |
+| `GET` | `/api/v1/projects/{id}/indicator-results/{result_set_id}/values` | `10_INDICATOR_EXECUTION.md` (per-feature numeric values as JSON; `?format=summary` is the bounded 101-quantile distribution that classes the results map and draws its legend — the map's values ride its tiles) |
 | `GET` | `/api/v1/projects/{id}/indicator-results/{result_set_id}/export` | `10_INDICATOR_EXECUTION.md` (download a result_set as CSV or GeoJSON; `?format=csv\|geojson`) |
 
 ### Map layers + tiles (**live**)
@@ -756,7 +757,27 @@ Project-scoped layer manifest, GeoJSON, and MVT tiles (`routes/layers.py`).
 | `GET` | `/api/v1/projects/{id}/layers` | `18_FRONTEND_ARCHITECTURE.md` (layer manifest + data-state/freshness) |
 | `GET` | `/api/v1/projects/{id}/layers/{type_slug}/geojson` | `18_FRONTEND_ARCHITECTURE.md` (one layer as GeoJSON; optional choropleth attribute) |
 | `GET` | `/api/v1/projects/{id}/layers/{type_slug}/export` | `18_FRONTEND_ARCHITECTURE.md` (one input layer whole, as a GeoJSON attachment; the Analysis Download tool) |
-| `GET` | `/api/v1/projects/{id}/tiles/{type_slug}/{z}/{x}/{y}.mvt` | `18_FRONTEND_ARCHITECTURE.md` (Mapbox Vector Tiles for the layer) |
+| `GET` | `/api/v1/projects/{id}/tiles/{type_slug}/{z}/{x}/{y}.mvt` | `18_FRONTEND_ARCHITECTURE.md` (Mapbox Vector Tiles for the layer, made on request; contract below) |
+
+**Dynamic vector tiles.** A layer whose PMTiles archive exists is read from the archive (`/tile-archives/…`); this route makes the tile on request, from the current tables. Below `PYRAMID_NATIVE_Z` (12) a grid tile is overview blocks, read from the grid's stored block pyramid ([ADR 0015](../adr/0015-grid-block-pyramid-and-indicator-tiles.md)).
+
+| Query | Meaning |
+|---|---|
+| `v` | The map generation the manifest names. With it the tile is immutable and cached server-side; without it the tile revalidates within a minute. |
+| `indicator` | `grid_cell` only, baseline only. A result set whose values the tile carries as an attribute named by its slug, the name the baked archive uses, so baked and dynamic tiles paint through one expression. The values are the bake's: in-scope cells with status `ok`; an overview block carries its members' plain mean, or population-weighted mean for a `weighted_mean` indicator. |
+| `scenario_id` | A scenario overlay; never cached. |
+
+| Status | When |
+|---|---|
+| `200` / `204` | The tile, or no features in it. |
+| `404 not_found` | Unknown layer or result set, or a `v` this project never built. |
+| `409 grid_pyramid_unavailable` | `indicator` asked before the grid's block pyramid is stored (a run is still building it, or the project predates it). The map shows "Not on the map yet" and asks again. |
+| `409 pipeline_running` | A run holds the project database. |
+| `410 superseded_generation` | `v` names a generation this project built but no longer serves; re-read the manifest. |
+| `422 indicator_tile_invalid` | `indicator` on a layer other than `grid_cell`, with `scenario_id`, or naming a result set that is not a succeeded `grid_cell` set. |
+| `503 tile_read_timeout` | The read exceeded `storage.pool.tile_statement_timeout_s`; carries `Retry-After`. Never cached. |
+
+A tile addressed by the current `v` is `Cache-Control: private, max-age=31536000, immutable`. The server's tile cache keys on the generation, the tile and the result set: a result set's values never change, so its id makes the key exact. Errors are never cached. Each tile response carries `Server-Timing`: `db;dur=…` for a read, `cache;desc="hit"` for a cached tile.
 
 ### Indicator catalog browse — **planned (not yet routed)**
 

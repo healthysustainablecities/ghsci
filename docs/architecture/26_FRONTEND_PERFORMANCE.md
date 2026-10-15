@@ -220,6 +220,34 @@ a run on a machine with a GPU.
 
 It is not a release gate: the runner's timings vary with the production load it shares.
 
+## Server tile budget
+
+A dynamic tile is a first read when the server's tile cache misses, and the map waits
+for every tile in view before a metric switch commits. So the budget is on first reads,
+at p95 per zoom, on a grid at the loader's 250,000-cell ceiling:
+
+- native zooms (z ≥ `PYRAMID_NATIVE_Z`, 12): ≤ 150 ms;
+- overview zooms (z < 12): ≤ 300 ms.
+
+`bench/bench_grid_tiles.py` measures it on a synthetic grid around Rome, on both engines
+(`BENCH_ENGINES`), and exits non-zero when a zoom misses. It runs by hand before a
+change to tile SQL or the block pyramid; its timings depend on the machine, so it is not
+a CI step. Measured 2026-10-13 on a loaded laptop: indicator tiles at most 204 ms
+(overview) and 48 ms (native) on Postgres, 199 ms and 98 ms on DuckDB.
+
+What keeps it in CI is the plan shape, which a regression changes before it changes a
+timing:
+
+- `tests/integration/test_postgres_tile_plans.py`: an overview indicator tile is a hash
+  join, never a nested loop that probes a value per member, and repeated reads leave no
+  generic prepared plan behind;
+- `tests/contract/duckdb/test_indicator_tile_plan.py`: the DuckDB twin is a hash join,
+  never a blockwise nested-loop join.
+
+A read past `storage.pool.tile_statement_timeout_s` (15 s) is cancelled and answers
+`503` with `Retry-After`, so a pathological tile costs a hole in the map, not a pool
+connection.
+
 ## Correctness gate
 
 Performance never overrides analytical correctness. Result values, feature IDs,

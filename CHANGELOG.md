@@ -10,6 +10,15 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
+- The results map paints every indicator on the grid as soon as it is published, at every zoom: an indicator its tile
+  archive does not carry (computed mid-run, after a failed tile build, past the 24-indicator archive cap, or from an
+  older archive after a rerun) is drawn from tiles made on request, with exactly the archive's values. "Not on the map
+  yet" shows only while a run is still building the grid's overview blocks, and the map asks again on its own; "Zoom in
+  to see this indicator" is gone. Switching indicators never blanks the map, and overview tiles on a large grid are
+  read from blocks stored once per grid (hundreds of milliseconds instead of seconds). The tile archive now keeps the
+  few overview blocks too small to see, which it used to drop, so each project's archive is rebuilt once on its next
+  run. A slow tile read stops after 15 s instead of holding a connection. The server needs PostGIS 3.4 or newer.
+
 - Settings › Public transport is rebuilt.
   - It lists the timetables for the study area at once, ranked by how much of the area each covers. Every row fills in as it is checked: modes, stops in the area, dates, size.
   - Expired timetables are grouped, national ones are folded, and two copies of one network are labelled as such.

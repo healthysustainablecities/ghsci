@@ -35,8 +35,7 @@ by REPRESENTATION — never by silently deleting analytical rows — where they
 don't. Analytical readouts (choropleth values, stats, KPIs) always come from
 the values API and ``choropleth_stats``, never from tile contents, so tile
 degradation is visual-only. Every feature an archive DOES contain carries its
-real ``id`` property: the client's feature-state value join and hover resolve
-identically at every zoom.
+real ``id`` property, so hover resolves identically at every zoom.
 
 ``pyramid`` — polygon grids. An unbounded grid cannot be fixed by tippecanoe
 flags alone: coalescing merges features but keeps their vertices (measured on
@@ -268,6 +267,13 @@ def _tippecanoe_command(
                 "--no-feature-limit",
                 "--no-tile-size-limit",
                 "--drop-rate=1",
+                # By default tippecanoe folds polygons smaller than a pixel into
+                # squares standing for their summed area, and a lone one is
+                # dropped. A city is a few pixels at low zooms, so that deleted
+                # a whole block: one per zoom at z0, z1, z6, z7 on Las Palmas,
+                # at z5-z7 on Rome. The dynamic route serves every block, and
+                # the archive must agree with it.
+                "--no-tiny-polygon-reduction",
                 "--detect-shared-borders",
             ]
         )
@@ -320,7 +326,8 @@ def layer_log_extra(
 #: encoding), or what a baked value means, in a way that must invalidate
 #: existing baked archives even though their input result sets are unchanged.
 #: 2: baked values stop at the reporting scope.
-_BAKE_PLAN_VERSION = 2
+#: 3: overview blocks smaller than a pixel stay in the archive.
+_BAKE_PLAN_VERSION = 3
 
 
 def _bake_inputs(

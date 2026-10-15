@@ -9,8 +9,7 @@ archive that renders beautifully and no longer sums to the region's population.
 The contract (see ``FeaturePolicy``): tiles are complete wherever they fit the
 budget; over-budget tiles degrade by representation (aggregate blocks for the
 grid pyramid, densest-first thinning for points) and every emitted feature
-keeps its real ``id`` property so the client's feature-state join and hover
-resolve at every zoom.
+keeps its real ``id`` property so hover resolves at every zoom.
 """
 
 from __future__ import annotations
@@ -78,6 +77,9 @@ def test_grid_cells_build_as_a_pyramid_with_no_stage_losses() -> None:
     command = _command(spec, zoom_range=(7, 7))
     assert not [flag for flag in _DROP_FLAGS if flag in command]
     assert [flag for flag in _NO_LOSS_FLAGS if flag not in command] == []
+    # A block smaller than a pixel is still a block: the dynamic route serves
+    # it, so the archive must carry it rather than fold it into a square.
+    assert "--no-tiny-polygon-reduction" in command
     # Shared cell borders must simplify consistently or seams flicker.
     assert "--detect-shared-borders" in command
     # The budget is met by aggregation at export, never by a byte ceiling.
