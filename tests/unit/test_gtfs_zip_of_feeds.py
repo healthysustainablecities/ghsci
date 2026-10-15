@@ -8,6 +8,7 @@ import io
 import json
 import zipfile
 from pathlib import Path
+from typing import Any
 from uuid import uuid4
 
 import httpx
@@ -145,6 +146,41 @@ def test_a_zip_of_feeds_too_large_in_all_is_refused(
     monkeypatch.setattr(_gtfs_fetch, "_MAX_FEED_DOWNLOAD_BYTES", 1000)
     with (
         pytest.raises(GtfsFeedRefused),
+        gtfs_parts(_zip_of_feeds(tmp_path / "ptv.zip")),
+    ):
+        pass
+
+
+def test_a_bad_outer_zip_is_refused_before_anything_is_extracted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The loader reads a fetched feed through gtfs_parts: the outer zip gets the
+    same size and ratio check as any feed, before one inner zip is written."""
+    from ghsci.loaders.builtins import _gtfs_fetch
+
+    path = tmp_path / "bomb.zip"
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("2/google_transit.zip", b"\0" * 4 * 2**20)  # ~1000x
+    extracted: list[Any] = []
+    monkeypatch.setattr(
+        _gtfs_fetch.shutil, "copyfileobj", lambda *a, **k: extracted.append(a)
+    )
+    with pytest.raises(GtfsFeedRefused), gtfs_parts(path):
+        pass
+    assert extracted == []
+
+
+def test_the_feeds_inside_unpack_to_no_more_than_one_feed_may(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ghsci.loaders.builtins import _gtfs_fetch
+
+    with zipfile.ZipFile(FEED) as zf:
+        one = sum(m.file_size for m in zf.infolist())
+    # Each feed alone is within the limit; the two together are not.
+    monkeypatch.setattr(_gtfs_fetch, "_MAX_FEED_UNZIPPED_BYTES", int(1.5 * one))
+    with (
+        pytest.raises(GtfsFeedRefused, match="in all"),
         gtfs_parts(_zip_of_feeds(tmp_path / "ptv.zip")),
     ):
         pass

@@ -596,7 +596,10 @@ def is_zip_of_feeds(members: list[ZipInfo]) -> bool:
 def gtfs_parts(path: Path) -> Iterator[list[Path]]:
     """The GTFS feeds in ``path``: itself, or, for a zip of feeds, each inner zip
     that holds a ``stops.txt``, extracted (and checked like any feed) to a
-    temporary directory that lasts as long as the block."""
+    temporary directory that lasts as long as the block. The outer zip is checked
+    before anything is extracted, and the feeds inside unpack to no more in all
+    than one feed may."""
+    check_feed_zip(path)
     with ZipFile(path) as zf:
         members = zf.infolist()
         if not is_zip_of_feeds(members):
@@ -604,6 +607,7 @@ def gtfs_parts(path: Path) -> Iterator[list[Path]]:
             return
         with tempfile.TemporaryDirectory(prefix="ghsci-gtfs-parts-") as tmp:
             parts: list[Path] = []
+            unzipped = 0
             inner = [m for m in members if m.filename.lower().endswith(".zip")]
             if sum(m.file_size for m in inner) > _MAX_FEED_DOWNLOAD_BYTES:
                 raise GtfsFeedRefused(
@@ -621,4 +625,10 @@ def gtfs_parts(path: Path) -> Iterator[list[Path]]:
                         for m in feed.infolist()
                     ):
                         parts.append(part)
+                        unzipped += sum(m.file_size for m in feed.infolist())
+                if unzipped > _MAX_FEED_UNZIPPED_BYTES:
+                    raise GtfsFeedRefused(
+                        "The timetables in this GTFS file unpack to more than "
+                        f"{_MAX_FEED_UNZIPPED_BYTES // 2**30} GB in all."
+                    )
             yield parts
