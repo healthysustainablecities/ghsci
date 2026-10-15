@@ -168,25 +168,25 @@ class GtfsCandidates(BaseModel):
 
     area_bbox: tuple[float, float, float, float]
     feeds: list[Candidate]
-    """Feeds whose catalogue box touches the study area (or, with no box, in its
-    country), current before expired, best coverage first."""
+    """Feeds whose catalogue box intersects the study area, current before
+    expired, best coverage first; the page lists each once its check finds stops
+    in the area. With a search, the matches anywhere."""
     wide: list[Candidate]
-    """National and international feeds: a box far larger than the area."""
+    """National and international feeds (a box far larger than the area) and
+    feeds with a broken box: checked only on demand."""
 
 
 async def _study_area(
     project_id: UUID, request: Request, repo: Any, gate: Any
-) -> tuple[BaseGeometry, str | None]:
-    """The draft's study area (buffered, as the loader reads it) and country."""
+) -> BaseGeometry:
+    """The draft's study area, buffered as the loader reads it."""
     draft = await gate.run(
         lambda: repo.get_draft(ProjectId(project_id)), label="gtfs:draft"
     )
     return await _area_of(draft, request)
 
 
-async def _area_of(
-    draft: dict[str, Any] | None, request: Request
-) -> tuple[BaseGeometry, str | None]:
+async def _area_of(draft: dict[str, Any] | None, request: Request) -> BaseGeometry:
     region = (draft or {}).get("region")
     if not region:
         raise GtfsNoStudyArea()
@@ -205,10 +205,7 @@ async def _area_of(
     geometry = summary.buffer_geojson or summary.geometry_geojson
     if geometry is None:
         raise GtfsNoStudyArea()
-    country = ((draft or {}).get("country") or {}).get("code") or region.get(
-        "country_code"
-    )
-    return shape(geometry.get("geometry", geometry)), country
+    return shape(geometry.get("geometry", geometry))
 
 
 @project_router.get("/{project_id}/gtfs/candidates", response_model=GtfsCandidates)
@@ -220,14 +217,14 @@ async def gtfs_candidates(
     q: str | None = Query(default=None, max_length=100),
 ) -> Any:
     """Catalogue feeds for the study area, ranked; no feed is downloaded."""
-    area, country = await _study_area(project_id, request, repo, gate)
+    area = await _study_area(project_id, request, repo, gate)
     try:
         rows = await run_in_threadpool(
             _gtfs_fetch.catalogue_rows, cache_dir=_gtfs_cache_dir(request)
         )
     except (RuntimeError, httpx.HTTPError) as exc:
         raise GtfsCatalogueUnavailable() from exc
-    feeds, wide = _gtfs_fetch.rank_candidates(rows, area.bounds, country, q)
+    feeds, wide = _gtfs_fetch.rank_candidates(rows, area, q)
     return GtfsCandidates(area_bbox=area.bounds, feeds=feeds, wide=wide).model_dump(
         mode="json"
     )
@@ -246,7 +243,7 @@ async def gtfs_feed_check(
 ) -> Any:
     """One feed's facts for the study area, read with range requests."""
     _count_check(request)
-    area, _country = await _study_area(project_id, request, repo, gate)
+    area = await _study_area(project_id, request, repo, gate)
     try:
         url = await run_in_threadpool(
             _gtfs_fetch.download_url_for,
@@ -371,7 +368,7 @@ async def _project(
         lambda: repo.get_draft(ProjectId(project_id)), label="gtfs:project"
     )
     draft: dict[str, Any] = dict(stored or {})
-    area, _country = await _area_of(draft, request)
+    area = await _area_of(draft, request)
     entries = [_entry_params(e) for e in (draft.get("sources") or {}).get("gtfs") or []]
     first = entries[0] if entries else {}
     policy = resolve_methodology(
