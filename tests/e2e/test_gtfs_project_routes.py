@@ -860,6 +860,32 @@ def test_a_feed_whose_server_sends_it_whole_is_checked_on_add(
     assert resp.json()["code"] == "gtfs_checked_on_add"
 
 
+def test_a_cached_check_is_of_the_copy_that_was_asked_for(
+    client: TestClient, downloads: list[Any]
+) -> None:
+    """Review item j: the latest copy and the same bytes pinned as a dataset share
+    a cached full check; the dataset id it carries must be the one asked for."""
+    pid = _project(
+        client, region={"kind": "bounds", "bbox": LAS_PALMAS}, target_year=2023
+    )
+    url = f"/api/v1/projects/{pid}/gtfs/downloads"
+    pinned = {
+        "provider": "mobilitydatabase",
+        "feed_id": "mdb-2783",
+        "dataset_id": "mdb-2783-202301010000",
+    }
+    first = _poll(client, pid, client.post(url, json=pinned).json()["id"])
+    latest = _poll(
+        client,
+        pid,
+        client.post(
+            url, json={"provider": "mobilitydatabase", "feed_id": "mdb-2783"}
+        ).json()["id"],
+    )
+    assert first["feed"]["dataset_id"] == "mdb-2783-202301010000"
+    assert latest["feed"]["dataset_id"] is None
+
+
 def test_every_timetable_of_a_days_request_shares_one_deadline(
     client: TestClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
