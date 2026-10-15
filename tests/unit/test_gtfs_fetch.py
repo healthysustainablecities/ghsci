@@ -24,8 +24,8 @@ from ghsci.loaders.builtins._gtfs_fetch import (
     GtfsApiKeyMissing,
     GtfsFeedRefused,
     GtfsFetchSpec,
+    catalogue_rows,
     check_feed_zip,
-    discover_feeds,
     fetch_feed,
 )
 
@@ -67,27 +67,6 @@ _CSV = "\n".join(
         "old,gtfs,inactive,Old Feed,Old,X,X,GB,https://x/old.zip,,,51.3,51.7,-0.5,0.3",
     ]
 )
-
-_QUERY_BBOX = (-0.5, 51.4, 0.1, 51.6)  # w, s, e, n
-
-
-def _csv_transport() -> httpx.MockTransport:
-    def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, text=_CSV)
-
-    return httpx.MockTransport(handler)
-
-
-def test_discover_mobilitydb_filters_by_bbox_and_status() -> None:
-    feeds = discover_feeds(_QUERY_BBOX, transport=_csv_transport())
-    ids = {f.id for f in feeds}
-    assert ids == {"tfl"}  # JP is out of bbox, old is inactive
-    tfl = feeds[0]
-    assert tfl.provider == "mobilitydatabase"
-    assert tfl.name == "TfL"
-    assert tfl.download_url == "https://x/tfl/latest.zip"  # prefers urls.latest
-    assert tfl.license == "CC-BY-4.0"
-    assert tfl.bbox == (-0.5, 51.3, 0.3, 51.7)
 
 
 def _feed_transport(
@@ -264,8 +243,7 @@ def test_mobilitydb_csv_cache_is_reused_within_its_ttl(tmp_path: Path) -> None:
     calls: list[int] = []
     transport = _counting_csv_transport(calls)
     for _ in range(3):
-        discover_feeds(
-            (-0.5, 51.3, 0.3, 51.7),
+        catalogue_rows(
             cache_dir=tmp_path,
             transport=transport,
         )
@@ -279,15 +257,14 @@ def test_mobilitydb_csv_cache_refreshes_once_stale(tmp_path: Path) -> None:
     invisible until someone deleted the file by hand."""
     calls: list[int] = []
     transport = _counting_csv_transport(calls)
-    bbox = (-0.5, 51.3, 0.3, 51.7)
-    discover_feeds(bbox, cache_dir=tmp_path, transport=transport)
+    catalogue_rows(cache_dir=tmp_path, transport=transport)
     assert len(calls) == 1
 
     cached = tmp_path / "mobilitydb_feeds_v2.csv"
     stale = time.time() - _MOBILITYDB_CSV_TTL_S - 1
     os.utime(cached, (stale, stale))
 
-    discover_feeds(bbox, cache_dir=tmp_path, transport=transport)
+    catalogue_rows(cache_dir=tmp_path, transport=transport)
     assert len(calls) == 2
 
 
@@ -296,8 +273,7 @@ def test_mobilitydb_csv_falls_back_to_a_stale_copy_when_upstream_is_down(
 ) -> None:
     """Serving yesterday's catalogue beats failing the search outright."""
     calls: list[int] = []
-    discover_feeds(
-        (-0.5, 51.3, 0.3, 51.7),
+    catalogue_rows(
         cache_dir=tmp_path,
         transport=_counting_csv_transport(calls),
     )
@@ -308,12 +284,8 @@ def test_mobilitydb_csv_falls_back_to_a_stale_copy_when_upstream_is_down(
     def failing(request: httpx.Request) -> httpx.Response:
         return httpx.Response(503)
 
-    feeds = discover_feeds(
-        (-0.5, 51.3, 0.3, 51.7),
-        cache_dir=tmp_path,
-        transport=httpx.MockTransport(failing),
-    )
-    assert [f.id for f in feeds] == ["tfl"]
+    rows = catalogue_rows(cache_dir=tmp_path, transport=httpx.MockTransport(failing))
+    assert "tfl" in {row["id"] for row in rows}
 
 
 def test_mobilitydb_csv_raises_when_upstream_is_down_and_nothing_is_cached(
@@ -323,8 +295,7 @@ def test_mobilitydb_csv_raises_when_upstream_is_down_and_nothing_is_cached(
         return httpx.Response(503)
 
     with pytest.raises(RuntimeError):
-        discover_feeds(
-            (-0.5, 51.3, 0.3, 51.7),
+        catalogue_rows(
             cache_dir=tmp_path,
             transport=httpx.MockTransport(failing),
         )

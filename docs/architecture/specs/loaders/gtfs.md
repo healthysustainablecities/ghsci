@@ -60,7 +60,7 @@ there is deliberately no frequency-threshold vocabulary in it (see the
 | `fetch_cache_catalog_path` | `str \| None` | `None` | no | Resolver-injected shared Tier-1 artifact-catalog (SQLite) path: fetched feed zips land as leased, budgeted artifacts via `get_or_build_cached_at` (identity-addressed by provider + feed id + download URL — a feed re-published at the same URL serves from cache until a refresh; the URL is also recorded in the artifact's input manifest). `None` falls back to the plain filesystem primitive. |
 | `fetch_cache_enabled` | `bool` | `True` | no | Resolver-injected mirror of `DeploymentConfig.cache.enabled` for the fetch path, which runs before `LoaderContext` exists. |
 | `transitland_api_key` | `str \| None` | `None` | Transitland feeds only | Transitland API key, injected by the resolver from `DeploymentConfig.gtfs.transitland_api_key` only when a feed comes from Transitland. A credential: `_SECRET_PARAMS` (`loaders/_ingestion.py`) keeps it out of the reuse key and out of `ingestion_run.parameters_json`. Mobility Database feeds need none. |
-| `representative_date` | `str \| None` | `None` | one of ‡ | `YYYYMMDD` service day for the headway computation. When no stop in the study area is served on the analysed dates, the loader fails loud with `gtfs_no_stops_in_area` rather than emitting an empty layer. ‡ The days come from `representative_date`, `feed_dates`, or `auto_days_year`; at least one must be set. Still required when `date_range` is set: it stays the date the preflight liveness checks run against. (The direction-split probe is NOT single-date — it spans every analysis date.) |
+| `representative_date` | `str \| None` | `None` | one of ‡ | `YYYYMMDD` service day for the headway computation. When no stop in the study area is served on the analysed dates, the loader fails loud with `gtfs_no_stops_in_area` rather than emitting an empty layer. ‡ The days come from `representative_date`, `feed_dates`, or `auto_days_year`; at least one must be set. Set whenever `date_range` is: it is the date each stop record names, bound to the analysed days. (The direction-split probe is NOT single-date — it spans every analysis date.) |
 | `date_range` | `tuple[str, str] \| None` | `None` | — | Optional `(start, end)` `YYYYMMDD` window, **end-exclusive**. When set, the per-stop headway is the MEAN of the per-date headways across every **weekday** date in the window — the published GHSCI v0 temporal reduction (v0 `get_hlc_stop_frequency` enumerates Mon–Fri dates in `start_date_mmdd`…`end_date_mmdd` and averages per-date headways). `None` keeps the cheaper single-representative-day reduction. Governs WHICH DATES are reduced, not how one date's headway is derived, nor the across-direction reduction. |
 | `feed_dates` | `dict[str, FeedDates] \| None` | `None` | one of ‡ | Days of single feeds (`{representative_date, date_range}`), keyed by the feed's path in `feed_paths`, or `fetch:{provider}:{feed_id}` until `resolve_runtime_params` downloads it. The resolver writes it when the project's timetables state different days; the day pick writes it when the timetables share no week. A feed listed here ignores `representative_date` and `date_range`. |
 | `auto_days_year` | `int \| None` | `None` | one of ‡ | Pick the days of the feeds that have none from their calendars, around this year (see "Picking the days" below). The resolver sets it to the project's `target_year` when a GTFS entry states no days. |
@@ -78,15 +78,6 @@ unless it is exactly 8 digits (`gtfs-kit` consumes the no-separator
 `YYYYMMDD` shape). A `date_range` that is malformed, backwards, or contains no
 service day is rejected at param-validation time rather than averaging over an
 empty set.
-
-**The settings preflight enforces the same contract.** `GtfsPreflightRequest`
-carries `date_range` and `service_days` and resolves both through the same shared
-primitives the loader uses (`resolve_service_days`, `analysis_dates_in_range`), so it
-cannot green-light a config apply then rejects. Specifically it errors when
-`representative_date` falls outside the analysed service days, and when **no** analysis
-date has active service (a `date_range` outside the feed's calendar would otherwise
-emit zero `pt_stop` features silently). Its suggested dates are filtered to the analysed
-days, so it never offers a date the loader will refuse.
 
 **Picking the days** (`_gtfs_days.py`). Legacy GHSCI asks for the dates in the
 region configuration and recommends late spring outside school holidays: 5 April

@@ -4,6 +4,7 @@ import { FileSource, PMTiles } from 'pmtiles';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { components } from '#lib/api/schema.js';
+import { GTFS_CANDIDATES, GTFS_CHECKS, GTFS_DAYS, GTFS_DOWNLOAD_READY } from './gtfs-fixtures';
 
 export const FIXTURE_PROJECT_ID = '00000000-0000-4000-8000-000000000001';
 
@@ -757,6 +758,13 @@ export async function installArtifactFixture(
 				buffer_geojson: null
 			} satisfies components['schemas']['RegionSummary']);
 		}
+		if (path.endsWith('/gtfs/candidates')) return json(route, GTFS_CANDIDATES);
+		const gtfsCheck = /\/gtfs\/feeds\/mobilitydatabase\/([^/]+)$/.exec(path);
+		if (gtfsCheck && GTFS_CHECKS[gtfsCheck[1]]) return json(route, GTFS_CHECKS[gtfsCheck[1]]);
+		if (path.endsWith('/gtfs/days')) return json(route, GTFS_DAYS);
+		if (path.endsWith('/gtfs/downloads') && route.request().method() === 'POST')
+			return json(route, { id: 'd'.repeat(32) }, 202);
+		if (/\/gtfs\/downloads\/[0-9a-f]{32}$/.test(path)) return json(route, GTFS_DOWNLOAD_READY);
 		record.unhandled.push(`${route.request().method()} ${path}`);
 		return json(route, { detail: `Unhandled deterministic endpoint: ${path}` }, 501);
 	});

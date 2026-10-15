@@ -18,16 +18,18 @@
 
 	let {
 		value,
+		defaultLabel,
 		onchange
 	}: {
+		/** `undefined`: no timetable states hours, so the methodology's apply. */
 		value: TimeWindow | undefined;
-		onchange: (value: TimeWindow) => void;
+		/** The methodology's hours, offered first ("Weekdays 07:00–19:00 (default)"). */
+		defaultLabel: string;
+		onchange: (value: TimeWindow | undefined) => void;
 	} = $props();
 
-	// Labels for the buckets in `TCQSM_TIME_WINDOWS` (the single list `timeWindowIsValid`
-	// checks names against — keeping a second copy here is how a name ends up offered by
-	// the picker and rejected by validation). Each shows the hours it stands for, so a
-	// reader need not go look the name up.
+	// Labels for the buckets in `TCQSM_TIME_WINDOWS` (the names the backend accepts).
+	// Each shows the hours it stands for, so a reader need not go look the name up.
 	const LABELS: Record<(typeof TCQSM_TIME_WINDOWS)[number], string> = {
 		weekday_am_peak: m.gtfs_window_weekday_am_peak(),
 		weekday_midday: m.gtfs_window_weekday_midday(),
@@ -39,18 +41,20 @@
 	};
 
 	const CUSTOM = 'custom';
+	const DEFAULT = 'default';
 
 	// The buckets, then the escape hatch — one list so the picker cannot drift
 	// from `TCQSM_TIME_WINDOWS`.
-	const OPTIONS = [
+	const OPTIONS = $derived([
+		{ value: DEFAULT, label: defaultLabel },
 		...TCQSM_TIME_WINDOWS.map((preset) => ({ value: preset as string, label: LABELS[preset] })),
 		{ value: CUSTOM, label: m.gtfs_window_custom() }
-	];
+	]);
 
 	// `TimeWindow` is `string | {start,end}`, so `typeof value === 'object'` already narrows
 	// to the band — no cast, and no `!== null` guard for a null that isn't in the union.
 	const band = $derived(typeof value === 'object' ? value : null);
-	const selected = $derived(band ? CUSTOM : typeof value === 'string' ? value : 'weekday_am_peak');
+	const selected = $derived(band ? CUSTOM : typeof value === 'string' ? value : DEFAULT);
 
 	// How to write a band, with its times as code samples.
 	const BAND_SAMPLES = { format: 'HH:MM:SS', from: '22:00:00', to: '30:00:00' } as const;
@@ -61,20 +65,19 @@
 		// "Custom" never leaves the config in a half-built state.
 		// The select's options are exactly TCQSM_TIME_WINDOWS + CUSTOM, so the
 		// non-custom branch is a preset literal by construction.
-		onchange(id === CUSTOM ? { start: '07:00:00', end: '19:00:00' } : (id as TimeWindow));
+		if (id === DEFAULT) onchange(undefined);
+		else onchange(id === CUSTOM ? { start: '07:00:00', end: '19:00:00' } : (id as TimeWindow));
 	}
 
-	// COMMIT on blur/Enter (native `onchange`), not per keystroke (`oninput`).
-	// `onchange` here fans the value into every feed AND re-runs the GTFS preflight for
-	// each of them, so an `oninput` binding fired ~8 preflight POSTs per feed while the
-	// user typed "06:30:00" — most of them on half-built, invalid bands.
+	// COMMIT on blur/Enter (native `onchange`), not per keystroke (`oninput`): each
+	// change is saved to the draft and asks the server for the days again.
 	function setBand(part: 'start' | 'end', next: string): void {
 		onchange({ start: band?.start ?? '', end: band?.end ?? '', [part]: next });
 	}
 </script>
 
 <div class="space-y-2">
-	<Label for="gtfs-window">{m.gtfs_window()}</Label>
+	<Label for="gtfs-window">{m.gtfs_hours()}</Label>
 	<Select id="gtfs-window" value={selected} options={OPTIONS} onvalue={pick} />
 
 	{#if band}
@@ -98,7 +101,5 @@
 						>{BAND_SAMPLES[part.slot]}</code
 					>{/if}{/each}
 		</p>
-	{:else}
-		<p class="text-muted-foreground text-xs">{m.gtfs_window_hint()}</p>
 	{/if}
 </div>

@@ -220,6 +220,12 @@ def test_without_timetables_the_days_route_gives_the_default_hours(
             "days": ["monday", "tuesday", "wednesday", "thursday", "friday"],
             "is_default": True,
         },
+        "default_hours": {
+            "start": "07:00:00",
+            "end": "19:00:00",
+            "days": ["monday", "tuesday", "wednesday", "thursday", "friday"],
+            "is_default": True,
+        },
         "pick": None,
     }
 
@@ -443,3 +449,21 @@ def test_finished_downloads_are_forgotten_beyond_a_limit(
         _poll(client, pid, ids[-1])
     assert client.get(f"{url}/{ids[0]}").status_code == 404
     assert client.get(f"{url}/{ids[2]}").status_code == 200
+
+
+def test_the_default_hours_are_the_methods(client: TestClient) -> None:
+    """legacy_v4_16 measures legacy's 07:00-19:00; v1 has no default band, so the
+    loader's weekday morning peak applies."""
+    pid = _project(
+        client,
+        region={"kind": "bounds", "bbox": MILAN},
+        methodology="v1",
+    )
+    body = client.get(f"/api/v1/projects/{pid}/gtfs/days").json()
+    assert body["default_hours"] == {
+        "start": "07:00:00",
+        "end": "10:00:00",
+        "days": ["monday", "tuesday", "wednesday", "thursday", "friday"],
+        "is_default": True,
+    }
+    assert body["hours"] == body["default_hours"]

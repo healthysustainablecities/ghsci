@@ -190,11 +190,9 @@ def resolve_service_days(
     """The days a reduction actually counts: the explicit override if given, else the
     days the window implies.
 
-    **THE single source.** The loader (``GtfsLoaderParams``) and the settings preflight
-    (``GtfsPreflightRequest``) are different models over the same two values, and they
-    MUST agree — a preflight that computes the days differently green-lights a config
-    the loader then rejects, which is exactly the drift ``_gtfs_calendar`` exists to
-    prevent. Both call this."""
+    **THE single source.** The loader (``GtfsLoaderParams``) and the settings page's
+    days route both call this, so the days the page shows are the days the run
+    counts."""
     return service_days or time_window_to_days(time_window)
 
 

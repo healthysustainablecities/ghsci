@@ -172,8 +172,6 @@ ROUTE_POLICIES: Final[tuple[tuple[str, str, RoutePolicy], ...]] = (
     ("POST", "/api/v1/config/annotate", RoutePolicy.AUTHENTICATED),
     ("GET", "/api/v1/config/schema", RoutePolicy.AUTHENTICATED),
     ("POST", "/api/v1/config/validate", RoutePolicy.AUTHENTICATED),
-    ("POST", "/api/v1/gtfs/discover-verified", RoutePolicy.AUTHENTICATED),
-    ("POST", "/api/v1/gtfs/preflight", RoutePolicy.AUTHENTICATED),
     ("GET", "/api/v1/incidents/{incident_id}", RoutePolicy.INDIRECT_OWNER),
     ("GET", "/api/v1/projects", RoutePolicy.AUTHENTICATED),
     ("DELETE", "/api/v1/projects/{project_id}", RoutePolicy.PROJECT_WRITE),

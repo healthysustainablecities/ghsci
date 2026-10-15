@@ -62,7 +62,29 @@ test('Restore default settings puts every option back and keeps what describes t
 		open_space: { threshold: { enabled: true, value: 5 } },
 		access_scores: { scoring: 'soft_threshold' }
 	});
-	const sources = structuredClone($state.snapshot(cfg.sources));
+	const timetable = {
+		loader: 'gtfs_loader',
+		preset: null,
+		metadata: { title: 'ATM', attribution: 'ATM', license: 'Unknown', citations: ['ATM'] }
+	};
+	const fetch = { provider: 'mobilitydatabase', feed_id: 'mdb-2666' };
+	cfg.sources.gtfs = [
+		{
+			...timetable,
+			params: {
+				fetch,
+				time_window: 'saturday_daytime',
+				representative_date: '20260919',
+				date_range: ['20260914', '20260921'],
+				service_days: ['saturday']
+			}
+		}
+	];
+	// The timetable stays; its days and hours go back to picked and the method's.
+	const sources = {
+		...structuredClone($state.snapshot(cfg.sources)),
+		gtfs: [{ ...timetable, params: { fetch } }]
+	};
 	const screen = await render(GeneralSettingsPage);
 
 	await screen.getByRole('button', { name: 'Restore default settings' }).click();

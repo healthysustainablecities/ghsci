@@ -10,7 +10,13 @@ Add the line on the day the build ships, not later.
 
 ## Unreleased
 
-- Public transport (GTFS), behind the settings page that comes next:
+- Settings › Public transport is rebuilt.
+  - It lists the timetables for the study area at once, ranked by how much of the area each covers. Every row fills in as it is checked: modes, stops in the area, dates, size.
+  - Expired timetables are grouped, national ones are folded, and two copies of one network are labelled as such.
+  - Add downloads and checks a timetable in the background; a card shows the progress, then the stops the run will measure.
+  - The days read "picked from your timetables", and the days and hours can be set instead.
+  - A network the catalogue lacks can be uploaded.
+- Public transport (GTFS), behind that page:
   - Every feed download goes to the public internet only. The Transitland key is stored as a secret and scrubbed from stored runs.
   - Projects get a ranked list of timetables for their study area, each row checked with small reads of the zip.
   - The loader reads only the trips that serve the study area. Same results, much less memory on national feeds.

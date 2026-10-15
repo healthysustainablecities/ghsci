@@ -1,99 +1,162 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+
+const { get } = vi.hoisted(() => ({ get: vi.fn() }));
+vi.mock('#lib/api/client.js', () => ({ api: { GET: get } }));
 import {
-	defaultTimeWindow,
-	representativeDateIsAnalysed,
-	resolveServiceDays,
-	timeWindowIsValid
+	daysUntil,
+	fetchCheck,
+	formatPicked,
+	gtfsDate,
+	modeList,
+	modesOf,
+	sameNetworks,
+	weekOf,
+	type Candidate,
+	type QuickCheck
 } from './gtfs';
 
-// This mirrors the BACKEND validator (`TimeOfDayWindow` + `TCQSMTimeWindow`). Every case
-// below was run against the real Pydantic models; the verdicts must match exactly.
-//
-// A weaker check here is not cosmetic. It previously accepted all of the "rejected" rows,
-// so readiness reported "Configured.", the feed badge stayed green — and Apply 422'd.
-// That included the WRAPPED band (22:00 -> 06:00), i.e. the silent-null-headway bug the
-// backend validator exists to reject, still fully reachable through the UI.
-describe('timeWindowIsValid mirrors the backend', () => {
-	it('accepts what the backend accepts', () => {
-		expect(timeWindowIsValid(undefined)).toBe(true); // omitted -> backend default
-		expect(timeWindowIsValid('weekday_am_peak')).toBe(true);
-		expect(timeWindowIsValid('saturday_daytime')).toBe(true);
-		expect(timeWindowIsValid({ start: '06:30:00', end: '20:00:00' })).toBe(true);
-		// GTFS >24h notation: the ONLY correct way to cross midnight.
-		expect(timeWindowIsValid({ start: '22:00:00', end: '30:00:00' })).toBe(true);
-		expect(timeWindowIsValid({ start: '9:30:00', end: '19:00:00' })).toBe(true); // unpadded
-	});
+const row = (feed_id: string, operator: string) => ({ feed_id, operator }) as Candidate;
 
-	const rejected: Array<[unknown, string]> = [
-		[{ start: '22:00:00', end: '06:00:00' }, 'WRAPPED — gtfs-kit matches nothing'],
-		[{ start: '07:00:00', end: '07:00:00' }, 'zero-width'],
-		[{ start: '06:30', end: '19:00:00' }, 'HH:MM, not HH:MM:SS'],
-		[{ start: '06:3', end: '19:00:00' }, 'mid-typing, committed on blur'],
-		[{ start: '0730', end: '19:00:00' }, 'no colons'],
-		[{ start: '07:00:00.5', end: '19:00:00' }, 'fractional seconds'],
-		[{ start: '', end: '19:00:00' }, 'empty bound'],
-		[{ start: '07:00:00' }, 'half-built band'],
-		['weekday_brunch', 'not a TCQSM bucket'],
-		['', 'empty name']
-	];
-
-	it.each(rejected)('rejects what the backend rejects: %j (%s)', (value: unknown) => {
-		expect(timeWindowIsValid(value)).toBe(false);
-	});
-});
-
-// D4: readiness mirrored only ONE of the backend's three GTFS rules, so the sidebar said
-// "Configured." for configs Apply 422s on. These mirror `resolve_service_days` and the
-// `representative_date` cross-field validator. The backend stays authoritative.
-describe('service-day resolution mirrors the backend', () => {
-	it('reads the day out of a day-scoped TCQSM bucket', () => {
-		expect(resolveServiceDays('saturday_daytime', null)).toEqual(['saturday']);
-		expect(resolveServiceDays('sunday_daytime', null)).toEqual(['sunday']);
-		expect(resolveServiceDays('weekday_am_peak', null)).toContain('monday');
-		expect(resolveServiceDays('weekday_am_peak', null)).not.toContain('saturday');
-	});
-
-	it('defaults an explicit band to weekdays, and lets service_days override', () => {
-		const band = { start: '06:30:00', end: '20:00:00' };
-		expect(resolveServiceDays(band, null)).toEqual([
-			'monday',
-			'tuesday',
-			'wednesday',
-			'thursday',
-			'friday'
-		]);
-		expect(resolveServiceDays(band, ['sunday'])).toEqual(['sunday']);
-	});
-
-	it('rejects a representative_date the analysis does not cover', () => {
-		// 2023-04-19 is a Wednesday; 2023-04-22 is a Saturday.
-		expect(representativeDateIsAnalysed('20230419', 'weekday_am_peak', null)).toBe(true);
-		expect(representativeDateIsAnalysed('20230419', 'saturday_daytime', null)).toBe(false);
-		expect(representativeDateIsAnalysed('20230422', 'saturday_daytime', null)).toBe(true);
-		expect(representativeDateIsAnalysed('20230422', 'weekday_am_peak', null)).toBe(false);
-		// An explicit override wins, exactly as it does on the backend.
-		expect(representativeDateIsAnalysed('20230419', 'saturday_daytime', ['wednesday'])).toBe(true);
-	});
-});
-
-// Mirrors `MethodologyPolicy.gtfs_default_time_window`: legacy GHSCI measured 07:00-19:00,
-// every other methodology keeps the weekday AM peak.
-describe('defaultTimeWindow follows the methodology', () => {
-	it('is legacy GHSCI twelve hours under legacy_v4_16, the project default', () => {
-		expect(defaultTimeWindow('legacy_v4_16')).toEqual({ start: '07:00:00', end: '19:00:00' });
-		expect(defaultTimeWindow(undefined)).toEqual({ start: '07:00:00', end: '19:00:00' });
-	});
-
-	it('is the weekday AM peak under the other methodologies', () => {
-		expect(defaultTimeWindow('legacy_v0')).toBe('weekday_am_peak');
-		expect(defaultTimeWindow('v1')).toBe('weekday_am_peak');
-	});
-
-	it('is a window the backend accepts, covering Monday to Friday', () => {
-		for (const m of ['legacy_v4_16', 'legacy_v0', 'v1']) {
-			const window = defaultTimeWindow(m);
-			expect(timeWindowIsValid(window)).toBe(true);
-			expect(resolveServiceDays(window, null)).not.toContain('saturday');
+function check(crc: number | null, stops: [number, number][]): QuickCheck {
+	return {
+		stops_crc: crc,
+		stops: {
+			type: 'FeatureCollection',
+			features: stops.map((coordinates) => ({
+				type: 'Feature',
+				properties: {},
+				geometry: { type: 'Point', coordinates }
+			}))
 		}
+	} as unknown as QuickCheck;
+}
+
+describe('sameNetworks', () => {
+	it('names the earlier row for two copies of one stops.txt', () => {
+		const rows = [row('mdb-2783', 'Guaguas Municipales'), row('tld-767', 'City Council')];
+		const checks = new Map([
+			['mdb-2783', check(42, [[-15.41, 28.1]])],
+			['tld-767', check(42, [[0, 0]])]
+		]);
+		expect(sameNetworks(rows, checks)).toEqual(new Map([['tld-767', 'Guaguas Municipales']]));
+	});
+
+	it('names a feed whose stops in the area are mostly another one’s', () => {
+		const shared: [number, number][] = [
+			[-9.1, 38.7],
+			[-9.11, 38.71],
+			[-9.12, 38.72],
+			[-9.13, 38.73]
+		];
+		const rows = [row('carris', 'Carris Metropolitana'), row('tml', 'TML aggregate')];
+		const checks = new Map([
+			['carris', check(1, shared)],
+			// 4 of 5 at the same 4-decimal places: 80 %.
+			[
+				'tml',
+				check(2, [...shared.map(([x, y]) => [x + 0.00001, y] as [number, number]), [-9.5, 38.9]])
+			]
+		]);
+		expect(sameNetworks(rows, checks).get('tml')).toBe('Carris Metropolitana');
+	});
+
+	it('leaves different networks, and rows not checked yet, alone', () => {
+		const rows = [row('a', 'A'), row('b', 'B'), row('c', 'C')];
+		const checks = new Map([
+			[
+				'a',
+				check(1, [
+					[1, 1],
+					[2, 2]
+				])
+			],
+			[
+				'b',
+				check(2, [
+					[1, 1],
+					[3, 3]
+				])
+			]
+		]);
+		expect(sameNetworks(rows, checks).size).toBe(0);
+	});
+});
+
+describe('modes', () => {
+	it('names each mode once, metro first, extended codes by their hundred', () => {
+		expect(modesOf([3, 0, 1, 3])).toEqual(['metro', 'tram', 'bus']);
+		expect(modesOf([109, 700, 1000, 1300, 42])).toEqual(['rail', 'bus', 'ferry', 'cable', 'other']);
+		expect(modeList([3, 0, 1])).toBe('Metro, tram, bus');
+		expect(modeList([2, 3])).toBe('Rail, bus');
+	});
+});
+
+describe('dates', () => {
+	it('reads a GTFS date as a local calendar day', () => {
+		const d = gtfsDate('20261019');
+		expect([d.getFullYear(), d.getMonth(), d.getDate()]).toEqual([2026, 9, 19]);
+	});
+
+	it('counts the days left to the end of a timetable', () => {
+		const today = new Date(2026, 9, 13, 18, 30);
+		expect(daysUntil('20261019', today)).toBe(6);
+		expect(daysUntil('20261013', today)).toBe(0);
+		expect(daysUntil('20250331', today)).toBeLessThan(0);
+	});
+
+	it('shows a picked week as its analysed days, the range end being exclusive', () => {
+		const weekdays = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday'];
+		const week = { representative_date: '20260914', date_range: ['20260914', '20260921'] };
+		expect(formatPicked(week, weekdays)).toBe(
+			new Intl.DateTimeFormat('en', {
+				day: 'numeric',
+				month: 'short',
+				year: 'numeric'
+			}).formatRange(new Date(2026, 8, 14), new Date(2026, 8, 18))
+		);
+		const saturday = { representative_date: '20260919', date_range: ['20260914', '20260921'] };
+		expect(formatPicked(saturday, ['saturday'])).toBe(
+			new Date(2026, 8, 19).toLocaleDateString('en', {
+				day: 'numeric',
+				month: 'short',
+				year: 'numeric'
+			})
+		);
+	});
+});
+
+describe('weekOf', () => {
+	it('is the Monday-start week of the day, its first analysed day representative', () => {
+		const weekdays = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday'];
+		expect(weekOf('20260917', weekdays)).toEqual({
+			representative_date: '20260914',
+			date_range: ['20260914', '20260921']
+		});
+		expect(weekOf('20260920', ['saturday'])).toEqual({
+			representative_date: '20260919',
+			date_range: ['20260914', '20260921']
+		});
+		// Across a month and a year.
+		expect(weekOf('20270101', weekdays).date_range).toEqual(['20261228', '20270104']);
+	});
+});
+
+describe('fetchCheck', () => {
+	it('keeps at most four checks in flight, as the server allows', async () => {
+		const pending: (() => void)[] = [];
+		get.mockImplementation(
+			() =>
+				new Promise((resolve) =>
+					pending.push(() => resolve({ data: { size_bytes: 1 }, error: undefined }))
+				)
+		);
+		const all = Array.from({ length: 6 }, (_, i) => fetchCheck('p', `mdb-${i}`));
+		await vi.waitFor(() => expect(get).toHaveBeenCalledTimes(4));
+		pending.shift()?.();
+		await vi.waitFor(() => expect(get).toHaveBeenCalledTimes(5));
+		while (pending.length) pending.shift()?.();
+		await vi.waitFor(() => expect(get).toHaveBeenCalledTimes(6));
+		pending.shift()?.();
+		await Promise.all(all);
 	});
 });

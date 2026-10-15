@@ -1,15 +1,15 @@
-"""Discover + download GTFS feeds for an AOI from an aggregator.
+"""The GTFS catalogue, and downloading a feed from it.
 
-Used by ``GtfsLoader.resolve_runtime_params`` (Mode B) when a ``sources.gtfs``
-entry carries a ``fetch`` spec instead of an uploaded ``source_path``, and by the
-settings discovery endpoint. Providers:
+Used by ``GtfsLoader.resolve_runtime_params`` when a ``sources.gtfs`` entry
+carries a ``fetch`` spec instead of an uploaded ``source_path``, and by the
+settings page's list (``rank_candidates``). Providers:
 
 - **mobilitydatabase** (keyless) — the MobilityData public feeds CSV
   (``files.mobilitydatabase.org/feeds_v2.csv``) lists every feed with its
-  bounding box + a MobilityData-hosted ``urls.latest`` zip. Discovery filters
-  rows whose bbox intersects the AOI; download pulls the catalogue row's URL
-  for the feed id (no auth).
-- **transitland** (API key, download only) — discovery no longer offers it (the
+  bounding box + a MobilityData-hosted ``urls.latest`` zip. The list ranks its
+  rows against the study area; download pulls the catalogue row's URL for the
+  feed id (no auth), or a pinned dataset's own copy.
+- **transitland** (API key, download only) — the list does not offer it (the
   catalogue above mirrors its feeds), but a project that already fetches one
   still downloads via ``/feeds/{onestop_id}/download_latest_feed_version``.
 
@@ -43,7 +43,6 @@ from ghsci.loaders._download import (
 )
 
 GtfsProvider = Literal["mobilitydatabase", "transitland"]
-GtfsCandidateMatchQuality = Literal["verified", "weak_metadata", "rejected"]
 
 _MOBILITYDB_FEEDS_CSV = "https://files.mobilitydatabase.org/feeds_v2.csv"
 _MOBILITYDB_DATASET = (
@@ -107,24 +106,6 @@ class GtfsFetchSpec(BaseModel):
         return data
 
 
-class GtfsFeedCandidate(BaseModel):
-    """One discovered feed, normalised across providers for the selector UI."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    id: str
-    provider: GtfsProvider
-    name: str
-    operator: str | None = None
-    location: str | None = None
-    bbox: Bbox | None = None
-    license: str | None = None
-    download_url: str | None = None
-    """Keyless direct download when the provider exposes one (MobilityData)."""
-    match_quality: GtfsCandidateMatchQuality | None = None
-    rejection_reason: str | None = None
-
-
 def _bbox_intersects(a: Bbox, b: Bbox) -> bool:
     aw, as_, ae, an = a
     bw, bs, be, bn = b
@@ -133,24 +114,6 @@ def _bbox_intersects(a: Bbox, b: Bbox) -> bool:
 
 def _safe_name(value: str) -> str:
     return re.sub(r"[^A-Za-z0-9_.-]", "_", value)[:120]
-
-
-# ---------------------------------------------------------------------------
-# Discovery (endpoint only — the loader downloads a pre-selected feed).
-# ---------------------------------------------------------------------------
-
-
-def discover_feeds(
-    bbox: Bbox,
-    *,
-    cache_dir: Path | None = None,
-    transport: Any = None,
-    timeout_s: float = 60.0,
-) -> list[GtfsFeedCandidate]:
-    """Mobility Database feeds whose coverage bbox intersects ``bbox``."""
-    return _discover_mobilitydb(
-        bbox, cache_dir=cache_dir, transport=transport, timeout_s=timeout_s
-    )
 
 
 def _read_text(
@@ -165,49 +128,9 @@ def _read_text(
     ) as resp:
         if resp.status_code != 200:
             raise RuntimeError(
-                f"GTFS discovery failed: HTTP {resp.status_code} for {url}"
+                f"GTFS catalogue read failed: HTTP {resp.status_code} for {url}"
             )
         return resp.read().decode(resp.encoding or "utf-8")
-
-
-def _discover_mobilitydb(
-    bbox: Bbox, *, cache_dir: Path | None, transport: Any, timeout_s: float
-) -> list[GtfsFeedCandidate]:
-    text = _mobilitydb_csv_text(
-        cache_dir=cache_dir, transport=transport, timeout_s=timeout_s
-    )
-    out: list[GtfsFeedCandidate] = []
-    for row in csv.DictReader(io.StringIO(text)):
-        if row.get("data_type") != "gtfs" or row.get("status") != "active":
-            continue
-        feed_bbox = _row_bbox(row)
-        if feed_bbox is None or not _bbox_intersects(bbox, feed_bbox):
-            continue
-        download = _row_url(row)
-        if not download:
-            continue
-        location = " · ".join(
-            p
-            for p in (
-                row.get("location.municipality"),
-                row.get("location.subdivision_name"),
-                row.get("location.country_code"),
-            )
-            if p
-        )
-        out.append(
-            GtfsFeedCandidate(
-                id=row["id"],
-                provider="mobilitydatabase",
-                name=(row.get("name") or row.get("provider") or row["id"]).strip(),
-                operator=(row.get("provider") or None),
-                location=location or None,
-                bbox=feed_bbox,
-                license=(row.get("urls.license") or None),
-                download_url=download,
-            )
-        )
-    return out
 
 
 def _mobilitydb_csv_text(
@@ -234,7 +157,7 @@ def _mobilitydb_csv_text(
         )
     except RuntimeError:
         # Stale beats nothing: a transient upstream failure should not take
-        # discovery down when a usable copy is already on disk.
+        # list down when a usable copy is already on disk.
         if cached.exists():
             return cached.read_text()
         raise

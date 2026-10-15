@@ -10,6 +10,7 @@
 		fit = undefined,
 		refit = true,
 		draw = null,
+		points = null,
 		class: className = ''
 	}: {
 		regionGeometry?: unknown;
@@ -20,6 +21,7 @@
 		fit?: unknown;
 		refit?: boolean;
 		draw?: unknown;
+		points?: { features: unknown[] } | null;
 		class?: string;
 	} = $props();
 </script>
@@ -31,5 +33,6 @@
 	data-fit={fit ? JSON.stringify(fit) : ''}
 	data-refit={refit}
 	data-draw={draw != null}
+	data-points={points?.features.length ?? ''}
 	class={className}
 ></div>
