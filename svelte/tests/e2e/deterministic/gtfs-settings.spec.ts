@@ -16,6 +16,10 @@ test('a timetable is found, added and ready, with its days picked', async ({ pag
 	await expect(list.getByText(/Metro, tram, bus · 3,235 stops in your area/)).toBeVisible();
 	await expect(list.getByText(/Rail, bus · 24 stops in your area/)).toBeVisible();
 	await expect(list.getByText('Ends in 6 days')).toBeVisible();
+	// The map has a height of its own: a min-height alone left the map inside it
+	// at 0 px, an empty box.
+	const map = page.getByRole('figure').getByTestId('map-curtain');
+	expect((await map.boundingBox())?.height ?? 0).toBeGreaterThan(200);
 	await expect(page.getByText('Expired. Useful for a study of an earlier year.')).toBeVisible();
 	await expectNoViolations(page, 'list checked');
 

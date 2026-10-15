@@ -201,7 +201,7 @@
 				loading={list.isPending}
 				interactive={false}
 				points={points ?? null}
-				class="min-h-[260px]"
+				class="h-[260px] min-h-0"
 			/>
 			{#if shownRow && points}
 				<figcaption class="text-muted-foreground text-xs">
