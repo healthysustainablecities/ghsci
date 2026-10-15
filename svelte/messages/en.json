@@ -298,6 +298,17 @@
 	],
 	"gtfs_timetables": "Timetables",
 	"gtfs_try_again": "Try again",
+	"gtfs_unchecked_group": [
+		{
+			"declarations": ["input count", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{count} more timetable crosses your area but can't be checked until added",
+				"countPlural=other": "{count} more timetables cross your area but can't be checked until added"
+			}
+		}
+	],
+	"gtfs_unchecked_timetables": "Timetables checked when added",
 	"gtfs_uploaded": "Uploaded file · {name}",
 	"gtfs_use_newer": "Use the newer copy",
 	"gtfs_use_own_days": "Use {span} for this timetable",
@@ -305,16 +316,7 @@
 	"gtfs_use_year_copy": "Use the {year} copy",
 	"gtfs_week_of": "A day in the week",
 	"gtfs_weekdays": "Weekdays",
-	"gtfs_wide_group": [
-		{
-			"declarations": ["input count", "local countPlural = count: plural"],
-			"selectors": ["countPlural"],
-			"match": {
-				"countPlural=one": "{count} national or international timetable also crosses your area",
-				"countPlural=other": "{count} national and international timetables also cross your area"
-			}
-		}
-	],
+	"gtfs_wide_none": "None of them has stops in your area.",
 	"gtfs_wide_timetables": "National and international timetables",
 	"gtfs_window_bad_time": "Write each time as HH:MM:SS, such as 07:30:00.",
 	"gtfs_window_band_hint": "{format}. Past midnight, keep counting: {from} to {to}.",
@@ -467,6 +469,7 @@
 	"maintenance_this_project": "this project",
 	"map_behavior_description": "Controls that affect how map geometry responds while you pan and zoom.",
 	"map_behavior_title": "Map behavior",
+	"map_loading": "Loading map…",
 	"map_not_yet": "Not on the map yet · it appears after the next update",
 	"map_reset_all": "Reset all",
 	"map_reset_description": "Restore palette, classification, layer colors, symbol sizes and opacity to defaults.",
@@ -766,6 +769,7 @@
 	"settings_threshold_keep": "Keep",
 	"settings_unit_people": "people",
 	"skip_to_main": "Skip to main content",
+	"spinner_loading": "Loading",
 	"step_general": "Project basics",
 	"step_general_desc": "Name, country, and target year.",
 	"step_osm": "OpenStreetMap source",

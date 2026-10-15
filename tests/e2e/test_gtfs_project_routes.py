@@ -669,7 +669,7 @@ def test_a_link_download_has_a_deadline(
     link = {"provider": "url", "feed_id": "link-1", "url": "https://f.example/g.zip"}
     download_id = client.post(f"/api/v1/projects/{pid}/gtfs/downloads", json=link)
     _poll(client, pid, download_id.json()["id"])
-    assert seen == [(routes._LINK_READ_TIMEOUT_S, routes._LINK_DEADLINE_S)]
+    assert seen == [(routes._READ_TIMEOUT_S, routes._LINK_DEADLINE_S)]
 
 
 @pytest.mark.parametrize(
@@ -858,6 +858,53 @@ def test_a_feed_whose_server_sends_it_whole_is_checked_on_add(
     resp = client.get(url)
     assert resp.status_code == 422
     assert resp.json()["code"] == "gtfs_checked_on_add"
+
+
+def test_every_timetable_of_a_days_request_shares_one_deadline(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The route answers in 10 s whatever the number of timetables: one deadline
+    for the request, not one per timetable."""
+    feed = _feed_zip(tmp_path / "atm.zip", "20260914", "20261019")
+    monkeypatch.setattr(
+        _gtfs_fetch, "download_url_for", lambda spec, **_: f"https://h/{spec.feed_id}"
+    )
+    deadlines: list[float] = []
+
+    def remote(url: str, **kwargs: Any) -> Any:
+        deadlines.append(kwargs["deadline"])
+        return feed.open("rb")
+
+    monkeypatch.setattr(routes, "RangeFile", remote)
+    pid = _milan_with(
+        client,
+        *(
+            {"fetch": {"provider": "mobilitydatabase", "feed_id": f"mdb-{i}"}}
+            for i in range(6)
+        ),
+    )
+    assert client.get(f"/api/v1/projects/{pid}/gtfs/days").status_code == 200
+    assert len(deadlines) == 6 and len(set(deadlines)) == 1
+
+
+def test_a_catalogue_download_has_a_deadline_too(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, downloads: list[Any]
+) -> None:
+    seen: list[Any] = []
+    real = _gtfs_fetch.fetch_feed
+
+    def fetch(spec: Any, *args: Any, **kwargs: Any) -> Path:
+        seen.append(kwargs.get("deadline_s"))
+        return real(spec, *args, **kwargs)
+
+    monkeypatch.setattr(_gtfs_fetch, "fetch_feed", fetch)
+    pid = _milan(client)
+    started = client.post(
+        f"/api/v1/projects/{pid}/gtfs/downloads",
+        json={"provider": "mobilitydatabase", "feed_id": "mdb-2666"},
+    )
+    _poll(client, pid, started.json()["id"])
+    assert seen == [routes._CATALOGUE_DEADLINE_S]
 
 
 # --- Hours and days that cannot be used (review of 2026-10-15, item 15) ----------
