@@ -155,6 +155,30 @@ def test_identical_reapply_keeps_every_row(backend_kind: str, tmp_path: Path) ->
         } == (before["edges"])
 
 
+def test_mixed_int_and_float_values_apply(backend_kind: str, tmp_path: Path) -> None:
+    """A rounded population grid emits ``int`` counts and ``0.0`` for a NoData
+    cell under ``nodata_policy="zero"`` (WorldPop): psycopg refused the mixed
+    list ("cannot dump lists of mixed types; got: float, int")."""
+    with open_backend(backend_kind, tmp_path / "mixed") as b:
+        backend = open_project(b).backend
+        ctx = _seed(backend)
+        values: list[Any] = [0.0, 1, 2, 0.0, 4]
+        backend.apply_curated_write_batch(
+            _batch(ctx, ingestion_run(backend), values=values)
+        )
+        before = _state(backend)
+
+        backend.apply_curated_write_batch(
+            _batch(ctx, ingestion_run(backend), values=[float(v) for v in values])
+        )
+
+        assert _state(backend) == before
+        stored = backend.observation.list_current_observations(
+            attribute_key="population_total", feature_type_slug="sample_point"
+        )
+        assert sorted(o.value_numeric for o in stored) == [0.0, 0.0, 1.0, 2.0, 4.0]
+
+
 def test_changed_value_reissues_only_that_observation(
     backend_kind: str, tmp_path: Path
 ) -> None:

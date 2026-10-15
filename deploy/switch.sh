@@ -322,16 +322,24 @@ describe_workers() {
   done
 }
 
-# Two independent signals, because neither alone is sufficient:
+# Three signals, because none alone is sufficient:
 #   1. the API's own lease count   — in-flight mutating requests
-#   2. the process table           — a worker outlives the request that started
-#      it, so a run in flight shows up here long after its lease is released
+#   2. the API's executing count   — phases it runs, including the report phase,
+#      which runs INSIDE the API and so has no process for (3) to find, and a
+#      phase whose worker has exited but whose output is still publishing
+#   3. the process table           — a worker outlives the request that started
+#      it, and survives the API being gone
 #
-# (An earlier version of this comment claimed a third signal, durable in-flight
-# run rows. No such check exists here — and a comment describing a gate that is
-# not in the code is worse than no comment, because the missing coverage reads
-# as covered.)
+# While the marker is up the API starts no new phase (the workflow engine
+# leaves it pending; the next process starts it), so a run between two phases
+# drains here instead of losing its next phase to the restart. Missing (2), a
+# deploy passed this gate in the gap between indicators and report and stopped
+# the API one second into the report.
+#
+# Zero is required on two polls in a row: a phase admitted just before the
+# marker went up is counted within a moment, not within the same instant.
 deadline=$(( $(date +%s) + DRAIN_TIMEOUT_S ))
+quiet_polls=0
 # An API that does not ANSWER is not the same as one that answers without
 # seeing the marker, and conflating them is how a failed start locks the box
 # out of every subsequent deploy — `switch.sh --rollback` included, since it
@@ -350,6 +358,8 @@ while :; do
     # would keep admitting work while we tear the tree out from under it.
     [ "$blocked" = "true" ] || die "API does not see the marker at $MARKER — is admission_marker_path configured?"
     leases="$(printf '%s' "$admission" | grep -oE '"shared_lease_count":[0-9]+' | cut -d: -f2)"
+    # Absent from an API older than the field: 0, the drain's view before it.
+    executing="$(printf '%s' "$admission" | grep -oE '"executing":[0-9]+' | cut -d: -f2 || true)"
   else
     # `curl -f` fails identically for "nothing is listening" and "the server
     # answered, and the answer was no". Those are opposite situations: the first
@@ -380,6 +390,7 @@ while :; do
       say "API is not answering — no in-flight requests to drain, continuing"
     fi
     leases=0
+    executing=0
   fi
   # Checked either way: a worker outlives the request that started it, so the
   # process table is the signal that survives the API being gone. Only the
@@ -387,18 +398,21 @@ while :; do
   # counting those held production deploys hostage to a test run.
   worker_pids="$(pgrep -u "$SERVICE_USER" -f 'ghsci\.orchestration\.worker' || true)"
   workers="$(printf '%s\n' "$worker_pids" | grep -c '[0-9]' || true)"
-  if [ "${leases:-1}" = "0" ] && [ "${workers:-0}" = "0" ]; then
-    break
+  if [ "${leases:-1}" = "0" ] && [ "${workers:-0}" = "0" ] && [ "${executing:-0}" = "0" ]; then
+    quiet_polls=$(( quiet_polls + 1 ))
+    [ "$quiet_polls" -lt 2 ] || break
+  else
+    quiet_polls=0
   fi
   [ "$(date +%s)" -lt "$deadline" ] || die "drain timed out after ${DRAIN_TIMEOUT_S}s
-   (leases=${leases:-?} workers=${workers:-?}). Still holding the drain:
+   (leases=${leases:-?} executing=${executing:-?} workers=${workers:-?}). Still holding the drain:
 $(describe_workers)
    A worker whose PARENT is 1 is an orphan: the API that spawned it is gone, so
    nothing will ever reap it and waiting longer cannot help — kill it by PID and
    re-run. A worker with a live parent and a short ELAPSED is a real run; give it
    room with GHSCI_DRAIN_TIMEOUT_S (deploy.sh <sha> --drain-timeout N on a
    manual redeploy), or cancel the run and re-run the deploy."
-  echo "    leases=${leases:-?} workers=${workers:-0} — waiting"
+  echo "    leases=${leases:-?} executing=${executing:-0} workers=${workers:-0} — waiting"
   sleep 3
 done
 say "drained"

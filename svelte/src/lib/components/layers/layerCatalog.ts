@@ -366,15 +366,19 @@ export function layerFilter(
 export function tileSourceUrls(
 	layer: LayerManifestEntry,
 	origin: string,
-	version: string | null
+	version: string | null,
+	/** A result set the archive does not carry: the dynamic route serves its
+	 *  values as a tile attribute named by its slug, the way the archive would. */
+	indicator: string | null = null
 ): string[] {
-	if (layer.pmtiles_url) return [`pmtiles://${origin}${layer.pmtiles_url}/{z}/{x}/{y}`];
-	if (layer.tile_url_template) {
-		return [
-			origin + layer.tile_url_template + (version ? `?v=${encodeURIComponent(version)}` : '')
-		];
-	}
-	return [];
+	if (layer.pmtiles_url && !indicator)
+		return [`pmtiles://${origin}${layer.pmtiles_url}/{z}/{x}/{y}`];
+	if (!layer.tile_url_template) return [];
+	const query = new URLSearchParams();
+	if (version) query.set('v', version);
+	if (indicator) query.set('indicator', indicator);
+	const search = String(query);
+	return [origin + layer.tile_url_template + (search ? `?${search}` : '')];
 }
 
 /** The zoom range to declare on a tiled source — taken from the MANIFEST, never a

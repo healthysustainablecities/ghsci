@@ -25,7 +25,11 @@ from fastapi import APIRouter, Query, Request, UploadFile, status
 from pydantic import BaseModel, ConfigDict
 
 from ghsci.api.auth_dependencies import request_owner_id
-from ghsci.api.errors import PayloadTooLargeError, UploadRejectedError
+from ghsci.api.errors import (
+    PayloadTooLargeError,
+    UploadContentRejectedError,
+    UploadRejectedError,
+)
 from ghsci.api.upload_profiles import (
     UPLOAD_PROFILES,
     UploadProfileInfo,
@@ -96,10 +100,7 @@ async def upload(
             while chunk := await file.read(_CHUNK_BYTES):
                 if size == 0 and profile.signatures:
                     if not any(chunk.startswith(sig) for sig in profile.signatures):
-                        raise UploadRejectedError(
-                            f"the file's content is not an accepted {kind} format "
-                            f"(its extension says {ext})."
-                        )
+                        raise UploadContentRejectedError(kind, ext)
                 size += len(chunk)
                 if size > profile.max_size_bytes:
                     raise PayloadTooLargeError(profile.max_size_bytes)

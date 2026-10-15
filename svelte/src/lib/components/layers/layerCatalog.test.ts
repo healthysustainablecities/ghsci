@@ -358,6 +358,21 @@ describe('tileSourceUrls', () => {
 		]);
 	});
 
+	it('asks the dynamic route for a result set the archive does not carry', () => {
+		const layer = {
+			...base,
+			transport: 'mvt',
+			pmtiles_url: '/api/a.pmtiles?v=' + V,
+			tile_url_template: '/t/{z}/{x}/{y}.mvt'
+		};
+		expect(tileSourceUrls(layer as LayerManifestEntry, 'http://h', V, 'rs 1')).toEqual([
+			`http://h/t/{z}/{x}/{y}.mvt?v=${encodeURIComponent(V)}&indicator=rs+1`
+		]);
+		// Without a dynamic route there is nothing to ask.
+		const archiveOnly = { ...layer, tile_url_template: null };
+		expect(tileSourceUrls(archiveOnly as LayerManifestEntry, 'http://h', V, 'rs')).toEqual([]);
+	});
+
 	it('never yields an empty list for a layer that has any transport', () => {
 		for (const l of [
 			{ ...base, pmtiles_url: '/a.pmtiles?v=1' },

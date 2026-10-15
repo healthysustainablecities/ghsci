@@ -1736,7 +1736,7 @@
           "system"
         ],
         "summary": "Get Admission State",
-        "description": "Read-only. The deploy script polls this until ``shared_lease_count``\nreaches zero before switching the release symlink.\n\nWhy an endpoint and not a CLI: the lease count lives in this process's\nmemory, and a separate process cannot read it. This is also why the barrier\nassumes a single-worker Uvicorn \u2014 which the architecture already requires,\nthe API being the sole writer of the global database.\n\nDeliberately not gated by the DB gate: it touches no database, and it must\nkeep answering precisely when the database is busy or wedged.\n\n**And deliberately not gated by auth either**, which is why it sits on its\nown router rather than the admin-gated one beside it. `switch.sh` runs on\nthe box with no session and no credential, so under\n``GHSCI_AUTH__MODE=enforced`` this route answered 401, `curl -f` failed, and\nthe drain treated a perfectly healthy API as *unreachable*: it skipped the\nlease count AND the `blocked` assertion that proves the API can see the\nadmission marker, then stopped services on the worker-process signal alone.\nSilently \u2014 the log said \"API is not answering\". Every deploy after the\nhpc4ai cutover ran with the barrier half-off.\n\nThe alternative, minting a deploy credential, buys nothing here: the\nresponse carries no user or project data \u2014 a boolean, a count, and this\ndeployment's own marker path \u2014 which is the same class of operational\nsignal ``/health`` already serves unauthenticated. Loopback-only would be\nthe tighter rule but cannot be expressed reliably: nginx proxies every real\nrequest from 127.0.0.1 too, so the API cannot tell the deploy script from\nthe internet without trusting a forwarded header.",
+        "description": "Read-only. The deploy script polls this until ``shared_lease_count``\nand ``executing`` reach zero before switching the release symlink.\n\nWhy an endpoint and not a CLI: both counts live in this process's\nmemory, and a separate process cannot read them. This is also why the barrier\nassumes a single-worker Uvicorn \u2014 which the architecture already requires,\nthe API being the sole writer of the global database.\n\nDeliberately not gated by the DB gate: it touches no database, and it must\nkeep answering precisely when the database is busy or wedged.\n\n**And deliberately not gated by auth either**, which is why it sits on its\nown router rather than the admin-gated one beside it. `switch.sh` runs on\nthe box with no session and no credential, so under\n``GHSCI_AUTH__MODE=enforced`` this route answered 401, `curl -f` failed, and\nthe drain treated a perfectly healthy API as *unreachable*: it skipped the\nlease count AND the `blocked` assertion that proves the API can see the\nadmission marker, then stopped services on the worker-process signal alone.\nSilently \u2014 the log said \"API is not answering\". Every deploy after the\nhpc4ai cutover ran with the barrier half-off.\n\nThe alternative, minting a deploy credential, buys nothing here: the\nresponse carries no user or project data \u2014 a boolean, a count, and this\ndeployment's own marker path \u2014 which is the same class of operational\nsignal ``/health`` already serves unauthenticated. Loopback-only would be\nthe tighter rule but cannot be expressed reliably: nginx proxies every real\nrequest from 127.0.0.1 too, so the API cannot tell the deploy script from\nthe internet without trusting a forwarded header.",
         "operationId": "get_admission_state_api_v1_system_admission_get",
         "responses": {
           "200": {
@@ -2515,15 +2515,40 @@
         ],
         "summary": "Preview",
         "operationId": "preview_api_v1_regions_preview_post",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "lang",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Answer in this language (BCP 47) instead of the user's saved one or Accept-Language.",
+              "title": "Lang"
+            },
+            "description": "Answer in this language (BCP 47) instead of the user's saved one or Accept-Language."
+          }
+        ],
         "requestBody": {
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/RegionPreviewRequest"
               }
             }
-          },
-          "required": true
+          }
         },
         "responses": {
           "200": {
@@ -2546,12 +2571,7 @@
               }
             }
           }
-        },
-        "security": [
-          {
-            "APIKeyCookie": []
-          }
-        ]
+        }
       }
     },
     "/api/v1/regions/place/search": {
@@ -3249,8 +3269,33 @@
           "config"
         ],
         "summary": "Config Schema",
-        "description": "The generated JSON Schema (2020-12) for ``ProjectConfig`` \u2014 the single UI\ncontract for the YAML editor (validation/autocomplete) and future\nschema-driven forms. Generated from the typed model, never hand-authored\n(per 04_CONFIGURATION_MANAGEMENT.md). ETag-cached.",
+        "description": "The generated JSON Schema (2020-12) for ``ProjectConfig`` \u2014 the single UI\ncontract for the YAML editor (validation/autocomplete) and the schema-driven\nforms, whose field titles and descriptions arrive in the reader's language.\nGenerated from the typed model, never hand-authored\n(per 04_CONFIGURATION_MANAGEMENT.md). ETag-cached.",
         "operationId": "config_schema_api_v1_config_schema_get",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "lang",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Answer in this language (BCP 47) instead of the user's saved one or Accept-Language.",
+              "title": "Lang"
+            },
+            "description": "Answer in this language (BCP 47) instead of the user's saved one or Accept-Language."
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -3259,13 +3304,18 @@
                 "schema": {}
               }
             }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
           }
-        },
-        "security": [
-          {
-            "APIKeyCookie": []
-          }
-        ]
+        }
       }
     },
     "/api/v1/projects/{project_id}/gtfs/candidates": {
@@ -3850,87 +3900,13 @@
         }
       }
     },
-    "/api/v1/projects/{project_id}/indicator-results/feature-ids": {
-      "get": {
-        "tags": [
-          "indicator-results"
-        ],
-        "summary": "Get Result Feature Ids",
-        "description": "The canonical feature-id order for a grain's value arrays, as binary:\n``u32le header-length + header JSON {grain, count, digest, generation} +\ncount \u00d7 16-byte UUIDs`` (sorted by string form).\n\nFetched once per (grain, map generation) and addressed with ``?v=<generation\nversion>`` so the browser can cache it immutably; per-metric ``?format=arrays``\npayloads then carry only values, positional against this list. ``digest``\npins the pairing: a values payload whose ``ids_digest`` differs was computed\nagainst a different generation \u2014 refetch this list without the cache.\n\n- 404 ``not_found`` when the project doesn't exist.\n- 409 ``pipeline_running`` while a run holds the project DB.",
-        "operationId": "get_result_feature_ids_api_v1_projects__project_id__indicator_results_feature_ids_get",
-        "security": [
-          {
-            "APIKeyCookie": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "project_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Project Id"
-            }
-          },
-          {
-            "name": "grain",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "maxLength": 64,
-              "title": "Grain"
-            }
-          },
-          {
-            "name": "v",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string",
-                  "maxLength": 128
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "V"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/v1/projects/{project_id}/indicator-results/{result_set_id}/values": {
       "get": {
         "tags": [
           "indicator-results"
         ],
         "summary": "Get Indicator Result Values",
-        "description": "The per-feature numeric values of one computed indicator result_set.\n\n- 404 ``not_found`` when the project or the result_set doesn't exist (the\n  result_set is looked up inside *this* project's DB, so a foreign id 404s).\n- 409 ``pipeline_running`` while a run holds the project DB.\n\n``include_nulls=true`` keeps features whose value is NULL (value ``null`` in\nthe map) \u2014 e.g. a no-GTFS project's transit-distance rows; the default omits\nthem so the distribution + scale see only real numbers.\n\n``format=summary`` returns a bounded 101-quantile distribution for a metric\nalready carried by vector tiles. ``minimum`` applies the same inclusive\ndisplay floor before summarising; it is rejected for the other formats.\n\n``format=arrays`` returns binary instead of the JSON model: ``u32le\nheader-length + header JSON {result_set_id, indicator_slug, grain, count,\nids_digest, generation} + count \u00d7 float64le``, positional against the id\nlist served by ``/indicator-results/feature-ids`` for the indicator's grain\n(``ids_digest`` pins the pairing). Features with no value (or a NULL one \u2014\n``include_nulls`` does not apply) are ``NaN``. At metro scale this is what\nkeeps a metric switch bounded: a 268k-cell grid costs ~10.5 MB of JSON whose\nuuid keys are resent per metric, against 1.6 MB of floats here.",
+        "description": "The per-feature numeric values of one computed indicator result_set.\n\n- 404 ``not_found`` when the project or the result_set doesn't exist (the\n  result_set is looked up inside *this* project's DB, so a foreign id 404s).\n- 409 ``pipeline_running`` while a run holds the project DB.\n\n``include_nulls=true`` keeps features whose value is NULL (value ``null`` in\nthe map) \u2014 e.g. a no-GTFS project's transit-distance rows; the default omits\nthem so the distribution + scale see only real numbers.\n\n``format=summary`` returns a bounded 101-quantile distribution for a metric\nalready carried by vector tiles. ``minimum`` applies the same inclusive\ndisplay floor before summarising; it is rejected for the other formats.",
         "operationId": "get_indicator_result_values_api_v1_projects__project_id__indicator_results__result_set_id__values_get",
         "security": [
           {
@@ -3975,7 +3951,6 @@
             "schema": {
               "enum": [
                 "json",
-                "arrays",
                 "summary"
               ],
               "type": "string",
@@ -5247,6 +5222,10 @@
             "type": "integer",
             "title": "Shared Lease Count"
           },
+          "executing": {
+            "type": "integer",
+            "title": "Executing"
+          },
           "idle": {
             "type": "boolean",
             "title": "Idle"
@@ -5268,6 +5247,7 @@
         "required": [
           "blocked",
           "shared_lease_count",
+          "executing",
           "idle",
           "marker_path"
         ],

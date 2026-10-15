@@ -1,29 +1,20 @@
-// Opacity carries EVERY visibility rule on the results choropleth.
-//
-// A layer `filter` cannot read feature-state — filters are evaluated in the worker,
-// which has no state — so what used to be a filter (hide features with no value,
-// hide empty population cells) has to be an opacity-0 branch instead. That puts two
-// concerns in one expression: is it shown at all, and is it hovered. Dimming the
-// surface while a newer metric loads is NOT one of them: it is layer-wide, so it
-// rides `fill-layer-opacity`, which MapLibre applies without re-evaluating this
-// per-feature expression (and so without re-laying out every tile on a switch).
+// Opacity carries the results choropleth's visibility rules: is a feature shown at
+// all (it has a value, at or above the display floor), and is it hovered. Hover is
+// feature-state, which a layer `filter` cannot read (filters run in the worker), so
+// both ride one opacity expression. Dimming the surface while a newer metric loads
+// is NOT one of them: it is layer-wide, so it rides `fill-layer-opacity`, which
+// MapLibre applies without re-evaluating this per-feature expression (and so
+// without re-laying out every tile on a switch).
 //
 // This lives outside the component because the branch order is load-bearing and got
 // it wrong once already, in a way that silently painted every empty cell on the
 // population-density map.
 import type { ExpressionSpecification } from 'maplibre-gl';
-import { presentOf, valueOf, type ValueRef } from '#lib/components/layers/paint.js';
+import { presentOf, valueOf } from '#lib/components/layers/paint.js';
 
 export type OpacityOptions = {
-	/**
-	 * Where the metric's value lives. Always EXPLICIT — no bare string — because
-	 * `paint.ts` reads a bare string as a tile property while this module used to
-	 * read one as feature-state, and a silent disagreement about that is exactly the
-	 * class of bug this parameter caused: with the value baked into the tile, nothing
-	 * populates feature-state, so `['feature-state', attr]` made `shown` false for
-	 * every feature and painted the whole choropleth at opacity 0.
-	 */
-	attr: ValueRef;
+	/** The tile attribute carrying the metric's value. */
+	attr: string;
 	/** Opacity of a fully-shown feature (fills sit under 1 so the basemap reads). */
 	base?: number;
 	/**

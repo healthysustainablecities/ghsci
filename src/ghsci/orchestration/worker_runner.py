@@ -817,6 +817,9 @@ class WorkerSupervisor:
         self._lock = threading.Lock()
         self._condition = threading.Condition(self._lock)
         self._spawning = 0
+        # Workers reaped whose ``on_exit`` (publish, then start the next phase)
+        # is still running. See ``in_flight``.
+        self._finishing = 0
 
     def submit_in_process(
         self,
@@ -825,10 +828,10 @@ class WorkerSupervisor:
         *,
         name: str,
     ) -> threading.Thread:
-        """Run the test/dev adapter under lifespan ownership.
+        """Run a phase in this process under lifespan ownership.
 
-        Production phases use subprocesses. This adapter is intentionally
-        non-daemon and shutdown joins it before SQLite is closed.
+        Production runs the report phase here; tests run every phase here.
+        Intentionally non-daemon: shutdown joins it before SQLite is closed.
         """
 
         def _run() -> None:
@@ -895,9 +898,17 @@ class WorkerSupervisor:
         """
 
         def _done(handle: WorkerHandle) -> None:
-            self._forget(handle)
-            if on_exit is not None:
-                on_exit(handle)
+            # Counted as finishing BEFORE it is forgotten, so ``in_flight`` never
+            # reads zero between the worker's exit and the next phase's launch.
+            with self._lock:
+                self._finishing += 1
+            try:
+                self._forget(handle)
+                if on_exit is not None:
+                    on_exit(handle)
+            finally:
+                with self._lock:
+                    self._finishing -= 1
 
         with self._condition:
             if not self._accepting:
@@ -969,6 +980,25 @@ class WorkerSupervisor:
         with self._lock:
             return len(self._workers) + len(self._reserved) + self._spawning
 
+    def in_flight(self) -> int:
+        """Executions a restart would cut short: apply workers (registered,
+        reserved, mid-spawn, or reaped with their ``on_exit`` still publishing)
+        and in-process phases (the report).
+
+        What the deploy drain waits on (``GET /system/admission``). Not
+        ``live_count``: that one is the worker-slot budget, and the report
+        phase spends no slot. Missing it, a deploy stopped the API one second
+        into a report and SIGKILLed it 30 s later.
+        """
+        with self._lock:
+            return (
+                len(self._workers)
+                + len(self._reserved)
+                + self._spawning
+                + self._finishing
+                + len(self._in_process)
+            )
+
     def snapshots(self) -> list[dict[str, Any]]:
         """Point-in-time resource snapshots for active registered workers."""
         with self._lock:
@@ -1036,9 +1066,10 @@ class WorkerSupervisor:
             remaining = max(0.0, reap_deadline - time.monotonic())
             if not handle.wait(timeout=remaining):
                 unreaped.append(str(handle.run_id))
-        # In-process execution cannot be killed safely. It is test/dev only and
+        # In-process execution (the report phase) cannot be killed safely. It
         # must finish before the control plane is closed, but shutdown itself
-        # still has a hard ceiling.
+        # still has a hard ceiling. The deploy drain waits for it first
+        # (``in_flight``), so a deploy does not end here.
         thread_deadline = time.monotonic() + _IN_PROCESS_SHUTDOWN_TIMEOUT_S
         for thread in in_process:
             thread.join(timeout=max(0.0, thread_deadline - time.monotonic()))

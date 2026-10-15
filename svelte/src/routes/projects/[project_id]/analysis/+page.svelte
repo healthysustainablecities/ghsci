@@ -3,14 +3,14 @@
 	// indicator results. The metric picker switches which indicator the map paints.
 	//
 	// Shows COMPUTED INDICATORS only (no raw-count fallback): the first renderable
-	// indicator is auto-selected, and its per-feature values are fetched from the
-	// values endpoint, joined onto its result-grain geometry (grid_cell polygons or
-	// sample_point dots), with the scale computed client-side from those values.
+	// indicator is auto-selected and painted from the grid's tiles — the baked
+	// archive, or the dynamic route for a result set the archive does not carry —
+	// classed by a scale computed client-side from its value summary.
 	// With nothing computed yet, the page prompts to compute indicators.
 	//
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { Clock, ZoomIn } from '@lucide/svelte';
+	import { Clock } from '@lucide/svelte';
 	import { createAnalysisWorkflowController } from '#lib/analysis/workflowController.svelte.js';
 	import { createAnalysisResultsController } from '#lib/analysis/resultsController.svelte.js';
 	import { createAnalysisLayersController } from '#lib/analysis/layersController.svelte.js';
@@ -77,13 +77,11 @@
 	const pickableMetrics = $derived(results.metrics);
 	const frame = $derived(results.frame);
 	const grainLayer = $derived(results.grainLayer);
-	const bakedAttribute = $derived(results.bakedAttribute);
-	const paintBlockedBy = $derived(results.paintBlockedBy);
-	// The chip's "Zoom in" asks the map to zoom to where cells carry the metric.
-	let zoomRequest = $state<{ zoom: number } | null>(null);
+	// The map could not get the committed frame's tiles yet (the grid's block
+	// pyramid is still being built); it keeps asking.
+	let tilesUnavailable = $state(false);
 	const scale = $derived(results.scale);
 	const switching = $derived(results.switching);
-	const emptyBelow = $derived(results.emptyBelow);
 	const paintedGrain = $derived(results.paintedGrain);
 	const paintedLabel = $derived(results.paintedLabel);
 	const paintedUnit = $derived(results.paintedUnit);
@@ -201,7 +199,10 @@
 				<!-- redirecting to the selector -->
 			{:else if projectWorkspace.isPending || analysisState.isPending}
 				<LoadingState message="Loading results…" />
-			{:else if projectWorkspace.isError}
+			{:else if projectWorkspace.isError && !projectWorkspace.data}
+				<!-- Only when there is nothing to show. A poll that fails with results
+					 already on screen (a deploy restarting the server, a dropped
+					 connection) keeps them: see the reconnecting notice below. -->
 				<div class="text-destructive flex h-full items-center justify-center text-sm">
 					Could not load results. Is the backend running?
 				</div>
@@ -268,7 +269,17 @@
 					 diagnostics in the inspector. InlineMessage sets role/aria-live itself,
 					 which is what replaces the `role="alert"` that RunFailure used to carry
 					 when it owned the page. -->
-				{#if workflow.capacityWait}
+				{#if projectWorkspace.isError}
+					<!-- The last poll failed and the map holds the results it had. Says
+						 why nothing moves; gone with the next answer. -->
+					<div class="bg-card absolute inset-x-3 top-3 z-10 rounded-lg shadow-lg">
+						<InlineMessage
+							variant="info"
+							title={msg.analysis_reconnecting()}
+							description={msg.analysis_reconnecting_hint()}
+						/>
+					</div>
+				{:else if workflow.capacityWait}
 					<!-- Sits where the failure banner sits, but reads as a wait rather
 						 than a fault: `info` keeps `role="status"`/`aria-live="polite"`, so
 						 a screen reader is told once, calmly, instead of being interrupted
@@ -305,16 +316,13 @@
 					<ResultsMap
 						projectId={projectStore.id}
 						{grainLayer}
-						columns={frame?.columns ?? null}
-						{bakedAttribute}
-						paintUnavailable={paintBlockedBy !== null}
-						{zoomRequest}
-						{scale}
+						frame={results.paintFrame}
+						staged={results.stagedFrame}
+						onTilesReady={results.tilesReady}
+						onUnavailable={(unavailable) => (tilesUnavailable = unavailable)}
 						grain={paintedGrain}
-						hideBelowValue={emptyBelow}
 						metricLabel={paintedLabel}
 						metricUnit={paintedUnit}
-						onZoom={results.setMapZoom}
 						pending={switching}
 						regionBounds={layerState.regionBounds}
 						regionLoading={layerState.regionBoundsLoading}
@@ -345,31 +353,18 @@
 						<LoadingState message="Loading…" />
 					</div>
 				{/if}
-				<!-- Why the map paints nothing for the chosen indicator, when it cannot
-					 (Felt's and Mapbox Studio's "zoom in to see this layer"): a chip at the
-					 top of the map, clear of the city, gone as soon as the map can paint.
-					 At overview zoom the whole chip is the way out. -->
-				{#if frame && results.indicatorVisible && paintBlockedBy && !switching}
-					<div class="absolute top-4 left-1/2 z-10 -translate-x-1/2" data-testid="map-blocked">
-						{#if paintBlockedBy === 'zoom'}
-							<button
-								type="button"
-								onclick={() => (zoomRequest = { zoom: grainLayer?.native_min_zoom ?? 0 })}
-								class="bg-background/90 hover:bg-accent focus-visible:ring-ring flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-sm whitespace-nowrap shadow-md backdrop-blur transition-colors outline-none focus-visible:ring-2"
-							>
-								<ZoomIn class="text-muted-foreground size-4" aria-hidden="true" />
-								{msg.map_zoom_in()}
-							</button>
-						{:else}
-							<p
-								role="status"
-								class="bg-background/90 flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-sm whitespace-nowrap shadow-md backdrop-blur"
-							>
-								<Clock class="text-muted-foreground size-4" aria-hidden="true" />
-								{msg.map_not_yet()}
-							</p>
-						{/if}
-					</div>
+				<!-- Why the map paints nothing for the chosen indicator, when it cannot yet:
+					 a chip at the top of the map, clear of the city, gone as soon as the
+					 tiles arrive. There is nothing to do but wait. -->
+				{#if frame && results.indicatorVisible && tilesUnavailable && !switching}
+					<p
+						role="status"
+						data-testid="map-blocked"
+						class="bg-background/90 absolute top-4 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-full border px-3.5 py-1.5 text-sm whitespace-nowrap shadow-md backdrop-blur"
+					>
+						<Clock class="text-muted-foreground size-4" aria-hidden="true" />
+						{msg.map_not_yet()}
+					</p>
 				{/if}
 				<!-- Floating legend over the map (Felt/Kepler style). Shown once a frame is
 						 painted; describes that committed frame (paintedLabel) and dims in sync

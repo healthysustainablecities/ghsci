@@ -21,9 +21,9 @@ import { COMMIT, WEB_VITALS } from '../deterministic/fixtures';
 const CASES = {
 	/** A metro grid painted from its tiles: a switch is a paint-property change. */
 	baked: ARTIFACT_SCENARIOS.current_tiles,
-	/** The largest grid that still joins, with no metric in its tiles: a switch
-	 *  writes feature-state for every cell (ADR 0012). */
-	joinable: ARTIFACT_SCENARIOS.current_joined
+	/** The same grid with no metric in its archive: every metric paints from the
+	 *  dynamic route, so a switch loads new tiles into the idle source and swaps. */
+	dynamic: ARTIFACT_SCENARIOS.current_dynamic
 };
 const TRIALS = 5;
 /** Unmeasured switches first: the heap grows for about twenty (MapLibre's buckets
@@ -34,7 +34,8 @@ const SWITCHES = 10;
 const METRICS = ['Access to fresh food', 'Access to public transport'];
 /** The doc's budgets are for a user's device. The CI runner renders without a GPU
  *  on a shared server CPU, where a switch measured INP 264–296 ms and, on the
- *  joinable grid, one ~93 ms blocking frame (2026-10-04), so it cannot judge them:
+ *  feature-state join this case replaced, one ~93 ms blocking frame (2026-10-04), so
+ *  it cannot judge them:
  *  it holds a bound of its own (`GHSCI_QUALIFICATION_PROFILE=runner`), set with
  *  margin over that run, which still catches a regression of that size. Abort
  *  latency and heap do not depend on the GPU and are judged the same in both. */

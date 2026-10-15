@@ -20,10 +20,12 @@ from ghsci.api.region_service import (
     RegionPreviewRequest,
     RegionSummary,
     current_region_response,
+    localized_summary,
     preview_region,
     resolve_place,
     search_places,
 )
+from ghsci.api.vocabulary import LocaleDep
 from ghsci.geocoding import GeocodingService
 from ghsci.settings.deployment import DeploymentConfig
 from ghsci.storage.errors import NotFoundError
@@ -53,7 +55,9 @@ def _geocoder_from_request(request: Request) -> GeocodingService:
 
 
 @router.post("/preview", status_code=status.HTTP_200_OK, response_model=RegionSummary)
-async def preview(request: Request, body: RegionPreviewRequest) -> dict[str, Any]:
+async def preview(
+    request: Request, body: RegionPreviewRequest, locale: LocaleDep
+) -> dict[str, Any]:
     # A typed body, not a raw Request read: the model always existed
     # (region_service.RegionPreviewRequest) — taking it as a parameter is what
     # puts the request schema into the OpenAPI document, which is what lets
@@ -71,7 +75,8 @@ async def preview(request: Request, body: RegionPreviewRequest) -> dict[str, Any
         deployment=deployment,
         owner_id=request_owner_id(request),
     )
-    return result.model_dump(mode="json")
+    # The grid warning in the reader's language: Settings shows it verbatim.
+    return localized_summary(result, body.grid_size_m, locale).model_dump(mode="json")
 
 
 @router.post(

@@ -50,16 +50,8 @@ export const queryKeys = {
 
 	runDiagnostics: (runId: string | null) => ['run-diagnostics', runId] as const,
 
-	// `withIds` is part of the identity: an entry fetched WITHOUT the id sidecar
-	// cannot serve a caller that needs it, and reusing one would hand back
-	// `ids: null` to the feature-state join and silently paint nothing.
-	resultValues: (
-		projectId: string,
-		resultSetId: string | null,
-		mode: 'columns' | 'summary',
-		withIds: boolean,
-		minimum: number | null
-	) => ['result-values', projectId, resultSetId, mode, withIds, minimum] as const,
+	resultSummary: (projectId: string, resultSetId: string | null, minimum: number | null) =>
+		['result-summary', projectId, resultSetId, minimum] as const,
 
 	projectIndicators: (projectId: string) => ['project-indicators', projectId] as const,
 	projectIndicatorsAll: () => ['project-indicators'] as const,

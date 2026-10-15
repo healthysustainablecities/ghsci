@@ -25,6 +25,7 @@ from importlib import resources
 from typing import TYPE_CHECKING, Annotated, Any
 
 from babel import Locale
+from babel.numbers import format_decimal
 from fastapi import Depends, Query, Request
 
 from ghsci.i18n import BASE_LOCALE, fallback_chain
@@ -99,24 +100,76 @@ def translate(
     return _PLACEHOLDER.sub(lambda m: str(values.get(m[1], m[0])), text)
 
 
+def number(locale: str, value: float) -> str:
+    """``value`` as ``locale`` writes numbers (CLDR): 1,234.5 in English,
+    1234,5 and 12.345,5 in Spanish."""
+    return str(format_decimal(value, locale=Locale.parse(locale, sep="-")))
+
+
+#: The configuration sections Settings draws as a form from the schema
+#: (``ConfigForm``): their fields' titles and descriptions are a reader's words.
+FORM_SECTIONS = ("OpenSpaceConfig",)
+
+
+def _form_fields(schema: Mapping[str, Any]) -> list[tuple[str, str, str]]:
+    """``(key, part, English)`` for each title and description of the
+    :data:`FORM_SECTIONS` fields in ``schema`` (a ``ProjectConfig`` schema)."""
+    return [
+        (f"schema.{model}.{field}.{part}", part, prop[part])
+        for model in FORM_SECTIONS
+        for field, prop in schema["$defs"][model]["properties"].items()
+        for part in ("title", "description")
+        if part in prop
+    ]
+
+
+def localized_schema(schema: dict[str, Any], locale: str) -> dict[str, Any]:
+    """The ``ProjectConfig`` schema with the form sections' words in ``locale``;
+    the rest is the authoring contract and stays as written."""
+    if locale == BASE_LOCALE:
+        return schema
+    defs = dict(schema["$defs"])
+    for model in FORM_SECTIONS:
+        defs[model] = {
+            **defs[model],
+            "properties": {
+                field: {
+                    **prop,
+                    **{
+                        part: translate(locale, f"schema.{model}.{field}.{part}", text)
+                        for part, text in prop.items()
+                        if part in ("title", "description")
+                    },
+                }
+                for field, prop in defs[model]["properties"].items()
+            },
+        }
+    return {**schema, "$defs": defs}
+
+
 @cache
 def english() -> dict[str, str]:
     """Every key a catalogue may translate, with its English text."""
     from ghsci.api.auth_errors import AuthRequiredProblem, RateLimitedProblem
     from ghsci.api.errors import (
+        GeocoderUnavailableError,
         GtfsBusy,
         GtfsCatalogueUnavailable,
         GtfsFeedUnreadable,
         GtfsNoStudyArea,
         PayloadTooLargeError,
+        RegionResolutionError,
+        UploadContentRejectedError,
     )
     from ghsci.api.layer_registry import LAYER_REGISTRY
+    from ghsci.api.region_service import GRID_CELL_WARNING
     from ghsci.indicators._metric_labels import (
         BASIS_NOTES,
         GRAIN_LABELS,
         METRIC_LABELS,
         TOPICS,
     )
+    from ghsci.settings.project_config import ProjectConfig
 
     words: dict[str, str] = {}
     for key, copy in METRIC_LABELS.items():
@@ -140,10 +193,16 @@ def english() -> dict[str, str]:
         GtfsCatalogueUnavailable,
         GtfsFeedUnreadable,
         GtfsBusy,
+        RegionResolutionError,
+        GeocoderUnavailableError,
+        UploadContentRejectedError,
     ):
         words[f"error.{error.problem_code}.title"] = error.problem_title
         if error.problem_detail is not None:
-            words[f"error.{error.problem_code}.detail"] = error.problem_detail
+            words[error.detail_key()] = error.problem_detail
+    words["region.grid_cell_warning"] = GRID_CELL_WARNING
+    for key, _, text in _form_fields(ProjectConfig.model_json_schema()):
+        words[key] = text
     return words
 
 
@@ -237,6 +296,8 @@ __all__ = [
     "localized_countries",
     "localized_layer_names",
     "localized_metrics",
+    "localized_schema",
+    "number",
     "request_locale",
     "translate",
 ]

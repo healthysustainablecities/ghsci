@@ -1,5 +1,6 @@
 import type { Page, Route } from '@playwright/test';
 import { readFileSync } from 'node:fs';
+import { FileSource, PMTiles } from 'pmtiles';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { components } from '#lib/api/schema.js';
@@ -18,8 +19,8 @@ const TRANSIT = {
 	name: 'Access to public transport',
 	summary: 'People with a frequent transit stop nearby.'
 };
-/** A grid metric the archive does not carry: a grid small enough for the GeoJSON
- *  transport joins it by feature-state, a tiled one shows its summary alone. */
+/** A grid metric the archive does not carry: it paints from the dynamic tile route
+ *  (`?indicator=`), which the fixture answers from the archive's dynamic twin. */
 export const UNBAKED_METRIC = {
 	resultSetId: '00000000-0000-4000-8000-000000000005',
 	slug: 'access_to_healthcare',
@@ -49,7 +50,7 @@ export type ArtifactScenario = {
 	/** How the manifest serves the grid: GeoJSON, or tiles from the PMTiles fixture. */
 	grid?: 'geojson' | 'mvt';
 	/** False: the archive carries no metric (built before the results were), so
-	 *  every grid metric is joined. */
+	 *  every grid metric paints from the dynamic route. */
 	tilesBake?: boolean;
 	/** The workspace's rendered reports; none by default. */
 	reports?: { status: 'absent' | 'available' | 'updating' | 'stale' | 'failed'; items: unknown[] };
@@ -103,7 +104,7 @@ export const ARTIFACT_SCENARIOS = {
 		hasLayers: true,
 		hasRenderableResults: true
 	}),
-	current_joined: artifactScenario(/^up to date$/i, {
+	current_dynamic: artifactScenario(/^up to date$/i, {
 		overall: 'current',
 		mapLayers: 'current',
 		indicators: 'current',
@@ -192,17 +193,6 @@ const STUDY_AREA = {
 	]
 };
 
-/** `u32le header length + header JSON + payload`: the framing of `?format=arrays`
- *  and `/feature-ids` (api/routes/indicator_results.py `_framed_octets`). */
-function framed(header: Record<string, unknown>, payload: Uint8Array): Buffer {
-	const head = Buffer.from(JSON.stringify(header));
-	const length = Buffer.alloc(4);
-	length.writeUInt32LE(head.length);
-	return Buffer.concat([length, head, payload]);
-}
-
-const float64 = (values: number[]) => new Uint8Array(new Float64Array(values).buffer);
-
 /** `?format=summary`: exact counts and a 101-point percentile sample. */
 const summaryOf = (resultSetId: string, slug: string) => ({
 	result_set_id: resultSetId,
@@ -234,18 +224,39 @@ export const GRID_FIXTURE = JSON.parse(readFileSync(join(GRID_DIR, 'grid_cell.js
 	}[];
 };
 const GRID_ARCHIVE = readFileSync(join(GRID_DIR, 'grid_cell.pmtiles'));
+/** What the dynamic tile route serves: the same cells and blocks, carrying every
+ *  grid metric, the unbaked one included. */
+const DYNAMIC_TILES = new PMTiles(
+	new FileSource(new File([readFileSync(join(GRID_DIR, 'grid_cell_dynamic.pmtiles'))], 'dynamic'))
+);
 
-/** Every grid metric's value for cell `index`: the archive's own for the baked two,
- *  25(i+1) for the one it never bakes. */
-const GRID_METRICS: Record<string, { slug: string; value: (index: number) => number }> = {
-	...Object.fromEntries(
-		Object.entries(BAKED_RESULT_SETS).map(([id, slug]) => [
-			id,
-			{ slug, value: (index: number) => GRID_FIXTURE.cells[index].values[slug] }
-		])
-	),
-	[UNBAKED_METRIC.resultSetId]: { slug: UNBAKED_METRIC.slug, value: (index) => 25 * (index + 1) }
+/** Every grid metric the fixture serves: result set id → slug. */
+const GRID_RESULT_SETS: Record<string, string> = {
+	...BAKED_RESULT_SETS,
+	[UNBAKED_METRIC.resultSetId]: UNBAKED_METRIC.slug
 };
+
+/** `GET …/tiles/grid_cell/{z}/{x}/{y}.mvt?indicator=`, as the route answers it: the
+ *  tile, 204 where it holds nothing, 404 for a result set it does not know. */
+async function dynamicTile(route: Route, url: URL): Promise<void> {
+	const indicator = url.searchParams.get('indicator');
+	if (indicator !== null && !(indicator in GRID_RESULT_SETS)) {
+		return json(route, { detail: 'Result set not found' }, 404);
+	}
+	const [z, x, y] = url.pathname
+		.replace(/\.mvt$/, '')
+		.split('/')
+		.slice(-3)
+		.map(Number);
+	const tile = await DYNAMIC_TILES.getZxy(z, x, y);
+	if (!tile?.data.byteLength) return route.fulfill({ status: 204 });
+	return route.fulfill({
+		status: 200,
+		contentType: 'application/vnd.mapbox-vector-tile',
+		headers: { 'cache-control': 'private, max-age=31536000, immutable' },
+		body: Buffer.from(tile.data)
+	});
+}
 
 /** The grid's manifest entry, as `layers_service.py` builds it for each transport.
  *  A pyramid layer always has tiles, here the fixture archive, and advertises
@@ -680,47 +691,16 @@ export async function installArtifactFixture(
 				figures: city ? [{ slug: 'city_access_to_fresh_food', value: 72.5, reference: null }] : []
 			});
 		}
-		// Grid metrics, in both transports; the arrays are positional against the ids
-		// below. A metric the tiles carry is never fetched whole.
+		// A grid metric's distribution. Its values ride the tiles: the archive's, or
+		// the dynamic route's below.
 		const resultSet = /\/indicator-results\/([^/]+)\/values$/.exec(path)?.[1];
-		const metric = resultSet ? GRID_METRICS[resultSet] : undefined;
-		if (resultSet && metric) {
-			if (url.searchParams.get('format') === 'summary')
-				return json(route, summaryOf(resultSet, metric.slug));
-			if (bakes(scenario) && resultSet in BAKED_RESULT_SETS)
-				return json(route, { detail: 'Baked fixture accepts summary transport only' }, 409);
-			return route.fulfill({
-				status: 200,
-				contentType: 'application/octet-stream',
-				body: framed(
-					{
-						result_set_id: resultSet,
-						indicator_slug: metric.slug,
-						grain: 'grid_cell',
-						count: GRID_FIXTURE.cells.length,
-						ids_digest: 'fixture-grid-ids',
-						generation: 'fixture-generation-1'
-					},
-					float64(GRID_FIXTURE.cells.map((_, index) => metric.value(index)))
-				)
-			});
+		if (resultSet && resultSet in GRID_RESULT_SETS) {
+			if (url.searchParams.get('format') !== 'summary')
+				return json(route, { detail: 'The map reads summaries only' }, 422);
+			return json(route, summaryOf(resultSet, GRID_RESULT_SETS[resultSet]));
 		}
-		if (path === `/api/v1/projects/${FIXTURE_PROJECT_ID}/indicator-results/feature-ids`) {
-			return route.fulfill({
-				status: 200,
-				contentType: 'application/octet-stream',
-				body: framed(
-					{
-						grain: 'grid_cell',
-						count: GRID_FIXTURE.cells.length,
-						digest: 'fixture-grid-ids',
-						generation: 'fixture-generation-1'
-					},
-					Buffer.concat(
-						GRID_FIXTURE.cells.map((cell) => Buffer.from(cell.id.replaceAll('-', ''), 'hex'))
-					)
-				)
-			});
+		if (path.startsWith(`/api/v1/projects/${FIXTURE_PROJECT_ID}/tiles/grid_cell/`)) {
+			return dynamicTile(route, url);
 		}
 		// The region picker's two endpoints. The search is what the field calls per
 		// keystroke; the resolve is what a pick commits through, and it answers with

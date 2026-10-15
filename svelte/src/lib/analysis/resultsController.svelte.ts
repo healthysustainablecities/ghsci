@@ -1,19 +1,24 @@
+import { browser } from '$app/env';
 import { catalogMetricsQuery } from '#lib/api/metrics.js';
 import type { LayerManifestEntry } from '#lib/api/layers.js';
-import { resultValuesQuery } from '#lib/api/results.js';
-import type { ValueColumns, ValueSummary } from '#lib/api/valuesTransport.js';
+import { resultSummaryQuery } from '#lib/api/results.js';
+import type { ValueSummary } from '#lib/api/valuesTransport.js';
 import type { ProjectWorkspaceManifest, WorkspaceIndicatorDescriptor } from '#lib/api/workspace.js';
 import { HeldFrame } from '#lib/async/heldFrame.svelte.js';
-import { choroplethScale, fixedScaleFor } from '#lib/choropleth/index.js';
+import { choroplethScale, fixedScaleFor, type ChoroplethScale } from '#lib/choropleth/index.js';
 import {
 	buildPickableMetrics,
 	type PickableMetric
 } from '#lib/components/analysis/indicatorModel.js';
+import { tileSourceUrls } from '#lib/components/layers/layerCatalog.js';
 import { paletteRamp } from '#lib/components/layers/palettes.js';
-import { isAggregateAtZoom } from '#lib/components/map/aggregateZoom.js';
 import { prefsStore } from '#lib/stores/preferences.svelte.js';
 import { ResultsSelection } from '#lib/stores/resultsSelection.svelte.js';
 import { SvelteMap } from 'svelte/reactivity';
+
+/** How long a switch to a new tile URL waits for its tiles before it commits
+ *  anyway: the previous frame stays on screen, dimmed, until then. */
+const SWAP_TIMEOUT_MS = 2_500;
 
 type PublishedIndicators = Pick<
 	ProjectWorkspaceManifest,
@@ -35,41 +40,42 @@ function bakes(
 type ResultFrame = {
 	item: WorkspaceIndicatorDescriptor;
 	grain: 'grid_cell';
-	columns: ValueColumns | ValueSummary;
+	summary: ValueSummary;
+	/** The tiles that carry this frame's values: the baked archive when it holds
+	 *  exactly this result set, the dynamic route's `?indicator=` otherwise. */
+	tiles: string[];
 };
 
-/** Pure classification input: map and legend must exclude exactly the
- * same non-finite/hidden values. Exported to lock that invariant in unit tests. */
-export function paintedValues(values: ArrayLike<number>, emptyBelow: number | null): Float64Array {
-	let count = 0;
-	for (let index = 0; index < values.length; index += 1) {
-		const value = values[index];
-		if (Number.isFinite(value) && (emptyBelow == null || value >= emptyBelow)) count += 1;
-	}
-	const output = new Float64Array(count);
-	let cursor = 0;
-	for (let index = 0; index < values.length; index += 1) {
-		const value = values[index];
-		if (Number.isFinite(value) && (emptyBelow == null || value >= emptyBelow))
-			output[cursor++] = value;
-	}
-	return output;
-}
+/** What one map source needs to paint a frame. Baked and dynamic tiles both carry
+ *  the value as an attribute named by the slug, so this is the whole difference. */
+export type PaintFrame = {
+	tiles: string[];
+	attribute: string;
+	scale: ChoroplethScale;
+	/** Floor below which a cell counts as empty, in the metric's units. */
+	hideBelow: number | null;
+};
+
+/** A frame's tile identity; '' when it has no tiles. */
+const urlOf = (tiles: string[]) => tiles[0] ?? '';
+
+/** The density map hides empty cells: 0 people/km² is empty ground. */
+const emptyBelowFor = (slug: string | null | undefined) =>
+	slug === 'population_per_sqkm' ? 1 : null;
 
 interface AnalysisResultsController {
 	readonly metrics: PickableMetric[];
 	readonly selectedFamilyKey: string | null;
 	readonly indicatorVisible: boolean;
-	readonly scale: ReturnType<typeof choroplethScale>;
+	readonly scale: ChoroplethScale;
 	readonly frame: ResultFrame | null;
 	readonly grainLayer: LayerManifestEntry | null;
-	readonly bakedAttribute: string | null;
-	/** Why the selected metric cannot be painted faithfully, or null when it can:
-	 *  `tiles` — it is not in the tiles and the grid is too big to join; `zoom` —
-	 *  overview blocks are on screen while its values are per cell. */
-	readonly paintBlockedBy: 'zoom' | 'tiles' | null;
+	/** The committed frame, as the map paints it. */
+	readonly paintFrame: PaintFrame | null;
+	/** The next frame, while its tiles differ from the committed one's: the map
+	 *  loads them behind the visible surface and reports back through `tilesReady`. */
+	readonly stagedFrame: PaintFrame | null;
 	readonly switching: boolean;
-	readonly emptyBelow: number | null;
 	readonly paintedGrain: 'grid_cell';
 	/** The metric the committed frame paints — what the legend describes. */
 	readonly paintedMetric: PickableMetric | null;
@@ -77,11 +83,13 @@ interface AnalysisResultsController {
 	readonly paintedUnit: string;
 	selectFamily(key: string | null): void;
 	setIndicatorVisible(visible: boolean): void;
-	setMapZoom(zoom: number): void;
+	/** The map has every tile in view for `url` loaded behind the visible surface. */
+	tilesReady(url: string): void;
 }
 
 /** Owns the complete indicator-result state machine: catalog resolution, selection,
- * immutable values queries, atomic frame swaps, and the single map scale.
+ * the summary queries, atomic frame swaps (values AND the tiles carrying them), and
+ * the single map scale.
  * Must be created during component initialisation because it registers effects and
  * TanStack observers. Dependencies are getters so project/manifest changes remain live. */
 export function createAnalysisResultsController(
@@ -100,7 +108,6 @@ export function createAnalysisResultsController(
 	const heldFrame = new HeldFrame<ResultFrame>();
 	let selectedFamilyKey = $state<string | null>(null);
 	let indicatorVisible = $state(true);
-	let mapZoom = $state<number | null>(null);
 	let lastProjectId: string | null = null;
 
 	const selectedMetric = $derived(
@@ -150,65 +157,82 @@ export function createAnalysisResultsController(
 	const selectedLayer = $derived(
 		(prepared?.items ?? []).find((layer) => layer.type_slug === grain) ?? null
 	);
-	const selectionIsBaked = $derived(
-		bakes(selectedLayer, selection.selectedSlug, selection.selectedResultSetId)
-	);
-	// ponytail: the whole-grid feature-state join runs only on a grid small enough
-	// for the GeoJSON transport (GEOJSON_MAX_FEATURES, 15k cells). A bigger grid
-	// shows a metric missing from its tiles in the legend and summary alone, until
-	// the next run bakes it; ADR 0012 has the measurements. Upgrade path: an
-	// `?indicator=` dynamic tile route, or a higher bake cap.
-	const selectionJoins = $derived(!selectionIsBaked && selectedLayer?.transport === 'geojson');
-	const valuesQuery = resultValuesQuery(
+	const summaryQuery = resultSummaryQuery(
 		projectId,
 		() => selection.selectedResultSetId,
-		() => selectionJoins,
-		() => (selectionJoins ? 'columns' : 'summary'),
-		() => (!selectionJoins && selection.selectedSlug === 'population_per_sqkm' ? 1 : null)
+		() => emptyBelowFor(selection.selectedSlug)
 	);
+	// The baked archive only when it carries exactly this result set; a rerun
+	// publishes new sets before the archive is rebaked. Otherwise the dynamic route
+	// serves the same attribute, so the paint is the same either way.
+	const targetTiles = $derived.by(() => {
+		const id = selection.selectedResultSetId;
+		if (!browser || !selectedLayer || !id) return [];
+		const baked = bakes(selectedLayer, selection.selectedSlug, id);
+		return tileSourceUrls(
+			selectedLayer,
+			window.location.origin,
+			prepared?.generation ?? null,
+			baked ? null : id
+		);
+	});
 
 	const frame = $derived(heldFrame.current);
 	const grainLayer = $derived(
 		(prepared?.items ?? []).find((layer) => layer.type_slug === (frame?.grain ?? grain)) ?? null
 	);
-	const bakedAttribute = $derived(
-		frame && bakes(grainLayer, frame.item.slug, frame.item.result_set_id) ? frame.item.slug : null
-	);
-	const emptyBelow = $derived(frame?.item.slug === 'population_per_sqkm' ? 1 : null);
-	const values = $derived.by(() => {
-		if (!frame) return new Float64Array();
-		return paintedValues(
-			frame.columns.values,
-			frame.columns.representation === 'summary' ? null : emptyBelow
-		);
-	});
+	const emptyBelow = $derived(emptyBelowFor(frame?.item.slug));
 	const paintedMetric = $derived(
 		frame ? (metrics.find((metric) => metric.paint.item.slug === frame.item.slug) ?? null) : null
 	);
 	const paintedLabel = $derived(paintedMetric?.label ?? frame?.item.name ?? '');
 	const paintedUnit = $derived(paintedMetric?.paint.unitLabel ?? '');
-	const fixed = $derived(fixedScaleFor(frame?.item.unit));
-	const classification = $derived(fixed?.classification ?? prefsStore.prefs.classification);
-	const scale = $derived(
-		choroplethScale(
-			values,
+	/** The one classification of a frame's summary: the legend's, and the map's. */
+	function scaleOf(summary: ValueSummary | undefined, unit: string | null | undefined) {
+		const fixed = fixedScaleFor(unit);
+		const classification = fixed?.classification ?? prefsStore.prefs.classification;
+		return choroplethScale(
+			summary?.values ?? new Float64Array(),
 			classification,
 			paletteRamp(prefsStore.prefs.palette, classification.classes),
 			fixed?.domain
-		)
+		);
+	}
+	const scale = $derived(scaleOf(frame?.summary, frame?.item.unit));
+	const paintFrame = $derived<PaintFrame | null>(
+		frame ? { tiles: frame.tiles, attribute: frame.item.slug, scale, hideBelow: emptyBelow } : null
 	);
-	/** Not in the tiles and not joined: the frame is the metric's summary alone. */
-	const notInTiles = $derived(frame?.columns.representation === 'summary' && !bakedAttribute);
-	/** Nothing faithful to paint, so the map paints no-data: the metric is not in
-	 *  the tiles, or the tiles show overview blocks and one member cell's value
-	 *  would stand for a whole block. */
-	const paintBlockedBy = $derived<'zoom' | 'tiles' | null>(
-		notInTiles
-			? 'tiles'
-			: !bakedAttribute && isAggregateAtZoom(grainLayer?.native_min_zoom, mapZoom)
-				? 'zoom'
-				: null
-	);
+
+	// The selection's own frame, once its summary is in. While its tiles differ from
+	// the committed frame's, the map loads them into the idle source and the commit
+	// waits for them (or the timeout), so the switch never paints a blank map.
+	const target = $derived.by(() => {
+		const summary = summaryQuery.data;
+		if (!selectedItem || summary?.resultSetId !== selection.selectedResultSetId) return null;
+		return { item: selectedItem, summary, tiles: targetTiles };
+	});
+	const stagedFrame = $derived.by<PaintFrame | null>(() => {
+		if (!target || !frame || !target.tiles.length || urlOf(target.tiles) === urlOf(frame.tiles))
+			return null;
+		return {
+			tiles: target.tiles,
+			attribute: target.item.slug,
+			scale: scaleOf(target.summary, target.item.unit),
+			hideBelow: emptyBelowFor(target.item.slug)
+		};
+	});
+	const stagedUrl = $derived(stagedFrame?.tiles[0] ?? null);
+	let loadedUrl = $state<string | null>(null);
+	let timedOutUrl = $state<string | null>(null);
+	$effect(() => {
+		const url = stagedUrl;
+		loadedUrl = null;
+		timedOutUrl = null;
+		if (!url) return;
+		const timer = setTimeout(() => (timedOutUrl = url), SWAP_TIMEOUT_MS);
+		return () => clearTimeout(timer);
+	});
+
 	const indicatorStatus = $derived.by(() => {
 		const statuses = [manifest()?.map_indicators.status, manifest()?.city_indicators.status];
 		for (const status of ['updating', 'failed', 'stale', 'available'] as const) {
@@ -239,14 +263,16 @@ export function createAnalysisResultsController(
 			dropped = status === 'updating' ? resultSetId : null;
 			if (status === 'updating') heldFrame.reset();
 		}
-		const ready =
-			!!selectedItem &&
-			valuesQuery.data?.resultSetId === resultSetId &&
-			!(status === 'updating' && resultSetId === dropped);
-		heldFrame.sync(resultSetId, ready, () => ({
-			item: selectedItem!,
+		const url = urlOf(target?.tiles ?? []);
+		// No tiles at all (no grid layer yet): nothing to wait for.
+		const tilesIn =
+			!frame || !url || url === urlOf(frame.tiles) || url === loadedUrl || url === timedOutUrl;
+		const ready = !!target && tilesIn && !(status === 'updating' && resultSetId === dropped);
+		heldFrame.sync(resultSetId && `${resultSetId}|${url}`, ready, () => ({
+			item: target!.item,
 			grain,
-			columns: valuesQuery.data!
+			summary: target!.summary,
+			tiles: target!.tiles
 		}));
 	});
 
@@ -269,17 +295,14 @@ export function createAnalysisResultsController(
 		get grainLayer() {
 			return grainLayer;
 		},
-		get paintBlockedBy() {
-			return paintBlockedBy;
+		get paintFrame() {
+			return paintFrame;
 		},
-		get bakedAttribute() {
-			return bakedAttribute;
+		get stagedFrame() {
+			return stagedFrame;
 		},
 		get switching() {
 			return heldFrame.isStale;
-		},
-		get emptyBelow() {
-			return emptyBelow;
 		},
 		get paintedGrain() {
 			return frame?.grain ?? grain;
@@ -295,6 +318,8 @@ export function createAnalysisResultsController(
 		},
 		selectFamily,
 		setIndicatorVisible: (visible) => (indicatorVisible = visible),
-		setMapZoom: (zoom) => (mapZoom = zoom)
+		tilesReady: (url) => {
+			if (url === stagedUrl) loadedUrl = url;
+		}
 	};
 }

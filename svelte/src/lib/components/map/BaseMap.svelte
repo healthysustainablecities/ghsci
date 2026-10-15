@@ -121,7 +121,7 @@
 		const action = classifyMapError(event, BASEMAP_ORIGIN);
 		if (action.kind === 'ignore') return;
 		if (action.kind === 'transient') {
-			console.warn('A map request failed; MapLibre asks again on the next render:', event.error);
+			console.warn('A map request failed; it may succeed if asked again:', event.error);
 		} else if (action.kind === 'basemap') {
 			// A third party's outage, not a defect here: the app's data still draws.
 			console.warn('The basemap could not be loaded:', event.error);
