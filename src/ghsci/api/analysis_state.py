@@ -378,14 +378,27 @@ class AnalysisStateService:
         active_id: str | None = None
         if active is not None:
             active_id = active.id
+            phases = workflows.list_phases(active.id)
             executing = next(
                 (
                     phase
-                    for phase in workflows.list_phases(active.id)
+                    for phase in phases
                     if phase.status in ("ready", "running", "cancelling")
                 ),
                 None,
             )
+            status_of = {phase.phase_key: phase.status for phase in phases}
+            # This run will replace the indicators: its data preparation has
+            # started and its indicator phase is still to come. The previous
+            # results must not read as current or merely stale meanwhile. The
+            # project database is readable again before the indicator phase is
+            # readied (1-6 s measured locally, longer while a large grid's block
+            # pyramid is joined), and a map that paints stale results showed the
+            # old choropleth there, between a blank one and the new one.
+            replacing_indicators = status_of.get(_INDICATOR_PHASE) in (
+                "pending",
+                "blocked",
+            ) and status_of.get(_MAP_PHASE) in ("running", "cancelling", "succeeded")
             if executing is not None and executing.phase_key == _MAP_PHASE:
                 map_state = _component("running")
                 if indicator_state.status == "current":
@@ -393,15 +406,19 @@ class AnalysisStateService:
                     indicator_state = indicator_state.model_copy(
                         update={"status": "stale"}
                     )
-            elif executing is not None and executing.phase_key == _INDICATOR_PHASE:
+            if replacing_indicators or (
+                executing is not None and executing.phase_key == _INDICATOR_PHASE
+            ):
                 indicator_state = _component("running")
             elif executing is not None and executing.phase_key == _REPORT_PHASE:
                 report_state = _component("running")
             if (
-                executing is not None
-                and executing.phase_key in (_MAP_PHASE, _INDICATOR_PHASE)
-                and report_state.status == "current"
-            ):
+                replacing_indicators
+                or (
+                    executing is not None
+                    and executing.phase_key in (_MAP_PHASE, _INDICATOR_PHASE)
+                )
+            ) and report_state.status == "current":
                 report_state = report_state.model_copy(update={"status": "stale"})
         last_failed_phase_run_id: str | None = None
         last_failed_phase: str | None = None
