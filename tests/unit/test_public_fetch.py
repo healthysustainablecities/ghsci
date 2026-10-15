@@ -341,3 +341,219 @@ def test_a_server_without_range_support_is_refused(
     _resolving(monkeypatch, _PUBLIC)
     with pytest.raises(PublicFetchRefused, match="range"):
         RangeFile("https://feeds.example/f.zip", transport=_ok([]))
+
+
+def test_a_range_answered_with_more_than_was_asked_for_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The server chooses the body: one that sends a gigabyte for one byte is
+    cut off at the second chunk, not read into memory."""
+    _resolving(monkeypatch, _PUBLIC)
+
+    def endless() -> Iterator[bytes]:
+        while True:
+            yield b"x" * 2**16
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            206, content=endless(), headers={"Content-Range": "bytes 0-0/100"}
+        )
+
+    with pytest.raises(PublicFetchRefused, match="more than"):
+        RangeFile("https://feeds.example/f.zip", transport=httpx.MockTransport(handler))
+
+
+def _trickle(chunks: int, pause_s: float) -> Iterator[bytes]:
+    import time
+
+    for _ in range(chunks):
+        time.sleep(pause_s)
+        yield b"x" * 10
+
+
+def test_a_range_read_ends_at_its_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
+    """httpx's timeouts bound each socket read; a server that trickles a byte at a
+    time is cut off at the reader's deadline all the same."""
+    import time
+
+    _resolving(monkeypatch, _PUBLIC)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.headers["range"] == "bytes=0-0":
+            return httpx.Response(
+                206, content=b"P", headers={"Content-Range": "bytes 0-0/100000"}
+            )
+        return httpx.Response(
+            206,
+            content=_trickle(1000, 0.02),
+            headers={"Content-Range": "bytes 0-99999/100000"},
+        )
+
+    remote = RangeFile(
+        "https://feeds.example/f.zip",
+        transport=httpx.MockTransport(handler),
+        deadline=time.monotonic() + 0.2,
+    )
+    remote.seek(10)
+    started = time.monotonic()
+    with pytest.raises(TimeoutError):
+        remote.read(1000)
+    assert time.monotonic() - started < 2
+
+
+def test_a_download_ends_at_its_deadline(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import time
+
+    _resolving(monkeypatch, _PUBLIC)
+    transport = httpx.MockTransport(
+        lambda request: httpx.Response(200, content=_trickle(1000, 0.02))
+    )
+    started = time.monotonic()
+    with pytest.raises(TimeoutError):
+        download_to_file(
+            "https://feeds.example/f.zip",
+            tmp_path / "f.zip",
+            timeout_s=30,
+            transport=transport,
+            public_only=True,
+            deadline_s=0.2,
+        )
+    assert time.monotonic() - started < 2
+    assert not (tmp_path / "f.zip").exists()
+
+
+def test_a_failed_download_names_its_url_without_the_query(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A query string often carries a key; the error (logged, shown) never does."""
+    _resolving(monkeypatch, _PUBLIC)
+    transport = httpx.MockTransport(lambda request: httpx.Response(404))
+    with pytest.raises(RuntimeError) as raised:
+        download_to_file(
+            "https://feeds.example/f.zip?api_key=s3cret",
+            tmp_path / "f.zip",
+            timeout_s=5,
+            transport=transport,
+            public_only=True,
+        )
+    assert "https://feeds.example/f.zip" in str(raised.value)
+    assert "s3cret" not in str(raised.value)
+
+
+def test_a_zip_directory_claiming_gigabytes_is_refused_before_it_is_fetched(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The zip's end record (the server's bytes) states the directory's size, and
+    the reader asks for that many bytes at once: a claimed gigabyte is refused
+    before any of it is requested or allocated."""
+    import struct
+
+    _resolving(monkeypatch, _PUBLIC)
+    total = 3 * 2**29  # a 1.5 GiB file, as the server tells it
+    end_record = struct.pack(
+        "<4s4H2LH", b"PK\x05\x06", 0, 0, 1, 1, 2**30, total - 22 - 2**30, 0
+    )
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        spec = request.headers["range"]
+        seen.append(spec)
+        first, last = (int(x) for x in spec.removeprefix("bytes=").split("-"))
+        last = min(last, total - 1)
+        body = bytes(
+            end_record[i - (total - 22)] if i >= total - 22 else 0
+            for i in range(first, last + 1)
+        )
+        return httpx.Response(
+            206,
+            content=body,
+            headers={"Content-Range": f"bytes {first}-{last}/{total}"},
+        )
+
+    with pytest.raises(PublicFetchRefused, match="MiB"):
+        zipfile.ZipFile(
+            RangeFile(
+                "https://feeds.example/f.zip", transport=httpx.MockTransport(handler)
+            )
+        )
+    spans = [
+        int(b) - int(a) + 1
+        for a, b in (s.removeprefix("bytes=").split("-") for s in seen)
+    ]
+    assert max(spans) <= 2**16
+
+
+def test_a_file_the_server_says_is_huge_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _resolving(monkeypatch, _PUBLIC)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            206, content=b"P", headers={"Content-Range": f"bytes 0-0/{5 * 2**30}"}
+        )
+
+    with pytest.raises(PublicFetchRefused, match="GiB"):
+        RangeFile("https://feeds.example/f.zip", transport=httpx.MockTransport(handler))
+
+
+@pytest.fixture
+def trickling_server(tmp_path: Path) -> Iterator[tuple[int, Path]]:
+    """A TLS server that sends its response headers a line every 50 ms, for ten
+    seconds: each socket read gets data, so no per-read timeout ever fires."""
+    import time
+
+    cert, key = _self_signed(tmp_path, "slow.test")
+
+    class _Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            try:
+                self.wfile.write(b"HTTP/1.1 200 OK\r\n")
+                for i in range(200):
+                    self.wfile.write(f"X-Slow-{i}: a\r\n".encode())
+                    self.wfile.flush()
+                    time.sleep(0.05)
+            except OSError:
+                pass  # the client hung up, as it should
+
+        def log_message(self, *args: object) -> None:
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+    server.daemon_threads = True
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(cert, key)
+    server.socket = context.wrap_socket(server.socket, server_side=True)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield server.server_address[1], cert
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_a_server_trickling_its_headers_is_cut_off_at_the_deadline(
+    monkeypatch: pytest.MonkeyPatch, trickling_server: tuple[int, Path]
+) -> None:
+    import time
+
+    port, cert = trickling_server
+    _resolving(monkeypatch, "127.0.0.1")
+    monkeypatch.setattr(_download, "_is_public", lambda address: True)
+    monkeypatch.setattr(_download, "_PUBLIC_PORT", port)
+    trust = ssl.create_default_context(cafile=str(cert))
+    started = time.monotonic()
+    with (
+        pytest.raises(TimeoutError),
+        open_public(
+            f"https://slow.test:{port}/",
+            timeout_s=5,
+            transport=httpx.HTTPTransport(verify=trust),
+            deadline=time.monotonic() + 0.5,
+        ),
+    ):
+        pass
+    assert time.monotonic() - started < 3

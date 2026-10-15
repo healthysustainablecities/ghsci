@@ -31,7 +31,8 @@ import time
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Literal
-from zipfile import ZipFile
+from urllib.parse import urlsplit
+from zipfile import ZipFile, ZipInfo
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -40,9 +41,10 @@ from ghsci.loaders._download import (
     download_to_file,
     open_public,
     single_flight,
+    without_query,
 )
 
-GtfsProvider = Literal["mobilitydatabase", "transitland"]
+GtfsProvider = Literal["mobilitydatabase", "transitland", "url"]
 
 _MOBILITYDB_FEEDS_CSV = "https://files.mobilitydatabase.org/feeds_v2.csv"
 _MOBILITYDB_DATASET = (
@@ -73,8 +75,13 @@ class GtfsFetchSpec(BaseModel):
 
     provider: GtfsProvider
     feed_id: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._~-]*$")
-    """Aggregator feed id (MobilityData id / Transitland onestop_id). The download
-    URL is derived from it on the server, so no character may change the path."""
+    """Aggregator feed id (MobilityData id / Transitland onestop_id), or a name the
+    settings page gives a linked feed. The catalogue URL is derived from it on the
+    server, so no character may change the path."""
+    url: str | None = Field(default=None, max_length=2048)
+    """A link to a GTFS zip (``provider="url"`` only): https, no credentials, and
+    fetched from the public internet only. Applying needs ``sha256``: a linked
+    file is always pinned to the copy that was added."""
     dataset_id: str | None = None
     """One Mobility Database copy of the feed (``{feed_id}-{YYYYMMDDHHMM}``). It
     never changes, so a re-run reads the same file. ``None``: the latest copy."""
@@ -83,6 +90,25 @@ class GtfsFetchSpec(BaseModel):
     differs is refused (``GtfsFeedChanged``), never used."""
     force_refetch: bool = False
     timeout_s: float = 600.0
+
+    @model_validator(mode="after")
+    def _a_link_is_https(self) -> GtfsFetchSpec:
+        if (self.provider == "url") != (self.url is not None):
+            raise ValueError("a url belongs to provider 'url', and only to it")
+        if self.url is not None:
+            link = urlsplit(self.url)
+            if (
+                link.scheme != "https"
+                or not link.hostname
+                or link.username is not None
+                or link.password is not None
+                or link.port not in (None, 443)
+            ):
+                raise ValueError(
+                    "A link to a GTFS file must be an https address, with no name or "
+                    "password in it and no other port."
+                )
+        return self
 
     @model_validator(mode="after")
     def _dataset_of_this_feed(self) -> GtfsFetchSpec:
@@ -386,6 +412,7 @@ def fetch_feed(
     transport: Any = None,
     cache_catalog_path: Path | None = None,
     cache_enabled: bool = True,
+    deadline_s: float | None = None,
 ) -> Path:
     """Download the feed described by ``spec`` to an **identity-addressed**
     ``.zip`` (keyed by provider + feed id + download URL — NOT by content: a
@@ -417,6 +444,7 @@ def fetch_feed(
                 staging / feed_name,
                 api_key=api_key,
                 transport=transport,
+                deadline_s=deadline_s,
             ),
             artifact_key=key,
             artifact_kind="gtfs_feed_zip",
@@ -425,7 +453,7 @@ def fetch_feed(
             input_manifest={
                 "provider": spec.provider,
                 "feed_id": spec.feed_id,
-                "download_url": url,
+                "download_url": without_query(url),
             },
             force=spec.force_refetch,
         )
@@ -459,6 +487,7 @@ def _download_feed_member(
     *,
     api_key: str | None,
     transport: Any,
+    deadline_s: float | None = None,
 ) -> None:
     """Catalog `build` body: bool swallowed (a feed 404 is an error here).
 
@@ -477,6 +506,7 @@ def _download_feed_member(
         max_bytes=_MAX_FEED_DOWNLOAD_BYTES,
         # Catalogue URLs include publishers' own direct-download links.
         public_only=True,
+        deadline_s=deadline_s,
     )
     # Before it lands in the cache: a pinned feed's other copy is never kept.
     _check_sha256(spec, dest)
@@ -502,6 +532,8 @@ def download_url_for(
                 "Pick the feed again from the list, or upload the file."
             )
         return url
+    if spec.provider == "url" and spec.url is not None:
+        return spec.url
     if spec.provider == "transitland":
         if not api_key:
             raise GtfsApiKeyMissing(
@@ -522,7 +554,11 @@ def check_feed_zip(path: Path) -> None:
     this before opening the zip; the sizes come from the zip directory, which is
     also what bounds ``zipfile`` while it decompresses."""
     with ZipFile(path) as zf:
-        members = zf.infolist()
+        check_feed_members(zf.infolist())
+
+
+def check_feed_members(members: list[ZipInfo]) -> None:
+    """:func:`check_feed_zip` on a zip already open (a range-read one)."""
     if sum(m.file_size for m in members) > _MAX_FEED_UNZIPPED_BYTES:
         raise GtfsFeedRefused(
             "This GTFS file unpacks to more than "

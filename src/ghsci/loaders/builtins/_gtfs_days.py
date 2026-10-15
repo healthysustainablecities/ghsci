@@ -25,6 +25,13 @@ from ghsci.loaders.taxonomies.gtfs_vocab import DAYS_OF_WEEK, DayOfWeek
 
 REDUCED = 0.8
 """A date with fewer trips than this share of its weekday's median is reduced."""
+MAX_CALENDAR_DAYS = 200 * 366
+"""The longest span of dates a feed's calendar may cover (a real one: a few
+years; the bundled Las Palmas feed: 20)."""
+MAX_EXCEPTION_STEPS = 5_000_000
+"""The most extra (calendar row, exception) comparisons a profile makes for
+services with more than one calendar row (GTFS allows one): a crafted feed is
+refused, not walked."""
 
 
 class FeedDates(BaseModel):
@@ -57,7 +64,18 @@ def service_profile(zf: zipfile.ZipFile) -> dict[date, int]:
     and the number of trips of each ``service_id`` in ``trips.txt``. Only dates
     with service are present. Works on a range-read zip: the three members are
     streamed, ``stop_times`` is never opened."""
+    from ghsci.loaders.builtins._gtfs_fetch import GtfsFeedRefused
     from ghsci.loaders.builtins._gtfs_slim import _batches
+
+    steps = 0
+
+    def walk(n: int) -> None:
+        nonlocal steps
+        steps += n
+        if steps > MAX_EXCEPTION_STEPS:
+            raise GtfsFeedRefused(
+                "This GTFS file's calendars are larger than any real feed's."
+            )
 
     names = {info.filename.rsplit("/", 1)[-1]: info for info in zf.infolist()}
     trips: Counter[str] = Counter()
@@ -68,6 +86,7 @@ def service_profile(zf: zipfile.ZipFile) -> dict[date, int]:
 
     profile: Counter[date] = Counter()
     weekly: dict[str, list[tuple[date, date, list[bool]]]] = defaultdict(list)
+    rows: list[tuple[date, date, list[bool], int]] = []
     if "calendar.txt" in names:
         columns = ("service_id", *DAYS_OF_WEEK, "start_date", "end_date")
         for batch in _batches(zf, names["calendar.txt"], columns):
@@ -77,12 +96,9 @@ def service_profile(zf: zipfile.ZipFile) -> dict[date, int]:
                     continue
                 flags = [row[day].strip() == "1" for day in DAYS_OF_WEEK]
                 weekly[row["service_id"]].append((start, end, flags))
-                n = trips[row["service_id"]]
-                day = start
-                while n and day <= end:
-                    if flags[day.weekday()]:
-                        profile[day] += n
-                    day += timedelta(days=1)
+                if start <= end and trips[row["service_id"]]:
+                    rows.append((start, end, flags, trips[row["service_id"]]))
+        profile.update(_weekly_trips(rows))
 
     if "calendar_dates.txt" in names:
         seen: set[tuple[str, str]] = set()
@@ -95,6 +111,8 @@ def service_profile(zf: zipfile.ZipFile) -> dict[date, int]:
                 if when is None or (sid, text) in seen:
                     continue
                 seen.add((sid, text))
+                # GTFS gives a service one calendar row; each more is a step.
+                walk(max(0, len(weekly.get(sid, ())) - 1))
                 on = any(
                     s <= when <= e and f[when.weekday()]
                     for s, e, f in weekly.get(sid, ())
@@ -161,6 +179,37 @@ def _week_dates(monday: date, wanted: list[int]) -> FeedDates:
         representative_date=_ymd(monday + timedelta(days=wanted[0])),
         date_range=(_ymd(monday), _ymd(monday + timedelta(days=7))),
     )
+
+
+def _weekly_trips(rows: list[tuple[date, date, list[bool], int]]) -> dict[date, int]:
+    """The trips of every calendar row ``(start, end, weekdays, trips)`` on each
+    date it runs, summed: one difference array per weekday, so a row costs the
+    same whatever its span."""
+    import numpy as np
+
+    from ghsci.loaders.builtins._gtfs_fetch import GtfsFeedRefused
+
+    if not rows:
+        return {}
+    first = min(r[0] for r in rows)
+    span = (max(r[1] for r in rows) - first).days + 1
+    if span > MAX_CALENDAR_DAYS:
+        raise GtfsFeedRefused(
+            "This GTFS file's calendars cover more years than any real feed."
+        )
+    change = np.zeros((7, span + 1), dtype=np.int64)
+    for start, end, flags, n in rows:
+        a, b = (start - first).days, (end - first).days + 1
+        for weekday, runs in enumerate(flags):
+            if runs:
+                change[weekday, a] += n
+                change[weekday, b] -= n
+    running = np.cumsum(change, axis=1)[:, :span]
+    offsets = np.arange(span)
+    per_day = running[(first.weekday() + offsets) % 7, offsets]
+    return {
+        first + timedelta(days=int(i)): int(per_day[i]) for i in np.flatnonzero(per_day)
+    }
 
 
 def _date(text: str) -> date | None:

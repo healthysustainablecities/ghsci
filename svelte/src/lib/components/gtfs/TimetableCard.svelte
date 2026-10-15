@@ -20,7 +20,7 @@
 		type QuickCheck
 	} from '#lib/api/gtfs.js';
 	import { gtfsDownloadQuery } from '#lib/api/queries.js';
-	import { statusOf } from '#lib/api/submit.js';
+	import { problemOf, statusOf } from '#lib/api/submit.js';
 	import type { GtfsSource } from '#lib/stores/project.svelte.js';
 	import { formatBytes, formatDate, formatNumber } from '#lib/utils.js';
 	import * as m from '#lib/paraglide/messages.js';
@@ -52,7 +52,10 @@
 
 	const name = $derived(feed.metadata.title || feed.params.fetch?.feed_id || '');
 	const fetchSpec = $derived(feed.params.fetch);
-	const fetched = $derived(fetchSpec?.provider === 'mobilitydatabase');
+	const fetched = $derived(
+		fetchSpec?.provider === 'mobilitydatabase' || fetchSpec?.provider === 'url'
+	);
+	const linked = $derived(fetchSpec?.provider === 'url');
 
 	let downloadId = $state<string | null>(null);
 	let starting = $state(false);
@@ -63,11 +66,21 @@
 		starting = true;
 		startError = null;
 		try {
-			const started = await startDownload(projectId, {
-				provider: 'mobilitydatabase',
-				feed_id: fetchSpec.feed_id,
-				dataset_id: fetchSpec.dataset_id ?? null
-			});
+			const started = await startDownload(
+				projectId,
+				fetchSpec.provider === 'url'
+					? {
+							provider: 'url',
+							feed_id: fetchSpec.feed_id,
+							url: fetchSpec.url ?? null,
+							sha256: fetchSpec.sha256 ?? null
+						}
+					: {
+							provider: 'mobilitydatabase',
+							feed_id: fetchSpec.feed_id,
+							dataset_id: fetchSpec.dataset_id ?? null
+						}
+			);
 			downloadId = started.id;
 		} catch (error) {
 			startError = error;
@@ -116,7 +129,7 @@
 			differs
 	);
 	const failed = $derived(stage === 'failed' || startError != null);
-	const problem = $derived(download.data?.problem ?? null);
+	const problem = $derived(download.data?.problem ?? problemOf(startError)?.code ?? null);
 	const percent = $derived(
 		download.data?.total_bytes
 			? Math.round((100 * download.data.done_bytes) / download.data.total_bytes)
@@ -128,6 +141,14 @@
 		!!facts && facts.served_stops_in_area === 0 && (facts.stops_in_area ?? 0) > 0
 	);
 	const licence = $derived(feed.metadata.license);
+
+	function hostOf(url: string): string {
+		try {
+			return new URL(url).hostname;
+		} catch {
+			return url;
+		}
+	}
 
 	function useNewer(): void {
 		if (!fetchSpec) return;
@@ -171,7 +192,11 @@
 			</p>
 		{:else if failed}
 			<p class="text-destructive text-sm" role="alert">
-				{problem === 'gtfs_feed_changed' ? m.gtfs_download_changed() : m.gtfs_download_failed()}
+				{problem === 'gtfs_feed_changed'
+					? m.gtfs_download_changed()
+					: problem === 'gtfs_link_refused'
+						? m.gtfs_link_refused()
+						: m.gtfs_download_failed()}
 			</p>
 		{:else if stage === 'downloading'}
 			<Progress
@@ -211,7 +236,12 @@
 				<p class="text-sm">{m.gtfs_newer_copy()}</p>
 			{/if}
 			<p class="text-muted-foreground text-xs">
-				{m.gtfs_copy_of({ date: formatDate(facts.retrieved_at) })} ·
+				{linked && fetchSpec?.url
+					? m.gtfs_copy_from({
+							date: formatDate(facts.retrieved_at),
+							source: hostOf(fetchSpec.url)
+						})
+					: m.gtfs_copy_of({ date: formatDate(facts.retrieved_at) })} ·
 				{#if licence?.startsWith('http')}
 					<a class="underline" href={licence} target="_blank" rel="noreferrer">{m.gtfs_licence()}</a
 					>

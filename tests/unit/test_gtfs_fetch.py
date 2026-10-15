@@ -390,3 +390,64 @@ def test_a_cached_copy_is_checked_too(tmp_path: Path) -> None:
         sha256=hashlib.sha256(_BODY).hexdigest(),
     )
     assert fetch_feed(same, tmp_path, transport=_feed_transport()).read_bytes() == _BODY
+
+
+# --- A pasted link -----------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://feeds.example/gtfs.zip",
+        "https://user:pass@feeds.example/gtfs.zip",
+        "https://user@feeds.example/gtfs.zip",
+        "https://feeds.example:8443/gtfs.zip",
+        "file:///etc/passwd",
+        "https:///gtfs.zip",
+    ],
+)
+def test_a_link_must_be_plain_https(url: str) -> None:
+    with pytest.raises(ValidationError):
+        GtfsFetchSpec(provider="url", feed_id="link-1", url=url)
+
+
+def test_a_url_belongs_to_the_url_provider_only() -> None:
+    with pytest.raises(ValidationError):
+        GtfsFetchSpec(provider="url", feed_id="link-1")
+    with pytest.raises(ValidationError):
+        GtfsFetchSpec(
+            provider="mobilitydatabase",
+            feed_id="tfl",
+            url="https://feeds.example/x.zip",
+        )
+
+
+def test_a_link_is_fetched_from_where_it_points(tmp_path: Path) -> None:
+    seen: list[httpx.Request] = []
+    spec = GtfsFetchSpec(
+        provider="url", feed_id="link-1", url="https://feeds.example/city/gtfs.zip"
+    )
+    path = fetch_feed(spec, tmp_path, transport=_feed_transport(seen))
+    assert path.read_bytes() == _BODY
+    assert [_url(r) for r in seen] == ["https://feeds.example/city/gtfs.zip"]
+
+
+def test_applying_a_link_needs_its_pin(tmp_path: Path) -> None:
+    from ghsci.loaders.builtins.gtfs import GtfsLoader
+
+    with pytest.raises(ValueError, match="pinned"):
+        GtfsLoader.resolve_runtime_params(
+            {
+                "feature_type_id": "ft",
+                "fetch_feeds": [
+                    {
+                        "provider": "url",
+                        "feed_id": "link-1",
+                        "url": "https://feeds.example/gtfs.zip",
+                    }
+                ],
+                "fetch_cache_dir": str(tmp_path),
+                "representative_date": "20240515",
+            },
+            {},
+        )

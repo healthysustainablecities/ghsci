@@ -124,6 +124,8 @@
 	"error.gtfs_feed_unreadable.detail": "No se pudo descargar su archivo, o no es un zip GTFS.",
 	"error.gtfs_busy.title": "Se están comprobando muchos horarios",
 	"error.gtfs_busy.detail": "Vuelve a intentarlo en un momento.",
+	"error.gtfs_link_refused.title": "No se puede usar este enlace",
+	"error.gtfs_link_refused.detail": "Da un enlace https a un .zip GTFS en internet público, sin nombre ni contraseña.",
 	"error.region_resolution_failed.title": "No se ha podido resolver la región",
 	"error.geocoder_unavailable.title": "La búsqueda de lugares no está disponible temporalmente",
 	"error.upload_rejected.title": "Archivo rechazado",

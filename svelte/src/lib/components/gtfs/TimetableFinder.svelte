@@ -8,7 +8,9 @@
 	import type * as GeoJSON from 'geojson';
 	import MapPreview from '#lib/components/widgets/MapPreview.svelte';
 	import { FileUploadField } from '#lib/components/ui/file-dropzone/index.js';
+	import { Button } from '#lib/components/ui/button/index.js';
 	import { InlineMessage } from '#lib/components/ui/inline-message/index.js';
+	import { Input } from '#lib/components/ui/input/index.js';
 	import {
 		gtfsCandidatesQuery,
 		gtfsCheckOptions,
@@ -27,7 +29,8 @@
 		region,
 		added,
 		onadd,
-		onuploaded
+		onuploaded,
+		onlink
 	}: {
 		projectId: string;
 		region: RegionInput | null | undefined;
@@ -35,7 +38,13 @@
 		added: ReadonlySet<string>;
 		onadd: (candidate: Candidate, check: QuickCheck | undefined) => void;
 		onuploaded: (file: { path: string; filename: string }) => void;
+		/** A pasted link to a GTFS zip: added as a timetable and checked like one;
+		 * `false` when it is not a link that can be used. */
+		onlink: (url: string) => boolean;
 	} = $props();
+
+	let link = $state('');
+	let linkRefused = $state(false);
 
 	let search = $state('');
 	let q = $state('');
@@ -210,6 +219,40 @@
 			<h3 id="gtfs-own" class="text-sm font-semibold">{m.gtfs_missing_network()}</h3>
 			<p class="text-muted-foreground mt-0.5 text-sm">{m.gtfs_missing_network_hint()}</p>
 		</div>
-		<FileUploadField kind="gtfs_zip" onuploaded={(file) => onuploaded(file)} />
+		<div class="flex flex-wrap gap-3">
+			<form
+				class="flex min-w-0 flex-[1_1_16rem] flex-col gap-1.5"
+				onsubmit={(event) => {
+					event.preventDefault();
+					if (!link.trim()) return;
+					linkRefused = !onlink(link.trim());
+					if (!linkRefused) link = '';
+				}}
+			>
+				<label for="gtfs-link" class="text-muted-foreground text-xs">{m.gtfs_link_label()}</label>
+				<div class="flex gap-2">
+					<Input
+						id="gtfs-link"
+						type="url"
+						inputmode="url"
+						placeholder={m.gtfs_link_placeholder()}
+						aria-invalid={linkRefused || undefined}
+						aria-describedby={linkRefused ? 'gtfs-link-refused' : undefined}
+						bind:value={link}
+						oninput={() => (linkRefused = false)}
+					/>
+					<Button type="submit" size="sm" disabled={!link.trim()}>{m.gtfs_link_check()}</Button>
+				</div>
+				{#if linkRefused}
+					<p id="gtfs-link-refused" class="text-destructive text-xs" role="alert">
+						{m.gtfs_link_refused()}
+					</p>
+				{/if}
+			</form>
+			<div class="flex min-w-0 flex-[1_1_16rem] flex-col gap-1.5">
+				<span class="text-muted-foreground text-xs">{m.gtfs_or_file()}</span>
+				<FileUploadField kind="gtfs_zip" onuploaded={(file) => onuploaded(file)} />
+			</div>
+		</div>
 	</section>
 </section>

@@ -3498,7 +3498,7 @@
           "gtfs"
         ],
         "summary": "Start Gtfs Download",
-        "description": "Download a catalogue feed and check it in the background; poll the id.\nStarting the same feed again returns the same id.",
+        "description": "Download a catalogue feed, or a pasted link, and check it in the background;\npoll the id. Starting the same feed again returns the same id.",
         "operationId": "start_gtfs_download_api_v1_projects__project_id__gtfs_downloads_post",
         "security": [
           {
@@ -7068,7 +7068,10 @@
         "properties": {
           "provider": {
             "type": "string",
-            "const": "mobilitydatabase",
+            "enum": [
+              "mobilitydatabase",
+              "url"
+            ],
             "title": "Provider"
           },
           "feed_id": {
@@ -7086,6 +7089,28 @@
               }
             ],
             "title": "Dataset Id"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          },
+          "sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sha256"
           }
         },
         "additionalProperties": false,

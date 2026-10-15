@@ -1668,8 +1668,8 @@ export interface paths {
         put?: never;
         /**
          * Start Gtfs Download
-         * @description Download a catalogue feed and check it in the background; poll the id.
-         *     Starting the same feed again returns the same id.
+         * @description Download a catalogue feed, or a pasted link, and check it in the background;
+         *     poll the id. Starting the same feed again returns the same id.
          */
         post: operations["start_gtfs_download_api_v1_projects__project_id__gtfs_downloads_post"];
         delete?: never;
@@ -3016,13 +3016,17 @@ export interface components {
         GtfsDownloadBody: {
             /**
              * Provider
-             * @constant
+             * @enum {string}
              */
-            provider: "mobilitydatabase";
+            provider: "mobilitydatabase" | "url";
             /** Feed Id */
             feed_id: string;
             /** Dataset Id */
             dataset_id?: string | null;
+            /** Url */
+            url?: string | null;
+            /** Sha256 */
+            sha256?: string | null;
         };
         /** GtfsDownloadStarted */
         GtfsDownloadStarted: {

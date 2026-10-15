@@ -15,13 +15,15 @@ Add the line on the day the build ships, not later.
   - Expired timetables are grouped, national ones are folded, and two copies of one network are labelled as such.
   - Add downloads and checks a timetable in the background; a card shows the progress, then the stops the run will measure.
   - The days read "picked from your timetables", and the days and hours can be set instead.
-  - A network the catalogue lacks can be uploaded.
+  - A network the catalogue lacks can be added from a link to its GTFS .zip, or uploaded. A link is fetched from the public internet only and pinned to the copy that was checked.
 - Public transport (GTFS), behind that page:
   - Every feed download goes to the public internet only. The Transitland key is stored as a secret and scrubbed from stored runs.
   - Projects get a ranked list of timetables for their study area, each row checked with small reads of the zip.
   - The loader reads only the trips that serve the study area. Same results, much less memory on national feeds.
   - A project that states no transit days is measured in a full weekday week picked from its timetables, near legacy's late-spring window.
   - A timetable added from the list is downloaded and checked in the background and pinned to its exact file.
+  - Every read a timetable needs is bounded: range reads take only the bytes asked for and stop at a deadline, a link's download stops after 10 minutes, a zip is checked before anything reads it, and a calendar spanning centuries is refused. A timetable that cannot be read no longer stops the days of the others.
+  - A link that cannot be fetched (not https, a name and password in it) is refused when the project is saved; its citation keeps no query string.
   - A run whose public transport layer would be empty now stops with a message pointing to the settings.
   - Results do not move for any project that states its days. Under `legacy_v0` and `v1`, stops served by frequency-based trips (`frequencies.txt`) now get their headway.
   - Transit stop ids change once, since a feed is now named by its content. Every GTFS project's data preparation runs once more after this deploy.

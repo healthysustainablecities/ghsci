@@ -6,7 +6,7 @@
 	import { tick } from 'svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { gtfsCheckOptions, gtfsDaysQuery } from '#lib/api/queries.js';
-	import type { Candidate, QuickCheck } from '#lib/api/gtfs.js';
+	import { linkCitation, type Candidate, type QuickCheck } from '#lib/api/gtfs.js';
 	import { projectStore, type GtfsSource } from '#lib/stores/project.svelte.js';
 	import { createQueries } from '@tanstack/svelte-query';
 	import DayAndHours from './DayAndHours.svelte';
@@ -121,6 +121,33 @@
 		});
 	}
 
+	function addLink(url: string): boolean {
+		const citation = linkCitation(url);
+		if (!citation) return false;
+		const parsed = new URL(citation);
+		let name = parsed.pathname.split('/').pop() || parsed.hostname;
+		try {
+			name = decodeURIComponent(name);
+		} catch {
+			// A malformed escape: the name as written.
+		}
+		void append({
+			loader: LOADER,
+			preset: null,
+			params: {
+				...inherited(),
+				fetch: { provider: 'url', feed_id: `link-${crypto.randomUUID().slice(0, 8)}`, url }
+			},
+			metadata: {
+				title: name.replace(/\.zip$/i, ''),
+				attribution: name,
+				license: 'Unknown',
+				citations: [citation]
+			}
+		});
+		return true;
+	}
+
 	function useOwnDays(index: number): void {
 		const own = days.data?.pick?.per_feed?.[index];
 		if (!own) return;
@@ -165,7 +192,14 @@
 	{/if}
 
 	{#if showFinder}
-		<TimetableFinder {projectId} {region} {added} onadd={addCandidate} onuploaded={addUpload} />
+		<TimetableFinder
+			{projectId}
+			{region}
+			{added}
+			onadd={addCandidate}
+			onuploaded={addUpload}
+			onlink={addLink}
+		/>
 	{/if}
 
 	<DayAndHours {feeds} days={days.data} onchange={write} />

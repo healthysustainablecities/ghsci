@@ -158,6 +158,55 @@ def test_the_profile_weighs_each_service_by_its_trips(tmp_path: Path) -> None:
     }
 
 
+def test_a_calendar_spanning_centuries_is_refused_at_once(tmp_path: Path) -> None:
+    """Rows from 1900 to 2200, many times over: walking them would hold the server
+    for minutes. Refused after a bounded number of days instead."""
+    import time
+
+    from ghsci.loaders.builtins._gtfs_fetch import GtfsFeedRefused
+
+    rows = "".join(f"S{i},1,1,1,1,1,1,1,19000101,22001231\n" for i in range(500))
+    feed = _zip(
+        tmp_path / "f.zip",
+        {
+            "trips.txt": "route_id,service_id,trip_id\n"
+            + "".join(f"R,S{i},{i}\n" for i in range(500)),
+            "calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,"
+            "saturday,sunday,start_date,end_date\n" + rows,
+        },
+    )
+    started = time.monotonic()
+    with zipfile.ZipFile(feed) as zf, pytest.raises(GtfsFeedRefused):
+        service_profile(zf)
+    assert time.monotonic() - started < 30
+
+
+def test_the_weekly_sums_are_the_day_by_day_walk() -> None:
+    """``_weekly_trips`` (one difference array per weekday) gives what walking
+    every day of every calendar row gives."""
+    import random
+
+    from ghsci.loaders.builtins._gtfs_days import _weekly_trips
+
+    rng = random.Random(7)
+    for _ in range(50):
+        rows = []
+        for _ in range(rng.randint(1, 20)):
+            start = date(2020, 1, 1) + timedelta(days=rng.randint(0, 2000))
+            end = start + timedelta(days=rng.randint(0, 400))
+            rows.append(
+                (start, end, [rng.random() < 0.6 for _ in range(7)], rng.randint(1, 50))
+            )
+        walked: dict[date, int] = {}
+        for start, end, flags, n in rows:
+            day = start
+            while day <= end:
+                if flags[day.weekday()]:
+                    walked[day] = walked.get(day, 0) + n
+                day += timedelta(days=1)
+        assert _weekly_trips(rows) == walked
+
+
 def test_las_palmas_is_measured_in_the_week_of_1_may_2023() -> None:
     with zipfile.ZipFile(LAS_PALMAS) as zf:
         profile = service_profile(zf)
