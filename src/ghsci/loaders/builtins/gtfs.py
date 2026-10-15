@@ -445,6 +445,13 @@ class GtfsSameFeedTwice(ValueError):
     error_code = "gtfs_service_day_invalid"
 
 
+_FETCH_IDENTITY = frozenset(
+    {"provider", "feed_id", "dataset_id", "url", "sha256", "download_url"}
+)
+"""The keys of a configured ``GtfsFetchSpec`` that say which feed and copy;
+the rest (force_refetch, timeout_s) are the server's to set."""
+
+
 class GtfsNoStopsInArea(ValueError):
     """The GTFS layer would be empty: no stop in the study area is served in the
     chosen hours on the chosen days. Named for the settings page that fixes it."""
@@ -644,7 +651,12 @@ class GtfsLoader:
         downloaded: list[str] = []
         feed_dates = dict(params.get("feed_dates") or {})
         for entry in fetch_feeds:
-            spec = GtfsFetchSpec.model_validate(entry)
+            # Only the feed's identity comes from the config: rebuilding the
+            # shared cross-project copy (force_refetch) is the apply's refresh
+            # intent alone, and the read timeout is the server's.
+            spec = GtfsFetchSpec.model_validate(
+                {k: v for k, v in entry.items() if k in _FETCH_IDENTITY}
+            )
             if spec.provider == "url" and spec.sha256 is None:
                 raise ValueError(
                     "A timetable from a link must be pinned to the copy that was "
