@@ -418,6 +418,13 @@ def _pick_days(params: dict[str, Any], upstreams: dict[str, Any]) -> dict[str, A
     return {**params, "feed_dates": explicit}
 
 
+class GtfsSameFeedTwice(ValueError):
+    """One timetable file listed twice with different days: which days to use
+    is the project's to say."""
+
+    error_code = "gtfs_service_day_invalid"
+
+
 class GtfsNoStopsInArea(ValueError):
     """The GTFS layer would be empty: no stop in the study area is served in the
     chosen hours on the chosen days. Named for the settings page that fixes it."""
@@ -800,9 +807,25 @@ class GtfsLoader:
         """Per-feed: load via gtfs-kit, optionally interpolate
         stop_times, restrict to AOI, compute per-stop headway
         within the configured window, namespace stop_ids, yield
-        ``_StopRecord`` instances."""
+        ``_StopRecord`` instances. A feed whose file is the same as an earlier
+        one's (an upload also added from the catalogue) is read once."""
+        seen: dict[str, Any] = {}
         for feed_path in params.feed_paths:
             own = (params.feed_dates or {}).get(feed_path)
+            with Path(feed_path).open("rb") as fh:
+                digest = hashlib.file_digest(fh, "sha256").hexdigest()
+            if digest in seen:
+                if seen[digest] != own:
+                    raise GtfsSameFeedTwice(
+                        "The same timetable file is added twice, with different "
+                        "days. Remove one of them in the public transport settings."
+                    )
+                _LOG.warning(
+                    "GTFS feed %s is the same file as an earlier feed; read once",
+                    feed_path,
+                )
+                continue
+            seen[digest] = own
             if own is not None:
                 feed_params = params.model_copy(update=own.model_dump())
             elif params.representative_date is not None:

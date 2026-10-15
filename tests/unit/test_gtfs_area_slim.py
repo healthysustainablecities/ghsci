@@ -286,3 +286,43 @@ def test_header_names_with_spaces_are_read_as_gtfs_kit_reads_them(
         for f in facts:
             f.pop("stops_crc")  # the CRC of stops.txt's bytes, which differ
         assert facts[0] == facts[1]
+
+
+def test_the_same_feed_twice_is_read_once(tmp_path: Path) -> None:
+    """Review item 11: an upload also added from the catalogue (or two catalogue
+    ids serving the same bytes) gave every stop twice, and the write refused the
+    whole layer after the full computation."""
+    import shutil
+
+    copy = tmp_path / "copy.zip"
+    shutil.copyfile(FEED, copy)
+    params = GtfsLoaderParams(
+        feature_type_id=str(uuid4()),
+        feed_paths=[str(FEED), str(copy)],
+        **CASES["legacy, the parity window"],
+    )
+    both = list(GtfsLoader()._load_and_compute(params, SMALL))
+    once = list(
+        GtfsLoader()._load_and_compute(
+            params.model_copy(update={"feed_paths": [str(FEED)]}), SMALL
+        )
+    )
+    assert len(both) == len(once) > 0
+    assert len({r.namespaced_stop_id for r in both}) == len(both)
+
+
+def test_the_same_feed_twice_with_different_days_is_refused(tmp_path: Path) -> None:
+    import shutil
+
+    from ghsci.loaders.builtins._gtfs_days import FeedDates
+
+    copy = tmp_path / "copy.zip"
+    shutil.copyfile(FEED, copy)
+    params = GtfsLoaderParams(
+        feature_type_id=str(uuid4()),
+        feed_paths=[str(FEED), str(copy)],
+        feed_dates={str(copy): FeedDates(representative_date="20230503")},
+        **CASES["legacy, the parity window"],
+    )
+    with pytest.raises(ValueError, match="twice"):
+        list(GtfsLoader()._load_and_compute(params, SMALL))

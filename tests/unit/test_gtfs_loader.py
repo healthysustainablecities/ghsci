@@ -516,6 +516,11 @@ def _make_region_upstream(aoi: BaseGeometry) -> LoaderRunResult:
 
 
 def _make_ctx(*, params: dict[str, Any], tmp_path: Path) -> LoaderContext:
+    # The stubbed compute never reads the feeds, but the loader hashes each file
+    # (to read a duplicate once): give each path a file of its own bytes.
+    for path in map(Path, params.get("feed_paths") or []):
+        if not path.exists():
+            path.write_bytes(path.name.encode())
     return LoaderContext(
         project_id=ProjectId(uuid4()),
         source_id=DataSourceId(uuid4()),
