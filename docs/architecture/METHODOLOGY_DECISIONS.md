@@ -1919,3 +1919,27 @@ reduced service, and it fails exactly the projects whose timetable expires durin
 **What would change our mind.** Feeds that declare a short calendar but are known to run beyond it (a rolling 7-day
 export), where a date past the span is likely service the export left out; then the right answer is a fresher copy, which
 the Settings page offers.
+
+## Under v1, a stop a trip passes with blank times is given interpolated ones
+
+**What we do.** Under `v1`, a project whose first GTFS feed does not set `interpolate_stop_times` has it set: blank
+`arrival_time` / `departure_time` values are filled linearly between the trip's timed stops before the headways are
+counted (`gtfs_interpolate_stop_times` in the methodology). A value the project sets is used as set. `legacy_v0` and
+`legacy_v4_16` send nothing, so their stops and ingestion keys are as they were; in every methodology the stops left
+without a time are counted in a warning and in the timetable's full check (`untimed_stops_in_area`).
+
+**Why.** The GTFS Reference requires times only at a trip's first and last stop and at timepoints; between them they may
+be blank, and consumers are expected to interpolate (it asks producers who can to give interpolated times with
+`timepoint=0`). gtfs-kit, ArcGIS ("Interpolate blank stop times") and gtfslib interpolate. Without it, the loader's
+in-window count reads departures, so a stop every trip passes untimed had none and vanished from the layer without a word
+(review of 2026-10-15, item 5, reproduced on a synthetic feed: the middle stop of a three-stop line, every 10 minutes,
+dropped). Linear interpolation is what those tools do and is enough for a headway: the gaps between departures at a stop
+come from the gaps between trips, which the interpolation keeps.
+
+**The alternative.** Keep the stops out and say so (what `legacy_v0` and `legacy_v4_16` do now). It is legacy's rule, so
+the legacy versions keep it for parity. Interpolating by `shape_dist_traveled` is what a router needs for arrival times; a
+headway does not.
+
+**What would change our mind.** A feed whose untimed stops are not passed at all (a stop listed but skipped, which GTFS
+writes with `pickup_type` and `drop_off_type` 1, not with blank times); the interpolated departures would then be
+services that do not exist there.
