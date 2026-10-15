@@ -299,13 +299,34 @@ def test_params_reject_a_malformed_explicit_band(bad: dict[str, str]) -> None:
 
 
 @pytest.mark.unit
-def test_a_non_zero_padded_time_is_accepted() -> None:
-    """GTFS permits "9:30:00"; ``pd.to_timedelta`` parses it, as the rest of the
-    GTFS path already assumes (``_gtfs_calendar``)."""
+def test_a_one_digit_hour_is_accepted_and_padded() -> None:
+    """GTFS permits "9:30:00" (H:MM:SS); it is stored as "09:30:00", since the
+    legacy counter compares times as text and "9:30:00" sorts after "19:00:00"."""
     assert time_window_to_hhmm(TimeOfDayWindow(start="9:30:00", end="19:00:00")) == (
-        "9:30:00",
+        "09:30:00",
         "19:00:00",
     )
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "bound",
+    [
+        " 07:00:00",
+        "07:00:00 ",
+        "+7:00:00",
+        "-1:00:00",
+        "07:75:00",
+        "07:00:60",
+        "\uff10\uff17:00:00",
+        "7:0:00",
+    ],
+)
+def test_a_bound_that_is_not_hh_mm_ss_is_refused(bound: str) -> None:
+    """GTFS Time is HH:MM:SS (H:MM:SS accepted): no sign, no space, minutes and
+    seconds 00-59, ASCII digits. gtfs-kit's int() parser takes all of these."""
+    with pytest.raises(ValidationError):
+        TimeOfDayWindow(start=bound, end="19:00:00")
 
 
 # ---- The open value space: preset and explicit are ONE code path ------
