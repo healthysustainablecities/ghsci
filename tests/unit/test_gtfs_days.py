@@ -432,3 +432,38 @@ def test_a_tie_goes_to_the_week_whose_days_are_nearer(tmp_path: Path) -> None:
         dates="".join(f"W,202605{d:02d},2\n" for d in range(4, 9)),
     )
     assert _pick(feed, date(2026, 5, 8)) == _week("20260511")
+
+
+def test_a_range_without_its_representative_date_is_refused() -> None:
+    """Review item b: a stated date_range was dropped and the days picked instead."""
+    from ghsci.loaders.builtins._gtfs_days import days_of_entries
+    from ghsci.storage.errors import UnresolvableConfigError
+
+    with pytest.raises(UnresolvableConfigError) as raised:
+        days_of_entries(
+            [{"source_path": "a.zip", "date_range": ["20260914", "20260921"]}], 2026
+        )
+    assert raised.value.context["error_code"] == "gtfs_service_day_invalid"
+
+
+def test_two_copies_of_one_feed_keep_their_own_days() -> None:
+    """Review item j: the copy (dataset_id) is part of a fetched feed's key, so two
+    pinned copies of one feed do not share, or swap, their days."""
+    from ghsci.loaders.builtins._gtfs_days import days_of_entries
+
+    entries = [
+        {
+            "fetch": {
+                "provider": "mobilitydatabase",
+                "feed_id": "mdb-1",
+                "dataset_id": f"mdb-1-{stamp}",
+            },
+            "representative_date": day,
+        }
+        for stamp, day in (("202301010000", "20230503"), ("202401010000", "20240508"))
+    ]
+    own = days_of_entries(entries, 2024)["feed_dates"]
+    assert sorted(d["representative_date"] for d in own.values()) == [
+        "20230503",
+        "20240508",
+    ]

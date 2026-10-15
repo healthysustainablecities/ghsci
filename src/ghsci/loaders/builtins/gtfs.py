@@ -51,6 +51,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import re
 import tempfile
 from collections.abc import Iterable
 from datetime import datetime
@@ -350,8 +351,15 @@ def _all_dates(params: GtfsLoaderParams) -> list[FeedDates]:
     return [*shared, *(params.feed_dates or {}).values()]
 
 
+_MAX_RANGE_DAYS = 366
+
+
 def _check_dates(dates: FeedDates, days: tuple[DayOfWeek, ...]) -> None:
-    """A representative date on an analysed day, and a range with one at least."""
+    """A representative date on an analysed day, inside its range; a range of
+    at most a year with one analysed day at least. Dates are 8 digits."""
+    for text in (dates.representative_date, *(dates.date_range or ())):
+        if not re.fullmatch(r"\d{8}", text):
+            raise ValueError(f"{text!r} is not a YYYYMMDD date.")
     day = weekday_column(datetime.strptime(dates.representative_date, "%Y%m%d").date())
     if day not in days:
         raise ValueError(
@@ -360,14 +368,26 @@ def _check_dates(dates: FeedDates, days: tuple[DayOfWeek, ...]) -> None:
             "It must be a day the analysis actually covers — pick a date "
             "on one of those days, or set service_days explicitly."
         )
-    if dates.date_range is not None and not analysis_dates_in_range(
-        dates.representative_date, dates.date_range, days
-    ):
+    if dates.date_range is None:
+        return
+    if not analysis_dates_in_range(dates.representative_date, dates.date_range, days):
         raise ValueError(
             f"date_range {dates.date_range!r} contains no {', '.join(days)} dates — "
             "the headway would average over nothing. Note it is END-EXCLUSIVE: "
             "('20230405', '20230605') covers 5 April up to but not including "
             "5 June."
+        )
+    start, end = dates.date_range
+    if not start <= dates.representative_date < end:
+        raise ValueError(
+            f"representative_date {dates.representative_date!r} is outside "
+            f"date_range {dates.date_range!r} (end-exclusive)."
+        )
+    span = datetime.strptime(end, "%Y%m%d") - datetime.strptime(start, "%Y%m%d")
+    if span.days > _MAX_RANGE_DAYS:
+        raise ValueError(
+            f"date_range {dates.date_range!r} spans {span.days} days; a headway is "
+            f"averaged over at most {_MAX_RANGE_DAYS}."
         )
 
 
@@ -417,6 +437,13 @@ def _pick_days(params: dict[str, Any], upstreams: dict[str, Any]) -> dict[str, A
         if dates is not None:
             explicit[path] = dates.model_dump()
     return {**params, "feed_dates": explicit}
+
+
+class GtfsSameFeedTwice(ValueError):
+    """One timetable file listed twice with different days: which days to use
+    is the project's to say."""
+
+    error_code = "gtfs_service_day_invalid"
 
 
 _FETCH_IDENTITY = frozenset(
@@ -604,7 +631,11 @@ class GtfsLoader:
     def _download_fetched(
         cls, params: dict[str, Any], *, force_refresh: bool
     ) -> dict[str, Any]:
-        from ghsci.loaders.builtins._gtfs_fetch import GtfsFetchSpec, fetch_feed
+        from ghsci.loaders.builtins._gtfs_fetch import (
+            GtfsFetchSpec,
+            fetch_feed,
+            fetch_key,
+        )
 
         fetch_feeds = params["fetch_feeds"]
 
@@ -648,7 +679,7 @@ class GtfsLoader:
                     )
                 )
             )
-            key = f"fetch:{spec.provider}:{spec.feed_id}"
+            key = fetch_key(spec)
             if key in feed_dates:
                 feed_dates[downloaded[-1]] = feed_dates.pop(key)
         return {
@@ -813,9 +844,25 @@ class GtfsLoader:
         """Per-feed: load via gtfs-kit, optionally interpolate
         stop_times, restrict to AOI, compute per-stop headway
         within the configured window, namespace stop_ids, yield
-        ``_StopRecord`` instances."""
+        ``_StopRecord`` instances. A feed whose file is the same as an earlier
+        one's (an upload also added from the catalogue) is read once."""
+        seen: dict[str, Any] = {}
         for feed_path in params.feed_paths:
             own = (params.feed_dates or {}).get(feed_path)
+            with Path(feed_path).open("rb") as fh:
+                digest = hashlib.file_digest(fh, "sha256").hexdigest()
+            if digest in seen:
+                if seen[digest] != own:
+                    raise GtfsSameFeedTwice(
+                        "The same timetable file is added twice, with different "
+                        "days. Remove one of them in the public transport settings."
+                    )
+                _LOG.warning(
+                    "GTFS feed %s is the same file as an earlier feed; read once",
+                    feed_path,
+                )
+                continue
+            seen[digest] = own
             if own is not None:
                 feed_params = params.model_copy(update=own.model_dump())
             elif params.representative_date is not None:
