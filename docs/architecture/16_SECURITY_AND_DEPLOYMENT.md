@@ -135,7 +135,7 @@ not ours to trust.
 - **Rules at every hop:** https only, port 443, no credentials in the URL.
 - **Address check:** every address the host resolves to must be public (`ipaddress.is_global`, not multicast). An IPv6 address that carries an IPv4 one (IPv4-mapped, NAT64 `64:ff9b::/96`, the deprecated IPv4-compatible `::/96`) is judged by the IPv4 inside, which `is_global` does not look at (OWASP SSRF).
 - **Pinning:** the connection goes to the address that was checked, while `Host` and `sni_hostname` keep the name, so the certificate is still verified against it.
-- **Redirects** are followed by hand and re-checked, at most 5. Caller headers (a provider key) reach the first host only.
+- **Redirects** are followed by hand and re-checked, at most 5. Caller headers (a provider key) reach the first host only, except `Range`, which is no credential (RFC 9110) and follows a redirect to a CDN.
 - **Range reads:** `RangeFile` reads single zip members through the same guard with HTTP `Range` requests.
 
 Refusals raise `PublicFetchRefused`.

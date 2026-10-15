@@ -234,7 +234,13 @@ def open_public(
                     raise TimeoutError("past the deadline")
                 target, host = _pinned(current)
                 first = host == origin and current == httpx.URL(url)
-                sent = dict(headers or {}) if host == origin else {}
+                # The caller's headers (a key) reach its host only; a Range is no
+                # credential (RFC 9110) and follows a redirect to a CDN.
+                sent = {
+                    name: value
+                    for name, value in (headers or {}).items()
+                    if host == origin or name.lower() == "range"
+                }
                 sent["Host"] = current.netloc.decode("ascii")
                 with client.stream(
                     method if first else "GET",

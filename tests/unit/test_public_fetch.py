@@ -183,12 +183,17 @@ def test_caller_headers_reach_the_first_host_only(
         "https://api.example/f",
         timeout_s=5,
         transport=httpx.MockTransport(handler),
-        headers={"apikey": "k"},
+        headers={"apikey": "k", "Range": "bytes=0-9"},
     ) as response:
         response.read()
-    assert [(r.headers["host"], r.headers.get("apikey")) for r in seen] == [
-        ("api.example", "k"),
-        ("cdn.example", None),
+    assert [
+        (r.headers["host"], r.headers.get("apikey"), r.headers.get("range"))
+        for r in seen
+    ] == [
+        ("api.example", "k", "bytes=0-9"),
+        # A Range is no credential (RFC 9110): it follows the redirect, so a feed
+        # served from a CDN can still be read with range requests.
+        ("cdn.example", None, "bytes=0-9"),
     ]
 
 

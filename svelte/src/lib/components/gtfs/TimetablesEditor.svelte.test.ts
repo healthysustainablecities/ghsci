@@ -165,37 +165,76 @@ function deferred(): { promise: Promise<Answer>; resolve: (a: Answer) => void } 
 	return { promise, resolve };
 }
 
-test('rows are listed at once and fill in as their checks answer, in any order', async () => {
+test('a row is listed once its check finds stops in the area, in any order', async () => {
 	const atm = deferred();
 	const trenord = deferred();
 	checks['mdb-2666'] = () => atm.promise;
 	checks['mdb-855'] = () => trenord.promise;
 	const screen = await mount();
 
-	const list = screen.getByRole('list', { name: 'Timetables' });
-	await expect.element(list.getByText('Azienda Trasporti Milanesi (ATM)')).toBeVisible();
-	await expect.element(list.getByText('Trenord')).toBeVisible();
-	await expect
-		.element(list.getByText('Checking which stops are in your area…').first())
-		.toBeVisible();
+	// STAV's check answers at once: it is listed, the two still checking are not.
+	await expect.element(screen.getByRole('button', { name: 'Add STAV Vigevano' })).toBeVisible();
+	expect(screen.getByRole('button', { name: 'Add Trenord' }).elements()).toHaveLength(0);
 
 	trenord.resolve({ data: DEFAULT_CHECKS['mdb-855'] });
+	const list = screen.getByRole('list', { name: 'Timetables' });
 	await expect.element(list.getByText(/Rail, bus · 24 stops in your area/)).toBeVisible();
+	expect(
+		screen.getByRole('button', { name: 'Add Azienda Trasporti Milanesi (ATM)' }).elements()
+	).toHaveLength(0);
 	atm.resolve({ data: check() });
 	await expect.element(list.getByText(/Metro, tram, bus · 3,235 stops in your area/)).toBeVisible();
 	// It ends on 19 Oct: six days from 13 Oct.
 	await expect.element(list.getByText('Ends in 6 days')).toBeVisible();
 });
 
-test('a row that cannot be checked says so and leaves the others alone', async () => {
+test('a timetable with no stops in the area is not listed', async () => {
+	checks['mdb-855'] = async () => ({ data: check({ stops_in_area: 0, stops_crc: 7 }) });
+	const screen = await mount();
+	await expect
+		.element(screen.getByRole('button', { name: 'Add Azienda Trasporti Milanesi (ATM)' }))
+		.toBeVisible();
+	await expect.element(screen.getByRole('button', { name: 'Add STAV Vigevano' })).toBeVisible();
+	await expect.element(screen.getByText('3 of 3 timetables checked')).toBeInTheDocument();
+	expect(screen.getByText('Trenord').elements()).toHaveLength(0);
+	expect(screen.getByText(/can't be checked until added/).elements()).toHaveLength(0);
+});
+
+test('a search lists every match with its check, stops in the area or not', async () => {
+	checks['mdb-855'] = async () => ({ data: check({ stops_in_area: 0, stops_crc: 7 }) });
+	const screen = await mount();
+	await screen.getByLabelText('Search timetables').fill('trenord');
+	const list = screen.getByRole('list', { name: 'Timetables' });
+	await expect.element(list.getByText('No stops in your area')).toBeVisible();
+	await expect.element(screen.getByRole('button', { name: 'Add Trenord' })).toBeVisible();
+});
+
+test('a row that cannot be checked folds into a line, and the others are listed', async () => {
 	checks['mdb-855'] = async () => ({
 		error: { code: 'gtfs_feed_unreadable', status: 422 },
 		response: { status: 422 }
 	});
 	const screen = await mount();
-	const list = screen.getByRole('list', { name: 'Timetables' });
-	await expect.element(list.getByText("Couldn't check it.")).toBeVisible();
-	await expect.element(list.getByText(/3,235 stops in your area/).first()).toBeVisible();
+	const fold = screen.getByText(
+		"1 more timetable crosses your area but can't be checked until added"
+	);
+	await expect.element(fold).toBeVisible();
+	await expect
+		.element(
+			screen
+				.getByRole('list', { name: 'Timetables' })
+				.getByText(/3,235 stops in your area/)
+				.first()
+		)
+		.toBeVisible();
+	await fold.click();
+	await expect
+		.element(
+			screen
+				.getByRole('list', { name: 'Timetables checked when added' })
+				.getByText("Couldn't check it.")
+		)
+		.toBeVisible();
 });
 
 test('expired feeds are grouped, and national ones wait folded until opened', async () => {
@@ -203,7 +242,7 @@ test('expired feeds are grouped, and national ones wait folded until opened', as
 	await expect
 		.element(screen.getByText('Expired. Useful for a study of an earlier year.'))
 		.toBeVisible();
-	const folded = screen.getByText('1 national or international timetable also crosses your area');
+	const folded = screen.getByText('National and international timetables', { exact: true });
 	await expect.element(folded).toBeVisible();
 	await vi.waitFor(() =>
 		expect(
@@ -219,6 +258,13 @@ test('expired feeds are grouped, and national ones wait folded until opened', as
 	expect(askedNl()).toBe(false);
 	await folded.click();
 	await vi.waitFor(() => expect(askedNl()).toBe(true));
+	await expect
+		.element(
+			screen
+				.getByRole('list', { name: 'National and international timetables' })
+				.getByText(/2,139 stops in your area/)
+		)
+		.toBeVisible();
 });
 
 test('two copies of one network are said to be the same, never hidden', async () => {
@@ -456,8 +502,9 @@ test('a feed whose server sends it whole says it is checked when added', async (
 		response: { status: 422 }
 	});
 	const screen = await mount();
-	const list = screen.getByRole('list', { name: 'Timetables' });
-	await expect.element(list.getByText('Checked when you add it.')).toBeVisible();
+	await screen.getByText(/can't be checked until added/).click();
+	const fold = screen.getByRole('list', { name: 'Timetables checked when added' });
+	await expect.element(fold.getByText('Checked when you add it.')).toBeVisible();
 	await expect.element(screen.getByRole('button', { name: 'Add Trenord' })).toBeEnabled();
-	expect(list.getByText("Couldn't check it.").elements()).toHaveLength(0);
+	expect(fold.getByText("Couldn't check it.").elements()).toHaveLength(0);
 });

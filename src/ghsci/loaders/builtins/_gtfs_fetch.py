@@ -38,7 +38,9 @@ from typing import Any, Literal
 from urllib.parse import urlsplit
 from zipfile import ZipFile, ZipInfo
 
+import shapely
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+from shapely.geometry.base import BaseGeometry
 
 from ghsci.loaders._download import (
     atomic_write,
@@ -134,12 +136,6 @@ class GtfsFetchSpec(BaseModel):
         if isinstance(data, dict):
             return {k: v for k, v in data.items() if k != "download_url"}
         return data
-
-
-def _bbox_intersects(a: Bbox, b: Bbox) -> bool:
-    aw, as_, ae, an = a
-    bw, bs, be, bn = b
-    return not (be < aw or bw > ae or bn < as_ or bs > an)
 
 
 def _safe_name(value: str) -> str:
@@ -293,25 +289,32 @@ def _folded(text: str) -> str:
 
 def rank_candidates(
     rows: tuple[dict[str, str], ...],
-    area_bbox: Bbox,
-    country: str | None,
+    area: BaseGeometry,
     q: str | None = None,
 ) -> tuple[list[Candidate], list[Candidate]]:
-    """``(feeds, wide)``: the catalogue feeds for a study area, best first.
+    """``(feeds, wide)``: the catalogue feeds worth checking for a study area,
+    best first.
 
-    Without ``q``: feeds whose catalogue box touches the area, plus feeds with
-    no box in the area's country. With ``q``: up to 50 feeds whose operator,
-    name or place contains it, anywhere. A feed replaced by another row
-    (``redirect.id``) is left out. Nothing else is filtered on the catalogue's
-    metadata: its boxes and places are often wrong, so they only rank.
+    A catalogue box is extracted from every stop of a feed, so one stray stop
+    (at (0, 0), an error the canonical validator flags as ``point_near_origin``)
+    stretches it across a continent: a box only decides which feeds to check, and
+    the settings page lists a feed once its check finds stops in the area.
 
-    Score = coverage × specificity^0.5 of the catalogue box against the area
-    box (coverage: the share of the area the box covers; specificity: how much
-    of the box is the area). Current feeds come before expired ones, then by
-    score, then official first."""
+    Without ``q``: feeds whose box intersects the study area itself (not its
+    bounding box). A box far larger than the area, or a broken one (impossible
+    coordinates, or stretched to (0, 0)), puts the feed in ``wide``, checked only
+    on demand. A feed with no box is left out: it is found by search. With ``q``:
+    up to 50 feeds whose operator, name or place contains it, anywhere. A feed
+    replaced by another row (``redirect.id``) is left out.
+
+    Score = coverage × specificity^0.5 of the catalogue box against the area's
+    bounding box (coverage: the share of the area the box covers; specificity:
+    how much of the box is the area). Current feeds come before expired ones,
+    then by score, then official first."""
     ids = {row["id"] for row in rows}
     needle = _folded(q.strip()) if q and q.strip() else None
-    area = max(_area(area_bbox), 1e-12)
+    area_bbox: Bbox = area.bounds
+    area_size = max(_area(area_bbox), 1e-12)
     picked: list[tuple[Candidate, bool]] = []
     for row in rows:
         status = row.get("status", "")
@@ -334,18 +337,12 @@ def rank_candidates(
             haystack = _folded(" ".join((operator, row.get("name") or "", place)))
             if needle not in haystack:
                 continue
-        elif box is None:
-            if (
-                not country
-                or (row.get("location.country_code") or "").upper() != country.upper()
-            ):
-                continue
-        elif not _bbox_intersects(area_bbox, box):
+        elif box is None or not shapely.box(*_clipped(box)).intersects(area):
             continue
         if box is None:
             score, wide = 0.0, False
         else:
-            w, s_, e, n = box
+            w, s_, e, n = _clipped(box)
             inter = _area(
                 (
                     max(w, area_bbox[0]),
@@ -354,11 +351,9 @@ def rank_candidates(
                     min(n, area_bbox[3]),
                 )
             )
-            score = (inter / area) * min(1.0, area / max(_area(box), 1e-12)) ** 0.5
-            touches_origin = abs(w) < 1e-6 or abs(s_) < 1e-6
-            wide = _area(box) > _WIDE_RATIO * area or (
-                touches_origin and (e - w > 5 or n - s_ > 5)
-            )
+            size = max(_area((w, s_, e, n)), 1e-12)
+            score = (inter / area_size) * min(1.0, area_size / size) ** 0.5
+            wide = _broken(box) or size > _WIDE_RATIO * area_size
         # Only plain https is ever fetched: a feed with neither a hosted copy nor
         # a keyless https link of its own cannot be added from the list.
         downloadable = bool((row.get("urls.latest") or "").strip()) or (
@@ -393,6 +388,20 @@ def rank_candidates(
     if needle is not None:
         picked = picked[:50]
     return [c for c, wide in picked if not wide], [c for c, wide in picked if wide]
+
+
+def _broken(box: Bbox) -> bool:
+    """A box no real network has: impossible coordinates, or stretched to (0, 0)
+    by a stray stop across more than 5 degrees."""
+    w, s, e, n = box
+    impossible = not (-180 <= w <= e <= 180 and -90 <= s <= n <= 90)
+    touches_origin = abs(w) < 1e-6 or abs(s) < 1e-6
+    return impossible or (touches_origin and (e - w > 5 or n - s > 5))
+
+
+def _clipped(box: Bbox) -> Bbox:
+    w, s, e, n = box
+    return (max(w, -180.0), max(s, -90.0), min(e, 180.0), min(n, 90.0))
 
 
 def _row_bbox(row: dict[str, str]) -> Bbox | None:

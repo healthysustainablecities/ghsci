@@ -221,16 +221,15 @@ Two project-scoped GETs feed the settings list. The study area is the draft's
 region, buffered as this loader reads it, and the server resolves every feed URL
 from its catalogue copy.
 
-- **`/projects/{id}/gtfs/candidates`** (`rank_candidates` in `_gtfs_fetch.py`) lists Mobility Database feeds without downloading any. Which feeds:
-  - those whose catalogue box touches the area;
-  - those with no box in the project's country;
-  - with `?q=`, up to 50 matches by operator, name or place anywhere.
+- **`/projects/{id}/gtfs/candidates`** (`rank_candidates` in `_gtfs_fetch.py`) names the Mobility Database feeds worth checking for the area, without downloading any. A catalogue box is extracted from every stop of a feed, so one stray stop (at (0, 0), which the canonical validator flags as `point_near_origin`) stretches it across a continent: the box only chooses which feeds to check, and **the settings page lists a feed once its check finds stops inside the area polygon** (as Transitland places a feed by the hull of its stops). Which feeds:
+  - those whose box intersects the area polygon itself, not its bounding box (a box grazing Turin's bounding box from France is no candidate);
+  - with `?q=`, up to 50 matches by operator, name or place anywhere. A feed with no box (Melbourne's PTV) is found only this way.
 
   How they are ordered and grouped:
-  - Current feeds come before expired ones (`inactive`, or `deprecated` without a replacement); then by coverage × specificity^0.5 of the box against the area; then official first.
-  - Boxes more than 1000× the area, or reaching (0, 0), go to a separate `wide` list.
+  - Current feeds come before expired ones (`inactive`, or `deprecated` without a replacement); then by coverage × specificity^0.5 of the box against the area's bounding box; then official first.
+  - A box more than 1000× the area, or a broken one (impossible coordinates, or reaching (0, 0) across more than 5°), puts the feed in a separate `wide` list: the page checks it only when the national and international group is opened. The NL aggregate, whose box a stray stop stretches to (0, 0), is Amsterdam's feed this way.
 
-  What is never used to drop a feed: the catalogue's country, box size or status. They are often wrong (the NL aggregate is placed in Austria, and a stray stop at (0, 0) inflates its box), so they only rank.
+  On the page: a feed is listed when its check finds stops in the area; one whose server cannot be checked before Add (no range requests, a check that failed, stops too large to read) folds into "N more cross your area but can't be checked until added"; one with no stops in the area is left out. A search lists every match with its check.
 - **`/projects/{id}/gtfs/feeds/mobilitydatabase/{feed_id}`** (`quick_check` in `_gtfs_check.py`) reads the zip with HTTP range requests (`RangeFile`) and returns:
   - the modes (`routes.txt`);
   - the first and last service date (`calendar*`);
