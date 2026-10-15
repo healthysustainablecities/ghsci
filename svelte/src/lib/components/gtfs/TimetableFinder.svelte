@@ -1,8 +1,10 @@
 <script lang="ts">
-	// Finding timetables: the catalogue's matches for the study area, listed at
-	// once and ranked by how much of the area they cover; each row then checks
-	// itself (four at a time) and fills in. National and international feeds wait,
-	// folded, until opened. A network the catalogue lacks can be uploaded.
+	// Finding timetables: the catalogue's feeds whose box crosses the study area,
+	// ranked by how much of it they cover, each checked (four at a time). A feed
+	// is listed once its check finds stops in the area; one that cannot be checked
+	// from here folds into a line, and one with none is left out. National and
+	// international feeds wait, folded, until opened. A search lists every match
+	// with its check. A network the catalogue lacks can be linked or uploaded.
 	import Search from '@lucide/svelte/icons/search';
 	import { createQueries } from '@tanstack/svelte-query';
 	import type * as GeoJSON from 'geojson';
@@ -116,12 +118,42 @@
 		)
 	);
 	const checked = $derived(checks.filter((c) => c.data || c.isError).length);
+	const searching = $derived(q !== '');
+
+	/** What the page does with a row: list it (stops in the area), leave it out
+	 *  (none), fold it (cannot be checked from here), or wait for its check. */
+	function verdict(r: Candidate): 'listed' | 'none' | 'unknown' | 'pending' {
+		if (!r.downloadable) return 'unknown';
+		const c = checkOf.get(r.feed_id);
+		if (c?.data) {
+			const stops = c.data.stops_in_area;
+			return stops == null ? 'unknown' : stops > 0 ? 'listed' : 'none';
+		}
+		return c?.isError ? 'unknown' : 'pending';
+	}
+	const listedCurrent = $derived(
+		searching ? current : current.filter((r) => verdict(r) === 'listed')
+	);
+	const listedExpired = $derived(
+		searching ? expired : expired.filter((r) => verdict(r) === 'listed')
+	);
+	const unknownRows = $derived(
+		searching ? [] : [...current, ...expired].filter((r) => verdict(r) === 'unknown')
+	);
+	const waiting = $derived(
+		!searching && [...current, ...expired].some((r) => verdict(r) === 'pending')
+	);
+	const listedWide = $derived(searching ? wide : wide.filter((r) => verdict(r) === 'listed'));
+	const unknownWide = $derived(searching ? [] : wide.filter((r) => verdict(r) === 'unknown'));
+	const waitingWide = $derived(
+		wideOpen && !searching && wide.some((r) => verdict(r) === 'pending')
+	);
 	const enabledCount = $derived(
 		rows.filter((r) => r.downloadable && (wideOpen || !wideIds.has(r.feed_id))).length
 	);
 
 	let pointed = $state<string | null>(null);
-	const shown = $derived(pointed ?? current[0]?.feed_id ?? null);
+	const shown = $derived(pointed ?? listedCurrent[0]?.feed_id ?? null);
 	const shownRow = $derived(rows.find((r) => r.feed_id === shown) ?? null);
 	const points = $derived(
 		(shown ? checkOf.get(shown)?.data?.stops : null) as GeoJSON.FeatureCollection | null | undefined
@@ -219,29 +251,71 @@
 		{:else if rows.length === 0}
 			<p class="text-muted-foreground text-sm">{q ? m.gtfs_no_matches() : m.gtfs_none_listed()}</p>
 		{:else}
-			<ul aria-label={m.gtfs_timetables()} class="divide-y rounded-lg border">
-				{#each current as candidate (candidate.feed_id)}
-					{@render row(candidate)}
-				{/each}
-				{#if expired.length}
-					<li class="text-muted-foreground bg-muted/40 px-4 py-2 text-xs">
-						{m.gtfs_expired_group()}
-					</li>
-					{#each expired as candidate (candidate.feed_id)}
+			{#if listedCurrent.length || listedExpired.length}
+				<ul aria-label={m.gtfs_timetables()} class="divide-y rounded-lg border">
+					{#each listedCurrent as candidate (candidate.feed_id)}
 						{@render row(candidate)}
 					{/each}
-				{/if}
-			</ul>
-			{#if wide.length}
-				<details class="rounded-lg border" bind:open={wideOpen}>
+					{#if listedExpired.length}
+						<li class="text-muted-foreground bg-muted/40 px-4 py-2 text-xs">
+							{m.gtfs_expired_group()}
+						</li>
+						{#each listedExpired as candidate (candidate.feed_id)}
+							{@render row(candidate)}
+						{/each}
+					{/if}
+				</ul>
+			{/if}
+			{#if waiting}
+				<p class="text-muted-foreground text-sm">
+					{m.gtfs_checked({ count: checked, total: enabledCount })}
+				</p>
+			{:else if !searching && !listedCurrent.length && !listedExpired.length && !unknownRows.length}
+				<p class="text-muted-foreground text-sm">{m.gtfs_none_listed()}</p>
+			{/if}
+			{#if unknownRows.length}
+				<details class="rounded-lg border">
 					<summary class="text-muted-foreground cursor-pointer px-4 py-3 text-sm">
-						{m.gtfs_wide_group({ count: wide.length })}
+						{m.gtfs_unchecked_group({ count: unknownRows.length })}
 					</summary>
-					<ul aria-label={m.gtfs_wide_timetables()} class="divide-y border-t">
-						{#each wide as candidate (candidate.feed_id)}
+					<ul aria-label={m.gtfs_unchecked_timetables()} class="divide-y border-t">
+						{#each unknownRows as candidate (candidate.feed_id)}
 							{@render row(candidate)}
 						{/each}
 					</ul>
+				</details>
+			{/if}
+			{#if wide.length}
+				<details class="rounded-lg border" bind:open={wideOpen}>
+					<summary class="text-muted-foreground cursor-pointer px-4 py-3 text-sm">
+						{m.gtfs_wide_timetables()}
+					</summary>
+					{#if listedWide.length}
+						<ul aria-label={m.gtfs_wide_timetables()} class="divide-y border-t">
+							{#each listedWide as candidate (candidate.feed_id)}
+								{@render row(candidate)}
+							{/each}
+						</ul>
+					{/if}
+					{#if waitingWide}
+						<p class="text-muted-foreground border-t px-4 py-3 text-sm">
+							{m.gtfs_checked({ count: checked, total: enabledCount })}
+						</p>
+					{:else if !listedWide.length && !unknownWide.length}
+						<p class="text-muted-foreground border-t px-4 py-3 text-sm">{m.gtfs_wide_none()}</p>
+					{/if}
+					{#if unknownWide.length}
+						<details class="border-t">
+							<summary class="text-muted-foreground cursor-pointer px-4 py-3 text-sm">
+								{m.gtfs_unchecked_group({ count: unknownWide.length })}
+							</summary>
+							<ul aria-label={m.gtfs_unchecked_timetables()} class="divide-y border-t">
+								{#each unknownWide as candidate (candidate.feed_id)}
+									{@render row(candidate)}
+								{/each}
+							</ul>
+						</details>
+					{/if}
 				</details>
 			{/if}
 		{/if}
