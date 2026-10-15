@@ -123,5 +123,12 @@
 	"error.gtfs_feed_unreadable.title": "draft",
 	"error.gtfs_feed_unreadable.detail": "draft",
 	"error.gtfs_busy.title": "draft",
-	"error.gtfs_busy.detail": "draft"
+	"error.gtfs_busy.detail": "draft",
+	"error.region_resolution_failed.title": "draft",
+	"error.geocoder_unavailable.title": "draft",
+	"error.upload_rejected.title": "draft",
+	"error.upload_rejected.content": "draft",
+	"region.grid_cell_warning": "draft",
+	"schema.OpenSpaceConfig.threshold.title": "draft",
+	"schema.OpenSpaceConfig.threshold.description": "draft"
 }

@@ -337,7 +337,7 @@ entry, a palette name) is a getter that calls the message, so it resolves when
 read, after the app's language is known, rather than when the module loads. A
 count goes through an inlang plural (`download_button`), never `n === 1 ? … : …`.
 
-**Keeping the catalogue whole.** Five checks, all in CI:
+**Keeping the catalogue whole.** Five checks, all in CI, and one rule:
 
 - **No new hard-coded text.** `eslint-rules/no-raw-text.js` flags words written
   straight into a template or into a shown attribute (`title`, `aria-label`,
@@ -356,12 +356,13 @@ count goes through an inlang plural (`download_button`), never `n === 1 ? … : 
 - **No leftovers on the migrated screens.** The lint rule cannot see English
   held in script code (readiness hints, labels built in TypeScript). A browser
   test renders every Settings page in a pseudo-language (each message in
-  `⟦markers⟧`, project data too) and lists the visible text left without them:
-  `settings/pseudo-locale-leftovers.json` holds today's leftovers, and the test
-  fails on a new one or on one that has gone, so the list only shrinks. The
+  `⟦markers⟧`, project data and the server's translated words too) and fails
+  on any visible text left without them. Settings has none. The
   pseudo-language exists only in that test, because Paraglide compiles every
-  locale into each message function, so a real locale would ship. Translating
-  Settings empties the list (`ghsci-i18n-translate-app-plan`, slice 1).
+  locale into each message function, so a real locale would ship.
+- **No message looked up by key.** `m[key]` with a key known only at run time
+  makes the bundler keep every message, in every language, on that page; hold
+  the message function instead (`label: m.step_general`).
 - **Review per string.** A translation's approval lives beside it, in
   `messages/<tag>.review.json` (`approved` or `draft`; no entry is a draft).
   A language may be `beta` with 80% of the English messages approved and
@@ -370,11 +371,14 @@ count goes through an inlang plural (`download_button`), never `n === 1 ? … : 
   `python scripts/translation_sheet.py export es > es.csv`, then correct the
   translations, set `approved`, and `import es es.csv` writes them and the review
   files back (it refuses a row whose English changed since the export).
-- **The API's own words** (indicator names, units, topics, layer names, a few
-  error details) translate by key in `src/ghsci/i18n/app/<tag>.json`, reviewed
-  the same way in `app/<tag>.review.json`; English stays in the Python code that
-  owns it. `tests/unit/test_app_vocabulary.py` checks their keys, placeholders
-  and the declared status.
+- **The API's own words** (indicator names, units, topics, layer names, the
+  region preview's grid warning, the titles and details of the errors a reader
+  meets, and the field labels of the configuration sections Settings draws as a
+  form from the schema) translate by key in `src/ghsci/i18n/app/<tag>.json`,
+  reviewed the same way in `app/<tag>.review.json`; English stays in the Python
+  code that owns it, and numbers inside them follow the reader's language
+  (`vocabulary.number`). `tests/unit/test_app_vocabulary.py` checks their keys,
+  placeholders and the declared status.
 
 Domain terms and their approved translations are kept in
 `src/ghsci/i18n/glossary.csv`, shared with the report; the Spanish column is

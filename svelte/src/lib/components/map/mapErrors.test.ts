@@ -13,6 +13,11 @@ test.each([
 	],
 	['rate limiting', { error: ajax(429, '/api/v1/tiles/1/2/3') }, { kind: 'transient' }],
 	[
+		'an indicator tile before its pyramid exists',
+		{ error: ajax(409, '/api/v1/tiles/1/2/3.mvt?indicator=x'), sourceId: 'result-mvt-grid_cell-0' },
+		{ kind: 'transient' }
+	],
+	[
 		'a server error on an app source',
 		{ error: ajax(503, '/x'), sourceId: 'mvt-grid_cell' },
 		{ kind: 'transient' }

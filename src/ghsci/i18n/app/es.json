@@ -123,5 +123,12 @@
 	"error.gtfs_feed_unreadable.title": "No se pudo leer este horario",
 	"error.gtfs_feed_unreadable.detail": "No se pudo descargar su archivo, o no es un zip GTFS.",
 	"error.gtfs_busy.title": "Se están comprobando muchos horarios",
-	"error.gtfs_busy.detail": "Vuelve a intentarlo en un momento."
+	"error.gtfs_busy.detail": "Vuelve a intentarlo en un momento.",
+	"error.region_resolution_failed.title": "No se ha podido resolver la región",
+	"error.geocoder_unavailable.title": "La búsqueda de lugares no está disponible temporalmente",
+	"error.upload_rejected.title": "Archivo rechazado",
+	"error.upload_rejected.content": "el contenido del archivo no es un formato {kind} admitido (su extensión dice {ext}).",
+	"region.grid_cell_warning": "Con celdas de {size} m, esta región tendría unas {cells} celdas. El límite es {limit}, así que la ejecución se rechazaría. Elige celdas más grandes o una región más pequeña.",
+	"schema.OpenSpaceConfig.threshold.title": "Superficie pública mínima",
+	"schema.OpenSpaceConfig.threshold.description": "Deja fuera los espacios abiertos con menos superficie pública que este valor, en hectáreas."
 }

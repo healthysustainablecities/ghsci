@@ -384,7 +384,6 @@
 	"map_reset_all": "Restablecer todo",
 	"map_reset_description": "Devuelve la paleta, la clasificación, los colores de las capas, el tamaño de los símbolos y la opacidad a sus valores predeterminados.",
 	"map_reset_title": "Restablecer las preferencias de mapa",
-	"map_zoom_in": "Acércate para ver este indicador",
 	"network_clip": "Conservar los puntos dentro de las celdas",
 	"network_clip_hint": "Descarta los puntos que quedan fuera de todas las celdas de población.",
 	"network_connection_threshold": "Umbral de conexión (nodos)",

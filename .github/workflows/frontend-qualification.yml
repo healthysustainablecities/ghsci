@@ -64,15 +64,15 @@ jobs:
 
       # tippecanoe and tile-join are host tools (docs/DEPLOY.md). A missing one
       # fails the generator, and so the run: the budgets are never skipped.
-      - name: Generate the qualification grids
+      # One grid, its archive and the archive's dynamic twin: the baked case paints
+      # from the first, the dynamic case from the second.
+      - name: Generate the qualification grid
         working-directory: .
-        run: |
-          python scripts/make_grid_pmtiles_fixture.py --side 224 --cell-m 100 --out "$RUNNER_TEMP/grid-baked"
-          python scripts/make_grid_pmtiles_fixture.py --side 122 --cell-m 100 --out "$RUNNER_TEMP/grid-joinable"
+        run: python scripts/make_grid_pmtiles_fixture.py --side 224 --cell-m 100 --out "$RUNNER_TEMP/grid"
 
-      # One Playwright run per grid, since the fixture reads its grid at load, on a
-      # fixed port outside the ephemeral range CI's suites draw theirs from.
-      - name: Qualify (5 trials per grid)
+      # One Playwright run per case, since the fixture reads its scenario at load, on
+      # a fixed port outside the ephemeral range CI's suites draw theirs from.
+      - name: Qualify (5 trials per case)
         env:
           GHSCI_E2E_MODE: qualification
           GHSCI_E2E_PORT: "4174"
@@ -80,9 +80,9 @@ jobs:
           GHSCI_QUALIFICATION_PROFILE: runner
         run: |
           status=0
-          for grid in baked joinable; do
-            GHSCI_QUALIFICATION="$grid" GHSCI_GRID_FIXTURE_DIR="$RUNNER_TEMP/grid-$grid" \
-              npx playwright test --output "test-results/qualification-$grid" || status=1
+          for case in baked dynamic; do
+            GHSCI_QUALIFICATION="$case" GHSCI_GRID_FIXTURE_DIR="$RUNNER_TEMP/grid" \
+              npx playwright test --output "test-results/qualification-$case" || status=1
           done
           exit "$status"
 

@@ -1581,8 +1581,9 @@ export interface paths {
         /**
          * Config Schema
          * @description The generated JSON Schema (2020-12) for ``ProjectConfig`` — the single UI
-         *     contract for the YAML editor (validation/autocomplete) and future
-         *     schema-driven forms. Generated from the typed model, never hand-authored
+         *     contract for the YAML editor (validation/autocomplete) and the schema-driven
+         *     forms, whose field titles and descriptions arrive in the reader's language.
+         *     Generated from the typed model, never hand-authored
          *     (per 04_CONFIGURATION_MANAGEMENT.md). ETag-cached.
          */
         get: operations["config_schema_api_v1_config_schema_get"];
@@ -1878,37 +1879,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/projects/{project_id}/indicator-results/feature-ids": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Result Feature Ids
-         * @description The canonical feature-id order for a grain's value arrays, as binary:
-         *     ``u32le header-length + header JSON {grain, count, digest, generation} +
-         *     count × 16-byte UUIDs`` (sorted by string form).
-         *
-         *     Fetched once per (grain, map generation) and addressed with ``?v=<generation
-         *     version>`` so the browser can cache it immutably; per-metric ``?format=arrays``
-         *     payloads then carry only values, positional against this list. ``digest``
-         *     pins the pairing: a values payload whose ``ids_digest`` differs was computed
-         *     against a different generation — refetch this list without the cache.
-         *
-         *     - 404 ``not_found`` when the project doesn't exist.
-         *     - 409 ``pipeline_running`` while a run holds the project DB.
-         */
-        get: operations["get_result_feature_ids_api_v1_projects__project_id__indicator_results_feature_ids_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/projects/{project_id}/indicator-results/{result_set_id}/values": {
         parameters: {
             query?: never;
@@ -1931,15 +1901,6 @@ export interface paths {
          *     ``format=summary`` returns a bounded 101-quantile distribution for a metric
          *     already carried by vector tiles. ``minimum`` applies the same inclusive
          *     display floor before summarising; it is rejected for the other formats.
-         *
-         *     ``format=arrays`` returns binary instead of the JSON model: ``u32le
-         *     header-length + header JSON {result_set_id, indicator_slug, grain, count,
-         *     ids_digest, generation} + count × float64le``, positional against the id
-         *     list served by ``/indicator-results/feature-ids`` for the indicator's grain
-         *     (``ids_digest`` pins the pairing). Features with no value (or a NULL one —
-         *     ``include_nulls`` does not apply) are ``NaN``. At metro scale this is what
-         *     keeps a metric switch bounded: a 268k-cell grid costs ~10.5 MB of JSON whose
-         *     uuid keys are resent per metric, against 1.6 MB of floats here.
          */
         get: operations["get_indicator_result_values_api_v1_projects__project_id__indicator_results__result_set_id__values_get"];
         put?: never;
@@ -6839,7 +6800,10 @@ export interface operations {
     };
     preview_api_v1_regions_preview_post: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Answer in this language (BCP 47) instead of the user's saved one or Accept-Language. */
+                lang?: string | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -7306,7 +7270,10 @@ export interface operations {
     };
     config_schema_api_v1_config_schema_get: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Answer in this language (BCP 47) instead of the user's saved one or Accept-Language. */
+                lang?: string | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -7320,6 +7287,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -7736,45 +7712,11 @@ export interface operations {
             };
         };
     };
-    get_result_feature_ids_api_v1_projects__project_id__indicator_results_feature_ids_get: {
-        parameters: {
-            query: {
-                grain: string;
-                v?: string | null;
-            };
-            header?: never;
-            path: {
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     get_indicator_result_values_api_v1_projects__project_id__indicator_results__result_set_id__values_get: {
         parameters: {
             query?: {
                 include_nulls?: boolean;
-                format?: "json" | "arrays" | "summary";
+                format?: "json" | "summary";
                 minimum?: number | null;
             };
             header?: never;

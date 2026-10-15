@@ -58,6 +58,15 @@ class ProblemError(Exception):
     """Static detail; ``None`` falls back to ``str(self)`` (the exception message).
     ``{name}`` placeholders are filled from :meth:`problem_context`, so a
     translation (``ghsci.api.vocabulary``) can place the same values."""
+    problem_detail_variant: ClassVar[str | None] = None
+    """Names this detail when several share one ``problem_code``, so each has
+    its own translation key (:meth:`detail_key`)."""
+
+    @classmethod
+    def detail_key(cls) -> str:
+        """The catalogue key of :attr:`problem_detail`."""
+        part = cls.problem_detail_variant or "detail"
+        return f"error.{cls.problem_code}.{part}"
 
     def problem_context(self) -> dict[str, Any] | None:
         """Per-instance ``context`` object for the problem body (default: none)."""
@@ -533,6 +542,25 @@ class GtfsBusy(ProblemError):
         return {"Retry-After": "2"}
 
 
+class UploadContentRejectedError(UploadRejectedError):
+    """The file's first bytes are not a format its upload kind accepts, whatever
+    its extension says (the browser checks extensions and sizes; only the server
+    reads the content)."""
+
+    problem_detail: ClassVar[str] = (
+        "the file's content is not an accepted {kind} format (its extension says {ext})."
+    )
+    problem_detail_variant = "content"
+
+    def __init__(self, kind: str, ext: str) -> None:
+        self.kind = kind
+        self.ext = ext
+        super().__init__(self.problem_detail.format(kind=kind, ext=ext))
+
+    def problem_context(self) -> dict[str, Any] | None:
+        return {"kind": self.kind, "ext": self.ext}
+
+
 class PayloadTooLargeError(ProblemError):
     """An upload exceeded its profile's ``max_size_bytes`` (enforced mid-stream,
     not from a spoofable ``Content-Length``). Maps to RFC 9457 413."""
@@ -695,8 +723,7 @@ async def problem_error_handler(request: Request, exc: Exception) -> JSONRespons
         title = translate(language, f"error.{code}.title", exc.problem_title)
         if exc.problem_detail is None:
             return title, str(exc)
-        key = f"error.{code}.detail"
-        return title, translate(language, key, exc.problem_detail, context)
+        return title, translate(language, exc.detail_key(), exc.problem_detail, context)
 
     locale = request_locale(request, request.query_params.get("lang"))
     title, detail = say(locale)

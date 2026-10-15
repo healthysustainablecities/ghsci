@@ -19,6 +19,7 @@ from pyproj import Geod
 
 from ghsci._hashing import canonical_digest, sha256_file
 from ghsci.api.errors import GeocoderUnavailableError, RegionResolutionError
+from ghsci.api.vocabulary import number, translate
 from ghsci.bundled_data import resolve_source_locator
 from ghsci.caching import get_cache
 from ghsci.geocoding import (
@@ -27,6 +28,7 @@ from ghsci.geocoding import (
     GeocodingService,
     GeocodingUnavailable,
 )
+from ghsci.i18n import BASE_LOCALE
 from ghsci.roi import (
     ROI,
     BoundsSpec,
@@ -219,10 +221,7 @@ def _grid_estimate(geom: Any, grid_size_m: float | None) -> tuple[int, str | Non
     Geodesic area/perimeter rather than the loader's metric-CRS measure — the
     difference is far inside the estimator's own safety margin, and the preview
     must not need a CRS pick to answer. The loader's guard stays authoritative."""
-    from ghsci.loaders.builtins._grid_allocation import (
-        MAX_MATERIALIZED_GRID_CELLS,
-        estimate_retained_cells,
-    )
+    from ghsci.loaders.builtins._grid_allocation import estimate_retained_cells
     from ghsci.settings.aggregation import RegularGridAggregation
 
     gsize = (
@@ -232,13 +231,47 @@ def _grid_estimate(geom: Any, grid_size_m: float | None) -> tuple[int, str | Non
     estimated = estimate_retained_cells(
         abs(float(area_m2)), abs(float(perimeter_m)), gsize
     )
+    return estimated, grid_cell_warning(estimated, gsize)
+
+
+#: The grid ceiling warning in English; ``ghsci.api.vocabulary`` translates it.
+GRID_CELL_WARNING = (
+    "At {size} m, this region would have about {cells} cells. "
+    "The limit is {limit}, so the run would be refused. "
+    "Choose larger cells or a smaller region."
+)
+
+
+def grid_cell_warning(
+    estimated: int, grid_size_m: float | None, locale: str = BASE_LOCALE
+) -> str | None:
+    """The warning for ``estimated`` cells at ``grid_size_m`` (``None``: the 100 m
+    default), in ``locale``; ``None`` under the ceiling."""
+    from ghsci.loaders.builtins._grid_allocation import MAX_MATERIALIZED_GRID_CELLS
+    from ghsci.settings.aggregation import RegularGridAggregation
+
     if estimated <= MAX_MATERIALIZED_GRID_CELLS:
-        return estimated, None
-    return estimated, (
-        f"At {gsize:g} m, this region would have about {estimated:,} cells. "
-        f"The limit is {MAX_MATERIALIZED_GRID_CELLS:,}, so the run would be "
-        "refused. Choose larger cells or a smaller region."
+        return None
+    size = (
+        grid_size_m if grid_size_m is not None else RegularGridAggregation().grid_size_m
     )
+    values = {
+        "size": number(locale, size),
+        "cells": number(locale, estimated),
+        "limit": number(locale, MAX_MATERIALIZED_GRID_CELLS),
+    }
+    return translate(locale, "region.grid_cell_warning", GRID_CELL_WARNING, values)
+
+
+def localized_summary(
+    summary: RegionSummary, grid_size_m: float | None, locale: str
+) -> RegionSummary:
+    """``summary`` with its grid warning in ``locale``. The cached summary keeps
+    the English, so one cache entry serves every language."""
+    if summary.grid_cell_warning is None or summary.estimated_grid_cells is None:
+        return summary
+    warning = grid_cell_warning(summary.estimated_grid_cells, grid_size_m, locale)
+    return summary.model_copy(update={"grid_cell_warning": warning})
 
 
 def _geometry_geojson(

@@ -3,6 +3,7 @@
 	"bbox": [7.617713609333542, 45.02844067373283, 7.653646220698322, 45.0538306178486],
 	"native_min_zoom": 12,
 	"baked": ["access_to_fresh_food", "access_to_public_transport"],
+	"dynamic": ["access_to_fresh_food", "access_to_public_transport", "access_to_healthcare"],
 	"cells": [
 		{
 			"id": "00000000-0000-4000-8000-000000000001",
@@ -12,7 +13,8 @@
 			"population_total": 100.0,
 			"values": {
 				"access_to_fresh_food": 10.0,
-				"access_to_public_transport": 40.0
+				"access_to_public_transport": 40.0,
+				"access_to_healthcare": 25.0
 			}
 		},
 		{
@@ -23,7 +25,8 @@
 			"population_total": 200.0,
 			"values": {
 				"access_to_fresh_food": 20.0,
-				"access_to_public_transport": 30.0
+				"access_to_public_transport": 30.0,
+				"access_to_healthcare": 50.0
 			}
 		},
 		{
@@ -34,7 +37,8 @@
 			"population_total": 300.0,
 			"values": {
 				"access_to_fresh_food": 30.0,
-				"access_to_public_transport": 20.0
+				"access_to_public_transport": 20.0,
+				"access_to_healthcare": 75.0
 			}
 		},
 		{
@@ -45,7 +49,8 @@
 			"population_total": 400.0,
 			"values": {
 				"access_to_fresh_food": 40.0,
-				"access_to_public_transport": 10.0
+				"access_to_public_transport": 10.0,
+				"access_to_healthcare": 100.0
 			}
 		}
 	]

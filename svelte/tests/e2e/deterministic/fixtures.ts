@@ -80,6 +80,11 @@ const EXPECTED_CONSOLE_ERRORS: { pattern: RegExp; reason: string }[] = [
 		pattern: /status of 404 .*\/api\/v1\/auth\/me\)$/,
 		reason:
 			'the fixture is a deployment without auth, and its server answers /auth/me with 404; the browser logs every 4xx response'
+	},
+	{
+		pattern: /status of 409 .*\/tiles\/grid_cell\/\d+\/\d+\/\d+\.mvt\?.*indicator=/,
+		reason:
+			'an indicator tile asked for before its grid block pyramid exists answers 409, and the map asks again; the browser logs every 4xx response'
 	}
 ];
 

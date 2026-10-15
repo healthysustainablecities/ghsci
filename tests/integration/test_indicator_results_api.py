@@ -8,15 +8,11 @@ status-only). Exercised over BOTH backends so the thin route + the underlying
 
 from __future__ import annotations
 
-import hashlib
-import json
-import math
-import struct
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
@@ -424,69 +420,6 @@ def test_values_unknown_project_404(backend: Any) -> None:
     assert resp.json()["code"] == "not_found"
 
 
-def _decode_octets(body: bytes) -> tuple[dict[str, Any], bytes]:
-    """Decode the shared binary framing: u32le header-length + header JSON + payload."""
-    (hlen,) = struct.unpack_from("<I", body)
-    header = json.loads(body[4 : 4 + hlen])
-    return header, body[4 + hlen :]
-
-
-@pytest.mark.integration
-def test_values_arrays_positional_against_feature_ids(backend: Any) -> None:
-    """``format=arrays`` values are positional against ``/feature-ids`` for the
-    grain: same order, NaN where JSON has no entry, digest pairing the two."""
-    app = create_app(backend)
-    pid = ProjectId(uuid4())
-    rsid, fids = _seed_result_set(backend, pid)
-    client = TestClient(app)
-
-    ids_resp = client.get(
-        f"/api/v1/projects/{pid}/indicator-results/feature-ids",
-        params={"grain": "grid_cell"},
-    )
-    assert ids_resp.status_code == 200, ids_resp.text
-    assert ids_resp.headers["content-type"].startswith("application/octet-stream")
-    ids_header, ids_blob = _decode_octets(ids_resp.content)
-    assert ids_header["grain"] == "grid_cell"
-    assert ids_header["count"] == 3
-    ids = [str(UUID(bytes=ids_blob[i * 16 : i * 16 + 16])) for i in range(3)]
-    # Canonical order: sorted by string form; digest pins the exact blob.
-    assert ids == sorted(str(f) for f in fids)
-    assert ids_header["digest"] == hashlib.sha256(ids_blob).hexdigest()[:32]
-
-    vals_resp = client.get(
-        f"/api/v1/projects/{pid}/indicator-results/{rsid}/values",
-        params={"format": "arrays"},
-    )
-    assert vals_resp.status_code == 200, vals_resp.text
-    header, payload = _decode_octets(vals_resp.content)
-    assert header["indicator_slug"] == _SLUG
-    assert header["result_set_id"] == str(rsid)
-    assert header["count"] == 3
-    assert header["ids_digest"] == ids_header["digest"]
-    values = struct.unpack(f"<{header['count']}d", payload)
-    by_id = dict(zip(ids, values, strict=True))
-    assert by_id[str(fids[0])] == 10.0
-    assert by_id[str(fids[1])] == 20.0
-    assert math.isnan(by_id[str(fids[2])])  # NULL row → NaN positionally
-
-    # include_nulls must not change the bytes: NULL and missing are both NaN.
-    with_nulls = client.get(
-        f"/api/v1/projects/{pid}/indicator-results/{rsid}/values",
-        params={"format": "arrays", "include_nulls": "true"},
-    )
-    assert with_nulls.content == vals_resp.content
-
-    # The binary body is ETagged like the JSON one.
-    etag = vals_resp.headers["etag"]
-    cached = client.get(
-        f"/api/v1/projects/{pid}/indicator-results/{rsid}/values",
-        params={"format": "arrays"},
-        headers={"If-None-Match": etag},
-    )
-    assert cached.status_code == 304
-
-
 @pytest.mark.integration
 def test_values_summary_is_bounded_scoped_and_filterable(backend: Any) -> None:
     """Tile-backed consumers receive a fixed-size distribution, never columns."""
@@ -521,61 +454,21 @@ def test_values_summary_is_bounded_scoped_and_filterable(backend: Any) -> None:
 
     invalid = client.get(
         f"/api/v1/projects/{pid}/indicator-results/{rsid}/values",
-        params={"format": "arrays", "minimum": 15},
+        params={"format": "json", "minimum": 15},
     )
     assert invalid.status_code == 422
+    # The positional binary columns went with the map's feature-state join.
+    gone = client.get(
+        f"/api/v1/projects/{pid}/indicator-results/{rsid}/values",
+        params={"format": "arrays"},
+    )
+    assert gone.status_code == 400
 
     non_finite = client.get(
         f"/api/v1/projects/{pid}/indicator-results/{rsid}/values",
         params={"format": "summary", "minimum": "nan"},
     )
     assert non_finite.status_code == 422
-
-
-@pytest.mark.integration
-def test_values_arrays_scoped_to_analysis_region(backend: Any) -> None:
-    """The id basis is the reporting scope: buffer-only features appear in
-    neither ``/feature-ids`` nor the value array."""
-
-    app = create_app(backend)
-    pid = ProjectId(uuid4())
-    rsid, sample_ids = _seed_scoped_sample_point_result_set(backend, pid)
-    client = TestClient(app)
-
-    ids_resp = client.get(
-        f"/api/v1/projects/{pid}/indicator-results/feature-ids",
-        params={"grain": "sample_point"},
-    )
-    ids_header, ids_blob = _decode_octets(ids_resp.content)
-    assert ids_header["count"] == 1
-    assert str(UUID(bytes=ids_blob[:16])) == str(sample_ids[0])
-
-    vals_resp = client.get(
-        f"/api/v1/projects/{pid}/indicator-results/{rsid}/values",
-        params={"format": "arrays"},
-    )
-    header, payload = _decode_octets(vals_resp.content)
-    assert header["count"] == 1
-    assert struct.unpack("<1d", payload) == (1.0,)
-
-
-@pytest.mark.integration
-def test_feature_ids_no_build_is_never_immutable(backend: Any) -> None:
-    """Without a built map generation there is no identity to pin ``?v=``
-    against, so even a v-addressed read must revalidate."""
-    app = create_app(backend)
-    pid = ProjectId(uuid4())
-    _seed_result_set(backend, pid)
-    client = TestClient(app)
-
-    resp = client.get(
-        f"/api/v1/projects/{pid}/indicator-results/feature-ids",
-        params={"grain": "grid_cell", "v": "anything"},
-    )
-    assert resp.status_code == 200, resp.text
-    assert "immutable" not in resp.headers["cache-control"]
-    header, _ = _decode_octets(resp.content)
-    assert header["generation"] is None
 
 
 @pytest.mark.integration

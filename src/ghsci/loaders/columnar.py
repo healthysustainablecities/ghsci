@@ -107,6 +107,14 @@ class ColumnarObservations:
     valid_from: datetime
     value_type: ValueType = "numeric"
 
+    def __post_init__(self) -> None:
+        # The float coercion ``ObservationWrite`` gives the row path: a rounded
+        # grid emits ``int`` counts beside ``0.0`` NoData cells, and psycopg
+        # refuses a mixed list.
+        self.value_numeric = [
+            None if v is None else float(v) for v in self.value_numeric
+        ]
+
     def __len__(self) -> int:
         return len(self.feature_idx)
 

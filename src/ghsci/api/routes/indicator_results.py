@@ -14,16 +14,13 @@ DuckDB reads run through the app-owned DB execution gate (off the loop, bounded)
 from __future__ import annotations
 
 import csv
-import hashlib
 import io
 import json
 import math
-import struct
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
-import numpy
 from fastapi import APIRouter, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel, ConfigDict
 
@@ -156,59 +153,6 @@ def _reporting_scope_memoized(
     return scope
 
 
-def _reporting_order_memoized(
-    request: Request,
-    project_id: UUID,
-    project_backend: ProjectBackend,
-    grain: str,
-) -> tuple[str | None, list[FeatureId], bytes, str]:
-    """The canonical value-array order for a grain: ``(generation version,
-    ids sorted by string form, concatenated uuid16 blob, digest)``.
-
-    This is the contract between ``/indicator-results/feature-ids`` and
-    ``?format=arrays`` value payloads: values are positional against exactly
-    this id list, so both must derive it identically. Sorted by the UUID's
-    string form (equivalently, its bytes — hex is monotone in the bytes), which
-    is deterministic across processes and needs no stored state.
-
-    The basis is the reporting scope; a project predating the explicit region
-    feature (scope ``None``) falls back to every current feature of the grain,
-    mirroring the unfiltered behaviour of the JSON representation.
-
-    Memoized like ``_reporting_scope_memoized`` (same stampede caveat), keyed
-    by the built map generation; nothing is memoized before a first build.
-    """
-    generation = resolve_current_map_generation(
-        request.app.state.backend,
-        getattr(request.app.state, "control_plane", None),
-        ProjectId(project_id),
-    )
-    version = generation.version if generation is not None else None
-
-    cache: dict[tuple[str, str], tuple[str, list[FeatureId], bytes, str]] = (
-        request.app.state.reporting_order_cache
-    )
-    key = (str(project_id), grain)
-    if version is not None:
-        cached = cache.get(key)
-        if cached is not None and cached[0] == version:
-            return cached
-
-    scope = _reporting_scope_memoized(request, project_id, project_backend, grain)
-    if scope is None:
-        basis = project_backend.feature.list_current_feature_ids(
-            feature_type_slug=grain
-        )
-    else:
-        basis = list(scope)
-    ids = sorted(basis, key=str)
-    blob = b"".join(UUID(str(fid)).bytes for fid in ids)
-    digest = hashlib.sha256(blob).hexdigest()[:32]
-    if version is not None:
-        cache[key] = (version, ids, blob, digest)
-    return (version, ids, blob, digest)
-
-
 def _filter_values_to_reporting_scope(
     values: dict[FeatureId, float | None],
     *,
@@ -223,74 +167,6 @@ def _filter_values_to_reporting_scope(
     return {fid: value for fid, value in values.items() if fid in allowed}
 
 
-def _framed_octets(header: dict[str, Any], payload: bytes) -> bytes:
-    """``u32le header-length + header JSON + payload`` — the binary framing shared
-    by ``/feature-ids`` and ``?format=arrays`` (decoded by ``valuesTransport.ts``)."""
-    hjson = json.dumps(header, separators=(",", ":")).encode()
-    return struct.pack("<I", len(hjson)) + hjson + payload
-
-
-def _etagged_octets(body: bytes, request: Request, *, cache_control: str) -> Response:
-    """ETag/304 for binary bodies — ``etagged_json`` insists on canonical JSON."""
-    etag = '"' + hashlib.sha256(body).hexdigest()[:32] + '"'
-    headers = {"ETag": etag, "Cache-Control": cache_control}
-    if request.headers.get("if-none-match") == etag:
-        return Response(status_code=status.HTTP_304_NOT_MODIFIED, headers=headers)
-    return Response(
-        content=body, media_type="application/octet-stream", headers=headers
-    )
-
-
-@router.get(
-    "/{project_id}/indicator-results/feature-ids",
-    status_code=status.HTTP_200_OK,
-)
-async def get_result_feature_ids(
-    project_id: UUID,
-    request: Request,
-    grain: Annotated[str, Query(max_length=64)],
-    v: Annotated[str | None, Query(max_length=128)] = None,
-) -> Response:
-    """The canonical feature-id order for a grain's value arrays, as binary:
-    ``u32le header-length + header JSON {grain, count, digest, generation} +
-    count × 16-byte UUIDs`` (sorted by string form).
-
-    Fetched once per (grain, map generation) and addressed with ``?v=<generation
-    version>`` so the browser can cache it immutably; per-metric ``?format=arrays``
-    payloads then carry only values, positional against this list. ``digest``
-    pins the pairing: a values payload whose ``ids_digest`` differs was computed
-    against a different generation — refetch this list without the cache.
-
-    - 404 ``not_found`` when the project doesn't exist.
-    - 409 ``pipeline_running`` while a run holds the project DB.
-    """
-    if project_db_locked(request, project_id):
-        raise PipelineRunningError(str(project_id))
-
-    def _read() -> tuple[bytes, str | None]:
-        project_backend = open_project_backend_or_404(request, project_id)
-        version, ids, blob, digest = _reporting_order_memoized(
-            request, project_id, project_backend, grain
-        )
-        header = {
-            "grain": grain,
-            "count": len(ids),
-            "digest": digest,
-            "generation": version,
-        }
-        return _framed_octets(header, blob), version
-
-    body, version = await get_db_gate(request).run(_read, label="indicator-results:ids")
-    # Immutable only when the client addressed the exact current generation —
-    # that URL's bytes can then never change (a rebuild mints a new version).
-    cache_control = (
-        "private, max-age=31536000, immutable"
-        if v is not None and v == version
-        else _CACHE_CONTROL
-    )
-    return _etagged_octets(body, request, cache_control=cache_control)
-
-
 class IndicatorValuesResponse(BaseModel):
     """Per-feature numeric values of one computed indicator result_set."""
 
@@ -301,8 +177,7 @@ class IndicatorValuesResponse(BaseModel):
     count: int
     """Number of features in ``values`` (after the ``include_nulls`` filter)."""
     values: dict[str, float | None]
-    """``feature_id`` (UUID string) → ``value_numeric``. The frontend joins these
-    onto the layer GeoJSON by feature id to paint a choropleth + distribution."""
+    """``feature_id`` (UUID string) → ``value_numeric``."""
 
 
 class IndicatorValueSummaryResponse(BaseModel):
@@ -330,9 +205,7 @@ async def get_indicator_result_values(
     result_set_id: UUID,
     request: Request,
     include_nulls: Annotated[bool, Query()] = False,
-    fmt: Annotated[
-        Literal["json", "arrays", "summary"], Query(alias="format")
-    ] = "json",
+    fmt: Annotated[Literal["json", "summary"], Query(alias="format")] = "json",
     minimum: Annotated[float | None, Query()] = None,
 ) -> Response:
     """The per-feature numeric values of one computed indicator result_set.
@@ -348,15 +221,6 @@ async def get_indicator_result_values(
     ``format=summary`` returns a bounded 101-quantile distribution for a metric
     already carried by vector tiles. ``minimum`` applies the same inclusive
     display floor before summarising; it is rejected for the other formats.
-
-    ``format=arrays`` returns binary instead of the JSON model: ``u32le
-    header-length + header JSON {result_set_id, indicator_slug, grain, count,
-    ids_digest, generation} + count × float64le``, positional against the id
-    list served by ``/indicator-results/feature-ids`` for the indicator's grain
-    (``ids_digest`` pins the pairing). Features with no value (or a NULL one —
-    ``include_nulls`` does not apply) are ``NaN``. At metro scale this is what
-    keeps a metric switch bounded: a 268k-cell grid costs ~10.5 MB of JSON whose
-    uuid keys are resent per metric, against 1.6 MB of floats here.
     """
     if project_db_locked(request, project_id):
         raise PipelineRunningError(str(project_id))
@@ -372,9 +236,7 @@ async def get_indicator_result_values(
             detail="minimum must be finite",
         )
 
-    def _read() -> tuple[
-        IndicatorValuesResponse | IndicatorValueSummaryResponse | bytes, str
-    ]:
+    def _read() -> tuple[IndicatorValuesResponse | IndicatorValueSummaryResponse, str]:
         project_backend = open_project_backend_or_404(request, project_id)
         rsid = IndicatorResultSetId(result_set_id)
         rs = project_backend.indicator_result.get_result_set(rsid)  # → 404 if absent
@@ -426,33 +288,6 @@ async def get_indicator_result_values(
                 str(rs.status),
             )
 
-        if fmt == "arrays":
-            version, ids, _blob, digest = _reporting_order_memoized(
-                request, project_id, project_backend, grain
-            )
-            nan = math.nan
-            # ``values`` may hold explicit ``None`` rows (include_nulls=true) —
-            # both "no row" and "NULL value" are NaN positionally. numpy packs
-            # the column in one pass; ``struct.pack`` with 203k varargs costs
-            # ~250 ms per read under the DB gate.
-            get = values.get
-            column = numpy.fromiter(
-                (nan if (v := get(fid)) is None else v for fid in ids),
-                dtype=numpy.float64,
-                count=len(ids),
-            )
-            # '<f8' pins little-endian on the wire (no-op copy on LE hosts).
-            payload = column.astype("<f8", copy=False).tobytes()
-            header = {
-                "result_set_id": str(result_set_id),
-                "indicator_slug": rs.indicator_slug,
-                "grain": grain,
-                "count": len(ids),
-                "ids_digest": digest,
-                "generation": version,
-            }
-            return _framed_octets(header, payload), str(rs.status)
-
         values = _filter_values_to_reporting_scope(
             values,
             request=request,
@@ -473,8 +308,6 @@ async def get_indicator_result_values(
     payload, _rs_status = await get_db_gate(request).run(
         _read, label="indicator-results:values"
     )
-    if isinstance(payload, bytes):
-        return _etagged_octets(payload, request, cache_control=_CACHE_CONTROL)
     return etagged_json(
         payload.model_dump(mode="json"),
         request,
