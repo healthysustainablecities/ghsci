@@ -1,20 +1,23 @@
-"""Tier 1 — the review of 2026-10-15, items d and e: the routes a run measures.
+"""Tier 1 — the review of 2026-10-15, items c, d and e: the routes a run measures.
 
 e. Extended route types (100-1700, Google's HVT table; Swiss and German feeds) are
    dropped by legacy's ten modes, which is now said.
 d. ``agency_ids`` on a feed whose routes leave ``agency_id`` out (allowed with one
    agency) keeps or drops the feed by the one agency in ``agency.txt``.
+c. The day pick counts only the trips of the routes the run measures.
 """
 
 from __future__ import annotations
 
 import io
 import zipfile
+from datetime import date
 from pathlib import Path
 
 import pandas as pd
 import pytest
 
+from ghsci.loaders.builtins._gtfs_days import RouteFilter, service_profile
 from ghsci.loaders.builtins.gtfs import GtfsNoStopsInArea
 from tests.unit.test_gtfs_legacy_corrected import (
     _feed,
@@ -100,3 +103,25 @@ def test_an_agency_filter_that_cannot_be_applied_is_refused(tmp_path: Path) -> N
     _rewrite(path, routes=_routes_without_agency(path), agency=two)
     with pytest.raises(GtfsNoStopsInArea, match="operator"):
         _loader_records(path, "gtfs_kit", agency_ids=["A"])
+
+
+def _profile(path: Path, routes: RouteFilter) -> dict[date, int]:
+    with zipfile.ZipFile(path) as zf:
+        return service_profile(zf, routes=routes)
+
+
+def test_the_day_profile_counts_only_the_routes_measured(tmp_path: Path) -> None:
+    """Ten bus and ten tram trips a weekday: a bus-only run's days are judged on
+    the ten bus trips, and legacy's ten modes leave the extended tram out."""
+    path = _bus_and_extended_tram(tmp_path)
+    monday = date(2025, 5, 5)
+    assert _profile(path, RouteFilter())[monday] == 20
+    bus = RouteFilter(route_types=frozenset({3}))
+    assert _profile(path, bus)[monday] == 10
+    legacy = RouteFilter.of(
+        route_types=None,
+        agency_ids=None,
+        headway_model="legacy",
+    )
+    assert _profile(path, legacy)[monday] == 10
+    assert _profile(path, RouteFilter(agency_ids=frozenset({"OTHER"}))) == {}

@@ -405,8 +405,14 @@ def _pick_days(params: dict[str, Any], upstreams: dict[str, Any]) -> dict[str, A
     )
     latitude = (bbox[1] + bbox[3]) / 2 if bbox else 0.0
     around = anchor(int(params["auto_days_year"]), latitude)
-    profiles = [feed_profile(Path(path), around) for path in auto]
-    days = effective_service_days(GtfsLoaderParams.model_validate(params))
+    loader_params = GtfsLoaderParams.model_validate(params)
+    routes = RouteFilter.of(
+        route_types=loader_params.route_types,
+        agency_ids=loader_params.agency_ids,
+        headway_model=loader_params.headway_model,
+    )
+    profiles = [feed_profile(Path(path), around, routes) for path in auto]
+    days = effective_service_days(loader_params)
     pick = pick_days(profiles, days, around)
     if pick.shared is not None:
         return {**params, **pick.shared.model_dump()}
