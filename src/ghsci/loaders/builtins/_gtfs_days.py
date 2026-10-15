@@ -210,8 +210,8 @@ def service_profile(
             if routes.keeps_all or "routes.txt" not in names
             else pa.array(sorted(_kept_routes(zf, names, routes)), pa.string())
         )
-        columns = ("service_id",) if keep is None else ("route_id", "service_id")
-        for batch in _batches(zf, names["trips.txt"], columns):
+        read = ("service_id",) if keep is None else ("route_id", "service_id")
+        for batch in _batches(zf, names["trips.txt"], read):
             if keep is not None:
                 batch = batch.filter(pc.is_in(batch.column("route_id"), value_set=keep))
             for row in batch.column("service_id").value_counts().to_pylist():
