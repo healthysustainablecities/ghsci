@@ -547,6 +547,10 @@ class GtfsLoader:
     computes per-stop headway via gtfs-kit, emits one ``pt_stop`` point
     feature per GTFS stop with computed headway in ``attributes_json``."""
 
+    untimed_stops_in_area: int = 0
+    """Stops inside the study area with no departure time on any trip, so left out
+    (counted over every feed this loader computed; see ``_untimed_stops_in``)."""
+
     @classmethod
     def prefetch_source(
         cls,
@@ -904,6 +908,16 @@ class GtfsLoader:
             # area with untimed rows still made this True.
             interpolated = interpolated or not blank_trips.isdisjoint(
                 feed.trips["trip_id"].astype(str)
+            )
+        untimed = _untimed_stops_in(feed, region_polygon)
+        if untimed:
+            self.untimed_stops_in_area += untimed
+            _LOG.warning(
+                "GTFS feed %s: stops in the study area with no departure time on any "
+                "trip: %d. GTFS allows blank times between timepoints; those stops are "
+                "left out of the layer unless interpolate_stop_times fills the times in.",
+                feed_path,
+                untimed,
             )
 
         # A frequencies.txt template trip stands for every departure of its
@@ -1426,6 +1440,18 @@ def _active_services_fallback(feed: Any, date: str) -> list[str]:
             date,
         )
     )
+
+
+def _untimed_stops_in(feed: Any, area: BaseGeometry) -> int:
+    """How many stops inside ``area`` have no departure time on any of their
+    ``stop_times`` rows: the in-window count reads departures, so they are dropped."""
+    st = feed.stop_times
+    timed = set(st.loc[st["departure_time"].notna(), "stop_id"].astype(str))
+    stops = feed.stops[
+        feed.stops["stop_id"].astype(str).isin(set(st["stop_id"].astype(str)) - timed)
+    ]
+    points = shapely.points(stops["stop_lon"].to_numpy(), stops["stop_lat"].to_numpy())
+    return int(shapely.intersects(area, points).sum())
 
 
 def _interpolate_stop_times(feed: Any) -> tuple[Any, bool]:

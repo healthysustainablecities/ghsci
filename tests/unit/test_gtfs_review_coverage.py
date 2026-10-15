@@ -92,3 +92,50 @@ def test_v1_coverage_leaves_out_dates_past_the_feeds_calendar(tmp_path: Path) ->
     stop = _records(_zipped(feed, tmp_path / "f.zip"))["S1"]
     assert stop.service_coverage == pytest.approx(1.0)
     assert stop.dates_outside_feed_span == 2
+
+
+def _with_an_untimed_middle_stop(tmp_path: Path) -> Path:
+    trips, times = _line(
+        "t", ["S1", "S2", "S3"], [7 * 60 + 10 * k for k in range(10)], service="W"
+    )
+    for row in times:
+        if row["stop_id"] == "S2":
+            row["departure_time"] = ""
+    return _zipped(
+        _feed(trips, times, calendar=[_calendar("W", **MON_TO_FRI)]), tmp_path / "f.zip"
+    )
+
+
+def test_a_stop_with_only_blank_times_is_counted_and_said(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    path = _with_an_untimed_middle_stop(tmp_path)
+    loader = GtfsLoader()
+    with caplog.at_level("WARNING"):
+        params = GtfsLoaderParams(
+            feature_type_id=str(uuid4()),
+            feed_paths=[str(path)],
+            representative_date="20260105",
+        )
+        stops = {
+            r.raw_stop_id
+            for r in loader._compute_one_feed(
+                feed_path=path, params=params, region_polygon=AREA
+            )
+        }
+    assert stops == {"S1", "S3"}
+    assert loader.untimed_stops_in_area == 1
+    assert (
+        "stops in the study area with no departure time on any trip: 1" in caplog.text
+    )
+    assert set(_records(path, interpolate_stop_times=True)) == {"S1", "S2", "S3"}
+
+
+def test_the_full_check_says_how_many_stops_have_no_times(tmp_path: Path) -> None:
+    from ghsci.loaders.builtins._gtfs_check import full_check
+
+    path = _with_an_untimed_middle_stop(tmp_path)
+    params = GtfsLoaderParams(
+        feature_type_id="check", feed_paths=[str(path)], representative_date="20260105"
+    )
+    assert full_check(path, AREA, params, dataset_id=None).untimed_stops_in_area == 1
