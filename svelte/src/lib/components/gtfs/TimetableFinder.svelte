@@ -21,6 +21,7 @@
 		type RegionInput
 	} from '#lib/api/queries.js';
 	import { problemOf } from '#lib/api/submit.js';
+	import { projectStore } from '#lib/stores/project.svelte.js';
 	import {
 		copyForYear,
 		coversYear,
@@ -68,7 +69,10 @@
 		return () => clearTimeout(timer);
 	});
 
-	const list = gtfsCandidatesQuery(() => ({ projectId, region, q }));
+	// The server reads the SAVED draft's study area: ask once it is saved, so an
+	// answer for the old area is never kept under the new one.
+	const synced = $derived(projectStore.syncStatus === 'synced');
+	const list = gtfsCandidatesQuery(() => ({ projectId, region, q, enabled: synced }));
 	let wideOpen = $state(false);
 
 	const current = $derived((list.data?.feeds ?? []).filter((r) => r.status === 'current'));
@@ -83,7 +87,7 @@
 				projectId,
 				region,
 				r.feed_id,
-				r.downloadable && (wideOpen || !wideIds.has(r.feed_id))
+				synced && r.downloadable && (wideOpen || !wideIds.has(r.feed_id))
 			)
 		)
 	}));
