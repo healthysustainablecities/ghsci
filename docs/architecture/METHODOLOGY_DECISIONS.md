@@ -594,13 +594,6 @@ so each project's loaders re-ingest once after the deploy.) The intersection rul
 next step: under `legacy_v4_16` the intersection candidates still come from the stored
 street count.
 
-The build holds the whole graph in memory, 6 KB per selected node (Las Palmas, 67,866
-nodes; an 11 km square of Turin, 134,183), and is refused above 1.5 million selected nodes.
-The largest regions cannot run under `legacy_v4_16` until a columnar port certified
-against this build exists. Since `legacy_v4_16` is the default method, a new project over
-such a region has to choose another grid than legacy GHSCI's (Settings › Aggregation),
-which runs the GHSCI method, until then.
-
 **Why.** The direction an edge is stored in decides where its sample points sit: they
 start at the edge's first vertex and repeat every 30 m. Legacy keeps one edge per street,
 in the direction networkx visited it last. That is a by-product of `to_undirected()`, not a

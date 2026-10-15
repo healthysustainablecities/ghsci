@@ -221,8 +221,6 @@ with dead ends shorter than half the sample-point interval dropped. It uses the 
 builder whatever `builder_backend` says. Legacy's own network is the fold with the
 default street network settings; the fold takes the project's `profile`, `simplify` and
 `connection_threshold` too, so a project that changes them computes a different network.
-The loader refuses a region of more than 1.5 million selected nodes
-(`legacy_fold_too_large`).
 
 The concrete mode-specific edge rules live in the declarative profile registry
 `ghsci.loaders.builtins.network_profiles.NETWORK_PROFILES`. Network construction
