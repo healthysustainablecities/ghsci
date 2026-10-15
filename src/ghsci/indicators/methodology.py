@@ -311,6 +311,15 @@ class MethodologyPolicy:
 
     Read by the resolver, which hands it to the GTFS loader as ``headway_model``;
     ``legacy_v4_16`` sets it to ``"legacy"``."""
+    gtfs_interpolate_stop_times: bool
+    """Whether a stop a trip passes with blank times (GTFS allows them between
+    timepoints) gets times interpolated linearly between the trip's timed stops, as
+    gtfs-kit and ArcGIS do, when the project does not choose. ``False``: the stop has no
+    departure and is left out of the layer (counted and logged). A choice the project
+    makes (``interpolate_stop_times``) is used as made.
+
+    Read by the resolver, which sets the GTFS loader's ``interpolate_stop_times`` when the
+    first feed leaves it unset, and by the timetable check; ``v1`` sets it."""
     gtfs_default_time_window: tuple[str, str] | None
     """The ``(start, end)`` ``HH:MM:SS`` band a project's transit headways are measured in
     when the project does not choose a window of its own. ``None``: the loader's own
@@ -484,6 +493,7 @@ _POLICIES: dict[str, MethodologyPolicy] = {
         destination_osm_model="ghsci",
         large_open_space_strict=False,
         gtfs_headway_model="gtfs_kit",
+        gtfs_interpolate_stop_times=False,
         gtfs_default_time_window=None,
         absent_category_score="zero",
         grid_access_from_sample_points=False,
@@ -537,6 +547,7 @@ _POLICIES: dict[str, MethodologyPolicy] = {
         destination_osm_model="ghsci",
         large_open_space_strict=False,
         gtfs_headway_model="gtfs_kit",
+        gtfs_interpolate_stop_times=True,
         gtfs_default_time_window=None,
         absent_category_score="zero",
         grid_access_from_sample_points=False,
@@ -585,6 +596,7 @@ _POLICIES: dict[str, MethodologyPolicy] = {
         destination_osm_model="legacy",
         large_open_space_strict=True,
         gtfs_headway_model="legacy",
+        gtfs_interpolate_stop_times=False,
         gtfs_default_time_window=("07:00:00", "19:00:00"),
         absent_category_score="nan",
         grid_access_from_sample_points=True,

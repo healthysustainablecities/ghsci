@@ -51,6 +51,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import re
 import tempfile
 from collections.abc import Iterable
 from datetime import datetime
@@ -350,8 +351,15 @@ def _all_dates(params: GtfsLoaderParams) -> list[FeedDates]:
     return [*shared, *(params.feed_dates or {}).values()]
 
 
+_MAX_RANGE_DAYS = 366
+
+
 def _check_dates(dates: FeedDates, days: tuple[DayOfWeek, ...]) -> None:
-    """A representative date on an analysed day, and a range with one at least."""
+    """A representative date on an analysed day, inside its range; a range of
+    at most a year with one analysed day at least. Dates are 8 digits."""
+    for text in (dates.representative_date, *(dates.date_range or ())):
+        if not re.fullmatch(r"\d{8}", text):
+            raise ValueError(f"{text!r} is not a YYYYMMDD date.")
     day = weekday_column(datetime.strptime(dates.representative_date, "%Y%m%d").date())
     if day not in days:
         raise ValueError(
@@ -360,14 +368,26 @@ def _check_dates(dates: FeedDates, days: tuple[DayOfWeek, ...]) -> None:
             "It must be a day the analysis actually covers — pick a date "
             "on one of those days, or set service_days explicitly."
         )
-    if dates.date_range is not None and not analysis_dates_in_range(
-        dates.representative_date, dates.date_range, days
-    ):
+    if dates.date_range is None:
+        return
+    if not analysis_dates_in_range(dates.representative_date, dates.date_range, days):
         raise ValueError(
             f"date_range {dates.date_range!r} contains no {', '.join(days)} dates — "
             "the headway would average over nothing. Note it is END-EXCLUSIVE: "
             "('20230405', '20230605') covers 5 April up to but not including "
             "5 June."
+        )
+    start, end = dates.date_range
+    if not start <= dates.representative_date < end:
+        raise ValueError(
+            f"representative_date {dates.representative_date!r} is outside "
+            f"date_range {dates.date_range!r} (end-exclusive)."
+        )
+    span = datetime.strptime(end, "%Y%m%d") - datetime.strptime(start, "%Y%m%d")
+    if span.days > _MAX_RANGE_DAYS:
+        raise ValueError(
+            f"date_range {dates.date_range!r} spans {span.days} days; a headway is "
+            f"averaged over at most {_MAX_RANGE_DAYS}."
         )
 
 
@@ -401,21 +421,29 @@ def _pick_days(params: dict[str, Any], upstreams: dict[str, Any]) -> dict[str, A
     auto = [path for path in params["feed_paths"] if path not in explicit]
     if not auto:
         return params
-    profiles = [feed_profile(Path(path)) for path in auto]
     bbox = (
         _upstreams.region_aoi_bbox(upstreams["region"], prefer_buffered=False)
         if "region" in upstreams
         else None
     )
     latitude = (bbox[1] + bbox[3]) / 2 if bbox else 0.0
+    around = anchor(int(params["auto_days_year"]), latitude)
+    profiles = [feed_profile(Path(path), around) for path in auto]
     days = effective_service_days(GtfsLoaderParams.model_validate(params))
-    pick = pick_days(profiles, days, anchor(int(params["auto_days_year"]), latitude))
+    pick = pick_days(profiles, days, around)
     if pick.shared is not None:
         return {**params, **pick.shared.model_dump()}
     for path, dates in zip(auto, pick.per_feed or [], strict=True):
         if dates is not None:
             explicit[path] = dates.model_dump()
     return {**params, "feed_dates": explicit}
+
+
+class GtfsSameFeedTwice(ValueError):
+    """One timetable file listed twice with different days: which days to use
+    is the project's to say."""
+
+    error_code = "gtfs_service_day_invalid"
 
 
 _FETCH_IDENTITY = frozenset(
@@ -554,6 +582,10 @@ class GtfsLoader:
     computes per-stop headway via gtfs-kit, emits one ``pt_stop`` point
     feature per GTFS stop with computed headway in ``attributes_json``."""
 
+    untimed_stops_in_area: int = 0
+    """Stops inside the study area with no departure time on any trip, so left out
+    (counted over every feed this loader computed; see ``_untimed_stops_in``)."""
+
     @classmethod
     def prefetch_source(
         cls,
@@ -603,7 +635,11 @@ class GtfsLoader:
     def _download_fetched(
         cls, params: dict[str, Any], *, force_refresh: bool
     ) -> dict[str, Any]:
-        from ghsci.loaders.builtins._gtfs_fetch import GtfsFetchSpec, fetch_feed
+        from ghsci.loaders.builtins._gtfs_fetch import (
+            GtfsFetchSpec,
+            fetch_feed,
+            fetch_key,
+        )
 
         fetch_feeds = params["fetch_feeds"]
 
@@ -647,7 +683,7 @@ class GtfsLoader:
                     )
                 )
             )
-            key = f"fetch:{spec.provider}:{spec.feed_id}"
+            key = fetch_key(spec)
             if key in feed_dates:
                 feed_dates[downloaded[-1]] = feed_dates.pop(key)
         return {
@@ -812,9 +848,25 @@ class GtfsLoader:
         """Per-feed: load via gtfs-kit, optionally interpolate
         stop_times, restrict to AOI, compute per-stop headway
         within the configured window, namespace stop_ids, yield
-        ``_StopRecord`` instances."""
+        ``_StopRecord`` instances. A feed whose file is the same as an earlier
+        one's (an upload also added from the catalogue) is read once."""
+        seen: dict[str, Any] = {}
         for feed_path in params.feed_paths:
             own = (params.feed_dates or {}).get(feed_path)
+            with Path(feed_path).open("rb") as fh:
+                digest = hashlib.file_digest(fh, "sha256").hexdigest()
+            if digest in seen:
+                if seen[digest] != own:
+                    raise GtfsSameFeedTwice(
+                        "The same timetable file is added twice, with different "
+                        "days. Remove one of them in the public transport settings."
+                    )
+                _LOG.warning(
+                    "GTFS feed %s is the same file as an earlier feed; read once",
+                    feed_path,
+                )
+                continue
+            seen[digest] = own
             if own is not None:
                 feed_params = params.model_copy(update=own.model_dump())
             elif params.representative_date is not None:
@@ -917,18 +969,31 @@ class GtfsLoader:
             interpolated = interpolated or not blank_trips.isdisjoint(
                 feed.trips["trip_id"].astype(str)
             )
+        untimed = _untimed_stops_in(feed, region_polygon)
+        if untimed:
+            self.untimed_stops_in_area += untimed
+            _LOG.warning(
+                "GTFS feed %s: stops in the study area with no departure time on any "
+                "trip: %d. GTFS allows blank times between timepoints; those stops are "
+                "left out of the layer unless interpolate_stop_times fills the times in.",
+                feed_path,
+                untimed,
+            )
 
         # A frequencies.txt template trip stands for every departure of its
-        # frequency; gtfs-kit counts it once. Materialise them for its headway
-        # model. Legacy's counter (and legacy_corrected) has its own frequency rule
-        # (_gtfs_legacy_headway), so its feed is left as legacy read it.
+        # frequency, its own times ignored; gtfs-kit counts it once. Materialise them
+        # for the served-stops gate and num_trips under every model, and for gtfs-kit's
+        # headways. Legacy's counter (and legacy_corrected) has its own frequency rule
+        # (_gtfs_legacy_headway), so it reads the feed as legacy read it.
+        # ponytail: a second stop_times while both live (frequency feeds only).
         frequencies = getattr(feed, "frequencies", None)
-        if (
-            params.headway_model == "gtfs_kit"
-            and frequencies is not None
-            and not frequencies.empty
-        ):
-            feed = feed.expand_frequencies()
+        expanded = (
+            feed.expand_frequencies()
+            if frequencies is not None and not frequencies.empty
+            else feed
+        )
+        if params.headway_model == "gtfs_kit":
+            feed = expanded
 
         # See _gtfs_calendar.engine_unparseable_times: the served-stops gate reads times
         # with pandas, the headway engine with gtfs-kit's stricter grammar. Stops served
@@ -947,6 +1012,26 @@ class GtfsLoader:
         # Headway computation.
         time_start, time_end = time_window_to_hhmm(params.time_window)
         dates = analysis_dates(params)
+        # A date past the feed's calendar is absence of data, not of service: it is
+        # left out, so the coverage share is taken over the dates the feed describes.
+        span = _feed_span(feed)
+        in_span = (
+            dates if span is None else [d for d in dates if span[0] <= d <= span[1]]
+        )
+        outside_span = len(dates) - len(in_span)
+        if outside_span:
+            _LOG.warning(
+                "GTFS feed %s: %d of %d requested analysis date(s) fall outside the "
+                "feed's declared calendar span; they are absence of data, not absence "
+                "of service, so they are left out of the headways and the coverage "
+                "share. Recorded per stop as dates_outside_feed_span.",
+                feed_path,
+                outside_span,
+                len(dates),
+            )
+        if not in_span:
+            return
+        dates = in_span
         if params.headway_model != "gtfs_kit":
             # Legacy always splits by direction (a missing direction_id is a direction
             # of its own; ``legacy_corrected`` takes the next stop), unless the project
@@ -977,17 +1062,6 @@ class GtfsLoader:
             stats, split_directions = _gtfs_kit_stats(
                 feed, feed_path, params, dates, time_start, time_end
             )
-        outside_span = dates_outside_feed_span(feed, dates)
-        if outside_span:
-            _LOG.warning(
-                "GTFS feed %s: %d of %d requested analysis date(s) fall outside the "
-                "feed's declared calendar span — headways over those dates reflect "
-                "absence of data, not absence of service. Recorded per stop as "
-                "dates_outside_feed_span.",
-                feed_path,
-                outside_span,
-                len(dates),
-            )
 
         # Codex M9 review round 2 #1 (MEDIUM): gtfs-kit's
         # ``num_trips`` from compute_stop_stats counts all-day
@@ -1001,8 +1075,8 @@ class GtfsLoader:
         # the configured window. This becomes BOTH the served_stops
         # gate AND the emitted ``num_trips`` value (the indicator-
         # relevant count, not gtfs-kit's all-day reading).
-        in_window_counts = _compute_in_window_trip_counts(
-            feed=feed,
+        in_window_counts, served_days = _in_window_counts_and_days(
+            feed=expanded,
             dates=dates,
             time_start=time_start,
             time_end=time_end,
@@ -1070,6 +1144,11 @@ class GtfsLoader:
                     stop_split = split_directions and bool(
                         stop_stats["directions_labelled"]
                     )
+            if params.headway_model == "gtfs_kit":
+                # The share of dates with a departure IN the window (TCQSM): gtfs-kit's
+                # rows count any departure that day, so a stop served midday every
+                # day and in the window one day in five read as covered.
+                service_coverage = served_days.get(stop_id, 0) / len(dates)
             # num_trips is the IN-WINDOW count we computed above —
             # NOT gtfs-kit's all-day reading. Indicator-relevant
             # semantics; matches the headway window.
@@ -1267,14 +1346,32 @@ def _compute_in_window_trip_counts(
     comparing in seconds (not lexicographically) stays correct for both
     >24h times and feeds that omit zero-padding ("9:30:00").
     """
+    return _in_window_counts_and_days(
+        feed=feed, dates=dates, time_start=time_start, time_end=time_end
+    )[0]
+
+
+def _in_window_counts_and_days(
+    *,
+    feed: Any,
+    dates: list[str],
+    time_start: str,
+    time_end: str,
+) -> tuple[dict[str, int], dict[str, int]]:
+    """:func:`_compute_in_window_trip_counts` (the busiest date's in-window trips
+    per stop) and, from the same pass, the number of ``dates`` on which each stop
+    has an in-window departure: the days its service is measured on."""
     folded: dict[str, int] = {}
+    served: dict[str, int] = {}
     for date in dates:
         for stop_id, count in _in_window_trip_counts_on_date(
             feed=feed, date=date, time_start=time_start, time_end=time_end
         ).items():
             if count > folded.get(stop_id, 0):
                 folded[stop_id] = count
-    return folded
+            if count > 0:
+                served[stop_id] = served.get(stop_id, 0) + 1
+    return folded, served
 
 
 def reduce_stop_stats(stats: Any, *, dates: list[str], split_directions: bool) -> Any:
@@ -1335,6 +1432,14 @@ def dates_outside_feed_span(feed: Any, dates: list[str]) -> int:
     service span — the union of ``calendar.txt`` ``start_date``..``end_date``
     and every ``calendar_dates.txt`` date. Zero when the feed declares no
     span at all (nothing to check against)."""
+    span = _feed_span(feed)
+    if span is None:
+        return 0
+    return sum(1 for d in dates if d < span[0] or d > span[1])
+
+
+def _feed_span(feed: Any) -> tuple[str, str] | None:
+    """The feed's first and last declared service dates (``YYYYMMDD``), or None."""
     lo: str | None = None
     hi: str | None = None
     calendar = getattr(feed, "calendar", None)
@@ -1348,8 +1453,8 @@ def dates_outside_feed_span(feed: Any, dates: list[str]) -> int:
         lo = cd.min() if lo is None else min(lo, cd.min())
         hi = cd.max() if hi is None else max(hi, cd.max())
     if lo is None or hi is None:
-        return 0
-    return sum(1 for d in dates if d < lo or d > hi)
+        return None
+    return lo, hi
 
 
 def _in_window_trip_counts_on_date(
@@ -1398,6 +1503,18 @@ def _active_services_fallback(feed: Any, date: str) -> list[str]:
             date,
         )
     )
+
+
+def _untimed_stops_in(feed: Any, area: BaseGeometry) -> int:
+    """How many stops inside ``area`` have no departure time on any of their
+    ``stop_times`` rows: the in-window count reads departures, so they are dropped."""
+    st = feed.stop_times
+    timed = set(st.loc[st["departure_time"].notna(), "stop_id"].astype(str))
+    stops = feed.stops[
+        feed.stops["stop_id"].astype(str).isin(set(st["stop_id"].astype(str)) - timed)
+    ]
+    points = shapely.points(stops["stop_lon"].to_numpy(), stops["stop_lat"].to_numpy())
+    return int(shapely.intersects(area, points).sum())
 
 
 def _interpolate_stop_times(feed: Any) -> tuple[Any, bool]:

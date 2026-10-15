@@ -241,12 +241,21 @@ def _frequency_override(
     by_direction = rows.groupby(["stop_id", "direction"])
     average = by_direction["weighted"].sum() / by_direction["weight"].sum()
     minutes = average.groupby("stop_id").min() / 60
+    # The share of the analysed days a frequency trip runs at the stop, or the
+    # stop's own counted share if that is higher.
+    coverage = rows.groupby("stop_id")["date"].nunique().reindex(minutes.index) / len(
+        services
+    )
+    counted = stats.set_index("stop_id")["service_coverage"].astype(float)
     replaced = pd.DataFrame(
         {
             "stop_id": minutes.index,
             "mean_headway": minutes.to_numpy(),
             "headway_p85": minutes.to_numpy(),
-            "service_coverage": 1.0,
+            "service_coverage": np.fmax(
+                coverage.to_numpy(),
+                counted.reindex(minutes.index).to_numpy(),
+            ),
         }
     )
     if "labelled" in rows:

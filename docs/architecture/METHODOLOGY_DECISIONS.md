@@ -1857,9 +1857,10 @@ target year), and the GTFS loader picks the days once the feeds are local files 
 - the Monday-start week nearest the middle of legacy's seasonal window: 5 May in the northern hemisphere and 6 November in
   the southern, decided by the study area's centre;
 - every analysed day of that week (Monday to Friday, or the Saturday or Sunday a window names) runs in every feed;
-- none of those days is reduced: a date is reduced when it has fewer than 0.8 of the median trips of its weekday in that
-  feed, which leaves out holidays and dates an operator cut;
-- ties go to the earlier week.
+- none of those days is reduced: a date is reduced when it has fewer than 0.8 of the usual trips of its weekday in that
+  feed, which leaves out holidays and dates an operator cut. Usual is the 0.9 quantile of that weekday's served dates
+  (see the decision below);
+- of two weeks as near, the one whose analysed days come nearer the anchor wins, then the earlier.
 
 The headway is averaged over the analysed days of that week (`date_range`, end-exclusive). When the feeds share no such
 week, each feed is measured in its own week. A feed with no full week gets its nearest analysed day, and a feed that runs
@@ -1897,3 +1898,78 @@ weighted by trips.
 - Feeds routinely covering legacy's whole window, which would make the window itself the better default.
 - A reviewed source of school holidays per country, which would let the pick avoid them directly instead of through
   the trip counts.
+
+## A weekday's usual service is judged from the days that run, near the study year
+
+**What we do.** The day pick's reduced-day test (`_full_days` in `_gtfs_days.py`) compares each date with the usual
+trips of its weekday. Usual is the 0.9 quantile of that weekday's trip counts on the dates that have service. Days without
+service are not counted, and a profile counts only the dates within two years of the pick's anchor clamped into the
+feed's dates (as OpenTripPlanner bounds the service it loads).
+
+**Why.** The rule it replaces took the median over the feed's whole span, counting days without service as 0. Whatever
+level covered most of the span became usual, and two common shapes made reduced weeks count as full (review of
+2026-10-15, item 3, reproduced on synthetic feeds):
+- a small service with a placeholder end date: a 2-trip service to `20991231` beside a 100-trip timetable to March 2027
+  made 2 trips usual, and a study of 2027 was measured in a 2-trip May week;
+- a cut-back timetable longer than the full one: a Milan-shaped feed (25,000 weekday trips for five weeks, 9,000 for six
+  months) made the cut-back usual, and a study of 2027 was measured in its last 9,000-trip week.
+
+Leaving out days without service, and the years far from the study, keeps a placeholder from setting usual; a high
+quantile of served days takes the full timetable as usual even when it is the shorter stretch.
+
+**The alternative.** The median of served days only (no zeros) fixes the placeholder but not the cut-back timetable. A
+fixed reference (the busiest week) would let one special event set usual.
+
+**Evidence.** `tests/unit/test_gtfs_days.py`: the three cases of the review (placeholder service, a holiday beside it,
+the cut-back timetable) and every earlier case (Las Palmas, week of 1 May 2023; Milan, 14–18 September 2026; holidays,
+ties, Saturday windows, feeds sharing no week).
+
+**What would change our mind.** A feed whose busiest tenth of a weekday's dates is special service (a long festival
+season) would make ordinary days read as reduced; a reviewed per-country list of special periods would then be the better
+reference. The rule changes only days ghsci picks; days a project states are used as stated.
+
+## A stop's service coverage is taken over the dates its timetable describes
+
+**What we do.** A requested analysis date outside a feed's declared calendar span (before its first `calendar.txt`
+`start_date` or `calendar_dates.txt` date, or after its last) is left out of that feed's analysis: the headways, the
+in-window trip count and the `service_coverage` share are taken over the requested dates inside the span. The number left
+out is still stored on each stop as `dates_outside_feed_span` and logged. A feed with no requested date inside its span
+gives no stops, as before. This holds for every headway model.
+
+**Why.** The loader already called such dates "absence of data, not absence of service", yet counted them as days without
+service in the share. A feed ending on a Wednesday, asked about Monday to Friday, gave a stop served in the window every day
+it describes a coverage of 0.6, and the `v1` gate (0.8) dropped it as intermittent (review of 2026-10-15, item 6, reproduced
+on a synthetic feed). The MobilityData validator treats a feed whose calendar ends before the analysis as a feed problem
+(`service_window_outside_feed_period`), not as a service pattern. Headways and trip counts do not change: no service runs
+on a date outside the span, so those dates had no rows.
+
+**The alternative.** Keep the requested dates as the denominator, as before. It reads a feed's publication window as
+reduced service, and it fails exactly the projects whose timetable expires during the analysed week.
+
+**What would change our mind.** Feeds that declare a short calendar but are known to run beyond it (a rolling 7-day
+export), where a date past the span is likely service the export left out; then the right answer is a fresher copy, which
+the Settings page offers.
+
+## Under v1, a stop a trip passes with blank times is given interpolated ones
+
+**What we do.** Under `v1`, a project whose first GTFS feed does not set `interpolate_stop_times` has it set: blank
+`arrival_time` / `departure_time` values are filled linearly between the trip's timed stops before the headways are
+counted (`gtfs_interpolate_stop_times` in the methodology). A value the project sets is used as set. `legacy_v0` and
+`legacy_v4_16` send nothing, so their stops and ingestion keys are as they were; in every methodology the stops left
+without a time are counted in a warning and in the timetable's full check (`untimed_stops_in_area`).
+
+**Why.** The GTFS Reference requires times only at a trip's first and last stop and at timepoints; between them they may
+be blank, and consumers are expected to interpolate (it asks producers who can to give interpolated times with
+`timepoint=0`). gtfs-kit, ArcGIS ("Interpolate blank stop times") and gtfslib interpolate. Without it, the loader's
+in-window count reads departures, so a stop every trip passes untimed had none and vanished from the layer without a word
+(review of 2026-10-15, item 5, reproduced on a synthetic feed: the middle stop of a three-stop line, every 10 minutes,
+dropped). Linear interpolation is what those tools do and is enough for a headway: the gaps between departures at a stop
+come from the gaps between trips, which the interpolation keeps.
+
+**The alternative.** Keep the stops out and say so (what `legacy_v0` and `legacy_v4_16` do now). It is legacy's rule, so
+the legacy versions keep it for parity. Interpolating by `shape_dist_traveled` is what a router needs for arrival times; a
+headway does not.
+
+**What would change our mind.** A feed whose untimed stops are not passed at all (a stop listed but skipped, which GTFS
+writes with `pickup_type` and `drop_off_type` 1, not with blank times); the interpolated departures would then be
+services that do not exist there.
