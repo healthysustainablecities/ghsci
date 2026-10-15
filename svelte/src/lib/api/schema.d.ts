@@ -3012,6 +3012,8 @@ export interface components {
             ] | null;
             /** Served Stops In Area */
             served_stops_in_area: number;
+            /** Untimed Stops In Area */
+            untimed_stops_in_area?: number | null;
         };
         /** GtfsCandidates */
         GtfsCandidates: {

@@ -7044,6 +7044,17 @@
           "served_stops_in_area": {
             "type": "integer",
             "title": "Served Stops In Area"
+          },
+          "untimed_stops_in_area": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Untimed Stops In Area"
           }
         },
         "additionalProperties": false,

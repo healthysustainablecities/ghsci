@@ -7,6 +7,7 @@ feed from the catalogue, never from the request.
 from __future__ import annotations
 
 from collections.abc import Iterator
+from datetime import date
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -596,7 +597,7 @@ def test_a_pinned_timetable_is_read_from_the_copy_that_was_added(
     monkeypatch.setattr(routes, "RangeFile", never)
     sha = "b" * 64
     get_cache("gtfs_check", client.app.state.deployment).set(
-        routes._days_key(sha),
+        routes._days_key(sha, date(2026, 5, 5)),  # Milan's anchor in 2026
         {f"2026-09-{d:02d}": 2 for d in range(14, 19)},
     )
     pid = _milan_with(
@@ -858,6 +859,32 @@ def test_a_feed_whose_server_sends_it_whole_is_checked_on_add(
     resp = client.get(url)
     assert resp.status_code == 422
     assert resp.json()["code"] == "gtfs_checked_on_add"
+
+
+def test_a_cached_check_is_of_the_copy_that_was_asked_for(
+    client: TestClient, downloads: list[Any]
+) -> None:
+    """Review item j: the latest copy and the same bytes pinned as a dataset share
+    a cached full check; the dataset id it carries must be the one asked for."""
+    pid = _project(
+        client, region={"kind": "bounds", "bbox": LAS_PALMAS}, target_year=2023
+    )
+    url = f"/api/v1/projects/{pid}/gtfs/downloads"
+    pinned = {
+        "provider": "mobilitydatabase",
+        "feed_id": "mdb-2783",
+        "dataset_id": "mdb-2783-202301010000",
+    }
+    first = _poll(client, pid, client.post(url, json=pinned).json()["id"])
+    latest = _poll(
+        client,
+        pid,
+        client.post(
+            url, json={"provider": "mobilitydatabase", "feed_id": "mdb-2783"}
+        ).json()["id"],
+    )
+    assert first["feed"]["dataset_id"] == "mdb-2783-202301010000"
+    assert latest["feed"]["dataset_id"] is None
 
 
 def test_every_timetable_of_a_days_request_shares_one_deadline(

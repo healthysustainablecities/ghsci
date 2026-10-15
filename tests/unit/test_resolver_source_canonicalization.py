@@ -212,6 +212,58 @@ def test_gtfs_headway_model_reaches_the_loader_only_under_a_methodology_that_ask
 
 @pytest.mark.unit
 @pytest.mark.parametrize(
+    ("methodology", "chosen", "expected"),
+    [
+        ("v1", None, {"interpolate_stop_times": True}),
+        ("v1", False, {"interpolate_stop_times": False}),
+        ("legacy_v0", None, {}),
+        ("legacy_v4_16", None, {}),
+        ("legacy_v4_16", True, {"interpolate_stop_times": True}),
+    ],
+)
+def test_blank_stop_times_are_interpolated_under_v1_unless_the_project_chooses(
+    project_backend: Any,
+    tmp_path: Path,
+    methodology: str,
+    chosen: bool | None,
+    expected: dict[str, bool],
+) -> None:
+    """v1 fills the times GTFS allows to be blank between timepoints; a project's own
+    choice wins, and the other methodologies send nothing (their keys stay)."""
+    feed = tmp_path / "feed.zip"
+    feed.write_bytes(b"fake-gtfs-zip")
+    params: dict[str, Any] = {
+        "source_path": str(feed),
+        "representative_date": "20240515",
+    }
+    if chosen is not None:
+        params["interpolate_stop_times"] = chosen
+    cfg = make_project_config(
+        osm=make_osm_source(),
+        population=_uploaded_pop(),
+        methodology=methodology,
+        gtfs=[
+            SourceSelection(
+                loader="gtfs_loader",
+                preset=None,
+                metadata=DatasetMetadata(
+                    title="Test GTFS feed",
+                    attribution="Test agency",
+                    license="CC-BY-4.0",
+                    citations=["Test agency 2024"],
+                ),
+                params=params,
+            )
+        ],
+    )
+    gtfs_params = resolve_apply_args(cfg, project_backend).params_by_role["gtfs"]
+    assert {
+        k: v for k, v in gtfs_params.items() if k == "interpolate_stop_times"
+    } == expected
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
     ("methodology", "window", "expected"),
     [
         # no window chosen: legacy's twelve hours, nothing at all elsewhere
@@ -330,6 +382,37 @@ def test_gtfs_fetch_entry_wires_fetch_feeds(
     ]
     assert gtfs_params["fetch_cache_dir"] == str(tmp_path)
     assert "GtfsLoader" in [c.__name__ for c in args.loader_classes]
+
+
+def test_one_catalogue_feed_added_twice_is_fetched_once(
+    project_backend: Any, tmp_path: Path
+) -> None:
+    """Review item 11: the same feed (provider, id, copy) listed twice is one fetch;
+    another copy of it is another fetch."""
+    other_copy = _fetch_gtfs_source().model_copy(
+        update={
+            "params": {
+                **_fetch_gtfs_source().params,
+                "fetch": {
+                    "provider": "mobilitydatabase",
+                    "feed_id": "tfl",
+                    "dataset_id": "tfl-202401010000",
+                },
+            }
+        }
+    )
+    cfg = make_project_config(
+        osm=make_osm_source(),
+        population=_uploaded_pop(),
+        gtfs=[_fetch_gtfs_source(), _fetch_gtfs_source(), other_copy],
+    )
+    fetched = resolve_apply_args(
+        cfg, project_backend, gtfs_cache_dir=tmp_path
+    ).params_by_role["gtfs"]["fetch_feeds"]
+    assert [(f["feed_id"], f.get("dataset_id")) for f in fetched] == [
+        ("tfl", None),
+        ("tfl", "tfl-202401010000"),
+    ]
 
 
 @pytest.mark.parametrize(
