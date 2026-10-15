@@ -579,10 +579,20 @@ def check_feed_zip(path: Path) -> None:
 
 def check_feed_members(members: list[ZipInfo]) -> None:
     """:func:`check_feed_zip` on a zip already open (a range-read one)."""
-    if sum(m.file_size for m in members) > _MAX_FEED_UNZIPPED_BYTES:
+    unzipped = sum(m.file_size for m in members)
+    if unzipped > _MAX_FEED_UNZIPPED_BYTES:
         raise GtfsFeedRefused(
             "This GTFS file unpacks to more than "
             f"{_MAX_FEED_UNZIPPED_BYTES // 2**30} GB, which is more than any real feed."
+        )
+    # Members under the per-member floor below can still add up: the whole zip
+    # must not expand like a bomb either.
+    if unzipped > 16 * 2**20 and unzipped > _MAX_MEMBER_RATIO * max(
+        1, sum(m.compress_size for m in members)
+    ):
+        raise GtfsFeedRefused(
+            "This GTFS file is not a normal timetable zip: as a whole it expands "
+            f"more than {_MAX_MEMBER_RATIO} times."
         )
     if any(
         m.file_size > 2**20 and m.file_size > _MAX_MEMBER_RATIO * m.compress_size
