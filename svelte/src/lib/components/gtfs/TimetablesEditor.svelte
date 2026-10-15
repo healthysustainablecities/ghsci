@@ -204,5 +204,5 @@
 		/>
 	{/if}
 
-	<DayAndHours {feeds} days={days.data} onchange={write} />
+	<DayAndHours {feeds} days={days.data} error={days.error} onchange={write} />
 </div>
