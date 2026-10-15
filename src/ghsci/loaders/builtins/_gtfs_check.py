@@ -29,7 +29,7 @@ from pydantic import BaseModel, ConfigDict
 from shapely.geometry.base import BaseGeometry
 
 from ghsci.loaders._download import RangeFile, RangesUnsupported, open_public
-from ghsci.loaders.builtins._gtfs_fetch import is_zip_of_feeds
+from ghsci.loaders.builtins._gtfs_fetch import check_feed_members, is_zip_of_feeds
 
 if TYPE_CHECKING:
     from ghsci.loaders.builtins.gtfs import GtfsLoaderParams
@@ -78,6 +78,8 @@ def quick_check(
     # Each range request gets only the time left, not only the reading.
     remote = RangeFile(url, transport=transport, deadline=deadline)
     with zipfile.ZipFile(remote) as zf:
+        # The same size and ratio check every reader of a GTFS zip makes.
+        check_feed_members(zf.infolist())
         if is_zip_of_feeds(zf.infolist()):
             # Its feeds are zips inside it: read once it is downloaded.
             raise RangesUnsupported("a zip of feeds is checked when it is added")
@@ -365,9 +367,10 @@ def _dataset_id(
     modified, etag = headers.get("last-modified"), headers.get("etag")
     if not modified or not etag:
         return None
-    stamp = parsedate_to_datetime(modified).astimezone(UTC).strftime("%Y%m%d%H%M")
-    dataset = f"{feed_id}-{stamp}"
     try:
+        # The server's header: a date it cannot be leaves the copy unconfirmed.
+        stamp = parsedate_to_datetime(modified).astimezone(UTC).strftime("%Y%m%d%H%M")
+        dataset = f"{feed_id}-{stamp}"
         with open_public(
             f"{_HOSTED}{feed_id}/{dataset}/{dataset}.zip",
             timeout_s=max(0.5, min(10.0, timeout_s)),
@@ -375,6 +378,6 @@ def _dataset_id(
             headers={"Range": "bytes=0-0"},
         ) as response:
             same = response.status_code == 206 and response.headers.get("etag") == etag
-    except (OSError, RuntimeError, ValueError, httpx.HTTPError):
+    except (OSError, RuntimeError, ValueError, OverflowError, httpx.HTTPError):
         return None  # an unconfirmed id is just no id
     return dataset if same else None

@@ -44,15 +44,30 @@ _SENSITIVE_KEYS = frozenset(
     }
 )
 
+# Secrets named after their service: ``transitland_api_key``,
+# ``mobilitydatabase_refresh_token`` and their environment spelling
+# ``GHSCI_GTFS__TRANSITLAND_API_KEY``. Matched by suffix; a bare ``_key`` is not
+# one (``cache_key``, ``artifact_key`` stay readable).
+_SENSITIVE_SUFFIXES = ("_api_key", "_apikey", "_token", "_secret", "_password")
+
 _PLACEHOLDER = "[redacted]"
 
 # ``key=value`` / ``key: value`` pairs embedded in free text (log lines, DuckDB
-# error messages, exception strings).
+# error messages, exception strings). ``_`` is a word character, so the name is
+# matched whole: an exact sensitive name, or any name with a sensitive suffix.
 _INLINE_SECRET = re.compile(
-    r"(?i)\b("
+    r"(?i)(?<![\w-])("
     + "|".join(sorted(_SENSITIVE_KEYS))
-    + r")\b(\s*[=:]\s*)(\"[^\"]*\"|'[^']*'|\S+)"
+    + r"|\w*(?:"
+    + "|".join(_SENSITIVE_SUFFIXES)
+    + r"))(?![\w-])(\s*[=:]\s*)(\"[^\"]*\"|'[^']*'|\S+)"
 )
+
+
+def _sensitive(key: str) -> bool:
+    key = key.lower()
+    return key in _SENSITIVE_KEYS or key.endswith(_SENSITIVE_SUFFIXES)
+
 
 # Query strings on http(s) URLs. The Transitland API key travels in one, so a
 # URL that reaches a log or an error message leaks it verbatim.
@@ -102,7 +117,7 @@ class Redactor:
             return {
                 key: (
                     _PLACEHOLDER
-                    if isinstance(key, str) and key.lower() in _SENSITIVE_KEYS
+                    if isinstance(key, str) and _sensitive(key)
                     else self._json_value(item)
                 )
                 for key, item in value.items()
