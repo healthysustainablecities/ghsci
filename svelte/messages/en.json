@@ -414,7 +414,6 @@
 	"map_reset_all": "Reset all",
 	"map_reset_description": "Restore palette, classification, layer colors, symbol sizes and opacity to defaults.",
 	"map_reset_title": "Reset map preferences",
-	"map_zoom_in": "Zoom in to see this indicator",
 	"network_clip": "Keep points inside grid cells",
 	"network_clip_hint": "Drops points outside every population grid cell.",
 	"network_connection_threshold": "Connection threshold (nodes)",

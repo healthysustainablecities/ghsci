@@ -1,17 +1,13 @@
 <script lang="ts">
 	// The map implementation: paints the selected metric as a choropleth over the
 	// grid — the portal's one map grain — classed by the ONE ChoroplethScale the
-	// legend uses. Values come from the tile's own attribute when the archive bakes
-	// the metric, from feature-state otherwise. Reuses the shared basemap, the AOI
-	// region depiction, and the choropleth expressions from paint.ts.
+	// legend uses. Every frame paints from a tile attribute named by the metric's
+	// slug: the baked archive's when it carries the result set, the dynamic route's
+	// (`?indicator=`) otherwise. Reuses the shared basemap, the AOI region
+	// depiction, and the choropleth expressions from paint.ts.
 	import type * as GeoJSON from 'geojson';
-	import type {
-		Map as MlMap,
-		VectorTileSource as MlVectorTileSource,
-		FillLayerSpecification,
-		LineLayerSpecification
-	} from 'maplibre-gl';
-	import { browser } from '$app/env';
+	import type { Map as MlMap, FillLayerSpecification, LineLayerSpecification } from 'maplibre-gl';
+	import { untrack } from 'svelte';
 	import { VectorTileSource, FillLayer, LineLayer, FeatureState, Popup } from 'svelte-maplibre-gl';
 	import BaseMap from '#lib/components/map/BaseMap.svelte';
 	import type { MapBbox } from '#lib/components/map/mapCamera.js';
@@ -25,17 +21,15 @@
 		CATALOG_BY_SLUG,
 		hoverNativeMinZoom,
 		paintLayerIds,
-		tileSourceUrls,
 		sourceZoomRange,
 		resolveLayerStyle,
 		tooltipFor
 	} from '#lib/components/layers/layerCatalog.js';
 	import { ensurePmtilesProtocol } from '#lib/components/layers/pmtilesProtocol.js';
-	import { applyFeatureValues, clearFeatureValues } from './featureValues';
-	import type { ValueRef } from '#lib/components/layers/paint.js';
-	import type { ValueColumns, ValueSummary } from '#lib/api/valuesTransport.js';
+	import type { PaintFrame } from '#lib/analysis/resultsController.svelte.js';
 	import { choroplethOpacityExpr } from './choroplethOpacity';
-	import { type ChoroplethScale } from '#lib/choropleth/index.js';
+	import { whenSourceReady } from './sourceSwap';
+	import { browser } from '$app/env';
 	import { prefsStore } from '#lib/stores/preferences.svelte.js';
 	import { formatNumber } from '#lib/utils.js';
 	import { themeStore } from '#lib/stores/theme.svelte.js';
@@ -48,12 +42,11 @@
 	let {
 		projectId,
 		grainLayer,
-		columns,
-		bakedAttribute = null,
-		paintUnavailable = false,
-		scale,
+		frame,
+		staged = null,
+		onTilesReady,
+		onUnavailable,
 		grain,
-		hideBelowValue = null,
 		pending = false,
 		metricLabel = 'Value',
 		metricUnit = '',
@@ -64,28 +57,20 @@
 		regionFallbackGeometry = null,
 		visible = true,
 		manifestLayers = [],
-		manifestVersion = null,
-		zoomRequest = null,
-		onZoom
+		manifestVersion = null
 
-		/** The manifest entry for the grain being painted — the source of the tile
-		 *  URLs and zoom range. `null` before the manifest resolves; the surface
-		 *  simply doesn't mount until it arrives. */
-		/** The metric's canonical columns, or its bounded distribution when values are
-		 *  already baked into the tiles; `null` before the first metric loads. */
-		/** Tile attribute carrying this metric, when the archive baked it in.
-		 *  Set ⇒ paint straight from the tile and attach NO feature-state: any
-		 *  state change makes MapLibre rebuild per-vertex paint arrays on every
-		 *  cached tile (measurements in docs/adr/0012). The caller fetches only a
-		 *  bounded summary. */
-		/** The selected metric cannot be painted faithfully: it is not in the
-		 *  tiles and the grid is too big to join, or aggregate blocks are on
-		 *  screen while values are per cell. Paint every feature as no-data. */
-		/** Hide zero-value cells (e.g. the population-density map hides empty cells:
-		 *  0 density ⟺ 0 population). Display-only; the data keeps every cell. */
-		/** Floor below which a cell counts as empty, in the metric's units. */
+		/** The manifest entry for the grain being painted — the zoom range and the
+		 *  native zoom. `null` before the manifest resolves. */
+		/** The committed frame: the tiles carrying its values and how to class them.
+		 *  `null` before the first metric loads. */
+		/** The next frame while its tiles differ from the committed one's. It loads
+		 *  into the idle source, invisible, and `onTilesReady` reports when every
+		 *  tile in view is in; the caller then commits it, and the two sources swap
+		 *  in one tick — a double buffer, so a switch never paints a blank map. */
+		/** Whether the committed frame's tiles cannot be served yet (409: the grid's
+		 *  block pyramid is still being built). They are asked for again meanwhile. */
 		/** A newer metric is loading; dim the choropleth — the previous frame stays
-		 *  painted until the new values arrive, then swaps. */
+		 *  painted until the new one is ready, then swaps. */
 		/** The UNBUFFERED analysis region's bounds — the map frames exactly the
 		 *  region it depicts (single stable target, so metric/grain switches never
 		 *  move the camera). */
@@ -101,25 +86,19 @@
 		 *  rebuild still shows where the study area is. */
 		/** Paint the indicator surface at all. Off sets its layers to `visibility: none`
 		 *  — the input layers underneath are then unobstructed, and nothing hit-tests
-		 *  over them either, which an opacity-0 layer would still do. The SOURCE stays
-		 *  mounted; see `hiddenWhenOff` for why unmounting it does not work. */
+		 *  over them either, which an opacity-0 layer would still do. The SOURCES stay
+		 *  mounted; see `slotLayout` for why unmounting one does not work. */
 		/** Pipeline input/reference layers drawn UNDER the result surface, so a user
 		 *  can overlay an input on an indicator without leaving the workspace. Empty
 		 *  when the caller wants results alone. */
-		/** A zoom asked for from outside the map (the page's "Zoom in to see this
-		 *  indicator"). A new object each time, so the same zoom can be asked twice. */
-		/** Live camera zoom, reported on load and after every zoom movement —
-		 *  the page uses it to know when overview blocks (z < native_min_zoom)
-		 *  are on screen. Optional: headless/test hosts omit it. */
 	}: {
 		projectId: string;
 		grainLayer: LayerManifestEntry | null;
-		columns: ValueColumns | ValueSummary | null;
-		bakedAttribute?: string | null;
-		paintUnavailable?: boolean;
-		scale: ChoroplethScale;
+		frame: PaintFrame | null;
+		staged?: PaintFrame | null;
+		onTilesReady?: (url: string) => void;
+		onUnavailable?: (unavailable: boolean) => void;
 		grain: 'grid_cell';
-		hideBelowValue?: number | null;
 		pending?: boolean;
 		metricLabel?: string;
 		metricUnit?: string;
@@ -131,140 +110,125 @@
 		visible?: boolean;
 		manifestLayers?: (LayerManifestEntry & { visible: boolean })[];
 		manifestVersion?: string | null;
-		zoomRequest?: { zoom: number } | null;
-		onZoom?: (zoom: number) => void;
 	} = $props();
 
-	// Feature-state key for a metric the tiles do not bake (`applyFeatureValues`),
-	// and the key the tooltip reads the hovered value from.
+	// The key the tooltip reads the hovered value from.
 	const ATTR = 'v';
-	// Painting from the tile's own attribute when the archive carries it, from
-	// feature-state otherwise. `paint.ts` already models both.
-	const VALUE_REF = $derived<ValueRef>(
-		bakedAttribute
-			? { kind: 'property', key: bakedAttribute }
-			: paintUnavailable
-				? // Blocks on screen, per-cell values in hand: painting would assert
-					// one member's value for the whole block.
-					{ kind: 'none' }
-				: { kind: 'state', key: ATTR }
-	);
-	// The result surface gets its OWN source + layer ids. They used to be bare
+	// The result surface gets its OWN sources + layer ids. They used to be bare
 	// `${grain}:fill` etc, which collide with the manifest layer of the same slug —
 	// `grid_cell` is both an input layer and the usual result grain — so MapLibre
 	// threw "Layer already exists" and one of the two silently failed to render.
 	// Sharing the input layer's SOURCE as well is slower: a metric switch would
 	// re-lay out both layers (reports/RESULTS_MAP_SOURCES_BENCH_2026-10-02.md). The
-	// two sources share their tile fetches in `pmtilesProtocol` instead.
+	// sources share their archive fetches in `pmtilesProtocol` instead.
 	const SRC = $derived(`result-mvt-${grain}`);
+	const slotId = (slot: number) => `${SRC}-${slot}`;
 	const NO_PAINT_TRANSITION = { duration: 0, delay: 0 };
-
-	const tiles = $derived(
-		browser && grainLayer ? tileSourceUrls(grainLayer, window.location.origin, manifestVersion) : []
-	);
 
 	const zoom = $derived(grainLayer ? sourceZoomRange(grainLayer) : { minzoom: 0, maxzoom: 14 });
 
 	let map = $state<MlMap>();
 
-	// Join the metric's values onto the tiled geometry as feature-state. The tiles
-	// carry the feature uuid as their `id` property (promoted below), which is the
-	// same key the values columns carry — so the join needs no geometry in hand at
-	// all. Replaces a rebuild of the whole FeatureCollection + `setData()`, which
-	// made MapLibre re-tile every feature in the worker on each metric click even
-	// though the geometry was identical.
-	//
-	// Driven by the BOUND SOURCE, not by the map plus a poll for the id: svelte-maplibre-gl
-	// assigns `gridSource` once the source is really on the map and clears it on unmount, so
-	// this effect re-runs on exactly the events that matter and needs no rAF retry (which had
-	// to be cancelled on teardown AND on the map's own removal), and no `sourcedata` listener
-	// (MapLibre fires none when a source is re-ADDED — measured).
-	//
-	// And keyed on the source OBJECT, never on its id: feature-state lives inside the source,
-	// so a source that was destroyed and re-created has none, while an id-keyed cache would
-	// report the same id + the same values, skip every write, and leave every cell with no
-	// value — which the opacity expression paints as fully transparent. Hiding and re-showing
-	// the surface did exactly that.
-	//
-	// Replacing a previous metric wipes the source layer's state wholesale instead
-	// of diffing per id (O(1) against ~200 ms at metro scale) — which also clears
-	// `hover`, so a hovered result cell is re-set right after (one call).
-	let gridSource = $state<MlVectorTileSource | undefined>();
-	let applied: { source: unknown; columns: ValueColumns | null } = {
-		source: null,
-		columns: null
-	};
-	function paintColumns(m: MlMap, source: unknown, next: ValueColumns | null) {
-		const samePainted = applied.source === source ? applied.columns : null;
-		if (samePainted === next) return;
-		if (samePainted !== null) {
-			clearFeatureValues(m, SRC, grain);
-			const hovered = hover.current;
-			if (hovered?.source === SRC && hovered.id != null) {
-				m.setFeatureState({ source: SRC, sourceLayer: grain, id: hovered.id }, { hover: true });
-			}
-		}
-		// `ids` is null exactly when the sidecar was skipped, which is exactly when
-		// `bakedAttribute` is set — but the null check is what the type demands, and
-		// it is the honest guard: no ids, no join.
-		if (next?.ids && !bakedAttribute) applyFeatureValues(m, SRC, grain, next.ids, next.values);
-		applied = { source, columns: next };
-		// State written before a source's first tiles land is replayed onto those tiles as
-		// they arrive — and that replay schedules NO render. Without this the values are
-		// right, the paint expression is right, and the surface still stays blank until
-		// something unrelated repaints the map: a pan, a resize, a hover.
-		m.triggerRepaint();
-	}
+	// Two sources, a double buffer. The ACTIVE one shows the committed frame. A
+	// frame whose tiles differ loads into the other one, STAGING: drawn at layer
+	// opacity 0, so MapLibre loads its tiles in view, with the frame's own paint, so
+	// the commit changes only data-constant properties — the layer opacities and
+	// visibility — and re-lays out nothing. A frame on the SAME tiles (two metrics
+	// the archive bakes) is a paint change on the active source, as it always was.
+	// The idle source keeps its tiles and paint, so switching back is instant.
+	let slots = $state.raw<(PaintFrame | null)[]>([null, null]);
+	let active = $state(0);
+	let staging = $state<number | null>(null);
 	$effect(() => {
-		const m = map;
-		const next = columns?.representation === 'columns' ? columns : null;
-		const source = gridSource;
-		if (!m || !source) return;
-		paintColumns(m, source, next);
+		const committed = frame;
+		const next = staged;
+		untrack(() => {
+			const updated = [...slots];
+			if (committed) {
+				const holder = updated.findIndex((slot) => slot?.tiles[0] === committed.tiles[0]);
+				active = holder >= 0 ? holder : active;
+				updated[active] = committed;
+			}
+			staging = next && next.tiles[0] !== committed?.tiles[0] ? 1 - active : null;
+			if (staging !== null) updated[staging] = next;
+			slots = updated;
+		});
 	});
 
-	// A basemap switch usually diffs the style and keeps our source (and its state) intact —
-	// but MapLibre falls back to a full rebuild whenever the diff fails, which drops every
-	// feature-state while handing back the SAME source object, so identity cannot see it.
-	// Forget what was applied and let the effect above write it again.
+	// Ask again for the staging source whenever its tiles or paint change: a new
+	// paint re-lays out its tiles, so they are not ready until that is done too.
+	$effect(() => {
+		const m = map;
+		const slot = staging;
+		const paint = slot === null ? null : slots[slot];
+		if (!m || slot === null || !paint) return;
+		const url = paint.tiles[0];
+		return whenSourceReady(m, slotId(slot), () => onTilesReady?.(url));
+	});
+
+	// Tiles the server could not serve yet (409: the grid's block pyramid is still
+	// being built) or in time (503). MapLibre keeps a failed tile failed while it
+	// stays in view, so ask for those again, backing off to a minute. A 409 is also
+	// said out loud while its tiles are the committed frame's — a failed tile counts
+	// as loaded, so a staged frame commits with it — until one of them loads.
+	let unavailableUrl = $state<string | null>(null);
+	const unavailable = $derived(!!frame && unavailableUrl === frame.tiles[0]);
+	$effect(() => onUnavailable?.(unavailable));
 	$effect(() => {
 		const m = map;
 		if (!m) return;
-		const onStyleLoad = () => {
-			const source = m.getSource(SRC);
-			if (!source) {
-				applied = { source: null, columns: null };
-				return;
-			}
-			// Fresh style ⇒ fresh (empty) state: apply without a wipe.
-			if (columns?.representation === 'columns' && columns.ids && !bakedAttribute)
-				applyFeatureValues(m, SRC, grain, columns.ids, columns.values);
-			applied = {
-				source,
-				columns: columns?.representation === 'columns' ? columns : null
-			};
-			m.triggerRepaint();
+		type TileEvent = {
+			type: string;
+			sourceId?: string;
+			error?: { status?: number };
+			tile?: { tileID?: { canonical?: { x: number; y: number; z: number } } };
 		};
-		m.on('style.load', onStyleLoad);
-		return () => m.off('style.load', onStyleLoad);
+		// Per source, outside Svelte's reactivity: nothing renders from it.
+		const retries: Record<
+			string,
+			{ ids: { x: number; y: number; z: number }[]; delay: number; timer: number | null }
+		> = {};
+		const urlOf = (sourceId: string | undefined) =>
+			sourceId === slotId(0)
+				? slots[0]?.tiles[0]
+				: sourceId === slotId(1)
+					? slots[1]?.tiles[0]
+					: undefined;
+		const onError = (event: TileEvent) => {
+			const status = event.error?.status;
+			const tileId = event.tile?.tileID?.canonical;
+			const url = urlOf(event.sourceId);
+			if (!url || (status !== 409 && status !== 503) || !tileId) return;
+			const sourceId = event.sourceId!;
+			if (status === 409) unavailableUrl = url;
+			const retry = (retries[sourceId] ??= { ids: [], delay: 2_000, timer: null });
+			retry.ids.push({ x: tileId.x, y: tileId.y, z: tileId.z });
+			retry.timer ??= window.setTimeout(() => {
+				const ids = retry.ids;
+				retry.ids = [];
+				retry.timer = null;
+				retry.delay = Math.min(retry.delay * 2, 60_000);
+				if (m.getSource(sourceId)) m.refreshTiles(sourceId, ids);
+			}, retry.delay);
+		};
+		const onData = (event: TileEvent) => {
+			const url = urlOf(event.sourceId);
+			if (!event.tile || !url) return;
+			const retry = retries[event.sourceId!];
+			if (retry) retry.delay = 2_000;
+			if (url === unavailableUrl) unavailableUrl = null;
+		};
+		m.on('error', onError);
+		m.on('sourcedata', onData);
+		return () => {
+			m.off('error', onError);
+			m.off('sourcedata', onData);
+			for (const retry of Object.values(retries))
+				if (retry.timer !== null) clearTimeout(retry.timer);
+		};
 	});
 
 	if (browser) ensurePmtilesProtocol();
-
-	// Only paint the choropleth once there are real values to colour by. With an
-	// empty value set the shared scale collapses to a single class (the ramp's top
-	// colour), which would flood the whole map one colour (e.g. yellow on Viridis)
-	// while values are still loading — and bake that stale colour into the layer.
-	// Gating here keeps the map on the basemap (+ loading overlay) until ready, then
-	// creates the layer with the correct, loaded scale. Finite entries, not ids:
-	// the columns carry every scope feature, NaN-filled where the metric is silent.
-	//
-	// Baking does NOT relax this. It replaces the per-feature value LOOKUP (tile
-	// property instead of feature-state), not the classification: `scale` is still
-	// computed client-side from the fetched values, so a baked layer created before
-	// they land gets the same degenerate single-class scale — which is what painted
-	// all of London flat yellow on a reload that won the race.
-	const hasValues = $derived((columns?.finiteCount ?? 0) > 0);
 
 	const zoomScaling = $derived(prefsStore.prefs.zoomScaling);
 
@@ -280,65 +244,62 @@
 	// with no override this is a no-op.
 	const grainStyle = $derived(resolveLayerStyle(grain, undefined, prefsStore.prefs));
 
-	// Opacity carries EVERY visibility rule, because a layer `filter` cannot read
-	// feature-state — filters are evaluated in the worker, which has no state. So
-	// what used to be a filter (hide no-value features, hide zero-population cells)
-	// is an opacity-0 branch here, alongside the hover override.
-	//
-	// Order matters: the has-a-value test must come FIRST, because `['to-number',
-	// null]` is 0 and a feature with no value would otherwise be treated as zero.
-	//
-	// It rides the paint props rather than being pushed imperatively after mount. It
-	// used to be imperative — but the push raced layer creation, and a VECTOR source
-	// creates its layers a frame later than a GeoJSON one did, so the single retry
-	// could miss and the layer kept the plain 0.85 from `choroplethFillPaint`.
-	// Visible result: every zero-population cell painted on the density map.
-	// The OUTLINE takes the same expression at full base opacity: it used to be hidden
-	// by the layer `filter`, and without that it would draw a mesh of hairlines over
-	// cells whose fill is invisible.
-	const fillOpacity = $derived(
-		choroplethOpacityExpr({
-			attr: VALUE_REF,
-			base: grainStyle.opacity,
-			hideBelow: hideBelowValue
-		})
-	);
-	const outlineOpacity = $derived(
-		choroplethOpacityExpr({ attr: VALUE_REF, base: 1, hideBelow: hideBelowValue })
-	);
 	// Dim the whole choropleth while a newer metric loads (we're showing the previous
 	// frame). Layer-wide, so it is the layer's opacity: changing a per-feature paint
 	// expression makes MapLibre re-lay out every loaded tile, and the dim toggling
 	// twice per switch doubled that work.
 	const dim = $derived(pending ? 0.45 : 1);
 
-	const fillBase = $derived(
-		choroplethFillPaint(VALUE_REF, scale, grainStyle.opacity, zoomScaling, themeStore.resolved)
+	// Opacity carries the visibility rules (no value, below the empty floor) next to
+	// the hover override; see choroplethOpacity.ts. It rides the paint props rather
+	// than being pushed imperatively after mount: the push raced layer creation, and
+	// the layer kept the plain 0.85 from `choroplethFillPaint` — every
+	// zero-population cell painted on the density map. The OUTLINE takes the same
+	// expression at full base opacity, or it would draw a mesh of hairlines over
+	// cells whose fill is invisible.
+	function paintOf(slot: PaintFrame, layerOpacity: number) {
+		const base = choroplethFillPaint(
+			slot.attribute,
+			slot.scale,
+			grainStyle.opacity,
+			zoomScaling,
+			themeStore.resolved
+		);
+		const opacity = (baseOpacity: number) =>
+			choroplethOpacityExpr({ attr: slot.attribute, base: baseOpacity, hideBelow: slot.hideBelow });
+		return {
+			fill: {
+				...base.fill,
+				'fill-opacity': opacity(grainStyle.opacity),
+				'fill-opacity-transition': NO_PAINT_TRANSITION,
+				'fill-layer-opacity': layerOpacity,
+				'fill-layer-opacity-transition': NO_PAINT_TRANSITION
+			} satisfies FillLayerSpecification['paint'],
+			outline: {
+				...base.outline,
+				'line-opacity': opacity(1),
+				'line-opacity-transition': NO_PAINT_TRANSITION,
+				'line-layer-opacity': layerOpacity,
+				'line-layer-opacity-transition': NO_PAINT_TRANSITION
+			} satisfies LineLayerSpecification['paint']
+		};
+	}
+	const slotPaints = $derived(
+		slots.map((slot, index) => slot && paintOf(slot, index === active ? dim : 0))
 	);
+	// Hiding the surface hides its LAYERS; the sources stay mounted. Unmounting a
+	// source was the obvious reading of "off", and it does not work: MapLibre never
+	// re-requests tiles for a re-added source (`isSourceLoaded` false, zero source
+	// features), so the surface came back permanently blank. `visibility: none` is
+	// also excluded from hit-testing. The staging source must stay VISIBLE (at
+	// opacity 0): MapLibre loads no tiles for a source whose layers are all hidden.
+	// The idle one is hidden, so it loads nothing while the map moves, and so is the
+	// active one while no frame is committed (a recompute drops the frame).
+	function slotLayout(index: number): { visibility: 'visible' | 'none' } {
+		const shown = (index === active && visible && !!frame) || index === staging;
+		return { visibility: shown ? 'visible' : 'none' };
+	}
 
-	const fillPaint = $derived<FillLayerSpecification['paint']>({
-		...fillBase.fill,
-		'fill-opacity': fillOpacity,
-		'fill-opacity-transition': NO_PAINT_TRANSITION,
-		'fill-layer-opacity': dim,
-		'fill-layer-opacity-transition': NO_PAINT_TRANSITION
-	});
-	const outlinePaint = $derived<LineLayerSpecification['paint']>({
-		...fillBase.outline,
-		'line-opacity': outlineOpacity,
-		'line-opacity-transition': NO_PAINT_TRANSITION,
-		'line-layer-opacity': dim,
-		'line-layer-opacity-transition': NO_PAINT_TRANSITION
-	});
-	// Hiding the surface hides its LAYERS; the source stays mounted. Unmounting the source
-	// was the obvious reading of "off", and it does not work: MapLibre never re-requests
-	// tiles for the re-added source (`isSourceLoaded` false, zero source features), so the
-	// surface came back permanently blank — and it took every feature-state with it on the
-	// way out. `visibility: none` is also excluded from hit-testing, which is the property
-	// that made unmounting attractive in the first place.
-	const hiddenWhenOff = $derived<{ visibility: 'visible' | 'none' }>({
-		visibility: visible ? 'visible' : 'none'
-	});
 	const tooltipDescriptor = $derived<TooltipDescriptor>({
 		title: metricLabel,
 		fields: [
@@ -358,21 +319,25 @@
 		]
 	});
 
-	// The map's ONE hover controller: the result cells, then the visible input
-	// layers under them. Hits come topmost first, so a result cell wins, and one
-	// with nothing painted is a miss that lets the input layer below answer. A
-	// hidden surface leaves the set, which drops its hover.
-	const RESULT_FILL = $derived(`${SRC}:fill`);
+	// The map's ONE hover controller: the visible result cells, then the visible
+	// input layers under them. Hits come topmost first, so a result cell wins, and
+	// one with nothing painted is a miss that lets the input layer below answer. A
+	// hidden surface leaves the set, which drops its hover; the staging source is
+	// never in it.
+	const RESULT_FILL = $derived(`${slotId(active)}:fill`);
 	const hoverLayers = $derived.by(() => {
 		const entries: [string, HoverLayer][] = [];
-		if (visible) {
+		const painted = slots[active];
+		if (visible && frame && painted) {
 			entries.push([
 				RESULT_FILL,
 				{
 					slug: grain,
 					nativeMinZoom: grainLayer?.native_min_zoom,
 					resolve: (feature) => {
-						const value = hoverValue(feature, VALUE_REF, { hideBelowValue });
+						const value = hoverValue(feature, painted.attribute, {
+							hideBelowValue: painted.hideBelow
+						});
 						return value === null ? null : { [ATTR]: value };
 					}
 				}
@@ -395,24 +360,6 @@
 		const layer = manifestLayers.find((entry) => entry.type_slug === hovered.slug);
 		const descriptor = layer ? tooltipFor(layer) : null;
 		return descriptor && { descriptor, title: CATALOG_BY_SLUG[hovered.slug]?.name ?? '' };
-	});
-
-	// Report the live camera zoom so the page knows when overview blocks are on
-	// screen. `zoomend` (not `zoom`) — that flips at one threshold, so per-frame
-	// updates buy nothing.
-	$effect(() => {
-		const m = map;
-		if (!m || !onZoom) return;
-		const report = () => onZoom(m.getZoom());
-		report();
-		m.on('zoomend', report);
-		return () => {
-			m.off('zoomend', report);
-		};
-	});
-
-	$effect(() => {
-		if (map && zoomRequest) map.easeTo({ zoom: zoomRequest.zoom });
 	});
 </script>
 
@@ -438,45 +385,39 @@
 		/>
 	{/if}
 
-	<!-- Keyed on the grain so the source, its layers and the FeatureState mount and
-		 unmount as ONE unit. svelte-maplibre-gl freezes a source's id with untrack()
-		 at mount, so without this a grain switch left the real source named for the
-		 old grain while FeatureState addressed the new one — MapLibre then reported
-		 "source does not exist" on an error channel nobody watches, and hover
-		 silently stopped working until you switched back. -->
+	<!-- Keyed on the grain so the sources and their layers mount and unmount as
+		 ONE unit. svelte-maplibre-gl freezes a source's id with untrack() at mount,
+		 so without this a grain switch left the real source named for the old grain
+		 while hover addressed the new one. -->
 	{#key grain}
-		{#if tiles.length && hasValues}
-			<!-- Geometry is the SAME immutable archive the input layers read, addressed
-				 by `?v=<build version>`; only the values change per metric. promoteId
-				 lifts the tile feature's `id` property (the feature uuid, written by the
-				 FlatGeobuf export) to the MapLibre feature id, which is what both the
-				 value join and the hover key address. -->
-			<VectorTileSource
-				id={SRC}
-				bind:source={gridSource}
-				{tiles}
-				minzoom={zoom.minzoom}
-				maxzoom={zoom.maxzoom}
-				promoteId={{ [grain]: 'id' }}
-			>
-				<!-- One surface. A CircleLayer branch for `sample_point` lived here while
-					 points were paintable; that grain is a compute intermediate now, so the
-					 fork had no reachable second arm. The input layers still render points —
-					 that is a different surface (`ManifestLayers`) with its own generic circle path. -->
-				<FillLayer
-					id={`${SRC}:fill`}
-					sourceLayer={grain}
-					layout={hiddenWhenOff}
-					paint={fillPaint}
-				/>
-				<LineLayer
-					id={`${SRC}:outline`}
-					sourceLayer={grain}
-					layout={hiddenWhenOff}
-					paint={outlinePaint}
-				/>
-			</VectorTileSource>
-		{/if}
+		{#each slots as slot, index (index)}
+			{@const paint = slotPaints[index]}
+			{#if slot && paint}
+				<!-- promoteId lifts the tile feature's `id` property (the feature uuid; a
+					 block's lowest member id) to the MapLibre feature id, which is what
+					 hover highlighting addresses. -->
+				<VectorTileSource
+					id={slotId(index)}
+					tiles={slot.tiles}
+					minzoom={zoom.minzoom}
+					maxzoom={zoom.maxzoom}
+					promoteId={{ [grain]: 'id' }}
+				>
+					<FillLayer
+						id={`${slotId(index)}:fill`}
+						sourceLayer={grain}
+						layout={slotLayout(index)}
+						paint={paint.fill}
+					/>
+					<LineLayer
+						id={`${slotId(index)}:outline`}
+						sourceLayer={grain}
+						layout={slotLayout(index)}
+						paint={paint.outline}
+					/>
+				</VectorTileSource>
+			{/if}
+		{/each}
 	{/key}
 
 	<!-- The boundary STAND-IN, for a project whose manifest has no `region` entry —

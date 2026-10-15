@@ -13,7 +13,6 @@ import {
 	hoverCase,
 	hoverValue,
 	linePaint,
-	presentOf,
 	zoomWidth,
 	type ResolvedLayerStyle
 } from './paint';
@@ -203,36 +202,9 @@ describe('hover paint is MapLibre-legal', () => {
 	});
 });
 
-describe("a 'none' value reference", () => {
-	it('is never present, so every feature falls to the no-data colour', () => {
-		// The guard against painting per-cell values onto aggregate blocks: below
-		// a pyramid layer's native zoom a block carries one member cell's id, so
-		// a per-cell choropleth would state one cell's value for the whole block.
-		expect(presentOf({ kind: 'none' })).toBe(false);
-		const { fill } = choroplethFillPaint(
-			{ kind: 'none' },
-			{ breaks: [1, 2], colors: ['#000', '#111', '#222'] } as ChoroplethScale,
-			1
-		);
-		const color = fill?.['fill-color'] as unknown as unknown[];
-		expect(color[0]).toBe('case');
-		expect(color[1]).toBe(false);
-		expect(color[3]).toBe(NO_DATA_COLOR);
-	});
-});
-
 describe('hoverValue', () => {
-	const baked = { kind: 'property', key: 'access' } as const;
-	const joined = { kind: 'state', key: 'v' } as const;
-
-	it('reads a baked metric from the tile property, not feature-state', () => {
-		// The production bug: baked metrics set no feature-state, so a hover that
-		// read only state reported nothing for every painted cell.
-		expect(hoverValue({ properties: { access: 42 }, state: {} }, baked)).toBe(42);
-	});
-
-	it('reads a joined metric from feature-state, not the tile property', () => {
-		expect(hoverValue({ properties: { v: 1 }, state: { v: 7 } }, joined)).toBe(7);
+	it('reads the metric from the tile attribute the paint reads', () => {
+		expect(hoverValue({ properties: { access: 42 } }, 'access')).toBe(42);
 	});
 
 	it.each([
@@ -242,14 +214,13 @@ describe('hoverValue', () => {
 		['a non-numeric value', { properties: { access: '42' } }],
 		['no feature at all', undefined]
 	])('reports nothing for %s', (_label, feature) => {
-		expect(hoverValue(feature, baked)).toBeNull();
+		expect(hoverValue(feature, 'access')).toBeNull();
 	});
 
 	it('reports nothing where the paint claims no value', () => {
 		const feature = { properties: { access: 42 } };
-		expect(hoverValue(feature, { kind: 'none' })).toBeNull();
-		expect(hoverValue(feature, baked, { aggregate: true })).toBeNull();
-		expect(hoverValue(feature, baked, { hideBelowValue: 50 })).toBeNull();
-		expect(hoverValue(feature, baked, { hideBelowValue: 42 })).toBe(42);
+		expect(hoverValue(feature, 'access', { aggregate: true })).toBeNull();
+		expect(hoverValue(feature, 'access', { hideBelowValue: 50 })).toBeNull();
+		expect(hoverValue(feature, 'access', { hideBelowValue: 42 })).toBe(42);
 	});
 });
