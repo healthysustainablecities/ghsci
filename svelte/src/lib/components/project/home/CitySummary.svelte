@@ -14,7 +14,7 @@
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import { conditionDotClass, conditionTextClass } from '#lib/components/ui/status-pill/index.js';
 	import * as m from '#lib/paraglide/messages.js';
-	import { cn, formatDate, formatNumber } from '#lib/utils.js';
+	import { cn, formatDate, formatHeadline } from '#lib/utils.js';
 	import type { CitySection, CityTile } from './citySummary.js';
 
 	let {
@@ -33,16 +33,9 @@
 		run?: 'preparing' | 'updating' | null;
 	} = $props();
 
-	// Shares to a tenth, always shown ("98.0%" beside "87.9%"); other figures by
-	// size, small scores to a hundredth so walkability 0.79 does not read 0.8.
-	const format = (value: number) =>
-		formatNumber(value, {
-			maximumFractionDigits: Math.abs(value) >= 100 ? 0 : Math.abs(value) >= 10 ? 1 : 2
-		});
-	const share = (value: number) =>
-		formatNumber(value, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 	const percent = (value: number) => `${Math.min(100, Math.max(0, value))}%`;
-	const shown = (tile: CityTile) => (tile.share ? `${share(tile.value)}%` : format(tile.value));
+	const shown = (tile: CityTile) =>
+		`${formatHeadline(tile.value, tile.unit)}${tile.share ? '%' : ''}`;
 	const about = (tile: CityTile) => ({
 		summary: tile.summary,
 		detail: `${tile.unit} · ${tile.grainLabel}`,
@@ -151,10 +144,10 @@
 										role="img"
 										aria-label={reference
 											? m.city_summary_bar({
-													value: share(tile.value),
-													median: share(reference.p50)
+													value: formatHeadline(tile.value, tile.unit),
+													median: formatHeadline(reference.p50, tile.unit)
 												})
-											: `${share(tile.value)}%`}
+											: `${formatHeadline(tile.value, tile.unit)}%`}
 									>
 										<div
 											class="absolute inset-y-0 left-0 rounded-full bg-sky-500"
@@ -162,7 +155,9 @@
 										></div>
 									</div>
 									{#if reference}
-										{@const median = m.city_summary_median_value({ median: share(reference.p50) })}
+										{@const median = m.city_summary_median_value({
+											median: formatHeadline(reference.p50, tile.unit)
+										})}
 										<!-- A button so the value is reachable by keyboard too; 20 px wide
 											 around a 2 px mark so a pointer can find it. -->
 										<button

@@ -287,24 +287,3 @@
 		</div>
 	{/if}
 </div>
-
-<style>
-	/* The hover tooltip must not eat pointer events, or moving onto it fires the
-	   map's mouseout and the tooltip flickers. */
-	:global(.ghsci-tooltip-popup) {
-		pointer-events: none;
-	}
-
-	/* Neutralize MapLibre's default popup chrome. The tooltip card owns its theme,
-	   border, and shadow (from the app's tokens) so it stays readable on either canvas. */
-	:global(.ghsci-tooltip-popup .maplibregl-popup-content) {
-		background: transparent;
-		padding: 0;
-		border-radius: 0;
-		box-shadow: none;
-	}
-
-	:global(.ghsci-tooltip-popup .maplibregl-popup-tip) {
-		display: none;
-	}
-</style>

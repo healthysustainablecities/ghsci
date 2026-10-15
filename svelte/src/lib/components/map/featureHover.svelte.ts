@@ -2,13 +2,15 @@
 // interactive layers, takes the topmost hit its layer resolves, exposes it
 // reactively (for the tooltip and a <FeatureState> highlight), and is the only
 // writer of the pointer cursor. It DETECTS only; the highlight itself is paint
-// (`feature-state.hover`, see `layers/paint.ts`).
+// (`feature-state.hover`, see `layers/paint.ts`), and `MapHover` draws the rest.
 import type { Map as MlMap, MapMouseEvent, PointLike } from 'maplibre-gl';
 
-/** One hover-interactive MapLibre layer. */
+import type { TooltipDescriptor } from './tooltip';
+
+/** One hover-interactive MapLibre layer: it highlights under the pointer, and
+ *  shows a tooltip iff it has one. */
 export interface HoverLayer {
-	/** What the layer shows: the tooltip and highlight are about this slug. */
-	slug: string;
+	tooltip?: TooltipDescriptor;
 	/** Below this zoom the layer's tiles carry aggregate blocks, not features. A
 	 *  block carries its own aggregate of each attribute (the value it is painted
 	 *  with), so a hit on one is real, and is marked `aggregate`. */
@@ -21,7 +23,8 @@ export interface HoverLayer {
 
 interface HoveredFeature {
 	layerId: string;
-	slug: string;
+	/** The registration the hit came from: what it shows is decided with it. */
+	layer: HoverLayer;
 	source: string;
 	sourceLayer?: string;
 	id: string | number | undefined;
@@ -66,7 +69,7 @@ export function pickTopmost(
 		if (properties === null) continue;
 		return {
 			layerId: f.layer.id,
-			slug: layer.slug,
+			layer,
 			source: f.source,
 			sourceLayer: f.sourceLayer,
 			id: f.id,
@@ -84,7 +87,9 @@ export function createFeatureHover(
 	getMap: () => MlMap | undefined,
 	opts: FeatureHoverOptions
 ): FeatureHover {
-	let current = $state<HoveredFeature | null>(null);
+	// Raw: a hit is replaced whole, never mutated, and must keep the identity of the
+	// registration it came from (a deep proxy would not).
+	let current = $state.raw<HoveredFeature | null>(null);
 
 	$effect(() => {
 		const map = getMap();
@@ -153,6 +158,7 @@ function sameHover(a: HoveredFeature | null, b: HoveredFeature | null): boolean 
 	if (!a || !b) return false;
 	return (
 		a.layerId === b.layerId &&
+		a.layer === b.layer &&
 		a.id === b.id &&
 		a.aggregate === b.aggregate &&
 		a.lngLat[0] === b.lngLat[0] &&
