@@ -522,6 +522,7 @@ optimization and fails open: a fault degrades to the source. See `CACHING.md`.
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `transitland_api_key` | secret `str \| None` | `None` | Downloads the feeds of projects that already fetch from Transitland; the settings list offers Mobility Database only. Masked in every dump except the worker transport, sent to `api.transit.land` only, and never stored with a run or hashed into its reuse key. The Mobility Database provider is keyless and needs nothing here. |
+| `mobilitydatabase_refresh_token` | secret `str \| None` | `None` | Optional, free with a Mobility Database account. With it, the public transport settings offer a feed's earlier copy for a study of an earlier year (`GET /projects/{id}/gtfs/feeds/mobilitydatabase/{feed_id}/datasets`); without it nothing else changes. Used by the API process only: masked in every dump, the worker transport included, and exchanged at `api.mobilitydatabase.org/v1/tokens` for an access token reused 50 minutes. |
 
 ### 4.11 `SpatialServingSettings`
 
@@ -945,6 +946,7 @@ startup failure rather than a default.
 | `GHSCI_CACHE__DIR` | `cache.dir` (derived from `data_dir` if unset) |
 | `GHSCI_CACHE__LOADER_MAX_BYTES` | `cache.loader_max_bytes` (catalog-managed Tier-1 budget) |
 | `GHSCI_GTFS__TRANSITLAND_API_KEY` | `gtfs.transitland_api_key` |
+| `GHSCI_GTFS__MOBILITYDATABASE_REFRESH_TOKEN` | `gtfs.mobilitydatabase_refresh_token` |
 | `GHSCI_SPATIAL_SERVING__TIPPECANOE_PATH` | `spatial_serving.tippecanoe_path` |
 | `GHSCI_SPATIAL_SERVING__SNAPSHOTS_ENABLED` | `spatial_serving.snapshots_enabled` |
 | `GHSCI_SPATIAL_SERVING__SNAPSHOT_RETENTION` | `spatial_serving.snapshot_retention` |

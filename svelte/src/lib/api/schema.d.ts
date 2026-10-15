@@ -1635,6 +1635,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{project_id}/gtfs/feeds/mobilitydatabase/{feed_id}/datasets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Gtfs Feed Datasets
+         * @description A catalogue feed's earlier copies, newest first, for a study of an earlier
+         *     year (needs the deployment's Mobility Database token).
+         */
+        get: operations["gtfs_feed_datasets_api_v1_projects__project_id__gtfs_feeds_mobilitydatabase__feed_id__datasets_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{project_id}/gtfs/days": {
         parameters: {
             query?: never;
@@ -2861,6 +2882,24 @@ export interface components {
             };
         };
         /**
+         * Dataset
+         * @description One copy of a feed, as the Mobility Database downloaded it.
+         */
+        Dataset: {
+            /** Id */
+            id: string;
+            /** Downloaded At */
+            downloaded_at: string | null;
+            /** Sha256 */
+            sha256: string | null;
+            /** Service Start */
+            service_start: string | null;
+            /** Service End */
+            service_end: string | null;
+            /** Size Bytes */
+            size_bytes: number | null;
+        };
+        /**
          * DraftBody
          * @description Permissive validation for ``PUT …/draft``. The draft is a
          *     work-in-progress, possibly-incomplete config (see
@@ -2987,6 +3026,13 @@ export interface components {
             feeds: components["schemas"]["Candidate"][];
             /** Wide */
             wide: components["schemas"]["Candidate"][];
+        };
+        /** GtfsDatasets */
+        GtfsDatasets: {
+            /** Available */
+            available: boolean;
+            /** Datasets */
+            datasets: components["schemas"]["Dataset"][];
         };
         /** GtfsDays */
         GtfsDays: {
@@ -7023,6 +7069,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["QuickCheck"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    gtfs_feed_datasets_api_v1_projects__project_id__gtfs_feeds_mobilitydatabase__feed_id__datasets_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                feed_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GtfsDatasets"];
                 };
             };
             /** @description Validation Error */

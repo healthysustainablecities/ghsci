@@ -3443,6 +3443,65 @@
         }
       }
     },
+    "/api/v1/projects/{project_id}/gtfs/feeds/mobilitydatabase/{feed_id}/datasets": {
+      "get": {
+        "tags": [
+          "gtfs"
+        ],
+        "summary": "Gtfs Feed Datasets",
+        "description": "A catalogue feed's earlier copies, newest first, for a study of an earlier\nyear (needs the deployment's Mobility Database token).",
+        "operationId": "gtfs_feed_datasets_api_v1_projects__project_id__gtfs_feeds_mobilitydatabase__feed_id__datasets_get",
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "feed_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._~-]*$",
+              "title": "Feed Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GtfsDatasets"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{project_id}/gtfs/days": {
       "get": {
         "tags": [
@@ -6614,6 +6673,81 @@
         ],
         "title": "CurrentRegionResponse"
       },
+      "Dataset": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "downloaded_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Downloaded At"
+          },
+          "sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sha256"
+          },
+          "service_start": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Service Start"
+          },
+          "service_end": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Service End"
+          },
+          "size_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size Bytes"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "downloaded_at",
+          "sha256",
+          "service_start",
+          "service_end",
+          "size_bytes"
+        ],
+        "title": "Dataset",
+        "description": "One copy of a feed, as the Mobility Database downloaded it."
+      },
       "DraftBody": {
         "properties": {
           "name": {
@@ -6977,6 +7111,28 @@
           "wide"
         ],
         "title": "GtfsCandidates"
+      },
+      "GtfsDatasets": {
+        "properties": {
+          "available": {
+            "type": "boolean",
+            "title": "Available"
+          },
+          "datasets": {
+            "items": {
+              "$ref": "#/components/schemas/Dataset"
+            },
+            "type": "array",
+            "title": "Datasets"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "available",
+          "datasets"
+        ],
+        "title": "GtfsDatasets"
       },
       "GtfsDays": {
         "properties": {

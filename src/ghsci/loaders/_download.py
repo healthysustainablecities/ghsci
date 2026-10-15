@@ -186,15 +186,19 @@ def open_public(
     transport: Any = None,
     headers: dict[str, str] | None = None,
     max_redirects: int = _PUBLIC_MAX_REDIRECTS,
+    method: str = "GET",
+    content: bytes | None = None,
     deadline: float | None = None,
 ) -> Iterator[httpx.Response]:
-    """Stream a GET of ``url`` from the public internet only (SSRF guard).
+    """Stream a request (a GET unless ``method`` says otherwise) of ``url`` from the
+    public internet only (SSRF guard).
 
     Every hop must be https on port 443 to a host whose every address is
     public. The request goes to the address that was checked, so a second DNS
     answer cannot swap in a private one; ``Host`` and ``sni_hostname`` keep the
     name, so TLS still verifies the certificate against it. Redirects are
-    followed by hand, each re-checked, and ``headers`` reach the first host only.
+    followed by hand, each re-checked, and ``headers`` and ``content`` reach the
+    first host only (a redirect is followed with a GET).
 
     With a ``deadline`` (``time.monotonic()``), every socket read and write,
     the connection, the TLS handshake and the response headers included, gets
@@ -219,10 +223,15 @@ def open_public(
         ) as client:
             for _ in range(max_redirects + 1):
                 target, host = _pinned(current)
+                first = host == origin and current == httpx.URL(url)
                 sent = dict(headers or {}) if host == origin else {}
                 sent["Host"] = current.netloc.decode("ascii")
                 with client.stream(
-                    "GET", target, headers=sent, extensions={"sni_hostname": host}
+                    method if first else "GET",
+                    target,
+                    headers=sent,
+                    content=content if first else None,
+                    extensions={"sni_hostname": host},
                 ) as response:
                     if not response.is_redirect:
                         yield response

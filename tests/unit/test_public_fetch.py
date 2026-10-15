@@ -557,3 +557,27 @@ def test_a_server_trickling_its_headers_is_cut_off_at_the_deadline(
     ):
         pass
     assert time.monotonic() - started < 3
+
+
+def test_a_body_reaches_the_first_host_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    _resolving(monkeypatch, _PUBLIC)
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        if request.headers["host"] == "api.example":
+            return httpx.Response(302, headers={"location": "https://cdn.example/t"})
+        return httpx.Response(200, content=b"ok")
+
+    with open_public(
+        "https://api.example/tokens",
+        timeout_s=5,
+        transport=httpx.MockTransport(handler),
+        method="POST",
+        content=b'{"refresh_token": "secret"}',
+    ) as response:
+        response.read()
+    assert [(r.method, r.headers["host"], r.content) for r in seen] == [
+        ("POST", "api.example", b'{"refresh_token": "secret"}'),
+        ("GET", "cdn.example", b""),
+    ]

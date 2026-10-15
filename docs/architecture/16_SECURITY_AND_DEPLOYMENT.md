@@ -140,6 +140,8 @@ not ours to trust.
 
 Refusals raise `PublicFetchRefused`.
 
+**The optional Mobility Database token** (`gtfs.mobilitydatabase_refresh_token`) stays in the API process: it is a plain `SecretStr` (masked in every dump, the worker transport included) and is sent only to `api.mobilitydatabase.org/v1/tokens`, through `open_public`.
+
 **An added feed is pinned to its bytes.** Adding a feed records its SHA-256, and the Mobility Database copy (`dataset_id`) when one is confirmed. Every later download, and every cached copy, is checked against that SHA-256 before it is used. A copy that differs is refused (`GtfsFeedChanged`, `gtfs_feed_changed`) and is never promoted into the cache. A poisoned or replaced file therefore cannot reach a run: the user is asked to use the newer copy.
 
 The settings page's download endpoint (`POST /projects/{id}/gtfs/downloads`) has these limits:

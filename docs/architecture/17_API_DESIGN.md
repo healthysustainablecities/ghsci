@@ -74,6 +74,7 @@ PUT    /api/v1/projects/{project_id}/draft
 GET    /api/v1/projects/{project_id}/region
 GET    /api/v1/projects/{project_id}/gtfs/candidates   # catalogue timetables for the study area
 GET    /api/v1/projects/{project_id}/gtfs/feeds/mobilitydatabase/{feed_id}  # one feed's facts
+GET    /api/v1/projects/{project_id}/gtfs/feeds/mobilitydatabase/{feed_id}/datasets  # its earlier copies (with the deployment's token)
 GET    /api/v1/projects/{project_id}/gtfs/days         # the hours and the days the timetables are measured in
 POST   /api/v1/projects/{project_id}/gtfs/downloads    # download and check a feed in the background (202 {id})
 GET    /api/v1/projects/{project_id}/gtfs/downloads/{download_id}  # where it stands; the full check once ready
@@ -685,6 +686,7 @@ Single-source-of-truth list. Detail (request bodies, response shapes, example pa
 | `GET` | `/api/v1/projects/{id}/gtfs/feeds/mobilitydatabase/{feed_id}` | `specs/loaders/gtfs.md` (one feed's modes, dates, stops inside the study area and the confirmed dataset id, read with HTTP range requests; four at a time, rate-limited per user, cached 6 h) |
 | `POST` | `/api/v1/projects/{id}/gtfs/downloads` | `specs/loaders/gtfs.md` (download a catalogue feed, optionally one confirmed copy, or a pasted https link, and run the full check in the background; 202 with an id, the same id for the same feed; 30 an hour per user, of which 10 new links) |
 | `GET` | `/api/v1/projects/{id}/gtfs/downloads/{download_id}` | `specs/loaders/gtfs.md` (state, bytes so far and the full check: SHA-256, dates, modes, stops in the study area and the stops the run will measure; 404 once the server has forgotten it, and the client starts it again) |
+| `GET` | `/api/v1/projects/{id}/gtfs/feeds/mobilitydatabase/{feed_id}/datasets` | `specs/loaders/gtfs.md` (a feed's earlier copies from the Mobility Database API, newest first, each with its service dates; `available: false` and no request when the deployment has no token; cached 6 h) |
 | `GET` | `/api/v1/projects/{id}/gtfs/days` | `specs/loaders/gtfs.md` (the draft's hours, or the methodology's default ones, and the days picked from its timetables' calendars as the loader picks them: one week for all, or one per timetable when they share none) |
 | `GET` | `/api/v1/projects/{id}/assets` | `05_DATA_PIPELINE.md` (raw-data inventory powering the Data page) |
 | `POST` | `/api/v1/config/validate` | `04_CONFIGURATION_MANAGEMENT.md` (stateless `ProjectConfig` validation; JSON or YAML, in and out) |
