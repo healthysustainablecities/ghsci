@@ -17,15 +17,17 @@ import zipfile
 from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from statistics import median
 from typing import Any, Literal
 
+import numpy as np
 from pydantic import BaseModel, ConfigDict
 
 from ghsci.loaders.taxonomies.gtfs_vocab import DAYS_OF_WEEK, DayOfWeek
 
 REDUCED = 0.8
 """A date with fewer trips than this share of its weekday's median is reduced."""
+HORIZON_DAYS = 2 * 366
+"""How far from the anchor (clamped into the feed's dates) a profile counts."""
 MAX_CALENDAR_DAYS = 200 * 366
 """The longest span of dates a feed's calendar may cover (a real one: a few
 years; the bundled Las Palmas feed: 20)."""
@@ -60,7 +62,7 @@ def anchor(year: int, latitude: float) -> date:
     return date(year, 5, 5) if latitude >= 0 else date(year, 11, 6)
 
 
-def feed_profile(path: Path) -> dict[date, int]:
+def feed_profile(path: Path, around: date | None = None) -> dict[date, int]:
     """:func:`service_profile` of a local feed, checked first; for a zip of feeds
     (``gtfs_parts``), the trips of all of them."""
     from ghsci.loaders.builtins._gtfs_fetch import check_feed_zip, gtfs_parts
@@ -70,15 +72,20 @@ def feed_profile(path: Path) -> dict[date, int]:
     with gtfs_parts(path) as parts:
         for part in parts:
             with zipfile.ZipFile(part) as zf:
-                total.update(service_profile(zf))
+                total.update(service_profile(zf, around))
     return dict(total)
 
 
-def service_profile(zf: zipfile.ZipFile) -> dict[date, int]:
+def service_profile(zf: zipfile.ZipFile, around: date | None = None) -> dict[date, int]:
     """Trips running on each date, from ``calendar.txt``, ``calendar_dates.txt``
     and the number of trips of each ``service_id`` in ``trips.txt``. Only dates
     with service are present. Works on a range-read zip: the three members are
-    streamed, ``stop_times`` is never opened."""
+    streamed, ``stop_times`` is never opened.
+
+    With ``around`` (the anchor of the day pick), only the dates within
+    ``HORIZON_DAYS`` of it, clamped into the feed's own dates, are counted: a
+    calendar row to 2099 (or a crafted one from year 1 to 9999) costs the same
+    as a year's, as OpenTripPlanner bounds the service it loads."""
     from ghsci.loaders.builtins._gtfs_fetch import GtfsFeedRefused
     from ghsci.loaders.builtins._gtfs_slim import _batches
 
@@ -113,7 +120,15 @@ def service_profile(zf: zipfile.ZipFile) -> dict[date, int]:
                 weekly[row["service_id"]].append((start, end, flags))
                 if start <= end and trips[row["service_id"]]:
                     rows.append((start, end, flags, trips[row["service_id"]]))
-        profile.update(_weekly_trips(rows))
+    horizon = _horizon(zf, names, rows, around) if around is not None else None
+    if horizon is not None:
+        low, high = horizon
+        rows = [
+            (max(start, low), min(end, high), flags, n)
+            for start, end, flags, n in rows
+            if start <= high and end >= low
+        ]
+    profile.update(_weekly_trips(rows))
 
     if "calendar_dates.txt" in names:
         seen: set[tuple[str, str]] = set()
@@ -124,6 +139,8 @@ def service_profile(zf: zipfile.ZipFile) -> dict[date, int]:
             ):
                 when = _date(text)
                 if when is None or (sid, text) in seen:
+                    continue
+                if horizon is not None and not horizon[0] <= when <= horizon[1]:
                     continue
                 seen.add((sid, text))
                 # GTFS gives a service one calendar row; each more is a step.
@@ -145,7 +162,7 @@ def pick_days(
     """The week every feed runs in full on ``days``, nearest ``around``; else one
     per feed (see the module docstring)."""
     wanted = sorted(DAYS_OF_WEEK.index(d) for d in days)
-    good = [_full_days(p) for p in profiles]
+    good = [_full_days(p, around) for p in profiles]
     week = _nearest_week(set.intersection(*good) if good else set(), wanted, around)
     if week is not None:
         return Pick(kind="week", shared=_week_dates(week, wanted), per_feed=None)
@@ -163,7 +180,7 @@ def pick_days(
     return Pick(kind="per_feed", shared=None, per_feed=per_feed)
 
 
-def _full_days(profile: dict[date, int]) -> set[date]:
+def _full_days(profile: dict[date, int], around: date) -> set[date]:
     """The dates in the feed's span that are not reduced."""
     if not profile:
         return set()
@@ -172,7 +189,7 @@ def _full_days(profile: dict[date, int]) -> set[date]:
     span = [first + timedelta(days=i) for i in range((last - first).days + 1)]
     for day in span:
         by_weekday[day.weekday()].append(profile.get(day, 0))
-    usual = {wd: median(counts) for wd, counts in by_weekday.items()}
+    usual = {wd: float(np.median(counts)) for wd, counts in by_weekday.items()}
     return {
         day
         for day in span
@@ -182,11 +199,21 @@ def _full_days(profile: dict[date, int]) -> set[date]:
 
 def _nearest_week(ok: set[date], wanted: list[int], around: date) -> date | None:
     """The Monday of the week nearest ``around`` whose ``wanted`` days are all in
-    ``ok``; ties go to the earlier week."""
+    ``ok``. Of two weeks as near, the one whose analysed days come nearer
+    ``around`` wins (a Friday anchor whose own week is reduced takes the next
+    week, not the one before); then the earlier."""
     mondays = {d - timedelta(days=d.weekday()) for d in ok}
     full = [m for m in mondays if all(m + timedelta(days=wd) in ok for wd in wanted)]
     target = around - timedelta(days=around.weekday())
-    return min(full, key=lambda m: (abs((m - target).days), m), default=None)
+    return min(
+        full,
+        key=lambda m: (
+            abs((m - target).days),
+            min(abs((m + timedelta(days=wd) - around).days) for wd in wanted),
+            m,
+        ),
+        default=None,
+    )
 
 
 def _week_dates(monday: date, wanted: list[int]) -> FeedDates:
@@ -194,6 +221,38 @@ def _week_dates(monday: date, wanted: list[int]) -> FeedDates:
         representative_date=_ymd(monday + timedelta(days=wanted[0])),
         date_range=(_ymd(monday), _ymd(monday + timedelta(days=7))),
     )
+
+
+def _horizon(
+    zf: zipfile.ZipFile,
+    names: dict[str, zipfile.ZipInfo],
+    rows: list[tuple[date, date, list[bool], int]],
+    around: date,
+) -> tuple[date, date]:
+    """``HORIZON_DAYS`` either side of ``around`` clamped into the feed's dates
+    (its calendar rows; for a feed of calendar_dates only, their first and last)."""
+    import pyarrow.compute as pc
+
+    from ghsci.loaders.builtins._gtfs_slim import _batches
+
+    if rows:
+        first, last = min(r[0] for r in rows), max(r[1] for r in rows)
+    else:
+        found: list[date] = []
+        if "calendar_dates.txt" in names:
+            for batch in _batches(zf, names["calendar_dates.txt"], ("date",)):
+                bounds = pc.min_max(batch.column("date"))
+                found += [
+                    d
+                    for d in (_date(str(bounds["min"])), _date(str(bounds["max"])))
+                    if d is not None
+                ]
+        if not found:
+            return around, around
+        first, last = min(found), max(found)
+    centre = min(max(around, first), last)
+    span = timedelta(days=HORIZON_DAYS)
+    return centre - span, centre + span
 
 
 def _weekly_trips(rows: list[tuple[date, date, list[bool], int]]) -> dict[date, int]:

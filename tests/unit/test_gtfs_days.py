@@ -338,3 +338,58 @@ def test_a_fetched_feeds_days_follow_it_to_its_downloaded_path(
     )
     assert resolved["feed_paths"] == [str(local)]
     assert resolved["feed_dates"] == {str(local): days}
+
+
+# --- Review 2026-10-15, items 3, 7 and n ------------------------------------------
+
+
+def _calendar_zip(
+    path: Path, rows: list[tuple[str, int, str, str]], dates: str = ""
+) -> Path:
+    """A feed whose services run Mon-Fri: (service_id, trips, start, end) each."""
+    trips = "".join(f"R,{sid},{sid}{i}\n" for sid, n, _, _ in rows for i in range(n))
+    calendar = "".join(
+        f"{sid},1,1,1,1,1,0,0,{start},{end}\n" for sid, _, start, end in rows
+    )
+    return _zip(
+        path,
+        {
+            "trips.txt": "route_id,service_id,trip_id\n" + trips,
+            "calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,"
+            "saturday,sunday,start_date,end_date\n" + calendar,
+            **(
+                {"calendar_dates.txt": "service_id,date,exception_type\n" + dates}
+                if dates
+                else {}
+            ),
+        },
+    )
+
+
+def _pick(path: Path, around: date) -> FeedDates | None:
+    with zipfile.ZipFile(path) as zf:
+        profile = service_profile(zf, around)
+    return pick_days([profile], WEEKDAYS, around).shared
+
+
+def test_a_calendar_from_year_1_to_9999_is_profiled_fast(tmp_path: Path) -> None:
+    """Review 7: the walk is bounded by the study's horizon, never the row's span."""
+    import time
+
+    feed = _calendar_zip(tmp_path / "y.zip", [("W", 3, "00010101", "99991230")])
+    started = time.monotonic()
+    with zipfile.ZipFile(feed) as zf:
+        profile = service_profile(zf, anchor(2026, 45.5))
+    assert time.monotonic() - started < 0.5
+    assert profile and max(profile) - min(profile) < timedelta(days=5 * 366)
+
+
+def test_a_tie_goes_to_the_week_whose_days_are_nearer(tmp_path: Path) -> None:
+    """Review n: the anchor's own week is reduced; the weeks either side are a
+    Monday-to-Monday tie, and the later one's days are nearer a Friday anchor."""
+    feed = _calendar_zip(
+        tmp_path / "n.zip",
+        [("W", 100, "20260406", "20260626"), ("X", 1, "20260406", "20260626")],
+        dates="".join(f"W,202605{d:02d},2\n" for d in range(4, 9)),
+    )
+    assert _pick(feed, date(2026, 5, 8)) == _week("20260511")

@@ -401,15 +401,16 @@ def _pick_days(params: dict[str, Any], upstreams: dict[str, Any]) -> dict[str, A
     auto = [path for path in params["feed_paths"] if path not in explicit]
     if not auto:
         return params
-    profiles = [feed_profile(Path(path)) for path in auto]
     bbox = (
         _upstreams.region_aoi_bbox(upstreams["region"], prefer_buffered=False)
         if "region" in upstreams
         else None
     )
     latitude = (bbox[1] + bbox[3]) / 2 if bbox else 0.0
+    around = anchor(int(params["auto_days_year"]), latitude)
+    profiles = [feed_profile(Path(path), around) for path in auto]
     days = effective_service_days(GtfsLoaderParams.model_validate(params))
-    pick = pick_days(profiles, days, anchor(int(params["auto_days_year"]), latitude))
+    pick = pick_days(profiles, days, around)
     if pick.shared is not None:
         return {**params, **pick.shared.model_dump()}
     for path, dates in zip(auto, pick.per_feed or [], strict=True):
