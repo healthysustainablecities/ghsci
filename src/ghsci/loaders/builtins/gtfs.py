@@ -75,11 +75,8 @@ from ghsci.loaders.builtins._gtfs_calendar import (
     in_window_stop_times,
     weekday_column,
 )
-from ghsci.loaders.builtins._gtfs_days import FeedDates
-from ghsci.loaders.builtins._gtfs_legacy_headway import (
-    LEGACY_MODE_ROUTE_TYPES,
-    legacy_stop_stats,
-)
+from ghsci.loaders.builtins._gtfs_days import FeedDates, RouteFilter
+from ghsci.loaders.builtins._gtfs_legacy_headway import legacy_stop_stats
 from ghsci.loaders.decorator import source_loader
 from ghsci.loaders.result import LoaderRunResult
 from ghsci.loaders.taxonomies.gtfs_vocab import (
@@ -426,6 +423,11 @@ class GtfsNoStopsInArea(ValueError):
     error_code = "gtfs_no_stops_in_area"
 
 
+class GtfsAgencyUnknown(GtfsNoStopsInArea):
+    """``agency_ids`` is set, but a feed's routes do not say which operator runs
+    them and its ``agency.txt`` lists other than one: the filter cannot be applied."""
+
+
 class GtfsExpectations(ExpectationSet):
     expected_min_features: int = 0
     """``0`` because synthetic test fixtures may have zero in-window
@@ -731,9 +733,20 @@ class GtfsLoader:
             for d in json.loads((landing / "stop_records.json").read_text())
         ]
         if not all_records:
+            kept = []
+            if params.route_types is not None:
+                kept.append("the modes it keeps (route_types)")
+            elif params.headway_model != "gtfs_kit":
+                kept.append(
+                    "legacy's ten standard route types, not the extended ones "
+                    "(100-1700)"
+                )
+            if params.agency_ids is not None:
+                kept.append("the operators it keeps (agency_ids)")
             raise GtfsNoStopsInArea(
                 "No stop in the study area has a departure in the chosen hours on "
                 "the chosen days. Pick other days or hours, or another timetable."
+                + (f" The project measures only {' and '.join(kept)}." if kept else "")
             )
 
         # Emit one pt_stop feature per stop record.
@@ -869,21 +882,52 @@ class GtfsLoader:
         if feed.stop_times is None or feed.stop_times.empty:
             return  # no trip calls in the study area: the feed serves no stop here
 
-        # Apply route_type / agency_id filters. Legacy has a mode for each of the ten
-        # standard route types and no other, so under its model "no filter" means those.
-        route_types: list[int] | None = (
-            list(params.route_types) if params.route_types is not None else None
+        # Apply route_type / agency_id filters (``RouteFilter``, which the day pick
+        # counts with too). Legacy has a mode for each of the ten standard route types
+        # and no other, so under its model "no filter" means those.
+        routes = RouteFilter.of(
+            route_types=params.route_types,
+            agency_ids=params.agency_ids,
+            headway_model=params.headway_model,
         )
-        if route_types is None and params.headway_model != "gtfs_kit":
-            route_types = list(LEGACY_MODE_ROUTE_TYPES)
-        if route_types is not None:
+        if not routes.keeps_all:
+            table = feed.routes
+            agencies = (
+                feed.agency["agency_id"].tolist()
+                if feed.agency is not None and "agency_id" in feed.agency.columns
+                else [None] * (0 if feed.agency is None else len(feed.agency))
+            )
+            kept = routes.route_ids(
+                zip(
+                    table["route_id"],
+                    table["route_type"],
+                    table["agency_id"]
+                    if "agency_id" in table.columns
+                    else [None] * len(table),
+                    strict=True,
+                ),
+                agencies,
+            )
+            if params.route_types is None:
+                extended = int(
+                    (
+                        (table["route_type"] >= 100)
+                        & ~table["route_id"].astype(str).isin(kept)
+                    ).sum()
+                )
+                if extended:
+                    _LOG.warning(
+                        "GTFS feed %s: routes of an extended route type (100-1700) "
+                        "not counted: %d. Legacy GHSCI has a mode only for the ten "
+                        "standard types; under v1 they count as their base mode.",
+                        feed_path,
+                        extended,
+                    )
             feed = feed.restrict_to_routes(
-                route_ids=feed.routes[feed.routes["route_type"].isin(route_types)][
-                    "route_id"
+                route_ids=table.loc[
+                    table["route_id"].astype(str).isin(kept), "route_id"
                 ].tolist()
             )
-        if params.agency_ids is not None and "agency_id" in feed.routes.columns:
-            feed = feed.restrict_to_agencies(agency_ids=params.agency_ids)
 
         # GTFS-spec arrival↔departure fallback fill. UNCONDITIONAL —
         # the spec says these are equivalent when one is missing, and

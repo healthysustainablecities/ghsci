@@ -15,9 +15,10 @@ from __future__ import annotations
 
 import zipfile
 from collections import Counter, defaultdict
+from collections.abc import Iterable
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, NamedTuple
 
 import numpy as np
 from pydantic import BaseModel, ConfigDict
@@ -57,6 +58,84 @@ class Pick(BaseModel):
     per_feed: list[FeedDates | None] | None
     """One entry per profile, in order (``kind == "per_feed"``); ``None`` for a
     feed with no service on any analysed day."""
+
+
+class RouteFilter(NamedTuple):
+    """The routes a run measures: the project's ``route_types`` and ``agency_ids``,
+    and under a legacy headway model legacy's ten modes when it names none."""
+
+    route_types: frozenset[int] | None = None
+    agency_ids: frozenset[str] | None = None
+
+    @classmethod
+    def of(
+        cls,
+        *,
+        route_types: Iterable[int] | None,
+        agency_ids: Iterable[str] | None,
+        headway_model: str,
+    ) -> RouteFilter:
+        from ghsci.loaders.builtins._gtfs_legacy_headway import LEGACY_MODE_ROUTE_TYPES
+
+        if route_types is None and headway_model != "gtfs_kit":
+            route_types = LEGACY_MODE_ROUTE_TYPES
+        return cls(
+            None if route_types is None else frozenset(route_types),
+            None if agency_ids is None else frozenset(agency_ids),
+        )
+
+    @property
+    def keeps_all(self) -> bool:
+        return self.route_types is None and self.agency_ids is None
+
+    def key(self) -> str:
+        """The filter as a cache-key part; empty when every route is kept."""
+        if self.keeps_all:
+            return ""
+        return repr(
+            (
+                None if self.route_types is None else sorted(self.route_types),
+                None if self.agency_ids is None else sorted(self.agency_ids),
+            )
+        )
+
+    def route_ids(
+        self, routes: Iterable[tuple[Any, Any, Any]], agencies: list[Any]
+    ) -> set[str]:
+        """The ids of ``routes`` (``route_id``, ``route_type``, ``agency_id``) kept.
+
+        A route with no ``agency_id`` (GTFS allows it with one agency) is run by the
+        one agency of ``agency.txt`` (``agencies``: its ids). With an agency filter
+        and no such agency, the operator of the route is unknown and the filter
+        cannot be applied: refused (``GtfsAgencyUnknown``)."""
+        named = [a for a in agencies if isinstance(a, str) and a.strip()]
+        sole = named[0].strip() if len(named) == 1 and len(agencies) == 1 else None
+        kept = set()
+        for route_id, route_type, agency_id in routes:
+            if self.route_types is not None:
+                try:
+                    kind: int | None = int(route_type)
+                except (TypeError, ValueError):
+                    kind = None
+                if kind not in self.route_types:
+                    continue
+            if self.agency_ids is not None:
+                operator = agency_id.strip() if isinstance(agency_id, str) else ""
+                if not operator:
+                    if sole is None:
+                        from ghsci.loaders.builtins.gtfs import GtfsAgencyUnknown
+
+                        raise GtfsAgencyUnknown(
+                            "The timetable's routes do not say which operator runs "
+                            "them, and it lists other than one operator, so the "
+                            "operator filter (agency_ids) cannot be applied. Remove "
+                            "the filter, or use a timetable that names its operators."
+                        )
+                    operator = sole
+                if operator not in self.agency_ids:
+                    continue
+            kept.add(str(route_id))
+        return kept
 
 
 def anchor(year: int, latitude: float) -> date:

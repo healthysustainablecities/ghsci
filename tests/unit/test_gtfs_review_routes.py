@@ -1,0 +1,102 @@
+"""Tier 1 — the review of 2026-10-15, items d and e: the routes a run measures.
+
+e. Extended route types (100-1700, Google's HVT table; Swiss and German feeds) are
+   dropped by legacy's ten modes, which is now said.
+d. ``agency_ids`` on a feed whose routes leave ``agency_id`` out (allowed with one
+   agency) keeps or drops the feed by the one agency in ``agency.txt``.
+"""
+
+from __future__ import annotations
+
+import io
+import zipfile
+from pathlib import Path
+
+import pandas as pd
+import pytest
+
+from ghsci.loaders.builtins.gtfs import GtfsNoStopsInArea
+from tests.unit.test_gtfs_legacy_corrected import (
+    _feed,
+    _line,
+    _loader_records,
+    _zipped,
+)
+
+pytestmark = pytest.mark.unit
+
+STARTS = [7 * 60 + 10 * k for k in range(10)]
+
+
+def _bus_and_extended_tram(tmp_path: Path) -> Path:
+    """Route B (type 3) through S1-S3 and route X (type 900, a tram in the
+    extended table) through T1-T3, every 10 minutes."""
+    bus_trips, bus_times = _line("b", ["S1", "S2", "S3"], STARTS, route="B")
+    tram_trips, tram_times = _line("x", ["T1", "T2", "T3"], STARTS, route="X")
+    feed = _feed(
+        bus_trips + tram_trips,
+        bus_times + tram_times,
+        route_types={"B": 3, "X": 900},
+    )
+    return _zipped(feed, tmp_path / "f.zip")
+
+
+def test_legacy_leaves_extended_types_out_and_says_how_many(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    path = _bus_and_extended_tram(tmp_path)
+    with caplog.at_level("WARNING"):
+        stops = _loader_records(path, "legacy")
+    assert set(stops) == {"S1", "S2", "S3"}
+    assert "routes of an extended route type (100-1700) not counted: 1" in caplog.text
+
+
+def _rewrite(path: Path, **tables: pd.DataFrame) -> Path:
+    """``path`` with members replaced (``routes=...``, ``agency=...``)."""
+    with zipfile.ZipFile(path) as zf:
+        members = {n: zf.read(n) for n in zf.namelist()}
+    for name, table in tables.items():
+        members[f"{name}.txt"] = table.to_csv(index=False).encode()
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as zf:
+        for name, data in members.items():
+            zf.writestr(name, data)
+    path.write_bytes(buffer.getvalue())
+    return path
+
+
+def _routes_without_agency(path: Path) -> pd.DataFrame:
+    with zipfile.ZipFile(path) as zf:
+        routes = pd.read_csv(zf.open("routes.txt"), dtype=str)
+    return routes.drop(columns="agency_id")
+
+
+def test_an_agency_filter_on_a_one_agency_feed_reads_agency_txt(
+    tmp_path: Path,
+) -> None:
+    path = _bus_and_extended_tram(tmp_path)
+    _rewrite(path, routes=_routes_without_agency(path))
+    assert set(_loader_records(path, "gtfs_kit", agency_ids=["A"])) == {
+        "S1",
+        "S2",
+        "S3",
+        "T1",
+        "T2",
+        "T3",
+    }
+    assert _loader_records(path, "gtfs_kit", agency_ids=["OTHER"]) == {}
+
+
+def test_an_agency_filter_that_cannot_be_applied_is_refused(tmp_path: Path) -> None:
+    path = _bus_and_extended_tram(tmp_path)
+    two = pd.DataFrame(
+        {
+            "agency_id": ["A", "B"],
+            "agency_name": ["A", "B"],
+            "agency_url": ["http://a", "http://b"],
+            "agency_timezone": ["Atlantic/Canary"] * 2,
+        }
+    )
+    _rewrite(path, routes=_routes_without_agency(path), agency=two)
+    with pytest.raises(GtfsNoStopsInArea, match="operator"):
+        _loader_records(path, "gtfs_kit", agency_ids=["A"])
