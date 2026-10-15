@@ -50,7 +50,9 @@
 				projectId,
 				region,
 				f.params.fetch?.feed_id ?? '',
-				f.params.fetch?.provider === 'mobilitydatabase' && !!f.params.fetch?.dataset_id
+				projectStore.syncStatus === 'synced' &&
+					f.params.fetch?.provider === 'mobilitydatabase' &&
+					!!f.params.fetch?.dataset_id
 			)
 		)
 	}));
