@@ -606,6 +606,7 @@ def test_a_pinned_timetable_is_read_from_the_copy_that_was_added(
                 route_types=None,
                 agency_ids=None,
                 headway_model="legacy",
+                extended_route_types="as_is",
             ),
         ),
         {f"2026-09-{d:02d}": 2 for d in range(14, 19)},

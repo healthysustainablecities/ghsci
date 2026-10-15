@@ -1,7 +1,8 @@
 """Tier 1 — the review of 2026-10-15, items c, d and e: the routes a run measures.
 
 e. Extended route types (100-1700, Google's HVT table; Swiss and German feeds) are
-   dropped by legacy's ten modes, which is now said.
+   dropped by legacy's ten modes, which is now said, and under ``v1`` count as their
+   base mode, so a ``route_types`` filter selects them.
 d. ``agency_ids`` on a feed whose routes leave ``agency_id`` out (allowed with one
    agency) keeps or drops the feed by the one agency in ``agency.txt``.
 c. The day pick counts only the trips of the routes the run measures.
@@ -19,6 +20,7 @@ import pytest
 
 from ghsci.loaders.builtins._gtfs_days import RouteFilter, service_profile
 from ghsci.loaders.builtins.gtfs import GtfsNoStopsInArea
+from ghsci.loaders.taxonomies.gtfs_vocab import base_route_type
 from tests.unit.test_gtfs_legacy_corrected import (
     _feed,
     _line,
@@ -44,6 +46,22 @@ def _bus_and_extended_tram(tmp_path: Path) -> Path:
     return _zipped(feed, tmp_path / "f.zip")
 
 
+def test_the_extended_table_reads_by_hundreds() -> None:
+    assert [base_route_type(t) for t in (3, 100, 109, 204, 401, 700, 800, 900)] == [
+        3,
+        2,
+        2,
+        3,
+        1,
+        3,
+        11,
+        0,
+    ]
+    assert [base_route_type(t) for t in (1000, 1200, 1300, 1400)] == [4, 4, 6, 7]
+    assert base_route_type(1100) is None  # air: no mode of ours
+    assert base_route_type(1700) is None
+
+
 def test_legacy_leaves_extended_types_out_and_says_how_many(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -52,6 +70,25 @@ def test_legacy_leaves_extended_types_out_and_says_how_many(
         stops = _loader_records(path, "legacy")
     assert set(stops) == {"S1", "S2", "S3"}
     assert "routes of an extended route type (100-1700) not counted: 1" in caplog.text
+
+
+def test_v1_counts_an_extended_type_as_its_base_mode(tmp_path: Path) -> None:
+    path = _bus_and_extended_tram(tmp_path)
+    as_is = _loader_records(path, "gtfs_kit", route_types=[0])
+    assert set(as_is) == set()
+    base = _loader_records(
+        path, "gtfs_kit", route_types=[0], extended_route_types="base_mode"
+    )
+    assert set(base) == {"T1", "T2", "T3"}
+    # No filter: every route, as before, in both readings.
+    assert set(_loader_records(path, "gtfs_kit")) == {
+        "S1",
+        "S2",
+        "S3",
+        "T1",
+        "T2",
+        "T3",
+    }
 
 
 def _rewrite(path: Path, **tables: pd.DataFrame) -> Path:
@@ -111,17 +148,18 @@ def _profile(path: Path, routes: RouteFilter) -> dict[date, int]:
 
 
 def test_the_day_profile_counts_only_the_routes_measured(tmp_path: Path) -> None:
-    """Ten bus and ten tram trips a weekday: a bus-only run's days are judged on
-    the ten bus trips, and legacy's ten modes leave the extended tram out."""
+    """Ten bus and ten tram trips a weekday: a tram-only run's days are judged on
+    the ten tram trips, and legacy's ten modes leave the extended tram out."""
     path = _bus_and_extended_tram(tmp_path)
     monday = date(2025, 5, 5)
     assert _profile(path, RouteFilter())[monday] == 20
-    bus = RouteFilter(route_types=frozenset({3}))
-    assert _profile(path, bus)[monday] == 10
+    tram = RouteFilter(route_types=frozenset({0}), base_mode=True)
+    assert _profile(path, tram)[monday] == 10
     legacy = RouteFilter.of(
         route_types=None,
         agency_ids=None,
         headway_model="legacy",
+        extended_route_types="as_is",
     )
     assert _profile(path, legacy)[monday] == 10
     assert _profile(path, RouteFilter(agency_ids=frozenset({"OTHER"}))) == {}

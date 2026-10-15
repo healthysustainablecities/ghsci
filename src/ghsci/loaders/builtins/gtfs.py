@@ -252,6 +252,16 @@ class GtfsLoaderParams(BaseModel):
     with ``split_directions`` false and counted in a warning. The resolver sets it from
     ``gtfs_headway_model`` of the methodology."""
 
+    extended_route_types: Literal["as_is", "base_mode"] = Field(
+        default="as_is", exclude_if=lambda value: value == "as_is"
+    )
+    """How ``route_types`` reads an extended route type (100-1700, Google's HVT table,
+    used by Swiss and German feeds). ``"as_is"``: as its own code, which no
+    ``route_types`` value names, so a filter leaves it out. ``"base_mode"``: as its base
+    mode (``gtfs_vocab.base_route_type``: 700 a bus, 900 a tram). The resolver sets it
+    from ``gtfs_extended_route_types`` of the methodology, with a ``route_types`` filter
+    only (without one every route counts in either reading)."""
+
     feed_dates: dict[str, FeedDates] | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
@@ -410,6 +420,7 @@ def _pick_days(params: dict[str, Any], upstreams: dict[str, Any]) -> dict[str, A
         route_types=loader_params.route_types,
         agency_ids=loader_params.agency_ids,
         headway_model=loader_params.headway_model,
+        extended_route_types=loader_params.extended_route_types,
     )
     profiles = [feed_profile(Path(path), around, routes) for path in auto]
     days = effective_service_days(loader_params)
@@ -895,6 +906,7 @@ class GtfsLoader:
             route_types=params.route_types,
             agency_ids=params.agency_ids,
             headway_model=params.headway_model,
+            extended_route_types=params.extended_route_types,
         )
         if not routes.keeps_all:
             table = feed.routes

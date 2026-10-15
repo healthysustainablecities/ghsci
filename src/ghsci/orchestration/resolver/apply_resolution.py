@@ -674,6 +674,13 @@ def _shape_osm_chain(
     if "time_window" not in gtfs_params and policy.gtfs_default_time_window:
         start, end = policy.gtfs_default_time_window
         gtfs_params["time_window"] = {"start": start, "end": end}
+    # An extended route type read as its base mode where the methodology asks; only a
+    # route_types filter reads it, so other projects' ingestion keys stay as they were.
+    if (
+        policy.gtfs_extended_route_types != "as_is"
+        and gtfs_params.get("route_types") is not None
+    ):
+        gtfs_params["extended_route_types"] = policy.gtfs_extended_route_types
     # Headways counted the way legacy counts them, only under a methodology that asks, so
     # every other project's params (and so its ingestion key) stay as they were.
     if policy.gtfs_headway_model != "gtfs_kit":
